@@ -133,6 +133,13 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   direction leaves the lamp unchanged and the panel shows an error. A system choice does not
   run auto exposure (the Auto Exposure button does) and, when the scene has no visible sun
   lamp of its own (Blender light type `SUN`), turns the Star Lamp on (WOR-2621).
+- **Fill Light** (WOR-2622, `runtime/fill_light.py`): a user light with no game data. Nine nodes
+  named `StarBreaker Fill Light *` in the active world add a disc (`FILL_LIGHT_DISC_DEGREES`) to
+  whatever feeds the World Output. `Is Camera Ray` cuts the disc, so the camera sees the old
+  background. Strength is irradiance in W/m², as a sun lamp: radiance = strength / disc solid
+  angle. The direction ball uses `system_sky.lit_side`, the same convention as the Star Lamp
+  (WOR-2601). Both balls apply on drag end through `settle_direction`, keyed per light (WOR-2600).
+  A System Sky change calls the sync again, because the new world has no disc.
 - **Export System Skies button** (WOR-2494, `skybox_export.py`, bpy-free call and parse in
   `skybox_export_command.py`): runs `starbreaker skybox export <export root>` as a `CliJob`
   polled by a modal timer (the WOR-2436 pattern: import progress bar, Esc cancels, navigation

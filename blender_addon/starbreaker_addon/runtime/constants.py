@@ -175,6 +175,15 @@ SCENE_STAR_LAMP_PROP = "starbreaker_star_lamp"
 SCENE_STAR_STRENGTH_PROP = "starbreaker_star_strength"
 SCENE_STAR_DIRECTION_PROP = "starbreaker_star_direction"
 SCENE_STAR_COLOR_PROP = "starbreaker_star_color"
+# Fill light (WOR-2622, ``runtime/fill_light.py``): a user light, not game data. A bright
+# disc in the world nodes, hidden from camera rays. Its strength is irradiance (W/m²),
+# like a sun lamp, so the disc size does not change how much light it gives; the size
+# only sets how soft the shadows are. A larger disc is softer and less noisy in Cycles.
+SCENE_FILL_LIGHT_PROP = "starbreaker_fill_light"
+SCENE_FILL_STRENGTH_PROP = "starbreaker_fill_strength"
+SCENE_FILL_DIRECTION_PROP = "starbreaker_fill_direction"
+SCENE_FILL_COLOR_PROP = "starbreaker_fill_color"
+FILL_LIGHT_DISC_DEGREES = 10.0  # angular diameter of the disc (a look choice, not game data)
 LIGHTING_MODE_GAME_MATCH = "GAME_MATCH"
 LIGHTING_MODE_REALISTIC = "REALISTIC"
 SCENE_LIGHTING_MODE_DEFAULT = LIGHTING_MODE_REALISTIC

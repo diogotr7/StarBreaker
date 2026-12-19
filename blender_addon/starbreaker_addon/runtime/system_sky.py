@@ -11,9 +11,10 @@ scene settings. ``system_star`` gives the chosen system's star from the index:
 its colour and strength are the lamp defaults (WOR-2494). The direction stays
 the user's: a package has no position in the system to aim from.
 ``scene_has_sun`` tells whether the scene has a sun lamp of its own (WOR-2621).
-``settle_star_direction`` applies a direction change only once the user stops
-dragging the direction ball, because each lamp change restarts a slow render
-(WOR-2600).
+``settle_direction`` applies a direction change only once the user stops
+dragging a direction ball, because each light change restarts a slow render
+(WOR-2600). ``lit_side`` is the ball-to-scene direction convention (WOR-2601)
+that the Star Lamp and the Fill Light (``fill_light.py``) share.
 """
 
 from __future__ import annotations
@@ -113,21 +114,29 @@ def apply_system_sky(
     apply_skybox_world(context, sky.world, package.export_root / sky.world.environment, f"{system} System Sky")
 
 
+def lit_side(ball: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Unit scene vector toward the light for a direction-ball value (WOR-2601).
+
+    ``ball`` is the value of a panel direction ball: x screen right, y screen
+    up, z toward the viewer, and the ball is lit from where it points. The ship
+    side to light is ball right -> +Y, top -> +Z, front -> +X. The Star Lamp and
+    the Fill Light share this convention.
+    """
+    x, y, z = (ball[2], ball[0], ball[1])
+    length = math.sqrt(x * x + y * y + z * z)
+    if length == 0.0:
+        raise ValueError("A light direction needs a nonzero vector")
+    return (x / length, y / length, z / length)
+
+
 def star_rotation(ball: tuple[float, float, float]) -> tuple[float, float, float]:
     """XYZ Euler angles of the sun lamp for the Star Direction ball (WOR-2601).
 
-    ``ball`` is the value of the panel's direction ball: x screen right, y
-    screen up, z toward the viewer, and the ball is lit from where it points.
-    The ship side to light is ball right -> +Y, top -> +Z, front -> +X, so the
-    starlight travels along -(z, x, y). A sun lamp shines along its local -Z:
-    X by ``theta`` then Z by ``phi`` takes -Z to
+    The starlight travels opposite to ``lit_side(ball)``. A sun lamp shines
+    along its local -Z: X by ``theta`` then Z by ``phi`` takes -Z to
     (-sin phi sin theta, cos phi sin theta, -cos theta).
     """
-    x, y, z = (-ball[2], -ball[0], -ball[1])  # the way the starlight travels, in scene space
-    length = math.sqrt(x * x + y * y + z * z)
-    if length == 0.0:
-        raise ValueError("Star direction needs a nonzero vector")
-    x, y, z = x / length, y / length, z / length
+    x, y, z = (-c for c in lit_side(ball))  # the way the starlight travels, in scene space
     theta = math.acos(max(-1.0, min(1.0, -z)))  # rounding only: |z| <= 1 after normalising
     phi = math.atan2(-x, y) if theta != 0.0 and theta != math.pi else 0.0
     return (theta, 0.0, phi)
@@ -168,36 +177,36 @@ def sync_star_lamp(
     return lamp
 
 
-_direction_change = 0.0
-_direction_pending: tuple[str, Callable[[bpy.types.Scene], None]] | None = None
+# (scene name, light) -> (time of the last change, apply): one pending relight per ball.
+_direction_pending: dict[tuple[str, str], tuple[float, Callable[[bpy.types.Scene], None]]] = {}
 
 
 def _direction_settle_timer() -> float | None:
-    global _direction_pending
-    if _direction_pending is None:
-        return None
-    left = DIRECTION_SETTLE_SECONDS - (monotonic() - _direction_change)
-    if left > 0.0:
-        return left
-    scene_name, apply = _direction_pending
-    _direction_pending = None
-    scene = bpy.data.scenes.get(scene_name)
-    if scene is not None:
-        apply(scene)
-    return None
+    now = monotonic()
+    wait = None
+    for key, (changed, apply) in list(_direction_pending.items()):
+        left = DIRECTION_SETTLE_SECONDS - (now - changed)
+        if left > 0.0:
+            wait = left if wait is None else min(wait, left)
+            continue
+        del _direction_pending[key]
+        scene = bpy.data.scenes.get(key[0])
+        if scene is not None:
+            apply(scene)
+    return wait
 
 
-def settle_star_direction(scene: bpy.types.Scene, apply: Callable[[bpy.types.Scene], None]) -> None:
-    """Run ``apply(scene)`` once the direction has not changed for DIRECTION_SETTLE_SECONDS.
+def settle_direction(
+    scene: bpy.types.Scene, light: str, apply: Callable[[bpy.types.Scene], None]
+) -> None:
+    """Run ``apply(scene)`` once ``light``'s direction has not changed for DIRECTION_SETTLE_SECONDS.
 
-    The direction ball sends one update per drag step; each restarts the timer,
+    The direction ball sends one update per drag step; each restarts the wait,
     so a drag relights the scene once. ``blender -b`` has no timers: at once.
     """
-    global _direction_change, _direction_pending
     if bpy.app.background:
         apply(scene)
         return
-    _direction_change = monotonic()
-    _direction_pending = (scene.name, apply)
+    _direction_pending[(scene.name, light)] = (monotonic(), apply)
     if not bpy.app.timers.is_registered(_direction_settle_timer):
         bpy.app.timers.register(_direction_settle_timer, first_interval=DIRECTION_SETTLE_SECONDS)

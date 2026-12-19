@@ -9,6 +9,9 @@ user's setting. A system choice leaves the Colour Management exposure alone (the
 Auto Exposure button is its own action) and, when the scene has no sun lamp of its
 own, turns the Star Lamp on (WOR-2621; WOR-2591 ran auto exposure here). A
 direction change waits until the drag of the direction ball stops (WOR-2600).
+The Fill Light (WOR-2622,
+``runtime/fill_light.py``) is a disc in the world nodes with the same direction
+ball; a System Sky change puts it into the new world.
 """
 
 from __future__ import annotations
@@ -18,17 +21,22 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 
 from . import skybox_export
 from .runtime.constants import (
+    SCENE_FILL_COLOR_PROP,
+    SCENE_FILL_DIRECTION_PROP,
+    SCENE_FILL_LIGHT_PROP,
+    SCENE_FILL_STRENGTH_PROP,
     SCENE_STAR_COLOR_PROP,
     SCENE_STAR_DIRECTION_PROP,
     SCENE_STAR_LAMP_PROP,
     SCENE_STAR_STRENGTH_PROP,
     SCENE_SYSTEM_SKY_PROP,
 )
+from .runtime.fill_light import sync_fill_light
 from .runtime.system_sky import (
     PACKAGE_WORLD,
     apply_system_sky,
     scene_has_sun,
-    settle_star_direction,
+    settle_direction,
     sync_star_lamp,
     system_sky_items,
     system_skies,
@@ -57,6 +65,7 @@ def _sky_update(scene, context):
         return
     system = getattr(scene, SCENE_SYSTEM_SKY_PROP)
     apply_system_sky(context, package, system)
+    _fill_update(scene, context)  # the new world has no disc yet
     star = system_star(package.export_root, system)
     if star is not None:
         # The game-data defaults of the lamp; each set runs _star_update.
@@ -66,8 +75,8 @@ def _sky_update(scene, context):
         setattr(scene, SCENE_STAR_LAMP_PROP, True)  # runs _star_update: the sky alone lights nothing
 
 
-def _zero_direction(scene) -> bool:
-    return not any(getattr(scene, SCENE_STAR_DIRECTION_PROP))
+def _zero_direction(scene, prop=SCENE_STAR_DIRECTION_PROP) -> bool:
+    return not any(getattr(scene, prop))
 
 
 def _star_update(scene, _context):
@@ -85,7 +94,24 @@ def _star_update(scene, _context):
 
 def _direction_update(scene, _context):
     # One update per drag step, and each lamp change restarts the render: apply on drag end.
-    settle_star_direction(scene, lambda settled: _star_update(settled, None))
+    settle_direction(scene, "star", lambda settled: _star_update(settled, None))
+
+
+def _fill_update(scene, _context):
+    enabled = getattr(scene, SCENE_FILL_LIGHT_PROP)
+    if enabled and _zero_direction(scene, SCENE_FILL_DIRECTION_PROP):
+        return  # as the star lamp: the panel shows the error, the disc waits
+    sync_fill_light(
+        scene,
+        enabled,
+        getattr(scene, SCENE_FILL_STRENGTH_PROP),
+        tuple(getattr(scene, SCENE_FILL_DIRECTION_PROP)),
+        tuple(getattr(scene, SCENE_FILL_COLOR_PROP)),
+    )
+
+
+def _fill_direction_update(scene, _context):
+    settle_direction(scene, "fill", lambda settled: _fill_update(settled, None))
 
 
 def draw(layout, context, package) -> None:
@@ -110,6 +136,13 @@ def draw(layout, context, package) -> None:
         layout.prop(scene, SCENE_STAR_DIRECTION_PROP, text="Direction")
         if _zero_direction(scene):
             layout.label(text="Direction is zero: the lamp is not updated", icon="ERROR")
+    layout.prop(scene, SCENE_FILL_LIGHT_PROP, text="Fill Light")
+    if getattr(scene, SCENE_FILL_LIGHT_PROP):
+        layout.prop(scene, SCENE_FILL_STRENGTH_PROP, text="Strength")
+        layout.prop(scene, SCENE_FILL_COLOR_PROP, text="Color")
+        layout.prop(scene, SCENE_FILL_DIRECTION_PROP, text="Direction")
+        if _zero_direction(scene, SCENE_FILL_DIRECTION_PROP):
+            layout.label(text="Direction is zero: the fill light is not updated", icon="ERROR")
 
 
 _PROPS = {
@@ -155,6 +188,37 @@ _PROPS = {
         size=3,
         default=(0.0, 1.0, 0.0),  # ball lit from the top: the star overhead
         update=_direction_update,
+    ),
+    SCENE_FILL_LIGHT_PROP: lambda: BoolProperty(
+        name="Fill Light",
+        description="A second light: a bright disc in the world nodes, not seen by the camera",
+        default=False,
+        update=_fill_update,
+    ),
+    SCENE_FILL_STRENGTH_PROP: lambda: FloatProperty(
+        name="Fill Strength",
+        description="Fill light strength (irradiance, W/m², as a sun lamp)",
+        default=1.0,  # a user light with no game data: Blender's own sun lamp strength
+        min=0.0,
+        update=_fill_update,
+    ),
+    SCENE_FILL_COLOR_PROP: lambda: FloatVectorProperty(
+        name="Fill Color",
+        description="Fill light colour",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        default=(1.0, 1.0, 1.0),  # white, as asked; Blender's own lamp colour
+        update=_fill_update,
+    ),
+    SCENE_FILL_DIRECTION_PROP: lambda: FloatVectorProperty(
+        name="Fill Direction",
+        description="Where the fill light is: the lit side of the ball is the lit side of the ship "
+        "(top: +Z, front: +X, right: +Y)",
+        subtype="DIRECTION",
+        size=3,
+        default=(0.0, 0.0, 1.0),  # ball lit from the front: the ship's +X side
+        update=_fill_direction_update,
     ),
 }
 

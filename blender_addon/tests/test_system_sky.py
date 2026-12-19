@@ -407,7 +407,7 @@ class StarDirectionDragTests(unittest.TestCase):
     def test_a_drag_writes_the_lamp_rotation_once(self):
         for step in range(10):  # one update per drag step; the UI runs timers between them
             self.scene.direction = (math.sin(step), 0.0, -math.cos(step))
-            SKY.settle_star_direction(self.scene, self._apply)
+            SKY.settle_direction(self.scene, "star", self._apply)
             self.now += 0.05
             self.timers.fire()
         self.assertEqual(_CountingObject.writes, 0)
@@ -419,9 +419,21 @@ class StarDirectionDragTests(unittest.TestCase):
         lamp = self.bpy.data.objects[SKY.STAR_LAMP_NAME]
         self.assertEqual(lamp.rotation_euler, SKY.star_rotation(self.scene.direction))  # the last direction
 
+    def test_two_balls_dragged_together_both_apply(self):
+        applied = []
+        SKY.settle_direction(self.scene, "star", lambda scene: applied.append("star"))
+        self.now += 0.1
+        SKY.settle_direction(self.scene, "fill", lambda scene: applied.append("fill"))
+        self.now += SKY.DIRECTION_SETTLE_SECONDS - 0.05
+        self.timers.fire()
+        self.assertEqual(applied, ["star"])  # the fill ball changed later: it still waits
+        self.now += 0.1
+        self.timers.fire()
+        self.assertEqual((applied, self.timers.registered), (["star", "fill"], []))
+
     def test_background_blender_applies_at_once(self):
         self.bpy.app.background = True
-        SKY.settle_star_direction(self.scene, self._apply)
+        SKY.settle_direction(self.scene, "star", self._apply)
         self.assertEqual((_CountingObject.writes, self.timers.registered), (1, []))
 
 
