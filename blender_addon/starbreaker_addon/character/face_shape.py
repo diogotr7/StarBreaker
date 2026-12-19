@@ -4,7 +4,8 @@ The exporter writes, for a character package, one binary file of arrays and a
 JSON block that describes them (`docs/decomposed-export-contract.md`,
 `character.face_shape`). The neutral face is linear in the DNA matrix (one weight
 for each (head, face part)): a mesh moves by `Σ coef[control] · move`, a joint by
-`Σ coef · offset`, a fitted part by a fixed weighting of the head's move.
+`Σ coef · offset`, a fitted part by a fixed weighting of the head's move plus the
+skin-weighted offsets of its joints (it is skinned against its own bind, WOR-2671).
 
 - `FaceShape.load` reads the block and the arrays (numpy, read once).
 - `dna_matrix` is the game's weight rule (the exporter's `dna_matrix/chf_weights.rs`
@@ -171,27 +172,40 @@ def shaped_positions(shape: FaceShape, mesh: Mesh, coef: np.ndarray) -> np.ndarr
     return shape.array(mesh.spec["base"]) + shaped_move(shape, mesh, coef)
 
 
-def fitted_positions(shape: FaceShape, mesh: Mesh, head_move: np.ndarray) -> np.ndarray:
-    """A fitted mesh's positions: its base plus the weighted head moves of each vertex."""
-    fit = mesh.spec["fit"]
-    key = fit["ptr"] + "#rows"
-    if key not in shape._arrays:  # the vertex of each entry, once per mesh
-        ptr = shape.array(fit["ptr"]).astype(np.int64)
+def _weighted(shape: FaceShape, mesh: Mesh, table: dict, source: np.ndarray) -> np.ndarray:
+    """`Σ weight · source[index]` per vertex over a sparse table (`ptr`, `index`, `weight`)."""
+    key = table["ptr"] + "#rows"
+    if key not in shape._arrays:  # the vertex of each entry, once per table
+        ptr = shape.array(table["ptr"]).astype(np.int64)
         shape._arrays[key] = (np.repeat(np.arange(mesh.vertices), np.diff(ptr)),
-                              shape.array(fit["index"]).astype(np.int64),
-                              shape.array(fit["weight"]).astype(np.float64))
+                              shape.array(table["index"]).astype(np.int64),
+                              shape.array(table["weight"]).astype(np.float64))
     rows, index, weight = shape._arrays[key]
     move = np.empty((mesh.vertices, 3), dtype=np.float64)
     for axis in range(3):
-        move[:, axis] = np.bincount(rows, weights=weight * head_move[index, axis], minlength=mesh.vertices)
-    return shape.array(mesh.spec["base"]) + move
+        move[:, axis] = np.bincount(rows, weights=weight * source[index, axis], minlength=mesh.vertices)
+    return move
+
+
+def fitted_positions(shape: FaceShape, mesh: Mesh, head_move: np.ndarray,
+                     joint_move: np.ndarray | None = None) -> np.ndarray:
+    """A fitted mesh's positions: its base plus the weighted head moves of each vertex, plus
+    (with `joint_move`, `joint_moves`) the weighted offsets of its joints (`skin`, WOR-2671)."""
+    positions = shape.array(mesh.spec["base"]) + _weighted(shape, mesh, mesh.spec["fit"], head_move)
+    skin = mesh.spec.get("skin")  # absent before WOR-2671, null for a part with no skin
+    if skin and joint_move is not None:
+        positions += _weighted(shape, mesh, skin, joint_move)
+    return positions
+
+
+def joint_moves(shape: FaceShape, coef: np.ndarray) -> np.ndarray:
+    """The world offset of each joint of `joints.names` (`joints × 3`, float64)."""
+    return _by_control(shape, shape.block["joints"]["moves"], coef, len(shape.block["joints"]["names"]))
 
 
 def joint_offsets(shape: FaceShape, coef: np.ndarray) -> dict[str, np.ndarray]:
     """The world offset of each moving joint from the base head's rest pose."""
-    names = shape.block["joints"]["names"]
-    moved = _by_control(shape, shape.block["joints"]["moves"], coef, len(names))
-    return dict(zip(names, moved))
+    return dict(zip(shape.block["joints"]["names"], joint_moves(shape, coef)))
 
 
 def _welded_normals(positions: np.ndarray, triangles: np.ndarray, weld: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -11,6 +11,11 @@
 //! (slot 31), the teeth/eyes follow identity (mouths that sit higher/forward
 //! move the teeth with them) AND expression (the jaw opening drops the lower
 //! teeth). This matches what the engine's Protos deformer does.
+//!
+//! The wrap-fitted parts (hair, brows, lashes, beard, scalp, eye details)
+//! follow the head's slot-18 surface ([`wrap_submeshes_to_head_deltas`]) and
+//! the joint identity skinned against their own bind
+//! ([`joint_world_offsets`], [`follow_joint_offsets`]).
 
 use std::collections::HashMap;
 
@@ -31,6 +36,62 @@ pub fn wrap_submeshes_to_head_deltas(
     let field = super::wrap::HeadDeltaField::new(base_head_positions, head_deltas);
     for (mesh, _) in submeshes.iter_mut() {
         field.apply(&mut mesh.positions);
+    }
+}
+
+/// The world offset of each bone of `rest` from the same bone of `base` (by
+/// name CRC), both with their world transforms rebuilt from the parent-local
+/// chain; bones that do not move are left out. The neutral identity (slot 15)
+/// moves joint translations only, so this offset is the whole change.
+pub fn joint_world_offsets(base: &BindPoseSkeleton, rest: &BindPoseSkeleton) -> HashMap<u32, [f32; 3]> {
+    let world = |s: &BindPoseSkeleton| {
+        let mut bones = s.bones.clone();
+        super::apply::refresh_world_from_locals(&mut bones);
+        bones
+    };
+    let base: HashMap<u32, [f32; 3]> = world(base).iter().map(|b| (b.name_crc, b.world_translation)).collect();
+    world(rest)
+        .iter()
+        .filter_map(|b| {
+            let from = base.get(&b.name_crc)?;
+            let d = [0, 1, 2].map(|a| b.world_translation[a] - from[a]);
+            (d != [0.0; 3]).then_some((b.name_crc, d))
+        })
+        .collect()
+}
+
+/// The (bone, weight) influences of vertex `vi`: the 4 of `joints`/`weights`
+/// and the 4 of `joints_hi`/`weights_hi` when the mesh has 8.
+fn influences(mesh: &HeadMesh, vi: usize) -> impl Iterator<Item = (u16, f32)> + '_ {
+    let hi = mesh.joints_hi.get(vi).zip(mesh.weights_hi.get(vi));
+    mesh.joints[vi]
+        .into_iter()
+        .zip(mesh.weights[vi])
+        .chain(hi.into_iter().flat_map(|(j, w)| j.iter().copied().zip(w.iter().copied())))
+}
+
+/// A part skinned against its OWN bind on joints that move by `offsets`
+/// (by name CRC, [`joint_world_offsets`]) with no turn: each vertex moves by
+/// `Σ weight · offset` of its bones. The engine skins the hair, brows,
+/// lashes, beard, scalp and head wear against their own bind pose, so the
+/// character's joint identity carries them, while the head keeps the
+/// re-bound rest (its shape comes from slot 18).
+pub fn follow_joint_offsets(mesh: &mut HeadMesh, skeleton: &BindPoseSkeleton, offsets: &HashMap<u32, [f32; 3]>) {
+    if mesh.joints.len() != mesh.positions.len() || mesh.weights.len() != mesh.positions.len() {
+        return;
+    }
+    for vi in 0..mesh.positions.len() {
+        let mut d = [0.0f32; 3];
+        for (j, w) in influences(mesh, vi) {
+            if let Some(o) = skeleton.bones.get(j as usize).and_then(|b| offsets.get(&b.name_crc)) {
+                for a in 0..3 {
+                    d[a] += w * o[a];
+                }
+            }
+        }
+        for a in 0..3 {
+            mesh.positions[vi][a] += d[a];
+        }
     }
 }
 
@@ -131,13 +192,8 @@ pub fn skin_submeshes_to_head(
             let positions = (0..mesh.positions.len())
                 .map(|vi| {
                     let pos = mesh.positions[vi];
-                    let mut influences: Vec<(u16, f32)> =
-                        mesh.joints[vi].into_iter().zip(mesh.weights[vi]).collect();
-                    if let (Some(jh), Some(wh)) = (mesh.joints_hi.get(vi), mesh.weights_hi.get(vi)) {
-                        influences.extend(jh.iter().copied().zip(wh.iter().copied()));
-                    }
                     let mut acc = [0.0f32; 3];
-                    for (j, w) in influences {
+                    for (j, w) in influences(mesh, vi) {
                         if w == 0.0 {
                             continue;
                         }
@@ -238,6 +294,27 @@ mod tests {
         let posed = ModifiedSkeleton { bones: vec![bone("jaw", 7, [0.1, 0.02, 0.0])] };
         let out = skin_submeshes_to_head(&[(sub, sub_skel)], &posed);
         assert!((out[0].positions[0][1] - 0.02).abs() < 1e-6, "{:?}", out[0].positions[0]);
+    }
+
+    /// A fitted part follows the joint identity as if skinned against its
+    /// own bind: each vertex moves by `Σ weight · joint offset`, unmatched
+    /// and unmoved bones add nothing (WOR-2671: the hair crown on C_Skull).
+    #[test]
+    fn fitted_part_moves_by_weighted_joint_offsets() {
+        let mut part = mesh(
+            vec![[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+            vec![[0, 1, 2, 0], [2, 0, 0, 0]],
+            vec![[0.75, 0.25, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+        );
+        let skel = BindPoseSkeleton { bones: vec![bone("skull", 1, [0.0; 3]), bone("jaw", 2, [0.0; 3]), bone("other", 3, [0.0; 3])] };
+        let base = BindPoseSkeleton { bones: vec![bone("skull", 1, [0.0; 3]), bone("jaw", 2, [0.0; 3])] };
+        let rest = BindPoseSkeleton { bones: vec![bone("skull", 1, [0.0, 0.004, 0.008]), bone("jaw", 2, [0.0; 3])] };
+        let offsets = joint_world_offsets(&base, &rest);
+        assert_eq!(offsets.len(), 1, "only the skull moves");
+        follow_joint_offsets(&mut part, &skel, &offsets);
+        let p = part.positions[0];
+        assert!((p[1] - 0.003).abs() < 1e-7 && (p[2] - 1.006).abs() < 1e-7, "{p:?}");
+        assert_eq!(part.positions[1], [1.0, 0.0, 0.0]);
     }
 
     #[test]
