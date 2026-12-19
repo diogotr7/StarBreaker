@@ -26,14 +26,15 @@
 //!   (allocate, attribute entries, blocks), like `mesh_steps::MeshStepLayers`, plus the
 //!   `starbreaker_decal_host_slots` and `starbreaker_decal_host_cut` mesh ID
 //!   properties.
-//! - [`needed_attributes`]: the names a reused mesh asset must hold.
+//! - [`needed_attributes`]: the names a reused mesh asset must hold, and
+//!   [`cut_is_current`]: its cut marker is [`HOST_CUT_VALUE`] (polygon parts).
 
 use std::collections::BTreeMap;
 
 use starbreaker_blend::{
     allocate_idprop_blocks, build_attribute, build_attribute_array, bytes4_data, floats2_data, write_block,
     write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc, ATTR_DOMAIN_CORNER, ATTR_TYPE_BYTE_COLOR,
-    ATTR_TYPE_FLOAT2, SDNA_IDX_ATTRIBUTE_ARRAY,
+    ATTR_TYPE_FLOAT2, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
 use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
@@ -45,10 +46,14 @@ use crate::types::Mesh;
 
 /// The mesh ID property: per mesh slot, the host slot of a split slot, or -1.
 pub(crate) const HOST_SLOTS_PROPERTY: &str = "starbreaker_decal_host_slots";
-/// The mesh ID property (1) that marks a mesh whose POM decal faces were cut
+/// The mesh ID property that marks a mesh whose POM decal faces were cut
 /// along the host borders and bound to the host straight under them (WOR-2527);
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
+/// The [`HOST_CUT_PROPERTY`] value the writers write: 2 since each cut part is
+/// one polygon (WOR-2582). Value 1 marked cut parts written as triangles,
+/// whose needles can flip under the decal offset; reuse needs this value.
+pub(crate) const HOST_CUT_VALUE: i32 = 2;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -118,6 +123,27 @@ fn has_role(mesh: &Mesh, materials: &Option<MtlFile>, role: SlotRole) -> bool {
         .filter(|submesh| submesh.num_indices >= 3)
         .filter_map(|submesh| mtl.materials.get(submesh.material_id as usize))
         .any(|sub| submaterial_role(sub) == role)
+}
+
+/// True when the `.blend` bytes hold a [`HOST_CUT_PROPERTY`] and each one is
+/// an `IDP_INT` of [`HOST_CUT_VALUE`] (one per mesh of a hierarchy asset). The
+/// name sits at byte 20 of its `IDProperty`, the type at byte 16 and the
+/// value at byte 120 (`starbreaker_blend::build_idproperty`).
+pub(crate) fn cut_is_current(blend_bytes: &[u8]) -> bool {
+    let needle = format!("{HOST_CUT_PROPERTY}\0");
+    let starts: Vec<usize> = blend_bytes
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, w)| *w == needle.as_bytes())
+        .map(|(at, _)| at)
+        .collect();
+    !starts.is_empty()
+        && starts.iter().all(|&at| {
+            let Some(base) = at.checked_sub(20) else { return false };
+            blend_bytes.get(base + 16) == Some(&IDP_INT)
+                && blend_bytes.get(base + 120..base + 124).map(|v| i32::from_le_bytes([v[0], v[1], v[2], v[3]]))
+                    == Some(HOST_CUT_VALUE)
+        })
 }
 
 /// The names a reused mesh asset must hold: the host-slots and host-cut
@@ -386,7 +412,7 @@ impl DecalHostLayers {
             ptrs,
             vec![
                 (HOST_SLOTS_PROPERTY.to_string(), IdPropValue::IntArray(plan.host_slots)),
-                (HOST_CUT_PROPERTY.to_string(), IdPropValue::Int(1)),
+                (HOST_CUT_PROPERTY.to_string(), IdPropValue::Int(HOST_CUT_VALUE)),
             ],
         )?;
         Some(Self {

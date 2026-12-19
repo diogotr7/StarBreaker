@@ -2600,6 +2600,11 @@ fn reusable_native_blend_asset(
     if !mesh_steps::has_attributes(&blend_bytes, needed_attributes) {
         return Ok(None);
     }
+    // One whose POM decal parts were cut as triangles (before WOR-2582) has
+    // an older cut marker: write it again.
+    if needed_attributes.contains(&decal_host::HOST_CUT_PROPERTY) && !decal_host::cut_is_current(&blend_bytes) {
+        return Ok(None);
+    }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     // An interior CGA asset written flat (before WOR-1540) has no node for a
     // clip to move, and one written before WOR-1569 turns to scene axes at

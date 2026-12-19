@@ -865,11 +865,13 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   (`blender_addon/.../relief_pom_host_foreign.py`, WOR-2528): it adds a slot
   (listed in the add-on's mesh prop `starbreaker_decal_foreign_host_slots`) and
   writes the host corner layers of that face by the same rule.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 1): written on every
-  mesh with a POM decal face; it marks the border cut and the ray binding.
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 2): written on every
+  mesh with a POM decal face; it marks the border cut, the ray binding and
+  each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
+  written as triangles.
 - A mesh asset on disk with a POM decal face but no
-  `starbreaker_decal_host_slots` or no `starbreaker_decal_host_cut` is written
-  again.
+  `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
+  not 2, is written again.
 
 ## Light Records
 

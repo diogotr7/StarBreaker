@@ -186,6 +186,32 @@ fn the_hierarchy_writer_writes_the_split() {
     assert_eq!(part.material_names[3], part.material_names[1]);
 }
 
+/// A mesh asset on disk is reused only when its cut marker says the cut
+/// parts are polygons (WOR-2582); one written with triangle parts (marker 1,
+/// WOR-2527 builds) is written again.
+#[test]
+fn a_mesh_asset_with_triangle_cut_parts_is_written_again() {
+    let stored = mesh_to_blend("decal_host", &scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    let job = BlendAssetJob {
+        blend_path: "Data/decal_host.blend".to_string(),
+        mesh_name: "decal_host".to_string(),
+        blend_key: "data/decal_host.blend".to_string(),
+    };
+    let entry = MeshDataEntry { mesh: scene(), materials: scene_mtl(), nmc: None, space: AssetSpace::Entity, parts: None };
+    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let build = |bytes: Vec<u8>| {
+        let loader = move |_: &str| Some(bytes.clone());
+        build_native_blend_asset(&job, &map, &HashMap::new(), &[], Some(&loader)).unwrap()
+    };
+    assert!(build(stored.clone()).file.is_none(), "a current asset is reused");
+
+    let needle = format!("{HOST_CUT_PROPERTY}\0");
+    let at = stored.windows(needle.len()).position(|w| w == needle.as_bytes()).unwrap();
+    let mut old = stored;
+    old[at - 20 + 120..at - 20 + 124].copy_from_slice(&1i32.to_le_bytes());
+    assert!(build(old).file.is_some(), "an asset with marker 1 is written again");
+}
+
 /// A host floor at z = 0 and a host wall at x = 2.05 beside a POM decal part
 /// 0.1 above the floor: a large triangle and a small one at the wall side (as
 /// the triangulation of a cut part makes, WOR-2531). The part binds as one
