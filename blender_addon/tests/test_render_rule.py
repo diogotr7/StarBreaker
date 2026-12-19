@@ -46,7 +46,18 @@ render_shots = _import_render_shots()
 
 
 def cycles_settings():
-    return types.SimpleNamespace(samples=4096, use_denoising=False, denoiser="OPTIX", denoising_use_gpu=False)
+    # The viewport (preview_*) values are Blender 5.3.1's defaults, weaker than the F12 ones.
+    return types.SimpleNamespace(
+        samples=4096, use_denoising=False, denoiser="OPTIX", denoising_use_gpu=False,
+        denoising_prefilter="ACCURATE", denoising_quality="HIGH", denoising_input_passes="RGB_ALBEDO_NORMAL",
+        use_preview_denoising=False, preview_denoiser="AUTO", preview_denoising_prefilter="FAST",
+        preview_denoising_quality="BALANCED", preview_denoising_input_passes="RGB_ALBEDO",
+        preview_denoising_use_gpu=False)
+
+
+def viewport_denoise(cy):
+    return (cy.use_preview_denoising, cy.preview_denoiser, cy.preview_denoising_prefilter,
+            cy.preview_denoising_quality, cy.preview_denoising_input_passes, cy.preview_denoising_use_gpu)
 
 
 class FakePrefs:
@@ -68,6 +79,31 @@ class RenderRuleTests(unittest.TestCase):
                          (64, True, "OPENIMAGEDENOISE", True))
         self.assertEqual(used, {"samples": 64, "denoise": True, "denoiser": "OPENIMAGEDENOISE",
                                 "denoiser_gpu": True})
+
+    def test_apply_leaves_the_viewport_alone(self) -> None:
+        # The exposure meter applies the rule for one render and puts back only the F12 settings.
+        cy = cycles_settings()
+        before = viewport_denoise(cy)
+        render_rule.apply_render_rule(cy, 64)
+        self.assertEqual(viewport_denoise(cy), before)
+
+    def test_match_viewport_keeps_the_scene_denoiser(self) -> None:
+        # WOR-2640: the viewport kept Blender's prefilter FAST, quality BALANCED and albedo-only passes.
+        # A package scene.blend picks OptiX for both (the exporter); opening it copies F12 to the viewport.
+        cy = cycles_settings()
+        cy.use_denoising = True
+        render_rule.match_viewport_denoise(cy)
+        self.assertEqual(viewport_denoise(cy), (True, "AUTO", "ACCURATE", "HIGH", "RGB_ALBEDO_NORMAL", False))
+        self.assertEqual((cy.samples, cy.denoiser), (4096, "OPTIX"))  # F12 is not touched
+
+    def test_match_viewport_from_factory_scene_stays_off_cpu_oidn(self) -> None:
+        # Blender 5.3.1 --factory-startup: F12 is OpenImageDenoise on the CPU, the viewport AUTO on
+        # the GPU. Copying the denoiser or GPU switch would put the viewport on CPU OIDN (slow, and
+        # it crashes the viewport on these scenes).
+        cy = cycles_settings()
+        cy.denoiser, cy.denoising_use_gpu, cy.preview_denoising_use_gpu = "OPENIMAGEDENOISE", False, True
+        render_rule.match_viewport_denoise(cy)
+        self.assertEqual((cy.preview_denoiser, cy.preview_denoising_use_gpu), ("AUTO", True))
 
     def test_the_gpu_devices_are_turned_on(self) -> None:
         # Cycles denoises on the CPU, with no message, when no GPU device is on in the preferences.

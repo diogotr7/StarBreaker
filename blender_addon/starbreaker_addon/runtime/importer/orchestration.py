@@ -26,6 +26,7 @@ from ..container_scope import container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
+from ..render_rule import match_viewport_denoise
 
 from ..constants import (
     PACKAGE_ROOT_PREFIX,
@@ -537,6 +538,7 @@ class OrchestrationMixin:
         if prefer_cycles and hasattr(self.context.scene.render, "engine"):
             self.context.scene.render.engine = "CYCLES"
             self._ensure_cycles_denoising_support()
+            match_viewport_denoise(self.context.scene.cycles)  # WOR-2640
 
         self._ensure_runtime_shared_groups()
 

@@ -27,7 +27,7 @@ def _load_ui_function(name: str):
         "SCENE_ENGINE_GLOW_ON_PROP": "starbreaker_engine_glow_on",
         "SCENE_SHARED_GLOW_PROP": "starbreaker_shared_glow_strength",
         "bpy": types.SimpleNamespace(
-            context=object(),
+            context=types.SimpleNamespace(scene=types.SimpleNamespace(cycles=None)),
             data=types.SimpleNamespace(objects=[]),
             app=types.SimpleNamespace(timers=types.SimpleNamespace(register=lambda *args, **kwargs: None)),
         ),
@@ -94,6 +94,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["_focus_loaded_package_root"] = lambda _context, package_root: focus_calls.append(package_root)
         namespace["_deferred_focus_loaded_package_root"] = lambda _root_name: None
         namespace["dirty_package_material_objects"] = lambda obj: [obj]
+        namespace["match_viewport_denoise"] = lambda _cycles: None
         namespace["refresh_materials_for_package_root"] = lambda *args, **kwargs: refresh_calls.append(args)
         namespace["start_material_load"] = lambda *args: start_calls.append(args)
         namespace["bpy"].app.timers.register = (
@@ -126,6 +127,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["_focus_loaded_package_root"] = lambda *_args: None
         namespace["_deferred_focus_loaded_package_root"] = lambda _root_name: None
         namespace["dirty_package_material_objects"] = lambda obj: [obj]
+        namespace["match_viewport_denoise"] = lambda _cycles: None
         namespace["_begin_import_progress"] = lambda *_args, **_kwargs: None
         namespace["_end_import_progress"] = lambda *_args: None
         namespace["refresh_materials_for_package_root"] = (
@@ -139,6 +141,20 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertEqual(refresh_calls, [])
+
+    def test_a_package_scene_gets_the_f12_denoise_in_the_viewport(self) -> None:
+        # WOR-2640: also with the material refresh turned off; a scene with no package is left alone.
+        for roots, expected in (([_MockObject("Root", starbreaker_package_root=True)], 1), ([], 0)):
+            prompt_timer, namespace = _load_material_refresh_prompt_timer()
+            cycles = object()
+            namespace["bpy"].context = types.SimpleNamespace(scene=types.SimpleNamespace(cycles=cycles))
+            matched: list[object] = []
+            namespace["match_viewport_denoise"] = matched.append
+            namespace["_get_prefs"] = lambda: object()
+            namespace["_should_auto_refresh_unloaded_materials_on_load"] = lambda _prefs: False
+            namespace["_loaded_package_roots"] = lambda _objects, max_depth=2, roots=roots: roots
+            prompt_timer(token=1)
+            self.assertEqual(matched, [cycles] * expected)
 
     def test_loaded_package_roots_filters_by_parent_depth(self) -> None:
         loaded_package_roots, _namespace = _load_loaded_package_roots()

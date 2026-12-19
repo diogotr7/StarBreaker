@@ -19,6 +19,7 @@ from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.lighting_mode import apply_lighting_mode
+from .runtime.render_rule import match_viewport_denoise
 from . import system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -1699,11 +1700,15 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
         return None
     context = bpy.context
     prefs = _get_prefs()
+    package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
+    cycles = getattr(context.scene, "cycles", None)
+    if package_roots and cycles is not None:
+        # Blender's viewport denoise defaults are weaker than F12's (WOR-2640).
+        match_viewport_denoise(cycles)
 
     if not _should_auto_refresh_unloaded_materials_on_load(prefs):
         return None
 
-    package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
     if package_roots:
         _focus_loaded_package_root(context, package_roots[0])
         try:

@@ -17,6 +17,14 @@ is on in the Cycles preferences, else it falls back to the CPU without a message
   preferences; returns the kind, or ``"CPU"`` when there is none.
 - ``apply_render_rule(cycles, samples, prefs)``: samples and the GPU denoiser on a scene's
   ``cycles`` settings (with ``prefs``, the GPU devices too); returns what it set, for a report.
+- ``match_viewport_denoise(cycles)``: the viewport (``preview_*``) denoise takes the F12 on/off,
+  prefilter, quality and passes. Blender's viewport defaults are weaker (prefilter Fast, quality
+  Balanced, albedo-only passes), so a viewport at 64 samples was blotchy where F12 was clean
+  (WOR-2640). The viewport denoiser and its GPU switch are not copied: Blender's F12 default is
+  OpenImageDenoise on the CPU, which is slow in the viewport and crashes it on these scenes
+  (see the exporter, ``starbreaker-blend``). The add-on runs it when a package scene opens.
+  ``apply_render_rule`` leaves the viewport alone: the exposure meter applies the rule for one
+  render and puts back only the F12 settings.
 """
 
 from __future__ import annotations
@@ -59,3 +67,16 @@ def apply_render_rule(cycles, samples=DEFAULT_SAMPLES, prefs=None) -> dict:
     # None: the caller did not pass the preferences, so the GPU state is not known here.
     return {"samples": samples, "denoise": True, "denoiser": DENOISER,
             "denoiser_gpu": None if gpu is None else gpu != "CPU"}
+
+
+_VIEWPORT_DENOISE = (
+    ("use_preview_denoising", "use_denoising"),
+    ("preview_denoising_prefilter", "denoising_prefilter"),
+    ("preview_denoising_quality", "denoising_quality"),
+    ("preview_denoising_input_passes", "denoising_input_passes"),
+)
+
+
+def match_viewport_denoise(cycles) -> None:
+    for viewport, final in _VIEWPORT_DENOISE:
+        setattr(cycles, viewport, getattr(cycles, final))
