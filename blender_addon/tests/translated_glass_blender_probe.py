@@ -7,8 +7,9 @@ down, in front of a plain world colour. Each case sets the group's inputs, rende
 4x4 image in Cycles and writes the mean linear colour. The test compares it with the
 picture of the game's forward pass: ``(transmission + refraction) * behind + emission +
 specular_weight * F0 * reflection`` at normal incidence (a ray at normal incidence is not bent). A second pane behind the first
-checks the view through a pane: a refracted view sees the next pane clear (the hand port's
-camera-ray rule); a view through the blend share stays a camera ray and sees it (the blends compound).
+checks the view through a pane: a refracted view sees the next pane's tint (the engine's
+refraction reads a back buffer that already holds the glass behind, WOR-2420); a view through
+the blend share stays a camera ray and sees it too (the blends compound).
 """
 
 from __future__ import annotations
@@ -72,7 +73,10 @@ def main() -> None:
     background = next(n for n in world.node_tree.nodes if n.bl_idname == "ShaderNodeBackground")
     background.inputs[0].default_value = (*WORLD, 1.0)
     front, back = pane(0.0), pane(-0.5)
-    bpy.ops.object.camera_add(location=(0.0, 0.0, 3.0), rotation=(0.0, 0.0, 0.0))
+    # Off the panes' diagonals: a refracted ray that starts on the edge of the plane's two
+    # triangles hits the other triangle of the same pane and sees the glass a second time, since
+    # a view through glass sees glass (WOR-2420). On the centre it cost 1/64 of the refraction (WOR-2639).
+    bpy.ops.object.camera_add(location=(0.6, 0.0, 3.0), rotation=(0.0, 0.0, 0.0))
     scene.camera = bpy.context.active_object
     scene.camera.data.type, scene.camera.data.ortho_scale = "ORTHO", 0.5
     rows = {}

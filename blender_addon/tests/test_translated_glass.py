@@ -279,7 +279,8 @@ class GlassBlenderTests(unittest.TestCase):
             "emission": [0.1, 0.2, 0.3],
             "specular": [0.04 * w for w in world],  # F0 at normal incidence, the world reflected
             "stacked": [0.25 * w for w in world],  # blend shares compound, as the engine's blends do
-            "stacked_refraction": [0.5 * w for w in world],  # the pane behind is clear to a refracted view
+            # A refracted view keeps the tint of the pane behind (WOR-2420).
+            "stacked_refraction": [0.25 * w for w in world],
         }
         for name, colour in want.items():
             with self.subTest(case=name):
