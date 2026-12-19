@@ -52,6 +52,12 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         self.assertEqual(self.report["pass"], 1)
         self.assertEqual(self.report["after"]["material"], "relief_decal__host_relief_matte_grey")
 
+    def test_a_host_that_faces_away_from_the_decal_is_not_its_host(self) -> None:
+        # WOR-2657: the ray down meets only a back face 19 mm below; the host is 30 um above.
+        triangle, distance = self.report["under_own_host"]
+        self.assertEqual(triangle, 0)
+        self.assertAlmostEqual(distance, 3e-5, delta=1e-6)
+
     def test_the_host_layers_hold_the_other_objects_values_in_its_space(self) -> None:
         self.assertFrameValues(self.report["after"]["corners"])
 

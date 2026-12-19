@@ -238,4 +238,21 @@ def palette_change(number):
 palette_change(2)
 palette_change(3)
 report["removed"] = list(importer.removed)
+
+
+def under_own_host():
+    """A decal face 30 um under its own host, with the back of another surface 19 mm below
+    (an Aurora Mk2 door lock, WOR-2657): the ray down meets only the back face, which the
+    decal cannot blend over, so the first host is the one just above."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    above = [(-1.0, -1.0, 3e-5), (1.0, -1.0, 3e-5), (0.0, 1.0, 3e-5)]  # faces +z, as the decal
+    back = [(-1.0, -1.0, -0.019), (0.0, 1.0, -0.019), (1.0, -1.0, -0.019)]  # faces -z
+    tree = BVHTree.FromPolygons(above + back, [(0, 1, 2), (3, 4, 5)], all_triangles=True)
+    hit = foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.027)
+    return None if hit is None else [hit[0], hit[1]]
+
+
+report["under_own_host"] = under_own_host()
 result_path.write_text(json.dumps(report), encoding="utf-8")

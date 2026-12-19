@@ -9,7 +9,8 @@ frame's host, not the wing paint the exporter found beside it.
 This package pass runs after every object has its materials. One world-space ray tree holds
 the host triangles of every rendered object. From each relief POM face, the same rays as the
 exporter (down the face normal, up only when the ray down meets nothing, no further than the
-face's size) find the first host. A face whose first host is another object's surface moves
+face's size; through a triangle that faces away from the decal, WOR-2657) find the first
+host. A face whose first host is another object's surface moves
 to a slot that draws the clone of that host material
 (``relief_pom_host_binding.ensure_relief_pom_host_clone``), and its corners get that surface's
 values in the ``starbreaker_decal_host_*`` layers (``HOST_LAYER_NAMES``); its own values in the
@@ -45,6 +46,11 @@ from .relief_pom_host_material import HOST_LAYER_NAMES
 #: How far a corner sample point moves toward the point inside the face, so that it lies
 #: inside the face and not on an edge shared with the host border (WOR-2594).
 _CORNER_INSET = 0.1
+
+#: How far (metres) a ray starts past a back face it went through, so that it does not meet
+#: that face again: the tree holds single-precision points, about 1 um apart at a ship's
+#: size (WOR-2657).
+_PAST_BACK_FACE = 1e-5
 
 
 def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
@@ -127,11 +133,20 @@ def _points_inside(mesh: Any, faces: set[int]) -> dict[int, Any]:
 
 def _first_host(tree: Any, point: Any, normal: Any, reach: float) -> tuple[int, float] | None:
     """(tree triangle, distance) of the first host under ``point``: down the normal, up only
-    when the ray down meets nothing, no further than ``reach``."""
+    when the ray down meets nothing, no further than ``reach``. A triangle that faces away
+    from the decal is the back of a surface, which the decal cannot blend over: the ray goes
+    on through it (WOR-2657: a door lock decal 30 um under its own host, with the back of
+    the airlock frame 19 mm below)."""
     for direction in (-normal, normal):
-        _location, _normal, index, distance = tree.ray_cast(point, direction, reach)
-        if index is not None:
-            return index, distance
+        start, gone = point, 0.0
+        while gone < reach:
+            location, hit_normal, index, distance = tree.ray_cast(start, direction, reach - gone)
+            if index is None:
+                break
+            gone += distance
+            if hit_normal.dot(normal) > 0.0:
+                return index, gone
+            start, gone = location + direction * _PAST_BACK_FACE, gone + _PAST_BACK_FACE
     return None
 
 
