@@ -16,6 +16,9 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   writer sets it, so shadow rays run the shader. EEVEE draws shadows from the light, so
   `Backfacing` on a shadow ray is the reverse of Cycles (point to light); EEVEE culls the
   light's back faces with `use_backface_culling_shadow` (Cycles ignores it) (WOR-2445).
+  To tell the engines apart in a node tree on a shadow ray: `Ray Depth` is 0 in EEVEE's shadow
+  pass and 1 or more in Cycles (Blender 5.3.1). `Ray Length` and `Incoming . True Normal` do not
+  tell them apart (WOR-2450).
 - Blender keeps 63 characters of a node label and cuts the rest silently; put long text in a custom property.
 - `Object.matrix_local` reads back from `matrix_world`: on a new object (no depsgraph update yet)
   the value just set is not returned. Keep the matrix you set; do not read it back.

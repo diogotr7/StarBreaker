@@ -1151,8 +1151,8 @@ class MaterialSettingsTests(TranslatedCase):
                     names.append(node.node_tree.name)
                     node = node.inputs["Shader"].links[0].from_socket.node
                 self.assertEqual(names, ["StarBreaker Runtime Backface Cull"] if culled else [])
-                # EEVEE renders shadows from the light, so the group's Backfacing test is the
-                # wrong way round there; EEVEE culls the light's back faces itself (WOR-2445).
+                # EEVEE renders shadows from the light; it also culls the light's back faces
+                # by itself when transparent shadows are off (WOR-2445).
                 self.assertEqual(material.use_backface_culling_shadow, culled)
 
     def test_the_backface_cull_group_drops_the_faces_that_the_engine_culls(self) -> None:
@@ -1165,16 +1165,21 @@ class MaterialSettingsTests(TranslatedCase):
         mix = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeMixShader")
         self.assertEqual(mix.inputs[2].links[0].from_socket.node.bl_idname, "ShaderNodeBsdfTransparent")
         self.assertEqual(mix.inputs[1].links[0].from_socket.node.bl_idname, "NodeGroupInput")
-        for ray, backfacing, culled in (
-            ("camera", 1.0, 1.0),
-            ("camera", 0.0, 0.0),
-            ("shadow", 0.0, 1.0),
-            ("shadow", 1.0, 0.0),
-            ("diffuse", 1.0, 0.0),
-            ("diffuse", 0.0, 0.0),
+        # EEVEE draws the shadow pass from the light, so there Backfacing means the light sees
+        # the back; it tells itself apart by Ray Depth 0 on that pass (Cycles: 1 or more).
+        for ray, depth, backfacing, culled in (
+            ("camera", 0.0, 1.0, 1.0),
+            ("camera", 0.0, 0.0, 0.0),
+            ("shadow", 1.0, 0.0, 1.0),  # Cycles
+            ("shadow", 1.0, 1.0, 0.0),
+            ("shadow", 3.0, 0.0, 1.0),
+            ("shadow", 0.0, 1.0, 1.0),  # EEVEE
+            ("shadow", 0.0, 0.0, 0.0),
+            ("diffuse", 1.0, 1.0, 0.0),
+            ("diffuse", 1.0, 0.0, 0.0),
         ):
-            with self.subTest(ray=ray, backfacing=backfacing):
-                context = fake_nodes.FakeContext(ray=ray, backfacing=backfacing)
+            with self.subTest(ray=ray, depth=depth, backfacing=backfacing):
+                context = fake_nodes.FakeContext(ray=ray, ray_depth=depth, backfacing=backfacing)
                 self.assertEqual(fake_nodes.evaluate(mix.inputs[0].links[0].from_socket, context), culled)
 
     def test_the_shadowless_wrapper_passes_bounce_rays_that_hit_the_decal_back_face(self) -> None:

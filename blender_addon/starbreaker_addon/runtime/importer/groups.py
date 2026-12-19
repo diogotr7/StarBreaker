@@ -260,9 +260,12 @@ class GroupsMixin:
         passes a back face. A shadow ray runs from the point to the light, so it
         passes a face that it sees from the FRONT: the light sees that face from
         behind. Bounce rays keep both sides (the engine has no such rays).
-        Factor: ``backfacing * (camera - shadow) + shadow``.
+        EEVEE draws its shadow pass from the light, so there ``Backfacing`` already
+        means "the light sees the back". It gives that pass ``Ray Depth`` 0, while a
+        Cycles shadow ray has 1 or more (WOR-2450 probe, Blender 5.3.1); a camera ray
+        has 0 in both. Factor: ``|backfacing - (ray_depth > 0)| * (camera + shadow)``.
         """
-        signature = "backface_cull_v1"
+        signature = "backface_cull_v2"
         name = "StarBreaker Runtime Backface Cull"
         self._invalidate_runtime_group_if_unexpected(
             name,
@@ -272,7 +275,7 @@ class GroupsMixin:
                 "NodeGroupOutput": 1,
                 "ShaderNodeLightPath": 1,
                 "ShaderNodeNewGeometry": 1,
-                "ShaderNodeMath": 2,
+                "ShaderNodeMath": 5,
                 "ShaderNodeBsdfTransparent": 1,
                 "ShaderNodeMixShader": 1,
             },
@@ -288,26 +291,35 @@ class GroupsMixin:
         nodes = group_tree.nodes
         links = group_tree.links
         light_path = nodes.new("ShaderNodeLightPath")
-        light_path.location = (-400, -200)
+        light_path.location = (-600, -200)
         geometry = nodes.new("ShaderNodeNewGeometry")
-        geometry.location = (-400, -450)
-        camera_minus_shadow = nodes.new("ShaderNodeMath")
-        camera_minus_shadow.operation = "SUBTRACT"
-        camera_minus_shadow.use_clamp = False
-        camera_minus_shadow.location = (-200, -100)
-        culled = nodes.new("ShaderNodeMath")
-        culled.operation = "MULTIPLY_ADD"
-        culled.use_clamp = False
-        culled.location = (-200, -300)
+        geometry.location = (-600, -450)
+
+        def math(operation: str, location: tuple[float, float]):
+            node = nodes.new("ShaderNodeMath")
+            node.operation = operation
+            node.use_clamp = False
+            node.location = location
+            return node
+
+        traced = math("GREATER_THAN", (-400, -200))
+        traced.inputs[1].default_value = 0.0
+        facing = math("SUBTRACT", (-200, -300))
+        facing_abs = math("ABSOLUTE", (0, -300))
+        culled_ray = math("ADD", (-200, -50))
+        culled = math("MULTIPLY", (200, -200))
         transparent = nodes.new("ShaderNodeBsdfTransparent")
-        transparent.location = (0, -200)
+        transparent.location = (200, -400)
         mix_shader = nodes.new("ShaderNodeMixShader")
-        mix_shader.location = (200, 0)
-        links.new(_output_socket(light_path, "Is Camera Ray"), camera_minus_shadow.inputs[0])
-        links.new(_output_socket(light_path, "Is Shadow Ray"), camera_minus_shadow.inputs[1])
-        links.new(_output_socket(geometry, "Backfacing"), culled.inputs[0])
-        links.new(camera_minus_shadow.outputs[0], culled.inputs[1])
-        links.new(_output_socket(light_path, "Is Shadow Ray"), culled.inputs[2])
+        mix_shader.location = (400, 0)
+        links.new(_output_socket(light_path, "Ray Depth"), traced.inputs[0])
+        links.new(_output_socket(geometry, "Backfacing"), facing.inputs[0])
+        links.new(traced.outputs[0], facing.inputs[1])
+        links.new(facing.outputs[0], facing_abs.inputs[0])
+        links.new(_output_socket(light_path, "Is Camera Ray"), culled_ray.inputs[0])
+        links.new(_output_socket(light_path, "Is Shadow Ray"), culled_ray.inputs[1])
+        links.new(facing_abs.outputs[0], culled.inputs[0])
+        links.new(culled_ray.outputs[0], culled.inputs[1])
         links.new(culled.outputs[0], mix_shader.inputs[0])
         links.new(_output_socket(group_input, "Shader"), mix_shader.inputs[1])
         links.new(transparent.outputs[0], mix_shader.inputs[2])

@@ -28,7 +28,7 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
 - **Sidedness** follows the engine (`CullMode = Back` in the camera and shadow passes): a
   material whose sidecar has `alpha_config.cull_back = true` goes through
   `StarBreaker Runtime Backface Cull` (camera rays pass its back face; shadow rays pass the
-  face the light sees from behind). Do not read `two_sided` for this: some techniques draw
+  face the light sees from behind; EEVEE's shadow pass is told apart by `Ray Depth` 0, WOR-2450). Do not read `two_sided` for this: some techniques draw
   with `CullMode = None` whatever the MTL says (HairPBR cards). Exports without `cull_back`
   keep both sides (WOR-1379).
 - **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and

@@ -63,7 +63,7 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeBsdfRefraction": ([("Color", C), ("Roughness", F), ("IOR", F), ("Normal", V)], [("BSDF", S)]),
     "ShaderNodeBsdfHair": ([("Color", C), ("Offset", F), ("RoughnessU", F), ("RoughnessV", F), ("Tangent", V)], [("BSDF", S)]),
     "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Is Transmission Ray", F), ("Is Glossy Ray", F), ("Ray Length", F),
-                                 ("Diffuse Depth", F), ("Glossy Depth", F)]),
+                                 ("Ray Depth", F), ("Diffuse Depth", F), ("Glossy Depth", F)]),
     "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
     "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
@@ -436,6 +436,9 @@ class FakeContext:
     backfacing: float = 0.0
     #: The kind of the ray that hit the point: ``camera``, ``shadow``, ``transmission`` or another (a bounce).
     ray: str = "camera"
+    #: Light Path "Ray Depth". Cycles gives a shadow ray the depth of the bounce after its
+    #: point (1 from a camera hit); EEVEE's shadow pass gives 0 (WOR-2450 probe, Blender 5.3.1).
+    ray_depth: float = 0.0
     #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
     vertex_color: tuple = (0.2, 0.05, 0.001)
     vertex_alpha: float = 0.4
@@ -570,6 +573,8 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
     if kind == "ShaderNodeLightPath":
         if socket.name == "Ray Length":
             return context.ray_length
+        if socket.name == "Ray Depth":
+            return context.ray_depth
         if socket.name in ("Diffuse Depth", "Glossy Depth"):
             return 0.0  # a camera ray, or a view through glass
         kinds = {"Is Camera Ray": "camera", "Is Shadow Ray": "shadow", "Is Transmission Ray": "transmission",

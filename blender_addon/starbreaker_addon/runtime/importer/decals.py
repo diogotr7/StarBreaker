@@ -218,11 +218,11 @@ class DecalsMixin:
         """Cull the light's back faces in EEVEE's shadow pass when the material carries
         the Backface Cull group.
 
-        EEVEE renders shadows from the light, so the group's ``Backfacing`` test is the
-        wrong way round there (Cycles traces from the point to the light). With
-        ``use_transparent_shadow`` off EEVEE never runs that branch and culls the faces
-        that the light sees from behind itself, as the engine's ``CullMode = Back``
-        shadow pass does. Cycles ignores the flag (WOR-2445).
+        EEVEE renders shadows from the light (Cycles traces from the point to the light);
+        the group tells the two apart by ``Ray Depth`` (WOR-2450). The flag makes EEVEE
+        cull the faces that the light sees from behind also with
+        ``use_transparent_shadow`` off, as the engine's ``CullMode = Back`` shadow pass
+        does. Cycles ignores the flag (WOR-2445).
         """
         if not hasattr(material, "use_backface_culling_shadow"):
             return
