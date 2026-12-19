@@ -5,7 +5,7 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **12**.
+This document is the format. Version: **13**.
 
 | Side | Code |
 |---|---|
@@ -30,9 +30,10 @@ and `uv2_step_y` (see [Mesh steps](#mesh-steps)). Version 11 adds the
 surface output `refraction` and gives `transmission` of lighting type
 `glass` only the blend share (see [Surface outputs](#surface-outputs)).
 Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
-[Pixel derivatives](#pixel-derivatives)). A
-reader of version 12 refuses an earlier version (`unknown_version`). So an
-export made with version 11 or earlier needs
+[Pixel derivatives](#pixel-derivatives)). Version 13 adds the operation
+`sample_level` (see [Operations](#operations)). A
+reader of version 13 refuses an earlier version (`unknown_version`). So an
+export made with version 12 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -341,6 +342,9 @@ Blender semantics, where the shader's result is not a finite number:
   game's DDS mips. It samples trilinear: `L = clamp(level + log2(W), 0, K)`,
   `K` the last mip, and mixes the two nearest levels by `fract(L)`
   (`runtime/importer/graph_emit_mip.py`, group `SB Mip <image>`).
+- A `sample_level` node has no texture-slot property and no pattern binding.
+  A later texture-slot swap does not rebuild its mips; the mips stay those of
+  the image at import.
 
 ## Surface outputs
 
@@ -1140,10 +1144,6 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   of making it foldable. Valid numbers and absent-source defaults keep their
   existing rules. Consumed invalid values report `input without a value`
   with the leaf name. `VARIANT_VERSION` was 7; the graph file schema was unchanged.
-- **Texture level from the footprint (WOR-2664).** An implicit-level or bias
-  read in the discard cone gets its level from the pixel derivatives
-  (`TexMode::Footprint`, `variant/level.rs`); a bias read adds its bias. The
-  key records the texture's shape. `VARIANT_VERSION` is 8.
   `shader_material_attributes <Data.p4k>` derives the numeric consumers from
   the shipped tables and audits authored sources, reporting malformed rows,
   parse errors, and unresolved layer files separately.
@@ -1151,6 +1151,15 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   11,136,537 authored source reads, no invalid source reads and no parse
   errors. There were 900 unresolved layer-file references (occurrences,
   not unique files); their resolved material values could not be checked.
+- **Texture level from the footprint (WOR-2664).** In the variant, every
+  implicit-level or bias read of a texture of known size, in a shader with
+  pixel derivatives, gets its level from those derivatives
+  (`TexMode::Footprint`, `variant/level.rs`), wherever its result goes; a
+  bias read adds its bias. The key records the texture's shape
+  (`texture_shape:<image>`) for each such read. The tidy step
+  (`tidy/vector.rs`) keeps the level only for a read in the discard cone
+  (it becomes `sample_level`); every other read stays `sample` at level 0.
+  `VARIANT_VERSION` is 8.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
