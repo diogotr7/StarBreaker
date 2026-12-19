@@ -365,7 +365,8 @@ assets (`decomposed_physics.rs`):
    "meshes": [{"entity": "me", "kind": "shaped", "vertices": 5584, "base": "mesh0_base", "normals": "mesh0_normals",
                "weld": "mesh0_weld", "moves": {"ptr": "mesh0_moves_ptr", "index": "mesh0_moves_index", "delta": "mesh0_moves_delta"}},
               {"entity": "m_hair_18", "kind": "fitted", "vertices": 63846, "base": "mesh3_base",
-               "fit": {"ptr": "mesh3_fit_ptr", "index": "mesh3_fit_index", "weight": "mesh3_fit_weight"}}],
+               "fit": {"ptr": "mesh3_fit_ptr", "index": "mesh3_fit_index", "weight": "mesh3_fit_weight"},
+               "skin": {"ptr": "mesh3_skin_ptr", "index": "mesh3_skin_index", "weight": "mesh3_skin_weight"}}],
    "joints": {"names": ["Head", "FACIAL_jaw"], "moves": {"ptr": "joints_ptr", "index": "joints_index", "delta": "joints_delta"}},
    "region_weights": "head_region_weights", "not_live": []}
   ```
@@ -389,8 +390,13 @@ assets (`decomposed_physics.rs`):
     welded, area-weighted geometric normal of `base` and of the new
     positions (as the export does). `fitted`: `base` positions and, for each
     vertex, head vertex weights (`fit`: `ptr` per vertex, `index` head
-    vertices, `weight` `<u2/65535`). Positions = `base + Σ weight · (head
-    move of index)`. The weights are a modified Shepard interpolation over
+    vertices, `weight` `<u2/65535`) and its skin weights to the moving
+    joints (`skin`: `ptr` per vertex, `index` into `joints.names`, `weight`
+    `<u2/65535`; `null` for a part with no skin, absent in an export before
+    WOR-2671). Positions = `base + Σ weight · (head move of index) + Σ skin
+    weight · (joint move of index)`: a fitted part is skinned against its own
+    bind, so the joints' offsets carry it (the head is re-bound and does not
+    take them). The fit weights are a modified Shepard interpolation over
     the 16 nearest head vertices (`character/wrap.rs`).
   - `joints`: the world offset of each moving bone's rest position from the
     base head's, by control (translations only: the face shape does not turn

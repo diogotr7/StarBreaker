@@ -14,7 +14,8 @@
 //!   normals (before the identity), weld group of each vertex (for the normal
 //!   transfer of [`super::normals`]), and its moves by control;
 //! - each fitted mesh (hair, brows, lashes, beard, scalp, eye details, the
-//!   face choices): base positions and the head vertex weights of each vertex;
+//!   face choices): base positions, the head vertex weights of each vertex
+//!   and its skin on the moving joints (it follows their offsets, WOR-2671);
 //! - each joint's world offset by control;
 //! - the head's per-vertex face part weights (slot 22: the anchor of a part);
 //! - the face parts and selectable heads ([`super::face_regions`]), the head
@@ -28,7 +29,7 @@ use starbreaker_chf::Dna;
 use starbreaker_dna::{DnaFile, NeutralMorphs};
 
 use super::face_regions::Region;
-use super::head_skin::HeadMesh;
+use super::head_skin::{BindPoseSkeleton, HeadMesh};
 use super::identity_context::HeadAssets;
 use super::items::HeadItemMesh;
 use super::wrap::HeadDeltaField;
@@ -136,6 +137,37 @@ fn moves(morphs: &NeutralMorphs, regions_per_head: usize) -> Vec<(usize, u32, [f
         .collect()
 }
 
+/// A fitted part's skin on the moving joints (`joint_index`: the index of
+/// each in `joints.names`): `ptr` per vertex, `index` joints and `weight`
+/// (`<u2/65535`). The part follows `Σ weight · joint offset`, as the rig
+/// skins it ([`super::submesh::follow_joint_offsets`]); `null` for a part
+/// with no skin weights.
+fn skin_table(arrays: &mut Arrays, p: &str, mesh: &HeadMesh, skeleton: &BindPoseSkeleton, joint_index: &HashMap<&str, u32>) -> Value {
+    let n = mesh.positions.len();
+    if mesh.joints.len() != n || mesh.weights.len() != n {
+        return Value::Null;
+    }
+    let mut ptr = vec![0u32];
+    let (mut index, mut weight) = (Vec::new(), Vec::new());
+    for vi in 0..n {
+        let hi = mesh.joints_hi.get(vi).zip(mesh.weights_hi.get(vi));
+        let all = mesh.joints[vi].into_iter().zip(mesh.weights[vi]).chain(hi.into_iter().flat_map(|(j, w)| j.iter().copied().zip(w.iter().copied())));
+        for (j, w) in all {
+            let k = skeleton.bones.get(j as usize).and_then(|b| joint_index.get(b.name.as_str()));
+            if let (Some(&k), true) = (k, w != 0.0) {
+                index.push(k);
+                weight.push(w as f64);
+            }
+        }
+        ptr.push(index.len() as u32);
+    }
+    json!({
+        "ptr": arrays.u32(&format!("{p}_skin_ptr"), &[n + 1], ptr),
+        "index": arrays.index(&format!("{p}_skin_index"), &index),
+        "weight": arrays.fraction(&format!("{p}_skin_weight"), weight.into_iter()),
+    })
+}
+
 impl HeadAssets {
     /// The face shape data of `chf`'s character with the head `items`
     /// (the parts that [`Self::rig_state`] fits to the head).
@@ -169,11 +201,11 @@ impl HeadAssets {
         };
         let head = &self.head.mesh;
         meshes.push(shaped(&mut arrays, 0, input.head_entity, head, &dna.neutral_morphs(head.positions.len())?));
-        let mut fitted: Vec<(String, &HeadMesh)> = items.iter().map(|i| (shared::stem(&i.item.geometry), &i.mesh)).collect();
+        let mut fitted: Vec<(String, &HeadMesh, &BindPoseSkeleton)> = items.iter().map(|i| (shared::stem(&i.item.geometry), &i.mesh, &i.skeleton)).collect();
         for sm in &self.submeshes {
             let entity = shared::stem(&sm.skin_path);
             if sm.deformer == cdf::DeformerKind::WdElastic {
-                fitted.push((entity, &sm.mesh));
+                fitted.push((entity, &sm.mesh, &sm.skeleton));
             } else if let Some(bytes) = &sm.dna {
                 let own = DnaFile::read(bytes)?;
                 let k = meshes.len();
@@ -185,10 +217,15 @@ impl HeadAssets {
             }
         }
 
+        // Joints first: a fitted part's skin names them.
+        let joints = self.joint_moves(&dna, bpp, num_heads)?;
+        let joint_names: Vec<String> = joints.0;
+        let joint_index: HashMap<&str, u32> = joint_names.iter().enumerate().map(|(k, n)| (n.as_str(), k as u32)).collect();
+
         // Fitted parts: the weights depend on the rest shapes only.
         let zeros = vec![[0.0f32; 3]; head.positions.len()];
         let field = HeadDeltaField::new(&head.positions, &zeros);
-        for (entity, mesh) in fitted {
+        for (entity, mesh, skeleton) in fitted {
             let k = meshes.len();
             let p = format!("mesh{k}");
             let n = mesh.positions.len();
@@ -208,11 +245,10 @@ impl HeadAssets {
                     "index": arrays.index(&format!("{p}_fit_index"), &weights.iter().flatten().map(|w| w.0).collect::<Vec<_>>()),
                     "weight": arrays.fraction(&format!("{p}_fit_weight"), weights.iter().flatten().map(|w| w.1).collect::<Vec<_>>().into_iter()),
                 },
+                "skin": skin_table(&mut arrays, &p, mesh, skeleton, &joint_index),
             }));
         }
 
-        let joints = self.joint_moves(&dna, bpp, num_heads)?;
-        let joint_names: Vec<String> = joints.0;
         let joint_block = arrays.by_control("joints", controls, joints.1);
         let region_weights = dna.region_weights_with_num_vertices(head.positions.len())?;
         let rw = arrays.f32("head_region_weights", &[head.positions.len(), bpp], region_weights);
@@ -397,6 +433,14 @@ mod tests {
             let e = worst(&head, rig.head.positions.iter().copied());
             eprintln!("  head: {:.5} mm", e * 1e3);
             assert!(e < 1e-4);
+            // Joints: base rest + Σ coef · offset = the rig's rest.
+            let mut base_bones = assets.head.skeleton.bones.clone();
+            apply::refresh_world_from_locals(&mut base_bones);
+            let names: Vec<String> = serde_json::from_value(shape.block["joints"]["names"].clone()).unwrap();
+            let start: Vec<f32> = names.iter().flat_map(|n| base_bones.iter().find(|b| &b.name == n).unwrap().world_translation).collect();
+            let joints_at = moved(&shape, &shape.block["joints"]["moves"], &start, &coef);
+            let joint_move: Vec<f32> = joints_at.iter().zip(&start).map(|(a, b)| a - b).collect();
+            let mut skinned_moves = 0usize;
             for m in &meshes[1..] {
                 let entity = m["entity"].as_str().unwrap();
                 let part = rig.parts.iter().find(|p| p.name == entity).unwrap_or_else(|| panic!("{name}: no part {entity}"));
@@ -414,6 +458,20 @@ mod tests {
                             }
                         }
                     }
+                    // The joint identity, skinned against the part's own bind (WOR-2671).
+                    let skin = &m["skin"];
+                    if !skin.is_null() {
+                        let (ptr, index, weight) = (u32s(&shape, skin["ptr"].as_str().unwrap()), u32s(&shape, skin["index"].as_str().unwrap()), f32s(&shape, skin["weight"].as_str().unwrap()));
+                        for v in 0..base.len() / 3 {
+                            for e in ptr[v] as usize..ptr[v + 1] as usize {
+                                for a in 0..3 {
+                                    let d = weight[e] * joint_move[index[e] as usize * 3 + a];
+                                    out[v * 3 + a] += d;
+                                    skinned_moves += (d.abs() > 1e-4) as usize;
+                                }
+                            }
+                        }
+                    }
                     out
                 };
                 let e = worst(&got, part.mesh.positions.iter().copied());
@@ -421,12 +479,8 @@ mod tests {
                 assert!(e < 1e-4, "{name} {entity}: {e}");
             }
 
-            // Joints: base rest + Σ coef · offset = the rig's rest.
-            let mut base_bones = assets.head.skeleton.bones.clone();
-            apply::refresh_world_from_locals(&mut base_bones);
-            let names: Vec<String> = serde_json::from_value(shape.block["joints"]["names"].clone()).unwrap();
-            let start: Vec<f32> = names.iter().flat_map(|n| base_bones.iter().find(|b| &b.name == n).unwrap().world_translation).collect();
-            let got = moved(&shape, &shape.block["joints"]["moves"], &start, &coef);
+            assert!(skinned_moves > 0, "{name}: no fitted part follows the joint identity");
+            let got = joints_at;
             let want = names.iter().map(|n| rig.rest.bones.iter().find(|b| &b.name == n).unwrap().world_translation);
             let e = worst(&got, want);
             eprintln!("  {} joints: {:.5} mm", names.len(), e * 1e3);

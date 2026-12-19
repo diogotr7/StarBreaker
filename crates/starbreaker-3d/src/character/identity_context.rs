@@ -418,6 +418,10 @@ impl HeadAssets {
     /// - Anything else: skinned against its own bind by `posed`.
     /// - CHF head `items` (hair, brows, lashes, beard, scalp — all `WD_*`):
     ///   surface-wrapped like the eye-details.
+    /// - Every wrapped part then follows the joint identity as the engine
+    ///   skins it, against its own bind: `Σ weight · joint offset` of the
+    ///   re-bound rest from the base skeleton (the hair crown rides
+    ///   `C_Skull`, WOR-2671). The head itself keeps the re-bind.
     ///
     /// Without `identity` every rigged part is skinned against its own bind
     /// and wrapped parts stay at the base head's surface.
@@ -458,6 +462,10 @@ impl HeadAssets {
         let skinned = submesh::skin_submeshes_to_head(&rigged, posed);
         if let Some(id) = identity {
             submesh::wrap_submeshes_to_head_deltas(&mut wrapped, id.head_base, id.head_deltas);
+            let offsets = submesh::joint_world_offsets(&self.head.skeleton, id.rest);
+            for (mesh, skeleton) in &mut wrapped {
+                submesh::follow_joint_offsets(mesh, skeleton, &offsets);
+            }
         }
         let pick = |&(is_wrapped, i): &(bool, usize)| {
             if is_wrapped { wrapped[i].0.clone() } else { skinned[i].clone() }

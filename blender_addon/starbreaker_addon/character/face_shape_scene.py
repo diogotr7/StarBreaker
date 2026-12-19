@@ -2,8 +2,8 @@
 
 `face_shape.py` has the maths; this module puts its result on the package's
 objects. `show(root, weights)` moves the head, eyes and teeth (positions and
-custom normals) and the visible fitted parts (hair, brows, lashes, ...): the
-live part of a slider drag. `settle(root)` does the rest once the drag ends:
+custom normals) and the visible fitted parts (hair, brows, lashes, ...: the head's
+move plus their joints' offsets): the live part of a slider drag. `settle(root)` does the rest once the drag ends:
 the head's expression shape keys (absolute positions: each moves by the
 change of the neutral face) and the hidden fitted parts (the head-wear hair
 variants, the other face choices). `apply_to_rig(root)` moves the bone rest
@@ -132,6 +132,7 @@ def show(root: bpy.types.Object, new_weights, live: bool = True) -> fs.FaceShape
     if shape is None:
         raise FaceShapeError("This character has no face shape data: export it again")
     coef = _coef(shape, new_weights)
+    joint_move = fs.joint_moves(shape, coef)
     head_move = None
     for mesh in shape.meshes:
         if mesh.kind == "shaped":
@@ -145,7 +146,7 @@ def show(root: bpy.types.Object, new_weights, live: bool = True) -> fs.FaceShape
             continue
         objects = [o for o in mesh_objects(root, mesh) if not live or o.visible_get()]
         if objects:
-            positions = fs.fitted_positions(shape, mesh, head_move)
+            positions = fs.fitted_positions(shape, mesh, head_move, joint_move)
             for obj in objects:
                 _write_positions(obj, positions)
     root[PROP_WEIGHTS] = json.dumps(new_weights)

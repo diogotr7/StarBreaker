@@ -93,7 +93,11 @@ def synthetic_shape(fs):
              "base": w.put("mesh1_base", np.array(fitted_base, dtype=np.float32), "<f4"),
              "fit": {"ptr": w.put("mesh1_fit_ptr", [0, 2, 3], "<u4"),
                      "index": w.put("mesh1_fit_index", [2, 0, 1], "<u2"),
-                     "weight": w.put("mesh1_fit_weight", [0.75, 0.25, 1.0], "<u2/65535")}},
+                     "weight": w.put("mesh1_fit_weight", [0.75, 0.25, 1.0], "<u2/65535")},
+             # vertex 0 skinned 0.5 to the jaw, vertex 1 to no moving joint.
+             "skin": {"ptr": w.put("mesh1_skin_ptr", [0, 1, 1], "<u4"),
+                      "index": w.put("mesh1_skin_index", [0], "<u2"),
+                      "weight": w.put("mesh1_skin_weight", [0.5], "<u2/65535")}},
         ],
         "joints": {"names": ["jaw"], "moves": w.by_control("joints", controls, [(1 * PARTS + 0, 0, [0, 0.25, 0])])},
         "region_weights": w.put("head_region_weights", np.array(
@@ -155,6 +159,16 @@ class FaceShapeTests(unittest.TestCase):
         got = self.fs.fitted_positions(self.shape, self.shape.mesh("hair"), move)
         np.testing.assert_allclose(got[0], [0.5 + 0.25, 0.5, 0.1 + 0.75], atol=1e-4)
         np.testing.assert_allclose(got[1], [2, 3, 2], atol=1e-4)
+
+    def test_fitted_mesh_follows_its_skin_weighted_joint_offsets(self) -> None:
+        # WOR-2671: a fitted part is skinned against its own bind, so the identity's joint
+        # offsets carry it on top of the head move.
+        coef = self.fs.coefficients(self.fs.dna_matrix([[(1, 1.0)], [], []], HEADS))
+        head_move = np.zeros((4, 3))
+        joint_move = self.fs.joint_moves(self.shape, coef)
+        got = self.fs.fitted_positions(self.shape, self.shape.mesh("hair"), head_move, joint_move)
+        np.testing.assert_allclose(got[0], [0.5, 0.5 + 0.125, 0.1], atol=1e-4)
+        np.testing.assert_allclose(got[1], [2, 2, 2], atol=1e-4)
 
     def test_joint_offsets(self) -> None:
         coef = self.fs.coefficients(self.fs.dna_matrix([[(1, 1.0)], [], []], HEADS))
