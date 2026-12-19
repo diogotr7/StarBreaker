@@ -29,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, VECTOR, GraphInput, Op, Ref, ShaderGraph
+from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, SAMPLE_OPS, VECTOR, GraphInput, Op, Ref, ShaderGraph
 
 #: Field of a submaterial record that connects the material to its graph.
 SIDECAR_FIELD = "shader_graph"
@@ -235,9 +235,10 @@ class StageSocket:
     """One input or output of a stage group.
 
     ``key``: ``("data", input)``, ``("sample", op id, output)``,
-    ``("op", op id, output)``, ``("input", mesh attribute input)`` or
+    ``("op", op id, output)``, ``("input", mesh attribute input)``,
     ``("uv", op id)`` (the coordinate of a material texture read, in Blender's
-    convention)."""
+    convention) or ``("level", op id)`` (the footprint level of a
+    ``sample_level`` read)."""
 
     name: str
     value_type: str
@@ -254,11 +255,13 @@ class Stage:
 
 @dataclass(frozen=True)
 class MaterialSample:
-    """An Image Texture node in the tree of the material."""
+    """An Image Texture node in the tree of the material, or for a ``sample_level``
+    the mip group of its image (``importer/graph_emit_mip.py``) with its ``level``."""
 
     op: Op
     encoding: str
     uv: Source
+    level: Source | None = None
 
 
 @dataclass(frozen=True)
@@ -275,7 +278,7 @@ def plan_graph(graph: ShaderGraph) -> GraphPlan:
     regions = {region.name: region for region in graph.regions}
 
     def is_material_sample(op: Op) -> bool:
-        return op.op == "sample" and inputs[op.texture].input_class == "texture"
+        return op.op in SAMPLE_OPS and inputs[op.texture].input_class == "texture"
 
     def is_signed(op: Op) -> bool:
         return inputs[op.texture].encoding == "signed"
@@ -285,6 +288,8 @@ def plan_graph(graph: ShaderGraph) -> GraphPlan:
             return inputs[key[1]].value_type
         if key[0] == "uv":
             return VECTOR
+        if key[0] == "level":
+            return FLOAT
         if key[0] == "sample":
             return VECTOR if key[2] == "color" else FLOAT
         op = ops[key[1]]
@@ -297,9 +302,9 @@ def plan_graph(graph: ShaderGraph) -> GraphPlan:
         if key[0] in ("data", "input"):
             return key[1]
         op = ops[key[1]]
-        base = op.label or (op.texture if op.op == "sample" else op.id)
-        if key[0] == "uv":
-            return f"{base} UV"
+        base = op.label or (op.texture if op.op in SAMPLE_OPS else op.id)
+        if key[0] in ("uv", "level"):
+            return f"{base} {'UV' if key[0] == 'uv' else 'Level'}"
         return f"{base} {key[2].title()}" if key[2] else base
 
     # Operations that a surface output needs.
@@ -363,10 +368,14 @@ def plan_graph(graph: ShaderGraph) -> GraphPlan:
             return passed_through(early[op.id] + 1, key, key)
         return key
 
-    def uv_source(op: Op) -> Any:
-        ref = op.args[0]
-        if ref.kind == "input" and inputs[ref.value].attribute in UV_ATTRIBUTES:
+    def uv_source(op: Op, index: int = 0) -> Any:
+        """The pending source of operand ``index`` of a material texture read: 0 the
+        coordinate (``uv``), 1 the level of a ``sample_level`` (``level``)."""
+        ref = op.args[index]
+        if index == 0 and ref.kind == "input" and inputs[ref.value].attribute in UV_ATTRIBUTES:
             return ("attribute", inputs[ref.value].attribute)
+        if index == 1 and ref.kind in (FLOAT, VECTOR):
+            return ("const", ref.value)
         stage = early[op.id]
         if ref.kind == "op":
             source = ops[ref.value]
@@ -376,12 +385,12 @@ def plan_graph(graph: ShaderGraph) -> GraphPlan:
                 need(stage, ("op", source.id, ref.output), export(stage_of[source.id], ("op", source.id, ref.output)))
         elif ref.kind == "input" and inputs[ref.value].input_class in MATERIAL_DATA_CLASSES:
             need(stage, ("data", ref.value), ("data", ref.value))
-        return export(stage, ("uv", op.id))
+        return export(stage, ("uv" if index == 0 else "level", op.id))
 
-    samples: list[tuple[Op, Any]] = []
+    samples: list[tuple[Op, Any, Any]] = []
     for op in live_ops:
         if is_material_sample(op):
-            samples.append((op, uv_source(op)))
+            samples.append((op, uv_source(op), uv_source(op, 1) if op.op == "sample_level" else None))
             continue
         stage = stage_of[op.id]
         stage_ops.setdefault(stage, []).append(op)
@@ -425,7 +434,10 @@ def plan_graph(graph: ShaderGraph) -> GraphPlan:
     return GraphPlan(
         graph,
         tuple(stages),
-        tuple(MaterialSample(op, inputs[op.texture].encoding, resolve(pending)) for op, pending in samples),
+        tuple(
+            MaterialSample(op, inputs[op.texture].encoding, resolve(uv), None if level is None else resolve(level))
+            for op, uv, level in samples
+        ),
         {name: resolve(pending) for name, pending in outputs.items()},
     )
 

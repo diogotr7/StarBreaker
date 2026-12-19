@@ -66,7 +66,7 @@ from ..constants import (
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
     SCENE_TRANSLATED_PARALLAX_PROP,
 )
-from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
+from ..shader_graph import FLOAT, SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
     PALETTE_ENTRY_DECALS,
@@ -86,6 +86,7 @@ from ..shader_graph_plan import (
     plan_graph,
 )
 from .graph_emit import UV_LAYERS, ensure_graph_groups, needs_pixel_driver_refresh, set_socket_value
+from .graph_emit_mip import ensure_mip_group
 from .graph_layout import arrange
 from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
@@ -363,13 +364,24 @@ class TranslatedMixin(MissingDataMixin):
         texture_slots = slot_textures(submaterial.raw)
         sample_nodes = {}
         for sample in graph_plan.samples:
+            source_input = data_input(graph, sample.op.texture)
+            image = self._translated_image(files[sample.op.texture], source_input)
+            slot_name = texture_slots.get(sample.op.texture)
+            if sample.level is not None:
+                # A `sample_level` read (WOR-2664): the mip group of the image, made at import.
+                # It has no texture slot mark and no live pattern binding: a later image change
+                # (`PROP_TEXTURE_SLOT` swaps, face patterns) would not make its mip chain again.
+                chosen = self._chosen_pattern_image(submaterial, material_path, slot_name, source_input) if slot_name else None
+                node = nodes.new("ShaderNodeGroup")
+                node.node_tree = ensure_mip_group(chosen if chosen is not None else image)
+                node.label = sample.op.label or sample.op.texture
+                sample_nodes[sample.op.id] = node
+                continue
             node = nodes.new("ShaderNodeTexImage")
             node.extension = "REPEAT"
-            source_input = data_input(graph, sample.op.texture)
-            node.image = self._translated_image(files[sample.op.texture], source_input)
+            node.image = image
             node.label = sample.op.label or sample.op.texture
             sample_nodes[sample.op.id] = node
-            slot_name = texture_slots.get(sample.op.texture)
             if slot_name:
                 node[PROP_TEXTURE_SLOT] = slot_name
                 chosen = self._chosen_pattern_image(submaterial, material_path, slot_name, source_input)
@@ -423,6 +435,8 @@ class TranslatedMixin(MissingDataMixin):
                 connect(socket.source, node.inputs[index], socket.value_type)
         for sample in graph_plan.samples:
             connect(sample.uv, sample_nodes[sample.op.id].inputs[0], VECTOR)
+            if sample.level is not None:
+                connect(sample.level, sample_nodes[sample.op.id].inputs[1], FLOAT)
         lighting = nodes.new("ShaderNodeGroup")
         lighting.node_tree = ensure_to_principled_group(graph.lighting_type)
         compat_class = COMPAT_LIGHTING_TYPES.get(graph.lighting_type)
