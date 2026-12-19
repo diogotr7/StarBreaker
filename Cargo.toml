@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "cli", "app/src-tauri", "mcp"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.4.0"
 
 # Dev builds: basic optimizations for tolerable debug performance.
 # Line tables only (WOR-1681): backtraces keep file:line, full variable/type
