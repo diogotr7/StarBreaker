@@ -9,6 +9,7 @@
 //!
 //! So each grammar ships in `grammar/cache-<version>.txt`, bound to its
 //! version, one per game build in use (LIVE and PTU; [`SUPPORTED_CACHE_VERSIONS`]).
+//! A cache version whose table is proven unchanged maps onto an existing file.
 //! [`for_cache_version`] hands out the grammar of exactly that version and
 //! refuses every other one; there is no fallback and no guessing.
 //!
@@ -71,8 +72,14 @@ impl Grammar {
 }
 
 /// Cache version words with a shipped grammar, oldest first: 0x00B222BE
-/// (4.10) and 0x00CC58EA (5.0). The bins of one build all carry one word.
-pub const SUPPORTED_CACHE_VERSIONS: [u32; 2] = [0x00B2_22BE, 0x00CC_58EA];
+/// (4.10), 0x00CC58EA (5.0 PTU, P4 13405004) and 0x00CC82FA (5.0 PTU, P4
+/// 13461600). The bins of one build all carry one word.
+pub const SUPPORTED_CACHE_VERSIONS: [u32; 3] = [0x00B2_22BE, 0x00CC_58EA, 0x00CC_82FA];
+
+/// Index into [`SHIPPED_TEXT`] for each entry of [`SUPPORTED_CACHE_VERSIONS`].
+/// A new cache version whose keyword table is proven unchanged reuses the
+/// table it was checked against (grammar/README.md, "Provenance").
+const GRAMMAR_OF_VERSION: [usize; 3] = [0, 1, 1];
 
 const SHIPPED_TEXT: [&str; 2] =
     [include_str!("../grammar/cache-00b222be.txt"), include_str!("../grammar/cache-00cc58ea.txt")];
@@ -81,8 +88,9 @@ const SHIPPED_TEXT: [&str; 2] =
 /// version and those this build supports.
 pub fn for_cache_version(version: u32) -> Result<&'static Grammar, ShaderCacheError> {
     static SHIPPED: [OnceLock<Grammar>; 2] = [OnceLock::new(), OnceLock::new()];
-    let Some(i) = SUPPORTED_CACHE_VERSIONS.iter().position(|&v| v == version) else {
-        return Err(ShaderCacheError::UnsupportedCacheVersion { found: version, supported: SUPPORTED_CACHE_VERSIONS });
+    let Some(v) = SUPPORTED_CACHE_VERSIONS.iter().position(|&v| v == version) else {
+        return Err(ShaderCacheError::UnsupportedCacheVersion { found: version, supported: &SUPPORTED_CACHE_VERSIONS });
     };
+    let i = GRAMMAR_OF_VERSION[v];
     Ok(SHIPPED[i].get_or_init(|| Grammar::parse(SHIPPED_TEXT[i]).expect("the shipped grammar files are well formed")))
 }

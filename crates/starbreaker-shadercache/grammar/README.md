@@ -48,6 +48,19 @@ end marker is id 419. Two independent checks give the same table:
 
 With this table every one of the 401 shader bins of that build decodes.
 
+Cache version 0x00CC82FA (5.0 PTU patch, `sc-alpha-5.0.0`, version 5.0.205,
+P4 change 13461600) uses `cache-00cc58ea.txt` unchanged (`GRAMMAR_OF_VERSION` in
+`src/grammar.rs`). The cache version word changed but the keyword table did not:
+
+- `grammar_align` from the 4.10.2 LIVE build (0x00B222BE) to this build pairs 273
+  keyword ids with no conflict, and the offset grows exactly at the three 5.0
+  insertion points above (+1 from `ShadowsDefaultDisabled`, +2 after
+  `ForcePixelMotionVectors`, +3 after `TechniqueVisibilityBuffer`), nowhere else.
+- The client's parser keyword pool, diffed against the 4.10.2 client's, gains
+  exactly `SupportsSlimInstancing`, `ForcePixelMotionVectorsHighSpec` and
+  `TechniqueSSRMask` at the same neighbours; nothing else is added or reordered.
+- With this table every one of the 401 shader bins of that build decodes.
+
 An earlier 5.0 PTU build (P4 change 13392454, cache version 0x00C84D0C) had the
 first two insertions only. It was shipped for one day and replaced when that PTU
 build was patched; no build in use has it.
@@ -60,7 +73,9 @@ refuses them. To move forward:
 1. recover that build's table: run `grammar_align` against the newest shipped
    build, and confirm each insertion against the new client's keyword order;
 2. add `cache-<newversion>.txt` (same format, same header) and its version to
-   `SUPPORTED_CACHE_VERSIONS` and `SHIPPED_TEXT` in `src/grammar.rs`;
+   `SUPPORTED_CACHE_VERSIONS`, `GRAMMAR_OF_VERSION` and `SHIPPED_TEXT` in
+   `src/grammar.rs`; if step 1 shows the table unchanged, add only the version and
+   point `GRAMMAR_OF_VERSION` at the existing file;
 3. run `cargo test -p starbreaker-shadercache`, then decode every bin of the new
    build with `hlsl::decode` and confirm none is refused.
 

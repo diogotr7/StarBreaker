@@ -160,6 +160,16 @@ fn the_5_0_grammar_is_the_4_10_grammar_with_three_inserted_keywords() {
 }
 
 #[test]
+fn the_5_0_patch_cache_version_keeps_the_5_0_keyword_table() {
+    // 0x00CC82FA (5.0 PTU, P4 13461600) registers the same keywords at the same
+    // ids as 0x00CC58EA (grammar/README.md, "Provenance").
+    let a = grammar::for_cache_version(0x00CC_58EA).expect("5.0");
+    let b = grammar::for_cache_version(0x00CC_82FA).expect("5.0 patch");
+    assert_eq!(a.ids(), b.ids());
+    assert!(a.ids().into_iter().all(|id| a.get(id) == b.get(id)));
+}
+
+#[test]
 fn other_cache_versions_are_refused() {
     let other = NEWEST ^ 0x0100_0000;
     let err = grammar::for_cache_version(other).expect_err("must refuse");
@@ -167,7 +177,7 @@ fn other_cache_versions_are_refused() {
         matches!(
             err,
             ShaderCacheError::UnsupportedCacheVersion { found, supported }
-                if found == other && supported == SUPPORTED_CACHE_VERSIONS
+                if found == other && supported == SUPPORTED_CACHE_VERSIONS.as_slice()
         ),
         "got {err:?}"
     );
