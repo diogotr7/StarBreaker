@@ -1,10 +1,18 @@
 # illum_opacity_at_most_alpha_test.tsv
 
-Provenance: extracted from the LIVE `Data.p4k` of 4 Dec 2026 (all `.mtl`
-files). Filter: `Shader="Illum"`, no `DECAL` in `StringGenMask`,
-`Opacity < 1`, `Opacity <= AlphaTest`. Columns: file, submaterial
-(`None`: the file has one material with no `Name`), `Opacity`,
-`AlphaTest`. 131 rows.
+WOR-2645 regenerated this fixture from LIVE `Data.p4k` on 19 Dec 2026
+(version `5.0.205.33738`, build `d3a8a3b1-7ae2-45b7-a0e7-771fe5ae2de2`).
+The scan parsed all 26,607 `.mtl` files and found 130 qualifying rows.
+The female `f_fp_visor.mtl` disappeared from the archive. The only
+`fp_visor` material in this build is the male `m_fp_visor.mtl`, which
+already had a row. The census found no new qualifying rows. The export
+test expects 126 exports and four jitter refusals.
+
+Scan for `Shader="Illum"` with no `DECAL` in `StringGenMask` and authored
+`Opacity` and `AlphaTest` values where `Opacity < 1` and
+`Opacity <= AlphaTest`. Write the file path, submaterial name (`None` for
+a single unnamed material), `Opacity`, and `AlphaTest`. Format the numbers
+as 32-bit floats and sort the rows.
 
 The engine draws these materials in the transparent forward pass of
 `Illum` (`IlluminationPS`). With the alpha test, `frag_basic` clips
@@ -22,9 +30,9 @@ filter above to a new build and replace the rows.
 
 ## Pixel clipping and static export are separate contracts (WOR-1018)
 
-Rechecked against LIVE on 5 Dec 2026 after WOR-987. All 131 rows still fit
-this fixture. Of these, 82 have static diffuse UVs and export. The other
-49 have an animated `TexSlot1` modifier: 39 scroll (movement mode 2), four
+Rechecked the original 4 Dec 2026 fixture against LIVE on 5 Dec after
+WOR-987. All 131 rows still fit. Of these, 82 have static diffuse UVs and
+export. The other 49 have an animated `TexSlot1` modifier: 39 scroll (movement mode 2), four
 jitter (movement mode 3), five rotate continuously (rotation mode 2), and one
 oscillates its rotation (rotation mode 3). Five scrolling rows animate both
 axes. These counts describe this extracted fixture, not production rules.
@@ -51,7 +59,7 @@ other regressions, so the integration test checks the authored animation
 mode, unavailable matrix, exact refusal, and the 82/49 partition.
 
 `src/shader_graph/illum_transparent_tests.rs` keeps the numerical clipping
-checks for **all 131 rows**, including the 49 refused exports, and the two
+checks for every fixture row, including refused exports, and the two
 console layers. It specializes the selected pixel shader with arbitrary
 pixel-stage inputs and unorm texture reads. It does not bind the vertex
 stage, alter a material/TexMod, or supply a matrix. The independent pixel

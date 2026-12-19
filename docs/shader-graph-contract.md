@@ -1044,10 +1044,9 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
   A pixel shader that clips at the material's current opacity does not by
   itself make an animated UV exportable: opacity and alpha test remain live,
   and the complete graph still reads that UV. The Illum clipping fixture
-  checks all 131 pixel shaders separately from exportability (82
-  static exports, 49 named animated-matrix refusals on LIVE, 5 Dec 2026;
-  since WOR-1111, 127 exports, the 45 moving ones read `time`, and 4 jitter
-  refusals).
+  checks each listed pixel shader separately from exportability. Since
+  WOR-1111, graphs with deterministic UV motion read `time`, and the
+  exporter refuses UV jitter with a named cause.
   See `crates/starbreaker-3d/tests/fixtures/illum_opacity_at_most_alpha_test.notes.md`
   for the engine evidence and the two test contracts (WOR-1018).
   On the material re-probe, a structural affine proof recognizes sums and

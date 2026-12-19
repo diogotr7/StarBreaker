@@ -48,9 +48,9 @@ fn pixel_variant(
 
 
 /// Each `Illum` submaterial that is not a decal and has `Opacity < 1` and
-/// `Opacity <= AlphaTest` (the fixture, extracted from the LIVE data of
-/// 4 Dec 2026: see its notes) has a graph that discards each pixel where the
-/// diffuse alpha is below 1. With `Opacity < AlphaTest` it discards each
+/// `Opacity <= AlphaTest` (see the fixture's provenance notes) has a graph
+/// that discards each pixel where the diffuse alpha is below 1.
+/// With `Opacity < AlphaTest` it discards each
 /// pixel. With `Opacity == AlphaTest` and a diffuse alpha of 1 the game keeps
 /// the pixel (`clip` keeps 0), so that case is not checked. The test also
 /// checks that each row still fits the rule in the data at hand. `None`: the
@@ -89,7 +89,7 @@ fn each_illum_pixel_shader_whose_opacity_is_at_most_its_alpha_test_draws_nothing
             }
         }
     }
-    assert_eq!(rows.len(), 131);
+    assert_eq!(rows.len(), 130);
     assert!(wrong.is_empty(), "{} of {} rows:\n{}", wrong.len(), rows.len(), wrong.join("\n"));
 }
 

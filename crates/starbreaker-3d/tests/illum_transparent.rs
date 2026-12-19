@@ -11,7 +11,7 @@
 //! and one with no alpha test that blends at its opacity (`Screen Effects`, 0.5).
 //!
 //! The pixel-stage tests in `src/shader_graph/illum_transparent_tests.rs`
-//! check clipping for all 131 rows with arbitrary pixel inputs. This export
+//! check clipping for every fixture row with arbitrary pixel inputs. This export
 //! test also checks the UV bindings: a diffuse matrix that moves with time
 //! reads the graph's `time` input (WOR-1111), and a jitter (a random offset)
 //! gives the named refusal, even when the pixel shader clips at the current
@@ -70,9 +70,9 @@ fn reads_time(variant: &Variant) -> bool {
 }
 
 /// Each `Illum` submaterial that is not a decal and has `Opacity < 1` and
-/// `Opacity <= AlphaTest` (the fixture, extracted from the LIVE data of
-/// 4 Dec 2026: see its notes) exports, its UV reading the `time` input when
-/// its diffuse matrix moves, or refuses a jitter (a random UV offset, WOR-1111).
+/// `Opacity <= AlphaTest` (see the fixture's provenance notes) exports,
+/// its UV reading the `time` input when its diffuse matrix moves, or
+/// refuses a jitter (a random UV offset, WOR-1111).
 /// Each exported graph discards each pixel where the
 /// diffuse alpha is below 1. With `Opacity < AlphaTest` it discards each
 /// pixel. With `Opacity == AlphaTest` and a diffuse alpha of 1 the game keeps
@@ -120,8 +120,8 @@ fn illum_opacity_fixture_exports_moving_uvs_and_refuses_random_uv_offsets() {
             }
         }
     }
-    assert_eq!(rows.len(), 131);
-    assert_eq!((exported, refused), (127, 4), "fixture UV classes changed; see its provenance notes");
+    assert_eq!(rows.len(), 130);
+    assert_eq!((exported, refused), (126, 4), "fixture UV classes changed; see its provenance notes");
     assert!(wrong.is_empty(), "{} of {} rows:\n{}", wrong.len(), rows.len(), wrong.join("\n"));
 }
 
