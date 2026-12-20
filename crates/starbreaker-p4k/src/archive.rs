@@ -171,6 +171,36 @@ impl<'a> P4kArchive<'a> {
         }
     }
 
+    pub fn data_offset_in_file(file: &std::fs::File, entry: &P4kEntry) -> Result<u64, P4kError> {
+        use crate::posread::pread_exact;
+
+        if !entry.has_local_header {
+            return Ok(entry.offset);
+        }
+
+        let mut header_buf = [0u8; size_of::<LocalFileHeader>()];
+        pread_exact(file, &mut header_buf, entry.offset)?;
+        let local_header: LocalFileHeader = *zerocopy::FromBytes::ref_from_bytes(&header_buf)
+            .map_err(|_| {
+                P4kError::Parse(starbreaker_common::ParseError::InvalidLayout(
+                    "LocalFileHeader".to_string(),
+                ))
+            })?;
+
+        let sig = local_header.signature;
+        if sig != LOCAL_FILE_SIGNATURE && sig != LOCAL_FILE_CIG_SIGNATURE {
+            return Err(P4kError::InvalidSignature {
+                expected: LOCAL_FILE_SIGNATURE,
+                got: sig,
+            });
+        }
+
+        Ok(entry.offset
+            + size_of::<LocalFileHeader>() as u64
+            + local_header.file_name_length as u64
+            + local_header.extra_field_length as u64)
+    }
+
     /// Read and decompress an entry using positional reads on a borrowed
     /// `&File`.
     ///
@@ -180,31 +210,7 @@ impl<'a> P4kArchive<'a> {
     pub fn read_from_file_at(file: &std::fs::File, entry: &P4kEntry) -> Result<Vec<u8>, P4kError> {
         use crate::posread::pread_exact;
 
-        let data_offset = if entry.has_local_header {
-            let mut header_buf = [0u8; size_of::<LocalFileHeader>()];
-            pread_exact(file, &mut header_buf, entry.offset)?;
-            let local_header: LocalFileHeader = *zerocopy::FromBytes::ref_from_bytes(&header_buf)
-                .map_err(|_| {
-                P4kError::Parse(starbreaker_common::ParseError::InvalidLayout(
-                    "LocalFileHeader".to_string(),
-                ))
-            })?;
-
-            let sig = local_header.signature;
-            if sig != LOCAL_FILE_SIGNATURE && sig != LOCAL_FILE_CIG_SIGNATURE {
-                return Err(P4kError::InvalidSignature {
-                    expected: LOCAL_FILE_SIGNATURE,
-                    got: sig,
-                });
-            }
-
-            entry.offset
-                + size_of::<LocalFileHeader>() as u64
-                + local_header.file_name_length as u64
-                + local_header.extra_field_length as u64
-        } else {
-            entry.offset
-        };
+        let data_offset = Self::data_offset_in_file(file, entry)?;
 
         let mut raw = vec![0u8; entry.compressed_size as usize];
         pread_exact(file, &mut raw, data_offset)?;
