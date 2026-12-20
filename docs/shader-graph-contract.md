@@ -1462,7 +1462,8 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     a copy of the packed base layer of its index, words and image indices
     (`copy` of `WearLayerN` is `BaseLayerN`).
   - The report names a missing layer only when its rule is assumed (note
-    `assumed`); the `LayerBlend_V2` rules are the engine's (note `engine`).
+    `assumed`); the `LayerBlend_V2` and `HardSurface` rules are the
+    engine's (note `engine`).
   - Not modelled: a base entry with `Path=""` but authored attributes (the
     engine applies its `TintColor`, `GlossMult` and so on over the default
     parameters; the export drops the entry, so the graph uses the empty
@@ -1470,8 +1471,18 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     packer takes the default parameters whenever the entry has no loaded
     material, so this is probably the same; not checked: the graph keeps
     the cause `layer_file`).
-  `HardSurface` and `Organic` have no such rule: the hand-made shader gives
-  no value for a missing layer, and the decision is with the owner
+  `HardSurface` has its own engine rule, read statically from the LIVE
+  `StarCitizen.exe` 5.0.205.33738 of 2026-12-18 (WOR-2705):
+  `SRenderShaderResources::MT_UpdateConstants` zeroes each layer slot of
+  the material block (`Primary`, `Wear`, `Secondary`), packs it only when
+  the material has a layer of that name (by CRC), and stores it either
+  way. A missing layer therefore has 8 zero words: not the `LayerBlend_V2`
+  default layer, not a copy. The table holds this as a `default_layer`
+  whose sources are all 0, with a `missing_layers` rule (no `copy`) for
+  each slot. Its images are the `absent` values of `layer_textures`, as
+  for any default layer; the image rule of this family was not read.
+  `Organic` has no such rule: the hand-made shader gives no value for a
+  missing layer, and the decision is with the owner
   ([WOR-924](/WOR/issues/WOR-924)).
 - **Spec map average (WOR-2136).** When a layer material has a `TexSlot6`
   spec map, the engine bakes the average brightness in that file's

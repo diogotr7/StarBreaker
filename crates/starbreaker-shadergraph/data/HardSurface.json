@@ -57,6 +57,15 @@
       {"name": "TintSpecular", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 1}}
     ]
   },
+  "missing_layers": {
+    "Primary": {"why": "engine: a layer slot of the material block whose layer the material does not have gets 8 zero words, not a default layer and not a copy (SRenderShaderResources::MT_UpdateConstants, StarCitizen.exe LIVE 5.0.205.33738 of 2026-12-18, read statically on WOR-2705; see default_layer)."},
+    "Wear": {"why": "engine: a layer slot of the material block whose layer the material does not have gets 8 zero words, not a default layer and not a copy (SRenderShaderResources::MT_UpdateConstants, StarCitizen.exe LIVE 5.0.205.33738 of 2026-12-18, read statically on WOR-2705; see default_layer)."},
+    "Secondary": {"why": "engine: a layer slot of the material block whose layer the material does not have gets 8 zero words, not a default layer and not a copy (SRenderShaderResources::MT_UpdateConstants, StarCitizen.exe LIVE 5.0.205.33738 of 2026-12-18, read statically on WOR-2705; see default_layer)."}
+  },
+  "default_layer": {
+    "sources": {"material.Diffuse": [0.0, 0.0, 0.0], "layer.TintColor": [0.0, 0.0, 0.0], "param.DetailDiffuse": [0.0], "material.Specular": [0.0, 0.0, 0.0], "param.DetailBump": [0.0], "param.LayerTiling": [0.0], "layer.UVTiling": [0.0], "param.DetailTiling": [0.0], "material.Shininess": [0.0], "layer.GlossMult": [0.0], "param.SubsurfaceScattering": [0.0], "param.WearDirtBlendFalloff": [0.0], "param.ShadingModel": [0.0], "param.WearDiffuseColor": [0.0, 0.0, 0.0], "layer.WearTint": [0.0, 0.0, 0.0], "param.DetailGloss": [0.0], "param.WearSpecularColor": [0.0, 0.0, 0.0], "param.WearGlossiness": [0.0], "layer.WearGloss": [0.0], "layer.HeightScale": [0.0], "layer.HeightBias": [0.0], "layer.PaletteTint": [0.0], "param.TintMode": [0.0]},
+    "engine": "engine: StarCitizen.exe LIVE 5.0.205.33738 (build of 2026-12-18), read statically on WOR-2705. SRenderShaderResources::MT_UpdateConstants walks the named layer slots of the shader (loop at 0x140c3b600). For each slot it zeroes a 32-byte buffer, finds the material's layer by the CRC of the slot name, and only when there is one packs it (0x14066c1e0, which tail-jumps to the word packer 0x14066bc90, the same packer as LayerBlend_V2). It then stores the buffer at the slot's register whether or not a layer was found (0x140c3b6b3). So a missing layer has 8 zero words: it is not the LayerBlend_V2 default layer (that one is the work of the LayerBlend_V2 packer 0x140bb3f40, not of this loop) and not a copy. The same code is in the build of 2026-11-25 (loop 0x140bad870, packer 0x14060d1f0, word packer 0x14060cca0). Every source here is 0 so that each word packs to 0; Padding_TintIdx is 0 (palette entry 0, no tint). The images of such a layer are not part of this rule: they are the absent values of layer_textures, with their own notes."
+  },
   "palette": {
     "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
     "words": {
