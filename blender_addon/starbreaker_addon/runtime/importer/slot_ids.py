@@ -80,6 +80,13 @@ def _index_by_name(
     if record is not None:
         return record.index
     candidates = by_name_all.get(canonical)
+    if not candidates:
+        # .mtl names are case-insensitive: a mesh shared between ships can carry another
+        # .mtl's spelling (Ironclad turret `Decal_Branding` vs `decal_branding`, WOR-2725).
+        folded = canonical.casefold()
+        candidates = [
+            record for key, records in by_name_all.items() if key.casefold() == folded for record in records
+        ]
     if candidates:
         # Several source records share the name: the name does not decide the ID.
         # Kept from the earlier name mapping: the candidate nearest the slot.

@@ -154,6 +154,14 @@ class PaintSwitchKeepsMtlIdTests(unittest.TestCase):
         self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, -1, "", "NoDraw")])
         self.assertEqual(obj.material_slots[1].material.name, "built_-1")
 
+    def test_placeholder_name_matches_the_sidecar_without_case(self) -> None:
+        # WOR-2725: the Ironclad turret's placeholder says `Trim`, its sidecar says `trim`.
+        obj = _object([FakeMaterial("ship_ext_mtl_Trim_04")], DEFAULT_SIDECAR)
+
+        built = _rebuild(obj)
+
+        self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface")])
+
     def test_built_material_with_no_id_is_left_alone(self) -> None:
         # The NoDraw fallback is for unbuilt placeholders only: a slot whose material
         # already carries its submaterial record keeps that material.
