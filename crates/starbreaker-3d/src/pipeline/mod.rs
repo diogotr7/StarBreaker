@@ -45,6 +45,7 @@ pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;
 pub(crate) mod entity_export;
+mod bone_placement;
 mod geometry_variant;
 pub(crate) use self::entity_export::*;
 mod weapon_assembly;
@@ -385,8 +386,6 @@ impl ReadSibling for P4kSiblingReader<'_> {
 /// P4k:      `Data\Objects\Ships\AEGS\file.skin` (backslashes, `Data\` prefix)
 ///
 /// Case mismatch is handled by `entry_case_insensitive` on the P4k side.
-/// Transform a mesh's vertices by a skeleton bone's world transform (rotation + translation).
-/// Used for CA_BONE CDF attachments that are authored in bone-local space.
 pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
     // Some DataCore paths already include a "Data/" prefix — strip it to avoid "Data\Data\".
     let clean = path

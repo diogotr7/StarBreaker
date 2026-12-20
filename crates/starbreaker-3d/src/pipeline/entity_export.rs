@@ -7,6 +7,8 @@
 //! Mesh helpers: `load_nmc_and_material`, `load_single_mesh`, `rebase_mesh_submeshes_to_bone_space`.
 //! CDF exports synthesize a skeleton-backed NMC when merged skin attachments
 //! reference bone indices that the primary CGF's NMC does not cover.
+//! A `CA_BONE` part is placed by its CDF placement attributes
+//! (`super::bone_placement`) and rigidly bound to its bone.
 //! Public types: `GeometryPart`, `ResolvedGeometry`.
 
 use starbreaker_datacore::error::QueryError;
@@ -19,6 +21,7 @@ use crate::mtl;
 use crate::nmc;
 use crate::types::MaterialTextures;
 
+use super::bone_placement::BonePlacement;
 use super::default_pose::apply_default_animation_pose_for_skel;
 use super::{
     ExportFormat, ExportKind, ExportOptions, MaterialMode, PngCache, bone_world_transform,
@@ -307,7 +310,7 @@ fn load_geometry_parts(
                         .iter()
                         .find(|b| b.name.eq_ignore_ascii_case(bone_name))
                     {
-                        transform_mesh_by_bone(&mut extra_mesh, bone);
+                        transform_mesh_by_bone(&mut extra_mesh, bone, &part.placement);
                     }
                 }
                 mesh.merge_from(extra_mesh);
@@ -374,10 +377,10 @@ pub(crate) fn load_skeleton(
     Vec::new()
 }
 
-/// Move a CA_BONE attachment into its bone's frame and bind it rigidly to
-/// that bone.
-fn transform_mesh_by_bone(mesh: &mut crate::Mesh, bone: &crate::skeleton::Bone) {
-    let world = bone_world_transform(bone);
+/// Move a CA_BONE attachment to its default-pose placement on its bone
+/// ([`BonePlacement::world`]) and bind it rigidly to that bone.
+fn transform_mesh_by_bone(mesh: &mut crate::Mesh, bone: &crate::skeleton::Bone, placement: &BonePlacement) {
+    let world = placement.world(bone_world_transform(bone));
     mesh.transform(glam::Affine3A::from_mat4(world));
     mesh.skin = Some(crate::mesh_rig::Skin::rigid(&bone.name, mesh.positions.len()));
 }
@@ -451,6 +454,8 @@ pub(crate) struct GeometryPart {
     pub(crate) bone_name: Option<String>,
     /// Material override from CDF attachment. Takes priority over the DataCore material.
     pub(crate) material_override: Option<String>,
+    /// The CDF attachment's default placement (used with `bone_name`).
+    pub(crate) placement: BonePlacement,
 }
 
 /// Result of resolving a geometry path — all mesh parts plus optional skeleton.
@@ -474,6 +479,7 @@ pub(crate) fn resolve_geometry_files(
                 path: geometry_path.to_string(),
                 bone_name: None,
                 material_override: None,
+                placement: BonePlacement::default(),
             }],
             skeleton_path: None,
         });
@@ -513,7 +519,7 @@ pub(crate) fn parse_character_definition(
                     // `.cga`/`.cgf` model as an object with its own mesh (an
                     // FPS LMG): that mesh is the primary part.
                     if is_mesh_model(file) {
-                        parts.insert(0, GeometryPart { path: file.to_string(), bone_name: None, material_override: None });
+                        parts.insert(0, GeometryPart { path: file.to_string(), bone_name: None, material_override: None, placement: BonePlacement::default() });
                     }
                 }
             }
@@ -537,6 +543,7 @@ pub(crate) fn parse_character_definition(
                                 .get("Material")
                                 .filter(|s| !s.is_empty())
                                 .map(|s| s.to_string()),
+                            placement: BonePlacement::from_attributes(&attrs, geometry_path)?,
                         });
                     }
                 }
@@ -776,6 +783,63 @@ mod tests {
         assert_eq!(parsed.skeleton_path.as_deref(), Some("objects/w/rifle.chr"));
     }
 
+    /// WOR-2724: a `CA_BONE` attachment's default placement comes from its
+    /// CDF `Rotation`/`Position` (model space) and `RelRotation`/`RelPosition`
+    /// (bone space); each component is read only when present.
+    #[test]
+    fn a_cdf_bone_attachment_reads_its_default_placement() {
+        let cdf = crate::test_xml::encode(
+            r#"<CharacterDefinition><Model File="s.chr"/><AttachmentList>
+            <Attachment Type="CA_BONE" AName="a" Binding="a.cgf" Rotation="0.99999994,0,0,0" RelPosition="0,0,0" BoneName="b"/>
+            <Attachment Type="CA_BONE" AName="c" Binding="c.cgf" Position="1,2,3" RelRotation="0,0,0,1" BoneName="b"/>
+            </AttachmentList></CharacterDefinition>"#,
+        );
+        let parsed = parse_character_definition("p.cdf", &cdf).unwrap();
+        let a = &parsed.parts[0].placement;
+        assert_eq!(a.rotation, Some(glam::Quat::from_xyzw(0.0, 0.0, 0.0, 0.99999994)));
+        assert_eq!((a.position, a.rel_rotation, a.rel_position), (None, None, Some(glam::Vec3::ZERO)));
+        let c = &parsed.parts[1].placement;
+        assert_eq!(c.position, Some(glam::Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(c.rel_rotation, Some(glam::Quat::from_xyzw(0.0, 0.0, 1.0, 0.0)), "w,x,y,z order");
+        assert_eq!((c.rotation, c.rel_position), (None, None));
+    }
+
+    /// WOR-2724: the ATLS IKTI emblems carry an identity model-space
+    /// `Rotation` and a zero `RelPosition`: in the default pose they sit at
+    /// the bone's position in the model's orientation, not turned by the bone
+    /// (which floated them off the suit). Still rigidly bound to the bone.
+    #[test]
+    fn a_model_space_rotation_is_not_turned_by_the_bone() {
+        let mut mesh = tangent_triangle();
+        let placement = BonePlacement {
+            rotation: Some(glam::Quat::IDENTITY),
+            rel_position: Some(glam::Vec3::ZERO),
+            ..Default::default()
+        };
+        transform_mesh_by_bone(&mut mesh, &rotated_bone("knee"), &placement);
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        assert!(close(mesh.positions[1], [11.0, 0.0, 0.0]), "{:?}", mesh.positions[1]);
+        let skin = mesh.skin.expect("rigid skin to the bone");
+        assert_eq!(skin.joint_names, vec!["knee".to_string()]);
+    }
+
+    /// A model-space `Position` without `RelPosition` is where the part sits;
+    /// a `RelRotation` turns it in the bone's frame.
+    #[test]
+    fn model_space_position_and_bone_space_rotation_compose() {
+        let mut mesh = tangent_triangle();
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let placement = BonePlacement {
+            position: Some(glam::Vec3::new(0.0, 5.0, 0.0)),
+            rel_rotation: Some(glam::Quat::from_xyzw(0.0, 0.0, h, h)),
+            ..Default::default()
+        };
+        transform_mesh_by_bone(&mut mesh, &rotated_bone("hand"), &placement);
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        // bone 90 deg about Z then 90 more: +X maps to -X.
+        assert!(close(mesh.positions[1], [-1.0, 5.0, 0.0]), "{:?}", mesh.positions[1]);
+    }
+
     fn rotated_bone(name: &str) -> crate::skeleton::Bone {
         // 90 degrees about +Z, at (10, 0, 0); quaternion stored [w, x, y, z]
         let h = std::f32::consts::FRAC_1_SQRT_2;
@@ -818,7 +882,7 @@ mod tests {
     #[test]
     fn transform_mesh_by_bone_moves_tangents_and_binds_the_bone() {
         let mut mesh = tangent_triangle();
-        transform_mesh_by_bone(&mut mesh, &rotated_bone("hand"));
+        transform_mesh_by_bone(&mut mesh, &rotated_bone("hand"), &BonePlacement::default());
         let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
         assert!(close(mesh.positions[1], [10.0, 1.0, 0.0]), "{:?}", mesh.positions[1]);
         let t = mesh.tangents.as_ref().unwrap()[0];
