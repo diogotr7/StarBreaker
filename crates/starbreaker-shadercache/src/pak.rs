@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use starbreaker_p4k::{MappedP4k, P4kArchive, P4kEntry, parse_entries_in_range};
@@ -42,22 +41,46 @@ pub fn read_pak_entries(
     read_pak_entries_in(&MappedP4k::open(p4k)?, entry_name)
 }
 
+fn open_embedded_pak(
+    p4k: &MappedP4k,
+    entry: &P4kEntry,
+) -> Result<(File, u64, u64), ShaderCacheError> {
+    if entry.compression_method != 0 {
+        return Err(ShaderCacheError::UnsupportedCompression(
+            entry.compression_method,
+        ));
+    }
+    if entry.is_encrypted {
+        return Err(ShaderCacheError::MalformedZip(
+            "encrypted embedded shader pak is not supported",
+        ));
+    }
+    let file = OpenOptions::new().read(true).open(p4k.path())?;
+    let base = P4kArchive::data_offset_in_file(&file, entry)?;
+    Ok((file, base, entry.compressed_size))
+}
+
 /// [`read_pak_entries`] from a `Data.p4k` that is already open.
 pub fn read_pak_entries_in(
     p4k: &MappedP4k,
     entry_name: &str,
 ) -> Result<Vec<(String, Vec<u8>)>, ShaderCacheError> {
     let entry = pak_entry(p4k, entry_name)?;
-    let mut file = OpenOptions::new().read(true).open(p4k.path())?;
-    let mut header = [0u8; 30];
-    file.seek(SeekFrom::Start(entry.offset))?;
-    file.read_exact(&mut header)?;
-    let name_len = u16::from_le_bytes([header[26], header[27]]) as u64;
-    let extra_len = u16::from_le_bytes([header[28], header[29]]) as u64;
-    let base = entry.offset + 30 + name_len + extra_len;
+    if entry.compression_method != 0 || entry.is_encrypted {
+        let bytes = p4k.read(entry)?;
+        let pak = P4kArchive::from_bytes(&bytes)?;
+        let mut out = Vec::with_capacity(pak.entries().len());
+        for e in pak.entries() {
+            if !e.name.ends_with('/') {
+                out.push((e.name.clone(), pak.read(e)?));
+            }
+        }
+        return Ok(out);
+    }
 
+    let (file, base, size) = open_embedded_pak(p4k, entry)?;
     let mut reader = file.try_clone()?;
-    let entries = parse_entries_in_range(&mut reader, base, entry.compressed_size, None)?;
+    let entries = parse_entries_in_range(&mut reader, base, size, None)?;
 
     let mut out = Vec::with_capacity(entries.len());
     for e in &entries {
@@ -169,17 +192,8 @@ impl ShaderPak {
     /// [`ShaderPak::open_in_p4k`] from a `Data.p4k` that is already open.
     pub fn open_in_mapped(p4k: &MappedP4k) -> Result<Self, ShaderCacheError> {
         let entry = pak_entry(p4k, VULKAN_PAK)?;
-
-        // The pak is stored uncompressed, so its ZIP starts right after the
-        // entry's local header.
-        let mut file = OpenOptions::new().read(true).open(p4k.path())?;
-        let mut header = [0u8; 30];
-        file.seek(SeekFrom::Start(entry.offset))?;
-        file.read_exact(&mut header)?;
-        let name_len = u16::from_le_bytes([header[26], header[27]]) as u64;
-        let extra_len = u16::from_le_bytes([header[28], header[29]]) as u64;
-        let base = entry.offset + 30 + name_len + extra_len;
-        Self::build(file, base, entry.compressed_size)
+        let (file, base, size) = open_embedded_pak(p4k, entry)?;
+        Self::build(file, base, size)
     }
 
     /// Every indexed permutation.
