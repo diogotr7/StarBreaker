@@ -4573,12 +4573,13 @@ pub(crate) fn mesh_asset_relative_path(
 }
 
 /// The mesh asset path of the normalized source file `source`. A character definition (`.cdf`, named only by
-/// physics-enabled GLB exports) merges its attachments and their colliders into its model, so its asset takes a
-/// `_cdf` stem suffix: a same-stem `.cga` / `.cgf` in the same folder (LIVE: `argo_atls_ikti`) is a different asset.
+/// physics-enabled GLB exports) merges its attachments and their colliders into its model, so its asset is a
+/// different one from a same-stem `.cga` / `.cgf` in the same folder (LIVE: `argo_atls_ikti`). Its stem ends
+/// `_LOD<n>_cdf`: every other mesh asset's stem ends `_LOD<n>`, so no mesh source of any name claims a CDF's path.
 fn mesh_asset_path_for_source(source: &str, lod: u32, format: ExportFormat) -> String {
     let is_cdf = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cdf"));
     let base = replace_extension(source, mesh_asset_extension(format));
-    let suffix = if is_cdf { format!("_cdf_LOD{lod}") } else { format!("_LOD{lod}") };
+    let suffix = if is_cdf { format!("_LOD{lod}_cdf") } else { format!("_LOD{lod}") };
     insert_stem_suffix(&base, &suffix)
 }
 
@@ -7114,16 +7115,23 @@ mod tests {
     fn a_cdf_and_a_same_stem_cga_do_not_reuse_each_others_mesh_asset() {
         // LIVE has argo_atls_ikti.cdf and argo_atls_ikti.cga in one folder; a physics-enabled GLB export names the
         // CDF's asset (its model plus attachments and their colliders) by the CDF.
+        // No mesh source claims a CDF's path either, whatever its stem (`part_cdf.cga`, `part_LOD0_cdf.cga`).
         let cdf = "Data/Objects/Ships/Test/part.cdf";
-        let cga = "Data/Objects/Ships/Test/part.cga";
         let path = |source| mesh_asset_path_for_source(source, 0, ExportFormat::Glb);
-        for (first, second) in [(cga, cdf), (cdf, cga)] {
-            let existing: HashSet<String> = [path(first).to_ascii_lowercase()].into();
-            assert!(existing_asset_set_contains(Some(&existing), &path(first)), "{first} reuses its own asset");
-            assert!(!existing_asset_set_contains(Some(&existing), &path(second)), "{second} after {first}: {}", path(second));
+        for cga in [
+            "Data/Objects/Ships/Test/part.cga",
+            "Data/Objects/Ships/Test/part_cdf.cga",
+            "Data/Objects/Ships/Test/part_LOD0_cdf.cga",
+            "Data/Objects/Ships/Test/PART.CGA",
+        ] {
+            for (first, second) in [(cga, cdf), (cdf, cga)] {
+                let existing: HashSet<String> = [path(first).to_ascii_lowercase()].into();
+                assert!(existing_asset_set_contains(Some(&existing), &path(first)), "{first} reuses its own asset");
+                assert!(!existing_asset_set_contains(Some(&existing), &path(second)), "{second} after {first}: {}", path(second));
+            }
         }
-        assert_eq!(path(cga), "Data/Objects/Ships/Test/part_LOD0.glb", "a model's path is unchanged");
-        assert_eq!(path(cdf), "Data/Objects/Ships/Test/part_cdf_LOD0.glb");
+        assert_eq!(path("Data/Objects/Ships/Test/part.cga"), "Data/Objects/Ships/Test/part_LOD0.glb", "a model's path is unchanged");
+        assert_eq!(path(cdf), "Data/Objects/Ships/Test/part_LOD0_cdf.glb");
     }
 
     #[test]
