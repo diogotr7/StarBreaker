@@ -801,6 +801,10 @@ class OrchestrationMixin:
                     # The exporter's placeholder, named after a submaterial the source sidecar
                     # has no record of. The exporter drops only NoDraw and hidden submaterials,
                     # so the .mtl hides it; left alone it renders plain white (WOR-2725).
+                    print(
+                        f"StarBreaker: no .mtl ID for slot {slot_index} of {obj.name}; "
+                        f"placeholder {slot_material.name!r} built as NoDraw"
+                    )
                     submaterial = hidden_submaterial(-1, None)
                 else:
                     source_submaterial = source_submaterials_by_index.get(mapped_index)

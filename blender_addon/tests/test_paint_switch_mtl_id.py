@@ -154,6 +154,19 @@ class PaintSwitchKeepsMtlIdTests(unittest.TestCase):
         self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, -1, "", "NoDraw")])
         self.assertEqual(obj.material_slots[1].material.name, "built_-1")
 
+    def test_built_material_with_no_id_is_left_alone(self) -> None:
+        # The NoDraw fallback is for unbuilt placeholders only: a slot whose material
+        # already carries its submaterial record keeps that material.
+        built_material = FakeMaterial(
+            "ship_ext:custom", **{PROP_SUBMATERIAL_JSON: json.dumps({"submaterial_name": "custom"})}
+        )
+        obj = _object([FakeMaterial("ship_ext:trim"), built_material], DEFAULT_SIDECAR)
+
+        built = _rebuild(obj)
+
+        self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface")])
+        self.assertIs(obj.material_slots[1].material, built_material)
+
 
 if __name__ == "__main__":
     unittest.main()
