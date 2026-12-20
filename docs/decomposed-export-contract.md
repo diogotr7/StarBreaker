@@ -183,7 +183,11 @@ assets (`decomposed_physics.rs`):
 - A character definition (`.cdf`, CryXmlB) carries no physics chunk: its mesh asset gets the physics of each
   attachment's `Binding` file (in 4.10.2 all 148 distinct `CA_BONE` `.cgf` / `.cga` parts of the 1 703 `.cdf`
   carry `StatObjPhysics`). Physics-enabled GLB exports use the CDF path to name the asset, so CDFs that
-  share a primary mesh can carry distinct attachments. A merged `CA_BONE` part's records sit under the glTF node of its `BoneName`.
+  share a primary mesh can carry distinct attachments; the stem takes a `_cdf` suffix
+  (`<stem>_cdf_LOD<n>.glb`), so a same-stem `.cga` / `.cgf` in the same folder (LIVE: `argo_atls_ikti`) keeps
+  its own asset. When the CDF's model is a `.cga` / `.cgf`, the GLB's nodes are that model's kept NMC nodes and
+  its records land on them as for a plain mesh asset (a movable node's colliders follow it); its records carry
+  the model file as `source`. A merged `CA_BONE` part's records sit under the glTF node of its `BoneName`.
   When the CDF authors a placement, a `$physics_attachment` child holds the same offset as the rigid render
   part. Recreated NMC nodes keep their local matrices and whole-object records sit on a matrix-less
   `$physics_object` child. A part without a matching bone sits in the object's frame as above. Each record

@@ -4565,17 +4565,21 @@ pub(crate) fn mesh_asset_relative_path(
     lod: u32,
     format: ExportFormat,
 ) -> String {
-    let extension = mesh_asset_extension(format);
-    let base = if geometry_path.is_empty() {
-        format!(
-            "Data/generated/{}{}",
-            sanitize_identifier(fallback_name),
-            extension
-        )
-    } else {
-        replace_extension(&normalize_source_path(p4k, geometry_path), extension)
-    };
-    insert_stem_suffix(&base, &format!("_LOD{lod}"))
+    if geometry_path.is_empty() {
+        let base = format!("Data/generated/{}{}", sanitize_identifier(fallback_name), mesh_asset_extension(format));
+        return insert_stem_suffix(&base, &format!("_LOD{lod}"));
+    }
+    mesh_asset_path_for_source(&normalize_source_path(p4k, geometry_path), lod, format)
+}
+
+/// The mesh asset path of the normalized source file `source`. A character definition (`.cdf`, named only by
+/// physics-enabled GLB exports) merges its attachments and their colliders into its model, so its asset takes a
+/// `_cdf` stem suffix: a same-stem `.cga` / `.cgf` in the same folder (LIVE: `argo_atls_ikti`) is a different asset.
+fn mesh_asset_path_for_source(source: &str, lod: u32, format: ExportFormat) -> String {
+    let is_cdf = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cdf"));
+    let base = replace_extension(source, mesh_asset_extension(format));
+    let suffix = if is_cdf { format!("_cdf_LOD{lod}") } else { format!("_LOD{lod}") };
+    insert_stem_suffix(&base, &suffix)
 }
 
 fn material_sidecar_relative_path(
@@ -7104,6 +7108,22 @@ mod tests {
             export_gobo_as_exr(&p4k, &datacore_style, 0).is_some(),
             "BC6H gobo '{datacore_style}' must export as EXR when addressed in DataCore path style"
         );
+    }
+
+    #[test]
+    fn a_cdf_and_a_same_stem_cga_do_not_reuse_each_others_mesh_asset() {
+        // LIVE has argo_atls_ikti.cdf and argo_atls_ikti.cga in one folder; a physics-enabled GLB export names the
+        // CDF's asset (its model plus attachments and their colliders) by the CDF.
+        let cdf = "Data/Objects/Ships/Test/part.cdf";
+        let cga = "Data/Objects/Ships/Test/part.cga";
+        let path = |source| mesh_asset_path_for_source(source, 0, ExportFormat::Glb);
+        for (first, second) in [(cga, cdf), (cdf, cga)] {
+            let existing: HashSet<String> = [path(first).to_ascii_lowercase()].into();
+            assert!(existing_asset_set_contains(Some(&existing), &path(first)), "{first} reuses its own asset");
+            assert!(!existing_asset_set_contains(Some(&existing), &path(second)), "{second} after {first}: {}", path(second));
+        }
+        assert_eq!(path(cga), "Data/Objects/Ships/Test/part_LOD0.glb", "a model's path is unchanged");
+        assert_eq!(path(cdf), "Data/Objects/Ships/Test/part_cdf_LOD0.glb");
     }
 
     #[test]
