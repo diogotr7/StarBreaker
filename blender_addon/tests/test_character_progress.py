@@ -177,6 +177,15 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(self.results(), [("INFO", "Added Bob to the scene.")])
         self.assertIn(p._expire, self.bpy.app.timers.registered)
 
+    def test_begin_on_blender_without_global_areas(self):
+        # Blender 5.1's `Window` has no `global_areas` (5.3 has it); the build must still start
+        # (WOR-2677: AttributeError on every Character Builder build in 5.1).
+        screen_area = self.wm.windows[0].screen.areas[0]
+        self.wm.windows[0] = SimpleNamespace(screen=self.wm.windows[0].screen)
+        self.progress.begin("build", "Exporting the character")
+        self.assertTrue(self.progress.running("build"))
+        self.assertEqual(screen_area.redraws, 1)
+
     def test_result_line_goes_after_its_time(self):
         p = self.progress
         p.begin("build", "x")

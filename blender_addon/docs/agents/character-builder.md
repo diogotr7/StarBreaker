@@ -66,7 +66,9 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   pass `outfit=True` (`panel._start`): the file's own outfit, or the scene keeps an old undersuit that the
   Armour section shows as an empty slot (WOR-2365, `tests/test_character_new_outfit.py`).
 - Progress of a StarBreaker call (WOR-1912, `character/progress.py`): the status bar is a window's
-  `global_areas` entry, not in `screen.areas`: tag it too or it keeps old text. `self.report` in an
+  `global_areas` entry, not in `screen.areas`: tag it too or it keeps old text. `Window.global_areas`
+  is missing in Blender 5.1 (present in 5.3): read it with `getattr`, or every build fails there
+  (WOR-2677). `self.report` in an
   operator that Python calls (also from a timer) prints only, with no banner: show results yourself.
   Shots: `tests/character_progress_screens.py` (a real armour swap).
 - Outfit calls run in parallel (WOR-1918): `operators.start_build(key=...)`, one key per call;
