@@ -81,9 +81,11 @@ def running(key: str) -> bool:
 
 def _redraw() -> None:
     """Redraw every area. The status bar is a window's global area: it is not in
-    `screen.areas`, and without this it keeps the old text until the mouse moves."""
+    `screen.areas`, and without this it keeps the old text until the mouse moves.
+    `Window.global_areas` is new in the Python API (5.1 lacks it, 5.3 has it); the add-on
+    supports Blender from 4.2, so an older window redraws its screen areas only."""
     for window in getattr(bpy.context.window_manager, "windows", []):
-        for area in [*window.screen.areas, *window.global_areas]:
+        for area in [*window.screen.areas, *getattr(window, "global_areas", ())]:
             area.tag_redraw()
 
 
