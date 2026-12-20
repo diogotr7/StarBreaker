@@ -10,21 +10,29 @@
 //! moves with that node (an animated door leaf); otherwise it sits on a `$physics_object` child of the first content
 //! root whose matrix undoes that root's, so its frame is the object's. A record whose node name gives a collision
 //! class ([`crate::physics_class`]) carries it as `class`. A CryXmlB character definition (`.cdf`) has no chunks:
-//! [`attach_character_physics`] adds its attachments' physics, a `CA_BONE` part's in its bone's glTF node, each
-//! record carrying its part file as `source`. Contract: docs/decomposed-export-contract.md.
+//! [`attach_character_physics`] adds its attachments' physics in the same CDF placement frame as the
+//! render part, with each record carrying its part file as `source`. Contract: docs/decomposed-export-contract.md.
 use crate::error::Error;
 use crate::ivo::physics::{PhysicsEntry, PhysicsGeometry, read_physics};
 use crate::nmc::{NmcNode, NodeMeshCombo};
+use crate::pipeline::{bone_placement::BonePlacement, bone_world_transform};
+use crate::skeleton::Bone;
 use serde_json::{Value, json};
 use starbreaker_p4k::MappedP4k;
 
 /// The GLB with the physics of `geometry_path` attached; unchanged when the source carries none.
-pub(crate) fn attach_source_physics(p4k: &MappedP4k, geometry_path: &str, nmc: Option<&NodeMeshCombo>, glb: Vec<u8>) -> Result<Vec<u8>, Error> {
+pub(crate) fn attach_source_physics(
+    p4k: &MappedP4k,
+    geometry_path: &str,
+    nmc: Option<&NodeMeshCombo>,
+    bones: &[Bone],
+    glb: Vec<u8>,
+) -> Result<Vec<u8>, Error> {
     let mut read = |path: &str| -> Result<Option<Vec<u8>>, Error> {
         let Some(entry) = p4k.entry_case_insensitive(&crate::pipeline::datacore_path_to_p4k(path)) else { return Ok(None) };
         p4k.read(entry).map(Some).map_err(|e| Error::Other(format!("{path}: {e}")))
     };
-    attach_physics_from(&mut read, geometry_path, nmc, glb)
+    attach_physics_from(&mut read, geometry_path, nmc, bones, glb)
 }
 
 /// [`attach_source_physics`] over `read` (a DataCore-style path to the file's bytes, `None` when absent).
@@ -32,11 +40,12 @@ pub(crate) fn attach_physics_from(
     read: &mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, Error>,
     geometry_path: &str,
     nmc: Option<&NodeMeshCombo>,
+    bones: &[Bone],
     glb: Vec<u8>,
 ) -> Result<Vec<u8>, Error> {
     let Some(bytes) = read(geometry_path)? else { return Ok(glb) };
     if starbreaker_cryxml::is_cryxmlb(&bytes) {
-        return attach_character_physics_from(read, geometry_path, &bytes, glb);
+        return attach_character_physics_from(read, geometry_path, &bytes, bones, glb);
     }
     match read_physics(&bytes).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))? {
         Some(entries) if !entries.is_empty() => {
@@ -55,33 +64,42 @@ fn attach_character_physics_from(
     read: &mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, Error>,
     geometry_path: &str,
     bytes: &[u8],
+    bones: &[Bone],
     glb: Vec<u8>,
 ) -> Result<Vec<u8>, Error> {
     let character = crate::pipeline::parse_character_definition(geometry_path, bytes)?;
     let mut parts = Vec::new();
-    for part in character.parts {
+    for (index, part) in character.parts.into_iter().enumerate() {
         let Some(part_bytes) = read(&part.path)? else { continue };
         let entries = read_physics(&part_bytes).map_err(|e| Error::Other(format!("{geometry_path}: {}: {e}", part.path)))?;
         if let Some(entries) = entries.filter(|e| !e.is_empty()) {
             let source = crate::nmc::parse_nmc_full(&part_bytes).map(|(nodes, _)| nodes);
-            parts.push(AttachmentPhysics { path: part.path, bone: part.bone_name, entries, source });
+            // The primary mesh is loaded directly. Only the merged parts are placed on bones.
+            parts.push(AttachmentPhysics {
+                path: part.path,
+                bone: part.bone_name.filter(|_| index != 0),
+                placement: part.placement,
+                entries,
+                source,
+            });
         }
     }
     if parts.is_empty() {
         return Ok(glb);
     }
-    attach_character_physics(glb, &parts).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))
+    attach_character_physics(glb, &parts, bones).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))
 }
 
 /// The physics of one character attachment's file.
-pub(crate) struct AttachmentPhysics {
+struct AttachmentPhysics {
     /// The attachment's `Binding`; records carry it as `source`.
-    pub path: String,
+    path: String,
     /// The `BoneName` a `CA_BONE` attachment is rigidly bound to.
-    pub bone: Option<String>,
-    pub entries: Vec<PhysicsEntry>,
+    bone: Option<String>,
+    placement: BonePlacement,
+    entries: Vec<PhysicsEntry>,
     /// The part file's NMC (physics keys index it); none of its nodes are in the character's GLB.
-    pub source: Option<Vec<NmcNode>>,
+    source: Option<Vec<NmcNode>>,
 }
 
 /// Where a source's dropped NMC roots and its `$physics_object` hang.
@@ -89,21 +107,37 @@ pub(crate) struct AttachmentPhysics {
 enum Anchor {
     /// The first content root, its matrix undone: the object's frame.
     Object,
-    /// A glTF node whose frame is the source's (a bone a `CA_BONE` attachment is bound to).
+    /// A glTF node whose frame is the source's (the attachment frame under the bone).
     Node(usize),
 }
 
-/// Add each attachment's records to a character's mesh-asset GLB. A part bound to a bone sits in that bone's
-/// glTF node (matched by name, case-insensitively, as `load_geometry_parts` matches skeleton bones): the frame its
-/// rigid render vertices move with. A part on no bone, or on a bone the GLB lacks (whose render vertices the merge
-/// leaves unmoved), sits in the object's frame.
-pub(crate) fn attach_character_physics(glb: Vec<u8>, parts: &[AttachmentPhysics]) -> Result<Vec<u8>, Error> {
+/// Add each attachment's records to a character's mesh-asset GLB. A bone-bound
+/// part uses its CDF placement under the bone. An unbound part uses the object's frame.
+fn attach_character_physics(
+    glb: Vec<u8>,
+    parts: &[AttachmentPhysics],
+    bones: &[Bone],
+) -> Result<Vec<u8>, Error> {
     let (mut root, mut bin) = split_glb(&glb)?;
+    let render_nodes = root["nodes"].as_array().map_or(0, Vec::len);
     for part in parts {
-        let bone_node = part.bone.as_deref().and_then(|bone| {
-            root["nodes"].as_array()?.iter().position(|n| n["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(bone)))
+        let bone = part.bone.as_deref().and_then(|name| {
+            bones.iter().find(|bone| bone.name.eq_ignore_ascii_case(name))
         });
-        let anchor = bone_node.map_or(Anchor::Object, Anchor::Node);
+        let anchor = bone.and_then(|bone| {
+            let node = root["nodes"].as_array()?.iter().take(render_nodes).position(|node| {
+                node["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(&bone.name))
+            })?;
+            if part.placement == BonePlacement::default() {
+                return Some(Anchor::Node(node));
+            }
+            // The mesh merge bakes this same model-space placement into the
+            // vertices. Convert it to a local matrix for the physics children.
+            let bone_world = bone_world_transform(bone);
+            let offset = bone_world.inverse() * part.placement.world(bone_world);
+            let child = json!({"name": "$physics_attachment", "matrix": offset.to_cols_array()});
+            Some(Anchor::Node(push_child_node(&mut root, node, child)))
+        }).unwrap_or(Anchor::Object);
         let source = part.source.as_deref().unwrap_or(&[]);
         let mut aligned = vec![None; source.len()];
         add_records(&mut root, &mut bin, &part.entries, source, &mut aligned, anchor, Some(&part.path))
@@ -228,12 +262,7 @@ fn gltf_node(root: &mut Value, source: &[NmcNode], aligned: &mut [Option<usize>]
     };
     let mut json_node = json!({"name": node.name});
     if let Some(m) = matrix { json_node["matrix"] = json!(m); }
-    let nodes = root["nodes"].as_array_mut().unwrap();
-    let index = nodes.len();
-    nodes.push(json_node);
-    let parent_node = &mut root["nodes"][parent];
-    if !parent_node["children"].is_array() { parent_node["children"] = json!([]); }
-    parent_node["children"].as_array_mut().unwrap().push(json!(index));
+    let index = push_child_node(root, parent, json_node);
     aligned[i] = Some(index);
     Ok(index)
 }
@@ -268,13 +297,18 @@ fn add_object_node(root: &mut Value, records: Vec<Value>, anchor: Anchor) -> Res
         let m: Vec<f64> = m.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect();
         node["matrix"] = json!(invert_affine(&m).ok_or_else(|| Error::Other("physics: singular content root matrix".into()))?);
     }
+    push_child_node(root, content, node);
+    Ok(())
+}
+
+fn push_child_node(root: &mut Value, parent: usize, node: Value) -> usize {
     let nodes = root["nodes"].as_array_mut().unwrap();
     let index = nodes.len();
     nodes.push(node);
-    let parent = &mut root["nodes"][content];
+    let parent = &mut root["nodes"][parent];
     if !parent["children"].is_array() { parent["children"] = json!([]); }
     parent["children"].as_array_mut().unwrap().push(json!(index));
-    Ok(())
+    index
 }
 
 /// Column-major glTF affine matrix inverse.

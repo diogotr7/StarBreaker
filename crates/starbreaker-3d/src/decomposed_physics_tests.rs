@@ -171,10 +171,24 @@ fn character_glb() -> Vec<u8> {
     });
     join_glb(&root, &[1, 2, 3, 4]).unwrap()
 }
+fn character_bones() -> [Bone; 1] {
+    [Bone {
+        name: "display_01".into(),
+        parent_index: None,
+        object_node_index: None,
+        local_position: [0.0, 0.0, 4.0],
+        local_rotation: [1.0, 0.0, 0.0, 0.0],
+        world_position: [0.0, 0.0, 4.0],
+        world_rotation: [1.0, 0.0, 0.0, 0.0],
+        bind_world_position: [0.0, 0.0, 4.0],
+        bind_world_rotation: [1.0, 0.0, 0.0, 0.0],
+    }]
+}
+
 const CHARACTER: &str = r#"<CharacterDefinition><Model File="objects/synthetic/rig.chr"/><AttachmentList>
 <Attachment Type="CA_SKIN" AName="body" Binding="objects/synthetic/body.skin"/>
 <Attachment Type="CA_BONE" AName="display" Binding="objects/synthetic/display.cgf" BoneName="DISPLAY_01"/>
-<Attachment Type="CA_BONE" AName="loose" Binding="objects/synthetic/loose.cgf" BoneName="bone_not_in_rig"/>
+<Attachment Type="CA_BONE" AName="loose" Binding="objects/synthetic/loose.cgf" BoneName="bone_not_in_rig" RelPosition="1,0,0"/>
 </AttachmentList></CharacterDefinition>"#;
 fn reader(files: Vec<(&'static str, Vec<u8>)>) -> impl FnMut(&str) -> Result<Option<Vec<u8>>, Error> {
     let files: std::collections::HashMap<&str, Vec<u8>> = files.into_iter().collect();
@@ -189,7 +203,7 @@ fn a_character_definition_carries_the_physics_of_its_attachments() {
         ("objects/synthetic/display.cgf", sphere_physics(0.5)),
         ("objects/synthetic/loose.cgf", sphere_physics(2.0)),
     ]);
-    let out = attach_physics_from(&mut read, "objects/synthetic/body.cdf", None, character_glb()).unwrap();
+    let out = attach_physics_from(&mut read, "objects/synthetic/body.cdf", None, &character_bones(), character_glb()).unwrap();
     let (root, _) = split_glb(&out).unwrap();
     let nodes = root["nodes"].as_array().unwrap();
     let child_named = |parent: usize, name: &str| {
@@ -211,6 +225,37 @@ fn a_character_definition_carries_the_physics_of_its_attachments() {
 }
 
 #[test]
+fn cdf_attachments_on_the_same_bone_get_independent_physics_offsets() {
+    // Synthetic bindings share a file and bone while authoring different placements.
+    let cdf = r#"<CharacterDefinition><Model File="objects/synthetic/rig.chr"/><AttachmentList>
+<Attachment Type="CA_SKIN" AName="body" Binding="objects/synthetic/body.skin"/>
+<Attachment Type="CA_BONE" AName="first" Binding="objects/synthetic/display.cgf" BoneName="DISPLAY_01" Position="3,2,1" Rotation="0,0,0,1"/>
+<Attachment Type="CA_BONE" AName="second" Binding="objects/synthetic/display.cgf" BoneName="DISPLAY_01" Position="3,2,1" Rotation="0,0,0,1" RelPosition="0,1,0" RelRotation="1,0,0,0"/>
+</AttachmentList></CharacterDefinition>"#;
+    let mut read = reader(vec![
+        ("objects/synthetic/body.cdf", crate::test_xml::encode(cdf)),
+        ("objects/synthetic/display.cgf", sphere_physics(0.5)),
+    ]);
+    let out = attach_physics_from(&mut read, "objects/synthetic/body.cdf", None, &character_bones(), character_glb()).unwrap();
+    let (root, _) = split_glb(&out).unwrap();
+    let children = root["nodes"][1]["children"].as_array().unwrap();
+    assert_eq!(children.len(), 2);
+    let first = glam::Mat4::from_rotation_translation(
+        glam::Quat::from_xyzw(0.0, 0.0, 1.0, 0.0),
+        glam::Vec3::new(3.0, 2.0, -3.0),
+    );
+    let second = glam::Mat4::from_translation(glam::Vec3::Y);
+    for (index, expected) in children.iter().zip([first, second]) {
+        let offset = &root["nodes"][index.as_u64().unwrap() as usize];
+        assert_eq!(offset["matrix"], json!(expected.to_cols_array()));
+        let record_index = offset["children"][0].as_u64().unwrap() as usize;
+        let record = &root["nodes"][record_index]["extras"]["sc_physics"][0];
+        assert_eq!(record["source"], "objects/synthetic/display.cgf");
+        assert_eq!(record["radius"], 0.5);
+    }
+}
+
+#[test]
 fn a_character_definition_without_attachment_physics_leaves_the_glb_unchanged() {
     let mut read = reader(vec![
         ("objects/synthetic/body.cdf", crate::test_xml::encode(CHARACTER)),
@@ -218,5 +263,5 @@ fn a_character_definition_without_attachment_physics_leaves_the_glb_unchanged() 
         ("objects/synthetic/display.cgf", ivo(&[])),
     ]);
     let glb = character_glb();
-    assert_eq!(attach_physics_from(&mut read, "objects/synthetic/body.cdf", None, glb.clone()).unwrap(), glb);
+    assert_eq!(attach_physics_from(&mut read, "objects/synthetic/body.cdf", None, &character_bones(), glb.clone()).unwrap(), glb);
 }

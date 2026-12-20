@@ -2752,7 +2752,7 @@ fn write_mesh_asset(
         Vec::new()
     };
     let bytes = if include_physics && format == ExportFormat::Glb {
-        crate::decomposed_physics::attach_source_physics(p4k, geometry_path, nmc, bytes)?
+        crate::decomposed_physics::attach_source_physics(p4k, geometry_path, nmc, bones, bytes)?
     } else {
         bytes
     };
