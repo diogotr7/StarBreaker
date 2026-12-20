@@ -143,6 +143,17 @@ class PaintSwitchKeepsMtlIdTests(unittest.TestCase):
 
         self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, 30, "stencil_b", "HardSurface")])
 
+    def test_placeholder_the_source_sidecar_dropped_gets_nodraw(self) -> None:
+        # WOR-2725: the Greycat UTV bonnet's decal_tint is NoDraw in its own .mtl, so the
+        # exporter drops it from the sidecar and the slot has no ID. The glTF placeholder
+        # rendered as a white square; the game draws nothing there.
+        obj = _object([FakeMaterial("ship_ext:trim"), FakeMaterial("ship_ext_mtl_decal_tint_07")], DEFAULT_SIDECAR)
+
+        built = _rebuild(obj)
+
+        self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, -1, "", "NoDraw")])
+        self.assertEqual(obj.material_slots[1].material.name, "built_-1")
+
 
 if __name__ == "__main__":
     unittest.main()

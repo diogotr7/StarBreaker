@@ -81,7 +81,12 @@ from .fog_volumes import FogVolumesMixin
 from .holo_volumes import HoloVolumesMixin
 from .area_lights import AreaLightsMixin
 from .skin_medium import SkinMediumMixin
-from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
+from .slot_ids import (
+    hidden_submaterial,
+    is_decal_host_variant,
+    release_generated_slot_overrides,
+    slot_mtl_ids,
+)
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
@@ -776,20 +781,39 @@ class OrchestrationMixin:
             for slot_index, mapped_index in enumerate(slot_mapping):
                 if mapped_index is None:
                     # No .mtl ID for this slot: never guess one from its position.
-                    if slot_index < len(obj.material_slots) and obj.material_slots[slot_index].material is not None:
+                    slot_material = (
+                        obj.material_slots[slot_index].material if slot_index < len(obj.material_slots) else None
+                    )
+                    if slot_material is None:
+                        continue
+                    mesh_material = (
+                        mesh_materials[slot_index]
+                        if mesh_materials is not None and slot_index < len(mesh_materials)
+                        else None
+                    )
+                    if (
+                        slot_material.get(PROP_SUBMATERIAL_JSON)
+                        or is_decal_host_variant(slot_material)
+                        or is_decal_host_variant(mesh_material)
+                    ):
                         print(f"StarBreaker: no .mtl ID for slot {slot_index} of {obj.name}")
-                    continue
-                source_submaterial = source_submaterials_by_index.get(mapped_index)
-                submaterial = _remapped_submaterial_for_slot(
-                    source_submaterial,
-                    mapped_index,
-                    target_submaterials_by_index,
-                    target_submaterials_by_name,
-                    target_submaterials_by_name_all,
-                )
-                if submaterial is None:
-                    # The target hides this ID (NoDraw): the game draws nothing there.
-                    submaterial = hidden_submaterial(mapped_index, source_submaterial)
+                        continue
+                    # The exporter's placeholder, named after a submaterial the source sidecar
+                    # has no record of. The exporter drops only NoDraw and hidden submaterials,
+                    # so the .mtl hides it; left alone it renders plain white (WOR-2725).
+                    submaterial = hidden_submaterial(-1, None)
+                else:
+                    source_submaterial = source_submaterials_by_index.get(mapped_index)
+                    submaterial = _remapped_submaterial_for_slot(
+                        source_submaterial,
+                        mapped_index,
+                        target_submaterials_by_index,
+                        target_submaterials_by_name,
+                        target_submaterials_by_name_all,
+                    )
+                    if submaterial is None:
+                        # The target hides this ID (NoDraw): the game draws nothing there.
+                        submaterial = hidden_submaterial(mapped_index, source_submaterial)
                 if slot_index >= len(obj.material_slots):
                     print(
                         f"StarBreaker: slot index {slot_index} exceeds material slot count for {obj.name}"
