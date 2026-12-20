@@ -230,7 +230,7 @@ pub(crate) fn export_entity_from_paths_cached(
 }
 
 /// Shared geometry loading: resolve parts, load skeleton, load + merge meshes.
-/// Returns (mesh, mtl, textures, nmc, skeleton_bones, primary_path, skeleton_source_path).
+/// Returns (mesh, mtl, textures, nmc, skeleton_bones, export_path, skeleton_source_path).
 fn load_geometry_parts(
     p4k: &MappedP4k,
     geometry_path: &str,
@@ -327,13 +327,24 @@ fn load_geometry_parts(
         }
     }
 
+    // Physics-enabled GLBs need the original CDF to find attachment colliders.
+    // Use it for the asset path too, since CDFs can share a primary skin.
+    let export_path = if opts.include_physics
+        && opts.kind == ExportKind::Decomposed
+        && opts.format == ExportFormat::Glb
+    {
+        geometry_path.to_string()
+    } else {
+        primary_path
+    };
+
     Ok((
         mesh,
         mtl_file,
         textures,
         nmc,
         skeleton_bones,
-        primary_path,
+        export_path,
         skeleton_source_path,
     ))
 }
