@@ -183,13 +183,15 @@ pub(crate) fn material_values_with_flags(
 /// Why the layer `layer` of `sub` gives no value: missing data (a file that
 /// the game data does not have, `in_game_data`; a layer file whose shader
 /// does not have the parameters `no_param`, which the word reads, one or
-/// more) or a missing
+/// more; a texture of the layer material, `no_file`, whose average the word
+/// reads and which the game data does not have) or a missing
 /// rule (no layer, a layer with no file). For the report of a refused material.
 pub(crate) fn layer_reason(
     sub: &SubMaterial,
     layer: &str,
     in_game_data: &dyn Fn(&str) -> bool,
     no_param: &[String],
+    no_file: Option<&str>,
 ) -> String {
     let Some(entry) = sub.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer)) else {
         return format!("the material has no layer {layer}");
@@ -200,7 +202,10 @@ pub(crate) fn layer_reason(
         Some(material) if !no_param.is_empty() => {
             format!("the shader {} of the layer material {path} has no parameter {}", material.shader, no_param.join(", "))
         }
-        Some(_) => format!("the layer material {path} has no value for it"),
+        Some(_) => match no_file {
+            Some(texture) => format!("the layer texture {texture} of the layer material {path} is not in the game data"),
+            None => format!("the layer material {path} has no value for it"),
+        },
         None if in_game_data(path) => format!("the layer file {path} is not read"),
         None => format!("the layer file {path} is not in the game data"),
     }

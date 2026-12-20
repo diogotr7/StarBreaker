@@ -368,6 +368,16 @@ pub(crate) fn layer_slot_averages(
     out
 }
 
+/// The source file of the texture slot `slot` of the layer `layer` of the
+/// sidecar record `record` (as in [`layer_slot_averages`]).
+pub(crate) fn layer_slot_source<'r>(record: &'r serde_json::Value, layer: &str, slot: &str) -> Option<&'r str> {
+    let layers = record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten();
+    let layer = layers.into_iter().find(|l| l.get("name").and_then(|v| v.as_str()) == Some(layer))?;
+    let slots = layer.get("texture_slots").and_then(|v| v.as_array()).into_iter().flatten();
+    let slot = slots.into_iter().find(|s| s.get("slot").and_then(|v| v.as_str()) == Some(slot))?;
+    slot.get("source_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+}
+
 /// What the shader reads from a texture whose texels all have one value.
 /// `rgba` is the decoded image, four bytes a texel. The format has
 /// `channels` channels: a channel that it does not have reads as 0, and a

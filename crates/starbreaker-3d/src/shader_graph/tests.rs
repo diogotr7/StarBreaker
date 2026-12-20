@@ -113,19 +113,25 @@ fn a_layer_with_no_value_has_the_reason() {
     use super::values::layer_reason;
     let mut sub = hull();
     let all = |_: &str| true;
-    assert_eq!(layer_reason(&sub, "Wear", &all, &[]), "the material has no layer Wear");
-    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer material layers/paint_a.mtl has no value for it");
+    assert_eq!(layer_reason(&sub, "Wear", &all, &[], None), "the material has no layer Wear");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[], None), "the layer material layers/paint_a.mtl has no value for it");
     // WOR-1114: the layer file's shader does not have the parameters that the
     // word of the layer reads (a layer file of another shader family).
     assert_eq!(
-        layer_reason(&sub, "Primary", &all, &["TintMode".to_owned(), "ShadingModel".to_owned()]),
+        layer_reason(&sub, "Primary", &all, &["TintMode".to_owned(), "ShadingModel".to_owned()], None),
         "the shader Layer of the layer material layers/paint_a.mtl has no parameter TintMode, ShadingModel"
     );
+    // WOR-2703: the word reads the average of a texture of the layer
+    // material, and the game data does not have that file.
+    assert_eq!(
+        layer_reason(&sub, "Primary", &all, &[], Some("textures/x_spec.tif")),
+        "the layer texture textures/x_spec.tif of the layer material layers/paint_a.mtl is not in the game data"
+    );
     sub.layers[0].resolved_material = None;
-    assert_eq!(layer_reason(&sub, "Primary", &|_| false, &[]), "the layer file layers/paint_a.mtl is not in the game data");
-    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer file layers/paint_a.mtl is not read");
+    assert_eq!(layer_reason(&sub, "Primary", &|_| false, &[], None), "the layer file layers/paint_a.mtl is not in the game data");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[], None), "the layer file layers/paint_a.mtl is not read");
     sub.layers[0].path.clear();
-    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer Primary has no file");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[], None), "the layer Primary has no file");
 }
 
 /// The tiling of a texture slot is a value of the material: the engine puts
@@ -1381,6 +1387,30 @@ fn the_report_names_no_missing_layer_that_the_engine_fills() {
     let mut variant = screen_variant(1.0);
     variant.structural.insert(format!("{BLOCK}baseTexIDs.x"), 0);
     variant.structural.insert(format!("{BLOCK}layerDefinition[6].Padding_TintIdx[0:2]"), 0);
+    let read = super::missing_layers_read(&table, &values, &variant);
+    assert!(read.is_empty(), "{read:?}");
+}
+
+/// A `HardSurface` layer that the material does not have gets 8 zero words:
+/// the engine zeroes the slot and packs it only for a layer of the material
+/// (WOR-2705, read from the game executable). The rule is the engine's, so
+/// the report names no such layer.
+#[test]
+fn a_missing_hard_surface_layer_has_zero_words() {
+    use starbreaker_shadergraph::graph::Kind;
+    use starbreaker_shadergraph::variant::Binding;
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let table = tables.into_iter().find(|t| t.family == "HardSurface").unwrap();
+    let values = layer_blend_values(&["Primary"]);
+    let b = TableBinding::new(&table, &values);
+    for layer in ["Wear", "Secondary"] {
+        for w in LAYER_WORDS {
+            assert_eq!(b.value(Kind::I, &format!("PER_MATERIAL.{layer}.{w}")), Some(0), "{layer} {w}");
+        }
+    }
+    assert_ne!(b.value(Kind::I, "PER_MATERIAL.Primary.DiffRGB_DetailDiff"), Some(0));
+    let mut variant = screen_variant(1.0);
+    variant.structural.insert("PER_MATERIAL.Wear.Padding_TintIdx[0:2]".to_owned(), 0);
     let read = super::missing_layers_read(&table, &values, &variant);
     assert!(read.is_empty(), "{read:?}");
 }

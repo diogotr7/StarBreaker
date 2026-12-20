@@ -110,7 +110,7 @@ use record::{GraphClass, GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX
 use hair_lobes::hair_cut;
 use passes::{Pixel, Selected};
 use values::with_parameter;
-use textures::{DdsInfo, NoFormat, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, material_textures, uniform_texel, volume_atlas};
+use textures::{DdsInfo, NoFormat, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, layer_slot_source, material_textures, uniform_texel, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
@@ -683,6 +683,7 @@ impl Shared {
         source: &select::ShaderSource,
         table: usize,
         sub: &SubMaterial,
+        record: &serde_json::Value,
     ) -> String {
         let Some((_, leaf)) = reason.split_once("input without a value: ") else { return reason };
         // A reason after the leaf (`Binding::no_value_reason`) already says
@@ -708,7 +709,18 @@ impl Shared {
             .map(str::to_owned)
             .collect();
         let no_param: Vec<String> = no_param.into_iter().collect();
-        let why = values::layer_reason(sub, &layer, &in_game_data, &no_param);
+        // A texture of the layer material whose header average the word reads
+        // (`texture_average.<slot>`) and which the game data does not have.
+        let no_file = self.tables[table]
+            .layer_words
+            .get(word)
+            .into_iter()
+            .flatten()
+            .flat_map(|f| &f.factors)
+            .filter_map(|name| name.strip_prefix("texture_average."))
+            .filter_map(|slot| layer_slot_source(record, &layer, slot))
+            .find(|path| matches!(self.format(p4k, path), Err(NoFormat::NotInGameData)));
+        let why = values::layer_reason(sub, &layer, &in_game_data, &no_param, no_file);
         format!("{reason} ({why})")
     }
 
@@ -965,7 +977,7 @@ impl Shared {
             layer_slot_averages(record, &mut |source| self.format(p4k, source)),
         )
         .map_err(|e| with_size_reason(e, &textures))
-        .map_err(|e| self.with_layer_reason(e, p4k, source, table, sub))?;
+        .map_err(|e| self.with_layer_reason(e, p4k, source, table, sub, record))?;
         if blend.is_none() {
             screen_emission(&self.tables[table], &variant)?;
         }

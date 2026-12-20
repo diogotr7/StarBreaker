@@ -206,7 +206,11 @@ impl MissingCause {
         if runtime_texture {
             return Some(Self::RuntimeValue);
         }
-        let texture = reason.starts_with("texture without a file: ") || reason.contains("input without a value: size(");
+        // `values::layer_reason`: a layer word reads the average of a texture
+        // of the layer material that the game data does not have (WOR-2703).
+        let texture = reason.starts_with("texture without a file: ")
+            || reason.contains("input without a value: size(")
+            || reason.contains("(the layer texture ");
         if (texture && reason.ends_with(" is not in the game data)"))
             || reason.contains("engine texture that is not in the game data: ")
         {
