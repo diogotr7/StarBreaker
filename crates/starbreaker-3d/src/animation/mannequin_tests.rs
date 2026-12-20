@@ -3,7 +3,9 @@
 use super::*;
 
 /// Synthetic ControllerDef in the shape of a ship landing-gear controller:
-/// a shared scope, a tagged body scope and a tagged per-gear scope.
+/// a shared scope, a tagged body scope and a tagged per-gear scope. The game's
+/// ScopeDefs write `tags` in lower case (e.g. every ship `LandingGear*` scope);
+/// `LegA_Body` keeps `Tags` because the engine reads attributes case-insensitively.
 const CONTROLLER: &str = r#"<ControllerDef>
   <Tags filename="tags.xml" />
   <FragmentDefs>
@@ -16,7 +18,7 @@ const CONTROLLER: &str = r#"<ControllerDef>
   <ScopeDefs>
     <Gear layer="1" numLayers="1" dynamic="0" context="Body" />
     <LegA_Body layer="2" numLayers="1" dynamic="0" context="Body" Tags="Tag_A+Tag_B" />
-    <LegA layer="0" numLayers="1" dynamic="0" context="LegA" Tags="Tag_Leg" />
+    <LegA layer="0" numLayers="1" dynamic="0" context="LegA" tags="Tag_Leg" />
   </ScopeDefs>
 </ControllerDef>"#;
 

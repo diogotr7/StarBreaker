@@ -77,8 +77,9 @@ fn read_mannequin_fragments_by_clip(
 
 /// What a ControllerDef says about fragments and scopes: the `scopes` of each
 /// `FragmentDefs` entry, and each scope's `ScopeDefs` entry (the `context`, the
-/// `layer` the scope stacks on, and the `Tags` Mannequin adds when it picks the
-/// fragment option for that scope).
+/// `layer` the scope stacks on, and the `tags` Mannequin adds when it picks the
+/// fragment option for that scope). Attribute names match in any case, as in the
+/// engine.
 #[derive(Debug, Default)]
 struct ControllerDef {
     fragment_scopes: HashMap<String, Vec<String>>,
@@ -128,10 +129,15 @@ fn controller_def_from_xml(xml: &starbreaker_cryxml::CryXml) -> ControllerDef {
         }
         for scope in xml.node_children(section) {
             let name = xml.node_tag(scope);
-            let attrs = xml.node_attributes(scope).collect::<HashMap<_, _>>();
+            // The engine reads XML attributes case-insensitively; game ScopeDefs
+            // write `tags`, `context` and `layer` in lower case.
+            let attrs = xml
+                .node_attributes(scope)
+                .map(|(key, value)| (key.to_ascii_lowercase(), value))
+                .collect::<HashMap<_, _>>();
             let mut record = serde_json::json!({
                 "name": name,
-                "tags": split_tag_list(attrs.get("Tags").copied().unwrap_or_default()),
+                "tags": split_tag_list(attrs.get("tags").copied().unwrap_or_default()),
             });
             if let Some(context) = attrs.get("context") {
                 record["context"] = serde_json::json!(context);

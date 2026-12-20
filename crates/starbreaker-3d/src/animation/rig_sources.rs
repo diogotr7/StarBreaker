@@ -3,7 +3,8 @@
 //! `ClipCollection::append` merges same-named clips of different rigs into one clip. Each rig
 //! plays its own animation of that name, so the merged clip lists every contributing
 //! animation in `sources` (rig, frame rate, length, start pose) and each channel names the
-//! one it came from by index (`source`).
+//! one it came from by index (`source`). `read_source_clips` resolves each rig's CAFs against
+//! the tracks databases of every rig in the export (`SceneTracks`).
 use serde_json::Value;
 use starbreaker_p4k::MappedP4k;
 use std::collections::HashMap;
@@ -52,12 +53,14 @@ pub(crate) fn read_source_clips(
     p4k: &MappedP4k,
     source: &RigSource,
     endpoints: bool,
+    scene: &super::extraction::SceneTracks,
 ) -> Option<Vec<Value>> {
     match super::extraction::extract_skeleton_json(
         p4k,
         &source.skeleton_path,
         source.is_root,
         endpoints,
+        Some(scene),
     ) {
         Ok(Some(Value::Array(mut clips))) => {
             if let Some(controller) = &source.controller {

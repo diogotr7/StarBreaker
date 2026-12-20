@@ -18,6 +18,9 @@ cannot hide healthy clips and that missing child geometry falls back or skips.
 stored (`loose.caf`, one block moving the invented bone `synthetic_latch`
 0 → 4 → 8), one stored but not a CAF (`torn.caf`) and one stored nowhere.
 `mixed.chrparams` declares the DBA and names a loose CAF before a DBA entry.
+`borrower.chrparams` declares no tracks database and names `cycle.caf`, which only
+the synthetic DBA holds (another rig's database). `nodba.chrparams` declares a
+tracks database stored nowhere and names the loose `loose.caf`.
 Additional in-memory mutations cover wildcard rules, zero CAF FPS, unsupported
 position encoding without block misalignment, inactive SNORM axes and bitmap
 frame times. All are invented, not game-derived.

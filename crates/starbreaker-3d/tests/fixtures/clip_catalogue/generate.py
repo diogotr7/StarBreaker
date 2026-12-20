@@ -75,6 +75,10 @@ with zipfile.ZipFile(p/'rigs.zip', 'w', compression=zipfile.ZIP_STORED) as archi
         ('Data/Objects/synthetic/loose.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('latch_cycle', 'loose.caf'), ('latch_torn', 'torn.caf'), ('latch_absent', 'absent.caf')])),
         # Rig whose first event (in name order) is a loose CAF and whose second is a database entry.
         ('Data/Objects/synthetic/mixed.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('$TracksDatabase', 'animations/synthetic/test.dba'), ('a_loose', 'loose.caf'), ('latch_cycle', 'cycle.caf')])),
+        # Rig with no tracks database whose event names a CAF only another rig's database holds.
+        ('Data/Objects/synthetic/borrower.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('gear_cycle', 'cycle.caf')])),
+        # Rig whose declared tracks database is stored nowhere and whose event names a loose CAF.
+        ('Data/Objects/synthetic/nodba.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('$TracksDatabase', 'animations/synthetic/lost.dba'), ('latch_cycle', 'loose.caf')])),
         ('Data/Animations/synthetic/loose.caf', loose_caf),
         ('Data/Animations/synthetic/torn.caf', empty_ivo),
     ]:

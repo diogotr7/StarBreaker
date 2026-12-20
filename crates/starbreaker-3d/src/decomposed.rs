@@ -2162,8 +2162,13 @@ pub(crate) fn write_decomposed_export(
 
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
+        let scene_tracks = crate::animation::extraction::SceneTracks::load(
+            p4k,
+            input.animation_sources.iter().map(|source| source.skeleton_path.as_str()),
+            false,
+        );
         for source in &input.animation_sources {
-            for clip in crate::animation::rig_sources::read_source_clips(p4k, source, false).into_iter().flatten() {
+            for clip in crate::animation::rig_sources::read_source_clips(p4k, source, false, &scene_tracks).into_iter().flatten() {
                 collection.append(source, clip);
             }
         }
