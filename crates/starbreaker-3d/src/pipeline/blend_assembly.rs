@@ -333,15 +333,24 @@ fn scene_source_empty_name(instance_name: &str, ancestor_index: usize, ancestor_
     format!("{instance_name}_{ancestor_index}_{ancestor_name}")
 }
 
+/// `base`, or `base_NNN` for a repeat. Every name handed out is recorded in
+/// `used`, so a suffixed name skips one a source object already has and a
+/// later literal source name that was already handed out gets its own suffix
+/// (Blender refuses a file with two objects of one name, WOR-2697).
 fn unique_scene_object_name(base: &str, used: &mut HashMap<String, usize>) -> String {
-    let count = used.entry(base.to_string()).or_insert(0);
-    let name = if *count == 0 {
-        base.to_string()
-    } else {
-        format!("{base}_{count:03}")
-    };
-    *count += 1;
-    name
+    loop {
+        let count = used.entry(base.to_string()).or_insert(0);
+        let name = if *count == 0 {
+            base.to_string()
+        } else {
+            format!("{base}_{count:03}")
+        };
+        *count += 1;
+        if name == base || !used.contains_key(&name) {
+            used.insert(name.clone(), 1);
+            return name;
+        }
+    }
 }
 
 fn blend_library_basename(blend_path: &str) -> &str {
@@ -4879,6 +4888,36 @@ fn linked_collection_object_data(entries: &[(u64, u64)]) -> Vec<(u64, Vec<u8>)> 
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests_unique_scene_object_name {
+    use super::unique_scene_object_name;
+    use std::collections::{HashMap, HashSet};
+
+    /// A repeated base's numbered suffix must not take a name that a source
+    /// object already has, in either order (WOR-2697: GAMA Tyilui has six
+    /// `Mesh_PowerSystem` objects and real `Mesh_PowerSystem_003`..`_005`).
+    #[test]
+    fn suffixed_names_never_collide_with_literal_source_names() {
+        for bases in [
+            vec!["A", "A_001", "A", "A", "A_001"],
+            vec!["A", "A", "A", "A_001", "A_002", "A_001"],
+        ] {
+            let mut used = HashMap::new();
+            let names: Vec<String> = bases.iter().map(|b| unique_scene_object_name(b, &mut used)).collect();
+            let distinct: HashSet<&String> = names.iter().collect();
+            assert_eq!(distinct.len(), names.len(), "{bases:?} -> {names:?}");
+        }
+    }
+
+    /// Names that do not collide keep the existing `_NNN` format.
+    #[test]
+    fn non_colliding_repeats_keep_the_numbered_format() {
+        let mut used = HashMap::new();
+        let names: Vec<String> = ["B", "B", "B"].iter().map(|b| unique_scene_object_name(b, &mut used)).collect();
+        assert_eq!(names, ["B", "B_001", "B_002"]);
+    }
 }
 
 #[cfg(test)]
