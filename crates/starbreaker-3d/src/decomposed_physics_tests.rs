@@ -143,6 +143,10 @@ fn ivo(chunks: &[(u32, Vec<u8>)]) -> Vec<u8> {
 }
 /// A `StatObjPhysics` chunk with one whole-object (`0xFFFF`, part 1) sphere of `radius` at the origin.
 fn sphere_physics(radius: f32) -> Vec<u8> {
+    node_sphere_physics(radius, 0xFFFF)
+}
+/// [`sphere_physics`] keyed to NMC node `node`.
+fn node_sphere_physics(radius: f32, node: u16) -> Vec<u8> {
     let mut blob = Vec::new();
     for v in [2i32, 0] { blob.extend(v.to_le_bytes()); }
     let volume = 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
@@ -153,7 +157,7 @@ fn sphere_physics(radius: f32) -> Vec<u8> {
     let mut chunk = vec![0u8; 80];
     chunk[40..44].copy_from_slice(&1u32.to_le_bytes());
     chunk.extend((blob.len() as u32).to_le_bytes());
-    chunk.extend(0x0001_FFFFu32.to_le_bytes());
+    chunk.extend((0x0001_0000u32 | u32::from(node)).to_le_bytes());
     chunk.extend(blob);
     ivo(&[(starbreaker_chunks::known_types::ivo::STATOBJ_PHYSICS, chunk)])
 }
@@ -264,4 +268,23 @@ fn a_character_definition_without_attachment_physics_leaves_the_glb_unchanged() 
     ]);
     let glb = character_glb();
     assert_eq!(attach_physics_from(&mut read, "objects/synthetic/body.cdf", None, &character_bones(), glb.clone()).unwrap(), glb);
+}
+
+#[test]
+fn a_character_definitions_primary_model_physics_rides_its_render_nodes() {
+    // A `.cga` model is the CDF's primary mesh: the GLB already holds its (kept) NMC nodes, so a node-keyed collider
+    // belongs to that render node (a movable part), not to a transform-only copy of it.
+    let cdf = r#"<CharacterDefinition><Model File="objects/synthetic/body.cga"/></CharacterDefinition>"#;
+    let mut read = reader(vec![
+        ("objects/synthetic/body.cdf", crate::test_xml::encode(cdf)),
+        ("objects/synthetic/body.cga", node_sphere_physics(0.5, 1)),
+    ]);
+    let kept = nmc(&["body", "display_01"]);
+    let out = attach_physics_from(&mut read, "objects/synthetic/body.cdf", Some(&kept), &character_bones(), character_glb()).unwrap();
+    let (root, _) = split_glb(&out).unwrap();
+    let nodes = root["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 3, "no node added: {nodes:?}");
+    let r = &nodes[1]["extras"]["sc_physics"][0];
+    assert_eq!((r["kind"].as_str(), r["radius"].as_f64()), (Some("sphere"), Some(0.5)));
+    assert_eq!(r["source"], "objects/synthetic/body.cga");
 }

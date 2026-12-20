@@ -11,7 +11,8 @@
 //! root whose matrix undoes that root's, so its frame is the object's. A record whose node name gives a collision
 //! class ([`crate::physics_class`]) carries it as `class`. A CryXmlB character definition (`.cdf`) has no chunks:
 //! [`attach_character_physics`] adds its attachments' physics in the same CDF placement frame as the
-//! render part, with each record carrying its part file as `source`. Contract: docs/decomposed-export-contract.md.
+//! render part, with each record carrying its part file as `source`; its own `.cga` / `.cgf` model's nodes are the
+//! GLB's kept nodes, so that model's colliders align to them as above. Contract: docs/decomposed-export-contract.md.
 use crate::error::Error;
 use crate::ivo::physics::{PhysicsEntry, PhysicsGeometry, read_physics};
 use crate::nmc::{NmcNode, NodeMeshCombo};
@@ -45,7 +46,7 @@ pub(crate) fn attach_physics_from(
 ) -> Result<Vec<u8>, Error> {
     let Some(bytes) = read(geometry_path)? else { return Ok(glb) };
     if starbreaker_cryxml::is_cryxmlb(&bytes) {
-        return attach_character_physics_from(read, geometry_path, &bytes, bones, glb);
+        return attach_character_physics_from(read, geometry_path, &bytes, nmc, bones, glb);
     }
     match read_physics(&bytes).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))? {
         Some(entries) if !entries.is_empty() => {
@@ -59,11 +60,13 @@ pub(crate) fn attach_physics_from(
 /// A CryXmlB character definition (`.cdf`) holds no geometry of its own: its physics is that of its `.cga`/`.cgf` model
 /// (when the model is one, not a `.chr`) and of the files its
 /// attachments bind (`CA_BONE` `.cgf` / `.cga` parts carry `StatObjPhysics`). A part file the archive lacks adds
-/// none, as its mesh adds no render geometry (`load_geometry_parts`).
+/// none, as its mesh adds no render geometry (`load_geometry_parts`). `kept` is the primary model's filtered NMC
+/// the GLB was written with, so the model's colliders land on its render nodes.
 fn attach_character_physics_from(
     read: &mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, Error>,
     geometry_path: &str,
     bytes: &[u8],
+    kept: Option<&NodeMeshCombo>,
     bones: &[Bone],
     glb: Vec<u8>,
 ) -> Result<Vec<u8>, Error> {
@@ -78,6 +81,7 @@ fn attach_character_physics_from(
             parts.push(AttachmentPhysics {
                 path: part.path,
                 bone: part.bone_name.filter(|_| index != 0),
+                primary: index == 0,
                 placement: part.placement,
                 entries,
                 source,
@@ -87,7 +91,7 @@ fn attach_character_physics_from(
     if parts.is_empty() {
         return Ok(glb);
     }
-    attach_character_physics(glb, &parts, bones).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))
+    attach_character_physics(glb, &parts, kept, bones).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))
 }
 
 /// The physics of one character attachment's file.
@@ -96,9 +100,11 @@ struct AttachmentPhysics {
     path: String,
     /// The `BoneName` a `CA_BONE` attachment is rigidly bound to.
     bone: Option<String>,
+    /// The CDF's own model, whose kept NMC nodes are the GLB's render nodes.
+    primary: bool,
     placement: BonePlacement,
     entries: Vec<PhysicsEntry>,
-    /// The part file's NMC (physics keys index it); none of its nodes are in the character's GLB.
+    /// The part file's NMC (physics keys index it); only the primary model's kept nodes are in the GLB.
     source: Option<Vec<NmcNode>>,
 }
 
@@ -116,9 +122,11 @@ enum Anchor {
 fn attach_character_physics(
     glb: Vec<u8>,
     parts: &[AttachmentPhysics],
+    kept: Option<&NodeMeshCombo>,
     bones: &[Bone],
 ) -> Result<Vec<u8>, Error> {
     let (mut root, mut bin) = split_glb(&glb)?;
+    let kept: &[NmcNode] = kept.map_or(&[], |n| &n.nodes);
     let render_nodes = root["nodes"].as_array().map_or(0, Vec::len);
     for part in parts {
         let bone = part.bone.as_deref().and_then(|name| {
@@ -138,8 +146,13 @@ fn attach_character_physics(
             let child = json!({"name": "$physics_attachment", "matrix": offset.to_cols_array()});
             Some(Anchor::Node(push_child_node(&mut root, node, child)))
         }).unwrap_or(Anchor::Object);
-        let source = part.source.as_deref().unwrap_or(&[]);
-        let mut aligned = vec![None; source.len()];
+        let (source, mut aligned) = if part.primary {
+            let source = part.source.as_deref().unwrap_or(kept);
+            (source, align_nodes(&root, source, kept).map_err(|e| Error::Other(format!("{}: {e}", part.path)))?)
+        } else {
+            let source = part.source.as_deref().unwrap_or(&[]);
+            (source, vec![None; source.len()])
+        };
         add_records(&mut root, &mut bin, &part.entries, source, &mut aligned, anchor, Some(&part.path))
             .map_err(|e| Error::Other(format!("{}: {e}", part.path)))?;
     }
@@ -150,15 +163,22 @@ fn attach_character_physics(
 /// NMC (physics keys index it), `kept` the filtered NMC the GLB was written with (glTF node `i` = kept node `i`).
 pub(crate) fn attach_physics(glb: Vec<u8>, entries: &[PhysicsEntry], source: Option<&[NmcNode]>, kept: Option<&NodeMeshCombo>) -> Result<Vec<u8>, Error> {
     let (mut root, mut bin) = split_glb(&glb)?;
-    let nodes_len = root["nodes"].as_array().map_or(0, Vec::len);
     let kept: &[NmcNode] = kept.map_or(&[], |n| &n.nodes);
+    let source: &[NmcNode] = source.unwrap_or(kept);
+    let mut aligned = align_nodes(&root, source, kept)?;
+    add_records(&mut root, &mut bin, entries, source, &mut aligned, Anchor::Object, None)?;
+    finish_glb(root, bin)
+}
+
+/// Each `source` node's glTF node: `kept` (glTF node `i` = kept node `i`) follows `source` in order with whole
+/// nodes dropped, so source nodes align to kept ones by order and name; a dropped node maps to `None`.
+fn align_nodes(root: &Value, source: &[NmcNode], kept: &[NmcNode]) -> Result<Vec<Option<usize>>, Error> {
+    let nodes_len = root["nodes"].as_array().map_or(0, Vec::len);
     for (i, node) in kept.iter().enumerate() {
         if i >= nodes_len || root["nodes"][i]["name"].as_str() != Some(node.name.as_str()) {
             return Err(Error::Other(format!("physics: glTF node {i} is not NMC node {}", node.name)));
         }
     }
-    let source: &[NmcNode] = source.unwrap_or(kept);
-    // Source -> kept by order and name: the filter keeps order and drops whole nodes.
     let mut aligned: Vec<Option<usize>> = Vec::with_capacity(source.len());
     let mut next = 0;
     for node in source {
@@ -169,8 +189,7 @@ pub(crate) fn attach_physics(glb: Vec<u8>, entries: &[PhysicsEntry], source: Opt
     if next != kept.len() {
         return Err(Error::Other(format!("physics: GLB nodes do not follow the source NMC ({next} of {} aligned)", kept.len())));
     }
-    add_records(&mut root, &mut bin, entries, source, &mut aligned, Anchor::Object, None)?;
-    finish_glb(root, bin)
+    Ok(aligned)
 }
 
 /// Place `entries` (keys index `source`; `aligned[i]` is source node `i`'s glTF node, if written) in the GLB.
