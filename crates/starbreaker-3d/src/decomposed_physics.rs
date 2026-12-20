@@ -148,7 +148,9 @@ fn attach_character_physics(
         }).unwrap_or(Anchor::Object);
         let (source, mut aligned) = if part.primary {
             let source = part.source.as_deref().unwrap_or(kept);
-            (source, align_nodes(&root, source, kept, true).map_err(|e| Error::Other(format!("{}: {e}", part.path)))?)
+            // The GLB follows the model's NMC, or (when strict alignment fails) a bone-derived hierarchy.
+            let aligned = align_nodes(&root, source, kept).or_else(|_| align_through_bones(&root, source, kept, bones));
+            (source, aligned.map_err(|e| Error::Other(format!("{}: {e}", part.path)))?)
         } else {
             let source = part.source.as_deref().unwrap_or(&[]);
             (source, vec![None; source.len()])
@@ -165,40 +167,55 @@ pub(crate) fn attach_physics(glb: Vec<u8>, entries: &[PhysicsEntry], source: Opt
     let (mut root, mut bin) = split_glb(&glb)?;
     let kept: &[NmcNode] = kept.map_or(&[], |n| &n.nodes);
     let source: &[NmcNode] = source.unwrap_or(kept);
-    let mut aligned = align_nodes(&root, source, kept, false)?;
+    let mut aligned = align_nodes(&root, source, kept)?;
     add_records(&mut root, &mut bin, entries, source, &mut aligned, Anchor::Object, None)?;
     finish_glb(root, bin)
 }
 
 /// Each `source` node's glTF node: `kept` (glTF node `i` = kept node `i`) follows `source` in order with whole
-/// nodes dropped, so source nodes align to kept ones by order and name; a dropped node maps to `None`. With
-/// `extra_render_nodes`, `kept` may also interleave nodes `source` lacks: a CDF whose attachments' submeshes the
-/// primary model's NMC does not cover renders a bone-derived hierarchy (`load_geometry_parts`): its bones in bone
-/// order, which is the model's node order (the model's submesh node indices are read as bone indices).
-fn align_nodes(root: &Value, source: &[NmcNode], kept: &[NmcNode], extra_render_nodes: bool) -> Result<Vec<Option<usize>>, Error> {
+/// nodes dropped, so source nodes align to kept ones by order and name; a dropped node maps to `None`.
+fn align_nodes(root: &Value, source: &[NmcNode], kept: &[NmcNode]) -> Result<Vec<Option<usize>>, Error> {
+    check_kept_nodes(root, kept)?;
+    let mut aligned: Vec<Option<usize>> = Vec::with_capacity(source.len());
+    let mut next = 0;
+    for node in source {
+        let hit = (next < kept.len() && kept[next].name == node.name).then_some(next);
+        aligned.push(hit);
+        if let Some(i) = hit {
+            next = i + 1;
+        }
+    }
+    if next != kept.len() {
+        return Err(Error::Other(format!("physics: GLB nodes do not follow the source NMC ({next} of {} aligned)", kept.len())));
+    }
+    Ok(aligned)
+}
+
+/// [`align_nodes`] for a CDF whose attachments' submeshes the primary model's NMC does not cover: it renders a
+/// bone-derived hierarchy (`load_geometry_parts`), `kept` = its bones in bone-table order plus bones the NMC lacks.
+/// A kept node is the source node its bone's `object_node_index` names (same name); a source node no bone names
+/// maps to `None`.
+fn align_through_bones(root: &Value, source: &[NmcNode], kept: &[NmcNode], bones: &[Bone]) -> Result<Vec<Option<usize>>, Error> {
+    check_kept_nodes(root, kept)?;
+    let mut aligned = vec![None; source.len()];
+    for (i, node) in kept.iter().enumerate() {
+        let index = bones.iter().find(|bone| bone.name == node.name).and_then(|bone| bone.object_node_index);
+        if let Some(s) = index.map(usize::from).filter(|&s| s < source.len() && source[s].name == node.name) {
+            aligned[s] = Some(i);
+        }
+    }
+    Ok(aligned)
+}
+
+/// glTF node `i` must be kept node `i`.
+fn check_kept_nodes(root: &Value, kept: &[NmcNode]) -> Result<(), Error> {
     let nodes_len = root["nodes"].as_array().map_or(0, Vec::len);
     for (i, node) in kept.iter().enumerate() {
         if i >= nodes_len || root["nodes"][i]["name"].as_str() != Some(node.name.as_str()) {
             return Err(Error::Other(format!("physics: glTF node {i} is not NMC node {}", node.name)));
         }
     }
-    let mut aligned: Vec<Option<usize>> = Vec::with_capacity(source.len());
-    let mut next = 0;
-    for node in source {
-        let hit = if extra_render_nodes {
-            kept[next..].iter().position(|k| k.name == node.name).map(|offset| next + offset)
-        } else {
-            (next < kept.len() && kept[next].name == node.name).then_some(next)
-        };
-        aligned.push(hit);
-        if let Some(i) = hit {
-            next = i + 1;
-        }
-    }
-    if !extra_render_nodes && next != kept.len() {
-        return Err(Error::Other(format!("physics: GLB nodes do not follow the source NMC ({next} of {} aligned)", kept.len())));
-    }
-    Ok(aligned)
+    Ok(())
 }
 
 /// Place `entries` (keys index `source`; `aligned[i]` is source node `i`'s glTF node, if written) in the GLB.

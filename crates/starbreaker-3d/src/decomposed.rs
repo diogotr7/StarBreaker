@@ -4574,13 +4574,17 @@ pub(crate) fn mesh_asset_relative_path(
 
 /// The mesh asset path of the normalized source file `source`. A character definition (`.cdf`, named only by
 /// physics-enabled GLB exports) merges its attachments and their colliders into its model, so its asset is a
-/// different one from a same-stem `.cga` / `.cgf` in the same folder (LIVE: `argo_atls_ikti`). Its stem ends
-/// `_LOD<n>_cdf`: every other mesh asset's stem ends `_LOD<n>`, so no mesh source of any name claims a CDF's path.
+/// different one from a same-stem `.cga` / `.cgf` in the same folder (LIVE: `argo_atls_ikti`). It sits in a folder
+/// named as the CDF file (`part.cdf/part_LOD<n>.glb`): the archive holds that name as a file, so no source folder
+/// has it and no mesh source claims the path, while the asset's file name stays `<stem>_LOD<n>` like any other.
 fn mesh_asset_path_for_source(source: &str, lod: u32, format: ExportFormat) -> String {
     let is_cdf = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cdf"));
     let base = replace_extension(source, mesh_asset_extension(format));
-    let suffix = if is_cdf { format!("_LOD{lod}_cdf") } else { format!("_LOD{lod}") };
-    insert_stem_suffix(&base, &suffix)
+    let base = match base.rsplit_once('/') {
+        Some((_, file)) if is_cdf => format!("{source}/{file}"),
+        _ => base,
+    };
+    insert_stem_suffix(&base, &format!("_LOD{lod}"))
 }
 
 fn material_sidecar_relative_path(
@@ -7115,7 +7119,7 @@ mod tests {
     fn a_cdf_and_a_same_stem_cga_do_not_reuse_each_others_mesh_asset() {
         // LIVE has argo_atls_ikti.cdf and argo_atls_ikti.cga in one folder; a physics-enabled GLB export names the
         // CDF's asset (its model plus attachments and their colliders) by the CDF.
-        // No mesh source claims a CDF's path either, whatever its stem (`part_cdf.cga`, `part_LOD0_cdf.cga`).
+        // No mesh source claims a CDF's path either, whatever its name or folder.
         let cdf = "Data/Objects/Ships/Test/part.cdf";
         let path = |source| mesh_asset_path_for_source(source, 0, ExportFormat::Glb);
         for cga in [
@@ -7123,6 +7127,8 @@ mod tests {
             "Data/Objects/Ships/Test/part_cdf.cga",
             "Data/Objects/Ships/Test/part_LOD0_cdf.cga",
             "Data/Objects/Ships/Test/PART.CGA",
+            "Data/Objects/Ships/Test/part/part.cga",
+            "Data/Objects/Ships/Test/part_cdf/part.cga",
         ] {
             for (first, second) in [(cga, cdf), (cdf, cga)] {
                 let existing: HashSet<String> = [path(first).to_ascii_lowercase()].into();
@@ -7131,7 +7137,8 @@ mod tests {
             }
         }
         assert_eq!(path("Data/Objects/Ships/Test/part.cga"), "Data/Objects/Ships/Test/part_LOD0.glb", "a model's path is unchanged");
-        assert_eq!(path(cdf), "Data/Objects/Ships/Test/part_LOD0_cdf.glb");
+        // The file name keeps the `<stem>_LOD<n>` form the add-on strips to match a skeleton by stem.
+        assert_eq!(path(cdf), "Data/Objects/Ships/Test/part.cdf/part_LOD0.glb");
     }
 
     #[test]

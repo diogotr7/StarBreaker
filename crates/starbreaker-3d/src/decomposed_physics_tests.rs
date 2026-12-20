@@ -309,12 +309,14 @@ fn nmc_chunk(names: &[&str]) -> Vec<u8> {
 
 #[test]
 fn a_character_definitions_primary_model_physics_survives_a_bone_derived_render_hierarchy() {
-    // A CDF whose attachments the model's NMC does not cover renders a bone-derived hierarchy: the model's kept nodes
-    // plus nodes it lacks (here `display_01`). The model's full NMC (with the dropped `$proxy`) keys its physics.
+    // A CDF whose attachments the model's NMC does not cover renders a bone-derived hierarchy: the compiled bone
+    // table, in bone order (here `hinge` before `panel`, unlike the NMC), plus bones the NMC lacks (`display_01`).
+    // Each bone's `object_node_index` names its NMC node. The model's full NMC (with the dropped `$proxy`) keys its
+    // physics: a sphere on `hinge` (node 3), which the order-based alignment would leave off the render `hinge`.
     let cdf = r#"<CharacterDefinition><Model File="objects/synthetic/body.cga"/></CharacterDefinition>"#;
     let cga = ivo(&[
-        (crate::nmc::NMC_FULL, nmc_chunk(&["body", "$proxy", "panel"])),
-        (starbreaker_chunks::known_types::ivo::STATOBJ_PHYSICS, node_sphere_chunk(0.5, 2)),
+        (crate::nmc::NMC_FULL, nmc_chunk(&["body", "$proxy", "panel", "hinge"])),
+        (starbreaker_chunks::known_types::ivo::STATOBJ_PHYSICS, node_sphere_chunk(0.5, 3)),
     ]);
     let mut read = reader(vec![
         ("objects/synthetic/body.cdf", crate::test_xml::encode(cdf)),
@@ -322,9 +324,10 @@ fn a_character_definitions_primary_model_physics_survives_a_bone_derived_render_
     ]);
     let t = |x: f64, y: f64, z: f64| json!([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0]);
     let root = json!({
-        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [3]}],
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [4]}],
         "nodes": [
-            {"name": "body", "matrix": t(1.0, 2.0, 3.0), "children": [1, 2]},
+            {"name": "body", "matrix": t(1.0, 2.0, 3.0), "children": [1, 2, 3]},
+            {"name": "hinge", "matrix": t(0.0, 0.0, 1.0)},
             {"name": "panel", "matrix": t(0.0, 1.0, 0.0)},
             {"name": "display_01", "matrix": t(0.0, 0.0, 4.0)},
             {"name": "CryEngine_Z_up", "children": [0]}
@@ -332,11 +335,13 @@ fn a_character_definitions_primary_model_physics_survives_a_bone_derived_render_
         "buffers": [{"byteLength": 4}], "bufferViews": [], "accessors": [], "meshes": []
     });
     let glb = join_glb(&root, &[1, 2, 3, 4]).unwrap();
-    let kept = nmc(&["body", "panel", "display_01"]);
-    let out = attach_physics_from(&mut read, "objects/synthetic/body.cdf", Some(&kept), &character_bones(), glb).unwrap();
+    let kept = nmc(&["body", "hinge", "panel", "display_01"]);
+    let bone = |name: &str, object_node_index: Option<u16>| Bone { name: name.into(), object_node_index, ..character_bones()[0].clone() };
+    let bones = [bone("body", Some(0)), bone("hinge", Some(3)), bone("panel", Some(2)), bone("display_01", None)];
+    let out = attach_physics_from(&mut read, "objects/synthetic/body.cdf", Some(&kept), &bones, glb).unwrap();
     let (root, _) = split_glb(&out).unwrap();
     let nodes = root["nodes"].as_array().unwrap();
-    assert_eq!(nodes.len(), 4, "no node added: {nodes:?}");
+    assert_eq!(nodes.len(), 5, "no node added: {nodes:?}");
     let r = &nodes[1]["extras"]["sc_physics"][0];
-    assert_eq!((r["kind"].as_str(), r["source"].as_str()), (Some("sphere"), Some("objects/synthetic/body.cga")));
+    assert_eq!((r["kind"].as_str(), r["source"].as_str()), (Some("sphere"), Some("objects/synthetic/body.cga")), "{nodes:?}");
 }
