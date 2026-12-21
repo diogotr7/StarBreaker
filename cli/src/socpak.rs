@@ -77,6 +77,8 @@ fn export(
         starbreaker_3d::ExportKind::Decomposed => {
             let export_name = sanitize_export_name(&pattern);
             let output = output.unwrap_or_else(|| PathBuf::from(format!("{export_name}_socpak_export")));
+            let mut export_opts = export_opts;
+            export_opts.decomposed_output_root = Some(output.clone());
             let scene_path = starbreaker_3d::package_scene_path(&export_name, &export_opts);
             with_decomposed_export(&output, &scene_path, &opts, &p4k, |_, _| {
                 Ok(starbreaker_3d::socpaks_to_decomposed_blend(

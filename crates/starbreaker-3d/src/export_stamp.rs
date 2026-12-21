@@ -73,7 +73,7 @@ pub(crate) fn stamp<'a>(
         .map(|(name, bytes)| (name.to_owned(), hex(&Sha256::digest(bytes))))
         .collect();
     let mut stamp_options = options.clone();
-    if let Some(root) = &options.decomposed_output_root {
+    if let (Some(_), Some(root)) = (&options.stream_output_root, &options.decomposed_output_root) {
         stamp_options.stream_output_root = Some(root.clone());
     }
     Ok(json!({
@@ -115,6 +115,7 @@ mod tests {
         };
         let live = make("build-a", "entity-a", &published);
         published.decomposed_output_root = published.stream_output_root.take();
+        assert!(make("build-a", "entity-a", &published)["options"]["stream_output_root"].is_null());
         published.stream_output_root = Some("private-staging".into());
         assert_eq!(live, make("build-a", "entity-a", &published));
         assert!(first.get("written_at_epoch_s").is_none());
