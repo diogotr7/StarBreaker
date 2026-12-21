@@ -1,0 +1,117 @@
+"""Run with uv run --no-project python .claude/skills/tidy-disk/scripts/test_tidy_disk.py."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+class TidyDiskTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=os.environ.get("PAPERCLIP_RUN_SCRATCH_DIR"))
+        self.addCleanup(scratch.cleanup)
+        self.workspace = Path(scratch.name)
+        self.repo = self.workspace / "StarBreaker"
+        self.scripts = self.repo / ".claude/skills/tidy-disk/scripts"
+        self.scripts.mkdir(parents=True)
+        for script in ("survey.py", "survey.sh", "verify.sh"):
+            shutil.copy2(Path(__file__).with_name(script), self.scripts / script)
+        self.ledger = self.repo / "docs/optimisation-ledger.md"
+        self.ledger.parent.mkdir()
+        self.ledger.write_text("Oracle baselines: `ships_perf_bench/{alpha,beta}_new`.\n")
+        for label in ("alpha_new", "beta_new", "alpha_old"):
+            (self.workspace / "ships_perf_bench" / label).mkdir(parents=True)
+        (self.workspace / "ships/dcb_canvas").mkdir(parents=True)
+        graph = self.repo / "graphify-out"
+        graph.mkdir()
+        for name in ("graph.json", "manifest.json"):
+            (graph / name).touch()
+        self.deps = self.repo / "target/release/deps"
+        self.deps.mkdir(parents=True)
+        self.first = self.deps / "starbreaker-1111111111111111"
+        self.first.touch()
+        (self.deps / "starbreaker-2222222222222222").touch()
+
+    def survey(self):
+        return subprocess.check_output(["bash", self.scripts / "survey.sh"], text=True)
+
+    def verify(self, *args):
+        return subprocess.run(
+            ["bash", self.scripts / "verify.sh", *args], capture_output=True, text=True
+        )
+
+    def save_survey(self):
+        saved = self.workspace / "before.json"
+        saved.write_text(self.survey())
+        return saved
+
+    def test_unrecognised_baseline_protects_all_labels(self):
+        self.ledger.write_text("Oracle baselines: see the previous report.\n")
+        bench = json.loads(self.survey())["ships_perf_bench"]
+        self.assertTrue(bench["ledger_current"].startswith("UNPARSED"))
+        self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+
+    def test_latest_unrecognised_baseline_overrides_old_mention(self):
+        with self.ledger.open("a") as ledger:
+            ledger.write("Oracle baselines: `ships_perf_bench/gamma_new`.\n")
+        bench = json.loads(self.survey())["ships_perf_bench"]
+        self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+
+    def test_invalid_ledger_encoding_protects_all_labels(self):
+        self.ledger.write_bytes(b"\xff")
+        bench = json.loads(self.survey())["ships_perf_bench"]
+        self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+
+    def test_known_current_baselines(self):
+        bench = json.loads(self.survey())["ships_perf_bench"]
+        self.assertEqual(bench["ledger_current"], ["alpha_new", "beta_new"])
+        self.assertEqual(
+            {label["label"]: label["protected"] for label in bench["labels"]},
+            {"alpha_new": True, "beta_new": True, "alpha_old": False},
+        )
+
+    def test_unchanged_ladder_passes(self):
+        result = self.verify(self.save_survey())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ladder_loss_fails(self):
+        saved = self.save_survey()
+        self.first.unlink()
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(self.first.name, result.stderr)
+
+    def test_ladder_loss_fails_even_if_count_recovers(self):
+        saved = self.save_survey()
+        self.first.unlink()
+        (self.deps / "starbreaker-3333333333333333").touch()
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(self.first.name, result.stderr)
+
+    def test_missing_inventory_fails(self):
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("survey", result.stderr)
+
+    def test_count_only_inventory_fails(self):
+        saved = self.save_survey()
+        before = json.loads(saved.read_text())
+        del before["release_deps"]["ladder_names"]
+        saved.write_text(json.dumps(before))
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("invalid pre-cleanup survey", result.stderr)
+
+    def test_unrecognised_baselines_fail_verification(self):
+        saved = self.save_survey()
+        self.ledger.write_text("Oracle baselines: see the previous report.\n")
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("could not parse current baselines", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

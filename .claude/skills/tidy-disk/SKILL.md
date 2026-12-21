@@ -33,11 +33,11 @@ Free disk space in this workspace — **without ever deleting anything unapprove
 
 ## Procedure
 
-1. **Survey + pre-checks**: `scripts/survey.sh` → read-only JSON (df, per-location sizes, target/tmp dirs vs logs, ladder inventory, bench labels with the ledger's current-baseline line, graphify snapshots, busy processes + load). The script decides nothing; judge the JSON. **Never propose anything the JSON flags `protected: true`**; any `busy` hit blocks its candidates.
+1. **Survey + pre-checks**: From the StarBreaker root, save the survey before any deletion. Use `.claude/skills/tidy-disk/scripts/survey.sh > "$PAPERCLIP_RUN_SCRATCH_DIR/tidy-disk-before.json"`. Keep this file outside the approved deletion paths through verification. The JSON reports disk use, scratch dirs and logs, ladder filenames, current baseline labels, graphify snapshots, and busy processes. Stop if the ladder inventory is empty or unreadable. **Never propose anything the JSON flags `protected: true`**. Any `busy` hit blocks its candidates.
 2. **Categorise** every candidate: paths, size, what it is, why deletable, the risk, and the recovery path (re-export ~30s / rebuild ~minutes / re-bench / none).
 3. **Ask** — one `AskUserQuestion`, `multiSelect: true`, one option per category, sizes and risks in the descriptions. Include KEEP-flagged near-candidates (ladder, current baselines, ships/Data case-dup) so the user sees what you deliberately excluded.
 4. **Delete approved categories only**, by explicit literal paths — no `*` globs that could sweep a protected sibling (a glob under `release/deps` is exactly how you lose the ladder).
-5. **Verify**: `scripts/verify.sh` — df, ladder count unchanged, current baselines present, `ships/dcb_canvas` present, graphify live set present, no half-deleted bench dir. Non-zero exit names the failing check → stop and report immediately.
+5. **Verify**: Run `.claude/skills/tidy-disk/scripts/verify.sh "$PAPERCLIP_RUN_SCRATCH_DIR/tidy-disk-before.json"` from the same checkout. It reports disk use and checks that every original ladder filename, every current baseline, `ships/dcb_canvas`, and the required graphify files are present. Check the approved bench paths for partial deletion. If verification fails, stop and report the failing check.
 6. **Report**: freed total per category; what was kept and why; remaining large consumers (out-of-scope ones as observations only).
 
 ## Rationalization table (none is valid)

@@ -15,10 +15,78 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 # scripts/ -> tidy-disk/ -> skills/ -> .claude/ -> StarBreaker/
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 WS = os.path.dirname(REPO)  # workspace root (scorg_tools)
+LADDER_NAME = re.compile(r"starbreaker-[0-9a-f]{16}")
+
+
+def ladder_names():
+    with os.scandir(Path(REPO) / "target/release/deps") as entries:
+        return sorted(
+            entry.name for entry in entries
+            if LADDER_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)
+        )
+
+
+def current_baselines():
+    ledger = Path(REPO) / "docs/optimisation-ledger.md"
+    try:
+        lines = ledger.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+
+    for line in reversed(lines):
+        if not re.search(r"\boracle baselines\b", line, re.IGNORECASE):
+            continue
+        match = re.search(
+            r"`ships_perf_bench/\{([\w, ]+)\}_(\w+)`", line, re.ASCII
+        )
+        if not match or line.count("ships_perf_bench/") != 1:
+            return None
+        components = [component.strip() for component in match[1].split(",")]
+        if not all(re.fullmatch(r"\w+", component, re.ASCII) for component in components):
+            return None
+        return {f"{component}_{match[2]}" for component in components}
+    return None
+
+
+def verify_preservation(survey_path):
+    try:
+        before = json.loads(Path(survey_path).read_text(encoding="utf-8"))
+        if before["repo"] != REPO:
+            raise ValueError("survey is from a different checkout")
+        deps = before["release_deps"]
+        expected = deps["ladder_names"]
+        if (
+            not isinstance(expected, list) or not expected
+            or not all(isinstance(name, str) and LADDER_NAME.fullmatch(name) for name in expected)
+            or len(set(expected)) != len(expected)
+            or deps["ladder_count"] != len(expected)
+        ):
+            raise ValueError("expected a non-empty bisect ladder inventory")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"FAIL: invalid pre-cleanup survey: {error}")
+
+    try:
+        missing = set(expected).difference(ladder_names())
+    except OSError as error:
+        sys.exit(f"FAIL: could not read current bisect ladder: {error}")
+    if missing:
+        sys.exit(f"FAIL: bisect ladder missing: {', '.join(sorted(missing))}")
+    print(f"  all {len(expected)} pre-cleanup ladder files present")
+
+    print("== current oracle baselines")
+    current = current_baselines()
+    if current is None:
+        sys.exit("FAIL: could not parse current baselines from docs/optimisation-ledger.md")
+    for label in sorted(current):
+        baseline = Path(WS) / "ships_perf_bench" / label
+        if not baseline.is_dir():
+            sys.exit(f"FAIL: current baseline missing: {baseline}")
+        print(f"  ok  {baseline}")
 
 
 def sh(cmd, timeout=120):
@@ -76,13 +144,13 @@ def survey():
 
     # Bisect ladder inventory (protected) + stale generations estimate
     deps = os.path.join(t, "release", "deps")
-    ladder = []
-    if os.path.isdir(deps):
-        for e in os.listdir(deps):
-            if re.fullmatch(r"starbreaker-[0-9a-f]{16}", e):
-                ladder.append(e)
+    try:
+        ladder = ladder_names()
+    except OSError:
+        ladder = None
     out["release_deps"] = {
-        "ladder_count": len(ladder),
+        "ladder_count": len(ladder) if ladder is not None else None,
+        "ladder_names": ladder,
         "ladder_protected": True,
         "size": du(deps),
         "note": "stale .rlib/.rmeta/.so generations proposable (keep newest per crate); NEVER cargo-sweep this dir",
@@ -90,18 +158,7 @@ def survey():
 
     # ships_perf_bench labels + which the ledger currently names
     bench = os.path.join(WS, "ships_perf_bench")
-    ledger = os.path.join(REPO, "docs", "optimisation-ledger.md")
-    current = set()
-    try:
-        text = open(ledger, encoding="utf-8").read()
-        # last mention wins: lines like `ships_perf_bench/{carrack,clipper}_aug02`
-        for m in re.finditer(r"ships_perf_bench/\{([^}]+)\}_(\w+)", text):
-            comps, suffix = m.group(1).split(","), m.group(2)
-            current = {f"{c.strip()}_{suffix}" for c in comps}
-        for m in re.finditer(r"ships_perf_bench/(\w+)(?:[/\s`]|$)", text):
-            pass  # single-label mentions are ambiguous; brace form is the authority
-    except OSError:
-        current = None  # parse failure => protect everything
+    current = current_baselines()
     labels = []
     if os.path.isdir(bench):
         for e in sorted(os.listdir(bench)):
@@ -110,7 +167,7 @@ def survey():
                 labels.append({
                     "label": e,
                     "size": du(p),
-                    "protected": True if current is None else (e in current),
+                    "protected": current is None or e in current,
                 })
     out["ships_perf_bench"] = {
         "ledger_current": sorted(current) if current else "UNPARSED — treat all as protected",
@@ -143,5 +200,8 @@ def survey():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--verify":
+        verify_preservation(sys.argv[2])
+        sys.exit(0)
     json.dump(survey(), sys.stdout, indent=2)
     print()
