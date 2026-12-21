@@ -1,3 +1,5 @@
+//! Errors from DataCore parsing, querying, and export.
+
 use starbreaker_common::ParseError as CommonParseError;
 
 use crate::enums::DataType;
@@ -10,6 +12,9 @@ pub enum ParseError {
 
     #[error("unsupported version: {0} (only v6 and v8 supported)")]
     UnsupportedVersion(u32),
+
+    #[error("DataCore resource limit: {0}")]
+    ResourceLimit(&'static str),
 }
 
 #[derive(Debug, thiserror::Error)]

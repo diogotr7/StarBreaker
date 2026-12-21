@@ -188,6 +188,28 @@ impl MappedP4k {
         self.read(entry)
     }
 
+    /// Look up a file by path and read it with compressed and decoded byte limits.
+    ///
+    /// Checks the declared sizes before allocating and requires the decoder to
+    /// produce exactly the declared output. Supports ZIP and v2 host indexes.
+    pub fn read_file_bounded(
+        &self,
+        path: &str,
+        compressed_limit: usize,
+        output_limit: usize,
+    ) -> Result<Vec<u8>, P4kError> {
+        let entry = self
+            .entry_case_insensitive(path)
+            .ok_or_else(|| P4kError::EntryNotFound(path.to_string()))?;
+        let offset = crate::embedded::payload_offset(
+            &self.source,
+            entry,
+            self.source.metadata()?.len(),
+            false,
+        )?;
+        crate::bounded::read_payload(&self.source, entry, offset, compressed_limit, output_limit)
+    }
+
     /// List immediate children (files and subdirectories) under a directory path.
     ///
     /// `dir_path` should NOT have a trailing backslash (e.g., `"Data\\Objects"`).

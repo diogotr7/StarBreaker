@@ -423,6 +423,16 @@ fn mapped_embedded_zip_respects_host_record_boundaries() {
         let mut host = stored_zip(&members);
         std::fs::write(&path, &host).unwrap();
         let archive = MappedP4k::open(&path).unwrap();
+        assert_eq!(archive.read_file_bounded(name, zip.len(), zip.len()).unwrap(), zip);
+        for (compressed, decoded, expected) in [
+            (zip.len() - 1, zip.len(), "compressed entry bytes"),
+            (zip.len(), zip.len() - 1, "decoded entry bytes"),
+        ] {
+            assert!(matches!(
+                archive.read_file_bounded(name, compressed, decoded),
+                Err(P4kError::ResourceLimit(section)) if section == expected
+            ));
+        }
         let inner = archive.open_embedded_zip(archive.entry(name).unwrap()).unwrap();
         assert_eq!(inner.read(0, 4).unwrap(), b"test");
         drop((inner, archive));

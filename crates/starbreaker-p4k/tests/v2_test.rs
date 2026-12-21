@@ -1,4 +1,6 @@
-use starbreaker_p4k::{MappedP4k, P4kArchive};
+//! Exercises direct payload reads and directory validation for P4K v2.
+
+use starbreaker_p4k::{MappedP4k, P4kArchive, P4kError};
 
 fn fixture() -> Vec<u8> {
     let mut bytes = b"armor".to_vec();
@@ -35,6 +37,17 @@ fn v2_reads_direct_payload_in_memory_and_from_file() {
     std::fs::write(&path, &bytes).unwrap();
     let archive = MappedP4k::open(&path).unwrap();
     assert_eq!(archive.read(&archive.entries()[0]).unwrap(), b"armor");
+    let name = &archive.entries()[0].name;
+    assert_eq!(archive.read_file_bounded(name, 5, 5).unwrap(), b"armor");
+    for (compressed, decoded, expected) in [
+        (4, 5, "compressed entry bytes"),
+        (5, 4, "decoded entry bytes"),
+    ] {
+        assert!(matches!(
+            archive.read_file_bounded(name, compressed, decoded),
+            Err(P4kError::ResourceLimit(section)) if section == expected
+        ));
+    }
     drop(archive);
     std::fs::remove_file(path).unwrap();
 }

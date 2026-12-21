@@ -4,7 +4,6 @@
 use std::fs::File;
 
 use starbreaker_common::SpanReader;
-use structured_zstd::decoding::FrameDecoder;
 use zerocopy::FromBytes;
 
 use crate::archive::{locate_central_directory, read_entry};
@@ -214,47 +213,12 @@ impl EmbeddedZip {
     pub fn read(&self, index: usize, output_limit: usize) -> Result<Vec<u8>, P4kError> {
         let entry = self.entries.get(index).ok_or(P4kError::ArchiveBounds("invalid entry index"))?;
         let offset = payload_offset(&self.file, entry, self.record_ends[index], true)?;
-        let output_size = entry.uncompressed_size;
-        if entry.compressed_size > MAX_ENTRY_BYTES
-            || output_size > MAX_ENTRY_BYTES.min(output_limit as u64)
-        {
-            return Err(P4kError::ResourceLimit("embedded ZIP entry bytes"));
-        }
-        if entry.compression_method == 0 && entry.compressed_size != output_size {
-            return Err(P4kError::ArchiveBounds("stored entry sizes differ"));
-        }
-        let mut raw = vec![0; entry.compressed_size as usize];
-        pread_exact(&self.file, &mut raw, offset)?;
-        let decoded = match (entry.is_encrypted, entry.compression_method) {
-            (false, 0) => raw,
-            (false, 8) => {
-                let mut decoder = flate2::Decompress::new(false);
-                let mut output = vec![0; output_size as usize + 1];
-                let status = decoder.decompress(&raw, &mut output, flate2::FlushDecompress::Finish)
-                    .map_err(|e| P4kError::Decompression(format!("deflate: {e}")))?;
-                if status != flate2::Status::StreamEnd {
-                    return Err(P4kError::Decompression("deflate stream did not end within its output range".into()));
-                }
-                output.truncate(decoder.total_out() as usize);
-                output
-            }
-            (encrypted, 100) => {
-                let raw = if encrypted { crate::crypto::decrypt(&raw)? } else { raw };
-                let mut decoder = FrameDecoder::new();
-                let mut output = vec![0; output_size as usize];
-                decoder.set_max_window_size(MAX_ENTRY_BYTES)
-                    .map_err(|e| P4kError::Decompression(format!("zstd: {e}")))?;
-                let actual = decoder.decode_all(&raw, &mut output)
-                    .map_err(|e| P4kError::Decompression(format!("zstd: {e}")))?;
-                output.truncate(actual);
-                output
-            }
-            (true, method) => return Err(P4kError::EncryptedNonZstd(method)),
-            (_, method) => return Err(P4kError::UnsupportedCompression(method)),
-        };
-        if decoded.len() as u64 != output_size {
-            return Err(P4kError::ArchiveBounds("decoded entry size differs from directory"));
-        }
-        Ok(decoded)
+        crate::bounded::read_payload(
+            &self.file,
+            entry,
+            offset,
+            MAX_ENTRY_BYTES as usize,
+            output_limit.min(MAX_ENTRY_BYTES as usize),
+        )
     }
 }

@@ -1,6 +1,7 @@
 //! P4K archive decoders and bounded access to embedded ZIP archives.
 
 pub mod archive;
+mod bounded;
 pub mod crypto;
 pub mod discover;
 mod embedded;

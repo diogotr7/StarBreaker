@@ -1,3 +1,5 @@
+//! MCP tool routing and shared game data loading, including P4K and DataCore.
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use rmcp::{
@@ -417,13 +419,22 @@ impl StarBreakerMcp {
         let p4k = Arc::new(p4k);
         log::info!("P4k loaded from {} in {:.1}s", p4k_path.display(), start.elapsed().as_secs_f32());
 
-        let dcb_bytes = p4k
-            .read_file("Data\\Game2.dcb")
-            .or_else(|_| p4k.read_file("Data\\Game.dcb"))
+        // LIVE uses about 31 MiB compressed and 340 MiB decoded.
+        const COMPRESSED_LIMIT: usize = 64 * 1024 * 1024;
+        const DECODED_LIMIT: usize = 512 * 1024 * 1024;
+        let read = |path| p4k.read_file_bounded(path, COMPRESSED_LIMIT, DECODED_LIMIT);
+        let dcb_bytes = read("Data\\Game2.dcb")
+            .or_else(|error| match error {
+                starbreaker_p4k::P4kError::EntryNotFound(_) => read("Data\\Game.dcb"),
+                error => Err(error),
+            })
             .map_err(|e| anyhow::anyhow!("Failed to read DataCore from {}: {e}", p4k_path.display()))?;
+        // Validate before making the existing process-lifetime buffer available
+        // to callers. Rejected bytes can still be freed.
+        let parse = |e| anyhow::anyhow!("Failed to parse DataCore from {}: {e}", p4k_path.display());
+        Database::from_bytes(&dcb_bytes).map_err(parse)?;
         let dcb_bytes: &'static [u8] = Box::leak(dcb_bytes.into_boxed_slice());
-        let db = Database::from_bytes(dcb_bytes)
-            .map_err(|e| anyhow::anyhow!("Failed to parse DataCore from {}: {e}", p4k_path.display()))?;
+        let db = Database::from_bytes(dcb_bytes).map_err(parse)?;
         log::info!(
             "DataCore: {} bytes, loaded in {:.1}s",
             dcb_bytes.len(),
@@ -441,34 +452,36 @@ impl StarBreakerMcp {
 
     /// Lazily load P4k and DataCore on first access.
     fn data(&self) -> Arc<GameData> {
+        self.try_data().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn try_data(&self) -> anyhow::Result<Arc<GameData>> {
         if let Some(data) = self.data.read().expect("data lock poisoned").as_ref().cloned() {
-            return data;
+            return Ok(data);
         }
 
         let mut data_guard = self.data.write().expect("data lock poisoned");
         if let Some(data) = data_guard.as_ref().cloned() {
-            return data;
+            return Ok(data);
         }
 
         let p4k_path = self.p4k_path.read().expect("p4k path lock poisoned").clone();
-        let data = Arc::new(
-            Self::load_game_data(p4k_path)
-                .unwrap_or_else(|e| panic!("{e}")),
-        );
+        let data = Arc::new(Self::load_game_data(p4k_path)?);
         *data_guard = Some(data.clone());
-        data
+        Ok(data)
     }
 
     /// The shader cache of the current `Data.p4k` (opened once per data load).
     fn shaders(&self) -> Result<Arc<crate::shaders::Shaders>, String> {
-        let data = self.data();
+        let data = self.try_data().map_err(|e| e.to_string())?;
         data.shaders.get_or_init(|| crate::shaders::Shaders::open(&data.p4k).map(Arc::new)).clone()
     }
 
     fn switch_p4k_path(&self, path: PathBuf) -> anyhow::Result<Arc<GameData>> {
         let data = Arc::new(Self::load_game_data(Some(path.clone()))?);
+        let mut data_guard = self.data.write().expect("data lock poisoned");
         *self.p4k_path.write().expect("p4k path lock poisoned") = Some(path);
-        *self.data.write().expect("data lock poisoned") = Some(data.clone());
+        *data_guard = Some(data.clone());
         Ok(data)
     }
 
@@ -3851,6 +3864,21 @@ mod ui_regression_registry_tests {
                 .unwrap_or(false),
             "expected stderr to mention missing freeze file"
         );
+    }
+
+    #[test]
+    #[ignore = "needs Data.p4k"]
+    fn bounded_datacore_load_recovers_after_rejected_archive() {
+        let path = PathBuf::from(std::env::var_os("STARBREAKER_SHADER_TEST_P4K")
+            .expect("set STARBREAKER_SHADER_TEST_P4K to LIVE Data.p4k"));
+        // A directory cannot be opened as a P4K. Use the same server for
+        // the failed lazy load and the successful explicit switch.
+        let server = StarBreakerMcp::new(Some(path.parent().unwrap().to_path_buf()));
+        assert!(server.shaders().is_err());
+        let data = server.switch_p4k_path(path).unwrap();
+        assert!(!data.dcb_bytes.is_empty());
+        assert!(data.db.struct_id("EntityClassDefinition").is_some());
+        assert!(server.shaders().is_ok());
     }
 
     /// Helper: run a test with a live P4K/DataCore connection. Passes the server
