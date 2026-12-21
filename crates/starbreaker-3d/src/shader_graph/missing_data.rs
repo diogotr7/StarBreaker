@@ -43,7 +43,7 @@ pub enum MissingCause {
     /// jitter: a new `cry_random` offset each period). No game data and no
     /// expression of the time gives it.
     RandomValue,
-    /// A family that must emit (a screen, `Table::needs_emission`) has no
+    /// A screen with an emissive image (see `Table::screen_emission`) has no
     /// emission with the values of the material: the engine sets the value
     /// that would light it at run time from the state of the entity (the
     /// glow of the instance), and the game data has none. Also the fourth

@@ -400,17 +400,22 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
 /// Seeds of the emission test of [`screen_emission`].
 const EMISSION_TRIALS: u64 = 16;
 
-/// A family that must emit ([`Table::needs_emission`]): an error if the
-/// emission of the G-buffer variant is 0 with the values of the material.
-/// The material then gets the shared missing-data graph (cause
-/// `runtime_value`, `missing_data.rs`) in place of a graph.
-fn screen_emission(table: &Table, variant: &Variant) -> Result<(), String> {
-    let Some(why) = &table.needs_emission else { return Ok(()) };
+/// A blank screen can retain its G-buffer surface when the material has
+/// no emissive image and the selected pass omits the image branch. A screen
+/// that can sample an image still needs a supported value that lights it.
+fn screen_emission(table: &Table, variant: &Variant, sub: &SubMaterial, flags: &[String]) -> Result<(), String> {
+    let Some(rule) = &table.screen_emission else { return Ok(()) };
     let emission = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?.emission;
-    if emission.is_some_and(|e| variant.emits(&e, EMISSION_TRIALS)) {
+    let slot = &table.material_textures[&rule.texture].slot;
+    let has_image = sub.texture_slots.iter().any(|t| t.slot.eq_ignore_ascii_case(slot) && !t.path.trim().is_empty());
+    let image_branch = flags.iter().any(|flag| flag.eq_ignore_ascii_case(&rule.generation_flag));
+    let zero = emission.is_none_or(|roots| roots.iter().all(|&root| {
+        variant.graph.const_bits(root).is_some_and(|bits| f32::from_bits(bits) == 0.0)
+    }));
+    if (!has_image && !image_branch && zero) || emission.is_some_and(|e| variant.emits(&e, EMISSION_TRIALS)) {
         return Ok(());
     }
-    Err(format!("no emission with the values of the material: {why}"))
+    Err(format!("no emission with the values of the material: {}", rule.missing_glow))
 }
 
 fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -978,9 +983,6 @@ impl Shared {
         )
         .map_err(|e| with_size_reason(e, &textures))
         .map_err(|e| self.with_layer_reason(e, p4k, source, table, sub, record))?;
-        if blend.is_none() {
-            screen_emission(&self.tables[table], &variant)?;
-        }
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each. The engine's default
         // texture of an empty slot is not an assumed value.
@@ -1099,6 +1101,9 @@ impl Shared {
                 return Err(format!("texture without a file: {image} {}{why})", missing_data::RUNTIME_TEXTURE));
             }
             return Err(format!("texture without a file: {image} ({})", no_file_reason(&textures, image)));
+        }
+        if blend.is_none() {
+            screen_emission(table, &variant, sub, &flags)?;
         }
         // Each read as plain 2-D reads of the exported image, then the inputs.
         let dither: Vec<String> = table.dither_textures.keys().cloned().collect();

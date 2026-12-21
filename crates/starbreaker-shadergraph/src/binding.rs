@@ -730,13 +730,21 @@ pub struct Table {
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
-    /// Why the surface of the family must emit (a screen: the add-on's
-    /// hand-made shader always shows the screen image). A material of a
-    /// G-buffer family whose emission is 0 with its own values then has no
-    /// graph: the export gives it the shared missing-data graph (cause
-    /// `runtime_value`).
+    /// The image branch that supplies screen emission and the diagnostic
+    /// for a representative powered draw with unavailable glow.
     #[serde(default)]
-    pub needs_emission: Option<String>,
+    pub screen_emission: Option<ScreenEmission>,
+}
+
+/// How a screen pass obtains its emissive image.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ScreenEmission {
+    /// Texture name in `material_textures`.
+    pub texture: String,
+    /// Generation flag that enables this image branch in the shader.
+    pub generation_flag: String,
+    /// Missing runtime glow diagnostic.
+    pub missing_glow: String,
 }
 
 impl Table {
@@ -800,8 +808,10 @@ impl Table {
                 }
             }
         }
-        if table.needs_emission.is_some() && table.gbuffer_entry.is_none() {
-            return Err(format!("{}: only a G-buffer pass has an emission target that must emit", table.family));
+        if let Some(rule) = &table.screen_emission
+            && (table.gbuffer_entry.is_none() || !table.material_textures.contains_key(&rule.texture))
+        {
+            return Err(format!("{}: screen emission requires a G-buffer pass and a material texture", table.family));
         }
         if let Some(pass) = &table.transparent {
             if table.gbuffer_entry.is_none() || !pass.material_state || pass.flag.is_some() {

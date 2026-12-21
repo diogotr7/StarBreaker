@@ -1205,21 +1205,22 @@ fn screen_variant(glow: f32) -> Variant {
 }
 
 #[test]
-fn a_screen_with_glow_zero_keeps_the_hand_made_shader_and_its_image() {
+fn a_screen_with_an_emissive_image_and_zero_glow_requires_runtime_data() {
     let tables = starbreaker_shadergraph::binding::tables().unwrap();
     let screen = tables.iter().find(|t| t.family == "DisplayScreen").unwrap();
+    let material = mtl(r#"<Material Shader="DisplayScreen"><Textures><Texture Map="TexSlot9" File="$RenderToTexture"/></Textures></Material>"#);
+    let sub = &material.materials[0];
+    let flags = vec!["%EMISSIVE_MAP".to_string()];
     // Glow 0: the graph would show no UI image. The export refuses it; the
     // glow that lights it is runtime state, so the refusal is missing data.
-    assert_eq!(super::missing_data::MissingCause::of(&super::screen_emission(screen, &screen_variant(0.0)).unwrap_err()),
-        Some(super::missing_data::MissingCause::RuntimeValue));
-    let refused = super::screen_emission(screen, &screen_variant(0.0)).unwrap_err();
+    let refused = super::screen_emission(screen, &screen_variant(0.0), sub, &flags).unwrap_err();
+    assert_eq!(super::missing_data::MissingCause::of(&refused), Some(super::missing_data::MissingCause::RuntimeValue));
     assert!(refused.contains("no emission"), "{refused}");
-    assert!(refused.contains("builders.py"), "{refused}");
     // With a glow the graph shows the image.
-    super::screen_emission(screen, &screen_variant(0.5)).unwrap();
+    super::screen_emission(screen, &screen_variant(0.5), sub, &flags).unwrap();
     // A family with no such rule keeps each graph.
     let hull = tables.iter().find(|t| t.family == "HardSurface").unwrap();
-    super::screen_emission(hull, &screen_variant(0.0)).unwrap();
+    super::screen_emission(hull, &screen_variant(0.0), sub, &flags).unwrap();
 }
 
 /// The survey record has the slots of each layer as well, so that the
@@ -1599,4 +1600,37 @@ fn a_family_whose_source_does_not_decode_names_the_decode_error() {
     let other = "the lighting model is not a constant";
     assert_eq!(super::with_source_reason(other.into(), Some(error)), other);
     assert_eq!(super::with_source_reason(input.into(), None), input);
+}
+
+/// The selected pass has zero emission with a resolved empty binding.
+#[test]
+fn display_screen_authored_empty_emissive_slot_keeps_translation() {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let screen = tables.iter().find(|t| t.family == "DisplayScreen").unwrap();
+    let mut variant = screen_variant(0.5);
+    let zero = variant.graph.float(0.0);
+    variant.roots[12..15].fill(zero);
+    let material = mtl(r#"<Material Shader="DisplayScreen" Glow="0.5"/>"#);
+    let sub = &material.materials[0];
+    super::screen_emission(screen, &variant, sub, &[]).unwrap();
+    assert!(super::screen_emission(screen, &variant, sub, &["%EMISSIVE_MAP".into()]).is_err());
+}
+
+/// Replays the authored blank controls from the live archive when supplied.
+#[test]
+fn display_screen_live_blank_controls_keep_the_translated_surface() {
+    use starbreaker_p4k::MappedP4k;
+    let Some(path) = std::env::var_os("STARBREAKER_TEST_P4K") else { return };
+    let p4k = MappedP4k::open(path).unwrap();
+    let file = super::load_material_file(&p4k, "Materials/vehicles/manufacturer/ORIG/orig_int_master_01.mtl").unwrap();
+    let sub = &file.materials[41];
+    assert_eq!(sub.name, "screen_blank");
+    assert_eq!(sub.glow, 0.07);
+    let mut graphs = super::ShaderGraphs::open(&p4k, None).unwrap();
+    let table = graphs.shared.table(&sub.shader).unwrap();
+    let prepared = graphs.prepare(table, sub).unwrap();
+    assert_eq!(prepared.selected.colour.entry, "DisplayScreenZPassPS");
+    let graph = graphs.material_graph(&p4k, sub).unwrap();
+    assert!(graph["variant_key"].is_string());
+    assert!(graph["textures"].get("emissiveTexture").is_none());
 }
