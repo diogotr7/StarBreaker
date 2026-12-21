@@ -38,12 +38,18 @@ def current_baselines():
     except (OSError, UnicodeError):
         return None
 
-    # Passes are top-level ledger sections. A new section supersedes old declarations.
+    # The ledger uses plain ATX sections. Block markup can hide both a pass
+    # heading and its bullet, so require a plain ledger before trusting either.
+    if re.search(r"^ {0,3}(?:`{3,}|~{3,}|<)|<!--", contents, re.MULTILINE):
+        return None
+
     latest = re.split(r"\n(?= {0,3}#{1,2}[ \t])", contents)[-1]
     heading, _, body = latest.partition("\n")
     if not re.match(r"## Pass [0-9]{4}-[0-9]{2}-[0-9]{2}\b", heading):
         return None
-    if body.count("ships_perf_bench/") != 1:
+    # Count mentions even when a second declaration uses an unsupported format.
+    if (len(re.findall(r"\boracle\s+baselines\b", body, re.IGNORECASE)) != 1
+            or body.count("ships_perf_bench/") != 1):
         return None
     declaration = re.search(
         r"^- Oracle baselines(?: unchanged)?: `ships_perf_bench/"

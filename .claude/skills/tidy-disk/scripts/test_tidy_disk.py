@@ -84,6 +84,25 @@ class TidyDiskTests(unittest.TestCase):
         bench = json.loads(self.survey())["ships_perf_bench"]
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
+    def test_inactive_or_duplicate_declarations_fail_closed(self):
+        saved = self.save_survey()
+        earlier = self.ledger.read_text()
+        declaration = "- Oracle baselines: `ships_perf_bench/{alpha,beta}_new`.\n"
+        for entry in (
+            "```markdown\n" + declaration + "```\n",
+            "~~~markdown\n## Pass 2026-08-05\n" + declaration + "~~~\n",
+            "<!--\n" + declaration + "-->\n",
+            declaration + "- Oracle baselines: see the new benchmark report.\n",
+            declaration + "* Oracle baselines unchanged: see the new benchmark report.\n",
+        ):
+            with self.subTest(entry=entry):
+                self.ledger.write_text(earlier + "\n## Pass 2026-08-04\n\n" + entry)
+                bench = json.loads(self.survey())["ships_perf_bench"]
+                result = self.verify(saved)
+                self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("could not parse current baselines", result.stderr)
+
     def test_known_current_baselines(self):
         bench = json.loads(self.survey())["ships_perf_bench"]
         self.assertEqual(bench["ledger_current"], ["alpha_new", "beta_new"])
