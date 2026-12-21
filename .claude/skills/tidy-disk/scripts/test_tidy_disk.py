@@ -155,6 +155,24 @@ class TidyDiskTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("baseline set changed", result.stderr)
 
+    def test_symlinked_baseline_protects_all_labels(self):
+        saved = self.save_survey()
+        bench_root = self.workspace / "ships_perf_bench"
+        baseline = bench_root / "alpha_new"
+        baseline.rename(self.workspace / "original")
+        baseline.symlink_to("alpha_old", target_is_directory=True)
+
+        with self.subTest(check="survey"):
+            bench = json.loads(self.survey())["ships_perf_bench"]
+            protection = {label["label"]: label["protected"] for label in bench["labels"]}
+            self.assertEqual(protection, {"alpha_new": True, "beta_new": True, "alpha_old": True})
+            self.assertIn("alpha_new", bench["ledger_current"])
+
+        with self.subTest(check="verify"):
+            result = self.verify(saved)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("alpha_new", result.stderr)
+
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

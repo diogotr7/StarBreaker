@@ -13,6 +13,7 @@ Protected-set rule (conservative — unknown means protected):
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +68,14 @@ def current_baselines():
     return {f"{ship.strip()}_{suffix}" for ship in ships.split(",")}
 
 
+def is_baseline_directory(path):
+    # A symlink can depend on another label that would be offered for cleanup.
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
 def verify_preservation(survey_path):
     try:
         before = json.loads(Path(survey_path).read_text(encoding="utf-8"))
@@ -99,8 +108,8 @@ def verify_preservation(survey_path):
         sys.exit("FAIL: could not parse current baselines from docs/optimisation-ledger.md")
     for label in sorted(current):
         baseline = Path(WS) / "ships_perf_bench" / label
-        if not baseline.is_dir():
-            sys.exit(f"FAIL: current baseline missing: {baseline}")
+        if not is_baseline_directory(baseline):
+            sys.exit(f"FAIL: current baseline missing, unreadable or not a direct directory: {baseline}")
         print(f"  ok  {baseline}")
     if sorted(current) != expected_baselines:
         sys.exit("FAIL: baseline set changed or unresolved in pre-cleanup survey; take a fresh survey")
@@ -182,10 +191,11 @@ def survey():
     if current is None:
         ledger_current = "UNPARSED — treat all as protected"
     else:
-        missing_baselines = current.difference(label_names)
-        if missing_baselines:
-            missing = ", ".join(sorted(missing_baselines))
-            ledger_current = f"UNRESOLVED — missing {missing}; treat all as protected"
+        unresolved = sorted(
+            label for label in current if not is_baseline_directory(Path(bench) / label)
+        )
+        if unresolved:
+            ledger_current = f"UNRESOLVED — {', '.join(unresolved)}; treat all as protected"
             current = None
         else:
             ledger_current = sorted(current)
