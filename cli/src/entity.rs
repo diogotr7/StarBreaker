@@ -627,7 +627,7 @@ fn export_decomposed(
             })
         };
         export_opts.stream_output_root = Some(stream_root.to_path_buf());
-        export_opts.shader_graph_reuse_root = Some(root.to_path_buf());
+        export_opts.decomposed_output_root = Some(output_dir.clone());
         let result = starbreaker_3d::assemble_glb_with_loadout_with_progress(
             &db,
             &p4k,

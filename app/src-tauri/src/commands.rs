@@ -1670,7 +1670,7 @@ fn app_export_options() -> starbreaker_3d::ExportOptions {
         texture_container: starbreaker_3d::TextureContainer::Png,
         include_physics: false,
         stream_output_root: None,
-        shader_graph_reuse_root: None,
+        decomposed_output_root: None,
         shader_graphs: true,
         reuse_existing_sidecars: false,
         ..Default::default()

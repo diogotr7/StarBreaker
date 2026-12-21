@@ -1327,7 +1327,7 @@ impl ShaderGraphs {
         p4k: &MappedP4k,
         opts: &crate::ExportOptions,
     ) -> Result<Self, String> {
-        let root = opts.shader_graph_reuse_root.as_deref().or(opts.stream_output_root.as_deref());
+        let root = opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref());
         Self::for_export(p4k, root, opts.threads)
     }
 

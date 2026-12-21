@@ -72,12 +72,16 @@ pub(crate) fn stamp<'a>(
     let generated_files: BTreeMap<_, _> = files
         .map(|(name, bytes)| (name.to_owned(), hex(&Sha256::digest(bytes))))
         .collect();
+    let mut stamp_options = options.clone();
+    if let Some(root) = &options.decomposed_output_root {
+        stamp_options.stream_output_root = Some(root.clone());
+    }
     Ok(json!({
         "schema_version": 2,
         "archive_build_id": build_id,
         "exporter": { "name": "starbreaker-3d", "version": env!("CARGO_PKG_VERSION"), "source_sha256": SOURCE_SHA256 },
         "entity": entity,
-        "options": serde_json::to_value(options)?,
+        "options": serde_json::to_value(stamp_options)?,
         "generated_files": generated_files,
     }))
 }
@@ -105,6 +109,14 @@ mod tests {
         assert_ne!(first, make("build-a", "entity-b", &options));
         options.include_animations = !options.include_animations;
         assert_ne!(first, make("build-a", "entity-a", &options));
+        let mut published = ExportOptions {
+            stream_output_root: Some("published".into()),
+            ..options
+        };
+        let live = make("build-a", "entity-a", &published);
+        published.decomposed_output_root = published.stream_output_root.take();
+        published.stream_output_root = Some("private-staging".into());
+        assert_eq!(live, make("build-a", "entity-a", &published));
         assert!(first.get("written_at_epoch_s").is_none());
         assert_eq!(first["exporter"]["source_sha256"], SOURCE_SHA256);
     }

@@ -973,7 +973,7 @@ fn staged_packages_share_the_live_shader_graph_index() {
     fs::create_dir(&stage).unwrap();
     let opts = crate::ExportOptions {
         stream_output_root: Some(stage),
-        shader_graph_reuse_root: Some(root.clone()),
+        decomposed_output_root: Some(root.clone()),
         ..Default::default()
     };
     let index_relative = format!("{}/{}", super::GRAPH_DIR, super::INDEX_FILE);

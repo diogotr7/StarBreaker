@@ -31,15 +31,14 @@ pub(crate) fn with_decomposed_export(
     let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path)?;
     lock.lock()?;
 
-    let stage_builder = staging_directory();
-    let stage = stage_builder.tempdir_in(&root)?;
+    let stage = staging_directory(&root)?;
     let payload = stage.path().join("payload");
     fs::create_dir(&payload)?;
     let export = assemble(&root, &payload)?;
     let files = prepare_files(&root, &payload, &export, scene_path, opts, p4k)?;
 
     let mut directories = HashMap::new();
-    let publication = prepare_publication(files, &stage_builder, &mut directories)?;
+    let publication = prepare_publication(files, &mut directories)?;
     if let Err(failure) = publish(&publication) {
         return Err(match failure.rollback {
             Ok(()) => failure.error,
@@ -55,7 +54,7 @@ pub(crate) fn with_decomposed_export(
     Ok(())
 }
 
-fn staging_directory() -> tempfile::Builder<'static> {
+fn staging_directory(parent: &Path) -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(".starbreaker-export-");
     #[cfg(unix)]
@@ -63,12 +62,11 @@ fn staging_directory() -> tempfile::Builder<'static> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
-    builder
+    builder.tempdir_in(parent)
 }
 
 fn prepare_publication(
     files: Vec<(PathBuf, PathBuf)>,
-    builder: &tempfile::Builder<'_>,
     directories: &mut HashMap<PathBuf, tempfile::TempDir>,
 ) -> io::Result<Vec<Publication>> {
     files
@@ -79,7 +77,7 @@ fn prepare_publication(
             let directory = match directories.entry(parent.to_path_buf()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let directory = builder.tempdir_in(parent)?;
+                    let directory = staging_directory(parent)?;
                     fs::create_dir(directory.path().join("incoming"))?;
                     entry.insert(directory)
                 }
@@ -338,7 +336,6 @@ mod tests {
             let mut directories = HashMap::new();
             let files = prepare_publication(
                 vec![(source.clone(), target.clone()), (staged_scene.clone(), scene.clone())],
-                &staging_directory(),
                 &mut directories,
             )
             .unwrap();

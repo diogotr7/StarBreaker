@@ -206,10 +206,10 @@ pub struct ExportOptions {
     /// Use a private staging root if publishing an export over existing files.
     /// Consume the staged bytes for paths in `DecomposedExport::streamed_paths`.
     pub stream_output_root: Option<std::path::PathBuf>,
-    /// Read existing shader graphs and their index here when streaming to a
-    /// separate staging directory. Without this, reuse reads the stream root.
+    /// Live export root when payloads stream into a private staging directory.
+    /// Shader reuse and export provenance use this path when set.
     #[serde(skip)]
-    pub shader_graph_reuse_root: Option<std::path::PathBuf>,
+    pub decomposed_output_root: Option<std::path::PathBuf>,
     /// Decomposed exports: translate the compiled shader of each material to
     /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
     pub shader_graphs: bool,
@@ -246,7 +246,7 @@ impl Default for ExportOptions {
             socpak_path_filter: None,
             geometry_tag: None,
             stream_output_root: None,
-            shader_graph_reuse_root: None,
+            decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
         }

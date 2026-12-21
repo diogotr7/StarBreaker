@@ -148,7 +148,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
-            shader_graph_reuse_root: None,
+            decomposed_output_root: None,
             // WOR-2508: every decomposed export translates its shaders. A material
             // sidecar is shared in Data/ and always written again (WOR-2489), and the
             // add-on refuses a material with no graph record: a graphless export
