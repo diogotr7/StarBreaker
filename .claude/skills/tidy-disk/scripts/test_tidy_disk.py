@@ -134,6 +134,27 @@ class TidyDiskTests(unittest.TestCase):
         bench = json.loads(self.survey())["ships_perf_bench"]
         self.assertEqual(bench["ledger_current"], ["alpha_old"])
 
+    def test_missing_declared_baseline_protects_all_labels(self):
+        self.ledger.write_text(self.ledger.read_text().replace("{alpha,beta}", "{alhpa,beta}"))
+        bench = json.loads(self.survey())["ships_perf_bench"]
+        self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+        result = self.verify(self.save_survey())
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("alhpa_new", result.stderr)
+
+    def test_changed_baseline_set_invalidates_saved_survey(self):
+        saved = self.save_survey()
+        with self.ledger.open("a") as ledger:
+            ledger.write("\n## Pass 2026-08-04\n\n- Oracle baselines: `ships_perf_bench/{alpha}_old`.\n")
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("baseline set changed", result.stderr)
+
+        (self.workspace / "ships_perf_bench/alpha_new").rename(self.workspace / "moved")
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("baseline set changed", result.stderr)
+
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -6,7 +6,7 @@ Reports only. Never deletes, never writes outside stdout.
 Protected-set rule (conservative — unknown means protected):
 - every bare `starbreaker-<hash>` binary under target/release/deps (the ladder)
 - every ships_perf_bench label declared current in the ledger's latest pass
-  (missing or ambiguous declaration => ALL labels protected)
+  (missing, ambiguous or unresolved declaration => ALL labels protected)
 - ships/ in its entirety (incl. dcb_canvas)
 - graphify-out's live set (graph.json, cache/, cost.json, manifest.json)
 """
@@ -74,6 +74,7 @@ def verify_preservation(survey_path):
             raise ValueError("survey is from a different checkout")
         deps = before["release_deps"]
         expected = deps["ladder_names"]
+        expected_baselines = before["ships_perf_bench"]["ledger_current"]
         if (
             not isinstance(expected, list) or not expected
             or not all(isinstance(name, str) and LADDER_NAME.fullmatch(name) for name in expected)
@@ -101,6 +102,8 @@ def verify_preservation(survey_path):
         if not baseline.is_dir():
             sys.exit(f"FAIL: current baseline missing: {baseline}")
         print(f"  ok  {baseline}")
+    if sorted(current) != expected_baselines:
+        sys.exit("FAIL: baseline set changed or unresolved in pre-cleanup survey; take a fresh survey")
 
 
 def sh(cmd, timeout=120):
@@ -173,19 +176,29 @@ def survey():
     # ships_perf_bench labels + which the ledger currently names
     bench = os.path.join(WS, "ships_perf_bench")
     current = current_baselines()
-    labels = []
+    label_names = []
     if os.path.isdir(bench):
-        for e in sorted(os.listdir(bench)):
-            p = os.path.join(bench, e)
-            if os.path.isdir(p):
-                labels.append({
-                    "label": e,
-                    "size": du(p),
-                    "protected": current is None or e in current,
-                })
+        label_names = sorted(e for e in os.listdir(bench) if os.path.isdir(os.path.join(bench, e)))
+    if current is None:
+        ledger_current = "UNPARSED — treat all as protected"
+    else:
+        missing_baselines = current.difference(label_names)
+        if missing_baselines:
+            missing = ", ".join(sorted(missing_baselines))
+            ledger_current = f"UNRESOLVED — missing {missing}; treat all as protected"
+            current = None
+        else:
+            ledger_current = sorted(current)
     out["ships_perf_bench"] = {
-        "ledger_current": sorted(current) if current else "UNPARSED — treat all as protected",
-        "labels": labels,
+        "ledger_current": ledger_current,
+        "labels": [
+            {
+                "label": label,
+                "size": du(os.path.join(bench, label)),
+                "protected": current is None or label in current,
+            }
+            for label in label_names
+        ],
     }
 
     # ships/ — never a candidate; report size + dcb_canvas presence only
