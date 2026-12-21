@@ -33,6 +33,7 @@ image = { workspace = true, features = ["png"] }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
 filetime = { workspace = true }
+tempfile = "3"
 
 # Dev-dependencies used only by examples (not shipped in the release binary).
 [dev-dependencies]

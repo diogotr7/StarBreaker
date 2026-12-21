@@ -1,10 +1,13 @@
+//! Exports matched object containers as a bundled GLB or a shared-root package.
+
 use std::path::PathBuf;
 
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
 
 use crate::common::{load_dcb_bytes, ExportOpts};
-use crate::entity::{prepare_decomposed_output_root, sanitize_export_name, write_decomposed_file};
+use crate::decomposed_output::with_decomposed_export;
+use crate::entity::sanitize_export_name;
 use crate::error::{CliError, Result};
 
 #[derive(Subcommand)]
@@ -73,40 +76,18 @@ fn export(
         }
         starbreaker_3d::ExportKind::Decomposed => {
             let export_name = sanitize_export_name(&pattern);
-            let decomposed = starbreaker_3d::socpaks_to_decomposed_blend(
-                &db,
-                &p4k,
-                &socpak_paths,
-                &export_name,
-                &export_opts,
-            )?;
             let output = output.unwrap_or_else(|| PathBuf::from(format!("{export_name}_socpak_export")));
-            let package_name = format!(
-                "{export_name}_LOD{}_TEX{}",
-                export_opts.lod_level, export_opts.texture_mip
-            );
-            prepare_decomposed_output_root(&output, &package_name)?;
-            for file in &decomposed.files {
-                let output_path = output.join(&file.relative_path);
-                if let Some(parent) = output_path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| CliError::IoPath {
-                        source: e,
-                        path: parent.display().to_string(),
-                    })?;
-                }
-                write_decomposed_file(
-                    file,
-                    &output_path,
-                    opts.skip_existing_assets,
+            let scene_path = starbreaker_3d::package_scene_path(&export_name, &export_opts);
+            with_decomposed_export(&output, &scene_path, &opts, &p4k, |_, _| {
+                Ok(starbreaker_3d::socpaks_to_decomposed_blend(
+                    &db,
                     &p4k,
-                    decomposed.streamed_paths.contains(&file.relative_path),
-                )?;
-            }
-            eprintln!(
-                "Written decomposed socpak Blender package with {} files to {}",
-                decomposed.files.len(),
-                output.display()
-            );
+                    &socpak_paths,
+                    &export_name,
+                    &export_opts,
+                )?)
+            })?;
+            eprintln!("Written decomposed socpak Blender package to {}", output.display());
         }
     }
     Ok(())

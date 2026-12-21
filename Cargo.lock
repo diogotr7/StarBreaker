@@ -4985,6 +4985,7 @@ dependencies = [
  "starbreaker-p4k",
  "starbreaker-wem",
  "starbreaker-wwise",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -5021,6 +5022,7 @@ dependencies = [
  "starbreaker-shadercache",
  "starbreaker-shadergraph",
  "starbreaker-ui",
+ "tempfile",
  "thiserror 2.0.21",
  "zerocopy",
 ]

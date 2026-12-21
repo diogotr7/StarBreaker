@@ -202,9 +202,9 @@ pub struct ExportOptions {
     pub socpak_path_filter: Option<HashSet<String>>,
     pub geometry_tag: Option<String>,
     /// When set, large binary payloads (textures, UI renders, EXRs) are written
-    /// straight to `<root>/<relative path>` as they are produced instead of
-    /// accumulating in memory until the final write loop. The write loop skips
-    /// paths listed in `DecomposedExport::streamed_paths`.
+    /// to `<root>/<relative path>` as they are produced to bound memory use.
+    /// Use a private staging root if publishing an export over existing files.
+    /// Consume the staged bytes for paths in `DecomposedExport::streamed_paths`.
     pub stream_output_root: Option<std::path::PathBuf>,
     /// Decomposed exports: translate the compiled shader of each material to
     /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
