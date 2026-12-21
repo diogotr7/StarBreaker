@@ -49,28 +49,26 @@ pub fn parse(bytes: &[u8]) -> Result<ShaderBin, ShaderCacheError> {
     let n_tokens = u32_at(bytes, 20) as usize;
     let source_crc = u32_at(bytes, 24);
 
-    let token_end = FXB_HEADER_LEN + n_tokens * 4;
-    if token_end > bytes.len() || off_string_table > bytes.len() {
-        return Err(ShaderCacheError::MalformedShaderBin(
-            "token stream or string table out of bounds",
-        ));
-    }
+    let token_end = n_tokens
+        .checked_mul(size_of::<u32>())
+        .and_then(|n| FXB_HEADER_LEN.checked_add(n))
+        .filter(|&end| end <= off_string_table && off_string_table <= off_params && off_params <= bytes.len())
+        .ok_or(ShaderCacheError::MalformedShaderBin("invalid section bounds"))?;
     let tokens = bytes[FXB_HEADER_LEN..token_end]
         .chunks_exact(4)
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
 
-    let table_end = off_params.min(bytes.len());
     let mut table = HashMap::new();
-    let mut p = off_string_table;
-    while p + 4 <= table_end {
-        let id = u32_at(bytes, p);
-        let Some(nul) = bytes[p + 4..].iter().position(|&c| c == 0) else {
-            break;
-        };
-        let text = String::from_utf8_lossy(&bytes[p + 4..p + 4 + nul]).into_owned();
-        table.insert(id, text);
-        p += 4 + nul + 1;
+    let mut records = &bytes[off_string_table..off_params];
+    while !records.is_empty() {
+        let (id, rest) = records.split_at_checked(size_of::<u32>())
+            .ok_or(ShaderCacheError::MalformedShaderBin("truncated string id"))?;
+        let nul = rest.iter().position(|&c| c == 0)
+            .ok_or(ShaderCacheError::MalformedShaderBin("unterminated string table record"))?;
+        let text = String::from_utf8_lossy(&rest[..nul]).into_owned();
+        table.insert(u32_at(id, 0), text);
+        records = &rest[nul + 1..];
     }
 
     Ok(ShaderBin {

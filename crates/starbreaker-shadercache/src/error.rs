@@ -19,6 +19,10 @@ pub enum ShaderCacheError {
     EntryNotFound(String),
     #[error("shader cache entry is not an SHCB block")]
     BadShcbMagic,
+    #[error("SHCB block size is outside the available bytes")]
+    BadShcbSize,
+    #[error("shader resource limit: {0}")]
+    ResourceLimit(&'static str),
     #[error("shader bin entry is not an FXB1 block")]
     BadShaderBinMagic,
     #[error("malformed shader bin: {0}")]

@@ -2,21 +2,23 @@
 //!
 //! Nothing is extracted up front. The central directory of
 //! `Engine\ShaderCache_Vulkan.pak` — a plain ZIP that `Data.p4k` stores
-//! uncompressed — is parsed once with [`starbreaker_p4k::parse_entries_in_range`],
+//! uncompressed — is parsed once with [`EmbeddedZip`],
 //! and individual permutations are read positionally, from the p4k itself, only
 //! when asked for.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::File;
 use std::path::Path;
 
-use starbreaker_p4k::{MappedP4k, P4kArchive, P4kEntry, parse_entries_in_range};
+use starbreaker_p4k::{EmbeddedZip, MappedP4k, P4kEntry};
 
 use crate::error::ShaderCacheError;
 use crate::name::{self, Permutation, Stage};
 use crate::reflect::{Reflection, ResourceClass};
 use crate::shcb::{self, Shcb};
+
+// LIVE shader descriptors and Vulkan blocks are under 1 MiB.
+const MAX_SHADER_BYTES: usize = 2 * 1024 * 1024;
 
 /// The Vulkan shader cache inside `Data.p4k`.
 pub const VULKAN_PAK: &str = r"Engine\ShaderCache_Vulkan.pak";
@@ -48,21 +50,19 @@ pub fn read_pak_entries_in(
     entry_name: &str,
 ) -> Result<Vec<(String, Vec<u8>)>, ShaderCacheError> {
     let entry = pak_entry(p4k, entry_name)?;
-    let mut file = OpenOptions::new().read(true).open(p4k.path())?;
-    let mut header = [0u8; 30];
-    file.seek(SeekFrom::Start(entry.offset))?;
-    file.read_exact(&mut header)?;
-    let name_len = u16::from_le_bytes([header[26], header[27]]) as u64;
-    let extra_len = u16::from_le_bytes([header[28], header[29]]) as u64;
-    let base = entry.offset + 30 + name_len + extra_len;
-
-    let mut reader = file.try_clone()?;
-    let entries = parse_entries_in_range(&mut reader, base, entry.compressed_size, None)?;
-
-    let mut out = Vec::with_capacity(entries.len());
-    for e in &entries {
-        if !e.name.ends_with('/') {
-            out.push((e.name.clone(), P4kArchive::read_from_file_at(&file, e)?));
+    let zip = p4k.open_embedded_zip(entry)?;
+    // This API retains every decoded file. Budget the aggregate before reading.
+    const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+    let mut remaining = MAX_TOTAL_BYTES;
+    let mut compressed_remaining = MAX_TOTAL_BYTES as u64;
+    let mut out = Vec::new();
+    for (i, e) in zip.entries().iter().enumerate() {
+        if !e.name.ends_with('\\') {
+            compressed_remaining = compressed_remaining.checked_sub(e.compressed_size)
+                .ok_or(ShaderCacheError::ResourceLimit("secondary pak compressed bytes"))?;
+            let bytes = zip.read(i, remaining)?;
+            remaining -= bytes.len();
+            out.push((e.name.clone(), bytes));
         }
     }
     Ok(out)
@@ -71,24 +71,20 @@ pub fn read_pak_entries_in(
 /// A shader cache archive with its permutations indexed.
 pub struct ShaderPak {
     api: String,
-    cfxib: HashMap<String, usize>,
-    file: File,
-    entries: Vec<P4kEntry>,
+    cfxib: BTreeMap<String, usize>,
+    zip: EmbeddedZip,
     perms: Vec<Permutation>,
     /// exact entry name -> entry index
     by_path: HashMap<String, usize>,
 }
 
 impl ShaderPak {
-    fn build(file: File, base: u64, size: u64) -> Result<Self, ShaderCacheError> {
-        let mut reader = file.try_clone()?;
-        let entries = parse_entries_in_range(&mut reader, base, size, None)?;
-
+    fn build(zip: EmbeddedZip) -> Result<Self, ShaderCacheError> {
         let mut perms = Vec::new();
         let mut by_path = HashMap::new();
-        let mut cfxib = HashMap::new();
+        let mut cfxib = BTreeMap::new();
         let mut api = String::new();
-        for (i, entry) in entries.iter().enumerate() {
+        for (i, entry) in zip.entries().iter().enumerate() {
             let name = entry.name.replace('\\', "/");
             if let Some(rest) = name.strip_prefix("Shaders/CFXIB/") {
                 if let Some((api_dir, file)) = rest.split_once('/') {
@@ -109,8 +105,7 @@ impl ShaderPak {
         Ok(Self {
             api,
             cfxib,
-            file,
-            entries,
+            zip,
             perms,
             by_path,
         })
@@ -131,7 +126,13 @@ impl ShaderPak {
     /// are different files.
     pub fn shader_bin_ext(&self, stem: &str) -> Option<&str> {
         let idx = *self.cfxib.get(stem)?;
-        self.entries[idx].name.rsplit_once('.').map(|(_, ext)| ext)
+        self.zip.entries()[idx].name.rsplit_once('.').map(|(_, ext)| ext)
+    }
+
+    /// Encoded and decoded input bytes charged for reading an exact bin stem.
+    pub fn shader_bin_read_cost(&self, stem: &str) -> Option<u64> {
+        let entry = &self.zip.entries()[*self.cfxib.get(stem)?];
+        entry.compressed_size.checked_add(entry.uncompressed_size)
     }
 
     /// Read a `.cfxb` / `.cfib` descriptor by stem (e.g. `Decal`, `common`).
@@ -151,14 +152,14 @@ impl ShaderPak {
                 }
             }
         };
-        Ok(P4kArchive::read_from_file_at(&self.file, &self.entries[idx])?)
+        Ok(self.zip.read(idx, MAX_SHADER_BYTES)?)
     }
 
     /// Open a `.pak` that has already been extracted to disk.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ShaderCacheError> {
-        let file = OpenOptions::new().read(true).open(path)?;
+        let file = File::open(path)?;
         let size = file.metadata()?.len();
-        Self::build(file, 0, size)
+        Self::build(EmbeddedZip::open(file, 0, size)?)
     }
 
     /// Open the Vulkan shader cache in place, without extracting it.
@@ -170,16 +171,7 @@ impl ShaderPak {
     pub fn open_in_mapped(p4k: &MappedP4k) -> Result<Self, ShaderCacheError> {
         let entry = pak_entry(p4k, VULKAN_PAK)?;
 
-        // The pak is stored uncompressed, so its ZIP starts right after the
-        // entry's local header.
-        let mut file = OpenOptions::new().read(true).open(p4k.path())?;
-        let mut header = [0u8; 30];
-        file.seek(SeekFrom::Start(entry.offset))?;
-        file.read_exact(&mut header)?;
-        let name_len = u16::from_le_bytes([header[26], header[27]]) as u64;
-        let extra_len = u16::from_le_bytes([header[28], header[29]]) as u64;
-        let base = entry.offset + 30 + name_len + extra_len;
-        Self::build(file, base, entry.compressed_size)
+        Self::build(p4k.open_embedded_zip(entry)?)
     }
 
     /// Every indexed permutation.
@@ -217,7 +209,7 @@ impl ShaderPak {
             .by_path
             .get(&perm.path)
             .ok_or_else(|| ShaderCacheError::EntryNotFound(perm.path.clone()))?;
-        Ok(P4kArchive::read_from_file_at(&self.file, &self.entries[idx])?)
+        Ok(self.zip.read(idx, MAX_SHADER_BYTES)?)
     }
 
     /// Read a permutation's SPIR-V module (validated).

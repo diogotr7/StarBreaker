@@ -20,6 +20,7 @@ use crate::error::P4kError;
 /// pop/push around each read; the read itself runs without the lock.
 pub struct MappedP4k {
     path: PathBuf,
+    source: File,
     file_pool: Mutex<Vec<File>>,
     entries: Vec<P4kEntry>,
     path_index: HashTable<u32>,
@@ -46,8 +47,9 @@ impl MappedP4k {
             parse_central_directory_from_file(&mut file, progress)?;
 
         Ok(MappedP4k {
+            file_pool: Mutex::new(vec![file.try_clone()?]),
+            source: file,
             path: path_buf,
-            file_pool: Mutex::new(vec![file]),
             entries,
             path_index,
             sorted_index,
@@ -59,6 +61,11 @@ impl MappedP4k {
     /// Get the filesystem path to the underlying P4k file.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Open a stored ZIP on a handle to the same file that supplied this index.
+    pub fn open_embedded_zip(&self, entry: &P4kEntry) -> Result<crate::EmbeddedZip, P4kError> {
+        crate::EmbeddedZip::from_stored_entry(self.source.try_clone()?, entry)
     }
 
     /// Read and decompress an entry's data.

@@ -462,7 +462,7 @@ impl StarBreakerMcp {
     /// The shader cache of the current `Data.p4k` (opened once per data load).
     fn shaders(&self) -> Result<Arc<crate::shaders::Shaders>, String> {
         let data = self.data();
-        data.shaders.get_or_init(|| crate::shaders::Shaders::open(&data.p4k_path).map(Arc::new)).clone()
+        data.shaders.get_or_init(|| crate::shaders::Shaders::open(&data.p4k).map(Arc::new)).clone()
     }
 
     fn switch_p4k_path(&self, path: PathBuf) -> anyhow::Result<Arc<GameData>> {
@@ -2129,7 +2129,7 @@ impl StarBreakerMcp {
         }
     }
 
-    #[tool(description = "Search every decoded shader bin for text (case-insensitive), e.g. a function name ('void SetGBufferBlending'), a uniform ('MeshInvBounds') or a define. Returns bin:line hits; follow up with shader_source and grep for context. The first call decodes every bin (a few seconds).")]
+    #[tool(description = "Search decoded shader bins for text (case-insensitive), e.g. a function name ('void SetGBufferBlending'), a uniform ('MeshInvBounds') or a define. Returns bin:line hits; follow up with shader_source and grep for context. Reports when the search reaches a work or output limit.")]
     fn shader_search(&self, Parameters(req): Parameters<crate::shaders::ShaderSearchRequest>) -> String {
         match self.shaders() {
             Ok(s) => s.search(&req.query, req.limit),

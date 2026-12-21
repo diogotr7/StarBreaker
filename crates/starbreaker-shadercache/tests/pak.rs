@@ -66,6 +66,8 @@ fn shcb(marker: u8) -> Vec<u8> {
     let mut b = b"SHCB".to_vec();
     b.extend_from_slice(&[0u8; 24]);
     b.extend_from_slice(&[marker; 8]);
+    let size = b.len() as u32;
+    b[16..20].copy_from_slice(&size.to_le_bytes());
     b
 }
 
@@ -146,6 +148,8 @@ fn shcb_with_material_interface(uniforms: u32, textures: u32) -> Vec<u8> {
     let mut out = b"SHCB".to_vec();
     out.extend_from_slice(&[0u8; 24]);
     out.extend(b.module().assemble().into_iter().flat_map(|w| w.to_le_bytes()));
+    let size = out.len() as u32;
+    out[16..20].copy_from_slice(&size.to_le_bytes());
     out
 }
 
@@ -243,6 +247,8 @@ fn shcb_with_io(
     let mut out = b"SHCB".to_vec();
     out.extend_from_slice(&[0u8; 24]);
     out.extend(b.module().assemble().into_iter().flat_map(|w| w.to_le_bytes()));
+    let size = out.len() as u32;
+    out[16..20].copy_from_slice(&size.to_le_bytes());
     out
 }
 
@@ -305,4 +311,62 @@ fn a_shader_bin_is_found_with_another_case_when_only_one_name_fits() {
     // Two names fit and neither is exact: no guess.
     assert!(pak.read_shader_bin("TWOA").is_err());
     std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn shcb_payload_is_confined_to_declared_size() {
+    let mut block = shcb(7);
+    block[16..20].copy_from_slice(&32u32.to_le_bytes());
+    assert_eq!(starbreaker_shadercache::shcb::parse(&block).unwrap().payload, &[7; 4]);
+    block[16..20].copy_from_slice(&37u32.to_le_bytes());
+    assert!(starbreaker_shadercache::shcb::parse(&block).is_err());
+}
+
+#[test]
+fn embedded_zip_checks_member_and_local_ranges_before_reading() {
+    use starbreaker_p4k::{EmbeddedZip, P4kError};
+    use std::fs::{File, OpenOptions};
+    use std::io::Write;
+
+    let name = "Shaders/CFXIB/Vulkan/Boundary.cfib";
+    let zip = stored_zip(&[(name, b"test")]);
+    let prefix = b"host prefix";
+    let suffix = b"unrelated host bytes";
+    let test_dir = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = test_dir.join(format!("starbreaker-member-bounds-{}.pak", std::process::id()));
+    let mut host = OpenOptions::new().create_new(true).write(true).open(&path).unwrap();
+    let base = prefix.len() as u64;
+    let size = zip.len() as u64;
+
+    // Three independent members in one host. The directory and local-table
+    // boundary checks must use each member's own extent.
+    let mut bad_directory = zip.clone();
+    let dir_offset_field = zip.len() - 6;
+    bad_directory[dir_offset_field..dir_offset_field + 4]
+        .copy_from_slice(&(zip.len() as u32).to_le_bytes());
+    let mut bad_local = zip.clone();
+    bad_local[28..30].copy_from_slice(&64u16.to_le_bytes());
+
+    for part in [prefix.as_slice(), &zip, &bad_directory, &bad_local, suffix.as_slice()] {
+        host.write_all(part).unwrap();
+    }
+    drop(host);
+    let archive = EmbeddedZip::open(File::open(&path).unwrap(), base, size).unwrap();
+    assert_eq!(archive.read(0, 4).unwrap(), b"test");
+    assert!(matches!(archive.read(0, 3), Err(P4kError::ResourceLimit(_))));
+    assert!(matches!(
+        EmbeddedZip::open(File::open(&path).unwrap(), base + size, size),
+        Err(P4kError::ArchiveBounds(_))
+    ));
+    let archive = EmbeddedZip::open(File::open(&path).unwrap(), base + 2 * size, size).unwrap();
+    assert!(matches!(archive.read(0, 4), Err(P4kError::ArchiveBounds(_))));
+    assert!(matches!(
+        EmbeddedZip::open(File::open(&path).unwrap(), u64::MAX, size),
+        Err(P4kError::ArchiveBounds(_))
+    ));
+    assert!(EmbeddedZip::open(File::open(&path).unwrap(), base, 3).is_err());
+    drop(archive);
+    std::fs::remove_file(path).unwrap();
 }

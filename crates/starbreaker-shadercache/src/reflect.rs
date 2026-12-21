@@ -231,10 +231,26 @@ struct Types {
     names: HashMap<u32, String>,
 }
 
+struct ReflectionBudget {
+    type_visits: usize,
+    name_bytes: usize,
+}
+
+impl ReflectionBudget {
+    fn name(&mut self, name: &str) -> Result<(), ShaderCacheError> {
+        self.name_bytes = self.name_bytes.checked_sub(name.len())
+            .ok_or(ShaderCacheError::ResourceLimit("reflection name bytes"))?;
+        Ok(())
+    }
+}
+
 impl Types {
-    fn describe(&self, id: u32, depth: u32) -> (String, u32) {
+    fn describe(&self, id: u32, depth: u32, budget: &mut ReflectionBudget) -> Result<(String, u32), ShaderCacheError> {
+        budget.type_visits = budget.type_visits.checked_sub(1)
+            .ok_or(ShaderCacheError::ResourceLimit("reflection type visits"))?;
+        let overflow = || ShaderCacheError::SpirvParse("type size exceeds u32".into());
         if depth > 6 {
-            return ("?".to_owned(), 0);
+            return Ok(("?".to_owned(), 0));
         }
         if let Some((w, signed)) = self.ints.get(&id) {
             let bytes = (w / 8).max(1);
@@ -246,7 +262,7 @@ impl Types {
                 (_, true) => format!("int{w}"),
                 (_, false) => format!("uint{w}"),
             };
-            return (name, bytes);
+            return Ok((name, bytes));
         }
         if let Some(w) = self.floats.get(&id) {
             let bytes = (w / 8).max(1);
@@ -256,28 +272,29 @@ impl Types {
                 64 => "double".to_owned(),
                 _ => format!("float{w}"),
             };
-            return (name, bytes);
+            return Ok((name, bytes));
         }
         if let Some((comp, count)) = self.vectors.get(&id) {
-            let (cn, cs) = self.describe(*comp, depth + 1);
-            return (format!("{cn}{count}"), cs * count);
+            let (cn, cs) = self.describe(*comp, depth + 1, budget)?;
+            return Ok((format!("{cn}{count}"), cs.checked_mul(*count).ok_or_else(overflow)?));
         }
         if let Some((col, rows)) = self.matrices.get(&id) {
-            let (cn, cs) = self.describe(*col, depth + 1);
-            return (format!("{cn}x{rows}"), cs * rows);
+            let (cn, cs) = self.describe(*col, depth + 1, budget)?;
+            return Ok((format!("{cn}x{rows}"), cs.checked_mul(*rows).ok_or_else(overflow)?));
         }
         if let Some((elem, len)) = self.arrays.get(&id) {
-            let (en, es) = self.describe(*elem, depth + 1);
-            return (format!("{en}[{len}]"), es * len);
+            let (en, es) = self.describe(*elem, depth + 1, budget)?;
+            return Ok((format!("{en}[{len}]"), es.checked_mul(*len).ok_or_else(overflow)?));
         }
-        if self.structs.contains_key(&id) {
-            let name = self.names.get(&id).cloned().unwrap_or_else(|| format!("struct{id}"));
-            let size = self
-                .structs
-                .get(&id)
-                .map(|m| m.iter().map(|m| self.describe(*m, depth + 1).1).sum())
-                .unwrap_or(0);
-            return (name, size);
+        if let Some(fields) = self.structs.get(&id) {
+            let name = self.names.get(&id).map(String::as_str);
+            budget.name(name.unwrap_or_default())?;
+            let mut size = 0u32;
+            for field in fields {
+                let (_, field_size) = self.describe(*field, depth + 1, budget)?;
+                size = size.checked_add(field_size).ok_or_else(overflow)?;
+            }
+            return Ok((name.map_or_else(|| format!("struct{id}"), str::to_owned), size));
         }
         if let Some(kind) = self.images.get(&id) {
             let name = match *kind {
@@ -288,11 +305,11 @@ impl Types {
                     storage,
                 } => image_name(dim, arrayed, multisampled, storage),
                 ImageKind::Sampler => "SamplerState".to_owned(),
-                ImageKind::SampledImage(image) => return self.describe(image, depth + 1),
+                ImageKind::SampledImage(image) => return self.describe(image, depth + 1, budget),
             };
-            return (name, 0);
+            return Ok((name, 0));
         }
-        ("?".to_owned(), 0)
+        Ok(("?".to_owned(), 0))
     }
 }
 
@@ -481,6 +498,9 @@ pub fn reflect(spirv: &[u8]) -> Result<Reflection, ShaderCacheError> {
         }
     }
 
+    // A type graph can reuse the same struct many times, both in nested
+    // types and across reflected variables. Charge every visit and name copy.
+    let mut budget = ReflectionBudget { type_visits: 100_000, name_bytes: 4 * 1024 * 1024 };
     let mut out_bindings = Vec::new();
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
@@ -490,10 +510,11 @@ pub fn reflect(spirv: &[u8]) -> Result<Reflection, ShaderCacheError> {
         };
         if matches!(storage, StorageClass::Input | StorageClass::Output) {
             if let Some(&location) = locations.get(&id) {
+                budget.name(t.names.get(&id).map_or("", String::as_str))?;
                 let var = StageVar {
                     location,
                     name: t.names.get(&id).cloned().unwrap_or_else(|| format!("<id{id}>")),
-                    ty: t.describe(pointee, 0).0,
+                    ty: t.describe(pointee, 0, &mut budget)?.0,
                 };
                 if storage == StorageClass::Input {
                     inputs.push(var);
@@ -511,11 +532,11 @@ pub fn reflect(spirv: &[u8]) -> Result<Reflection, ShaderCacheError> {
         let mut block_size = 0u32;
         if let Some(fields) = t.structs.get(&pointee) {
             for (idx, field_ty) in fields.iter().enumerate() {
-                let (ty_name, size) = t.describe(*field_ty, 0);
+                let (ty_name, size) = t.describe(*field_ty, 0, &mut budget)?;
+                let name = member_names.get(&(pointee, idx as u32));
+                budget.name(name.map_or("", String::as_str))?;
                 members.push(Member {
-                    name: member_names
-                        .get(&(pointee, idx as u32))
-                        .cloned()
+                    name: name.cloned()
                         .unwrap_or_else(|| format!("member{idx}")),
                     offset: member_offsets.get(&(pointee, idx as u32)).copied(),
                     ty: ty_name,
@@ -524,10 +545,12 @@ pub fn reflect(spirv: &[u8]) -> Result<Reflection, ShaderCacheError> {
             }
             block_size = members
                 .iter()
-                .map(|m| m.offset.unwrap_or(0) + m.size)
-                .max()
-                .unwrap_or(0);
+                .try_fold(0, |max, m| {
+                    m.offset.unwrap_or(0).checked_add(m.size).map(|end| end.max(max))
+                })
+                .ok_or_else(|| ShaderCacheError::SpirvParse("block size exceeds u32".into()))?;
         }
+        budget.name(t.names.get(&id).map_or("", String::as_str))?;
         let name = t
             .names
             .get(&id)
@@ -539,7 +562,7 @@ pub fn reflect(spirv: &[u8]) -> Result<Reflection, ShaderCacheError> {
             binding: bindings.get(&id).copied(),
             class: ResourceClass::from_set(set),
             storage_class: format!("{storage:?}"),
-            ty: t.describe(pointee, 0).0,
+            ty: t.describe(pointee, 0, &mut budget)?.0,
             name,
             members,
             block_size,
