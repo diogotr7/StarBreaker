@@ -1723,18 +1723,17 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   reflectance roles as `GlassPBR`, no background image, and forced layer
   opacity 1. The graph keeps the diffuse weights and screen emission; it
   does not manufacture a glow. Counts above predate this change.
-  - No emission with the values of the material (346; 93 of them name
-    `$RenderToTexture`). The shader multiplies the screen image by
-    `MatEmissiveColor.a` (from `Glow`) plus the glow of the instance. The
-    game sets the glow of the instance at run time from the state of the
-    entity, and the game data has no value for it, so the record has 0. A
-    material with `Glow` 0, or with no `EMISSIVE_MAP`, would show no screen
-    image, but the hand-made screen shader always shows it (Emission
-    Strength 3). The table field `needs_emission` names the family: the
-    export evaluates the emission of the G-buffer variant with each live
-    input at the value of the material (16 pseudo-random seeds for the
-    other inputs and the textures), and refuses the graph if it is 0 for
-    each seed. The add-on then keeps its hand-made shader.
+  - The shader multiplies the screen image by the sum of
+    `MatEmissiveColor.a` (from `Glow`) and instance glow. The engine sets
+    instance glow from entity state at run time. The `screen_emission`
+    table rule identifies the image binding and its generation flag. If
+    the slot is empty, the effective flags omit the image branch, and
+    the emission output is absent or folds to zero, the exporter keeps
+    the surface and its authored inputs (WOR-2761). Otherwise it checks
+    for nonzero emission with the material's values and representative
+    samples. A screen that fails that check gets the `runtime_value`
+    diagnostic. A `$RenderToTexture` slot still names an image source when
+    the exporter has no UI image for the draw.
   - Historical `TexMod` matrix refusals (55): WOR-987 replaces the global
     matrix with per-slot static matrices; animated matrices remain unavailable.
   - No compiled shader for the flags of the material (24).

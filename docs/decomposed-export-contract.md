@@ -1657,12 +1657,12 @@ material file.
   root. The value `$RenderToTexture` is not a path: the material's slot is
   the render target of a screen, which the game draws at run time. The
   consumer uses the UI image of each object (its UI binding,
-  `generated_image_path`), sRGB with straight alpha. An object with no UI
-  image keeps the graph: its render target is the image with all four
-  channels 0 (no image; WOR-1416). The game links a UI to a render target
-  only through an entity with a UI component (`CRenderToTextureLinks`); an
-  object with none gets no image drawn, and the screen shows its glass,
-  back colour and reflections with no emission. Evidence: the Clipper's
+  `generated_image_path`), sRGB with straight alpha. When a translated graph
+  has no image to bind, its consumer uses a target with all four channels
+  set to 0 (WOR-1416). A missing path can also mean image generation failed.
+  Runtime links and render-slot overrides can select a producer outside the
+  exported UI bindings (WOR-2776). A screen with a proven empty target shows
+  its glass, back colour and reflections with no image emission. The Clipper's
   `drak_mod_com_wall_component_150_*` "SYSTEM ACCESS" screens, which have no
   UI entity, are dark in `reference/in-game/Clipper/clipper_apis_7.png`.
   The UI that the game shows on a plain mesh's screen (the Clipper's
@@ -1761,7 +1761,7 @@ family shader). The `cause` is one of:
 | `layer` | The shader reads a layer that the material does not have, a layer entry with no file, or a layer whose file has a shader with none of the layer parameters that the shader reads. |
 | `per_vertex_value` | The vertex stage computes a value of the material for each vertex and the graph has no per-vertex input for it (also wind bending, which reads the time and the world's wind). |
 | `random_value` | The engine gives the value a random number at run time (a TexMod jitter: a new random UV offset each period). |
-| `runtime_value` | The engine sets the value at run time from the state of the entity: a screen (DisplayScreen) whose emission is 0 with the material's values, lit by the glow of the instance; or a texture that the engine binds from the scene (the planet's environment probe; a slot whose source is a virtual input such as `$OceanNormalMap`). |
+| `runtime_value` | The engine supplies a value the graph needs at run time. Examples include instance glow for an image-capable DisplayScreen and scene textures such as the planet's environment probe or `$OceanNormalMap`. |
 | `engine_slot` | An empty texture slot names an engine slot that only Star Engine has, and no source gives its default texture. |
 | `shader_variant` | The shader cache has no compiled pixel shader of the pass for the material's flags. |
 | `undefined_value` | With the material's values the shader's math is undefined (it divides by 0, for example Illum `AnimGlowNumFrames = 0`). |
@@ -2157,10 +2157,11 @@ Other fields of the table:
 - `pixel_derivatives`: the screen derivatives of the first UV set are exact,
   per pixel (`uv_pixel_x`, `uv_pixel_y`), with why. The writer adds the UV
   metric to the family's meshes (see "UV metric").
-- `needs_emission`: a G-buffer family whose surface must emit (a screen),
-  with why. A material whose emission is 0 with its own values has no
-  graph, and the add-on keeps its hand-made shader. See `DisplayScreen` in
-  `docs/shader-graph-contract.md`.
+- `screen_emission`: a G-buffer screen rule with the material texture key,
+  the generation flag that enables the image branch, and the missing-glow
+  diagnostic. The exporter keeps a proven dark surface when the emissive
+  slot is empty and the effective pass omits the image branch. See
+  `DisplayScreen` in `docs/shader-graph-contract.md`.
 - `dither_textures`: a texture that the shader reads with a texel fetch for
   each pixel as a noise value. The read is the `view` input `view_dither`.
   Each has a note that starts with "assumed".
