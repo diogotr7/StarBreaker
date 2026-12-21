@@ -5,8 +5,8 @@ Reports only. Never deletes, never writes outside stdout.
 
 Protected-set rule (conservative — unknown means protected):
 - every bare `starbreaker-<hash>` binary under target/release/deps (the ladder)
-- every ships_perf_bench label the ledger's LATEST "Oracle baselines" /
-  "byte-oracle baselines" mention names (parse failure => ALL labels protected)
+- every ships_perf_bench label declared current in the ledger's latest pass
+  (missing or ambiguous declaration => ALL labels protected)
 - ships/ in its entirety (incl. dcb_canvas)
 - graphify-out's live set (graph.json, cache/, cost.json, manifest.json)
 """
@@ -34,23 +34,27 @@ def ladder_names():
 def current_baselines():
     ledger = Path(REPO) / "docs/optimisation-ledger.md"
     try:
-        lines = ledger.read_text(encoding="utf-8").splitlines()
+        contents = ledger.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return None
 
-    for line in reversed(lines):
-        if not re.search(r"\boracle baselines\b", line, re.IGNORECASE):
-            continue
-        match = re.search(
-            r"`ships_perf_bench/\{([\w, ]+)\}_(\w+)`", line, re.ASCII
-        )
-        if not match or line.count("ships_perf_bench/") != 1:
-            return None
-        components = [component.strip() for component in match[1].split(",")]
-        if not all(re.fullmatch(r"\w+", component, re.ASCII) for component in components):
-            return None
-        return {f"{component}_{match[2]}" for component in components}
-    return None
+    # Passes are top-level ledger sections. A new section supersedes old declarations.
+    latest = re.split(r"\n(?= {0,3}#{1,2}[ \t])", contents)[-1]
+    heading, _, body = latest.partition("\n")
+    if not re.match(r"## Pass [0-9]{4}-[0-9]{2}-[0-9]{2}\b", heading):
+        return None
+    if body.count("ships_perf_bench/") != 1:
+        return None
+    declaration = re.search(
+        r"^- Oracle baselines(?: unchanged)?: `ships_perf_bench/"
+        r"\{(\w+(?:, *\w+)*)\}_(\w+)`\.[ \t]*$",
+        body,
+        re.MULTILINE | re.ASCII,
+    )
+    if declaration is None:
+        return None
+    ships, suffix = declaration.groups()
+    return {f"{ship.strip()}_{suffix}" for ship in ships.split(",")}
 
 
 def verify_preservation(survey_path):

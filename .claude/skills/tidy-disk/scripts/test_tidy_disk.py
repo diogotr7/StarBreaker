@@ -20,7 +20,11 @@ class TidyDiskTests(unittest.TestCase):
             shutil.copy2(Path(__file__).with_name(script), self.scripts / script)
         self.ledger = self.repo / "docs/optimisation-ledger.md"
         self.ledger.parent.mkdir()
-        self.ledger.write_text("Oracle baselines: `ships_perf_bench/{alpha,beta}_new`.\n")
+        self.ledger.write_text(
+            "## Pass 2026-08-03\n\n"
+            "### Post-change medians\n\n"
+            "- Oracle baselines unchanged: `ships_perf_bench/{alpha,beta}_new`.\n"
+        )
         for label in ("alpha_new", "beta_new", "alpha_old"):
             (self.workspace / "ships_perf_bench" / label).mkdir(parents=True)
         (self.workspace / "ships/dcb_canvas").mkdir(parents=True)
@@ -48,16 +52,32 @@ class TidyDiskTests(unittest.TestCase):
         return saved
 
     def test_unrecognised_baseline_protects_all_labels(self):
-        self.ledger.write_text("Oracle baselines: see the previous report.\n")
+        self.ledger.write_text("## Pass 2026-08-03\n\n- Oracle baselines: see the previous report.\n")
         bench = json.loads(self.survey())["ships_perf_bench"]
         self.assertTrue(bench["ledger_current"].startswith("UNPARSED"))
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
     def test_latest_unrecognised_baseline_overrides_old_mention(self):
         with self.ledger.open("a") as ledger:
-            ledger.write("Oracle baselines: `ships_perf_bench/gamma_new`.\n")
+            ledger.write("\n## Pass 2026-08-04\n\n- Oracle baselines: `ships_perf_bench/gamma_new`.\n")
         bench = json.loads(self.survey())["ships_perf_bench"]
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+
+    def test_latest_pass_requires_an_unambiguous_current_declaration(self):
+        earlier = self.ledger.read_text()
+        for entry in (
+            "Current byte-identity references: `ships_perf_bench/alpha_old`.\n",
+            "- Historical oracle baselines: `ships_perf_bench/{alpha,beta}_new`.\n",
+            "- No change to the benchmark procedure.\n",
+            "- Oracle baselines: `ships_perf_bench/{alpha,beta}_new`.\n"
+            "- Oracle baselines: `ships_perf_bench/{alpha}_old`.\n",
+            "- Oracle baselines: `ships_perf_bench/{alpha,beta}_new`.\n"
+            "Current byte-identity references: `ships_perf_bench/alpha_old`.\n",
+        ):
+            with self.subTest(entry=entry):
+                self.ledger.write_text(earlier + "\n## Pass 2026-08-04\n\n" + entry)
+                bench = json.loads(self.survey())["ships_perf_bench"]
+                self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
     def test_invalid_ledger_encoding_protects_all_labels(self):
         self.ledger.write_bytes(b"\xff")
@@ -71,6 +91,12 @@ class TidyDiskTests(unittest.TestCase):
             {label["label"]: label["protected"] for label in bench["labels"]},
             {"alpha_new": True, "beta_new": True, "alpha_old": False},
         )
+
+    def test_latest_valid_pass_replaces_earlier_baselines(self):
+        with self.ledger.open("a") as ledger:
+            ledger.write("\n## Pass 2026-08-04\n\n- Oracle baselines: `ships_perf_bench/{alpha}_old`.\n")
+        bench = json.loads(self.survey())["ships_perf_bench"]
+        self.assertEqual(bench["ledger_current"], ["alpha_old"])
 
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
@@ -107,7 +133,7 @@ class TidyDiskTests(unittest.TestCase):
 
     def test_unrecognised_baselines_fail_verification(self):
         saved = self.save_survey()
-        self.ledger.write_text("Oracle baselines: see the previous report.\n")
+        self.ledger.write_text("## Pass 2026-08-03\n\n- Oracle baselines: see the previous report.\n")
         result = self.verify(saved)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("could not parse current baselines", result.stderr)
