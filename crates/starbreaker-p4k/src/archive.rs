@@ -393,7 +393,7 @@ pub(crate) fn locate_central_directory(
 
     if is_zip64 {
         let locator_offset = find_zip64_locator(tail_data, eocd_offset)?;
-        let mut loc_reader = SpanReader::new_at(tail_data, locator_offset);
+        let mut loc_reader = SpanReader::new(&tail_data[locator_offset..eocd_offset]);
         let locator = loc_reader.read_type::<Zip64Locator>()?;
 
         if locator.signature != ZIP64_LOCATOR_SIGNATURE {
@@ -694,11 +694,15 @@ fn find_eocd(data: &[u8]) -> Result<usize, P4kError> {
 /// Search backward from the EOCD for the ZIP64 locator.
 fn find_zip64_locator(data: &[u8], eocd_offset: usize) -> Result<usize, P4kError> {
     let magic = ZIP64_LOCATOR_SIGNATURE.to_le_bytes();
-    // The locator is typically right before the EOCD, search backward
+    // The locator is typically right before the EOCD. Require the entire
+    // locator to fit before that record, even when searching farther back.
     let search_start = eocd_offset.saturating_sub(22 + 65535);
+    let search_end = eocd_offset
+        .checked_sub(size_of::<Zip64Locator>())
+        .ok_or(P4kError::EocdNotFound)?;
 
-    for i in (search_start..eocd_offset).rev() {
-        if i + 4 <= data.len() && data[i..i + 4] == magic {
+    for i in (search_start..=search_end).rev() {
+        if data[i..].starts_with(&magic) {
             return Ok(i);
         }
     }
@@ -805,13 +809,7 @@ pub(crate) fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kE
                     },
                 ));
             }
-            let size_5000 = extra_reader.read_u16()?;
-            // The C# code advances by size - 4, but we already read the tag+size header
-            // outside the data portion. The "size" field here is the data length.
-            // Looking at the C# code: it reads tag, then size, then advances size - 4.
-            // This means the "size" includes 4 bytes already consumed (2 unknown u16 values?).
-            // Let's match C# exactly: advance(size - 4)
-            extra_reader.advance((size_5000 as usize).saturating_sub(4))?;
+            skip_cig_extra(&mut extra_reader)?;
 
             // --- Extra field 0x5002: Encryption flag ---
             let tag3 = extra_reader.read_u16()?;
@@ -836,6 +834,10 @@ pub(crate) fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kE
             }
 
             let enc_flag = extra_reader.read_u16()?;
+            // CIG can declare encryption on its own. It cannot clear the ZIP bit.
+            if is_encrypted && enc_flag != 1 {
+                return Err(P4kError::ArchiveBounds("conflicting ZIP and CIG encryption flags"));
+            }
             is_encrypted = enc_flag == 1;
 
             // --- Extra field 0x5003: CIG custom ---
@@ -849,8 +851,7 @@ pub(crate) fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kE
                     },
                 ));
             }
-            let size_5003 = extra_reader.read_u16()?;
-            extra_reader.advance((size_5003 as usize).saturating_sub(4))?;
+            skip_cig_extra(&mut extra_reader)?;
         }
     } else {
         // Non-ZIP64: skip extra fields and file comment
@@ -878,6 +879,16 @@ pub(crate) fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kE
         crc32: header.crc32,
         last_modified: header.last_modified,
     })
+}
+
+/// Skip a CIG extra field after reading its tag. Its size includes the header.
+fn skip_cig_extra(reader: &mut SpanReader) -> Result<(), P4kError> {
+    let size = usize::from(reader.read_u16()?);
+    let payload_size = size
+        .checked_sub(2 * size_of::<u16>())
+        .ok_or(P4kError::ArchiveBounds("CIG extra field is shorter than its header"))?;
+    reader.advance(payload_size)?;
+    Ok(())
 }
 
 /// Decompress zstd data into a buffer of the entry's uncompressed size.
@@ -1225,6 +1236,16 @@ mod tests {
     }
 
     #[test]
+    fn zip64_locator_must_fit_before_eocd() {
+        let mut tail = [0; size_of::<Zip64Locator>() + size_of::<EocdRecord>()];
+        let eocd = size_of::<Zip64Locator>();
+        tail[1..5].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
+        assert!(find_zip64_locator(&tail, eocd).is_err());
+        tail[..4].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
+        assert_eq!(find_zip64_locator(&tail, eocd).unwrap(), 0);
+    }
+
+    #[test]
     fn zip64_entry_values_fit_inside_their_extra_field() {
         let mut entry = vec![0; size_of::<CentralDirHeader>()];
         entry[..4].copy_from_slice(&CENTRAL_DIR_SIGNATURE.to_le_bytes());
@@ -1245,6 +1266,17 @@ mod tests {
             assert_eq!(parsed.offset, 16);
             assert!(parsed.is_encrypted);
         }
+        for field in [14, 24] {
+            let mut malformed = entry.clone();
+            let length = size_of::<CentralDirHeader>() + field;
+            malformed[length..length + 2].copy_from_slice(&3u16.to_le_bytes());
+            assert!(read_entry(&mut SpanReader::new(&malformed), true).is_err());
+        }
+        let mut conflicting = entry.clone();
+        conflicting[8..10].copy_from_slice(&1u16.to_le_bytes());
+        conflicting[size_of::<CentralDirHeader>() + 20] = 0;
+        assert!(read_entry(&mut SpanReader::new(&conflicting), true).is_err());
+
         entry[length..length + 2].copy_from_slice(&4u16.to_le_bytes());
         assert!(read_entry(&mut SpanReader::new(&entry), true).is_err());
     }

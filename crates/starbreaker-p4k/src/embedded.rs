@@ -1,4 +1,5 @@
 //! Positional ZIP reads confined to a stored member of a host file.
+//! The directory stays in archive order, with a separate bound for each local record.
 
 use std::fs::File;
 
@@ -127,7 +128,7 @@ fn validate_local_metadata(
 pub struct EmbeddedZip {
     file: File,
     entries: Vec<P4kEntry>,
-    directory_start: u64,
+    record_ends: Vec<u64>,
 }
 
 impl EmbeddedZip {
@@ -168,10 +169,23 @@ impl EmbeddedZip {
         if reader.remaining() != 0 {
             return Err(P4kError::ArchiveBounds("directory records remain beyond footer count"));
         }
+
+        let mut physical_order: Vec<_> = (0..entries.len()).collect();
+        physical_order.sort_unstable_by_key(|&index| entries[index].offset);
+        let mut record_ends = vec![0; entries.len()];
+        let mut end = directory_start;
+        for index in physical_order.into_iter().rev() {
+            let start = entries[index].offset;
+            if start == end {
+                return Err(P4kError::ArchiveBounds("duplicate local ZIP record offset"));
+            }
+            record_ends[index] = end;
+            end = start;
+        }
         Ok(Self {
             file,
             entries,
-            directory_start,
+            record_ends,
         })
     }
 
@@ -199,7 +213,7 @@ impl EmbeddedZip {
     /// allocating. The caller may impose a smaller decoded-size budget.
     pub fn read(&self, index: usize, output_limit: usize) -> Result<Vec<u8>, P4kError> {
         let entry = self.entries.get(index).ok_or(P4kError::ArchiveBounds("invalid entry index"))?;
-        let offset = payload_offset(&self.file, entry, self.directory_start, true)?;
+        let offset = payload_offset(&self.file, entry, self.record_ends[index], true)?;
         let output_size = entry.uncompressed_size;
         if entry.compressed_size > MAX_ENTRY_BYTES
             || output_size > MAX_ENTRY_BYTES.min(output_limit as u64)

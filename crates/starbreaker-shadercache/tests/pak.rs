@@ -372,6 +372,40 @@ fn embedded_zip_checks_member_and_local_ranges_before_reading() {
 }
 
 #[test]
+fn embedded_zip_reads_within_physical_record_order() {
+    use starbreaker_p4k::{EmbeddedZip, P4kError};
+    use std::fs::File;
+
+    let mut zip = stored_zip(&[("a", b"first"), ("b", b"second")]);
+    let eocd = zip.len() - 22;
+    let cd = u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    let record_len = (eocd - cd) / 2;
+    zip[cd..eocd].rotate_left(record_len);
+    let scratch = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = scratch.join(format!("starbreaker-inner-records-{}.pak", std::process::id()));
+    let open = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        EmbeddedZip::open(File::open(&path).unwrap(), 0, bytes.len() as u64)
+    };
+    {
+        let archive = open(&zip).unwrap();
+        assert_eq!(archive.read(0, 6).unwrap(), b"second");
+        assert_eq!(archive.read(1, 5).unwrap(), b"first");
+    }
+    // The first physical record has no spare space before the next header.
+    zip[28..30].copy_from_slice(&1u16.to_le_bytes());
+    let overlap = open(&zip).unwrap().read(1, 5);
+    zip[28..30].fill(0);
+    zip[cd + 42..cd + 46].fill(0);
+    let duplicate = open(&zip);
+    std::fs::remove_file(path).unwrap();
+    assert!(matches!(overlap, Err(P4kError::ArchiveBounds(_))));
+    assert!(matches!(duplicate, Err(P4kError::ArchiveBounds(_))));
+}
+
+#[test]
 fn mapped_embedded_zip_respects_host_record_boundaries() {
     use starbreaker_p4k::{MappedP4k, P4kError};
 
