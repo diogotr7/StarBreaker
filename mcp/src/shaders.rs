@@ -72,6 +72,29 @@ fn json_reply(value: impl serde::Serialize) -> String {
     }
 }
 
+#[derive(serde::Serialize)]
+struct ReflectionReply<'a> {
+    listed: Vec<&'a str>,
+    masks: ReflectionMasks,
+    permutations: usize,
+    reflected: &'a str,
+    reflection: ReflectionResult,
+}
+
+#[derive(serde::Serialize)]
+struct ReflectionMasks {
+    gl: Option<String>,
+    mdv: Option<String>,
+    rt: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum ReflectionResult {
+    Reflected(starbreaker_shadercache::reflect::Reflection),
+    Failed { error: String },
+}
+
 fn check_query(query: &str) -> Result<(), &'static str> {
     if query.len() > MAX_QUERY_BYTES {
         return Err("Shader query exceeds 1024 bytes.");
@@ -323,17 +346,23 @@ impl Shaders {
             count += 1;
         }
         let reflection = match self.pak.reflect(first) {
-            Ok(r) => serde_json::to_value(&r).unwrap_or_default(),
-            Err(e) => serde_json::json!({ "error": e.to_string() }),
+            Ok(value) => ReflectionResult::Reflected(value),
+            Err(error) => ReflectionResult::Failed {
+                error: error.to_string(),
+            },
         };
-        let hex = |m: Option<u64>| m.map(|m| format!("{m:x}"));
-        json_reply(serde_json::json!({
-            "permutations": count,
-            "listed": listed,
-            "reflected": first.path,
-            "masks": { "gl": hex(first.masks.gl), "rt": hex(first.masks.rt), "mdv": hex(first.masks.mdv) },
-            "reflection": reflection,
-        }))
+        let hex = |mask: Option<u64>| mask.map(|mask| format!("{mask:x}"));
+        json_reply(ReflectionReply {
+            listed,
+            masks: ReflectionMasks {
+                gl: hex(first.masks.gl),
+                mdv: hex(first.masks.mdv),
+                rt: hex(first.masks.rt),
+            },
+            permutations: count,
+            reflected: &first.path,
+            reflection,
+        })
     }
 }
 

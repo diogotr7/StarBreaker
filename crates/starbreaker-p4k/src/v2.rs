@@ -6,6 +6,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 const FOOTER_SIZE: usize = 175;
 const ENTRY_SIZE: u64 = 204;
+// Bound the table read and, separately, the bytes scanned and copied from it.
+const MAX_NAME_BYTES: usize = 512 * 1024 * 1024;
 
 fn invalid(message: &str) -> P4kError {
     P4kError::Parse(ParseError::InvalidLayout(message.to_owned()))
@@ -49,7 +51,13 @@ pub(crate) fn read_entries(
     footer.advance(8)?;
     let names_offset = footer.read_u64()?;
     let names_size = footer.read_u64()?;
-    if count > u32::MAX as u64 || count.checked_mul(ENTRY_SIZE) != Some(directory_size) {
+    if count > crate::MAX_HOST_ENTRIES {
+        return Err(P4kError::ResourceLimit("v2 entry count"));
+    }
+    if names_size > MAX_NAME_BYTES as u64 {
+        return Err(P4kError::ResourceLimit("v2 filename table bytes"));
+    }
+    if count.checked_mul(ENTRY_SIZE) != Some(directory_size) {
         return Err(invalid("v2 directory size does not match entry count"));
     }
     let end = file_len
@@ -61,6 +69,7 @@ pub(crate) fn read_entries(
     entries
         .try_reserve_exact(count as usize)
         .map_err(|_| invalid("v2 entry allocation failed"))?;
+    let mut name_budget = MAX_NAME_BYTES;
     for (index, bytes) in directory.chunks_exact(ENTRY_SIZE as usize).enumerate() {
         let mut reader = SpanReader::new(bytes);
         let compression_method = reader.read_u16()?;
@@ -81,19 +90,7 @@ pub(crate) fn read_entries(
         {
             return Err(invalid("invalid v2 payload range or encryption flag"));
         }
-        let name_tail = names
-            .get(name_offset..)
-            .ok_or_else(|| invalid("v2 name offset outside filename table"))?;
-        let name_end = name_tail
-            .iter()
-            .position(|&byte| byte == 0)
-            .ok_or_else(|| invalid("unterminated v2 filename"))?;
-        let name = std::str::from_utf8(&name_tail[..name_end])
-            .map_err(|_| invalid("non-UTF8 v2 filename"))?
-            .replace('/', "\\");
-        if name.is_empty() {
-            return Err(invalid("empty v2 filename"));
-        }
+        let name = read_name(&names, name_offset, &mut name_budget)?;
         entries.push(P4kEntry {
             name,
             compressed_size,
@@ -114,4 +111,56 @@ pub(crate) fn read_entries(
         }
     }
     Ok((entries, directory_offset.min(names_offset)))
+}
+
+fn read_name(names: &[u8], offset: usize, budget: &mut usize) -> Result<String, P4kError> {
+    let tail = names
+        .get(offset..)
+        .ok_or_else(|| invalid("v2 name offset outside filename table"))?;
+    let searchable = &tail[..tail.len().min(*budget)];
+    let end = searchable.iter().position(|&byte| byte == 0).ok_or_else(|| {
+        if searchable.len() < tail.len() {
+            P4kError::ResourceLimit("v2 cumulative filename bytes")
+        } else {
+            invalid("unterminated v2 filename")
+        }
+    })?;
+    if end == 0 {
+        return Err(invalid("empty v2 filename"));
+    }
+    *budget -= end + 1;
+    Ok(std::str::from_utf8(&searchable[..end])
+        .map_err(|_| invalid("non-UTF8 v2 filename"))?
+        .replace('/', "\\"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_filename_offsets_consume_the_shared_budget() {
+        let names = b"dir/file\0";
+        let mut budget = names.len() * 2;
+        for _ in 0..2 {
+            assert_eq!(read_name(names, 0, &mut budget).unwrap(), "dir\\file");
+        }
+        assert_eq!(budget, 0);
+        assert!(matches!(
+            read_name(names, 0, &mut budget),
+            Err(P4kError::ResourceLimit("v2 cumulative filename bytes"))
+        ));
+    }
+
+    #[test]
+    fn checks_name_table_budget_before_reading() {
+        let mut footer = [0; FOOTER_SIZE];
+        let declared_bytes = 512u64 * 1024 * 1024 + 1;
+        footer[48..56].copy_from_slice(&declared_bytes.to_le_bytes());
+        let mut file = std::io::Cursor::new(footer);
+        assert!(matches!(
+            read_entries(&mut file, &footer, FOOTER_SIZE as u64, None),
+            Err(P4kError::ResourceLimit("v2 filename table bytes"))
+        ));
+    }
 }

@@ -10,6 +10,9 @@ pub(crate) mod posread;
 pub mod types;
 mod v2;
 
+// Host index budget shared by both directory formats. LIVE has about 1.43M entries.
+const MAX_HOST_ENTRIES: u64 = 2_000_000;
+
 pub use archive::{DirEntry, P4kArchive, P4kEntry};
 pub use discover::{find_p4k, open_p4k};
 pub use embedded::EmbeddedZip;

@@ -360,6 +360,10 @@ pub(crate) type CentralDirectory = (
     Vec<u32>,       // sorted_lower_index (sorted by lowercase_names[i])
 );
 
+// LIVE uses about 464 MiB of ZIP64 directory data. Leave room for growth
+// while bounding the host read independently of the archive's physical size.
+const MAX_HOST_ZIP_DIRECTORY_BYTES: u64 = 640 * 1024 * 1024;
+
 /// Location of the central directory within an archive.
 pub(crate) struct CdLocation {
     pub total_entries: u64,
@@ -367,6 +371,18 @@ pub(crate) struct CdLocation {
     pub cd_size: u64,
     pub is_zip64: bool,
     pub footer_offset: u64,
+}
+
+impl CdLocation {
+    fn check_host_budget(&self) -> Result<(), P4kError> {
+        if self.total_entries > crate::MAX_HOST_ENTRIES {
+            return Err(P4kError::ResourceLimit("host ZIP entry count"));
+        }
+        if self.cd_size > MAX_HOST_ZIP_DIRECTORY_BYTES {
+            return Err(P4kError::ResourceLimit("host ZIP directory bytes"));
+        }
+        Ok(())
+    }
 }
 
 /// Locate the central directory from the tail of an archive.
@@ -471,7 +487,10 @@ fn parse_entries(
     let mut cd_reader = SpanReader::new(cd_data);
     let max_records = cd_data.len() / size_of::<CentralDirHeader>();
     let capacity = total_entries.min(max_records as u64) as usize;
-    let mut entries = Vec::with_capacity(capacity);
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(capacity)
+        .map_err(|_| P4kError::ResourceLimit("host ZIP entry allocation"))?;
 
     for i in 0..total_entries {
         // Embedded archives can carry a stale entry count (the CryEngine `.pak`
@@ -630,6 +649,7 @@ pub(crate) fn parse_central_directory(
         return build_archive_indexes(entries);
     }
     let loc = locate_central_directory(data, 0)?;
+    loc.check_host_budget()?;
     let end = checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
     let cd_data = &data[loc.cd_offset as usize..end as usize];
     parse_entries(cd_data, loc.total_entries, loc.is_zip64, progress).map(|(index, _)| index)
@@ -659,13 +679,18 @@ pub(crate) fn parse_central_directory_from_file(
     }
 
     let loc = locate_central_directory(&tail, tail_offset)?;
+    loc.check_host_budget()?;
 
     // Read the central directory entries
     checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
     let directory_size = usize::try_from(loc.cd_size)
         .map_err(|_| P4kError::ArchiveBounds("directory exceeds address space"))?;
     file.seek(SeekFrom::Start(loc.cd_offset))?;
-    let mut cd_data = vec![0u8; directory_size];
+    let mut cd_data = Vec::new();
+    cd_data
+        .try_reserve_exact(directory_size)
+        .map_err(|_| P4kError::ResourceLimit("host ZIP directory allocation"))?;
+    cd_data.resize(directory_size, 0);
     file.read_exact(&mut cd_data)?;
 
     let (index, complete) = parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)?;
@@ -1233,6 +1258,30 @@ mod tests {
             "wrong case must miss"
         );
         assert!(archive.entry("nope").is_none());
+    }
+
+    #[test]
+    fn host_zip_checks_declared_budgets_before_reading_directory() {
+        for (count, bytes, expected) in [
+            (2_000_001u64, 0u64, "host ZIP entry count"),
+            (1, 640 * 1024 * 1024 + 1, "host ZIP directory bytes"),
+        ] {
+            let locator = size_of::<Eocd64Record>();
+            let eocd = locator + size_of::<Zip64Locator>();
+            let mut tail = vec![0; eocd + size_of::<EocdRecord>()];
+            tail[..4].copy_from_slice(&EOCD64_SIGNATURE.to_le_bytes());
+            tail[4..12].copy_from_slice(&44u64.to_le_bytes());
+            tail[32..40].copy_from_slice(&count.to_le_bytes());
+            tail[40..48].copy_from_slice(&bytes.to_le_bytes());
+            tail[locator..locator + 4].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
+            tail[eocd..eocd + 4].copy_from_slice(&EOCD_SIGNATURE.to_le_bytes());
+            tail[eocd + 10..eocd + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+
+            assert!(matches!(
+                parse_central_directory_from_file(&mut std::io::Cursor::new(tail), None),
+                Err(P4kError::ResourceLimit(section)) if section == expected
+            ));
+        }
     }
 
     #[test]
