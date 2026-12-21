@@ -986,7 +986,13 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     the camera to the point, the same direction). For `GlassPBR`, the
     camera's right direction `g_CameraRight` is the `view` input
     `camera_right` (`{"camera_right": axis}`): the shader measures the
-    refraction offset on the screen with it;
+    refraction offset on the screen with it. HardSurface's
+    `CB_PER_VIEW_COMMON.g_CameraFront` is the camera's backward direction
+    in world axes. In the Clipper exterior panel capture (draw 5280),
+    `g_CameraRight × g_CameraUp` gives `g_CameraFront`, which is the
+    negated direction of clip-space W. Blender's shader camera space
+    uses positive depth, so the add-on transforms its negative Z axis
+    into world space (WOR-2734);
   - a half-float field of a view word that the shader reads by its bits,
     that is a float `view` input (`view_fields`: the word's leaf to
     `shift`, `width`, `input` and `why`; `bind::FIELD_VIEW_INPUTS`). The

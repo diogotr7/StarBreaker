@@ -311,6 +311,20 @@ class SameValuesTests(TranslatedCase):
         self.assert_same_as_graph(samples.camera_right(), {}, fake_nodes.FakeContext(camera_right=(0.0, -0.6, 0.8)))
         self.assertEqual(self.group_node_kinds(samples.camera_right()).count("ShaderNodeVectorTransform"), 1)
 
+    def test_camera_front_binds_the_world_direction_toward_the_camera(self) -> None:
+        name = "CB_PER_VIEW_COMMON.g_CameraFront"
+        raw = samples.document(
+            "camera-front",
+            [{"name": name, "class": "view", "type": "vector"}],
+            [],
+            {"albedo": {"input": name}},
+        )
+        graph = shader_graph.parse_graph(raw)
+        planning.check_binding(graph, planning.MaterialBinding(graph.variant_key, {}, {}), None)
+        transform, = (node for node in self.group_nodes(raw) if node.bl_idname == "ShaderNodeVectorTransform")
+        self.assertEqual((transform.vector_type, transform.convert_from, transform.convert_to), ("VECTOR", "CAMERA", "WORLD"))
+        self.assertEqual(tuple(transform.inputs["Vector"].default_value), (0.0, 0.0, -1.0))
+
     def test_the_view_depth_is_the_view_z_depth_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_depth(), {}, fake_nodes.FakeContext(view_z_depth=3.25))
         self.assertEqual(self.group_node_kinds(samples.view_depth()).count("ShaderNodeCameraData"), 1)

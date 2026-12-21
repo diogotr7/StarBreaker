@@ -14,7 +14,7 @@ conventions and Blender's: the mesh attributes, the distance from the camera
 (``view_depth``), the vector to the camera in the tangent frame (``view_tangent``),
 the place in the image (``screen_position``: the Window coordinate with the V
 flip, times the depth), the random number of a pixel (``view_dither``), the
-camera's right direction (``camera_right``: camera X to world), the game
+camera's right and backward directions (camera X and negative Z to world), the game
 time (``time``: a Value node driven by the scene frame), the season
 (``season``: the scene setting, read by an Attribute node of type View Layer),
 the exposure state (``adapted_luminance``, ``mean_log_luminance``: scene settings
@@ -39,7 +39,7 @@ import bpy
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
 from ..constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP, SCENE_SEASON_PROP
 from ..shader_graph_plan import (
-    CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
+    CAMERA_FRONT, CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
     VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage,
 )
 from .graph_emit_mip import ensure_mip_group
@@ -399,7 +399,9 @@ class _Body:
         return self.once(attribute, "ShaderNodeUVMap", uv_map=UV_LAYERS[attribute])
 
     def attribute(self, source: GraphInput) -> Any:
-        if source.input_class == "view" and source.name in (VIEW_DISTANCE, VIEW_DEPTH, VIEW_TANGENT, SCREEN_POSITION, CAMERA_RIGHT):
+        if source.input_class == "view" and source.name in (
+            VIEW_DISTANCE, VIEW_DEPTH, VIEW_TANGENT, SCREEN_POSITION, CAMERA_RIGHT, CAMERA_FRONT,
+        ):
             key = f"view {source.name}"
             if key not in self.attributes:
                 self.attributes[key] = self._view(source.name)
@@ -434,10 +436,12 @@ class _Body:
             return camera.outputs["View Z Depth"]
         if name == VIEW_TANGENT:
             return self._view_tangent()
-        if name == CAMERA_RIGHT:
-            # The camera's X axis in the world, the frame of the mesh attribute position.
-            node = self.node("ShaderNodeVectorTransform", "Camera Right", vector_type="VECTOR", convert_from="CAMERA", convert_to="WORLD")
-            node.inputs["Vector"].default_value = (1.0, 0.0, 0.0)
+        if name in (CAMERA_RIGHT, CAMERA_FRONT):
+            # Blender's shader camera space has positive depth into the scene.
+            # The game's g_CameraFront points toward the camera (right × up).
+            label, axis = ("Camera Right", (1.0, 0.0, 0.0)) if name == CAMERA_RIGHT else ("Camera Back", (0.0, 0.0, -1.0))
+            node = self.node("ShaderNodeVectorTransform", label, vector_type="VECTOR", convert_from="CAMERA", convert_to="WORLD")
+            node.inputs["Vector"].default_value = axis
             return node.outputs["Vector"]
         # The game's screen position before its divide by the clip-space w (the depth).
         window = self.once("window", "ShaderNodeTexCoord").outputs["Window"]

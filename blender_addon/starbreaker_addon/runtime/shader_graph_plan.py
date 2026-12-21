@@ -80,8 +80,8 @@ UV_ATTRIBUTES = ("uv", "uv2")
 #: the normal), the place in the image before the divide by the depth (a
 #: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0),
 #: a random number from 0 to 1 for each render sample (a float: the value of
-#: a dither texture of the game), the camera's right direction in the world
-#: (a vector of length 1, in the frame of the mesh attribute ``position``),
+#: a dither texture of the game), the camera's right and backward directions
+#: in the world (unit vectors in the frame of the mesh attribute ``position``),
 #: the game's ``g_Time.x`` (a float, seconds from the scene's first frame), and
 #: the season at the camera (a float, 0..1: a setting of the scene), and the
 #: exposure state of the frame (floats: the adapted luminance, linear, and the mean
@@ -92,12 +92,14 @@ VIEW_TANGENT = "view_tangent"
 SCREEN_POSITION = "screen_position"
 VIEW_DITHER = "view_dither"
 CAMERA_RIGHT = "camera_right"
+CAMERA_FRONT = "CB_PER_VIEW_COMMON.g_CameraFront"
 VIEW_TIME = "time"
 VIEW_SEASON = "season"
 VIEW_ADAPTED_LUMINANCE = "adapted_luminance"
 VIEW_MEAN_LOG_LUMINANCE = "mean_log_luminance"
 VIEW_INPUTS = {
-    VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT, CAMERA_RIGHT: VECTOR, VIEW_TIME: FLOAT,
+    VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT,
+    CAMERA_RIGHT: VECTOR, CAMERA_FRONT: VECTOR, VIEW_TIME: FLOAT,
     VIEW_SEASON: FLOAT, VIEW_ADAPTED_LUMINANCE: FLOAT, VIEW_MEAN_LOG_LUMINANCE: FLOAT,
 }
 
