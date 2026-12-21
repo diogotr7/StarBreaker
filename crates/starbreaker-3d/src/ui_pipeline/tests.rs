@@ -3,8 +3,10 @@
 use crate::ui_pipeline::{
     authored_canvas_size, binding_target_size, datacore_ui_lookup_type_names,
 };
-use crate::ui_pipeline::p4k_fetchers::{p4k_swf_candidates, swf_immediate_subdirs};
+use crate::ui_pipeline::p4k_fetchers::{P4kSwfFetcher, p4k_swf_candidates, swf_immediate_subdirs};
 use serde_json::json;
+use starbreaker_p4k::MappedP4k;
+use starbreaker_ui::pipeline::SwfFetcher;
 
 #[test]
 fn authored_canvas_size_reads_record_value_size() {
@@ -61,6 +63,26 @@ fn swf_candidates_add_data_prefix_for_relative_paths() {
             "Data\\UI\\BuildingBlocks\\assets\\SWF\\Canvas.swf".to_string(),
         ]
     );
+}
+
+#[test]
+fn swf_fetch_uses_first_case_insensitive_match_in_archive_order() {
+    // Synthetic stored entries with distinct payloads identify which path won.
+    let archive = MappedP4k::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/swf-lookup.p4k"
+    ))
+    .unwrap();
+    let fetcher = P4kSwfFetcher { p4k: &archive };
+
+    for (path, expected) in [
+        ("ui/prefixed_first.swf", "first prefixed"),
+        ("ui/native_first.swf", "first native"),
+        ("data/ui/native_first.swf", "second prefixed"),
+        ("DATA/UI/PREFIXED_FIRST.SWF", "first prefixed"),
+    ] {
+        assert_eq!(fetcher.fetch_swf_bytes(path).unwrap(), expected.as_bytes(), "{path}");
+    }
 }
 
 #[test]
