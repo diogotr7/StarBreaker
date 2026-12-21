@@ -94,9 +94,26 @@ class TidyDiskTests(unittest.TestCase):
             "<!--\n" + declaration + "-->\n",
             declaration + "- Oracle baselines: see the new benchmark report.\n",
             declaration + "* Oracle baselines unchanged: see the new benchmark report.\n",
+            declaration + "- Oracle **baselines**: see the new benchmark report.\n",
+            declaration + "- _Oracle_ `baselines`: see the new benchmark report.\n",
         ):
             with self.subTest(entry=entry):
                 self.ledger.write_text(earlier + "\n## Pass 2026-08-04\n\n" + entry)
+                bench = json.loads(self.survey())["ships_perf_bench"]
+                result = self.verify(saved)
+                self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("could not parse current baselines", result.stderr)
+
+    def test_setext_heading_after_valid_pass_fails_closed(self):
+        saved = self.save_survey()
+        earlier = self.ledger.read_text()
+        for underline in ("---------------", "==============="):
+            with self.subTest(underline=underline):
+                self.ledger.write_text(
+                    earlier + f"\nPass 2026-08-04\n{underline}\n\n"
+                    "See the latest benchmark report.\n"
+                )
                 bench = json.loads(self.survey())["ships_perf_bench"]
                 result = self.verify(saved)
                 self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)

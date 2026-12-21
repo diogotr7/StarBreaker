@@ -38,17 +38,21 @@ def current_baselines():
     except (OSError, UnicodeError):
         return None
 
-    # The ledger uses plain ATX sections. Block markup can hide both a pass
-    # heading and its bullet, so require a plain ledger before trusting either.
-    if re.search(r"^ {0,3}(?:`{3,}|~{3,}|<)|<!--", contents, re.MULTILINE):
+    # The ledger uses ATX sections. Fences, HTML and underlined headings can
+    # change which pass or bullet is active. A divider after a blank line is OK.
+    if (
+        re.search(r"^ {0,3}(?:`{3,}|~{3,}|<)|<!--", contents, re.MULTILINE)
+        or re.search(r"^[^\n]*\S[^\n]*\n {0,3}(?:-+|=+)[ \t]*$", contents, re.MULTILINE)
+    ):
         return None
 
     latest = re.split(r"\n(?= {0,3}#{1,2}[ \t])", contents)[-1]
     heading, _, body = latest.partition("\n")
     if not re.match(r"## Pass [0-9]{4}-[0-9]{2}-[0-9]{2}\b", heading):
         return None
-    # Count mentions even when a second declaration uses an unsupported format.
-    if (len(re.findall(r"\boracle\s+baselines\b", body, re.IGNORECASE)) != 1
+    # Ignore inline emphasis and code markers only when counting mentions.
+    plain_body = re.sub(r"[*_`]", "", body)
+    if (len(re.findall(r"\boracle\s+baselines\b", plain_body, re.IGNORECASE)) != 1
             or body.count("ships_perf_bench/") != 1):
         return None
     declaration = re.search(
