@@ -963,6 +963,71 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
 }
 
 #[test]
+fn staged_packages_share_the_live_shader_graph_index() {
+    use crate::decomposed::OutputFiles;
+    use std::fs;
+
+    let (p4k, dir) = game_and_root("staged-index", b"not a shader cache");
+    let root = dir.join("root");
+    let stage = dir.join("stage");
+    fs::create_dir(&stage).unwrap();
+    let opts = crate::ExportOptions {
+        stream_output_root: Some(stage),
+        decomposed_output_root: Some(root.clone()),
+        ..Default::default()
+    };
+    let index_relative = format!("{}/{}", super::GRAPH_DIR, super::INDEX_FILE);
+    let export_package = |package: &str, sub: &crate::mtl::SubMaterial| {
+        let mut graphs = super::ShaderGraphs::for_decomposed_export(&p4k, &opts).unwrap();
+        let table = graphs.shared.table(&sub.shader).unwrap();
+        let record = serde_json::json!({"submaterial_name": "hull"});
+        let request = request_hash(&record, &format!("{sub:?}"), &graphs.contexts[table]);
+        let graph = serde_json::json!({"variant_key": package, "values": {}, "textures": {}});
+        let mut material = mtl(HULL);
+        material.materials = vec![sub.clone()];
+        let mut output = OutputFiles::with_stream_root(opts.stream_output_root.clone());
+        let graph_relative = format!("{}/{package}.json", super::GRAPH_DIR);
+        let was_indexed = graphs.index.entries.contains_key(&request);
+        if !was_indexed {
+            // Supply a graph as the translator would, without a live shader cache.
+            output.insert_canonical(graph_relative.clone(), b"{}".to_vec());
+            graphs.index.entries.insert(request, IndexEntry::Graph {
+                graph: graph.clone(),
+                assumed: vec![],
+                no_flat: None,
+                missing_runtime: vec![],
+            });
+        }
+        let mut value = serde_json::json!({"submaterials": [record]});
+        graphs.annotate_sidecar(
+            &mut output, &p4k, &format!("Packages/{package}/material.json"), &mut value, &material,
+        );
+        assert_eq!(value["submaterials"][0][super::SIDECAR_FIELD], graph);
+        assert!(graphs.shared.source.get().is_none());
+
+        let before = fs::read(root.join(&index_relative)).ok();
+        graphs.finish(&mut output, format!("Packages/{package}/report.json"));
+        assert_eq!(before, fs::read(root.join(&index_relative)).ok());
+        let index = output.get(&index_relative).unwrap();
+        let graph_bytes = output.get(&graph_relative);
+        assert_eq!(graph_bytes.is_none(), was_indexed);
+        if let Some(bytes) = graph_bytes {
+            fs::write(root.join(&graph_relative), bytes).unwrap();
+        }
+        fs::write(root.join(&index_relative), &index).unwrap();
+        (was_indexed, Index::parse(&index).entries.len())
+    };
+
+    let first = hull();
+    let mut second = hull();
+    second.public_params[0].value = "0.5".into();
+    assert_eq!(export_package("first", &first), (false, 1));
+    assert_eq!(export_package("second", &second), (false, 2));
+    assert_eq!(export_package("first", &first), (true, 2));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});

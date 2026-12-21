@@ -1144,11 +1144,7 @@ pub(crate) fn write_decomposed_export(
         .map(|path| crate::skybox::export_world(p4k, path, &mut files))
         .transpose()?;
     let mut shader_graphs = (opts.shader_graphs && !opts.ui_only_files).then(|| {
-        let opened = crate::shader_graph::ShaderGraphs::for_export(
-            p4k,
-            opts.stream_output_root.as_deref(),
-            opts.threads,
-        );
+        let opened = crate::shader_graph::ShaderGraphs::for_decomposed_export(p4k, opts);
         // The export does not stop: the materials then have no graph.
         opened.map_err(|why| log::warn!("shader graphs: not written: {why}")).ok()
     }).flatten();
@@ -4982,11 +4978,19 @@ impl OutputFiles {
             .stream_root
             .as_ref()
             .ok_or_else(|| std::io::Error::other("no stream root"))?;
-        let path = root.join(relative_path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        use std::io::Write;
+
+        std::fs::create_dir_all(root)?;
+        let path = starbreaker_common::export_path::file(root, relative_path, true)?;
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
         }
-        std::fs::write(&path, bytes)?;
+        let mut output = builder.tempfile_in(path.parent().expect("export file has a parent"))?;
+        output.write_all(bytes)?;
+        output.persist(path).map_err(|error| error.error)?;
         Ok(bytes.len() as u64)
     }
     /// O(depth) replacement for the old `canonicalize_output_path_case` scan.
@@ -8647,6 +8651,18 @@ mod tests {
         assert_eq!(second, "scene.json");
         assert_ne!(third, "scene.json");
         assert_eq!(files.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stream_writer_rejects_linked_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path(), root.path().join("Data")).unwrap();
+
+        let files = OutputFiles::with_stream_root(Some(root.path().to_path_buf()));
+        assert!(files.stream_write("Data/texture.png", b"bytes").is_err());
+        assert!(!other.path().join("texture.png").exists());
     }
 
     #[test]

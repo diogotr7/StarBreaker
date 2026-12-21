@@ -8,6 +8,7 @@ mod common;
 mod cryxml;
 mod dcb;
 mod dds;
+mod decomposed_output;
 mod entity;
 mod error;
 mod glb;

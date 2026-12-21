@@ -4,6 +4,7 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+tempfile = "3"
 starbreaker-common = { workspace = true }
 starbreaker-chunks = { workspace = true }
 starbreaker-dna = { workspace = true }

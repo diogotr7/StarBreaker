@@ -55,6 +55,7 @@ pub use pipeline::{
     EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
 pub use types::Mesh;
+pub use decomposed::package_scene_path;
 pub use validation::{ValidationReport, validate_decomposed_export};
 
 use starbreaker_chunks::ChunkFile;
