@@ -650,6 +650,26 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
 }
 
 #[test]
+fn hard_surface_animated_glow_reads_the_authored_texture_slots() {
+    let table = starbreaker_shadergraph::binding::tables()
+        .unwrap()
+        .into_iter()
+        .find(|table| table.family == "HardSurface")
+        .unwrap();
+    let record = serde_json::json!({
+        "texture_slots": [
+            slot("TexSlot15", "unknown", "tex/animation.tif", Some("Data/tex/animation.png")),
+            slot("TexSlot16", "unknown", "tex/gradient.tif", Some("Data/tex/gradient.png")),
+            slot("TexSlot17", "unknown", "tex/pulse.tif", Some("Data/tex/pulse.png")),
+        ],
+    });
+    let textures = textures_no_slot(&table, &record, &mut info);
+    assert_eq!(textures.paths.get("AnimGlowTexture").map(String::as_str), Some("Data/tex/animation.png"));
+    assert_eq!(textures.paths.get("GlowLookupGradientTexture").map(String::as_str), Some("Data/tex/gradient.png"));
+    assert_eq!(textures.paths.get("AnimGlowPulseTexture").map(String::as_str), Some("Data/tex/pulse.png"));
+}
+
+#[test]
 fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
     use super::textures::RENDER_TO_TEXTURE;
     let table = Table::parse(TEXTURE_TABLE).unwrap();
