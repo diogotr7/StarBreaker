@@ -783,17 +783,19 @@ importers:
 - each target has `property_links[]`, preserving `effect_kind` (`tagEffects` or
   `triggerEffects`), `effect_index`, `property_link_index`, `submesh_name`,
   `parameter_record_id`, `tag_record_id`, and the ordered `modifiers[]` chain.
-  A modifier is `{kind:"multiplier", multiplier:...}` or
-  `{kind:"min_max", minimum:..., maximum:...}`. Unknown or malformed modifier
-  types fail export instead of silently producing a fabricated range
+  The supported modifiers are `{kind:"multiplier", multiplier:...}`,
+  `{kind:"min_max", minimum:..., maximum:...}`, and
+  `{kind:"override_value", override_value:...}`. Unknown or malformed modifier
+  types fail export
 - per-target `multiplier[]`, `minimum[]`, and `maximum[]` are parallel arrays
   aligned with `property_links[]`, so several tag effects retain separate values
   on one material target. The same summary fields occur on each link.
   `multiplier` is the product of its authored multipliers (null if none);
   `minimum` / `maximum` are output bounds after applying the ordered chain,
-  with null for an unbounded/unauthored bound. The full chain remains authoritative
-  when a clamp precedes a multiplier. Multipliers are dimensionless;
-  output bounds and `static_glow` use Glow property units
+  with null for an unbounded/unauthored bound. An override sets both bounds to
+  the finite authored value at its position in the chain. Later modifiers apply
+  to that value. Multipliers are dimensionless. Override values, output bounds,
+  and `static_glow` use Glow property units
 
 Control bounds are the union of the individual link output ranges: the lowest
 minimum and highest maximum, or null when any contributing bound is unknown.

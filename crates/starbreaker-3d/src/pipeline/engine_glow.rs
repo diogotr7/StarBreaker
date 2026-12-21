@@ -16,6 +16,7 @@ use std::collections::HashMap;
 pub(crate) enum GlowModifier {
     Multiplier { multiplier: f32 },
     MinMax { minimum: f32, maximum: f32 },
+    OverrideValue { override_value: f32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,6 +126,12 @@ fn modifiers(link: &Value) -> Result<Vec<GlowModifier>, Error> {
                 multiplier: number(modifier, "multiplier")?,
             }),
             Value::Object {
+                type_name: "SEntityEffectSystem_OverrideValueModifier",
+                ..
+            } => Ok(GlowModifier::OverrideValue {
+                override_value: number(modifier, "overrideValue")?,
+            }),
+            Value::Object {
                 type_name: "SEntityEffectSystem_MinMaxModifier",
                 ..
             } => {
@@ -146,6 +153,10 @@ fn summarize(modifiers: &[GlowModifier]) -> (Option<f32>, Option<f32>, Option<f3
     let (mut multiplier, mut minimum, mut maximum) = (None, None, None);
     for modifier in modifiers {
         match *modifier {
+            GlowModifier::OverrideValue { override_value } => {
+                minimum = Some(override_value);
+                maximum = Some(override_value);
+            }
             GlowModifier::Multiplier { multiplier: factor } => {
                 multiplier = Some(multiplier.unwrap_or(1.0) * factor);
                 if factor == 0.0 {
@@ -458,12 +469,65 @@ mod tests {
         }
     }
     #[test]
+    fn authored_override_is_preserved_in_order_and_sets_output_bounds() {
+        let override_modifier = object(
+            "SEntityEffectSystem_OverrideValueModifier",
+            vec![("overrideValue", Value::Float(8.0))],
+        );
+        let clamp = object(
+            "SEntityEffectSystem_MinMaxModifier",
+            vec![
+                ("minimum", Value::Float(1.0)),
+                ("maximum", Value::Float(3.0)),
+            ],
+        );
+        let multiply = object(
+            "SEntityEffectSystem_MultiplierModifier",
+            vec![("multiplier", Value::Float(-2.0))],
+        );
+        let parse = |chain| {
+            modifiers(&object("Synthetic", vec![("modifiers", Value::Array(chain))]))
+        };
+
+        let chain = parse(vec![
+            clamp.clone(),
+            override_modifier.clone(),
+            multiply.clone(),
+        ])
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&chain).unwrap(),
+            serde_json::json!([
+                {"kind": "min_max", "minimum": 1.0, "maximum": 3.0},
+                {"kind": "override_value", "override_value": 8.0},
+                {"kind": "multiplier", "multiplier": -2.0},
+            ])
+        );
+        assert_eq!(summarize(&chain), (Some(-2.0), Some(-16.0), Some(-16.0)));
+
+        let chain = parse(vec![multiply, override_modifier.clone(), clamp]).unwrap();
+        assert_eq!(summarize(&chain), (Some(-2.0), Some(3.0), Some(3.0)));
+
+        let chain = parse(vec![override_modifier]).unwrap();
+        assert_eq!(summarize(&chain), (None, Some(8.0), Some(8.0)));
+    }
+
+    #[test]
     fn unknown_or_malformed_modifiers_fail_instead_of_inventing_a_range() {
         let link = object(
             "Synthetic",
             vec![("modifiers", Value::Array(vec![object("Unknown", vec![])]))],
         );
         assert!(modifiers(&link).is_err());
+        for fields in [
+            vec![],
+            vec![("overrideValue", Value::String("8"))],
+            vec![("overrideValue", Value::Float(f32::INFINITY))],
+        ] {
+            let modifier = object("SEntityEffectSystem_OverrideValueModifier", fields);
+            let link = object("Synthetic", vec![("modifiers", Value::Array(vec![modifier]))]);
+            assert!(modifiers(&link).is_err());
+        }
         assert!(
             number(
                 &object("Synthetic", vec![("minimum", Value::Float(f32::NAN))]),
