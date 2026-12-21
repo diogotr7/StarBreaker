@@ -138,7 +138,12 @@ impl Publication {
     fn prepare(source: PathBuf, target: PathBuf, backup: PathBuf) -> io::Result<Self> {
         let backup = if export_path::file_exists(&target)? {
             fs::create_dir_all(backup.parent().expect("backup path has a parent"))?;
-            fs::hard_link(&target, &backup)?;
+            // Copy the recovery file on volumes that cannot hard-link it.
+            if fs::hard_link(&target, &backup).is_err() {
+                let modified = filetime::FileTime::from_last_modification_time(&fs::metadata(&target)?);
+                fs::copy(&target, &backup)?;
+                filetime::set_file_mtime(&backup, modified)?;
+            }
             Some(backup)
         } else {
             None
