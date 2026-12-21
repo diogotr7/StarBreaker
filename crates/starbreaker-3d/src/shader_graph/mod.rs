@@ -737,7 +737,9 @@ impl Shared {
         }
         let dir = root.join(parent);
         let known = self.on_disk.lock().unwrap().get(&dir).cloned();
-        let names = known.unwrap_or_else(|| {
+        let names = if let Some(names) = known {
+            names
+        } else {
             let Ok(directory) = starbreaker_common::export_path::directory(root, parent, false) else {
                 return false;
             };
@@ -751,7 +753,7 @@ impl Shared {
             let names = Arc::new(names);
             self.on_disk.lock().unwrap().insert(dir, names.clone());
             names
-        });
+        };
         names.contains(std::ffi::OsStr::new(name))
     }
 
