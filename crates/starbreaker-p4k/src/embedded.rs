@@ -153,7 +153,7 @@ impl EmbeddedZip {
         // The CryEngine ZIP64 footer can overstate the count. A complete
         // directory boundary is valid even when the count says more remain.
         for _ in 0..loc.total_entries {
-            if reader.remaining() == 0 {
+            if loc.is_zip64 && reader.remaining() == 0 {
                 break;
             }
             if entries.len() == MAX_ENTRIES {
@@ -165,6 +165,9 @@ impl EmbeddedZip {
             entry.offset += base;
             entries.push(entry);
         }
+        if reader.remaining() != 0 {
+            return Err(P4kError::ArchiveBounds("directory records remain beyond footer count"));
+        }
         Ok(Self {
             file,
             entries,
@@ -172,14 +175,18 @@ impl EmbeddedZip {
         })
     }
 
-    pub(crate) fn from_stored_entry(file: File, entry: &P4kEntry) -> Result<Self, P4kError> {
+    pub(crate) fn from_stored_entry(
+        file: File,
+        entry: &P4kEntry,
+        limit: u64,
+    ) -> Result<Self, P4kError> {
         if entry.is_encrypted
             || entry.compression_method != 0
             || entry.compressed_size != entry.uncompressed_size
         {
             return Err(P4kError::ArchiveBounds("embedded ZIP must be stored without encryption"));
         }
-        let base = payload_offset(&file, entry, file.metadata()?.len(), true)?;
+        let base = payload_offset(&file, entry, limit.min(file.metadata()?.len()), true)?;
         Self::open(file, base, entry.compressed_size)
     }
 

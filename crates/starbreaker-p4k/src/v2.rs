@@ -1,3 +1,5 @@
+//! Parse file-backed P4K v2 entry records and their filename table.
+
 use crate::{P4kEntry, P4kError};
 use starbreaker_common::{ParseError, SpanReader};
 use std::io::{Read, Seek, SeekFrom};
@@ -38,7 +40,7 @@ pub(crate) fn read_entries(
     tail: &[u8],
     file_len: u64,
     progress: Option<&starbreaker_common::Progress>,
-) -> Result<Vec<P4kEntry>, P4kError> {
+) -> Result<(Vec<P4kEntry>, u64), P4kError> {
     let mut footer = SpanReader::new(&tail[tail.len() - FOOTER_SIZE..]);
     let count = footer.read_u64()?;
     footer.advance(8)?;
@@ -111,5 +113,5 @@ pub(crate) fn read_entries(
             );
         }
     }
-    Ok(entries)
+    Ok((entries, directory_offset.min(names_offset)))
 }

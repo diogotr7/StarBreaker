@@ -370,3 +370,84 @@ fn embedded_zip_checks_member_and_local_ranges_before_reading() {
     drop(archive);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn mapped_embedded_zip_respects_host_record_boundaries() {
+    use starbreaker_p4k::{MappedP4k, P4kError};
+
+    let zip = stored_zip(&[("data", b"test")]);
+    let name = "inner.pak";
+    let scratch = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = scratch.join(format!("starbreaker-host-bounds-{}.p4k", std::process::id()));
+    for sibling in [false, true] {
+        let mut members = vec![(name, zip.as_slice())];
+        if sibling {
+            members.push(("sibling", b"data"));
+        }
+        let mut host = stored_zip(&members);
+        std::fs::write(&path, &host).unwrap();
+        let archive = MappedP4k::open(&path).unwrap();
+        let inner = archive.open_embedded_zip(archive.entry(name).unwrap()).unwrap();
+        assert_eq!(inner.read(0, 4).unwrap(), b"test");
+        drop((inner, archive));
+
+        let cd = host.len() - 6;
+        let cd = u32::from_le_bytes(host[cd..cd + 4].try_into().unwrap()) as usize;
+        let inconsistent_size = (zip.len() as u32 + 1).to_le_bytes();
+        for offset in [18, 22, cd + 20, cd + 24] {
+            host[offset..offset + 4].copy_from_slice(&inconsistent_size);
+        }
+        std::fs::write(&path, &host).unwrap();
+        let archive = MappedP4k::open(&path).unwrap();
+        let result = archive.open_embedded_zip(archive.entry(name).unwrap());
+        assert!(matches!(result, Err(P4kError::ArchiveBounds(_))), "sibling: {sibling}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn embedded_zip_checks_footer_count_and_zip64_record_size() {
+    use starbreaker_p4k::{EmbeddedZip, P4kError};
+    use std::fs::File;
+
+    let zip = stored_zip(&[("one", b"first"), ("two", b"second")]);
+    let eocd = zip.len() - 22;
+    let mut zip64 = zip[..eocd].to_vec();
+    zip64.extend_from_slice(&0x0606_4b50u32.to_le_bytes());
+    zip64.extend_from_slice(&44u64.to_le_bytes());
+    zip64.extend_from_slice(&[0; 12]); // versions and disk numbers
+    zip64.extend_from_slice(&3u64.to_le_bytes()); // CryEngine-style overcount
+    zip64.extend_from_slice(&3u64.to_le_bytes());
+    for offset in [12, 16] {
+        let value = u32::from_le_bytes(zip[eocd + offset..eocd + offset + 4].try_into().unwrap());
+        zip64.extend_from_slice(&u64::from(value).to_le_bytes());
+    }
+    zip64.extend_from_slice(&0x0706_4b50u32.to_le_bytes());
+    zip64.extend_from_slice(&0u32.to_le_bytes());
+    zip64.extend_from_slice(&0u64.to_le_bytes()); // stale CryEngine locator
+    zip64.extend_from_slice(&1u32.to_le_bytes());
+    zip64.extend_from_slice(&zip[eocd..]);
+    let count = zip64.len() - 12;
+    zip64[count..count + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+
+    let scratch = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = scratch.join(format!("starbreaker-footer-bounds-{}.pak", std::process::id()));
+    let open = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        EmbeddedZip::open(File::open(&path).unwrap(), 0, bytes.len() as u64)
+    };
+    assert_eq!(open(&zip64).unwrap().entries().len(), 2);
+    let mut low_count = zip.clone();
+    low_count[eocd + 8..eocd + 12].copy_from_slice(&[1, 0, 1, 0]);
+    let low_count = open(&low_count);
+
+    zip64[eocd + 4..eocd + 12].copy_from_slice(&45u64.to_le_bytes());
+    let oversized_footer = open(&zip64);
+    drop(std::fs::remove_file(path));
+    assert!(matches!(low_count, Err(P4kError::ArchiveBounds(_))));
+    assert!(matches!(oversized_footer, Err(P4kError::ArchiveBounds(_))));
+}
