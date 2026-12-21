@@ -756,7 +756,28 @@ pub(crate) fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kE
             // --- Extra field 0x0001: ZIP64 extended sizes ---
             let tag1 = extra_reader.read_u16()?;
             debug_assert_eq!(tag1, 0x0001);
-            let zip64_data_size = usize::from(extra_reader.read_u16()?);
+            let declared_size = usize::from(extra_reader.read_u16()?);
+            let fields_size = [
+                header.uncompressed_size,
+                header.compressed_size,
+                header.local_header_offset,
+            ]
+            .into_iter()
+            .filter(|&field| field == u32::MAX)
+            .count()
+                * size_of::<u64>()
+                + usize::from(header.disk_number_start == u16::MAX) * size_of::<u32>();
+            // CIG counts the tag and length in this field, as it does for
+            // 0x5000. Require the next CIG tag at the resulting boundary.
+            let zip64_data_size = if declared_size == extra_reader.position() + fields_size
+                && extra_data
+                    .get(declared_size..)
+                    .is_some_and(|rest| rest.starts_with(&0x5000u16.to_le_bytes()))
+            {
+                fields_size
+            } else {
+                declared_size
+            };
             let mut sizes = SpanReader::new(extra_reader.read_bytes(zip64_data_size)?);
 
             // Read u64 values in order for fields that were 0xFFFFFFFF
@@ -1217,11 +1238,13 @@ mod tests {
         ];
         entry[30..32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
         entry.extend_from_slice(&extra);
-        let parsed = read_entry(&mut SpanReader::new(&entry), true).unwrap();
-        assert_eq!(parsed.offset, 16);
-        assert!(parsed.is_encrypted);
-
         let length = size_of::<CentralDirHeader>() + 2;
+        for declared_size in [8u16, 12] {
+            entry[length..length + 2].copy_from_slice(&declared_size.to_le_bytes());
+            let parsed = read_entry(&mut SpanReader::new(&entry), true).unwrap();
+            assert_eq!(parsed.offset, 16);
+            assert!(parsed.is_encrypted);
+        }
         entry[length..length + 2].copy_from_slice(&4u16.to_le_bytes());
         assert!(read_entry(&mut SpanReader::new(&entry), true).is_err());
     }
