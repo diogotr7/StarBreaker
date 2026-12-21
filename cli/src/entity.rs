@@ -627,6 +627,7 @@ fn export_decomposed(
             })
         };
         export_opts.stream_output_root = Some(stream_root.to_path_buf());
+        export_opts.shader_graph_reuse_root = Some(root.to_path_buf());
         let result = starbreaker_3d::assemble_glb_with_loadout_with_progress(
             &db,
             &p4k,
@@ -639,9 +640,13 @@ fn export_decomposed(
             Some(&existing_asset_loader),
         )?;
         crate::log_mem_stats("after export");
-        result.decomposed.ok_or_else(|| {
+        let mut export = result.decomposed.ok_or_else(|| {
             CliError::InvalidInput("entity export returned no decomposed files".into())
-        })
+        })?;
+        if opts.ui_only_files {
+            export.files.retain(|file| should_write_ui_only_decomposed_file(&file.relative_path));
+        }
+        Ok(export)
     })?;
     crate::log_mem_stats("after write");
 

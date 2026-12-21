@@ -92,3 +92,55 @@ fn export(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use starbreaker_3d::{DecomposedExport, ExportedFile, ExportedFileKind as Kind};
+    use std::fs;
+
+    #[test]
+    fn ui_only_flag_keeps_socpak_world_and_stamp() {
+        #[derive(Parser)]
+        struct Options {
+            #[command(flatten)]
+            export: ExportOpts,
+        }
+        let opts = Options::parse_from(["test", "--ui-only-files"]).export;
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("source.p4k");
+        let mut eocd = [0; 22];
+        eocd[..4].copy_from_slice(b"PK\x05\x06");
+        fs::write(&archive, eocd).unwrap();
+        let p4k = starbreaker_p4k::MappedP4k::open(archive).unwrap();
+        let root = temp.path().join("output");
+        let scene = "Packages/Sky/scene.json";
+        let world = "Data/sky.world.exr";
+        let stamp = "Packages/Sky/.export_stamp.json";
+        let manifest = br#"{"world":{"kind":"skybox","environment":"Data/sky.world.exr"}}"#;
+
+        with_decomposed_export(&root, scene, &opts, &p4k, |_, _| {
+            Ok(DecomposedExport {
+                files: [
+                    (scene, Kind::PackageManifest, manifest.as_slice()),
+                    (world, Kind::TextureAsset, b"sky pixels"),
+                    (stamp, Kind::PackageManifest, b"{}"),
+                ]
+                .into_iter()
+                .map(|(path, kind, bytes)| ExportedFile {
+                    relative_path: path.into(),
+                    bytes: bytes.to_vec(),
+                    kind,
+                })
+                .collect(),
+                streamed_paths: Default::default(),
+            })
+        })
+        .unwrap();
+
+        assert_eq!(fs::read(root.join(scene)).unwrap(), manifest);
+        assert_eq!(fs::read(root.join(world)).unwrap(), b"sky pixels");
+        assert_eq!(fs::read(root.join(stamp)).unwrap(), b"{}");
+    }
+}

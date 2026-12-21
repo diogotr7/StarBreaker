@@ -1,6 +1,6 @@
 //! Stages streamed and buffered CLI export bytes, then publishes them with rollback.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,6 @@ use starbreaker_p4k::MappedP4k;
 use crate::common::ExportOpts;
 use crate::entity::{
     apply_source_mtime, existing_asset_matches_source_mtime, should_skip_existing_decomposed_asset,
-    should_write_ui_only_decomposed_file,
 };
 use crate::error::{CliError, Result};
 
@@ -32,40 +31,74 @@ pub(crate) fn with_decomposed_export(
     let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path)?;
     lock.lock()?;
 
-    let mut stage_builder = tempfile::Builder::new();
-    stage_builder.prefix(".starbreaker-export-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        stage_builder.permissions(fs::Permissions::from_mode(0o700));
-    }
+    let stage_builder = staging_directory();
     let stage = stage_builder.tempdir_in(&root)?;
     let payload = stage.path().join("payload");
     fs::create_dir(&payload)?;
     let export = assemble(&root, &payload)?;
     let files = prepare_files(&root, &payload, &export, scene_path, opts, p4k)?;
 
-    let backups = stage.path().join("previous");
-    fs::create_dir(&backups)?;
-    let publication = files
-        .into_iter()
-        .map(|(source, target)| {
-            let relative = target.strip_prefix(&root).expect("validated output path");
-            let backup = backups.join(relative);
-            Publication::prepare(source, target, backup)
-        })
-        .collect::<io::Result<Vec<_>>>()?;
+    let mut directories = HashMap::new();
+    let publication = prepare_publication(files, &stage_builder, &mut directories)?;
     if let Err(failure) = publish(&publication) {
         return Err(match failure.rollback {
             Ok(()) => failure.error,
-            Err(rollback) => CliError::InvalidInput(format!(
-                "{}. Rollback failed: {rollback}. Recovery files were kept at {}",
-                failure.error,
-                stage.keep().display(),
-            )),
+            Err(rollback) => {
+                let recovery: Vec<_> = directories.into_values().map(tempfile::TempDir::keep).collect();
+                CliError::InvalidInput(format!(
+                    "{}. Rollback failed: {rollback}. Recovery directories: {recovery:?}",
+                    failure.error,
+                ))
+            }
         });
     }
     Ok(())
+}
+
+fn staging_directory() -> tempfile::Builder<'static> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".starbreaker-export-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder
+}
+
+fn prepare_publication(
+    files: Vec<(PathBuf, PathBuf)>,
+    builder: &tempfile::Builder<'_>,
+    directories: &mut HashMap<PathBuf, tempfile::TempDir>,
+) -> io::Result<Vec<Publication>> {
+    files
+        .into_iter()
+        .map(|(source, target)| {
+            let parent = target.parent().expect("validated target has a parent");
+            let name = target.file_name().expect("validated target has a file name");
+            let directory = match directories.entry(parent.to_path_buf()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let directory = builder.tempdir_in(parent)?;
+                    fs::create_dir(directory.path().join("incoming"))?;
+                    entry.insert(directory)
+                }
+            };
+            let incoming = directory.path().join("incoming").join(name);
+            let backup = directory.path().join("previous").join(name);
+            // Stage the incoming file and rollback copy on the destination's
+            // filesystem before replacing any live files.
+            match fs::rename(&source, &incoming) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+                    copy_with_mtime(&source, &incoming)?;
+                    fs::remove_file(&source)?;
+                }
+                Err(error) => return Err(error),
+            }
+            Publication::prepare(incoming, target, backup)
+        })
+        .collect()
 }
 
 fn prepare_files(
@@ -81,9 +114,6 @@ fn prepare_files(
     let mut scene = None;
     for file in &export.files {
         let relative = &file.relative_path;
-        if opts.ui_only_files && !should_write_ui_only_decomposed_file(relative) {
-            continue;
-        }
         let in_export_tree = relative.split_once('/').is_some_and(|(top, _)| {
             top.eq_ignore_ascii_case("Data") || top.eq_ignore_ascii_case("Packages")
         });
@@ -140,9 +170,7 @@ impl Publication {
             fs::create_dir_all(backup.parent().expect("backup path has a parent"))?;
             // Copy the recovery file on volumes that cannot hard-link it.
             if fs::hard_link(&target, &backup).is_err() {
-                let modified = filetime::FileTime::from_last_modification_time(&fs::metadata(&target)?);
-                fs::copy(&target, &backup)?;
-                filetime::set_file_mtime(&backup, modified)?;
+                copy_with_mtime(&target, &backup)?;
             }
             Some(backup)
         } else {
@@ -157,6 +185,12 @@ impl Publication {
             None => fs::remove_file(&self.target),
         }
     }
+}
+
+fn copy_with_mtime(source: &Path, target: &Path) -> io::Result<()> {
+    let modified = filetime::FileTime::from_last_modification_time(&fs::metadata(source)?);
+    fs::copy(source, target)?;
+    filetime::set_file_mtime(target, modified)
 }
 
 struct PublishFailure {
@@ -279,6 +313,55 @@ mod tests {
         assert_eq!(fs::read(root.join(buffered)).unwrap(), b"new mesh");
         assert_eq!(fs::read(root.join(scene)).unwrap(), old_scene);
         assert_eq!(fs::read(sibling).unwrap(), old_scene);
+    }
+
+    #[test]
+    fn publishes_on_the_destination_filesystem() {
+        let root = tempfile::tempdir().unwrap();
+        // CI can also exercise the actual cross-filesystem copy path.
+        let target_dir = match std::env::var_os("STARBREAKER_TEST_EXPORT_VOLUME") {
+            Some(directory) => tempfile::tempdir_in(directory).unwrap(),
+            None => tempfile::tempdir().unwrap(),
+        };
+        let source = root.path().join("incoming");
+        let target = target_dir.path().join("texture");
+        fs::write(&source, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        let source_mtime = filetime::FileTime::from_unix_time(1_700_000_000, 0);
+        filetime::set_file_mtime(&source, source_mtime).unwrap();
+
+        let scene = root.path().join("scene.json");
+        let staged_scene = root.path().join("incoming-scene");
+        fs::write(&scene, b"old scene").unwrap();
+        fs::write(&staged_scene, b"new scene").unwrap();
+        let prepare = || {
+            let mut directories = HashMap::new();
+            let files = prepare_publication(
+                vec![(source.clone(), target.clone()), (staged_scene.clone(), scene.clone())],
+                &staging_directory(),
+                &mut directories,
+            )
+            .unwrap();
+            (directories, files)
+        };
+
+        let (_directories, files) = prepare();
+        fs::remove_file(&files[1].source).unwrap();
+        let Err(failure) = publish(&files) else {
+            panic!("publication should fail when the staged scene is unavailable");
+        };
+        failure.rollback.unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read(&scene).unwrap(), b"old scene");
+
+        fs::write(&source, b"new").unwrap();
+        filetime::set_file_mtime(&source, source_mtime).unwrap();
+        fs::write(&staged_scene, b"new scene").unwrap();
+        let (_directories, files) = prepare();
+        assert!(publish(&files).is_ok());
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(fs::read(&scene).unwrap(), b"new scene");
+        assert_eq!(filetime::FileTime::from_last_modification_time(&fs::metadata(&target).unwrap()), source_mtime);
     }
 
     #[test]

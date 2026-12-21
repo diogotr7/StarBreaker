@@ -1144,11 +1144,7 @@ pub(crate) fn write_decomposed_export(
         .map(|path| crate::skybox::export_world(p4k, path, &mut files))
         .transpose()?;
     let mut shader_graphs = (opts.shader_graphs && !opts.ui_only_files).then(|| {
-        let opened = crate::shader_graph::ShaderGraphs::for_export(
-            p4k,
-            opts.stream_output_root.as_deref(),
-            opts.threads,
-        );
+        let opened = crate::shader_graph::ShaderGraphs::for_decomposed_export(p4k, opts);
         // The export does not stop: the materials then have no graph.
         opened.map_err(|why| log::warn!("shader graphs: not written: {why}")).ok()
     }).flatten();
