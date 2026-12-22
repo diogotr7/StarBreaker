@@ -378,6 +378,35 @@ class SameValuesTests(TranslatedCase):
         self.assert_same_as_graph(samples.view_time(), {"Speed": 0.4}, fake_nodes.FakeContext(frame=37.5, frame_start=11))
         self.assert_same_as_graph(samples.view_time(), {"Speed": 0.4}, fake_nodes.FakeContext(frame=11.0, frame_start=11))
 
+    def test_exported_game_time_x_uses_the_scene_clock(self) -> None:
+        name = "CB_PER_VIEW_COMMON.g_Time"
+        document = samples.view_time()
+        document["inputs"][1] = {"name": name, "class": "view", "type": "vector"}
+        for body in (document, document["regions"][0]):
+            op = body["ops"][-1]
+            op["args"][-1] = {"op": "clock", "output": "x"}
+            body["ops"].insert(0, {"id": "clock", "op": "separate", "args": [{"input": name}]})
+        record = self.record(document, {"Speed": 0.4})
+        _, built = self.build(Importer(self.root), record)
+        self.assertTrue(built)
+        trees = [t for t in bpy.data.node_groups if t.name.startswith("SB Synthetic ")]
+        self.assertEqual(len(trees), 2)
+        for tree in trees:
+            values = [n for n in tree.nodes if n.bl_idname == "ShaderNodeValue"]
+            self.assertEqual(len(values), 1)
+            self.assertEqual([f.socket for f in tree.animation_data.drivers], [values[0].outputs[0]])
+
+    def test_game_time_parameter_keeps_its_bound_vector_components(self) -> None:
+        name = "CB_PER_VIEW_COMMON.g_Time"
+        for component in ("x", "y"):
+            with self.subTest(component=component):
+                document = samples.document(
+                    f"clock_parameter_{component}", [samples.parameter(name, "vector")],
+                    [{"id": "split", "op": "separate", "args": [{"input": name}]}],
+                    {"smoothness": {"op": "split", "output": component}},
+                )
+                self.assert_same_as_graph(document, {name: [0.25, 0.75, 0.5]})
+
     def test_the_time_is_one_driven_value_in_each_group_that_reads_it(self) -> None:
         self.build(Importer(self.root), self.record(samples.view_time(), {"Speed": 0.4}))
         trees = [t for t in bpy.data.node_groups if t.name.startswith("SB Synthetic ")]
@@ -511,6 +540,15 @@ class BindingTests(unittest.TestCase):
                 self.assertIn(f"view input `{name}`", self.refusal(wrong, {"variant_key": f"{name}-wrong"}))
         other = samples.document("height", [{"name": "view_height", "class": "view", "type": "float"}], [], {})
         self.assertIn("view input `view_height`", self.refusal(other, {"variant_key": "height"}))
+
+    def test_exported_game_time_refuses_an_unsupported_component(self) -> None:
+        name = "CB_PER_VIEW_COMMON.g_Time"
+        document = samples.document(
+            "clock", [{"name": name, "class": "view", "type": "vector"}],
+            [{"id": "clock", "op": "separate", "args": [{"input": name}]}],
+            {"smoothness": {"op": "clock", "output": "y"}},
+        )
+        self.assertIn("only g_Time.x", self.refusal(document, {"variant_key": "clock"}))
 
     def test_screen_position_is_a_view_input_with_a_source_when_it_is_a_vector(self) -> None:
         position = {"name": "screen_position", "class": "view", "type": "vector"}

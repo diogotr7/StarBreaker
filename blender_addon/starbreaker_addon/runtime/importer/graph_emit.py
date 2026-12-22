@@ -40,7 +40,7 @@ from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGra
 from ..constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP, SCENE_SEASON_PROP
 from ..shader_graph_plan import (
     CAMERA_FRONT, CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
-    VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage,
+    VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, VIEW_TIME_BUFFER, GraphPlan, Stage,
 )
 from .graph_emit_mip import ensure_mip_group
 from .graph_emit_pixel import PIXEL_EXPRESSIONS, uv_pixel
@@ -349,6 +349,14 @@ class _Body:
 
     def emit_ops(self, ops: tuple[Op, ...]) -> None:
         for op in ops:
+            if (
+                op.op == "separate"
+                and op.args[0].kind == "input"
+                and op.args[0].value == VIEW_TIME_BUFFER
+                and self.inputs[VIEW_TIME_BUFFER].input_class == "view"
+            ):
+                self.results[(op.id, "x")] = self.scene_time()
+                continue
             if op.op == "call":
                 tree = self.region_trees[op.region]
                 node = self.node("ShaderNodeGroup", op.label)
@@ -415,10 +423,7 @@ class _Body:
                 self.link(self.once("geometry", "ShaderNodeNewGeometry").outputs["Position"], noise.inputs["Vector"])
             return self.shared["dither"].outputs["Value"]
         if source.input_class == "view" and source.name == VIEW_TIME:
-            if "time" not in self.shared:
-                _drive_time(self.once("time", "ShaderNodeValue").outputs[0])
-                self.shared["time"].label = "Time"
-            return self.shared["time"].outputs[0]
+            return self.scene_time()
         if source.input_class == "view" and source.name in SCENE_VIEW_INPUTS:
             # View Layer: the property of the view layer, then of the scene, of that name.
             # It is read at render time, so a change to the setting needs no new build.
@@ -427,6 +432,12 @@ class _Body:
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
         return self.mesh_attribute(source.attribute)
+
+    def scene_time(self) -> Any:
+        if "time" not in self.shared:
+            _drive_time(self.once("time", "ShaderNodeValue").outputs[0])
+            self.shared["time"].label = "Time"
+        return self.shared["time"].outputs[0]
 
     def _view(self, name: str) -> Any:
         camera = self.once("camera", "ShaderNodeCameraData")

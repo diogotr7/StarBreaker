@@ -13,6 +13,8 @@ The scene setting `starbreaker_translated_parallax` (default on) selects the
 graph of a material with parallax: off uses its `without_parallax` record,
 a smaller graph. A material records its graph (`starbreaker_translated_variant`);
 a material refresh builds it again when the setting selects the other graph.
+The `view` input `time` gives seconds since the scene's first frame. Exported
+`CB_PER_VIEW_COMMON.g_Time` inputs that only feed Separate X use the same clock.
 The scene setting `starbreaker_season` (0..1, user-set) is the `view` input `season`:
 an Attribute node of type View Layer reads it at render time, so no refresh is needed.
 The scene settings `starbreaker_adapted_luminance` / `starbreaker_mean_log_luminance`

@@ -27,6 +27,7 @@ are the only places that know the shape.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterable
 from typing import Any
 
 from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, SAMPLE_OPS, VECTOR, GraphInput, Op, Ref, ShaderGraph
@@ -94,12 +95,13 @@ VIEW_DITHER = "view_dither"
 CAMERA_RIGHT = "camera_right"
 CAMERA_FRONT = "CB_PER_VIEW_COMMON.g_CameraFront"
 VIEW_TIME = "time"
+VIEW_TIME_BUFFER = "CB_PER_VIEW_COMMON.g_Time"
 VIEW_SEASON = "season"
 VIEW_ADAPTED_LUMINANCE = "adapted_luminance"
 VIEW_MEAN_LOG_LUMINANCE = "mean_log_luminance"
 VIEW_INPUTS = {
     VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT,
-    CAMERA_RIGHT: VECTOR, CAMERA_FRONT: VECTOR, VIEW_TIME: FLOAT,
+    CAMERA_RIGHT: VECTOR, CAMERA_FRONT: VECTOR, VIEW_TIME: FLOAT, VIEW_TIME_BUFFER: VECTOR,
     VIEW_SEASON: FLOAT, VIEW_ADAPTED_LUMINANCE: FLOAT, VIEW_MEAN_LOG_LUMINANCE: FLOAT,
 }
 
@@ -167,6 +169,20 @@ def palette_output(entry: int, part: str) -> str:
     return PALETTE_ENTRY_CHANNELS[entry].title() + _PALETTE_OUTPUT_SUFFIX[part]
 
 
+def _check_time_components(ops: tuple[Op, ...], outputs: Iterable[Ref]) -> None:
+    """The raw buffer can supply seconds through Separate X only."""
+    splits = {
+        op.id for op in ops
+        if op.op == "separate" and op.args[0].kind == "input" and op.args[0].value == VIEW_TIME_BUFFER
+    }
+    refs = [arg for op in ops if op.id not in splits for arg in op.args]
+    refs.extend(outputs)
+    for ref in refs:
+        if (ref.kind == "input" and ref.value == VIEW_TIME_BUFFER
+                or ref.kind == "op" and ref.value in splits and ref.output != "x"):
+            raise TranslationRefused(f"view input `{VIEW_TIME_BUFFER}` supports only g_Time.x")
+
+
 def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: dict[str, set[str]] | None) -> None:
     """Refuse the material when an input of the graph has no value.
 
@@ -186,6 +202,10 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
     for item in graph.inputs:
         if item.input_class == "view" and VIEW_INPUTS.get(item.name) != item.value_type:
             raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
+        if item.input_class == "view" and item.name == VIEW_TIME_BUFFER:
+            _check_time_components(graph.ops, graph.outputs.values())
+            for region in graph.regions:
+                _check_time_components(region.ops, (output.value for output in region.outputs))
         if item.input_class == "mesh_attribute" and item.attribute not in MESH_ATTRIBUTE_SOURCES:
             raise TranslationRefused(f"mesh attribute `{item.attribute}` has no source in the add-on")
         if item.input_class in ("parameter", "packed_field"):
