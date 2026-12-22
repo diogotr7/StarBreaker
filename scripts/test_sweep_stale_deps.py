@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -81,6 +82,33 @@ class DebugSweepTests(unittest.TestCase):
         legacy = self.run_sweep("--dry-run", debug=False)
         self.assertEqual(legacy.returncode, 0, legacy.stderr)
         self.assertIn(f"release/deps/{OLD}", legacy.stdout)
+
+    def test_empty_explicit_target_is_rejected(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        entry_point = self.root / SWEEP.name
+        shutil.copy2(SWEEP, entry_point)
+        shutil.copy2(sweep_stale_debug.__file__, self.root)
+        for debug in (True, False):
+            with self.subTest(debug=debug):
+                flags = ["--debug-only", "--manifest", str(self.manifest)] if debug else []
+                result = subprocess.run(
+                    [str(entry_point), "--dry-run", "--target-dir", "", *flags],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("--target-dir requires a non-empty directory", result.stderr)
+                self.assertFalse(self.manifest.exists())
+
+    def test_target_path_preserves_trailing_newline(self):
+        requested = self.root / "target\n"
+        for directory in ("deps", "examples"):
+            folder = requested / "debug" / directory
+            folder.mkdir(parents=True)
+        result = self.run_sweep("--dry-run", "--target-dir", str(requested))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(self.manifest.read_text())
+        self.assertEqual(record["target"], str(requested))
+        self.assertEqual(record["candidates"], [])
 
     def test_escaped_directory_stops_sweep_before_first_delete(self):
         examples = self.target / "debug/examples"
@@ -162,6 +190,41 @@ class DebugSweepTests(unittest.TestCase):
                 sweep_stale_debug.sweep(args)
         self.assertTrue(self.old.exists())
         self.assertFalse(self.manifest.exists())
+
+    def test_directory_moved_during_final_activity_check_prevents_deletion(self):
+        args = Namespace(target=self.target, main_root=self.root, sb_cargo_lock_fd=None,
+                         dry_run=False, manifest=self.manifest)
+        examples = self.target / "debug/examples"
+        outside = self.root / "outside"
+
+        def activity(target, main_root):
+            if self.manifest.exists():
+                examples.rename(outside)
+                examples.mkdir()
+
+        with patch.object(sweep_stale_debug, "check_activity", side_effect=activity):
+            with self.assertRaisesRegex(ValueError, "path changed during sweep: examples"):
+                sweep_stale_debug.sweep(args)
+        self.assertTrue(self.old.exists())
+        self.assertTrue((outside / OLD).exists())
+
+    def test_directory_move_between_unlinks_preserves_remaining_files(self):
+        args = Namespace(target=self.target, main_root=self.root, sb_cargo_lock_fd=None,
+                         dry_run=False, manifest=self.manifest)
+        examples = self.target / "debug/examples"
+        outside = self.root / "outside"
+        unlink = os.unlink
+
+        def move_after_unlink(name, *, dir_fd):
+            unlink(name, dir_fd=dir_fd)
+            examples.rename(outside)
+            examples.mkdir()
+
+        with patch.object(os, "unlink", side_effect=move_after_unlink):
+            with self.assertRaisesRegex(ValueError, "path changed during sweep: examples"):
+                sweep_stale_debug.sweep(args)
+        self.assertFalse(self.old.exists())
+        self.assertTrue((outside / OLD).exists())
 
     def test_inherited_lock_must_be_the_exclusively_locked_description(self):
         lock_path = self.target / ".sb-cargo.lock"

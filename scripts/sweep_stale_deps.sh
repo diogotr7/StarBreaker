@@ -31,7 +31,14 @@ while [ $# -gt 0 ]; do
         --dry-run) dry=1 ;;
         --debug-only) debug_only=1 ;;
         --manifest|--sb-cargo-lock-fd) debug_args+=("$1=${2:?missing value for $1}"); shift ;;
-        --target-dir) target="$2"; shift ;;
+        --target-dir)
+            if [ -z "${2-}" ]; then
+                echo "sweep_stale_deps: --target-dir requires a non-empty directory" >&2
+                exit 2
+            fi
+            target="$2"
+            shift
+            ;;
         -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -42,7 +49,11 @@ done
 common="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)"
 main_root="$(dirname "$common")"
 [ -n "$target" ] || target="$main_root/target"
-target="$(cd "$target" && pwd -P)"
+# A NUL delimiter preserves newlines at the end of a directory name.
+if ! IFS= read -r -d '' target < <(realpath -ez -- "$target") || [ ! -d "$target" ]; then
+    echo "sweep_stale_deps: cannot resolve target directory" >&2
+    exit 1
+fi
 
 if [ "$debug_only" -eq 1 ]; then
     if [ "$dry" -eq 1 ]; then debug_args+=(--dry-run); fi

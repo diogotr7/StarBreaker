@@ -153,17 +153,20 @@ def sweep(args):
         if args.manifest is not None:
             save_manifest(args.manifest, args.target, candidates, args.dry_run)
 
+        def verify_bindings():
+            verify_entry(None, args.target, target)
+            verify_entry(target, SB_LOCK, sb_lock)
+            verify_entry(target, "debug", debug)
+            for name, fd in (directories | native_locks).items():
+                verify_entry(debug, name, fd)
+
         # Check all paths and both sides of each deletion before the first unlink.
-        verify_entry(None, args.target, target)
-        verify_entry(target, SB_LOCK, sb_lock)
-        verify_entry(target, "debug", debug)
-        for name, fd in (directories | native_locks).items():
-            verify_entry(debug, name, fd)
+        check_activity(args.target, args.main_root)
+        verify_bindings()
         for directory, name, info, (keep, keep_info) in candidates:
             fd = directories[directory]
             verify_artifact(fd, name, info)
             verify_artifact(fd, keep, keep_info)
-        check_activity(args.target, args.main_root)
 
         for directory, name, info, (keep, keep_info) in candidates:
             if args.dry_run:
@@ -172,6 +175,8 @@ def sweep(args):
                 fd = directories[directory]
                 verify_artifact(fd, name, info)
                 verify_artifact(fd, keep, keep_info)
+                # An open descriptor follows a directory if it is renamed.
+                verify_bindings()
                 os.unlink(name, dir_fd=fd)
 
         total = sum(info.st_size for _, _, info, _ in candidates if info.st_nlink == 1)
