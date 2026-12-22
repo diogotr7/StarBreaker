@@ -9811,3 +9811,7 @@ mod texture_container_tests;
 #[cfg(test)]
 #[path = "decomposed_paint_drawn_tests.rs"]
 mod paint_drawn_tests;
+
+#[cfg(test)]
+#[path = "decomposed_material_slot_tests.rs"]
+mod material_slot_tests;

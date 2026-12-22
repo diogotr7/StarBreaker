@@ -13,12 +13,14 @@
 //!
 //! [`resolve_material_slots`] rewrites a mesh's slots to that rule (the
 //! default material appended to the set when a slot needs it), so every
-//! writer sees only valid slots and draws the same submeshes.
+//! writer sees only valid slots and draws the same submeshes. A slot it moves
+//! changes in `material_id` and `source_material_id` alike: both index the
+//! resolved set, and readers prefer the source one.
 //! [`DEFAULT_MATERIAL_PATH`] is the engine default's P4k path.
 
 use crate::error::Error;
 use crate::mtl::{MtlFile, SubMaterial};
-use crate::types::Mesh;
+use crate::types::{Mesh, SubMesh};
 
 /// P4k path of the engine's default material.
 pub const DEFAULT_MATERIAL_PATH: &str = r"Data\Materials\material_default.mtl";
@@ -33,7 +35,7 @@ pub fn resolve_material_slots(
 ) -> Result<(), Error> {
     if !materials.material_set.sub_materials {
         for submesh in &mut mesh.submeshes {
-            submesh.material_id = 0;
+            set_slot(submesh, 0);
         }
         return Ok(());
     }
@@ -48,10 +50,15 @@ pub fn resolve_material_slots(
             submesh.material_id,
             materials.source_path.as_deref().unwrap_or("<unknown material>"),
         );
-        submesh.material_id = count;
+        set_slot(submesh, count);
         submesh.material_name = None;
     }
     Ok(())
+}
+
+fn set_slot(submesh: &mut SubMesh, slot: u32) {
+    submesh.material_id = slot;
+    submesh.source_material_id = Some(slot);
 }
 
 /// The engine default material from `p4k`, named after its file.
@@ -71,7 +78,6 @@ pub(crate) fn load_default_material(p4k: &starbreaker_p4k::MappedP4k) -> Result<
 mod tests {
     use super::*;
     use crate::mtl::MaterialSetAuthoredData;
-    use crate::types::SubMesh;
 
     fn material(name: &str) -> SubMaterial {
         SubMaterial {
