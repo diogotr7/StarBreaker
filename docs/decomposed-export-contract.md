@@ -524,6 +524,16 @@ Each `children[]` entry (`scene_instance_json`) carries:
 
 `port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
 
+### Decal offset in the mesh `.blend`
+
+Decal vertices are in the `starbreaker_decal_offset` vertex group. The
+`StarBreaker Decal Offset` Displace modifier lifts them off the surface (5 mm
+at weight 1). A `MeshDecal` with no projection flag (`VERTDATA`, `DECAL`,
+`STENCIL_MAP`, or a parallax flag) and no `USE_DAMAGE_MAP` has weight 0.5: it
+clears a paint face at the same depth and stays below the other decals
+(WOR-3004, the Starfarer `dirt_decals`). A `MeshDecal` with `USE_DAMAGE_MAP`
+and no projection flag is not in the group.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that

@@ -113,7 +113,7 @@ fn flat_mesh_without_normals_keeps_weld_and_weighted_normal() {
 
 #[test]
 fn decal_mesh_with_normals_keeps_only_the_displace_modifier() {
-    let groups = vec![VertexGroup { name: DECAL_OFFSET_GROUP_NAME.to_string(), vertex_indices: vec![0, 1, 2, 3] }];
+    let groups = vec![VertexGroup { name: DECAL_OFFSET_GROUP_NAME.to_string(), vertex_indices: vec![0, 1, 2, 3], weights: Default::default() }];
     let mesh = bent_quad(Some(tilted_normals()));
     let bytes = mesh_to_blend("decal", &mesh, &None, None, Some(&groups), &[], &[]).unwrap();
     let file = BlendFile::parse(&bytes).unwrap();

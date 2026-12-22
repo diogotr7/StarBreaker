@@ -65,6 +65,9 @@ use crate::mtl::MtlFile;
 
 const DECAL_OFFSET_GROUP_NAME: &str = "starbreaker_decal_offset";
 const DECAL_OFFSET_MODIFIER_NAME: &str = "StarBreaker Decal Offset";
+/// Group weight of a plain `MeshDecal`: half the lift, so it clears the paint
+/// but stays below the decals that already sit at the full offset (WOR-3004).
+const PLAIN_DECAL_OFFSET_WEIGHT: f32 = 0.5;
 const DECAL_OFFSET_MIDLEVEL: f32 = 0.0;
 /// Displace strength of the decal-offset modifier on mesh assets (scene
 /// wrappers use the instance's strength).
@@ -909,6 +912,29 @@ fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -
     decal_face_indices
 }
 
+/// Offset weights for the vertices used only by plain `MeshDecal` faces.
+/// `is_plain` takes a material index of `mesh_with_decals`.
+fn plain_decal_weights(
+    mesh: &Mesh,
+    mesh_with_decals: &MeshWithDecals,
+    is_plain: impl Fn(usize) -> bool,
+) -> HashMap<usize, f32> {
+    let vertices_where = |plain: bool| -> HashSet<usize> {
+        let mut selected = mesh_with_decals.clone();
+        selected.decal_materials.retain(|material| is_plain(material.material_index) == plain);
+        decal_face_indices_for_mesh(mesh, &selected)
+            .into_iter()
+            .flat_map(|face| mesh.indices.iter().skip(face * 3).take(3))
+            .map(|&vertex| vertex as usize)
+            .collect()
+    };
+    let full = vertices_where(false);
+    vertices_where(true)
+        .difference(&full)
+        .map(|&vertex| (vertex, PLAIN_DECAL_OFFSET_WEIGHT))
+        .collect()
+}
+
 /// Convert `DecomposedInput` into a decomposed export with individual `.blend` files.
 ///
 /// **Phase 1**: Mesh Decomposition to individual .blend files
@@ -1246,12 +1272,23 @@ pub fn write_decomposed_export_blend(
             if let Some(mesh_entry) = mesh_data_map.get(&mesh_with_decals.mesh_path) {
                 let decal_face_indices = decal_face_indices_for_mesh(&mesh_entry.mesh, &mesh_with_decals);
 
-                if let Ok(vgroups) = collect_decal_vertices(
+                if let Ok(mut vgroups) = collect_decal_vertices(
                     &mesh_with_decals,
                     &decal_face_indices,
                     &mesh_entry.mesh.indices.iter().map(|&i| i as u32).collect::<Vec<_>>(),
                     3, // verts_per_face for triangles
                 ) {
+                    if let Some(mtl) = &mesh_entry.materials {
+                        let plain = |index: usize| {
+                            mtl.materials
+                                .get(index)
+                                .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask))
+                        };
+                        let weights = plain_decal_weights(&mesh_entry.mesh, &mesh_with_decals, plain);
+                        for group in &mut vgroups.vertex_groups {
+                            group.weights.clone_from(&weights);
+                        }
+                    }
                     mesh_vertex_groups.insert(mesh_with_decals.mesh_path.clone(), vgroups.vertex_groups);
                 }
             }
@@ -2984,9 +3021,15 @@ fn remap_vertex_groups(
             if vertex_indices.is_empty() {
                 None
             } else {
+                let weights = group
+                    .weights
+                    .iter()
+                    .filter_map(|(&old, &weight)| Some((*old_to_new.get(&(old as u32))? as usize, weight)))
+                    .collect();
                 Some(VertexGroup {
                     name: group.name.clone(),
                     vertex_indices,
+                    weights,
                 })
             }
         })
@@ -6397,6 +6440,7 @@ fn has_decal_stencil_public_param(public_param_names: &[String]) -> bool {
         .any(|name| name.starts_with("Decal") || name.starts_with("Stencil"))
 }
 
+/// Signals that a `MeshDecal` gets the full offset.
 fn has_mesh_decal_offset_signal(tokens: &HashSet<String>) -> bool {
     tokens.contains("VERTDATA")
         || tokens.contains("DECAL")
@@ -6404,6 +6448,17 @@ fn has_mesh_decal_offset_signal(tokens: &HashSet<String>) -> bool {
         || tokens.contains("PARALLAX")
         || tokens.contains("POM")
         || tokens.contains("PARALLAX_OCCLUSION_MAPPING")
+}
+
+/// A `MeshDecal` with no projection signal (Starfarer dirt, text, unlinked
+/// glow). It can be authored exactly flush with the paint; left there, Cycles
+/// drops the paint and shows the ship internals. Damage-map decals are not
+/// plain: they stay in place.
+fn is_plain_mesh_decal(shader: &str, string_gen_mask: &str) -> bool {
+    let tokens = string_gen_mask_tokens(string_gen_mask);
+    shader.eq_ignore_ascii_case("MeshDecal")
+        && !tokens.contains("USE_DAMAGE_MAP")
+        && !has_mesh_decal_offset_signal(&tokens)
 }
 
 /// Identify whether a material is decal/stencil-style and whether it also uses POM.
@@ -6429,7 +6484,7 @@ pub fn identify_decal_material_flags(
     let is_decal = if is_glass_shader {
         false
     } else if is_mesh_decal {
-        has_mesh_decal_offset_signal(&tokens)
+        has_mesh_decal_offset_signal(&tokens) || is_plain_mesh_decal(shader, string_gen_mask)
     } else {
         tokens.contains("DECAL")
             || upper_mask.contains("%DECAL")
@@ -6525,6 +6580,8 @@ pub struct VertexGroup {
     pub name: String,
     /// Indices of vertices in the group
     pub vertex_indices: Vec<usize>,
+    /// Weights by vertex index; a vertex that is not listed has weight 1
+    pub weights: HashMap<usize, f32>,
 }
 
 /// Mesh with vertex groups ready to write
@@ -6601,6 +6658,7 @@ pub fn collect_decal_vertices(
     let decal_vgroup = VertexGroup {
         name: DECAL_OFFSET_GROUP_NAME.to_string(),
         vertex_indices,
+        weights: HashMap::new(),
     };
     
     // Fix Phase 4B bug: total_vertices should be max(corner_verts) + 1, not len(corner_verts)

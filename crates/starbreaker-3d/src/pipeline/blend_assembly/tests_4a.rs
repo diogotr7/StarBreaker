@@ -197,6 +197,14 @@ fn test_identify_decal_material_flags_mesh_decal_without_projection_signal() {
     assert!(!is_pom);
 }
 
+/// The Starfarer `dirt_decals` layer has only a diffuse map (WOR-3004).
+#[test]
+fn test_identify_decal_material_flags_plain_mesh_decal_is_lifted() {
+    for mask in ["%DIFFUSE_MAP", "%DIFFUSE_MAP%VERTCOLORS", ""] {
+        assert_eq!(identify_decal_material_flags("MeshDecal", mask, &[]), (true, false), "{mask:?}");
+    }
+}
+
 #[test]
 fn test_identify_decal_material_flags_glass_shader_is_excluded() {
     let (is_decal, is_pom) = identify_decal_material_flags(

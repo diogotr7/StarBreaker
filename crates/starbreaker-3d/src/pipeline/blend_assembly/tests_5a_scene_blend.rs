@@ -271,6 +271,7 @@ fn mesh_to_blend_exports_decal_offset_displace_modifier_for_decal_vertex_group()
     let vertex_groups = vec![VertexGroup {
         name: DECAL_OFFSET_GROUP_NAME.to_string(),
         vertex_indices: vec![0, 1, 2],
+        weights: Default::default(),
     }];
 
     let bytes = mesh_to_blend("decal_mesh", &mesh, &None, None, Some(&vertex_groups), &[], &[]).unwrap();

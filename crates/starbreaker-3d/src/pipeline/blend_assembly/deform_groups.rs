@@ -1,8 +1,8 @@
 //! Blender vertex groups (`bDeformGroup` + `MDeformVert` / `MDeformWeight`)
 //! for one mesh object: decal masks plus one group per skin joint.
 //!
-//! - [`deform_groups`]: combine membership-only [`VertexGroup`]s (weight 1)
-//!   with `Mesh::skin` (one group per joint name, the skin's weights) into
+//! - [`deform_groups`]: combine decal [`VertexGroup`]s (weight 1 by default) with
+//!   `Mesh::skin` (one group per joint name, the skin's weights) into
 //!   per-vertex weight lists, in one pass.
 //! - [`DeformGroupPtrs::allocate`] / [`write_deform_groups`]: the SDNA blocks,
 //!   shared by the flat and NMC-hierarchy mesh writers.
@@ -23,7 +23,7 @@ pub(super) struct DeformGroups {
     pub per_vertex: Vec<Vec<(u32, f32)>>,
 }
 
-/// Decal masks (weight 1) followed by one group per skin joint; `None` when
+/// Decal masks followed by one group per skin joint; `None` when
 /// the mesh has neither.
 pub(super) fn deform_groups(
     groups: Option<&Vec<VertexGroup>>,
@@ -39,7 +39,7 @@ pub(super) fn deform_groups(
     for (index, group) in groups.iter().enumerate() {
         for &v in &group.vertex_indices {
             if let Some(slot) = per_vertex.get_mut(v) {
-                slot.push((index as u32, 1.0));
+                slot.push((index as u32, group.weights.get(&v).copied().unwrap_or(1.0)));
             }
         }
     }
@@ -144,15 +144,22 @@ mod tests {
 
     #[test]
     fn decal_groups_are_weight_one_memberships() {
-        let groups = vec![VertexGroup { name: "decal".into(), vertex_indices: vec![0, 2] }];
+        let groups = vec![VertexGroup { name: "decal".into(), vertex_indices: vec![0, 2], weights: Default::default() }];
         let out = deform_groups(Some(&groups), None, 3).unwrap();
         assert_eq!(out.names, vec!["decal"]);
         assert_eq!(out.per_vertex, vec![vec![(0, 1.0)], vec![], vec![(0, 1.0)]]);
     }
 
     #[test]
+    fn a_listed_vertex_keeps_its_own_weight() {
+        let groups = vec![VertexGroup { name: "decal".into(), vertex_indices: vec![0, 2], weights: [(2, 0.5)].into() }];
+        let out = deform_groups(Some(&groups), None, 3).unwrap();
+        assert_eq!(out.per_vertex, vec![vec![(0, 1.0)], vec![], vec![(0, 0.5)]]);
+    }
+
+    #[test]
     fn skin_joints_follow_decal_groups_with_their_weights() {
-        let groups = vec![VertexGroup { name: "decal".into(), vertex_indices: vec![1] }];
+        let groups = vec![VertexGroup { name: "decal".into(), vertex_indices: vec![1], weights: Default::default() }];
         let skin = skin(&["root", "arm"], &[&[(0, 1.0)], &[(0, 0.25), (1, 0.75)], &[]]);
         let out = deform_groups(Some(&groups), Some(&skin), 3).unwrap();
         assert_eq!(out.names, vec!["decal", "root", "arm"]);

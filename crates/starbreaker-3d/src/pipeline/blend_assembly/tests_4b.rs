@@ -380,6 +380,7 @@ fn test_validate_vertex_groups_valid() {
         VertexGroup {
             name: "starbreaker_decal_offset".to_string(),
             vertex_indices: vec![0, 1, 2, 3],
+            weights: Default::default(),
         },
     ];
     
@@ -392,6 +393,7 @@ fn test_validate_vertex_groups_empty_name() {
         VertexGroup {
             name: "".to_string(),
             vertex_indices: vec![0, 1],
+            weights: Default::default(),
         },
     ];
     
@@ -404,8 +406,60 @@ fn test_validate_vertex_groups_out_of_bounds() {
         VertexGroup {
             name: "Group".to_string(),
             vertex_indices: vec![0, 1, 15],  // 15 is out of bounds
+            weights: Default::default(),
         },
     ];
     
     assert!(validate_vertex_groups(&vgroups, 10).is_err());
+}
+
+/// WOR-3004: the Starfarer dirt is a plain `MeshDecal` flush with the paint. It
+/// lifts half way; a vertex it shares with a full-offset decal keeps weight 1,
+/// and the weights follow the vertices into a node subset.
+#[test]
+fn plain_mesh_decal_vertices_lift_half_way() {
+    let submesh = |name: &str, material_id: u32, first_index: u32| SubMesh {
+        zone: None,
+        material_name: Some(name.to_string()),
+        material_id,
+        source_material_id: None,
+        first_index,
+        num_indices: 3,
+        first_vertex: 0,
+        num_vertices: 7,
+        node_parent_index: 0,
+    };
+    let mesh = Mesh {
+        positions: vec![[0.0; 3]; 7],
+        indices: vec![0, 1, 2, 2, 3, 4, 4, 5, 6],
+        uvs: None,
+        secondary_uvs: None,
+        normals: None,
+        tangents: None,
+        colors: None,
+        submeshes: vec![submesh("paint", 0, 0), submesh("dirt_decals", 1, 3), submesh("decal_pom", 2, 6)],
+        model_min: [0.0; 3],
+        model_max: [0.0; 3],
+        scaling_min: [0.0; 3],
+        scaling_max: [0.0; 3],
+        skin: None,
+        morph_targets: Vec::new(),
+    };
+    let materials = [
+        ("paint", "Illum", "%NORMAL_MAP"),
+        ("dirt_decals", "MeshDecal", "%DIFFUSE_MAP"),
+        ("decal_pom", "MeshDecal", "%PARALLAX_OCCLUSION_MAPPING%USE_DAMAGE_MAP"),
+    ];
+    let sources = materials.iter().map(|(n, s, m)| (n.to_string(), s.to_string(), m.to_string(), vec![])).collect();
+    let decals = identify_meshes_with_decals(&[("hull".to_string(), sources)]).unwrap().remove(0);
+    let faces = decal_face_indices_for_mesh(&mesh, &decals);
+    let mut group = collect_decal_vertices(&decals, &faces, &mesh.indices, 3).unwrap().vertex_groups.remove(0);
+    group.weights = plain_decal_weights(&mesh, &decals, |i| is_plain_mesh_decal(materials[i].1, materials[i].2));
+
+    assert_eq!(group.vertex_indices, vec![2, 3, 4, 5, 6]);
+    assert_eq!(group.weights, HashMap::from([(2, 0.5), (3, 0.5)]));
+
+    let remapped = remap_vertex_groups(Some(&vec![group]), &HashMap::from([(3, 0), (4, 1)])).unwrap();
+    assert_eq!(remapped[0].vertex_indices, vec![0, 1]);
+    assert_eq!(remapped[0].weights, HashMap::from([(0, 0.5)]));
 }
