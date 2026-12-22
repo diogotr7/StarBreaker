@@ -403,6 +403,30 @@ class TidyDiskTests(unittest.TestCase):
                 finally:
                     link.unlink()
 
+    def test_double_slash_invocation_preserves_link_protection(self):
+        tmp = self.repo / "target/tmp"
+        protected = tmp / "protected"
+        protected.mkdir(parents=True)
+        (tmp / "unrelated").mkdir()
+        (self.workspace / "ships/shared").symlink_to(protected)
+
+        result = subprocess.run(
+            ["bash", "/" + str(self.scripts / "survey.sh")], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        candidates = [Path(entry["path"]).name for entry in report["target_tmp"]["dirs"]]
+        self.assertEqual(candidates, ["unrelated"])
+
+        saved = self.workspace / "before.json"
+        saved.write_text(result.stdout)
+        for script in (str(self.scripts / "verify.sh"), "/" + str(self.scripts / "verify.sh")):
+            with self.subTest(script=script):
+                result = subprocess.run(
+                    ["bash", script, saved], capture_output=True, text=True
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_links_block_bulk_sweeps_and_protect_retired_baselines(self):
         target = self.repo / "target"
         (target / "debug").mkdir()

@@ -24,7 +24,11 @@ from pathlib import Path
 SCRIPT = Path(sys.argv[0] if __name__ == "__main__" else __file__)
 if ".." in SCRIPT.parts:
     sys.exit(f"FAIL: parent traversal in invocation path: {SCRIPT}")
-REPO = str(SCRIPT.absolute().parents[4])
+# Normalize the Linux root without resolving symlinks before the path checks.
+SCRIPT = SCRIPT.absolute()
+if SCRIPT.anchor == "//":
+    SCRIPT = Path("/", *SCRIPT.parts[1:])
+REPO = str(SCRIPT.parents[4])
 WS = os.path.dirname(REPO)  # workspace root (scorg_tools)
 LADDER_NAME = re.compile(r"starbreaker-[0-9a-f]{16}")
 TARGET = Path(REPO) / "target"
@@ -98,7 +102,7 @@ def check_directories(path, *, optional=False):
 
 def check_workspace_paths():
     try:
-        check_directories(SCRIPT.absolute().parent)
+        check_directories(SCRIPT.parent)
         for path in (
             BENCH, TARGET / "debug", TARGET / "tmp", TARGET / "perf",
             SHIPS / "dcb_canvas", GRAPH / "cache",
