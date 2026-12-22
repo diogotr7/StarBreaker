@@ -19,13 +19,19 @@ import sys
 from pathlib import Path
 
 # scripts/ -> tidy-disk/ -> skills/ -> .claude/ -> StarBreaker/
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+# argv preserves parent traversal that Python can normalize in __file__.
+SCRIPT = Path(sys.argv[0] if __name__ == "__main__" else __file__)
+if ".." in SCRIPT.parts:
+    sys.exit(f"FAIL: parent traversal in invocation path: {SCRIPT}")
+REPO = str(SCRIPT.absolute().parents[4])
 WS = os.path.dirname(REPO)  # workspace root (scorg_tools)
 LADDER_NAME = re.compile(r"starbreaker-[0-9a-f]{16}")
 
 
 def ladder_names():
-    with os.scandir(Path(REPO) / "target/release/deps") as entries:
+    deps = Path(REPO) / "target/release/deps"
+    check_directories(deps, "bisect ladder")
+    with os.scandir(deps) as entries:
         return sorted(
             entry.name for entry in entries
             if LADDER_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)
@@ -68,21 +74,27 @@ def current_baselines():
     return {f"{ship.strip()}_{suffix}" for ship in ships.split(",")}
 
 
-def checked_bench_root():
-    bench = Path(WS) / "ships_perf_bench"
+def check_directories(path, description, *, allow_missing_leaf=False):
     # lstat only checks the last component. Walk from the filesystem root
-    # so a linked ancestor cannot hide baselines in a cleanup candidate.
-    for component in (*reversed(bench.parents), bench):
+    # so a linked ancestor cannot hide protected data in a cleanup candidate.
+    for component in (*reversed(path.parents), path):
         try:
             mode = component.lstat().st_mode
         except FileNotFoundError:
-            if component == bench:
-                break  # A workspace without a bench tree has no bench labels.
-            raise SystemExit(f"FAIL: missing bench path ancestor: {component}")
-        except OSError as error:
-            raise SystemExit(f"FAIL: could not inspect bench path: {error}") from error
+            if allow_missing_leaf and component == path:
+                return
+            raise
         if not stat.S_ISDIR(mode):
-            sys.exit(f"FAIL: bench path component is not a direct directory: {component}")
+            sys.exit(f"FAIL: {description} path component is not a direct directory: {component}")
+
+
+def checked_bench_root():
+    bench = Path(WS) / "ships_perf_bench"
+    try:
+        check_directories(bench, "bench", allow_missing_leaf=True)
+        check_directories(SCRIPT.absolute().parent, "invocation")
+    except OSError as error:
+        raise SystemExit(f"FAIL: could not inspect protected paths: {error}") from error
     return bench
 
 

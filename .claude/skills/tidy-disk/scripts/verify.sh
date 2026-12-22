@@ -11,7 +11,7 @@ echo "== bisect ladder"
 # Keep the invocation path so Python can check for linked ancestors.
 uv run --no-project python "$scripts/survey.py" --verify "$survey"
 
-CDPATH= cd -- "$scripts/../../../.." || exit 2   # -> StarBreaker repo root
+CDPATH= cd -P -- "$scripts/../../../.." || exit 2   # -> StarBreaker repo root
 ws="$(cd .. && pwd)"
 
 echo "== df -h ."; df -h . || fail "df"

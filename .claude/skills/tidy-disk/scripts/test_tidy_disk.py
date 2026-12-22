@@ -219,6 +219,56 @@ class TidyDiskTests(unittest.TestCase):
                     )
                     self.assertNotIn("ALL CHECKS PASSED", result.stdout)
 
+    def test_parent_traversal_through_link_blocks_both_wrappers(self):
+        saved = self.save_survey()
+        other = self.workspace / "other"
+        shutil.copytree(self.repo, other / self.repo.name)
+        (other / self.first.relative_to(self.workspace)).unlink()
+        (other / "child").mkdir()
+        alias = self.workspace / "alias"
+        alias.symlink_to(other / "child", target_is_directory=True)
+        linked_scripts = alias / ".." / self.scripts.relative_to(self.workspace)
+
+        for scripts in (linked_scripts, linked_scripts.relative_to(self.workspace)):
+            for wrapper, args in (("survey.sh", []), ("verify.sh", [saved.name])):
+                with self.subTest(script=scripts / wrapper):
+                    result = subprocess.run(
+                        ["bash", scripts / wrapper, *args],
+                        cwd=self.workspace,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("parent traversal in invocation path", result.stderr)
+                    self.assertNotIn("ALL CHECKS PASSED", result.stdout)
+
+    def test_linked_ladder_path_blocks_survey_and_verification(self):
+        saved = self.save_survey()
+        for linked_dir in (self.deps, self.deps.parent, self.deps.parent.parent):
+            with self.subTest(linked_dir=linked_dir):
+                # For deps, the backing directory is itself a cleanup candidate.
+                backing = self.repo / "target/tmp/bench_with_ladder"
+                if linked_dir == self.deps:
+                    backing.parent.mkdir()
+                else:
+                    backing = self.workspace / "backing"
+                linked_dir.rename(backing)
+                linked_dir.symlink_to(backing, target_is_directory=True)
+                try:
+                    result = subprocess.run(
+                        ["bash", self.scripts / "survey.sh"], capture_output=True, text=True
+                    )
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(linked_dir), result.stderr)
+                    result = self.verify(saved)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(str(linked_dir), result.stderr)
+                    self.assertNotIn("ALL CHECKS PASSED", result.stdout)
+                finally:
+                    linked_dir.unlink()
+                    backing.rename(linked_dir)
+
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
