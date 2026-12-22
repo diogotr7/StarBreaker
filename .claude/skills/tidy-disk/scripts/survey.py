@@ -68,6 +68,24 @@ def current_baselines():
     return {f"{ship.strip()}_{suffix}" for ship in ships.split(",")}
 
 
+def checked_bench_root():
+    bench = Path(WS) / "ships_perf_bench"
+    # lstat only checks the last component. Walk from the filesystem root
+    # so a linked ancestor cannot hide baselines in a cleanup candidate.
+    for component in (*reversed(bench.parents), bench):
+        try:
+            mode = component.lstat().st_mode
+        except FileNotFoundError:
+            if component == bench:
+                break  # A workspace without a bench tree has no bench labels.
+            raise SystemExit(f"FAIL: missing bench path ancestor: {component}")
+        except OSError as error:
+            raise SystemExit(f"FAIL: could not inspect bench path: {error}") from error
+        if not stat.S_ISDIR(mode):
+            sys.exit(f"FAIL: bench path component is not a direct directory: {component}")
+    return bench
+
+
 def is_baseline_directory(path):
     # A symlink can depend on another label that would be offered for cleanup.
     try:
@@ -103,11 +121,12 @@ def verify_preservation(survey_path):
     print(f"  all {len(expected)} pre-cleanup ladder files present")
 
     print("== current oracle baselines")
+    bench = checked_bench_root()
     current = current_baselines()
     if current is None:
         sys.exit("FAIL: could not parse current baselines from docs/optimisation-ledger.md")
     for label in sorted(current):
-        baseline = Path(WS) / "ships_perf_bench" / label
+        baseline = bench / label
         if not is_baseline_directory(baseline):
             sys.exit(f"FAIL: current baseline missing, unreadable or not a direct directory: {baseline}")
         print(f"  ok  {baseline}")
@@ -131,6 +150,7 @@ def du(path):
 
 
 def survey():
+    bench = checked_bench_root()
     out = {"repo": REPO, "workspace": WS}
     out["df"] = sh(["df", "-h", REPO])
 
@@ -183,16 +203,15 @@ def survey():
     }
 
     # ships_perf_bench labels + which the ledger currently names
-    bench = os.path.join(WS, "ships_perf_bench")
     current = current_baselines()
     label_names = []
-    if os.path.isdir(bench):
-        label_names = sorted(e for e in os.listdir(bench) if os.path.isdir(os.path.join(bench, e)))
+    if bench.is_dir():
+        label_names = sorted(entry.name for entry in bench.iterdir() if entry.is_dir())
     if current is None:
         ledger_current = "UNPARSED — treat all as protected"
     else:
         unresolved = sorted(
-            label for label in current if not is_baseline_directory(Path(bench) / label)
+            label for label in current if not is_baseline_directory(bench / label)
         )
         if unresolved:
             ledger_current = f"UNRESOLVED — {', '.join(unresolved)}; treat all as protected"
@@ -204,7 +223,7 @@ def survey():
         "labels": [
             {
                 "label": label,
-                "size": du(os.path.join(bench, label)),
+                "size": du(bench / label),
                 "protected": current is None or label in current,
             }
             for label in label_names

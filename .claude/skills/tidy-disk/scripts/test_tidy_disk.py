@@ -173,6 +173,37 @@ class TidyDiskTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("alpha_new", result.stderr)
 
+    def test_linked_bench_root_blocks_survey_and_verification(self):
+        saved = self.save_survey()
+        bench_root = self.workspace / "ships_perf_bench"
+        backing = self.repo / "target/tmp/bench_current"
+        backing.parent.mkdir()
+        bench_root.rename(backing)
+        bench_root.symlink_to(backing, target_is_directory=True)
+
+        with self.subTest(check="survey"):
+            result = subprocess.run(
+                ["bash", self.scripts / "survey.sh"], capture_output=True, text=True
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(str(bench_root), result.stderr)
+
+        with self.subTest(check="verify"):
+            result = self.verify(saved)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(str(bench_root), result.stderr)
+
+    def test_linked_workspace_ancestor_blocks_survey(self):
+        alias = self.workspace / "alias"
+        alias.symlink_to(self.workspace.parent, target_is_directory=True)
+        # The link is above the workspace containing the bench root.
+        script = alias / self.workspace.name / (self.scripts / "survey.sh").relative_to(self.workspace)
+        result = subprocess.run(["bash", script], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(str(alias), result.stderr)
+
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
