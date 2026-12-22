@@ -80,3 +80,24 @@ fn option_weight_absent_when_adb_has_none() {
     assert!(fragments[0].get("option_weight").is_none(), "{}", fragments[0]);
     assert_eq!(fragments[1]["option_weight"], serde_json::json!(0.5));
 }
+
+/// The engine finds fragments and scopes by a lower-cased name hash, and game
+/// ControllerDefs rely on it: MISC_Freelancer_MAX lists scope `LandingGearRight`
+/// but defines `LandingGearright` (WOR-3055). The record keeps the name that
+/// `scopes` uses, so the two lists still join by name.
+#[test]
+fn fragment_and_scope_names_match_in_any_case() {
+    let controller_xml = CONTROLLER.replace("<LegA layer", "<Lega layer").replace("<Gear scopes", "<gear scopes");
+    let controller_bytes = crate::test_xml::encode(&controller_xml);
+    let controller = controller_def_from_xml(&starbreaker_cryxml::from_bytes(&controller_bytes).unwrap());
+    let adb_bytes = crate::test_xml::encode(ADB);
+    let adb = starbreaker_cryxml::from_bytes(&adb_bytes).unwrap();
+    let mut fragments = Vec::new();
+    collect_mannequin_fragments(&adb, adb.root(), None, false, &controller, &mut fragments);
+
+    assert_eq!(fragments[0]["scopes"][1], "LegA");
+    assert_eq!(
+        fragments[0]["scope_defs"][1],
+        serde_json::json!({"name": "LegA", "context": "LegA", "layer": 0, "tags": ["Tag_Leg"]})
+    );
+}

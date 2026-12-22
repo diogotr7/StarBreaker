@@ -2310,7 +2310,10 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
     (integer). Mannequin picks the fragment option for each scope by that
     scope's own tags and stacks scopes by layer; a scope with tags
     `["Landing_Gear_A"]` plays the option tagged `Landing_Gear_A`, an
-    untagged scope the untagged option. A scope with no `ScopeDefs` entry
+    untagged scope the untagged option. Fragment and scope names match in any
+    case, as in the engine; `name` keeps the spelling used in `scopes`
+    (exports before WOR-3055 lost `context`, `layer` and `tags` when the
+    `ScopeDefs` spelling differed in case). A scope with no `ScopeDefs` entry
     carries only `name` and `tags: []`. Packages without the field keep the
     name-only `scopes` behaviour.
 

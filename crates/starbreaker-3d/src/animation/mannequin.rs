@@ -78,8 +78,8 @@ fn read_mannequin_fragments_by_clip(
 /// What a ControllerDef says about fragments and scopes: the `scopes` of each
 /// `FragmentDefs` entry, and each scope's `ScopeDefs` entry (the `context`, the
 /// `layer` the scope stacks on, and the `tags` Mannequin adds when it picks the
-/// fragment option for that scope). Attribute names match in any case, as in the
-/// engine.
+/// fragment option for that scope). Fragment, scope and attribute names match in
+/// any case, as in the engine: both maps are keyed by lower-cased name.
 #[derive(Debug, Default)]
 struct ControllerDef {
     fragment_scopes: HashMap<String, Vec<String>>,
@@ -87,16 +87,19 @@ struct ControllerDef {
 }
 
 impl ControllerDef {
-    /// One `scope_defs` record per name in the fragment's `scopes`, same order.
-    /// A scope the ControllerDef does not define carries only its name.
+    /// One `scope_defs` record per name in the fragment's `scopes`, same order and
+    /// spelling (a ScopeDefs entry can differ in case, WOR-3055). A scope the ControllerDef does not define carries only its name.
     fn scope_defs_for(&self, scopes: &[String]) -> Vec<serde_json::Value> {
         scopes
             .iter()
             .map(|name| {
-                self.scope_defs
-                    .get(name)
+                let mut record = self
+                    .scope_defs
+                    .get(&name.to_ascii_lowercase())
                     .cloned()
-                    .unwrap_or_else(|| serde_json::json!({ "name": name, "tags": [] }))
+                    .unwrap_or_else(|| serde_json::json!({ "tags": [] }));
+                record["name"] = serde_json::json!(name);
+                record
             })
             .collect()
     }
@@ -136,7 +139,6 @@ fn controller_def_from_xml(xml: &starbreaker_cryxml::CryXml) -> ControllerDef {
                 .map(|(key, value)| (key.to_ascii_lowercase(), value))
                 .collect::<HashMap<_, _>>();
             let mut record = serde_json::json!({
-                "name": name,
                 "tags": split_tag_list(attrs.get("tags").copied().unwrap_or_default()),
             });
             if let Some(context) = attrs.get("context") {
@@ -145,7 +147,7 @@ fn controller_def_from_xml(xml: &starbreaker_cryxml::CryXml) -> ControllerDef {
             if let Some(layer) = attrs.get("layer").and_then(|raw| raw.parse::<i64>().ok()) {
                 record["layer"] = serde_json::json!(layer);
             }
-            def.scope_defs.insert(name.to_string(), record);
+            def.scope_defs.insert(name.to_ascii_lowercase(), record);
         }
     }
     def
@@ -160,7 +162,7 @@ fn collect_controller_fragment_scopes(
     if tag != "ControllerDef" && tag != "Tags" && tag != "Fragments" && tag != "FragmentDefs" {
         let attrs = xml.node_attributes(node).collect::<HashMap<_, _>>();
         if let Some(raw_scopes) = attrs.get("scopes") {
-            scopes.insert(tag.to_string(), split_tag_list(raw_scopes));
+            scopes.insert(tag.to_ascii_lowercase(), split_tag_list(raw_scopes));
         }
     }
     for child in xml.node_children(node) {
@@ -221,7 +223,7 @@ fn mannequin_fragment_json(
     if let Some(weight) = parse_f32_attr(attrs.get("OptionWeight").copied()) {
         fragment["option_weight"] = serde_json::json!(weight);
     }
-    if let Some(scope_list) = controller.fragment_scopes.get(group) {
+    if let Some(scope_list) = controller.fragment_scopes.get(&group.to_ascii_lowercase()) {
         fragment["scopes"] = serde_json::json!(scope_list);
         fragment["scope_defs"] = serde_json::json!(controller.scope_defs_for(scope_list));
     }
