@@ -99,7 +99,7 @@ def inventory(directory_fd):
     for _, artifacts in sorted(groups.items()):
         newest, *stale = sorted(artifacts, key=lambda item: (-item[1].st_mtime_ns, item[0]))
         for name, info in stale:
-            yield name, info, newest[0]
+            yield name, info, newest
 
 
 def save_manifest(path, target, candidates, dry_run):
@@ -112,8 +112,12 @@ def save_manifest(path, target, candidates, dry_run):
         "candidates": [
             {"path": f"debug/{directory}/{name}", "keep": f"debug/{directory}/{keep}",
              "mtime_ns": info.st_mtime_ns, "size_bytes": info.st_size,
-             "inode": info.st_ino, "device": info.st_dev}
-            for directory, name, info, keep in candidates
+             "inode": info.st_ino, "device": info.st_dev,
+             "keep_identity": {
+                 "inode": keep_info.st_ino, "device": keep_info.st_dev,
+                 "mtime_ns": keep_info.st_mtime_ns, "size_bytes": keep_info.st_size,
+             }}
+            for directory, name, info, (keep, keep_info) in candidates
         ],
     }
     with ExitStack() as stack:
@@ -127,11 +131,11 @@ def save_manifest(path, target, candidates, dry_run):
         os.fsync(parent_fd)
 
 
-def verify_candidate(fd, name, expected):
+def verify_artifact(fd, name, expected):
     actual = os.stat(name, dir_fd=fd, follow_symlinks=False)
     if (not os.path.samestat(actual, expected) or actual.st_mode != expected.st_mode
             or actual.st_mtime_ns != expected.st_mtime_ns or actual.st_size != expected.st_size):
-        raise ValueError(f"candidate changed during sweep: {name}")
+        raise ValueError(f"artifact changed during sweep: {name}")
 
 
 def sweep(args):
@@ -149,22 +153,25 @@ def sweep(args):
         if args.manifest is not None:
             save_manifest(args.manifest, args.target, candidates, args.dry_run)
 
-        # Finish all path and candidate checks before the first unlink.
+        # Check all paths and both sides of each deletion before the first unlink.
         verify_entry(None, args.target, target)
         verify_entry(target, SB_LOCK, sb_lock)
         verify_entry(target, "debug", debug)
         for name, fd in (directories | native_locks).items():
             verify_entry(debug, name, fd)
-        for directory, name, info, _ in candidates:
-            verify_candidate(directories[directory], name, info)
+        for directory, name, info, (keep, keep_info) in candidates:
+            fd = directories[directory]
+            verify_artifact(fd, name, info)
+            verify_artifact(fd, keep, keep_info)
         check_activity(args.target, args.main_root)
 
-        for directory, name, info, _ in candidates:
+        for directory, name, info, (keep, keep_info) in candidates:
             if args.dry_run:
                 print(f"would delete {args.target / 'debug' / directory / name}")
             else:
                 fd = directories[directory]
-                verify_candidate(fd, name, info)
+                verify_artifact(fd, name, info)
+                verify_artifact(fd, keep, keep_info)
                 os.unlink(name, dir_fd=fd)
 
         total = sum(info.st_size for _, _, info, _ in candidates if info.st_nlink == 1)

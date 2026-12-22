@@ -66,6 +66,12 @@ class DebugSweepTests(unittest.TestCase):
         record = json.loads(self.manifest.read_text())
         self.assertEqual({entry["path"] for entry in record["candidates"]},
                          {f"debug/deps/{OLD}", f"debug/examples/{OLD}"})
+        for entry in record["candidates"]:
+            retained = (self.target / entry["keep"]).stat()
+            self.assertEqual(entry["keep_identity"], {
+                "inode": retained.st_ino, "device": retained.st_dev,
+                "mtime_ns": retained.st_mtime_ns, "size_bytes": retained.st_size,
+            })
 
     def test_dry_run_and_legacy_scope(self):
         result = self.run_sweep("--dry-run")
@@ -118,6 +124,23 @@ class DebugSweepTests(unittest.TestCase):
                 sweep_stale_debug.sweep(args)
         self.assertTrue(self.old.exists())
         self.assertFalse(self.manifest.exists())
+
+    def test_missing_retained_file_prevents_all_deletion(self):
+        args = Namespace(target=self.target, main_root=self.root, sb_cargo_lock_fd=None,
+                         dry_run=False, manifest=self.manifest)
+        examples = self.target / "debug/examples"
+        save_manifest = sweep_stale_debug.save_manifest
+
+        def remove_retained_file(*args):
+            save_manifest(*args)
+            (examples / NEW).unlink()
+
+        with patch.object(sweep_stale_debug, "save_manifest", side_effect=remove_retained_file):
+            with self.assertRaises(FileNotFoundError):
+                sweep_stale_debug.sweep(args)
+        self.assertTrue(self.manifest.exists())
+        self.assertTrue(self.old.exists())
+        self.assertTrue((examples / OLD).exists())
 
     def test_activity_is_rechecked_after_locking(self):
         args = Namespace(target=self.target, main_root=self.root, sb_cargo_lock_fd=None,
