@@ -26,16 +26,22 @@ if ".." in SCRIPT.parts:
 REPO = str(SCRIPT.absolute().parents[4])
 WS = os.path.dirname(REPO)  # workspace root (scorg_tools)
 LADDER_NAME = re.compile(r"starbreaker-[0-9a-f]{16}")
+TARGET = Path(REPO) / "target"
+DEPS = TARGET / "release/deps"
+BENCH = Path(WS) / "ships_perf_bench"
+SHIPS = Path(WS) / "ships"
+GRAPH = Path(REPO) / "graphify-out"
 
 
 def ladder_names():
-    deps = Path(REPO) / "target/release/deps"
-    check_directories(deps, "bisect ladder")
-    with os.scandir(deps) as entries:
-        return sorted(
-            entry.name for entry in entries
-            if LADDER_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)
-        )
+    names = []
+    with os.scandir(DEPS) as entries:
+        for entry in entries:
+            if LADDER_NAME.fullmatch(entry.name):
+                if not entry.is_file(follow_symlinks=False):
+                    sys.exit(f"FAIL: bisect ladder entry is not a direct file: {entry.path}")
+                names.append(entry.name)
+    return sorted(names)
 
 
 def current_baselines():
@@ -74,32 +80,41 @@ def current_baselines():
     return {f"{ship.strip()}_{suffix}" for ship in ships.split(",")}
 
 
-def check_directories(path, description, *, allow_missing_leaf=False):
+def check_directories(path, *, optional=False):
     # lstat only checks the last component. Walk from the filesystem root
     # so a linked ancestor cannot hide protected data in a cleanup candidate.
     for component in (*reversed(path.parents), path):
         try:
             mode = component.lstat().st_mode
         except FileNotFoundError:
-            if allow_missing_leaf and component == path:
+            if optional:
                 return
             raise
         if not stat.S_ISDIR(mode):
-            sys.exit(f"FAIL: {description} path component is not a direct directory: {component}")
+            sys.exit(f"FAIL: path component is not a direct directory: {component}")
 
 
-def checked_bench_root():
-    bench = Path(WS) / "ships_perf_bench"
+def check_workspace_paths():
     try:
-        check_directories(bench, "bench", allow_missing_leaf=True)
-        check_directories(SCRIPT.absolute().parent, "invocation")
+        check_directories(SCRIPT.absolute().parent)
+        for path in (
+            BENCH, DEPS, TARGET / "debug", TARGET / "tmp", TARGET / "perf",
+            SHIPS / "dcb_canvas", GRAPH / "cache",
+        ):
+            check_directories(path, optional=True)
+        for path in (GRAPH / "graph.json", GRAPH / "cost.json", GRAPH / "manifest.json"):
+            try:
+                mode = path.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode):
+                sys.exit(f"FAIL: graphify live file is not a direct file: {path}")
     except OSError as error:
-        raise SystemExit(f"FAIL: could not inspect protected paths: {error}") from error
-    return bench
+        raise SystemExit(f"FAIL: could not inspect workspace paths: {error}") from error
 
 
-def is_baseline_directory(path):
-    # A symlink can depend on another label that would be offered for cleanup.
+def is_direct_directory(path):
+    # Inspect the entry itself even when the path resolves to a directory.
     try:
         return stat.S_ISDIR(path.lstat().st_mode)
     except OSError:
@@ -107,7 +122,7 @@ def is_baseline_directory(path):
 
 
 def verify_preservation(survey_path):
-    bench = checked_bench_root()
+    check_workspace_paths()
     try:
         before = json.loads(Path(survey_path).read_text(encoding="utf-8"))
         if before["repo"] != REPO:
@@ -138,8 +153,8 @@ def verify_preservation(survey_path):
     if current is None:
         sys.exit("FAIL: could not parse current baselines from docs/optimisation-ledger.md")
     for label in sorted(current):
-        baseline = bench / label
-        if not is_baseline_directory(baseline):
+        baseline = BENCH / label
+        if not is_direct_directory(baseline):
             sys.exit(f"FAIL: current baseline missing, unreadable or not a direct directory: {baseline}")
         print(f"  ok  {baseline}")
     if sorted(current) != expected_baselines:
@@ -162,7 +177,7 @@ def du(path):
 
 
 def survey():
-    bench = checked_bench_root()
+    check_workspace_paths()
     out = {"repo": REPO, "workspace": WS}
     out["df"] = sh(["df", "-h", REPO])
 
@@ -180,28 +195,25 @@ def survey():
     }
 
     # target trees
-    t = os.path.join(REPO, "target")
     out["target"] = {
-        "debug": du(os.path.join(t, "debug")),
-        "release": du(os.path.join(t, "release")),
-        "perf": du(os.path.join(t, "perf")),
-        "tmp_total": du(os.path.join(t, "tmp")),
+        "debug": du(TARGET / "debug"),
+        "release": du(DEPS.parent),
+        "perf": du(TARGET / "perf"),
+        "tmp_total": du(TARGET / "tmp"),
     }
 
     # target/tmp: dirs (candidates) vs logs (keep — ledger cites them)
-    tmp = os.path.join(t, "tmp")
+    tmp = TARGET / "tmp"
     dirs, logs = [], []
-    if os.path.isdir(tmp):
-        for e in sorted(os.listdir(tmp)):
-            p = os.path.join(tmp, e)
-            if os.path.isdir(p):
-                dirs.append({"path": p, "size": du(p)})
-            else:
-                logs.append(e)
+    if tmp.is_dir():
+        for path in sorted(tmp.iterdir()):
+            if is_direct_directory(path):
+                dirs.append({"path": str(path), "size": du(path)})
+            elif path.is_file() and not path.is_symlink():
+                logs.append(path.name)
     out["target_tmp"] = {"dirs": dirs, "log_files_keep": logs}
 
     # Bisect ladder inventory (protected) + stale generations estimate
-    deps = os.path.join(t, "release", "deps")
     try:
         ladder = ladder_names()
     except OSError:
@@ -210,20 +222,20 @@ def survey():
         "ladder_count": len(ladder) if ladder is not None else None,
         "ladder_names": ladder,
         "ladder_protected": True,
-        "size": du(deps),
+        "size": du(DEPS),
         "note": "stale .rlib/.rmeta/.so generations proposable (keep newest per crate); NEVER cargo-sweep this dir",
     }
 
     # ships_perf_bench labels + which the ledger currently names
     current = current_baselines()
-    label_names = []
-    if bench.is_dir():
-        label_names = sorted(entry.name for entry in bench.iterdir() if entry.is_dir())
+    labels = []
+    if BENCH.is_dir():
+        labels = sorted(entry for entry in BENCH.iterdir() if entry.is_dir() or entry.is_symlink())
     if current is None:
         ledger_current = "UNPARSED — treat all as protected"
     else:
         unresolved = sorted(
-            label for label in current if not is_baseline_directory(bench / label)
+            label for label in current if not is_direct_directory(BENCH / label)
         )
         if unresolved:
             ledger_current = f"UNRESOLVED — {', '.join(unresolved)}; treat all as protected"
@@ -234,36 +246,37 @@ def survey():
         "ledger_current": ledger_current,
         "labels": [
             {
-                "label": label,
-                "size": du(bench / label),
-                "protected": current is None or label in current,
+                "label": path.name,
+                "size": du(path),
+                "protected": current is None or path.name in current or not is_direct_directory(path),
             }
-            for label in label_names
+            for path in labels
         ],
     }
 
     # ships/ — never a candidate; report size + dcb_canvas presence only
-    ships = os.path.join(WS, "ships")
     out["ships"] = {
-        "size": du(ships),
+        "size": du(SHIPS),
         "protected": True,
-        "dcb_canvas_present": os.path.isdir(os.path.join(ships, "dcb_canvas")),
+        "dcb_canvas_present": (SHIPS / "dcb_canvas").is_dir(),
     }
 
     # graphify snapshots: live set protected; dated dirs beyond 3 newest proposable
-    g = os.path.join(REPO, "graphify-out")
     snaps = []
-    if os.path.isdir(g):
-        dated = sorted(e for e in os.listdir(g) if re.fullmatch(r"20[0-9-]+", e))
-        for i, e in enumerate(dated):
-            snaps.append({"snapshot": e, "size": du(os.path.join(g, e)),
+    if GRAPH.is_dir():
+        dated = sorted(
+            path for path in GRAPH.iterdir()
+            if re.fullmatch(r"20[0-9-]+", path.name) and is_direct_directory(path)
+        )
+        for i, path in enumerate(dated):
+            snaps.append({"snapshot": path.name, "size": du(path),
                           "protected": i >= len(dated) - 3})
     out["graphify_snapshots"] = snaps
-    out["graphify_live_set_present"] = os.path.isfile(os.path.join(g, "graph.json"))
+    out["graphify_live_set_present"] = (GRAPH / "graph.json").is_file()
 
     scratch = sys.argv[1] if len(sys.argv) > 1 else None
     if scratch:
-        out["session_scratchpad"] = {"path": scratch, "size": du(scratch)}
+        out["session_scratchpad"] = {"path": scratch, "size": du(scratch), "protected": True}
     return out
 
 

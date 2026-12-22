@@ -30,7 +30,7 @@ class TidyDiskTests(unittest.TestCase):
         (self.workspace / "ships/dcb_canvas").mkdir(parents=True)
         graph = self.repo / "graphify-out"
         graph.mkdir()
-        for name in ("graph.json", "manifest.json"):
+        for name in ("graph.json", "cost.json", "manifest.json"):
             (graph / name).touch()
         self.deps = self.repo / "target/release/deps"
         self.deps.mkdir(parents=True)
@@ -214,7 +214,7 @@ class TidyDiskTests(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn(
-                        f"bench path component is not a direct directory: {alias}",
+                        f"path component is not a direct directory: {alias}",
                         result.stderr,
                     )
                     self.assertNotIn("ALL CHECKS PASSED", result.stdout)
@@ -268,6 +268,88 @@ class TidyDiskTests(unittest.TestCase):
                 finally:
                     linked_dir.unlink()
                     backing.rename(linked_dir)
+
+    def test_both_wrappers_reject_linked_cleanup_and_protection_roots(self):
+        saved = self.save_survey()
+        bench = self.workspace / "ships_perf_bench"
+        target = self.repo / "target"
+        graph = self.repo / "graphify-out"
+        ships = self.workspace / "ships"
+        tmp = target / "tmp"
+        (graph / "cache").mkdir()
+        for path, destination in (
+            (tmp, bench),
+            (target / "debug", bench),
+            (target / "perf", bench),
+            (ships, tmp / "bench_ships"),
+            (ships / "dcb_canvas", tmp / "bench_canvas"),
+            (graph, tmp / "bench_graph"),
+            (graph / "cache", tmp / "bench_cache"),
+            (graph / "graph.json", tmp / "bench_graph_json" / "graph.json"),
+            (graph / "cost.json", tmp / "bench_cost" / "cost.json"),
+            (graph / "manifest.json", tmp / "bench_manifest" / "manifest.json"),
+            (self.first, tmp / "bench_ladder" / self.first.name),
+        ):
+            with self.subTest(path=path):
+                original = path.exists()
+                if original:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    path.rename(destination)
+                path.symlink_to(destination)
+                try:
+                    for wrapper, args in (("survey.sh", []), ("verify.sh", [saved])):
+                        with self.subTest(wrapper=wrapper):
+                            result = subprocess.run(
+                                ["bash", self.scripts / wrapper, *args],
+                                capture_output=True, text=True,
+                            )
+                            self.assertNotEqual(result.returncode, 0, result.stdout)
+                            self.assertIn(str(path), result.stderr)
+                            self.assertNotIn("ALL CHECKS PASSED", result.stdout)
+                            if wrapper == "survey.sh":
+                                self.assertEqual(result.stdout, "")
+                finally:
+                    path.unlink()
+                    if original:
+                        destination.rename(path)
+
+    def test_candidate_entries_and_snapshot_retention_use_direct_directories(self):
+        bench = self.workspace / "ships_perf_bench"
+        (bench / "alpha_retired").symlink_to("alpha_new", target_is_directory=True)
+        tmp = self.repo / "target/tmp"
+        tmp.mkdir()
+        (tmp / "bench_alias").symlink_to(bench / "alpha_new", target_is_directory=True)
+        (tmp / "bench_direct").mkdir()
+        graph = self.repo / "graphify-out"
+        for day in range(1, 5):
+            (graph / f"2026-01-0{day}").mkdir()
+        (graph / "2026-01-05").touch()
+        (graph / "2026-01-06").symlink_to("2026-01-01", target_is_directory=True)
+        report = json.loads(self.survey())
+        labels = {
+            entry["label"]: entry["protected"] for entry in report["ships_perf_bench"]["labels"]
+        }
+        self.assertTrue(labels["alpha_retired"])
+        self.assertFalse(labels["alpha_old"])
+        self.assertEqual(
+            [entry["path"] for entry in report["target_tmp"]["dirs"]],
+            [str(tmp / "bench_direct")],
+        )
+        self.assertEqual(
+            [(entry["snapshot"], entry["protected"]) for entry in report["graphify_snapshots"]],
+            [(f"2026-01-0{day}", day != 1) for day in range(1, 5)],
+        )
+
+    def test_scratchpad_argument_reports_size_without_offering_a_candidate(self):
+        bench = self.workspace / "ships_perf_bench"
+        alias = self.workspace / "bench_alias"
+        alias.symlink_to(bench, target_is_directory=True)
+        for path in (bench / "alpha_new", alias):
+            with self.subTest(path=path):
+                report = json.loads(subprocess.check_output(
+                    ["bash", self.scripts / "survey.sh", path], text=True
+                ))
+                self.assertTrue(report["session_scratchpad"].get("protected"))
 
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
