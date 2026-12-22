@@ -222,3 +222,29 @@ fn decode_refuses_an_untrusted_stream() {
         Err(ShaderCacheError::UntrustedDecode(DecodeIssue::UnbalancedConditionals))
     ));
 }
+
+#[test]
+fn string_table_requires_terminator_within_its_section() {
+    let mut bin = synthetic_bin(NEWEST, &[], &[(700, "name")]);
+    let params = (bin.len() - 1) as u32;
+    bin[16..20].copy_from_slice(&params.to_le_bytes());
+    assert!(cfxb::parse(&bin).is_err());
+}
+
+#[test]
+fn shader_sections_must_be_ordered_and_present() {
+    let bin = synthetic_bin(NEWEST, &[700], &[(700, "name")]);
+    for (field, offset) in [(12, 28_u32), (16, u32::MAX)] {
+        let mut invalid = bin.clone();
+        invalid[field..field + 4].copy_from_slice(&offset.to_le_bytes());
+        assert!(cfxb::parse(&invalid).is_err());
+    }
+}
+
+#[test]
+fn decode_budgets_expanded_token_text() {
+    let repeated = "x".repeat(4096);
+    let bytes = synthetic_bin(NEWEST, &vec![u32::MAX; 2048], &[(u32::MAX, &repeated)]);
+    let bin = cfxb::parse(&bytes).unwrap();
+    assert!(matches!(hlsl::decode(&bin), Err(ShaderCacheError::ResourceLimit(_))));
+}

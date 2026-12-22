@@ -221,3 +221,17 @@ fn a_vertex_stage_feeds_a_patch_only_with_each_control_point_input() {
     assert!(!vertex.feeds_patch(&tinted));
     assert!(!vertex.feeds_patch(&more));
 }
+
+#[test]
+fn reflection_rejects_incomplete_instruction_framing() {
+    let mut builder = Builder::new();
+    builder.set_version(1, 0);
+    builder.capability(Capability::Shader);
+    let mut words = builder.module().assemble();
+    for count in [0, 3] {
+        words[5] = (words[5] & u32::from(u16::MAX)) | (count << 16);
+        let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let error = reflect::reflect(&bytes).unwrap_err();
+        assert!(error.to_string().contains("invalid SPIR-V instruction length"));
+    }
+}

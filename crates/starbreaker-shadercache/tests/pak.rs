@@ -66,6 +66,8 @@ fn shcb(marker: u8) -> Vec<u8> {
     let mut b = b"SHCB".to_vec();
     b.extend_from_slice(&[0u8; 24]);
     b.extend_from_slice(&[marker; 8]);
+    let size = b.len() as u32;
+    b[16..20].copy_from_slice(&size.to_le_bytes());
     b
 }
 
@@ -146,6 +148,8 @@ fn shcb_with_material_interface(uniforms: u32, textures: u32) -> Vec<u8> {
     let mut out = b"SHCB".to_vec();
     out.extend_from_slice(&[0u8; 24]);
     out.extend(b.module().assemble().into_iter().flat_map(|w| w.to_le_bytes()));
+    let size = out.len() as u32;
+    out[16..20].copy_from_slice(&size.to_le_bytes());
     out
 }
 
@@ -243,6 +247,8 @@ fn shcb_with_io(
     let mut out = b"SHCB".to_vec();
     out.extend_from_slice(&[0u8; 24]);
     out.extend(b.module().assemble().into_iter().flat_map(|w| w.to_le_bytes()));
+    let size = out.len() as u32;
+    out[16..20].copy_from_slice(&size.to_le_bytes());
     out
 }
 
@@ -305,4 +311,268 @@ fn a_shader_bin_is_found_with_another_case_when_only_one_name_fits() {
     // Two names fit and neither is exact: no guess.
     assert!(pak.read_shader_bin("TWOA").is_err());
     std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn shcb_payload_is_confined_to_declared_size() {
+    let mut block = shcb(7);
+    block[16..20].copy_from_slice(&32u32.to_le_bytes());
+    assert_eq!(starbreaker_shadercache::shcb::parse(&block).unwrap().payload, &[7; 4]);
+    block[16..20].copy_from_slice(&37u32.to_le_bytes());
+    assert!(starbreaker_shadercache::shcb::parse(&block).is_err());
+}
+
+#[test]
+fn embedded_zip_checks_member_and_local_ranges_before_reading() {
+    use starbreaker_p4k::{EmbeddedZip, P4kError};
+    use std::fs::{File, OpenOptions};
+    use std::io::Write;
+
+    let name = "Shaders/CFXIB/Vulkan/Boundary.cfib";
+    let zip = stored_zip(&[(name, b"test")]);
+    let prefix = b"host prefix";
+    let suffix = b"unrelated host bytes";
+    let test_dir = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = test_dir.join(format!("starbreaker-member-bounds-{}.pak", std::process::id()));
+    let mut host = OpenOptions::new().create_new(true).write(true).open(&path).unwrap();
+    let base = prefix.len() as u64;
+    let size = zip.len() as u64;
+
+    // Three independent members in one host. The directory and local-table
+    // boundary checks must use each member's own extent.
+    let mut bad_directory = zip.clone();
+    let dir_offset_field = zip.len() - 6;
+    bad_directory[dir_offset_field..dir_offset_field + 4]
+        .copy_from_slice(&(zip.len() as u32).to_le_bytes());
+    let mut bad_local = zip.clone();
+    bad_local[28..30].copy_from_slice(&64u16.to_le_bytes());
+
+    for part in [prefix.as_slice(), &zip, &bad_directory, &bad_local, suffix.as_slice()] {
+        host.write_all(part).unwrap();
+    }
+    drop(host);
+    let archive = EmbeddedZip::open(File::open(&path).unwrap(), base, size).unwrap();
+    assert_eq!(archive.read(0, 4).unwrap(), b"test");
+    assert!(matches!(archive.read(0, 3), Err(P4kError::ResourceLimit(_))));
+    assert!(matches!(
+        EmbeddedZip::open(File::open(&path).unwrap(), base + size, size),
+        Err(P4kError::ArchiveBounds(_))
+    ));
+    let archive = EmbeddedZip::open(File::open(&path).unwrap(), base + 2 * size, size).unwrap();
+    assert!(matches!(archive.read(0, 4), Err(P4kError::ArchiveBounds(_))));
+    assert!(matches!(
+        EmbeddedZip::open(File::open(&path).unwrap(), u64::MAX, size),
+        Err(P4kError::ArchiveBounds(_))
+    ));
+    assert!(EmbeddedZip::open(File::open(&path).unwrap(), base, 3).is_err());
+    drop(archive);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn embedded_zip_reads_within_physical_record_order() {
+    use starbreaker_p4k::{EmbeddedZip, P4kError};
+    use std::fs::File;
+
+    let mut zip = stored_zip(&[("a", b"first"), ("b", b"second")]);
+    let eocd = zip.len() - 22;
+    let cd = u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    let record_len = (eocd - cd) / 2;
+    zip[cd..eocd].rotate_left(record_len);
+    let scratch = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = scratch.join(format!("starbreaker-inner-records-{}.pak", std::process::id()));
+    let open = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        EmbeddedZip::open(File::open(&path).unwrap(), 0, bytes.len() as u64)
+    };
+    {
+        let archive = open(&zip).unwrap();
+        assert_eq!(archive.read(0, 6).unwrap(), b"second");
+        assert_eq!(archive.read(1, 5).unwrap(), b"first");
+    }
+    // The first physical record has no spare space before the next header.
+    zip[28..30].copy_from_slice(&1u16.to_le_bytes());
+    let overlap = open(&zip).unwrap().read(1, 5);
+    zip[28..30].fill(0);
+    zip[cd + 42..cd + 46].fill(0);
+    let duplicate = open(&zip);
+    std::fs::remove_file(path).unwrap();
+    assert!(matches!(overlap, Err(P4kError::ArchiveBounds(_))));
+    assert!(matches!(duplicate, Err(P4kError::ArchiveBounds(_))));
+}
+
+#[test]
+fn mapped_embedded_zip_respects_host_record_boundaries() {
+    use starbreaker_p4k::{MappedP4k, P4kError};
+
+    let zip = stored_zip(&[("data", b"test")]);
+    let name = "inner.pak";
+    let scratch = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = scratch.join(format!("starbreaker-host-bounds-{}.p4k", std::process::id()));
+    for sibling in [false, true] {
+        let mut members = vec![(name, zip.as_slice())];
+        if sibling {
+            members.push(("sibling", b"data"));
+        }
+        let mut host = stored_zip(&members);
+        std::fs::write(&path, &host).unwrap();
+        let archive = MappedP4k::open(&path).unwrap();
+        assert_eq!(archive.read_file_bounded(name, zip.len(), zip.len()).unwrap(), zip);
+        for (compressed, decoded, expected) in [
+            (zip.len() - 1, zip.len(), "compressed entry bytes"),
+            (zip.len(), zip.len() - 1, "decoded entry bytes"),
+        ] {
+            assert!(matches!(
+                archive.read_file_bounded(name, compressed, decoded),
+                Err(P4kError::ResourceLimit(section)) if section == expected
+            ));
+        }
+        let inner = archive.open_embedded_zip(archive.entry(name).unwrap()).unwrap();
+        assert_eq!(inner.read(0, 4).unwrap(), b"test");
+        drop((inner, archive));
+
+        let cd = host.len() - 6;
+        let cd = u32::from_le_bytes(host[cd..cd + 4].try_into().unwrap()) as usize;
+        let inconsistent_size = (zip.len() as u32 + 1).to_le_bytes();
+        for offset in [18, 22, cd + 20, cd + 24] {
+            host[offset..offset + 4].copy_from_slice(&inconsistent_size);
+        }
+        std::fs::write(&path, &host).unwrap();
+        let archive = MappedP4k::open(&path).unwrap();
+        let result = archive.open_embedded_zip(archive.entry(name).unwrap());
+        assert!(matches!(result, Err(P4kError::ArchiveBounds(_))), "sibling: {sibling}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn embedded_zip_checks_footer_count_and_zip64_record_size() {
+    use starbreaker_p4k::{EmbeddedZip, P4kError};
+    use std::fs::File;
+
+    let zip = stored_zip(&[("one", b"first"), ("two", b"second")]);
+    let eocd = zip.len() - 22;
+    let mut zip64 = zip[..eocd].to_vec();
+    zip64.extend_from_slice(&0x0606_4b50u32.to_le_bytes());
+    zip64.extend_from_slice(&44u64.to_le_bytes());
+    zip64.extend_from_slice(&[0; 12]); // versions and disk numbers
+    zip64.extend_from_slice(&3u64.to_le_bytes()); // CryEngine-style overcount
+    zip64.extend_from_slice(&3u64.to_le_bytes());
+    for offset in [12, 16] {
+        let value = u32::from_le_bytes(zip[eocd + offset..eocd + offset + 4].try_into().unwrap());
+        zip64.extend_from_slice(&u64::from(value).to_le_bytes());
+    }
+    zip64.extend_from_slice(&0x0706_4b50u32.to_le_bytes());
+    zip64.extend_from_slice(&0u32.to_le_bytes());
+    zip64.extend_from_slice(&0u64.to_le_bytes()); // stale CryEngine locator
+    zip64.extend_from_slice(&1u32.to_le_bytes());
+    zip64.extend_from_slice(&zip[eocd..]);
+    let count = zip64.len() - 12;
+    zip64[count..count + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+
+    let scratch = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = scratch.join(format!("starbreaker-footer-bounds-{}.pak", std::process::id()));
+    let open = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        EmbeddedZip::open(File::open(&path).unwrap(), 0, bytes.len() as u64)
+    };
+    assert_eq!(open(&zip64).unwrap().entries().len(), 2);
+    let mut low_count = zip.clone();
+    low_count[eocd + 8..eocd + 12].copy_from_slice(&[1, 0, 1, 0]);
+    let low_count = open(&low_count);
+
+    zip64[eocd + 4..eocd + 12].copy_from_slice(&45u64.to_le_bytes());
+    let oversized_footer = open(&zip64);
+    drop(std::fs::remove_file(path));
+    assert!(matches!(low_count, Err(P4kError::ArchiveBounds(_))));
+    assert!(matches!(oversized_footer, Err(P4kError::ArchiveBounds(_))));
+}
+
+fn deflate(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// A ZIP with one Deflate member. `flags` sets the local and central flag words.
+fn deflated_zip(name: &str, data: &[u8], flags: u16) -> Vec<u8> {
+    let mut zip = stored_zip(&[(name, &deflate(data))]);
+    let eocd = zip.len() - 22;
+    let cd = u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    for (flags_at, method_at, size_at) in [(6, 8, 22), (cd + 8, cd + 10, cd + 24)] {
+        zip[flags_at..flags_at + 2].copy_from_slice(&flags.to_le_bytes());
+        zip[method_at..method_at + 2].copy_from_slice(&8u16.to_le_bytes());
+        zip[size_at..size_at + 4].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    }
+    zip
+}
+
+fn read_ext_pak(
+    host: &[u8],
+) -> Result<Vec<(String, Vec<u8>)>, starbreaker_shadercache::ShaderCacheError> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "starbreaker-compressed-pak-{}-{}.p4k",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::write(&path, host).unwrap();
+    let result = starbreaker_shadercache::read_pak_entries(&path, starbreaker_shadercache::EXT_PAK);
+    std::fs::remove_file(path).unwrap();
+    result
+}
+
+#[test]
+fn compressed_secondary_pak_is_read_within_its_byte_budget() {
+    use starbreaker_p4k::P4kError;
+    use starbreaker_shadercache::{EXT_PAK, ShaderCacheError};
+
+    let inner = stored_zip(&[("dir/", b""), ("dir/a.ext", b"first"), ("b.ext", b"second")]);
+    let files = read_ext_pak(&deflated_zip(EXT_PAK, &inner, 0)).unwrap();
+    assert_eq!(files, [
+        (r"dir\a.ext".to_owned(), b"first".to_vec()),
+        ("b.ext".to_owned(), b"second".to_vec()),
+    ]);
+
+    // The pak itself decodes past the 32 MiB budget.
+    let result = read_ext_pak(&deflated_zip(EXT_PAK, &vec![0; 33 << 20], 0));
+    assert!(
+        matches!(result, Err(ShaderCacheError::P4k(P4kError::ResourceLimit("decoded entry bytes")))),
+        "{:?}", result.map(|files| files.len())
+    );
+
+    // A small pak holds a member that decodes past the per-entry ceiling.
+    let bomb = deflated_zip("a.ext", &vec![0; 17 << 20], 0);
+    let result = read_ext_pak(&deflated_zip(EXT_PAK, &bomb, 0));
+    assert!(
+        matches!(result, Err(ShaderCacheError::P4k(P4kError::ResourceLimit("decoded entry bytes")))),
+        "{:?}", result.map(|files| files.len())
+    );
+
+    // The inner local header points past the member's own record.
+    let mut overlap = stored_zip(&[("a", b"first"), ("b", b"second")]);
+    overlap[28..30].copy_from_slice(&1u16.to_le_bytes());
+    let result = read_ext_pak(&deflated_zip(EXT_PAK, &overlap, 0));
+    assert!(matches!(result, Err(ShaderCacheError::P4k(P4kError::ArchiveBounds(_)))), "{result:?}");
+}
+
+#[test]
+fn encrypted_secondary_pak_checks_its_size_before_decoding() {
+    use starbreaker_p4k::P4kError;
+    use starbreaker_shadercache::{EXT_PAK, ShaderCacheError};
+
+    let result = read_ext_pak(&deflated_zip(EXT_PAK, &vec![0; 33 << 20], 1));
+    assert!(
+        matches!(result, Err(ShaderCacheError::P4k(P4kError::ResourceLimit("decoded entry bytes")))),
+        "{:?}", result.map(|files| files.len())
+    );
 }

@@ -1,3 +1,5 @@
+//! P4K entry metadata, indexed lookup, and ZIP directory parsing.
+
 use std::cmp::Ordering;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -7,11 +9,13 @@ use starbreaker_common::SpanReader;
 use std::hash::{Hash, Hasher};
 
 use crate::crypto;
+use crate::embedded::{checked_end, payload_offset};
 use crate::error::P4kError;
 use crate::types::*;
+use crate::zip_footer::{CdLocation, ZIP_TAIL_BYTES, locate_central_directory};
 
 /// A single entry in a P4k archive.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct P4kEntry {
     pub name: String,
     pub compressed_size: u64,
@@ -171,34 +175,11 @@ impl<'a> P4kArchive<'a> {
         }
     }
 
+    /// Absolute offset of an entry's payload, past any local header.
+    ///
+    /// Checks that the header and the whole payload lie inside the file.
     pub fn data_offset_in_file(file: &std::fs::File, entry: &P4kEntry) -> Result<u64, P4kError> {
-        use crate::posread::pread_exact;
-
-        if !entry.has_local_header {
-            return Ok(entry.offset);
-        }
-
-        let mut header_buf = [0u8; size_of::<LocalFileHeader>()];
-        pread_exact(file, &mut header_buf, entry.offset)?;
-        let local_header: LocalFileHeader = *zerocopy::FromBytes::ref_from_bytes(&header_buf)
-            .map_err(|_| {
-                P4kError::Parse(starbreaker_common::ParseError::InvalidLayout(
-                    "LocalFileHeader".to_string(),
-                ))
-            })?;
-
-        let sig = local_header.signature;
-        if sig != LOCAL_FILE_SIGNATURE && sig != LOCAL_FILE_CIG_SIGNATURE {
-            return Err(P4kError::InvalidSignature {
-                expected: LOCAL_FILE_SIGNATURE,
-                got: sig,
-            });
-        }
-
-        Ok(entry.offset
-            + size_of::<LocalFileHeader>() as u64
-            + local_header.file_name_length as u64
-            + local_header.extra_field_length as u64)
+        payload_offset(file, entry, file.metadata()?.len(), false)
     }
 
     /// Read and decompress an entry using positional reads on a borrowed
@@ -206,13 +187,14 @@ impl<'a> P4kArchive<'a> {
     ///
     /// Passes the offset explicitly so concurrent callers don't coordinate
     /// on a cursor — the same `&File` handle is safe to share across threads.
-    /// Two syscalls per read (header + data); no seeks.
+    /// Checks the file extent before allocating the compressed buffer.
     pub fn read_from_file_at(file: &std::fs::File, entry: &P4kEntry) -> Result<Vec<u8>, P4kError> {
         use crate::posread::pread_exact;
 
         let data_offset = Self::data_offset_in_file(file, entry)?;
-
-        let mut raw = vec![0u8; entry.compressed_size as usize];
+        let size = usize::try_from(entry.compressed_size)
+            .map_err(|_| P4kError::ArchiveBounds("compressed size exceeds address space"))?;
+        let mut raw = vec![0u8; size];
         pread_exact(file, &mut raw, data_offset)?;
 
         let hint = entry.uncompressed_size as usize;
@@ -386,92 +368,19 @@ pub(crate) type CentralDirectory = (
     Vec<u32>,       // sorted_lower_index (sorted by lowercase_names[i])
 );
 
-/// Location of the central directory within an archive.
-struct CdLocation {
-    total_entries: u64,
-    cd_offset: u64,
-    cd_size: u64,
-    is_zip64: bool,
-}
+// LIVE uses about 464 MiB of ZIP64 directory data. Leave room for growth
+// while bounding the host read independently of the archive's physical size.
+const MAX_HOST_ZIP_DIRECTORY_BYTES: u64 = 640 * 1024 * 1024;
 
-/// Locate the central directory from the tail of an archive.
-///
-/// `tail_data` is the last N bytes of the file.
-/// `tail_file_offset` is the absolute file offset where `tail_data` starts.
-fn locate_central_directory(
-    tail_data: &[u8],
-    tail_file_offset: u64,
-) -> Result<CdLocation, P4kError> {
-    let eocd_offset = find_eocd(tail_data)?;
-
-    let mut reader = SpanReader::new_at(tail_data, eocd_offset);
-    let eocd = reader.read_type::<EocdRecord>()?;
-
-    if eocd.signature != EOCD_SIGNATURE {
-        return Err(P4kError::InvalidSignature {
-            expected: EOCD_SIGNATURE,
-            got: eocd.signature,
-        });
-    }
-
-    let is_zip64 = eocd.is_zip64();
-
-    if is_zip64 {
-        let locator_offset = find_zip64_locator(tail_data, eocd_offset)?;
-        let mut loc_reader = SpanReader::new_at(tail_data, locator_offset);
-        let locator = loc_reader.read_type::<Zip64Locator>()?;
-
-        if locator.signature != ZIP64_LOCATOR_SIGNATURE {
-            return Err(P4kError::InvalidSignature {
-                expected: ZIP64_LOCATOR_SIGNATURE,
-                got: locator.signature,
-            });
+impl CdLocation {
+    fn check_host_budget(&self) -> Result<(), P4kError> {
+        if self.total_entries > crate::MAX_HOST_ENTRIES {
+            return Err(P4kError::ResourceLimit("host ZIP entry count"));
         }
-
-        // eocd64_offset is absolute — convert to buffer-relative
-        let eocd64_abs = locator.eocd64_offset;
-        let mut eocd64_rel = eocd64_abs
-            .checked_sub(tail_file_offset)
-            .ok_or(P4kError::EocdNotFound)? as usize;
-
-        // Embedded archives (CryEngine `.pak` stored inside Data.p4k) can carry a
-        // stale locator offset. If it does not land on an EOCD64 record, search
-        // backwards for the record instead of failing.
-        let sig = EOCD64_SIGNATURE.to_le_bytes();
-        let lands_on_record = eocd64_rel + sig.len() <= tail_data.len()
-            && tail_data[eocd64_rel..eocd64_rel + sig.len()] == sig;
-        if !lands_on_record {
-            let search_end = eocd_offset.saturating_sub(20).min(tail_data.len());
-            if let Some(pos) = tail_data[..search_end]
-                .windows(sig.len())
-                .rposition(|w| w == sig)
-            {
-                eocd64_rel = pos;
-            }
+        if self.cd_size > MAX_HOST_ZIP_DIRECTORY_BYTES {
+            return Err(P4kError::ResourceLimit("host ZIP directory bytes"));
         }
-        let mut eocd64_reader = SpanReader::new_at(tail_data, eocd64_rel);
-        let eocd64 = eocd64_reader.read_type::<Eocd64Record>()?;
-
-        if eocd64.signature != EOCD64_SIGNATURE {
-            return Err(P4kError::InvalidSignature {
-                expected: EOCD64_SIGNATURE,
-                got: eocd64.signature,
-            });
-        }
-
-        Ok(CdLocation {
-            total_entries: eocd64.total_entries,
-            cd_offset: eocd64.central_directory_offset,
-            cd_size: eocd64.central_directory_size,
-            is_zip64: true,
-        })
-    } else {
-        Ok(CdLocation {
-            total_entries: eocd.total_entries as u64,
-            cd_offset: eocd.central_directory_offset as u64,
-            cd_size: eocd.central_directory_size as u64,
-            is_zip64: false,
-        })
+        Ok(())
     }
 }
 
@@ -483,17 +392,19 @@ fn parse_entries(
     progress: Option<&starbreaker_common::Progress>,
 ) -> Result<CentralDirectory, P4kError> {
     let mut cd_reader = SpanReader::new(cd_data);
-    let mut entries = Vec::with_capacity(total_entries as usize);
+    let max_records = cd_data.len() / size_of::<CentralDirHeader>();
+    let capacity = total_entries.min(max_records as u64) as usize;
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(capacity)
+        .map_err(|_| P4kError::ResourceLimit("host ZIP entry allocation"))?;
 
     for i in 0..total_entries {
-        // Embedded archives can carry a stale entry count (the CryEngine `.pak`
-        // inside Data.p4k reports 8 more entries than its directory holds), so
-        // stop cleanly once the directory is exhausted.
-        match read_entry(&mut cd_reader, is_zip64) {
-            Ok(entry) => entries.push(entry),
-            Err(_) if !entries.is_empty() => break,
-            Err(e) => return Err(e),
+        // CryEngine ZIP64 archives can overstate the count.
+        if is_zip64 && cd_reader.remaining() == 0 {
+            break;
         }
+        entries.push(read_entry(&mut cd_reader, is_zip64)?);
         if i % 10_000 == 0 {
             starbreaker_common::progress::report(
                 progress,
@@ -503,6 +414,9 @@ fn parse_entries(
         }
     }
 
+    if cd_reader.remaining() != 0 {
+        return Err(P4kError::ArchiveBounds("directory records remain beyond footer count"));
+    }
     build_archive_indexes(entries)
 }
 
@@ -632,7 +546,7 @@ pub(crate) fn parse_central_directory(
     progress: Option<&starbreaker_common::Progress>,
 ) -> Result<CentralDirectory, P4kError> {
     if crate::v2::is_v2(data) {
-        let entries = crate::v2::read_entries(
+        let (entries, _) = crate::v2::read_entries(
             &mut std::io::Cursor::new(data),
             data,
             data.len() as u64,
@@ -640,107 +554,75 @@ pub(crate) fn parse_central_directory(
         )?;
         return build_archive_indexes(entries);
     }
-    let loc = locate_central_directory(data, 0)?;
-    let cd_data = &data[loc.cd_offset as usize..];
+    let loc = locate_central_directory(
+        data,
+        0,
+        CdLocation::check_host_budget,
+        MAX_HOST_ZIP_DIRECTORY_BYTES,
+        |offset, bytes| {
+            let start = offset as usize;
+            bytes.copy_from_slice(&data[start..start + bytes.len()]);
+            Ok(())
+        },
+    )?;
+    let end = checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
+    let cd_data = &data[loc.cd_offset as usize..end as usize];
     parse_entries(cd_data, loc.total_entries, loc.is_zip64, progress)
 }
 
 /// Parse the central directory from a seekable file handle.
 ///
 /// Reads only the EOCD tail and central directory — avoids mapping the entire file.
+/// Returns the validated end of the host data region for bounded member reads.
 pub(crate) fn parse_central_directory_from_file(
     file: &mut (impl Read + Seek),
     progress: Option<&starbreaker_common::Progress>,
-) -> Result<CentralDirectory, P4kError> {
+) -> Result<(CentralDirectory, Option<u64>), P4kError> {
     let file_len = file.seek(SeekFrom::End(0))?;
 
     // Read the tail of the file to find EOCD/EOCD64 structures.
-    // Max EOCD search window: 22 (EOCD) + 65535 (comment) + 56 (EOCD64) + 20 (locator)
-    let tail_size = (file_len as usize).min(22 + 65535 + 56 + 20);
+    let tail_size = file_len.min(ZIP_TAIL_BYTES as u64) as usize;
     let tail_offset = file_len - tail_size as u64;
     file.seek(SeekFrom::Start(tail_offset))?;
     let mut tail = vec![0u8; tail_size];
     file.read_exact(&mut tail)?;
 
     if crate::v2::is_v2(&tail) {
-        return build_archive_indexes(crate::v2::read_entries(file, &tail, file_len, progress)?);
+        let (entries, data_end) = crate::v2::read_entries(file, &tail, file_len, progress)?;
+        return Ok((build_archive_indexes(entries)?, Some(data_end)));
     }
 
-    let loc = locate_central_directory(&tail, tail_offset)?;
+    let loc = locate_central_directory(
+        &tail,
+        tail_offset,
+        CdLocation::check_host_budget,
+        MAX_HOST_ZIP_DIRECTORY_BYTES,
+        |offset, bytes| {
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(bytes)?;
+            Ok(())
+        },
+    )?;
 
     // Read the central directory entries
+    checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
+    let directory_size = usize::try_from(loc.cd_size)
+        .map_err(|_| P4kError::ArchiveBounds("directory exceeds address space"))?;
     file.seek(SeekFrom::Start(loc.cd_offset))?;
-    let mut cd_data = vec![0u8; loc.cd_size as usize];
+    let mut cd_data = Vec::new();
+    cd_data
+        .try_reserve_exact(directory_size)
+        .map_err(|_| P4kError::ResourceLimit("host ZIP directory allocation"))?;
+    cd_data.resize(directory_size, 0);
     file.read_exact(&mut cd_data)?;
 
-    parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)
-}
-
-/// Parse the ZIP central directory of an archive embedded at `base..base+size`
-/// inside a larger file.
-///
-/// Returned entries have their `offset` rebased into the host file, so they can
-/// be handed straight to [`P4kArchive::read_from_file_at`]. This is what reads
-/// the CryEngine `.pak` archives that ship stored inside `Data.p4k`.
-pub fn parse_entries_in_range(
-    file: &mut std::fs::File,
-    base: u64,
-    size: u64,
-    progress: Option<&starbreaker_common::Progress>,
-) -> Result<Vec<P4kEntry>, P4kError> {
-    let tail_size = (size as usize).min(22 + 65535 + 56 + 20);
-    let tail_offset = size - tail_size as u64;
-    file.seek(SeekFrom::Start(base + tail_offset))?;
-    let mut tail = vec![0u8; tail_size];
-    file.read_exact(&mut tail)?;
-
-    let loc = locate_central_directory(&tail, tail_offset)?;
-
-    file.seek(SeekFrom::Start(base + loc.cd_offset))?;
-    let mut cd_data = vec![0u8; loc.cd_size as usize];
-    file.read_exact(&mut cd_data)?;
-
-    let (mut entries, _, _, _, _) =
-        parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)?;
-    for entry in &mut entries {
-        entry.offset += base;
-    }
-    Ok(entries)
-}
-
-/// Search backward from the end of data for the EOCD signature.
-fn find_eocd(data: &[u8]) -> Result<usize, P4kError> {
-    // The EOCD record is at least 22 bytes, and at most 22 + 65535 bytes from the end
-    let search_start = data.len().saturating_sub(22 + 65535);
-    let search_end = data.len().saturating_sub(22);
-
-    // Search backward for the magic bytes
-    for i in (search_start..=search_end).rev() {
-        if data[i..i + 4] == EOCD_MAGIC {
-            return Ok(i);
-        }
-    }
-
-    Err(P4kError::EocdNotFound)
-}
-
-/// Search backward from the EOCD for the ZIP64 locator.
-fn find_zip64_locator(data: &[u8], eocd_offset: usize) -> Result<usize, P4kError> {
-    let magic = ZIP64_LOCATOR_SIGNATURE.to_le_bytes();
-    // The locator is typically right before the EOCD, search backward
-    let search_start = eocd_offset.saturating_sub(22 + 65535);
-
-    for i in (search_start..eocd_offset).rev() {
-        if i + 4 <= data.len() && data[i..i + 4] == magic {
-            return Ok(i);
-        }
-    }
-
-    Err(P4kError::EocdNotFound)
+    let index = parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)?;
+    // A ZIP64 count can overstate the record count even after all directory bytes were parsed.
+    Ok((index, Some(loc.cd_offset)))
 }
 
 /// Read a single central directory entry.
-fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kError> {
+pub(crate) fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kError> {
     let header = reader.read_type::<CentralDirHeader>()?;
 
     if header.signature != CENTRAL_DIR_SIGNATURE {
@@ -767,7 +649,7 @@ fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kEr
     let mut compressed_size = header.compressed_size as u64;
     let mut uncompressed_size = header.uncompressed_size as u64;
     let mut local_header_offset = header.local_header_offset as u64;
-    let mut is_encrypted = false;
+    let mut is_encrypted = header.flags & 1 != 0;
 
     if is_zip64 {
         // Parse extra fields for ZIP64 entries
@@ -789,20 +671,42 @@ fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kEr
             // --- Extra field 0x0001: ZIP64 extended sizes ---
             let tag1 = extra_reader.read_u16()?;
             debug_assert_eq!(tag1, 0x0001);
-            let _zip64_data_size = extra_reader.read_u16()?;
+            let declared_size = usize::from(extra_reader.read_u16()?);
+            let fields_size = [
+                header.uncompressed_size,
+                header.compressed_size,
+                header.local_header_offset,
+            ]
+            .into_iter()
+            .filter(|&field| field == u32::MAX)
+            .count()
+                * size_of::<u64>()
+                + usize::from(header.disk_number_start == u16::MAX) * size_of::<u32>();
+            // CIG counts the tag and length in this field, as it does for
+            // 0x5000. Require the next CIG tag at the resulting boundary.
+            let zip64_data_size = if declared_size == extra_reader.position() + fields_size
+                && extra_data
+                    .get(declared_size..)
+                    .is_some_and(|rest| rest.starts_with(&0x5000u16.to_le_bytes()))
+            {
+                fields_size
+            } else {
+                declared_size
+            };
+            let mut sizes = SpanReader::new(extra_reader.read_bytes(zip64_data_size)?);
 
             // Read u64 values in order for fields that were 0xFFFFFFFF
             if header.uncompressed_size == 0xFFFFFFFF {
-                uncompressed_size = extra_reader.read_u64()?;
+                uncompressed_size = sizes.read_u64()?;
             }
             if header.compressed_size == 0xFFFFFFFF {
-                compressed_size = extra_reader.read_u64()?;
+                compressed_size = sizes.read_u64()?;
             }
             if header.local_header_offset == 0xFFFFFFFF {
-                local_header_offset = extra_reader.read_u64()?;
+                local_header_offset = sizes.read_u64()?;
             }
             if header.disk_number_start == 0xFFFF {
-                let _disk = extra_reader.read_u32()?;
+                let _disk = sizes.read_u32()?;
             }
 
             // --- Extra field 0x5000: CIG custom ---
@@ -816,13 +720,7 @@ fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kEr
                     },
                 ));
             }
-            let size_5000 = extra_reader.read_u16()?;
-            // The C# code advances by size - 4, but we already read the tag+size header
-            // outside the data portion. The "size" field here is the data length.
-            // Looking at the C# code: it reads tag, then size, then advances size - 4.
-            // This means the "size" includes 4 bytes already consumed (2 unknown u16 values?).
-            // Let's match C# exactly: advance(size - 4)
-            extra_reader.advance((size_5000 as usize).saturating_sub(4))?;
+            skip_cig_extra(&mut extra_reader)?;
 
             // --- Extra field 0x5002: Encryption flag ---
             let tag3 = extra_reader.read_u16()?;
@@ -847,6 +745,10 @@ fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kEr
             }
 
             let enc_flag = extra_reader.read_u16()?;
+            // CIG can declare encryption on its own. It cannot clear the ZIP bit.
+            if is_encrypted && enc_flag != 1 {
+                return Err(P4kError::ArchiveBounds("conflicting ZIP and CIG encryption flags"));
+            }
             is_encrypted = enc_flag == 1;
 
             // --- Extra field 0x5003: CIG custom ---
@@ -860,8 +762,7 @@ fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kEr
                     },
                 ));
             }
-            let size_5003 = extra_reader.read_u16()?;
-            extra_reader.advance((size_5003 as usize).saturating_sub(4))?;
+            skip_cig_extra(&mut extra_reader)?;
         }
     } else {
         // Non-ZIP64: skip extra fields and file comment
@@ -889,6 +790,16 @@ fn read_entry(reader: &mut SpanReader, is_zip64: bool) -> Result<P4kEntry, P4kEr
         crc32: header.crc32,
         last_modified: header.last_modified,
     })
+}
+
+/// Skip a CIG extra field after reading its tag. Its size includes the header.
+fn skip_cig_extra(reader: &mut SpanReader) -> Result<(), P4kError> {
+    let size = usize::from(reader.read_u16()?);
+    let payload_size = size
+        .checked_sub(2 * size_of::<u16>())
+        .ok_or(P4kError::ArchiveBounds("CIG extra field is shorter than its header"))?;
+    reader.advance(payload_size)?;
+    Ok(())
 }
 
 /// Decompress zstd data into a buffer of the entry's uncompressed size.
@@ -1236,6 +1147,66 @@ mod tests {
     }
 
     #[test]
+    fn host_zip_checks_declared_budgets_before_reading_directory() {
+        for (count, bytes, expected) in [
+            (2_000_001u64, 0u64, "host ZIP entry count"),
+            (1, 640 * 1024 * 1024 + 1, "host ZIP directory bytes"),
+        ] {
+            let locator = size_of::<Eocd64Record>();
+            let eocd = locator + size_of::<Zip64Locator>();
+            let mut tail = vec![0; eocd + size_of::<EocdRecord>()];
+            tail[..4].copy_from_slice(&EOCD64_SIGNATURE.to_le_bytes());
+            tail[4..12].copy_from_slice(&44u64.to_le_bytes());
+            tail[32..40].copy_from_slice(&count.to_le_bytes());
+            tail[40..48].copy_from_slice(&bytes.to_le_bytes());
+            tail[locator..locator + 4].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
+            tail[eocd..eocd + 4].copy_from_slice(&EOCD_SIGNATURE.to_le_bytes());
+            tail[eocd + 10..eocd + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+
+            assert!(matches!(
+                parse_central_directory_from_file(&mut std::io::Cursor::new(tail), None),
+                Err(P4kError::ResourceLimit(section)) if section == expected
+            ));
+        }
+    }
+
+    #[test]
+    fn zip64_entry_values_fit_inside_their_extra_field() {
+        let mut entry = vec![0; size_of::<CentralDirHeader>()];
+        entry[..4].copy_from_slice(&CENTRAL_DIR_SIGNATURE.to_le_bytes());
+        entry[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
+        let extra = [
+            1, 0, 8, 0, // ZIP64, eight-byte local header offset
+            16, 0, 0, 0, 0, 0, 0, 0,
+            0, 0x50, 4, 0, // CIG lengths include the four-byte field header
+            2, 0x50, 6, 0, 1, 0, // encryption flag
+            3, 0x50, 4, 0,
+        ];
+        entry[30..32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+        entry.extend_from_slice(&extra);
+        let length = size_of::<CentralDirHeader>() + 2;
+        for declared_size in [8u16, 12] {
+            entry[length..length + 2].copy_from_slice(&declared_size.to_le_bytes());
+            let parsed = read_entry(&mut SpanReader::new(&entry), true).unwrap();
+            assert_eq!(parsed.offset, 16);
+            assert!(parsed.is_encrypted);
+        }
+        for field in [14, 24] {
+            let mut malformed = entry.clone();
+            let length = size_of::<CentralDirHeader>() + field;
+            malformed[length..length + 2].copy_from_slice(&3u16.to_le_bytes());
+            assert!(read_entry(&mut SpanReader::new(&malformed), true).is_err());
+        }
+        let mut conflicting = entry.clone();
+        conflicting[8..10].copy_from_slice(&1u16.to_le_bytes());
+        conflicting[size_of::<CentralDirHeader>() + 20] = 0;
+        assert!(read_entry(&mut SpanReader::new(&conflicting), true).is_err());
+
+        entry[length..length + 2].copy_from_slice(&4u16.to_le_bytes());
+        assert!(read_entry(&mut SpanReader::new(&entry), true).is_err());
+    }
+
+    #[test]
     fn read_entry_accepts_standard_zip_without_zip64_extra() {
         // A standard ZIP entry (as found in the CryEngine .pak stored inside
         // Data.p4k): 32-bit sizes, an extra field that is *not* 0x0001.
@@ -1268,6 +1239,7 @@ mod tests {
         assert!(!entry.is_encrypted);
     }
 
+    #[test]
     fn read_entry_rejects_non_utf8_name() {
         // Hand-built non-ZIP64 CentralDirHeader with a 1-byte name 0xFF.
         // 46-byte CentralDirHeader header + 1-byte name + 0 extra + 0 comment.
