@@ -53,7 +53,8 @@ Plain `cargo clean` ignores the locks. Never run it on the shared target.
   be inside the debug tree.
   The Linux mode checks for active builds and holds `.sb-cargo.lock` and
   Cargo 1.97.1's three debug locks through inventory and deletion. It exits
-  with status 75 if the target is busy, including during a debug-only dry run.
+  with status 75 if it sees that the target is busy, including during a
+  debug-only dry run. It does not see every build: read "Limit" below.
   Pass `--manifest NEW_FILE` to save the JSON candidate list outside the
   target. Deletion requires that option and writes the list before unlinking.
   On exit 1, stop. Use the manifest, if written, to account for any files
@@ -62,6 +63,17 @@ Plain `cargo clean` ignores the locks. Never run it on the shared target.
   can pass its inherited, exclusively locked descriptor with
   `--sb-cargo-lock-fd 9` and must keep that lock held until the sweep returns.
   Live use requires the separate security sign-off and applicable cleanup approval.
+- **Limit: the busy check covers only one account and one path.** On the agent
+  server, the agents reach the repo through a bindfs mount of the owner's
+  projects folder. A build that the owner runs from their own account is
+  invisible to both sweep modes above, for two reasons:
+  - The mount does not forward locks, so a lock taken on one path is not
+    seen on the other. This applies to `.sb-cargo.lock` and Cargo's own locks.
+  - `/proc` is mounted with `hidepid=invisible`, so `pgrep` does not list
+    another account's `cargo` or `rustc`.
+
+  So a sweep that starts, or a clean dry run, does not prove that the target
+  is idle. A build hit by a sweep can fail once or rebuild some crates.
 - **Debug tree, time-based:** `cargo sweep --time 30` from the repo root
   (install `cargo-sweep` first) drops whole artifacts unused for 30 days,
   including `incremental/` sessions. Never blind-`clean`. It is
