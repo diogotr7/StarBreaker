@@ -2188,7 +2188,7 @@ fn export_single(
         .record_by_id(record_id)
         .ok_or_else(|| AppError::Internal("record not found".into()))?;
     let idx = starbreaker_datacore::loadout::EntityIndex::new(db);
-    let tree = starbreaker_datacore::loadout::resolve_loadout_indexed(&idx, record);
+    let tree = starbreaker_3d::resolve_archive_loadout(db, p4k, &idx, record);
     let use_reusable_assets =
         opts.kind == starbreaker_3d::ExportKind::Decomposed && !overwrite_existing_assets;
     let reusable_asset_paths = if use_reusable_assets {

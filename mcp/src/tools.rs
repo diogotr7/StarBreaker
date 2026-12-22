@@ -2041,7 +2041,7 @@ impl StarBreakerMcp {
         };
 
         let idx = starbreaker_datacore::loadout::EntityIndex::new(&db);
-        let tree = starbreaker_datacore::loadout::resolve_loadout_indexed(&idx, record);
+        let tree = starbreaker_3d::resolve_archive_loadout(db, &data.p4k, &idx, record);
 
         let mut out = String::new();
         format_loadout_node(&tree.root, 0, &mut out);

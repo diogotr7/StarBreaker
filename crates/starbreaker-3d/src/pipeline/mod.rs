@@ -59,6 +59,7 @@ pub(crate) mod interior_entities;
 pub(crate) use self::interior_animation::*;
 pub(crate) mod engine_glow;
 mod vehicle_xml;
+pub use self::vehicle_xml::resolve_archive_loadout;
 mod vehicle;
 pub use self::vehicle::*;
 mod vehicle_lights;
@@ -382,36 +383,7 @@ impl ReadSibling for P4kSiblingReader<'_> {
     }
 }
 
-/// Load all textures (diffuse + normal) for a material file.
-/// Cache for loaded+encoded texture PNGs, keyed by resolved DDS path.
-/// Prevents redundant DDS decode + PNG encode for the same texture file.
-/// Resolve the MTL file path in P4k format from a MtlName string.
-///
-/// DataCore: `objects/ships/aegs/file.skin` (forward slashes, no prefix)
-/// P4k:      `Data\Objects\Ships\AEGS\file.skin` (backslashes, `Data\` prefix)
-///
-/// Case mismatch is handled by `entry_case_insensitive` on the P4k side.
-pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
-    // Some DataCore paths already include a "Data/" prefix — strip it to avoid "Data\Data\".
-    let clean = path
-        .strip_prefix("Data/")
-        .or_else(|| path.strip_prefix("data/"))
-        .or_else(|| path.strip_prefix("Data\\"))
-        .or_else(|| path.strip_prefix("data\\"))
-        .unwrap_or(path);
-    let clean = clean.replace('/', "\\");
-    // A material names an engine asset from the engine folder
-    // (`engineassets/textures/...`). The game data has engine assets only
-    // under `Engine\EngineAssets\`, not under `Data\`.
-    let first = clean.split('\\').next().unwrap_or_default();
-    if first.eq_ignore_ascii_case("Engine") {
-        clean
-    } else if first.eq_ignore_ascii_case("EngineAssets") {
-        format!("Engine\\{clean}")
-    } else {
-        format!("Data\\{clean}")
-    }
-}
+pub(crate) use starbreaker_common::archive_path::datacore_path_to_p4k;
 
 /// The archive path of the texture file a material names: the game data
 /// holds a `.tif` source as the `.dds` of the same name.

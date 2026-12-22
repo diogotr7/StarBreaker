@@ -49,7 +49,7 @@ pub use pipeline::{
     ExportedFileKind, MaterialMode,
     assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
     dump_hierarchy, inspect_socpak_hierarchy, load_invisible_ports, query_animation_controller_source,
-    resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
+    resolve_archive_loadout, resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_with_progress, socpaks_to_glb, SocpakExportProgress,
     SocpakHierarchyNode,
     EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,

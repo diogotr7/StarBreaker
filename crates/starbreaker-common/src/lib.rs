@@ -1,3 +1,4 @@
+pub mod archive_path;
 pub mod color;
 pub mod discover;
 pub mod error;

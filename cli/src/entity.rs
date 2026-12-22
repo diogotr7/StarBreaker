@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
-use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed};
+use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode};
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
@@ -529,7 +529,7 @@ fn export(
         }
     });
     crate::log_mem_stats("before loadout resolve");
-    let tree = resolve_loadout_indexed(&idx, record);
+    let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
     crate::log_mem_stats("after loadout resolve");
 
     eprintln!("\nLoadout tree for {}:", tree.root.entity_name);
@@ -603,7 +603,7 @@ fn export_decomposed(
     }
 
     let idx = EntityIndex::new(&db);
-    let tree = resolve_loadout_indexed(&idx, record);
+    let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
     let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
     export_opts.kind = starbreaker_3d::ExportKind::Decomposed;
     export_opts.world_socpak = world;
@@ -1188,7 +1188,8 @@ if __name__ == "__main__":
 }
 
 fn loadout(name: String, p4k_path: Option<PathBuf>) -> Result<()> {
-    let (_, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
+    let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
+    let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for entity loadout".into()))?;
     let db = Database::from_bytes(&dcb_bytes)?;
 
     let candidates = find_candidates(&db, &name)?;
@@ -1198,7 +1199,7 @@ fn loadout(name: String, p4k_path: Option<PathBuf>) -> Result<()> {
 
     let idx = EntityIndex::new(&db);
     for record in &candidates {
-        let tree = resolve_loadout_indexed(&idx, record);
+        let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
         print_loadout_node(&tree.root, 0);
     }
     Ok(())
