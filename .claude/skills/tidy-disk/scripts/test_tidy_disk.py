@@ -382,6 +382,18 @@ class TidyDiskTests(unittest.TestCase):
         (self.workspace / "ships/shared").symlink_to(candidate / "alias")
         self.assertEqual(json.loads(self.survey())["target_tmp"]["dirs"], [])
 
+    def test_link_protects_directory_traversed_before_parent_step(self):
+        tmp = self.repo / "target/tmp"
+        for name in ("traversed", "destination", "unrelated"):
+            (tmp / name).mkdir(parents=True)
+        (self.workspace / "ships/shared").symlink_to(
+            "../StarBreaker/target/tmp/traversed/../destination"
+        )
+        self.assertEqual(
+            [Path(entry["path"]).name for entry in json.loads(self.survey())["target_tmp"]["dirs"]],
+            ["unrelated"],
+        )
+
     def test_links_block_bulk_sweeps_and_protect_retired_baselines(self):
         target = self.repo / "target"
         (target / "debug").mkdir()

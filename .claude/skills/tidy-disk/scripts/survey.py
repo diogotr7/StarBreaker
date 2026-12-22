@@ -150,29 +150,29 @@ def protected_roots(baselines, ladder, retained_snapshots):
 
 def link_destination(link, protected_paths):
     destination = link.resolve(strict=True)
-    # Keep intermediate symlink entries too. Removing one would break links
-    # even if the final destination itself is outside the cleanup paths.
+    # Keep intermediate links and directories needed to resolve parent steps.
     pending = deque(link.readlink().parts)
     parent = link.parent
     while pending:
         part = pending.popleft()
         if part == "..":
+            protected_paths.setdefault(parent, False)
             parent = parent.parent
             continue
         path = parent / part
         if path.is_symlink():
-            protected_paths.add(path)
+            protected_paths.setdefault(path, False)
             pending.extendleft(reversed(path.readlink().parts))
         else:
             parent = path
-    protected_paths.add(destination)
+    protected_paths[destination] = True
     return destination
 
 
 def protected_inventory(roots):
     inventory = {}
-    linked_paths = set()
-    linked_roots = set()
+    # True marks a destination whose entire subtree is protected.
+    linked_paths = {}
     pending = list(roots)
     try:
         while pending:
@@ -183,7 +183,7 @@ def protected_inventory(roots):
             try:
                 root_info = root.lstat()
             except FileNotFoundError:
-                if root in linked_roots:
+                if linked_paths.get(root):
                     raise
                 inventory[key] = None
                 continue
@@ -203,7 +203,6 @@ def protected_inventory(roots):
                 size += info.st_size
                 if stat.S_ISLNK(info.st_mode):
                     destination = link_destination(path, linked_paths)
-                    linked_roots.add(destination)
                     pending.append(destination)
             inventory[key] = {"files": files, "bytes": size}
     except (OSError, RuntimeError) as error:
@@ -213,8 +212,8 @@ def protected_inventory(roots):
 
 def overlaps_protected_link(candidate, linked_paths):
     return any(
-        path.is_relative_to(candidate) or candidate.is_relative_to(path)
-        for path in linked_paths
+        path.is_relative_to(candidate) or (is_destination and candidate.is_relative_to(path))
+        for path, is_destination in linked_paths.items()
     )
 
 
