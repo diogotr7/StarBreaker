@@ -8,7 +8,7 @@ use starbreaker_ui::{
     UiIrDocument, UiRegressionManifest, UiScreenSnapshot, compare_manifest_targets_with_loader,
     snapshot_from_ui_ir,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod live_records;
 
@@ -624,7 +624,7 @@ fn stale_export_verdict_newer_test_binary_fails() {
 fn stamp_root(tag: &str, stamps: &[(&str, &[&str])]) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("sb_ui_stamp_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let png = root.join("Data/UI/Generated/ship/drak/Clipper/buildingblocks_canvas_x.png");
+    let png = root.join("Data/UI/Generated/ship/first/first.png");
     std::fs::create_dir_all(png.parent().unwrap()).unwrap();
     std::fs::write(&png, b"png").unwrap();
     for (package, listed) in stamps {
@@ -641,9 +641,9 @@ fn stamp_root(tag: &str, stamps: &[(&str, &[&str])]) -> (PathBuf, PathBuf) {
 /// to one root share `Data/`, each package carries its own stamp).
 #[test]
 fn export_stamp_is_the_package_stamp_listing_the_png() {
-    let listed = "Data/UI/Generated/ship/drak/Clipper/buildingblocks_canvas_x.png";
-    let (root, png) = stamp_root("pkg", &[("A Other", &["Data/UI/Generated/ship/other/x.png"]), ("B Clipper", &[listed])]);
-    assert_eq!(find_export_stamp(&png), Some((root.join("Packages/B Clipper/.export_stamp.json"), root.clone())));
+    let listed = "Data/UI/Generated/ship/first/first.png";
+    let (root, png) = stamp_root("pkg", &[("A Other", &["Data/UI/Generated/ship/other/x.png"]), ("B First", &[listed])]);
+    assert_eq!(find_export_stamp(&png), Some((root.join("Packages/B First/.export_stamp.json"), root.clone())));
     assert_eq!(find_export_stamp(&PathBuf::from("/ws/other/file.png")), None);
 }
 
@@ -653,8 +653,94 @@ fn export_stamp_is_the_package_stamp_listing_the_png() {
 fn export_stamp_falls_back_to_the_legacy_generated_root() {
     let (root, png) = stamp_root("legacy", &[]);
     let legacy = root.join("Data/UI/Generated/.export_stamp.json");
-    std::fs::write(&legacy, b"{}").unwrap();
-    assert_eq!(find_export_stamp(&png), Some((legacy, root)));
+    let other = root.join("Data/UI/Generated/other.png");
+    std::fs::write(&other, b"other").unwrap();
+    let written_at = mtime_epoch_s(&png).unwrap();
+    let stamp = serde_json::json!({ "written_at_epoch_s": written_at });
+    std::fs::write(&legacy, stamp.to_string()).unwrap();
+    assert_eq!(find_export_stamp(&png), Some((legacy, root.clone())));
+    let sources = [("first", png.as_path()), ("second", other.as_path())];
+    assert_eq!(compared_export_failure(&sources, written_at), None);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Validate each group of compared PNGs against the stamp that lists them.
+fn compared_export_failure(
+    sources: &[(&str, &std::path::Path)],
+    test_binary_mtime: u64,
+) -> Option<String> {
+    let mut by_stamp = BTreeMap::new();
+    for &(target_id, path) in sources {
+        let Some(stamp) = find_export_stamp(path) else {
+            return Some(format!(
+                "{STALE_EXPORT_MESSAGE} ({target_id}: stamp file missing)"
+            ));
+        };
+        by_stamp
+            .entry(stamp)
+            .or_insert_with(Vec::new)
+            .push((target_id, path));
+    }
+
+    for ((stamp_path, export_root), sources) in by_stamp {
+        let stamp_bytes = std::fs::read(&stamp_path).ok();
+        let stamp: Option<serde_json::Value> = stamp_bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+        let failure = if let Some(stamp) = stamp.as_ref().filter(|s| s["schema_version"] == 2) {
+            let paths: Vec<_> = sources.iter().map(|(_, path)| path.to_path_buf()).collect();
+            deterministic_stamp::check(stamp, &export_root, &paths)
+                .err()
+                .map(|message| format!("{STALE_EXPORT_MESSAGE} ({message})"))
+        } else {
+            let png_mtimes = sources
+                .iter()
+                .map(|(target_id, path)| (target_id.to_string(), mtime_epoch_s(path).unwrap_or(0)))
+                .collect::<Vec<_>>();
+            stale_export_failure(stamp_bytes.as_deref(), &png_mtimes, test_binary_mtime)
+        };
+        if failure.is_some() {
+            return failure;
+        }
+    }
+    None
+}
+
+#[test]
+fn export_stamp_validates_sources_from_two_packages() {
+    let (root, _) = stamp_root("two_packages", &[]);
+    let source_digest = deterministic_stamp::exporter_source_digest().unwrap();
+    let paths = ["first", "second"].map(|package| {
+        let relative = format!("Data/UI/Generated/{package}.png");
+        let path = root.join(&relative);
+        let content = package.as_bytes();
+        std::fs::write(&path, content).unwrap();
+
+        let dir = root.join("Packages").join(package);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stamp = serde_json::json!({
+            "schema_version": 2,
+            "archive_build_id": "synthetic-build",
+            "exporter": {"source_sha256": source_digest},
+            "generated_files": {relative: sha256_hex(content)},
+        });
+        std::fs::write(dir.join(".export_stamp.json"), stamp.to_string()).unwrap();
+        path
+    });
+    let sources = [
+        ("first", paths[0].as_path()),
+        ("second", paths[1].as_path()),
+    ];
+    let fresh = compared_export_failure(&sources, 0);
+    std::fs::write(&paths[1], b"changed").unwrap();
+    let stale = compared_export_failure(&sources, 0);
+    std::fs::remove_file(root.join("Packages/second/.export_stamp.json")).unwrap();
+    let missing = compared_export_failure(&sources, 0);
+    std::fs::remove_dir_all(root).unwrap();
+
+    assert_eq!(fresh, None);
+    assert!(stale.is_some_and(|failure| failure.contains("second.png")));
+    assert!(missing.is_some_and(|failure| failure.contains("second: stamp file missing")));
 }
 
 /// Fraction of pixels whose max per-channel difference exceeds `tolerance`.
@@ -723,36 +809,19 @@ fn manifest_targets_whole_image_colour_regression_guard() {
     // matches exporter sources and PNG bytes (v2), or passes the legacy time
     // guard (v1). Targets skipped above for missing game data stay skipped — a
     // repo-only environment never reaches this check.
-    if let Some((_, first_render_path, _)) = compared.first() {
-        let found = find_export_stamp(first_render_path);
-        let stamp_bytes = found.as_ref().and_then(|(stamp_path, _)| std::fs::read(stamp_path).ok());
-        let png_mtimes = compared
-            .iter()
-            .map(|(target, render_path, _)| {
-                (target.id.clone(), mtime_epoch_s(render_path).unwrap_or(0))
-            })
-            .collect::<Vec<_>>();
-        let test_binary_mtime = std::env::current_exe()
-            .ok()
-            .and_then(|exe| mtime_epoch_s(&exe))
-            .unwrap_or(0);
-        let stamp: Option<serde_json::Value> = stamp_bytes.as_deref()
-            .and_then(|bytes| serde_json::from_slice(bytes).ok());
-        let failure = if let (Some(stamp), Some((_, export_root))) =
-            (stamp.as_ref().filter(|s| s["schema_version"] == 2), found.as_ref())
-        {
-            let sources: Vec<_> = compared.iter().map(|(_, path, _)| path.clone()).collect();
-            deterministic_stamp::check(stamp, export_root, &sources)
-                .err().map(|message| format!("{STALE_EXPORT_MESSAGE} ({message})"))
+    let sources: Vec<_> = compared
+        .iter()
+        .map(|(target, path, _)| (target.id.as_str(), path.as_path()))
+        .collect();
+    let test_binary_mtime = std::env::current_exe()
+        .ok()
+        .and_then(|exe| mtime_epoch_s(&exe))
+        .unwrap_or(0);
+    if let Some(failure) = compared_export_failure(&sources, test_binary_mtime) {
+        if std::env::var("UI_ALLOW_STALE_EXPORT").as_deref() == Ok("1") {
+            eprintln!("warning (UI_ALLOW_STALE_EXPORT=1): {failure}");
         } else {
-            stale_export_failure(stamp_bytes.as_deref(), &png_mtimes, test_binary_mtime)
-        };
-        if let Some(failure) = failure {
-            if std::env::var("UI_ALLOW_STALE_EXPORT").as_deref() == Ok("1") {
-                eprintln!("warning (UI_ALLOW_STALE_EXPORT=1): {failure}");
-            } else {
-                panic!("{failure}");
-            }
+            panic!("{failure}");
         }
     }
 

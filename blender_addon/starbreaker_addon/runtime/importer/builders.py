@@ -127,7 +127,9 @@ def _mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
     return True
 
 
-def _height_image_background_bias(image: Any) -> float | None:
+def _height_image_background_bias(
+    image: Any, *, retry_failed: bool = False,
+) -> float | None:
     """Luminance of a height image's top-left pixel — its atlas background.
 
     Used as the POM reference plane (``Bias``) when no authored ``HeightBias``
@@ -138,14 +140,16 @@ def _height_image_background_bias(image: Any) -> float | None:
     if image is None:
         return None
     cache_key = "starbreaker_pom_bg_bias"
-    # Luminance is always >= 0, so a negative value is the sentinel for "this
-    # image has no readable pixels". Without it every POM material re-ran the
-    # images.load + full decode below on each rebuild.
+    # Cache unreadable images as a negative value so shared materials skip
+    # repeated source loads. Only the deferred pass retries failed reads.
     try:
         cached = image.get(cache_key)
         if cached is not None:
             cached = float(cached)
-            return None if cached < 0.0 else cached
+            if cached >= 0.0:
+                return cached
+            if cached < 0.0 and not retry_failed:
+                return None
     except Exception:
         pass
 
@@ -436,7 +440,7 @@ class BuildersMixin(MaterialBuildMixin):
                     continue
                 if image_name not in background_by_image:
                     background_by_image[image_name] = _height_image_background_bias(
-                        bpy.data.images.get(image_name)
+                        bpy.data.images.get(image_name), retry_failed=True,
                     )
                 background = background_by_image[image_name]
                 if background is not None:

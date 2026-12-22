@@ -1,6 +1,7 @@
 pub mod color;
 pub mod discover;
 pub mod error;
+pub mod export_path;
 pub mod guid;
 pub mod name_hash;
 pub mod progress;
