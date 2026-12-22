@@ -41,6 +41,7 @@ class _Sidecar:
         self.submaterials = list(records)
         self.normalized_export_relative_path = None
         self.source_material_path = None
+        self.raw = {"authored_material_set": {"attributes": [{"name": "MtlFlags", "value": "256"}]}}
 
 
 # ID 1 exists in both; ID 30 only in the default (hidden in the paint);
@@ -221,6 +222,39 @@ class PaintSwitchKeepsMtlIdTests(unittest.TestCase):
 
         self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, -1, "", "NoDraw")])
         self.assertEqual(obj.material_slots[1].material.name, "built_-1")
+
+    def test_only_slot_the_target_sidecar_has_no_record_of_gets_nodraw(self) -> None:
+        # WOR-3113: the X1 Velocity's decal meshes have one slot, named after a submaterial
+        # of another variant's .mtl. The sidecar has a record at ID 1 and an unnamed one;
+        # neither may land on the mesh by position.
+        obj = _object([FakeMaterial("ship_ext_a_mtl_Tint_Decal_A_011")], DEFAULT_SIDECAR)
+
+        built = _rebuild(obj)
+
+        self.assertEqual(built, [(DEFAULT_SIDECAR, -1, "", "NoDraw")])
+        self.assertEqual([slot.material.name for slot in obj.material_slots], ["built_-1"])
+        self.assertEqual(len(obj.data.materials), 1)
+
+    def test_mtl_without_submaterials_serves_every_unresolved_slot(self) -> None:
+        # WOR-3113: the Nox retro thrusters draw a Scythe mesh with a .mtl that has no
+        # <SubMaterials>. The engine draws every slot with it (GetSafeSubMtl).
+        single = _Sidecar(_record(0, ""))
+        single.raw = {"authored_material_set": {"attributes": [], "child_blocks": [], "public_params": []}}
+        obj = _object(
+            [FakeMaterial("other_ship_mtl_panels_a_00"), FakeMaterial("other_ship_mtl_panels_b_01")], DEFAULT_SIDECAR
+        )
+        with patch.dict(SIDECARS, {DEFAULT_SIDECAR: single}):
+            built = _rebuild(obj)
+
+        self.assertEqual(built, [(DEFAULT_SIDECAR, 0, "", "HardSurface")] * 2)
+
+    def test_mesh_with_no_slot_material_is_filled_by_position(self) -> None:
+        obj = _object([None, None], DEFAULT_SIDECAR)
+
+        built = _rebuild(obj)
+
+        self.assertIn((DEFAULT_SIDECAR, 1, "structure_alpha", "HardSurface"), built)
+        self.assertNotIn("NoDraw", [entry[3] for entry in built])
 
     def test_placeholder_name_matches_the_sidecar_without_case(self) -> None:
         # WOR-2725: the Ironclad turret's placeholder says `Trim`, its sidecar says `trim`.

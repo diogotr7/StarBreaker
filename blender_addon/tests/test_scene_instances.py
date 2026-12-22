@@ -145,6 +145,7 @@ def _load_orchestration() -> types.ModuleType:
     slot_ids_stub.authored_slot_ids = lambda *args, **kwargs: None
     slot_ids_stub.report_unresolved_slots = lambda *args, **kwargs: False
     slot_ids_stub.hidden_submaterial = lambda *args, **kwargs: None
+    slot_ids_stub.unresolved_placeholder_submaterial = lambda *args, **kwargs: None
     slot_ids_stub.is_decal_host_variant = lambda *args, **kwargs: False
     slot_ids_stub.slot_mtl_ids = lambda *args, **kwargs: None
     slot_ids_stub.release_generated_slot_overrides = lambda *args, **kwargs: 0

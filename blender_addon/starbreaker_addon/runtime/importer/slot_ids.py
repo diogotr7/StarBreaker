@@ -13,7 +13,7 @@ import json
 import re
 from typing import Any
 
-from ...manifest import SubmaterialRecord
+from ...manifest import MaterialSidecar, SubmaterialRecord
 from ..constants import PROP_SOURCE_MATERIAL_ID, PROP_SUBMATERIAL_JSON
 from ..package_ops import _canonical_source_name, _scene_instance_from_object
 
@@ -153,7 +153,7 @@ def slot_mtl_ids(
     source_by_name: dict[str, SubmaterialRecord],
     source_by_name_all: dict[str, list[SubmaterialRecord]],
 ) -> list[int | None] | None:
-    """The .mtl ID of each slot, or None when no slot has one.
+    """The .mtl ID of each slot, or None when no slot has an ID or a material to name one.
 
     A slot whose mesh material is a generated decal-host variant has no ID (WOR-1549);
     an authored slot that an earlier build overrode with one resolves from its mesh
@@ -184,7 +184,20 @@ def slot_mtl_ids(
                 if index is not None:
                     break
         ids.append(index)
-    return ids if any(index is not None for index in ids) else None
+    has_material = any(material is not None for material in (*slot_materials, *(mesh_materials or ())))
+    return ids if has_material or any(index is not None for index in ids) else None
+
+
+def unresolved_placeholder_submaterial(target: MaterialSidecar) -> SubmaterialRecord:
+    """The record of a slot whose placeholder names a submaterial the source sidecar lacks.
+
+    The engine draws every slot with a .mtl that has no <SubMaterials> (GetSafeSubMtl; the
+    exporter's ``material_slots.rs``). Its sidecar has one record and no root attributes: the
+    Nox retro thrusters draw a Scythe mesh with one (WOR-3113). Otherwise the exporter drops
+    only NoDraw and hidden submaterials, so the .mtl hides the slot (WOR-2725)."""
+    if len(target.submaterials) == 1 and not (target.raw.get("authored_material_set") or {}).get("attributes"):
+        return target.submaterials[0]
+    return hidden_submaterial(-1, None)
 
 
 def hidden_submaterial(index: int, source_submaterial: SubmaterialRecord | None) -> SubmaterialRecord:

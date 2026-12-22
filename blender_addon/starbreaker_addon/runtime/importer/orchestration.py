@@ -92,6 +92,7 @@ from .slot_ids import (
     release_generated_slot_overrides,
     report_unresolved_slots,
     slot_mtl_ids,
+    unresolved_placeholder_submaterial,
 )
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
@@ -832,14 +833,12 @@ class OrchestrationMixin:
                     ):
                         print(f"StarBreaker: no .mtl ID for slot {slot_index} of {obj.name}")
                         continue
-                    # The exporter's placeholder, named after a submaterial the source sidecar
-                    # has no record of. The exporter drops only NoDraw and hidden submaterials,
-                    # so the .mtl hides it; left alone it renders plain white (WOR-2725).
+                    # The exporter's placeholder; left alone it renders plain white (WOR-2725).
+                    submaterial = unresolved_placeholder_submaterial(sidecar)
                     print(
                         f"StarBreaker: no .mtl ID for slot {slot_index} of {obj.name}; "
-                        f"placeholder {slot_material.name!r} built as NoDraw"
+                        f"placeholder {slot_material.name!r} built as {submaterial.shader_family}"
                     )
-                    submaterial = hidden_submaterial(-1, None)
                 else:
                     source_submaterial = source_submaterials_by_index.get(mapped_index)
                     if authored_mapping is not None:
