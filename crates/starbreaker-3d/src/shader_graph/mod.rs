@@ -39,6 +39,7 @@
 
 pub mod missing_data;
 pub(crate) mod record;
+mod glass_video;
 pub(crate) mod select;
 pub(crate) mod textures;
 pub(crate) mod values;
@@ -496,10 +497,28 @@ impl Shared {
     /// ([`select::engine_flags`]). The slot of a texture is that of the
     /// binding table (not an attached image).
     fn flags(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> Vec<String> {
+        self.flags_with_glass_gate(source, table, sub).0
+    }
+
+    fn flags_with_glass_gate(
+        &self,
+        source: &select::ShaderSource,
+        table: usize,
+        sub: &SubMaterial,
+    ) -> (Vec<String>, bool) {
         let table = &self.tables[table];
         let slot = |name: &str| table.material_textures.get(name).filter(|t| !t.attached).map(|t| t.slot.clone());
         let has = |slot: &str| sub.texture_slots.iter().any(|t| t.slot.eq_ignore_ascii_case(slot) && !t.path.trim().is_empty());
-        source.engine_flags(&table.family, sub.decoded_string_gen_mask().tokens, slot, has)
+        let raw = sub.decoded_string_gen_mask().tokens;
+        let emissive = |name: &String| glass_video::names_flag(name, glass_video::EMISSIVE);
+        // The DecalOverlay dependency can set the flag even when the regular
+        // texture rules do not resolve its source declaration.
+        let empty = table.family == glass_video::FAMILY
+            && !raw.iter().any(emissive)
+            && glass_video::empty_emissive_slot(table, &has);
+        let (flags, input) = source.engine_flags_with_input(&table.family, raw, slot, has);
+        let gate_off = empty && !input.iter().any(emissive) && !flags.iter().any(emissive);
+        (flags, gate_off)
     }
 
     /// The refusal `reason` of `sub` with why its family's shader source
@@ -959,7 +978,11 @@ impl Shared {
             missing_runtime.sort();
             missing_runtime.dedup();
         }
-        Ok((IndexEntry::Graph { graph, assumed, no_flat, missing_runtime }, new))
+        let reduced_generation_key = std::iter::once(&prepared.selected.colour)
+            .chain(prepared.selected.alpha.as_ref())
+            .find(|shader| shader.inactive_video_removed)
+            .map(|shader| format!("removed %{}: selected {:#x}", glass_video::VIDEO, shader.key));
+        Ok((IndexEntry::Graph { graph, assumed, no_flat, missing_runtime, reduced_generation_key }, new))
     }
 
     /// The `shader_graph` record of `sub` with no second graph. It writes
@@ -1499,9 +1522,10 @@ impl ShaderGraphs {
         let entry = self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0;
         drop(files);
         match entry {
-            IndexEntry::Graph { graph, assumed, no_flat, missing_runtime } => {
+            IndexEntry::Graph { graph, assumed, no_flat, missing_runtime, reduced_generation_key } => {
                 let provenance = serde_json::json!({
                     "assumed": assumed, "no_flat": no_flat, "missing_runtime": missing_runtime,
+                    "reduced_generation_key": reduced_generation_key,
                 });
                 let written = out.keys().cloned().collect::<Vec<_>>();
                 Ok((graph, written.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?))).collect(), provenance))
@@ -1684,10 +1708,13 @@ impl ShaderGraphs {
                 },
             };
             match &entry {
-                IndexEntry::Graph { graph, assumed, no_flat, missing_runtime } => {
+                IndexEntry::Graph { graph, assumed, no_flat, missing_runtime, reduced_generation_key } => {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
                     self.report.translated(&family, key, cached, assumed);
                     self.report.runtime_flags_missing(&family, &name, missing_runtime);
+                    if let Some(key) = reduced_generation_key {
+                        self.report.reduced_generation_key(&family, &name, key);
+                    }
                     if let Some(flat) = graph.get(WITHOUT_PARALLAX).and_then(|flat| flat.get("variant_key")) {
                         self.report.without_parallax(&family, flat.as_str().unwrap_or_default(), Ok(()));
                     }

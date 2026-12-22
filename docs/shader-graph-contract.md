@@ -1694,9 +1694,16 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     blurs by `layer.Scattering`). The owner's decision, [WOR-924](/WOR/issues/WOR-924).
   - No compiled shader for the flags of the material ("the shader cache has
     no GlassPBR_PS with the flags of the material"). No pass of `GlassPBR`
-    in the cache has these flags. The nearest compiled shader differs by a
-    flag that changes the code (most often `MONITOREFFECTS_VIDEO`, tested in
-    the shader include `MonitorEffects`), so the export does not use it.
+    in the cache has the exact flags. On an exact miss for `GlassPBR_PS`,
+    the selector can clear `MONITOREFFECTS_VIDEO` when it can prove the
+    flag unreachable and the cache has the exact reduced key. The proof
+    searches every decoded branch, including runtime branches. It skips
+    includes only under the exact positive `#if %EMISSIVE_MAP` gate, when
+    the flag is off and the material has no emissive texture. Any reachable
+    use of the video flag or unsupported directive preserves the refusal.
+    The export report lists the removed flag and compiled key in
+    `reduced_generation_keys`. Runtime selection and reporting still apply
+    within the compiled key.
   - A texture whose file is not in the game data, or an empty slot that the
     shader reads and the table has no `absent` value for (`frostTexture`,
     `decalTexture`, `blendTexture`, `frostMaskTexture`): the engine's

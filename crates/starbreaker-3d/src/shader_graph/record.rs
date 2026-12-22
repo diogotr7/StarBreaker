@@ -92,6 +92,9 @@ pub(crate) enum IndexEntry {
         /// shader does not have (for the report).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         missing_runtime: Vec<String>,
+        /// Source-proven generation reduction and the compiled cache key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reduced_generation_key: Option<String>,
     },
 }
 
@@ -216,6 +219,7 @@ struct FamilyReport {
     /// For each runtime flag: the materials with a graph whose compiled
     /// shader does not have the flag, although the material wants it.
     runtime_missing: BTreeMap<String, Vec<String>>,
+    reduced_generation_keys: BTreeMap<String, Vec<String>>,
     /// The graph files that this export wrote, by variant key.
     graphs: BTreeMap<String, GraphStats>,
 }
@@ -265,6 +269,12 @@ impl Report {
         for flag in flags {
             f.runtime_missing.entry(flag.clone()).or_default().push(material.to_owned());
         }
+    }
+
+    /// A material whose graph uses a source-proven reduced generation key.
+    pub(crate) fn reduced_generation_key(&mut self, family: &str, material: &str, key: &str) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.reduced_generation_keys.entry(key.to_owned()).or_default().push(material.to_owned());
     }
 
     /// A graph file that this export translated and wrote.
@@ -317,6 +327,7 @@ impl Report {
                         "not_translated": f.flat_not_translated,
                     },
                     "runtime_flags_missing": f.runtime_missing,
+                    "reduced_generation_keys": f.reduced_generation_keys,
                     "graphs": f.graphs,
                 });
                 (name.clone(), family)

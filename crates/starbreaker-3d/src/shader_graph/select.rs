@@ -20,14 +20,14 @@
 //! source gives no defaults (a file that does not decode, [`family_defaults`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::{
-    Technique, TextureDeclarations, effect_script, param_defaults, source_flag_carriers, source_flags, techniques,
-    texture_declarations,
+    Technique, TextureDeclarations, effect_script, param_defaults, source_flag_carriers,
+    source_flags, techniques, texture_declarations,
 };
 use starbreaker_shadercache::{
     Dependency, EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries_in,
@@ -97,6 +97,7 @@ pub(crate) const NO_ENTRY: &str = "the shader cache has no ";
 /// See [`NO_ENTRY`].
 pub(crate) const FOR_THE_FLAGS: &str = " with the flags of the material";
 
+use super::glass_video::{self, EMISSIVE, FAMILY as GLASS_FAMILY, VIDEO as GLASS_VIDEO_FLAG};
 use super::values::ParamDefaults;
 
 /// The version of how a material gets its compiled shader and the inputs of
@@ -154,7 +155,11 @@ use super::values::ParamDefaults;
 /// the add-on edits (`SubMaterial::editable`) is the material's own image
 /// input, not an engine texture, WOR-1671) gets a new number, so that old
 /// index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 40;
+pub(crate) const SELECT_VERSION: u32 = 43;
+
+const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
+
+type CompiledKey = (String, String, u64, u64, u64, bool);
 
 /// No compiled entry has the requested material flags, or selection/read
 /// failed. Only absence permits the table's documented main-view fallback.
@@ -423,8 +428,9 @@ pub(crate) struct ShaderSource {
     tested: Mutex<HashMap<String, u64>>,
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
-    /// And the bits of the flag by which the table picks the pass.
-    compiled: Mutex<HashMap<(String, String, u64, u64, u64), Result<Arc<Compiled>, EntryError>>>,
+    /// The key also carries the pass selector and whether the glass gate is off.
+    glass_video_unreachable: OnceLock<bool>,
+    compiled: Mutex<HashMap<CompiledKey, Result<Arc<Compiled>, EntryError>>>,
     /// The vertex and domain shaders of each family.
     vertex: Mutex<HashMap<String, Result<Arc<VertexShaders>, String>>>,
     /// The outputs of each vertex shader by its cache entry name, and of each
@@ -558,6 +564,7 @@ pub(crate) struct Compiled {
     /// [`cache_key_flags`]). [`ShaderSource::pixel_inputs`] finds its twins.
     pub entry: String,
     pub key: u64,
+    pub inactive_video_removed: bool,
     /// The wanted runtime flags that the cache entry does not have. Its
     /// graph then lacks what the flag gives (for example the emission).
     pub missing_runtime: Vec<String>,
@@ -579,6 +586,7 @@ impl ShaderSource {
             source_flags: Mutex::default(),
             carriers: Mutex::default(),
             tested: Mutex::default(),
+            glass_video_unreachable: OnceLock::new(),
             compiled: Mutex::default(),
             vertex: Mutex::default(),
             layouts: Mutex::default(),
@@ -619,6 +627,17 @@ impl ShaderSource {
         slot: impl Fn(&str) -> Option<String>,
         has: impl Fn(&str) -> bool,
     ) -> Vec<String> {
+        self.engine_flags_with_input(family, flags, slot, has).0
+    }
+
+    /// Also return the generation inputs after texture rules and before source rules.
+    pub(super) fn engine_flags_with_input(
+        &self,
+        family: &str,
+        flags: Vec<String>,
+        slot: impl Fn(&str) -> Option<String>,
+        has: impl Fn(&str) -> bool,
+    ) -> (Vec<String>, BTreeSet<String>) {
         let mut flags = match self.masks.family(family).map(GenMask::dependencies).filter(|r| !r.is_empty()) {
             Some(rules) => {
                 let textures = self.texture_slots(family, &flags);
@@ -636,7 +655,7 @@ impl ShaderSource {
         });
         flags.retain(|f| after.contains(f));
         flags.extend(after.into_iter().filter(|f| !key.1.contains(f)));
-        flags
+        (flags, key.1)
     }
 
     /// The tags of the global script of `family` with the material's flags
@@ -671,7 +690,8 @@ impl ShaderSource {
         flags: &[String],
         runtime: &[String],
     ) -> Result<Arc<Compiled>, EntryError> {
-        self.spirv_selected(family, entry, flags, runtime, None)
+        let gate_off = !flags.iter().any(|name| glass_video::names_flag(name, EMISSIVE));
+        self.spirv_selected(family, entry, flags, gate_off, runtime, None)
     }
 
     /// The compiled pixel shader of `entry` for a material of `family` with
@@ -688,6 +708,7 @@ impl ShaderSource {
         family: &str,
         entry: &str,
         flags: &[String],
+        glass_gate_off: bool,
         runtime: &[String],
         selector: Option<&str>,
     ) -> Result<Arc<Compiled>, EntryError> {
@@ -695,7 +716,7 @@ impl ShaderSource {
             (Some(flag), Some(file)) => file.mask_for(&[flag.to_owned()]).0,
             _ => 0,
         };
-        self.compiled_for(family, entry, flags, runtime, selector)
+        self.compiled_for(family, entry, flags, glass_gate_off, runtime, selector)
     }
 
     /// The conditions of each flag that the source of `family` defines with
@@ -716,6 +737,7 @@ impl ShaderSource {
         family: &str,
         entry: &str,
         flags: &[String],
+        glass_gate_off: bool,
         runtime: &[String],
         selector: u64,
     ) -> Result<Arc<Compiled>, EntryError> {
@@ -729,7 +751,12 @@ impl ShaderSource {
         if !unknown.is_empty() {
             return Err(EntryError::Invalid(format!("runtime flags that the game does not have: {}", unknown.join(", "))));
         }
-        let key = (family.to_owned(), entry.to_owned(), want, want_rt, selector);
+        let allow_reduction = glass_gate_off
+            && family == GLASS_FAMILY
+            && entry == GLASS_PIXEL_ENTRY
+            && dropped.is_empty()
+            && inferred.is_none();
+        let key = (family.to_owned(), entry.to_owned(), want, want_rt, selector, allow_reduction);
         if let Some(known) = self.compiled.lock().unwrap().get(&key) {
             return known.clone();
         }
@@ -744,13 +771,18 @@ impl ShaderSource {
         }
         let read = || {
             let perms = self.pak.permutations();
-            let key = cache_key_flags(perms.iter(), family, Some((entry, selector)), want);
-            let perm = best_permutation(perms.iter(), family, entry, key, want_rt)
+            let projected = cache_key_flags(perms.iter(), family, Some((entry, selector)), want);
+            let nearest = best_permutation(perms.iter(), family, entry, projected, want_rt)
                 .ok_or_else(|| EntryError::MissingEntry(format!("{NO_ENTRY}{entry}")))?;
-            if perm.masks.gl.unwrap_or(0) != key {
-                let names = |mask| self.masks.family(family).map(|f| f.names(mask)).unwrap_or_default();
-                return Err(EntryError::MissingEntry(no_entry_reason(self.pak.permutations().iter(), family, entry, want, selector, names)));
-            }
+            let perm = Some(nearest)
+                .filter(|perm| perm.masks.gl.unwrap_or(0) == projected)
+                .or_else(|| {
+                    allow_reduction.then(|| self.proven_glass_variant(want, projected, selector, want_rt)).flatten()
+                })
+                .ok_or_else(|| {
+                    let names = |mask| self.masks.family(family).map(|f| f.names(mask)).unwrap_or_default();
+                    EntryError::MissingEntry(no_entry_reason(perms.iter(), family, entry, want, selector, names))
+                })?;
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
             let rt = perm.masks.rt.unwrap_or(0);
@@ -760,13 +792,35 @@ impl ShaderSource {
                 gl: want,
                 rt,
                 entry: entry.to_owned(),
-                key,
+                key: perm.masks.gl.unwrap_or(0),
+                inactive_video_removed: perm.masks.gl.unwrap_or(0) != projected,
                 missing_runtime: missing_flags(runtime_flags, runtime, rt),
             }))
         };
         let result = read();
         self.compiled.lock().unwrap().insert(key, result.clone());
         result
+    }
+
+    /// Select the exact reduced key if every runtime branch leaves video inactive.
+    fn proven_glass_variant(&self, want: u64, projected: u64, selector: u64, want_rt: u64) -> Option<&Permutation> {
+        let mask = self.masks.family(GLASS_FAMILY)?;
+        let video = mask.bit(GLASS_VIDEO_FLAG)?;
+        let emissive = mask.bit(EMISSIVE)?;
+        let key = projected & !video;
+        if !video.is_power_of_two() || !emissive.is_power_of_two() || video == emissive
+            || projected & video == 0 || selector & video != 0
+            || self.tested(GLASS_FAMILY) & emissive == 0 || (want | key) & emissive != 0
+            || mask.dependencies().iter().any(|rule| {
+                rule.set && glass_video::names_flag(&rule.flag, EMISSIVE) && rule.texture != "DecalOverlay"
+            })
+        {
+            return None;
+        }
+        let reduced = best_permutation(self.pak.family(GLASS_FAMILY), GLASS_FAMILY, GLASS_PIXEL_ENTRY, key, want_rt)
+            .filter(|perm| perm.masks.gl.unwrap_or(0) == key)?;
+        self.glass_video_unreachable.get_or_init(|| glass_video::video_unreachable(&|stem| self.source(stem)))
+            .then_some(reduced)
     }
 
     fn tested(&self, family: &str) -> u64 {
@@ -1305,6 +1359,42 @@ fn with_vertex_twins<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the LIVE shader cache in SC_DATA_P4K"]
+    fn live_glass_selects_the_proven_variant() {
+        let path = std::env::var_os("SC_DATA_P4K").expect("set SC_DATA_P4K to the LIVE archive");
+        let p4k = MappedP4k::open(path).expect("open LIVE archive");
+        let source = ShaderSource::open(&p4k).expect("open LIVE shader cache");
+        let generation = source.masks.family(GLASS_FAMILY).unwrap();
+        let names = |mask| {
+            generation.names(mask).into_iter().map(|name| name.trim_start_matches('%').to_owned()).collect::<Vec<_>>()
+        };
+        // 19 Dec LIVE keys for Gladiator (WOR-2989) and Terrapin (WOR-3032).
+        for (material, reduced) in [(0xb20600, 0x920600), (0x302201, 0x102201)] {
+            let flags = names(material);
+            let pixel = source.spirv(GLASS_FAMILY, GLASS_PIXEL_ENTRY, &flags, &[]).unwrap();
+            assert_eq!(pixel.gl, material);
+            assert_eq!(pixel.key, reduced);
+            assert!(pixel.inactive_video_removed);
+
+            // Closing the gate proof must not reuse the compiled memo entry.
+            assert!(matches!(
+                source.spirv_selected(GLASS_FAMILY, GLASS_PIXEL_ENTRY, &flags, false, &[], None),
+                Err(EntryError::MissingEntry(_))
+            ));
+        }
+
+        let video = generation.bit(GLASS_VIDEO_FLAG).unwrap();
+        let exact = source.pak.family(GLASS_FAMILY)
+            .filter(|perm| perm.stage == Stage::Pixel && perm.entry == GLASS_PIXEL_ENTRY)
+            .filter_map(|perm| perm.masks.gl)
+            .find(|mask| mask & video != 0)
+            .expect("LIVE cache has a compiled video variant");
+        let exact_pixel = source.spirv(GLASS_FAMILY, GLASS_PIXEL_ENTRY, &names(exact), &[]).unwrap();
+        assert_eq!(exact_pixel.key, exact);
+        assert!(!exact_pixel.inactive_video_removed);
+    }
 
     #[test]
     fn vertex_twins_retry_missing_static_bindings_with_material_values() {

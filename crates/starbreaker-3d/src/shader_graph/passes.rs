@@ -68,7 +68,7 @@ fn identity(colour: &str, alpha: Option<&str>) -> String {
 
 impl Shared {
     fn selected(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> Result<Selected, String> {
-        let flags = self.flags(source, table, sub);
+        let (flags, glass_gate_off) = self.flags_with_glass_gate(source, table, sub);
         let table = &self.tables[table];
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
@@ -80,7 +80,7 @@ impl Shared {
             let mut runtime = pass.runtime_flags;
             runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
             let selector = pass.selector.as_deref().filter(|_| selected);
-            let spirv = |entry: &str| source.spirv_selected(&table.family, entry, &flags, &runtime, selector);
+            let spirv = |entry: &str| source.spirv_selected(&table.family, entry, &flags, glass_gate_off, &runtime, selector);
             let colour = spirv(&pass.entry)?;
             let alpha = pass
                 .alpha_entry

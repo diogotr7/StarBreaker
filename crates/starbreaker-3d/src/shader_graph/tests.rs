@@ -945,7 +945,7 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     let table = graphs.shared.table(&known.shader).unwrap();
     let request = request_hash(&record, &format!("{known:?}"), &graphs.contexts[table]);
     let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
-    let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![] };
+    let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![], reduced_generation_key: None };
     graphs.index.entries.insert(request, entry);
     std::fs::write(root.join(super::GRAPH_DIR).join("abc.json"), "{}").unwrap();
     let sidecar = |sub: &crate::mtl::SubMaterial| {
@@ -1016,6 +1016,7 @@ fn staged_packages_share_the_live_shader_graph_index() {
                 assumed: vec![],
                 no_flat: None,
                 missing_runtime: vec![],
+                reduced_generation_key: None,
             });
         }
         let mut value = serde_json::json!({"submaterials": [record]});
@@ -1051,9 +1052,9 @@ fn staged_packages_share_the_live_shader_graph_index() {
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
-    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None, missing_runtime: vec!["BLEND_WITH_TERRAIN_COLOR".into()] };
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None, missing_runtime: vec!["BLEND_WITH_TERRAIN_COLOR".into()], reduced_generation_key: None };
     let graph = serde_json::json!({"variant_key": "abd", "values": {}, "textures": {}});
-    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()), missing_runtime: vec![] };
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()), missing_runtime: vec![], reduced_generation_key: None };
     index.entries.insert("request 3".into(), no_flat.clone());
     index.entries.insert("request 1".into(), entry.clone());
     index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
@@ -1075,8 +1076,8 @@ fn the_index_keeps_the_result_of_each_request() {
 #[test]
 fn the_index_drops_a_refusal_of_another_exporter_build() {
     let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
-    let kept = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![] };
-    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("why".into()), missing_runtime: vec![] };
+    let kept = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![], reduced_generation_key: None };
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("why".into()), missing_runtime: vec![], reduced_generation_key: None };
     let entries = serde_json::json!({
         "graph": kept,
         "no flat": no_flat,
