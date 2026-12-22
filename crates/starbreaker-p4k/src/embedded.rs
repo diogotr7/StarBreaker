@@ -6,9 +6,10 @@ use std::fs::File;
 use starbreaker_common::SpanReader;
 use zerocopy::FromBytes;
 
-use crate::archive::{locate_central_directory, read_entry};
+use crate::archive::read_entry;
 use crate::posread::pread_exact;
 use crate::types::{CentralDirHeader, LOCAL_FILE_CIG_SIGNATURE, LOCAL_FILE_SIGNATURE, LocalFileHeader};
+use crate::zip_footer::{ZIP_TAIL_BYTES, locate_central_directory};
 use crate::{P4kEntry, P4kError};
 
 /// Resource ceilings for secondary archives. LIVE Vulkan uses about 23 MB
@@ -16,7 +17,6 @@ use crate::{P4kEntry, P4kError};
 const MAX_DIRECTORY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 500_000;
 const MAX_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
-const ZIP_TAIL_BYTES: u64 = 22 + u16::MAX as u64 + 56 + 20;
 
 pub(crate) fn checked_end(start: u64, size: u64, limit: u64) -> Result<u64, P4kError> {
     start
@@ -134,15 +134,24 @@ impl EmbeddedZip {
     /// Open a standalone ZIP or a ZIP within a host file.
     pub fn open(file: File, base: u64, size: u64) -> Result<Self, P4kError> {
         checked_end(base, size, file.metadata()?.len())?;
-        let tail_size = size.min(ZIP_TAIL_BYTES);
+        let tail_size = size.min(ZIP_TAIL_BYTES as u64);
         let tail_offset = size - tail_size;
         let mut tail = vec![0; tail_size as usize];
         pread_exact(&file, &mut tail, base + tail_offset)?;
-        let loc = locate_central_directory(&tail, tail_offset)?;
-        checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
-        if loc.cd_size > MAX_DIRECTORY_BYTES {
-            return Err(P4kError::ResourceLimit("embedded ZIP directory bytes"));
-        }
+        let loc = locate_central_directory(
+            &tail,
+            tail_offset,
+            |loc| {
+                if loc.cd_size > MAX_DIRECTORY_BYTES {
+                    return Err(P4kError::ResourceLimit("embedded ZIP directory bytes"));
+                }
+                Ok(())
+            },
+            |offset, header| {
+                pread_exact(&file, header, base + offset)?;
+                Ok(())
+            },
+        )?;
 
         let directory_start = base + loc.cd_offset;
         let mut directory = vec![0; loc.cd_size as usize];

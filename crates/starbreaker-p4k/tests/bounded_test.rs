@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use starbreaker_p4k::{MappedP4k, P4kError};
+use starbreaker_p4k::{EmbeddedZip, MappedP4k, P4kArchive, P4kError};
 
 const MEMBER: &str = "member";
 
@@ -45,6 +45,10 @@ fn zip(members: &[(&str, u16, &[u8], u32, u32)]) -> Vec<u8> {
 }
 
 fn with_zip(bytes: &[u8], test: impl FnOnce(&MappedP4k) + std::panic::UnwindSafe) {
+    with_zip_file(bytes, |path| test(&MappedP4k::open(path).unwrap()));
+}
+
+fn with_zip_file(bytes: &[u8], test: impl FnOnce(&std::path::Path) + std::panic::UnwindSafe) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "starbreaker-bounded-{}-{}.p4k",
@@ -52,7 +56,7 @@ fn with_zip(bytes: &[u8], test: impl FnOnce(&MappedP4k) + std::panic::UnwindSafe
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&path, bytes).unwrap();
-    let result = std::panic::catch_unwind(|| test(&MappedP4k::open(&path).unwrap()));
+    let result = std::panic::catch_unwind(|| test(&path));
     std::fs::remove_file(path).unwrap();
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
@@ -152,4 +156,115 @@ fn bounded_zip_checks_zstd_window() {
             assert!(matches!(result, Err(P4kError::ResourceLimit("Zstd window bytes"))), "{result:?}");
         });
     }
+}
+
+fn assert_zip_member(bytes: &[u8]) {
+    assert!(P4kArchive::from_bytes(bytes).unwrap().entry(MEMBER).is_some());
+    // Exercise member-relative offsets, including the CIG padding boundary.
+    let prefix = b"host prefix";
+    let host = [prefix.as_slice(), bytes].concat();
+    with_zip_file(&host, |path| {
+        let embedded = EmbeddedZip::open(
+            std::fs::File::open(path).unwrap(),
+            prefix.len() as u64,
+            bytes.len() as u64,
+        ).unwrap();
+        assert_eq!(embedded.entries()[0].name, MEMBER);
+    });
+    with_zip(bytes, |archive| assert!(archive.entry(MEMBER).is_some()));
+}
+
+#[test]
+fn zip_comment_footer_candidates_require_directory_framing() {
+    let valid = zip(&[(MEMBER, 0, b"x", 1, 1)]);
+    let empty = zip(&[]);
+    let mut invalid_range = empty.clone();
+    invalid_range[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut wrong_signature = empty.clone();
+    wrong_signature[10..12].copy_from_slice(&1u16.to_le_bytes());
+    wrong_signature[12..16].copy_from_slice(&46u32.to_le_bytes());
+    wrong_signature[16..20].copy_from_slice(&(valid.len() as u32).to_le_bytes());
+    let wrong_signature = [&[0; 46][..], &wrong_signature].concat();
+    for comment in [empty, invalid_range, wrong_signature] {
+        let mut bytes = valid.clone();
+        let comment_length = bytes.len() - size_of::<u16>();
+        bytes[comment_length..].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+        bytes.extend(comment);
+        assert_zip_member(&bytes);
+    }
+}
+
+fn zip64_with_comment(comment_len: u16, padding: usize) -> Vec<u8> {
+    let mut bytes = zip(&[(MEMBER, 0, b"x", 1, 1)]);
+    let mut eocd = bytes.split_off(bytes.len() - 22);
+    let dir_size = u32::from_le_bytes(eocd[12..16].try_into().unwrap());
+    let dir_offset = u32::from_le_bytes(eocd[16..20].try_into().unwrap());
+    // Place synthetic space before the directory to align the padded archive.
+    let unpadded_len = bytes.len() + 56 + 20 + eocd.len() + usize::from(comment_len);
+    let gap = if padding == 0 { 0 } else { (4096 - (unpadded_len + padding) % 4096) % 4096 };
+    bytes.splice(dir_offset as usize..dir_offset as usize, std::iter::repeat_n(0, gap));
+    let record_offset = bytes.len() as u64;
+    let mut record = [0; 56];
+    record[..4].copy_from_slice(b"PK\x06\x06");
+    record[4..12].copy_from_slice(&44u64.to_le_bytes());
+    record[24..32].copy_from_slice(&1u64.to_le_bytes());
+    record[32..40].copy_from_slice(&1u64.to_le_bytes());
+    record[40..48].copy_from_slice(&u64::from(dir_size).to_le_bytes());
+    record[48..56].copy_from_slice(&(u64::from(dir_offset) + gap as u64).to_le_bytes());
+    bytes.extend(record);
+    let mut locator = [0; 20];
+    locator[..4].copy_from_slice(b"PK\x06\x07");
+    locator[8..16].copy_from_slice(&record_offset.to_le_bytes());
+    locator[16..20].copy_from_slice(&1u32.to_le_bytes());
+    bytes.extend(locator);
+    eocd[8..12].fill(0xff);
+    eocd[20..22].copy_from_slice(&comment_len.to_le_bytes());
+    bytes.extend(eocd);
+    bytes.resize(bytes.len() + usize::from(comment_len), b'x');
+    bytes.resize(bytes.len() + padding, 0);
+    bytes
+}
+
+#[test]
+fn zip64_max_comment_with_and_without_cig_padding() {
+    for padding in [0, 4095] {
+        assert_zip_member(&zip64_with_comment(u16::MAX, padding));
+    }
+}
+
+#[test]
+fn invalid_zip64_locator_does_not_fall_back_to_local_headers() {
+    let mut bytes = zip64_with_comment(0, 0);
+    let locator_offset = bytes.len() - 22 - 20;
+    bytes[locator_offset..locator_offset + 4].fill(0);
+    assert!(matches!(P4kArchive::from_bytes(&bytes), Err(P4kError::ArchiveBounds(_))));
+    with_zip_file(&bytes, |path| {
+        assert!(matches!(MappedP4k::open(path), Err(P4kError::ArchiveBounds(_))));
+        assert!(matches!(
+            EmbeddedZip::open(std::fs::File::open(path).unwrap(), 0, bytes.len() as u64),
+            Err(P4kError::ArchiveBounds(_))
+        ));
+    });
+}
+
+#[test]
+fn zip64_padding_requires_zero_bytes_at_a_member_block_boundary() {
+    let mut bytes = zip64_with_comment(7, 4095);
+    let size = bytes.len() as u64;
+    bytes[size as usize - 1] = 1;
+    with_zip_file(&bytes, |path| {
+        assert!(matches!(MappedP4k::open(path), Err(P4kError::EocdNotFound)));
+        assert!(matches!(
+            EmbeddedZip::open(std::fs::File::open(path).unwrap(), 0, size - 1),
+            Err(P4kError::EocdNotFound)
+        ));
+    });
+}
+
+#[test]
+fn zip64_stale_locator_offset_uses_complete_record() {
+    let mut bytes = zip64_with_comment(0, 0);
+    let locator_offset = bytes.len() - 22 - 20;
+    bytes[locator_offset + 8..locator_offset + 16].fill(0);
+    assert_zip_member(&bytes);
 }

@@ -12,6 +12,7 @@ use crate::crypto;
 use crate::embedded::{checked_end, payload_offset};
 use crate::error::P4kError;
 use crate::types::*;
+use crate::zip_footer::{CdLocation, ZIP_TAIL_BYTES, locate_central_directory};
 
 /// A single entry in a P4k archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,15 +365,6 @@ pub(crate) type CentralDirectory = (
 // while bounding the host read independently of the archive's physical size.
 const MAX_HOST_ZIP_DIRECTORY_BYTES: u64 = 640 * 1024 * 1024;
 
-/// Location of the central directory within an archive.
-pub(crate) struct CdLocation {
-    pub total_entries: u64,
-    pub cd_offset: u64,
-    pub cd_size: u64,
-    pub is_zip64: bool,
-    pub footer_offset: u64,
-}
-
 impl CdLocation {
     fn check_host_budget(&self) -> Result<(), P4kError> {
         if self.total_entries > crate::MAX_HOST_ENTRIES {
@@ -382,88 +374,6 @@ impl CdLocation {
             return Err(P4kError::ResourceLimit("host ZIP directory bytes"));
         }
         Ok(())
-    }
-}
-
-/// Locate the central directory from the tail of an archive.
-///
-/// `tail_data` is the last N bytes of the file.
-/// `tail_file_offset` is the absolute file offset where `tail_data` starts.
-pub(crate) fn locate_central_directory(
-    tail_data: &[u8],
-    tail_file_offset: u64,
-) -> Result<CdLocation, P4kError> {
-    let (eocd_offset, eocd) = find_eocd(tail_data, tail_file_offset)?;
-
-    let is_zip64 = eocd.is_zip64();
-
-    if is_zip64 {
-        let locator_offset = find_zip64_locator(tail_data, eocd_offset)?;
-        let mut loc_reader = SpanReader::new(&tail_data[locator_offset..eocd_offset]);
-        let locator = loc_reader.read_type::<Zip64Locator>()?;
-
-        if locator.signature != ZIP64_LOCATOR_SIGNATURE {
-            return Err(P4kError::InvalidSignature {
-                expected: ZIP64_LOCATOR_SIGNATURE,
-                got: locator.signature,
-            });
-        }
-
-        // eocd64_offset is absolute — convert to buffer-relative
-        let eocd64_abs = locator.eocd64_offset;
-        // CryEngine archives can carry a stale ZIP64 locator. Only accept a
-        // complete record before the locator, including on the fallback path.
-        let sig = EOCD64_SIGNATURE.to_le_bytes();
-        let record = |offset: usize| {
-            let available = tail_data[..locator_offset].get(offset..)?;
-            let mut reader = SpanReader::new(available);
-            let footer = reader.read_type::<Eocd64Record>().ok()?;
-            let prefix_size = size_of::<u32>() + size_of::<u64>();
-            let declared_size = usize::try_from(footer.size_of_record).ok()?;
-            let record_size = prefix_size.checked_add(declared_size)?;
-            (footer.signature == EOCD64_SIGNATURE
-                && (size_of::<Eocd64Record>()..=available.len()).contains(&record_size))
-            .then_some(offset)
-        };
-        let eocd64_rel = eocd64_abs
-            .checked_sub(tail_file_offset)
-            .and_then(|offset| usize::try_from(offset).ok())
-            .and_then(record)
-            .or_else(|| {
-                tail_data[..locator_offset]
-                    .windows(sig.len())
-                    .enumerate()
-                    .rev()
-                    .find_map(|(offset, bytes)| {
-                        if bytes == sig { record(offset) } else { None }
-                    })
-            })
-            .ok_or(P4kError::ArchiveBounds("invalid ZIP64 footer"))?;
-        let mut eocd64_reader = SpanReader::new_at(tail_data, eocd64_rel);
-        let eocd64 = eocd64_reader.read_type::<Eocd64Record>()?;
-
-        if eocd64.signature != EOCD64_SIGNATURE {
-            return Err(P4kError::InvalidSignature {
-                expected: EOCD64_SIGNATURE,
-                got: eocd64.signature,
-            });
-        }
-
-        Ok(CdLocation {
-            total_entries: eocd64.total_entries,
-            cd_offset: eocd64.central_directory_offset,
-            cd_size: eocd64.central_directory_size,
-            is_zip64: true,
-            footer_offset: tail_file_offset + eocd64_rel as u64,
-        })
-    } else {
-        Ok(CdLocation {
-            total_entries: eocd.total_entries as u64,
-            cd_offset: eocd.central_directory_offset as u64,
-            cd_size: eocd.central_directory_size as u64,
-            is_zip64: false,
-            footer_offset: tail_file_offset + eocd_offset as u64,
-        })
     }
 }
 
@@ -638,8 +548,11 @@ pub(crate) fn parse_central_directory(
         )?;
         return build_archive_indexes(entries);
     }
-    let loc = locate_central_directory(data, 0)?;
-    loc.check_host_budget()?;
+    let loc = locate_central_directory(data, 0, CdLocation::check_host_budget, |offset, header| {
+        let start = offset as usize;
+        header.copy_from_slice(&data[start..start + header.len()]);
+        Ok(())
+    })?;
     let end = checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
     let cd_data = &data[loc.cd_offset as usize..end as usize];
     parse_entries(cd_data, loc.total_entries, loc.is_zip64, progress).map(|(index, _)| index)
@@ -656,8 +569,7 @@ pub(crate) fn parse_central_directory_from_file(
     let file_len = file.seek(SeekFrom::End(0))?;
 
     // Read the tail of the file to find EOCD/EOCD64 structures.
-    // Max EOCD search window: 22 (EOCD) + 65535 (comment) + 56 (EOCD64) + 20 (locator)
-    let tail_size = file_len.min(22 + 65535 + 56 + 20) as usize;
+    let tail_size = file_len.min(ZIP_TAIL_BYTES as u64) as usize;
     let tail_offset = file_len - tail_size as u64;
     file.seek(SeekFrom::Start(tail_offset))?;
     let mut tail = vec![0u8; tail_size];
@@ -668,8 +580,11 @@ pub(crate) fn parse_central_directory_from_file(
         return Ok((build_archive_indexes(entries)?, Some(data_end)));
     }
 
-    let loc = locate_central_directory(&tail, tail_offset)?;
-    loc.check_host_budget()?;
+    let loc = locate_central_directory(&tail, tail_offset, CdLocation::check_host_budget, |offset, header| {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(header)?;
+        Ok(())
+    })?;
 
     // Read the central directory entries
     checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
@@ -685,58 +600,6 @@ pub(crate) fn parse_central_directory_from_file(
 
     let (index, complete) = parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)?;
     Ok((index, complete.then_some(loc.cd_offset)))
-}
-
-/// Find a complete EOCD whose comment ends at EOF or before CIG ZIP64 padding.
-fn find_eocd(data: &[u8], tail_offset: u64) -> Result<(usize, &EocdRecord), P4kError> {
-    let record_size = size_of::<EocdRecord>();
-    let last_offset = data.len().checked_sub(record_size).ok_or(P4kError::EocdNotFound)?;
-    let first_offset = last_offset.saturating_sub(usize::from(u16::MAX));
-
-    // LIVE Data.p4k zero-fills the last 4 KiB block after the ZIP64 comment.
-    const CIG_ZIP64_BLOCK_BYTES: usize = 4096;
-    let archive_end = tail_offset + data.len() as u64;
-    let zero_padding = if archive_end.is_multiple_of(CIG_ZIP64_BLOCK_BYTES as u64) {
-        data.iter().rev().take(CIG_ZIP64_BLOCK_BYTES - 1).take_while(|&&byte| byte == 0).count()
-    } else {
-        0
-    };
-    let mut padded = None;
-    for offset in (first_offset..=last_offset).rev() {
-        if !data[offset..].starts_with(&EOCD_MAGIC) {
-            continue;
-        }
-        let eocd = SpanReader::new_at(data, offset).read_type::<EocdRecord>()?;
-        let trailing = last_offset - offset;
-        let comment = usize::from(eocd.comment_length);
-        if comment == trailing {
-            return Ok((offset, eocd));
-        }
-        if eocd.is_zip64() && comment < trailing && trailing - comment <= zero_padding {
-            padded.get_or_insert((offset, eocd));
-        }
-    }
-
-    padded.ok_or(P4kError::EocdNotFound)
-}
-
-/// Search backward from the EOCD for the ZIP64 locator.
-fn find_zip64_locator(data: &[u8], eocd_offset: usize) -> Result<usize, P4kError> {
-    let magic = ZIP64_LOCATOR_SIGNATURE.to_le_bytes();
-    // The locator is typically right before the EOCD. Require the entire
-    // locator to fit before that record, even when searching farther back.
-    let search_start = eocd_offset.saturating_sub(22 + 65535);
-    let search_end = eocd_offset
-        .checked_sub(size_of::<Zip64Locator>())
-        .ok_or(P4kError::EocdNotFound)?;
-
-    for i in (search_start..=search_end).rev() {
-        if data[i..].starts_with(&magic) {
-            return Ok(i);
-        }
-    }
-
-    Err(P4kError::EocdNotFound)
 }
 
 /// Read a single central directory entry.
@@ -1286,33 +1149,6 @@ mod tests {
                 Err(P4kError::ResourceLimit(section)) if section == expected
             ));
         }
-    }
-
-    #[test]
-    fn zip64_footer_accepts_only_zero_padding_to_block_boundary() {
-        // Synthetic ZIP64 tail with a nonempty comment and a padded final block.
-        let mut tail = vec![0; 4096];
-        tail[..4].copy_from_slice(&EOCD_MAGIC);
-        tail[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
-        let comment = b"comment";
-        let record_size = size_of::<EocdRecord>();
-        tail[record_size - 2..record_size].copy_from_slice(&(comment.len() as u16).to_le_bytes());
-        tail[record_size..record_size + comment.len()].copy_from_slice(comment);
-
-        assert_eq!(find_eocd(&tail, 4096).unwrap().0, 0);
-        assert!(matches!(find_eocd(&tail, 4095), Err(P4kError::EocdNotFound)));
-        tail[record_size + comment.len()] = 1;
-        assert!(matches!(find_eocd(&tail, 4096), Err(P4kError::EocdNotFound)));
-    }
-
-    #[test]
-    fn zip64_locator_must_fit_before_eocd() {
-        let mut tail = [0; size_of::<Zip64Locator>() + size_of::<EocdRecord>()];
-        let eocd = size_of::<Zip64Locator>();
-        tail[1..5].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
-        assert!(find_zip64_locator(&tail, eocd).is_err());
-        tail[..4].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
-        assert_eq!(find_zip64_locator(&tail, eocd).unwrap(), 0);
     }
 
     #[test]

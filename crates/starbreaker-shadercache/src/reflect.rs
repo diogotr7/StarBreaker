@@ -324,6 +324,19 @@ pub fn reflect(spirv: &[u8]) -> Result<Reflection, ShaderCacheError> {
         .chunks_exact(4)
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
+    // SPIR-V instructions follow the five-word header. The upper 16 bits
+    // of each instruction's first word contain its total word count.
+    const HEADER_WORDS: usize = 5;
+    let mut offset = HEADER_WORDS;
+    while let Some(&instruction) = words.get(offset) {
+        let count = (instruction >> 16) as usize;
+        if count == 0 || count > words.len() - offset {
+            return Err(ShaderCacheError::SpirvParse(format!(
+                "invalid SPIR-V instruction length {count} at word {offset}"
+            )));
+        }
+        offset += count;
+    }
     let module = rspirv::dr::load_words(words.into_iter())
         .map_err(|e| ShaderCacheError::SpirvParse(format!("{e:?}")))?;
 
