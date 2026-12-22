@@ -48,6 +48,16 @@ fn with_zip(bytes: &[u8], test: impl FnOnce(&MappedP4k) + std::panic::UnwindSafe
     with_zip_file(bytes, |path| test(&MappedP4k::open(path).unwrap()));
 }
 
+fn stored_zip(name: &str, payload: &[u8]) -> Vec<u8> {
+    let size = payload.len() as u32;
+    let mut bytes = zip(&[(name, 0, payload, size, size)]);
+    // Embedded reads check the local header against the central directory.
+    bytes[..4].copy_from_slice(b"PK\x03\x04");
+    bytes[18..22].copy_from_slice(&size.to_le_bytes());
+    bytes[22..26].copy_from_slice(&size.to_le_bytes());
+    bytes
+}
+
 fn with_zip_file(bytes: &[u8], test: impl FnOnce(&std::path::Path) + std::panic::UnwindSafe) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
@@ -340,9 +350,8 @@ fn zip64_stale_count_preserves_bounded_datacore_member_reads() {
 #[test]
 fn zip64_stale_count_preserves_embedded_archive_reads() {
     let member = "embedded.pak";
-    let inner = zip(&[(MEMBER, 0, b"x", 1, 1)]);
-    let size = inner.len() as u32;
-    let host = zip64(zip(&[(member, 0, &inner, size, size)]), 2, 0, 0);
+    let inner = stored_zip(MEMBER, b"x");
+    let host = zip64(stored_zip(member, &inner), 2, 0, 0);
     with_zip(&host, |archive| {
         let embedded = archive.open_embedded_zip(archive.entry(member).unwrap()).unwrap();
         assert_eq!(embedded.entries()[0].name, MEMBER);
