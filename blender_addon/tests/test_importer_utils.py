@@ -320,6 +320,18 @@ class TestSubmaterialsByName(unittest.TestCase):
         )
         self.assertEqual(mapping, [1, 2, 3, 17])
 
+    def test_native_slot_names_match_trimmed_sidecar_names(self) -> None:
+        sidecar = _make_sidecar((4, "Seat Fabric "), (8, "Console Panel"))
+        mapping = slot_mtl_ids(
+            [None, None, None],
+            None,
+            ["test_mtl_Seat Fabric _01", "test_mtl_console panel _02", "test_mtl_Missing _04"],
+            _unique_submaterials_by_name(sidecar),
+            _submaterials_by_name(sidecar),
+        )
+
+        self.assertEqual(mapping, [4, 8, None])
+
     def test_generated_decal_host_clone_slot_has_no_mtl_id(self) -> None:
         # WOR-1549: a relief clone is a copy of its host material, so it carries the
         # host's recorded .mtl ID. Its slot is generated, not authored: mapping it to

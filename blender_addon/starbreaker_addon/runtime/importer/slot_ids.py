@@ -75,7 +75,7 @@ def _index_by_name(
 ) -> int | None:
     if not name:
         return None
-    canonical = _canonical_source_name(name)
+    canonical = _canonical_source_name(name).strip()
     record = by_name.get(canonical)
     if record is not None:
         return record.index
