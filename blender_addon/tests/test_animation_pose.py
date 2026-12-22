@@ -198,6 +198,18 @@ class AnimationPoseTests(unittest.TestCase):
         decoded = self.package_ops._decode_animation_position([1.0, 2.0, 3.0], "legacy")
         self.assertEqual(decoded, (1.0, -3.0, 2.0))
 
+    def test_versioned_mesh_asset_preserves_exact_skeleton_match(self) -> None:
+        score = self.package_ops._asset_stem_score
+        skeleton = "Objects/example.chr"
+        plain = score("Data/Objects/example_LOD0.blend", skeleton)
+        self.assertGreater(plain, score("Data/Objects/example_part_LOD0.blend", skeleton))
+        for suffix in ("_LOD0", "_LOD0__child"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(
+                    score(f"Data/Objects/example__m1-1234567890abcdef12345678{suffix}.blend", skeleton),
+                    score(f"Data/Objects/example{suffix}.blend", skeleton),
+                )
+
     def test_animation_overlap_warnings_detects_shared_channel_time_overlap(self) -> None:
         warnings = self.package_ops._animation_overlap_warnings(
             "landing_gear_extend",

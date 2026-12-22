@@ -3,7 +3,7 @@
 //!
 //! Phase 1 (mesh decomposition):
 //! - Extract meshes from `DecomposedInput::children`
-//! - Build material slots (empty, names-only)
+//! - Build material slots with their names and authored material IDs
 //! - Write individual `.blend` files to `Data/Objects/...` paths; an interior
 //!   asset is one flat mesh in scene axes, or (a CGA, `AssetSpace::InteriorRig`)
 //!   its NMC hierarchy under an `<asset>_scene_axes` node that turns it to scene axes
@@ -169,15 +169,26 @@ fn write_cycles_scene_props(out: &mut Vec<u8>, props: &CyclesSceneProps) {
     }
 }
 
-fn material_custom_properties(material_name: &str, materials: &Option<MtlFile>) -> Vec<(String, IdPropValue)> {
+struct BlendMaterialSlot {
+    name: String,
+    source_id: Option<u32>,
+}
+
+fn material_custom_properties(slot: &BlendMaterialSlot, materials: &Option<MtlFile>) -> Vec<(String, IdPropValue)> {
     let mut props = vec![(
         "starbreaker_material_identity".to_string(),
-        IdPropValue::String(material_name.to_string()),
+        IdPropValue::String(slot.name.clone()),
     )];
     if let Some(source_path) = materials.as_ref().and_then(|mtl| mtl.source_path.clone()) {
         props.push((
             "starbreaker_material_sidecar".to_string(),
             IdPropValue::String(source_path),
+        ));
+    }
+    if let Some(source_id) = slot.source_id {
+        props.push((
+            "starbreaker_source_material_id".to_string(),
+            IdPropValue::Int(source_id as i32),
         ));
     }
     props
@@ -189,6 +200,18 @@ fn package_scene_path(package_name: &str) -> String {
 
 fn package_path_depth(package_name: &str) -> usize {
     package_name.split('/').filter(|part| !part.is_empty()).count()
+}
+
+/// Keep Blender object names based on the authored geometry stem. The layout
+/// identity distinguishes library files, while animation matches the object names.
+fn native_asset_mesh_name(mesh_asset: &str) -> String {
+    let stem = mesh_asset.rsplit('/').next().unwrap_or(mesh_asset).trim_end_matches(".blend");
+    if let Some(source) = crate::native_material_layout_source_stem(stem) {
+        let lod = &stem[source.len() + crate::NATIVE_LAYOUT_MARKER.len() + crate::NATIVE_LAYOUT_DIGITS..];
+        format!("{source}{lod}")
+    } else {
+        stem.to_owned()
+    }
 }
 
 fn scene_library_blend_path(package_name: &str, mesh_asset: &str) -> String {
@@ -929,16 +952,15 @@ pub fn write_decomposed_export_blend(
     let mut mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     let mut child_mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     
-    let root_mesh_asset = crate::decomposed::mesh_asset_relative_path(
-        p4k,
-        &input.geometry_path,
-        &input.entity_name,
-        opts.lod_level,
-        opts.format,
-    );
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn =
         crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let mesh_naming = crate::decomposed::MeshAssetNaming::new(
+        p4k, opts, &paint_drawn, input.assembly_kind.as_deref(),
+    );
+    let root_mesh_asset = mesh_naming.path(
+        &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
+    );
     let root_material_view = crate::decomposed::build_decomposed_material_view(
         &input.root_mesh,
         input.root_materials.as_ref(),
@@ -958,12 +980,8 @@ pub fn write_decomposed_export_blend(
     );
     
     for child in &input.children {
-        let mesh_asset = crate::decomposed::mesh_asset_relative_path(
-            p4k,
-            &child.geometry_path,
-            &child.entity_name,
-            opts.lod_level,
-            opts.format,
+        let mesh_asset = mesh_naming.path(
+            &child.geometry_path, &child.entity_name, &child.material_path, child.materials.as_ref(), false,
         );
         let child_material_view = crate::decomposed::build_decomposed_material_view(
             &child.mesh,
@@ -994,12 +1012,12 @@ pub fn write_decomposed_export_blend(
     let scene_root_bones = input.root_bones.clone();
     let scene_bones_by_asset: HashMap<String, Vec<crate::skeleton::Bone>> =
         input.children.iter().filter(|child| !child.bones.is_empty()).map(|child| {
-                let asset = crate::decomposed::mesh_asset_relative_path(
-                    p4k,
+                let asset = mesh_naming.path(
                     &child.geometry_path,
                     &child.entity_name,
-                    opts.lod_level,
-                    opts.format,
+                    &child.material_path,
+                    child.materials.as_ref(),
+                    false,
                 );
                 (asset.to_ascii_lowercase(), child.bones.clone())
             })
@@ -1120,12 +1138,12 @@ pub fn write_decomposed_export_blend(
                 let mut interior_png_cache = PngCache::new();
                 load_interior_mesh_asset(p4k, entry, &interior_mesh_opts, &mut interior_png_cache)
             })?;
-        let mesh_asset = crate::decomposed::mesh_asset_relative_path(
-            p4k,
+        let mesh_asset = mesh_naming.path(
             &entry.cgf_path,
             &entry.name,
-            opts.lod_level,
-            opts.format,
+            entry.material_path.as_deref().unwrap_or_default(),
+            loaded.1.as_ref(),
+            true,
         );
         let material_view = crate::decomposed::build_decomposed_material_view(
             &loaded.0,
@@ -1269,12 +1287,7 @@ pub fn write_decomposed_export_blend(
                 continue;
             }
             // Extract mesh name from path for Blender object naming
-            let mesh_name = blend_path
-                .split('/')
-                .last()
-                .unwrap_or("mesh")
-                .trim_end_matches(".blend")
-                .to_string();
+            let mesh_name = native_asset_mesh_name(&blend_path);
             let blend_key = blend_path.to_ascii_lowercase();
             blend_asset_jobs.push(BlendAssetJob {
                 blend_path,
@@ -1328,12 +1341,7 @@ pub fn write_decomposed_export_blend(
             if let Some(vertex_groups) = mesh_vertex_groups.get(&original_key).cloned() {
                 mesh_vertex_groups.insert(override_key.clone(), vertex_groups);
             }
-            let mesh_name = override_path
-                .split('/')
-                .last()
-                .unwrap_or("mesh")
-                .trim_end_matches(".blend")
-                .to_string();
+            let mesh_name = native_asset_mesh_name(&override_path);
             blend_asset_jobs.push(BlendAssetJob {
                 blend_path: override_path.clone(),
                 mesh_name,
@@ -1391,13 +1399,7 @@ pub fn write_decomposed_export_blend(
         .collect::<HashSet<_>>();
     for instance in &manifest_instances {
         if scheduled_blend_assets.insert(instance.mesh_asset.to_ascii_lowercase()) {
-            let mesh_name = instance
-                .mesh_asset
-                .split('/')
-                .last()
-                .unwrap_or("mesh")
-                .trim_end_matches(".blend")
-                .to_string();
+            let mesh_name = native_asset_mesh_name(&instance.mesh_asset);
             blend_asset_jobs.push(BlendAssetJob {
                 blend_path: instance.mesh_asset.clone(),
                 mesh_name,
@@ -1636,7 +1638,7 @@ pub fn write_decomposed_export_blend(
 /// - UVMap (CORNER / FLOAT2) — when mesh.uvs is Some
 /// - Color (CORNER / BYTE_COLOR) — when mesh.colors is Some
 /// - Vertex groups — when vertex_groups is Some
-fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::MtlFile>) -> (Vec<String>, Vec<usize>) {
+fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::MtlFile>) -> (Vec<BlendMaterialSlot>, Vec<usize>) {
     let source_stem = materials
         .as_ref()
         .and_then(|mtl| mtl.source_path.as_deref())
@@ -1648,11 +1650,14 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
         .unwrap_or(name);
 
     if mesh.submeshes.is_empty() {
-        return (vec![format!("{source_stem}_mtl_material_0_00")], Vec::new());
+        return (
+            vec![BlendMaterialSlot { name: format!("{source_stem}_mtl_material_0_00"), source_id: None }],
+            Vec::new(),
+        );
     }
 
     let mut slot_by_material_id: HashMap<u32, usize> = HashMap::new();
-    let mut material_names = Vec::new();
+    let mut material_slots = Vec::new();
     let mut submesh_slots = Vec::with_capacity(mesh.submeshes.len());
 
     for (submesh_index, submesh) in mesh.submeshes.iter().enumerate() {
@@ -1671,13 +1676,16 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
                     .map(|mat| mat.name.clone())
             })
             .unwrap_or_else(|| format!("material_{submesh_index}"));
-        let slot = material_names.len();
-        material_names.push(format!("{source_stem}_mtl_{base_name}_0{}", submesh.material_id));
+        let slot = material_slots.len();
+        material_slots.push(BlendMaterialSlot {
+            name: format!("{source_stem}_mtl_{base_name}_0{}", submesh.material_id),
+            source_id: submesh.source_material_id,
+        });
         slot_by_material_id.insert(submesh.material_id, slot);
         submesh_slots.push(slot);
     }
 
-    (material_names, submesh_slots)
+    (material_slots, submesh_slots)
 }
 
 /// `bones` is the mesh's skeleton (bind pose): on the flat path it becomes an
@@ -1749,8 +1757,7 @@ fn mesh_to_blend_flat(
     let totpoly = polys.faces();
     let (edge_verts, corner_edges) = polygon_edge_topology(polys.corner_verts(), polys.offsets());
     let totedge = edge_verts.len();
-    let (material_names, submesh_material_slots) = blend_material_slots(name, mesh, materials);
-    let mat_slots = material_names.len() as i16;
+    let (material_slots, submesh_material_slots) = blend_material_slots(name, mesh, materials);
 
     let mut ptrs = PtrAlloc::new(0x1000);
 
@@ -1761,10 +1768,10 @@ fn mesh_to_blend_flat(
     let mesh_mat_ptr   = ptrs.alloc();
     let obj_mat_ptr    = ptrs.alloc();
     let obj_matbits_ptr = ptrs.alloc();
-    let material_ptrs: Vec<u64> = (0..material_names.len()).map(|_| ptrs.alloc()).collect();
-    let material_idprops = material_names
+    let material_ptrs: Vec<u64> = (0..material_slots.len()).map(|_| ptrs.alloc()).collect();
+    let material_idprops = material_slots
         .iter()
-        .map(|material_name| allocate_idprop_blocks(&mut ptrs, material_custom_properties(material_name, materials)))
+        .map(|slot| allocate_idprop_blocks(&mut ptrs, material_custom_properties(slot, materials)))
         .collect::<Vec<_>>();
     let scene_ptr      = ptrs.alloc();
     let view_layer_ptr = ptrs.alloc();
@@ -1908,8 +1915,9 @@ fn mesh_to_blend_flat(
     let mut material_indices = polys.faces_of(&triangle_materials);
     // A POM decal face bound to the host under it moves to a split slot that
     // repeats the decal material (decal_host, WOR-2500).
+    let source_ids = material_slots.iter().map(|slot| slot.source_id).collect::<Vec<_>>();
     let decal_host = decal_host::DecalHostLayers::allocate(
-        &mut ptrs, mesh, &polys, materials, &triangle_materials, mat_slots as usize, parts,
+        &mut ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts,
     );
     let mut mesh_slot_ptrs = material_ptrs.clone();
     if let Some(split) = &decal_host {
@@ -2159,13 +2167,13 @@ fn mesh_to_blend_flat(
         deform_groups::write_deform_groups(&mut out, groups, ptrs);
     }
 
-    for ((material_ptr, material_props), material_name) in material_ptrs
+    for ((material_ptr, material_props), slot) in material_ptrs
         .iter()
         .zip(material_idprops.iter())
-        .zip(material_names.iter())
+        .zip(material_slots.iter())
     {
         let material_data = build_material_with_node_tree_and_properties(
-            material_name,
+            &slot.name,
             0,
             material_props.as_ref().map(|props| props.root_ptr).unwrap_or(0),
         );
@@ -3041,6 +3049,7 @@ fn allocate_mesh_block(
     vertex_groups: Option<&Vec<VertexGroup>>,
     submesh_slot_by_material_id: &HashMap<u32, usize>,
     mut material_slot_indices: Vec<usize>,
+    material_slots: &[BlendMaterialSlot],
     materials: &Option<crate::mtl::MtlFile>,
     parts: Option<&[u32]>,
 ) -> Result<MeshBlockData, Error> {
@@ -3146,8 +3155,9 @@ fn allocate_mesh_block(
     }
     let mut material_indices = polys.faces_of(&triangle_materials);
     // POM decal faces bound to a host move to split slots (decal_host, WOR-2500).
+    let source_ids = material_slot_indices.iter().map(|&slot| material_slots[slot].source_id).collect::<Vec<_>>();
     let decal_host = decal_host::DecalHostLayers::allocate(
-        ptrs, mesh, &polys, materials, &triangle_materials, material_slot_indices.len(), parts,
+        ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts,
     );
     if let Some(split) = &decal_host {
         material_indices = split.material_indices().to_vec();
@@ -3391,7 +3401,7 @@ fn mesh_to_blend_hierarchy(
     vertex_groups: Option<&Vec<VertexGroup>>,
     parts: Option<&[u32]>,
 ) -> Result<Vec<u8>, Error> {
-    let (material_names, full_submesh_slots) = blend_material_slots(name, mesh, materials);
+    let (material_slots, full_submesh_slots) = blend_material_slots(name, mesh, materials);
     let mut submesh_slot_by_material_id = HashMap::new();
     for (submesh, slot) in mesh.submeshes.iter().zip(full_submesh_slots.iter().copied()) {
         submesh_slot_by_material_id.entry(submesh.material_id).or_insert(slot);
@@ -3460,6 +3470,7 @@ fn mesh_to_blend_hierarchy(
                         object.vertex_groups.as_ref(),
                         &local_slot_by_material_id,
                         material_slot_indices,
+                        &material_slots,
                         materials,
                         object.parts.as_deref(),
                     )
@@ -3482,6 +3493,7 @@ fn mesh_to_blend_hierarchy(
             None,
             &local_slot_by_material_id,
             material_slot_indices,
+            &material_slots,
             materials,
             None,
         )?;
@@ -3489,10 +3501,10 @@ fn mesh_to_blend_hierarchy(
     } else {
         None
     };
-    let material_ptrs = (0..material_names.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
-    let material_idprops = material_names
+    let material_ptrs = (0..material_slots.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
+    let material_idprops = material_slots
         .iter()
-        .map(|material_name| allocate_idprop_blocks(&mut ptrs, material_custom_properties(material_name, materials)))
+        .map(|slot| allocate_idprop_blocks(&mut ptrs, material_custom_properties(slot, materials)))
         .collect::<Vec<_>>();
     let scene_ptr = ptrs.alloc();
     let view_layer_ptr = ptrs.alloc();
@@ -3688,13 +3700,13 @@ fn mesh_to_blend_hierarchy(
         }
     }
 
-    for ((material_ptr, material_props), material_name) in material_ptrs
+    for ((material_ptr, material_props), slot) in material_ptrs
         .iter()
         .zip(material_idprops.iter())
-        .zip(material_names.iter())
+        .zip(material_slots.iter())
     {
         let material_data = build_material_with_node_tree_and_properties(
-            material_name,
+            &slot.name,
             0,
             material_props.as_ref().map(|props| props.root_ptr).unwrap_or(0),
         );
@@ -4945,6 +4957,18 @@ mod tests_package_paths {
     }
 
     #[test]
+    fn versioned_native_path_preserves_the_blender_object_stem() {
+        assert_eq!(
+            super::native_asset_mesh_name("Data/Test/hull__m1-aedf92add48f36bc0a91a280_LOD0.blend"),
+            "hull_LOD0",
+        );
+        assert_eq!(
+            super::native_asset_mesh_name("Data/Test/hull__m1-aedf92add48f36bc0a91a280_LOD0__child.blend"),
+            "hull_LOD0__child",
+        );
+    }
+
+    #[test]
     fn scene_library_path_for_top_level_package() {
         assert_eq!(
             scene_library_blend_path("DRAK Buccaneer_LOD0_TEX0", "Data/Objects/test.blend"),
@@ -4984,7 +5008,7 @@ pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
 mod face_zones;
-mod decal_host;
+pub(crate) mod decal_host;
 mod decal_host_cut_path;
 mod decal_host_polygon;
 mod decal_host_split;

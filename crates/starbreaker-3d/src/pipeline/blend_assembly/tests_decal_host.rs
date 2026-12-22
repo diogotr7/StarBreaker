@@ -148,9 +148,42 @@ fn colour_is_interpolated_in_linear_space() {
     assert_eq!(interpolate_color([[0; 4], [255; 4], [0; 4]], [2.0, -1.0, 0.0]), [0; 4]);
 }
 
+fn scene_with_authored_slots() -> Mesh {
+    let mut mesh = scene();
+    for (submesh, source_id) in mesh.submeshes.iter_mut().zip([4, 9, 12]) {
+        submesh.source_material_id = Some(source_id);
+    }
+    mesh
+}
+
+/// Read the emitted properties from the native file, including the DATA block
+/// immediately after the host material ID array's property block.
+fn assert_authored_decal_metadata(bytes: &[u8], expected_hosts: &[i32]) {
+    let authored_key = b"starbreaker_source_material_id\0";
+    let ids = bytes
+        .windows(authored_key.len())
+        .enumerate()
+        .filter(|&(_, value)| value == authored_key)
+        .map(|(offset, _)| {
+            // The name starts at byte 20 and the integer value at byte 120.
+            let value = offset - 20 + 120;
+            i32::from_le_bytes(bytes[value..value + 4].try_into().unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [4, 9, 12]);
+
+    let host_key = b"starbreaker_decal_host_material_ids\0";
+    let offset = bytes.windows(host_key.len()).position(|value| value == host_key).unwrap();
+    // Property name is at byte 20 of a 144-byte block, followed by a 32-byte header.
+    let array = offset - 20 + 144 + 32;
+    let expected = ints_data(expected_hosts);
+    assert_eq!(&bytes[array..array + expected.len()], expected.as_slice());
+}
+
 #[test]
 fn the_flat_writer_writes_the_split() {
-    let bytes = mesh_to_blend("decal_host", &scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    let bytes = mesh_to_blend("decal_host", &scene_with_authored_slots(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert_authored_decal_metadata(&bytes, &[-1, -1, -1, 4]);
     assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
     // The split slot repeats the decal material: four slots, three materials.
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
@@ -178,12 +211,32 @@ fn the_hierarchy_writer_writes_the_split() {
         properties: HashMap::new(),
     };
     let nmc = NodeMeshCombo { nodes: vec![node], material_indices: vec![0] };
-    let bytes = mesh_to_blend("decal_host", &scene(), &scene_mtl(), Some(&nmc), None, &[], &[]).unwrap();
+    let bytes = mesh_to_blend("decal_host", &scene_with_authored_slots(), &scene_mtl(), Some(&nmc), None, &[], &[]).unwrap();
+    assert_authored_decal_metadata(&bytes, &[-1, -1, -1, 4]);
     assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     let part = refs.iter().find(|r| r.object_name == "part").expect("the node mesh");
     assert_eq!(part.material_names.len(), 4, "{:?}", part.material_names);
     assert_eq!(part.material_names[3], part.material_names[1]);
+}
+
+#[test]
+fn two_split_slots_keep_one_decal_id_and_distinct_host_ids() {
+    use super::tests_decal_host_split::{first_scene, materials, DECAL};
+    let mut mesh = first_scene(false);
+    for (submesh, source_id) in mesh.submeshes.iter_mut().zip([4, 9, 12]) {
+        submesh.source_material_id = Some(source_id);
+    }
+    let entry = MeshDataEntry::new(mesh, materials(3, DECAL), None, AssetSpace::Entity);
+    let bytes = mesh_parts_to_blend(
+        "decal_host", &entry.mesh, &entry.materials, None, None, &[], &[], entry.parts.as_deref(),
+    ).unwrap();
+    assert_authored_decal_metadata(&bytes, &[-1, -1, -1, 4, 12]);
+    let refs = mesh_object_refs_from_blend_bytes(&bytes);
+    let names = &refs[0].material_names;
+    assert_eq!(names.len(), 5);
+    assert_eq!(names[3], names[1]);
+    assert_eq!(names[4], names[1]);
 }
 
 /// A mesh asset on disk is reused only when its cut marker says the cut

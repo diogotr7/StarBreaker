@@ -330,6 +330,19 @@ pub struct ExportedFile {
     pub kind: ExportedFileKind,
 }
 
+impl ExportedFile {
+    /// A versioned native mesh may have been rebuilt after a library content
+    /// check. A matching source timestamp alone cannot substitute the old file.
+    pub fn may_keep_existing_copy(&self) -> bool {
+        self.kind.may_keep_existing_copy()
+            && !(self.kind == ExportedFileKind::MeshAsset
+                && self.relative_path
+                    .strip_suffix(".blend")
+                    .and_then(crate::native_material_layout_source_stem)
+                    .is_some())
+    }
+}
+
 /// Result of exporting an entity record.
 pub struct ExportResult {
     /// The top-level export kind used for this result.
@@ -575,6 +588,26 @@ pub fn socpaks_to_decomposed_blend_with_progress<F>(
 where
     F: FnMut(SocpakExportProgress),
 {
+    socpaks_to_decomposed_blend_reusing_assets(
+        db, p4k, socpak_paths, export_name, opts, None, None, progress,
+    )
+}
+
+/// Export a socpak package with the same native-library reuse checks as an entity export.
+#[allow(clippy::too_many_arguments)]
+pub fn socpaks_to_decomposed_blend_reusing_assets<F>(
+    db: &Database,
+    p4k: &MappedP4k,
+    socpak_paths: &[String],
+    export_name: &str,
+    opts: &ExportOptions,
+    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
+    progress: &mut F,
+) -> Result<DecomposedExport, Error>
+where
+    F: FnMut(SocpakExportProgress),
+{
     use crate::decomposed::DecomposedInput;
     use crate::socpak;
 
@@ -677,7 +710,9 @@ where
         landing: None,
     };
 
-    write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+    write_decomposed_export_blend(
+        db, p4k, input, opts, None, existing_asset_paths, None, existing_asset_loader,
+    )
 }
 
 /// Socpak packages are decomposed exports; the mesh format is the caller's (`Blend` native assets, or `Glb` mesh

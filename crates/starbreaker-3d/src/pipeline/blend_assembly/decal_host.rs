@@ -48,6 +48,8 @@ use crate::types::Mesh;
 
 /// The mesh ID property: per mesh slot, the host slot of a split slot, or -1.
 pub(crate) const HOST_SLOTS_PROPERTY: &str = "starbreaker_decal_host_slots";
+/// Per mesh slot, the authored material ID of the bound host, or -1.
+const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// The mesh ID property that marks a mesh whose POM decal faces were cut
 /// along the host borders and bound to the host straight under them (WOR-2527);
 /// a mesh asset without it was bound by the older nearest-host rule.
@@ -417,10 +419,10 @@ impl DecalHostLayers {
         polys: &Polygons,
         materials: &Option<MtlFile>,
         material_indices: &[i32],
-        slot_count: usize,
+        source_ids: &[Option<u32>],
         parts: Option<&[u32]>,
     ) -> Option<Self> {
-        let plan = plan_split(mesh, materials, material_indices, slot_count, parts)?;
+        let plan = plan_split(mesh, materials, material_indices, source_ids.len(), parts)?;
         let mut values: Vec<(&'static str, i16, Vec<u8>)> = Vec::new();
         if let Some(uv) = &plan.host_uv {
             values.push((HOST_UV_LAYER, ATTR_TYPE_FLOAT2, floats2_data(&polys.corners(uv))));
@@ -445,10 +447,17 @@ impl DecalHostLayers {
                 data,
             })
             .collect();
+        let host_material_ids = plan.host_slots.iter().map(|&host| {
+            usize::try_from(host)
+                .ok()
+                .and_then(|slot| source_ids[slot])
+                .map_or(-1, |id| id as i32)
+        }).collect();
         let properties = allocate_idprop_blocks(
             ptrs,
             vec![
                 (HOST_SLOTS_PROPERTY.to_string(), IdPropValue::IntArray(plan.host_slots)),
+                (HOST_MATERIAL_IDS_PROPERTY.to_string(), IdPropValue::IntArray(host_material_ids)),
                 (HOST_CUT_PROPERTY.to_string(), IdPropValue::Int(HOST_CUT_VALUE)),
             ],
         )?;

@@ -872,6 +872,21 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 - **`starbreaker_decal_host_slots`** (mesh ID property, int array): one entry
   per mesh slot, the host slot of an extra slot, else -1. It is written on
   every mesh with a POM decal face, all -1 when nothing binds.
+- **Native library paths.** Decomposed entity libraries put a versioned
+  material layout ID before the LOD suffix. The ID covers the full source
+  material path, the ordered authored slots, hidden-face policy, and
+  decal and host-cut inputs. A library for an interior placement also has
+  its own identity because its mesh is written in a different space.
+  Consume the exact `mesh_asset` in the scene manifest. CHF character
+  outfit paths follow the separate character catalogue contract. Run a
+  full export before a UI-only refresh when a package's mesh references would
+  change or these libraries are missing.
+- **Authored IDs.** A native library's material datablock carries
+  `starbreaker_source_material_id` (int) when the submesh has an authored
+  material ID. Extra decal slots repeat the decal's material and keep its ID.
+  `starbreaker_decal_host_material_ids` (mesh ID property, int array) gives
+  the authored ID of the host at each extra slot. An entry is -1 when that
+  slot has no bound host with an authored ID.
 - **Corner layers**, written only when a face binds: `starbreaker_decal_host_uv`
   and `starbreaker_decal_host_uv2` (FLOAT2, Blender UV space) and
   `starbreaker_decal_host_color` (BYTE_COLOR), each present when the mesh has

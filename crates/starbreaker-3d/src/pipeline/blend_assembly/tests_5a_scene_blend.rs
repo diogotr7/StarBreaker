@@ -684,10 +684,10 @@ fn test_blend_material_slots_use_glb_style_names_and_deduplicate_ids() {
         test_submesh(7, "Painted_Metal", 6),
     ]);
 
-    let (names, submesh_slots) = blend_material_slots("fallback", &mesh, &None);
+    let (slots, submesh_slots) = blend_material_slots("fallback", &mesh, &None);
 
     assert_eq!(
-        names,
+        slots.into_iter().map(|slot| slot.name).collect::<Vec<_>>(),
         vec![
             "fallback_mtl_Decal_POM_03".to_string(),
             "fallback_mtl_Painted_Metal_07".to_string(),

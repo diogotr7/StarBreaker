@@ -3845,18 +3845,22 @@ def _normalized_bone_channels(clip: dict[str, Any]) -> dict[str, list[dict[str, 
     return normalized
 
 
+def _mesh_provenance_stem(value: str) -> str:
+    stem = Path(value.replace("\\", "/").lower()).stem
+    return re.sub(r"__m1-[0-9a-f]{24}(?=_lod[0-9]+(?:__child)?$)", "", stem)
+
+
 def _provenance_tokens(value: Any) -> set[str]:
     if not isinstance(value, str) or not value:
         return set()
-    text = value.replace("\\", "/").lower()
-    stem = Path(text).stem
+    stem = _mesh_provenance_stem(value)
     return {token for token in re.split(r"[^a-z0-9]+", stem) if len(token) > 1}
 
 
 def _asset_stem(value: Any) -> str | None:
     if not isinstance(value, str) or not value:
         return None
-    stem = Path(value.replace("\\", "/").lower()).stem
+    stem = _mesh_provenance_stem(value)
     while True:
         stripped = re.sub(r"_(?:lod|tex|mip)\d+$", "", stem)
         if stripped == stem:

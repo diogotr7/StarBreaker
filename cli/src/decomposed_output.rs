@@ -54,6 +54,60 @@ pub(crate) fn with_decomposed_export(
     Ok(())
 }
 
+/// Collect each mesh reference with its JSON pointer so moving a reference
+/// between instances cannot pass just because the same libraries are present.
+fn mesh_references(scene: &serde_json::Value) -> HashMap<String, &str> {
+    let mut references = HashMap::new();
+    let mut pending = vec![(String::new(), scene)];
+    while let Some((location, value)) = pending.pop() {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if let Some(path) = fields.get("mesh_asset").and_then(serde_json::Value::as_str) {
+                    references.insert(location.clone(), path);
+                }
+                pending.extend(
+                    fields.iter()
+                        .filter(|(_, child)| child.is_object() || child.is_array())
+                        .map(|(key, child)| {
+                            let key = key.replace('~', "~0").replace('/', "~1");
+                            (format!("{location}/{key}"), child)
+                        }),
+                );
+            }
+            serde_json::Value::Array(items) => pending.extend(items.iter().enumerate()
+                .map(|(index, child)| (format!("{location}/{index}"), child))),
+            _ => {}
+        }
+    }
+    references
+}
+
+/// A UI-only refresh leaves scene.blend untouched. Keep the library paths
+/// from the manifest published with it, even if other libraries are on disk.
+fn validate_ui_only_mesh_references(root: &Path, previous: &[u8], manifest: &[u8]) -> Result<()> {
+    let previous: serde_json::Value = serde_json::from_slice(previous).map_err(|error| {
+        CliError::InvalidInput(format!("Cannot read the package's existing scene manifest: {error}. Run a full export first."))
+    })?;
+    let scene: serde_json::Value = serde_json::from_slice(manifest)
+        .map_err(|error| CliError::InvalidInput(format!("invalid generated scene manifest: {error}")))?;
+    let references = mesh_references(&scene);
+    if references != mesh_references(&previous) {
+        return Err(CliError::InvalidInput(
+            "UI-only export would change the package's native mesh references. Run a full export first.".into(),
+        ));
+    }
+    for path in references.values() {
+        if path.strip_suffix(".blend").and_then(starbreaker_3d::native_material_layout_source_stem).is_some()
+            && !export_path::file(root, path, false)?.is_file()
+        {
+            return Err(CliError::NotFound(format!(
+                "UI-only export cannot publish missing native library {path:?}. Run a full export first."
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn staging_directory(parent: &Path) -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(".starbreaker-export-");
@@ -140,6 +194,15 @@ fn prepare_files(
     let scene = scene.ok_or_else(|| {
         CliError::NotFound(format!("decomposed export did not produce {scene_path}"))
     })?;
+    if opts.ui_only_files {
+        let (package, _) = scene_path.rsplit_once('/').expect("validated package path");
+        if export_path::file(root, &format!("{package}/scene.blend"), false)?.is_file() {
+            let previous = fs::read(&scene.2).map_err(|error| CliError::InvalidInput(format!(
+                "Cannot read the package's existing scene manifest: {error}. Run a full export first."
+            )))?;
+            validate_ui_only_mesh_references(root, &previous, &scene.0.bytes)?;
+        }
+    }
     let stage = |(file, source, target, streamed): (&starbreaker_3d::ExportedFile, PathBuf, PathBuf, bool)| {
         if streamed {
             if !export_path::file_exists(&source)? {
@@ -223,6 +286,76 @@ mod tests {
 
     fn exported(relative_path: &str, kind: starbreaker_3d::ExportedFileKind) -> starbreaker_3d::ExportedFile {
         starbreaker_3d::ExportedFile { relative_path: relative_path.into(), bytes: Vec::new(), kind }
+    }
+
+    #[test]
+    fn ui_only_update_of_native_package_requires_its_mesh_libraries() {
+        let root = tempfile::tempdir().unwrap();
+        let path = "Data/hull__m1-aedf92add48f36bc0a91a280_LOD0.blend";
+        let scene = serde_json::to_vec(&serde_json::json!({
+            "children": [{"mesh_asset": path}],
+        })).unwrap();
+        fs::create_dir(root.path().join("Data")).unwrap();
+        assert!(matches!(
+            validate_ui_only_mesh_references(root.path(), &scene, &scene),
+            Err(CliError::NotFound(_))
+        ));
+        fs::write(root.path().join(path), b"mesh").unwrap();
+        validate_ui_only_mesh_references(root.path(), &scene, &scene).unwrap();
+    }
+
+    #[test]
+    fn ui_only_update_rejects_changed_library_even_when_both_files_exist() {
+        use clap::Parser;
+        use starbreaker_3d::ExportedFileKind as Kind;
+
+        #[derive(Parser)]
+        struct Options {
+            #[command(flatten)]
+            export: ExportOpts,
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("output");
+        let archive = temp.path().join("source.p4k");
+        let mut eocd = [0; 22];
+        eocd[..4].copy_from_slice(b"PK\x05\x06");
+        fs::write(&archive, eocd).unwrap();
+        let p4k = MappedP4k::open(archive).unwrap();
+        let mut opts = Options::parse_from(["test"]).export;
+        opts.ui_only_files = true;
+
+        let manifest = "Packages/Ship/scene.json";
+        let native_scene = "Packages/Ship/scene.blend";
+        let old_library = "Data/hull_LOD0.blend";
+        let new_library = "Data/hull__m1-aedf92add48f36bc0a91a280_LOD0.blend";
+        let existing_files: [(&str, &[u8]); 3] = [
+            (native_scene, b"native scene"),
+            (old_library, b"old library"),
+            (new_library, b"new library"),
+        ];
+        for (path, bytes) in existing_files {
+            fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            fs::write(root.join(path), bytes).unwrap();
+        }
+        let scene = |path, ui_binding| serde_json::to_vec(&serde_json::json!({
+            "children": [{"mesh_asset": path, "ui_binding": ui_binding}],
+        })).unwrap();
+        let old_manifest = scene(old_library, "before");
+        fs::write(root.join(manifest), &old_manifest).unwrap();
+
+        let update = |path| {
+            with_decomposed_export(&root, manifest, &opts, &p4k, |_, _| {
+                let mut file = exported(manifest, Kind::PackageManifest);
+                file.bytes = scene(path, "after");
+                Ok(DecomposedExport { files: vec![file], streamed_paths: Default::default() })
+            })
+        };
+        assert!(matches!(update(new_library), Err(CliError::InvalidInput(message)) if message.contains("Run a full export")));
+        assert_eq!(fs::read(root.join(manifest)).unwrap(), old_manifest);
+        update(old_library).unwrap();
+        assert_eq!(fs::read(root.join(manifest)).unwrap(), scene(old_library, "after"));
+        assert_eq!(fs::read(root.join(native_scene)).unwrap(), b"native scene");
     }
 
     #[test]

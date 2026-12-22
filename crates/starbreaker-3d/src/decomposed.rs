@@ -1,6 +1,9 @@
 //! Shared decomposed scene, material, texture and animation package generation.
 //! GLB mesh assets retain the shared sidecar's material slot indices.
 //! Scene metadata also preserves authored projectors with explicit composition refusals.
+mod native_layout;
+pub(crate) use native_layout::MeshAssetNaming;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
@@ -740,8 +743,13 @@ pub(crate) fn build_decomposed_material_view(
     };
 
     if include_nodraw {
-        let filtered_mesh =
+        let mut filtered_mesh =
             filter_mesh_geometry(mesh, Some(materials), nmc, include_nodraw, include_shields);
+        for submesh in &mut filtered_mesh.submeshes {
+            if (submesh.material_id as usize) < materials.materials.len() {
+                submesh.source_material_id.get_or_insert(submesh.material_id);
+            }
+        }
         let (filtered_mesh, filtered_nmc) =
             filter_nmc_hierarchy(filtered_mesh, nmc, include_nodraw, include_shields);
         let identity_indices = (0..materials.materials.len() as u32).collect();
@@ -1264,6 +1272,7 @@ pub(crate) fn write_decomposed_export(
     // sidecars of the entity's .mtl family even where that .mtl hides them.
     let paint_drawn =
         crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let mesh_naming = MeshAssetNaming::new(p4k, opts, &paint_drawn, input.assembly_kind.as_deref());
     let (root_sidecar_materials, root_sidecar_original_indices) = sidecar_material_view(
         input.root_materials.as_ref(),
         opts.include_nodraw,
@@ -1278,8 +1287,14 @@ pub(crate) fn write_decomposed_export(
             write_mesh_asset(
                 &mut files,
                 p4k,
-                &input.entity_name,
                 &input.geometry_path,
+                mesh_naming.path(
+                    &input.geometry_path,
+                    &input.entity_name,
+                    &input.material_path,
+                    input.root_materials.as_ref(),
+                    false,
+                ),
                 glb_mesh_view(
                     opts,
                     &input.root_mesh,
@@ -1499,8 +1514,14 @@ pub(crate) fn write_decomposed_export(
         let mesh_asset = write_mesh_asset(
             &mut files,
             p4k,
-            &child.entity_name,
             &child.geometry_path,
+            mesh_naming.path(
+                &child.geometry_path,
+                &child.entity_name,
+                &child.material_path,
+                child.materials.as_ref(),
+                false,
+            ),
             glb_mesh_view(
                 opts,
                 &child.mesh,
@@ -1651,6 +1672,8 @@ pub(crate) fn write_decomposed_export(
     );
     phase_start = Instant::now();
 
+    // Memoize source resolution within this immutable P4K/options snapshot.
+    // Once resolved, the returned mesh path carries the layout identity.
     let mut interior_asset_cache: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut failed_interior_asset_cache: HashSet<String> = HashSet::new();
     let mut light_rigs = HashMap::new();
@@ -1821,12 +1844,13 @@ pub(crate) fn write_decomposed_export(
                 if let Some(cached) = interior_asset_cache.get(&cache_key) {
                     cached.clone()
                 } else {
-                let existing_reusable = existing_interior_asset_paths(
+                // Native libraries can only be matched after the authored layout is loaded.
+                let existing_reusable = (!mesh_naming.versioned).then(|| existing_interior_asset_paths(
                     existing_interior_assets,
                     existing_asset_paths,
                     &cache_key,
-                );
-                let computed_reusable = if existing_reusable.is_none() {
+                )).flatten();
+                let computed_reusable = if !mesh_naming.versioned && existing_reusable.is_none() {
                     reusable_interior_asset_paths(
                         p4k,
                         entry,
@@ -1864,12 +1888,12 @@ pub(crate) fn write_decomposed_export(
                             opts.include_nodraw,
                             paint_drawn.for_materials(materials.as_ref()),
                         );
-                    let requested_mesh_asset = mesh_asset_relative_path(
-                        p4k,
+                    let requested_mesh_asset = mesh_naming.path(
                         &entry.cgf_path,
                         &entry.name,
-                        opts.lod_level,
-                        opts.format,
+                        entry.material_path.as_deref().unwrap_or_default(),
+                        materials.as_ref(),
+                        true,
                     );
                     let requested_material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
                         projected_material_sidecar_path(
@@ -1927,8 +1951,8 @@ pub(crate) fn write_decomposed_export(
                         write_mesh_asset(
                             &mut files,
                             p4k,
-                            &entry.name,
                             &entry.cgf_path,
+                            requested_mesh_asset,
                             // Animated CGA interiors retain their receiving hierarchy; the loader
                             // leaves their vertices unbaked. Static CGFs retain the flat path.
                             glb_mesh_view(
@@ -2693,8 +2717,8 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
 fn write_mesh_asset(
     files: &mut OutputFiles,
     p4k: &MappedP4k,
-    fallback_name: &str,
     geometry_path: &str,
+    requested_path: String,
     glb_view: Option<&DecomposedMaterialView>,
     bones: &[Bone],
     lod_level: u32,
@@ -2702,8 +2726,6 @@ fn write_mesh_asset(
     existing_asset_paths: Option<&HashSet<String>>,
     include_physics: bool,
 ) -> Result<String, Error> {
-    let requested_path =
-        mesh_asset_relative_path(p4k, geometry_path, fallback_name, lod_level, format);
     if existing_asset_paths
         .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
     {

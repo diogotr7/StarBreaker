@@ -7,7 +7,9 @@ use starbreaker_datacore::database::Database;
 
 use crate::common::{load_dcb_bytes, ExportOpts};
 use crate::decomposed_output::with_decomposed_export;
-use crate::entity::sanitize_export_name;
+use crate::entity::{
+    collect_existing_decomposed_assets, read_reusable_decomposed_asset, sanitize_export_name,
+};
 use crate::error::{CliError, Result};
 
 #[derive(Subcommand)]
@@ -80,13 +82,22 @@ fn export(
             let mut export_opts = export_opts;
             export_opts.decomposed_output_root = Some(output.clone());
             let scene_path = starbreaker_3d::package_scene_path(&export_name, &export_opts);
-            with_decomposed_export(&output, &scene_path, &opts, &p4k, |_, _| {
-                Ok(starbreaker_3d::socpaks_to_decomposed_blend(
+            with_decomposed_export(&output, &scene_path, &opts, &p4k, |root, _| {
+                let existing = opts.skip_existing_assets
+                    .then(|| collect_existing_decomposed_assets(root, &p4k))
+                    .transpose()?;
+                let load_existing = |path: &str| {
+                    read_reusable_decomposed_asset(root, existing.as_ref()?, path)
+                };
+                Ok(starbreaker_3d::socpaks_to_decomposed_blend_reusing_assets(
                     &db,
                     &p4k,
                     &socpak_paths,
                     &export_name,
                     &export_opts,
+                    existing.as_ref(),
+                    Some(&load_existing),
+                    &mut |_| {},
                 )?)
             })?;
             eprintln!("Written decomposed socpak Blender package to {}", output.display());

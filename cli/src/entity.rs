@@ -59,7 +59,7 @@ pub(crate) fn should_skip_existing_decomposed_asset(
     file: &starbreaker_3d::ExportedFile,
     skip_existing_assets: bool,
 ) -> bool {
-    skip_existing_assets && file.kind.may_keep_existing_copy()
+    skip_existing_assets && file.may_keep_existing_copy()
 }
 
 pub(crate) fn should_write_ui_only_decomposed_file(relative_path: &str) -> bool {
@@ -67,7 +67,7 @@ pub(crate) fn should_write_ui_only_decomposed_file(relative_path: &str) -> bool 
     normalized.starts_with("data/ui/") || normalized.ends_with("/scene.json")
 }
 
-fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<HashSet<String>> {
+pub(crate) fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<HashSet<String>> {
     let data_root = starbreaker_common::export_path::directory(output_root, "Data", false)?;
     let mut existing = HashSet::new();
     if !data_root.exists() {
@@ -157,7 +157,8 @@ fn source_asset_candidates(relative_path: &str) -> Vec<String> {
         return vec![format!("{}.mtl", strip_numeric_suffix(stem, "_tex"))];
     }
     if let Some(stem) = path.strip_suffix(".blend") {
-        let source_stem = strip_numeric_suffix(stem, "_lod");
+        let source_stem = starbreaker_3d::native_material_layout_source_stem(stem)
+            .unwrap_or_else(|| strip_numeric_suffix(stem, "_lod"));
         return [".cgfm", ".cgam", ".skinm", ".cgf", ".cga", ".skin", ".chr"]
             .into_iter()
             .map(|extension| format!("{source_stem}{extension}"))
@@ -235,6 +236,11 @@ mod tests {
     fn skip_existing_assets_never_keeps_an_existing_material_sidecar() {
         use starbreaker_3d::ExportedFileKind as Kind;
         assert!(should_skip_existing_decomposed_asset(&exported("Data/Objects/a_LOD0.blend", Kind::MeshAsset), true));
+        let rebuilt_mesh = exported(
+            "Data/Objects/a__m1-1234567890abcdef12345678_LOD0.blend",
+            Kind::MeshAsset,
+        );
+        assert!(!should_skip_existing_decomposed_asset(&rebuilt_mesh, true));
         assert!(should_skip_existing_decomposed_asset(&exported("Data/Textures/a_TEX0.png", Kind::TextureAsset), true));
         assert!(!should_skip_existing_decomposed_asset(
             &exported("Data/Materials/a_TEX0.materials.json", Kind::MaterialSidecar),
@@ -245,6 +251,14 @@ mod tests {
 
     #[test]
     fn source_asset_candidates_strip_lod_and_tex_suffixes_case_insensitively() {
+        assert_eq!(
+            source_asset_candidates("Data/Objects/foo__m1-1234567890ABCDEF12345678_LOD2.blend")[0],
+            "Data\\Objects\\foo.cgfm"
+        );
+        assert_eq!(
+            source_asset_candidates("Data/Objects/foo__m1-1234567890abcdef12345678_LOD2__child.blend")[0],
+            "Data\\Objects\\foo.cgfm"
+        );
         assert_eq!(
             source_asset_candidates("data/objects/foo_LOD0.blend")[0],
             "data\\objects\\foo.cgfm"
@@ -356,7 +370,7 @@ fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>) -> Str
     )
 }
 
-fn read_reusable_decomposed_asset(
+pub(crate) fn read_reusable_decomposed_asset(
     output_root: &Path,
     reusable_asset_paths: &HashSet<String>,
     relative_path: &str,

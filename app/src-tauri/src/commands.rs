@@ -1254,7 +1254,7 @@ fn should_skip_existing_decomposed_asset(
     file: &starbreaker_3d::ExportedFile,
     overwrite_existing_assets: bool,
 ) -> bool {
-    !overwrite_existing_assets && file.kind.may_keep_existing_copy()
+    !overwrite_existing_assets && file.may_keep_existing_copy()
 }
 
 fn write_decomposed_file(
@@ -1393,7 +1393,8 @@ fn source_asset_candidates(relative_path: &str) -> Vec<String> {
         return vec![format!("{}.mtl", strip_numeric_suffix(stem, "_tex"))];
     }
     if let Some(stem) = path.strip_suffix(".blend") {
-        let source_stem = strip_numeric_suffix(stem, "_lod");
+        let source_stem = starbreaker_3d::native_material_layout_source_stem(stem)
+            .unwrap_or_else(|| strip_numeric_suffix(stem, "_lod"));
         return [".cgfm", ".cgam", ".skinm", ".cgf", ".cga", ".skin", ".chr"]
             .into_iter()
             .map(|extension| format!("{source_stem}{extension}"))
@@ -1529,7 +1530,8 @@ fn read_reusable_decomposed_asset(
     if !reusable_asset_paths.contains(&key) {
         return None;
     }
-    std::fs::read(output_root.join(relative_path)).ok()
+    let path = starbreaker_common::export_path::file(output_root, relative_path, false).ok()?;
+    std::fs::read(path).ok()
 }
 
 struct SocpakProgressDetails<'a> {
@@ -1727,6 +1729,9 @@ pub async fn export_socpaks(
             ..app_export_options()
         };
         let output_root = PathBuf::from(&request.output_dir);
+        let mut existing = (!request.overwrite_existing_assets)
+            .then(|| collect_existing_decomposed_assets(&output_root, &p4k))
+            .transpose()?;
         let mut file_count = 0usize;
         let mut package_names = Vec::new();
         let total = request.socpak_paths.len();
@@ -1749,12 +1754,17 @@ pub async fn export_socpaks(
                     },
                 );
                 let mut max_tree_fraction = 0.02f32;
-                let decomposed = starbreaker_3d::socpaks_to_decomposed_blend_with_progress(
+                let load_existing = |path: &str| {
+                    read_reusable_decomposed_asset(&output_root, existing.as_ref()?, path)
+                };
+                let decomposed = starbreaker_3d::socpaks_to_decomposed_blend_reusing_assets(
                     &db,
                     &p4k,
                     std::slice::from_ref(socpak_path),
                     &export_name,
                     &opts,
+                    existing.as_ref(),
+                    Some(&load_existing),
                     &mut |tree_progress| {
                         let tree_fraction =
                             (0.04 + (tree_progress.containers_loaded as f32 * 0.025)).min(0.74);
@@ -1829,6 +1839,11 @@ pub async fn export_socpaks(
                         None,
                         &p4k,
                     )?;
+                    if file.kind.is_reusable_asset() {
+                        if let Some(existing) = existing.as_mut() {
+                            existing.insert(file.relative_path.to_ascii_lowercase());
+                        }
+                    }
                     let written = file_index + 1;
                     let write_fraction = written as f32 / files_total as f32;
                     let stage = match outcome {
@@ -2488,6 +2503,12 @@ mod tests {
         };
 
         assert!(should_skip_existing_decomposed_asset(&mesh, false));
+        let rebuilt_mesh = starbreaker_3d::ExportedFile {
+            relative_path: "Data/Objects/a__m1-1234567890abcdef12345678_LOD0.blend".into(),
+            bytes: Vec::new(),
+            kind: starbreaker_3d::ExportedFileKind::MeshAsset,
+        };
+        assert!(!should_skip_existing_decomposed_asset(&rebuilt_mesh, false));
         assert!(should_skip_existing_decomposed_asset(&texture, false));
         // WOR-2489: a sidecar holds more than its source `.mtl` (shader graph
         // records, the exporter's rules): an existing one can be stale.
@@ -2497,6 +2518,14 @@ mod tests {
 
     #[test]
     fn source_asset_candidates_strip_lod_and_tex_suffixes_case_insensitively() {
+        assert_eq!(
+            source_asset_candidates("Data/Objects/foo__m1-1234567890ABCDEF12345678_LOD2.blend")[0],
+            "Data\\Objects\\foo.cgfm"
+        );
+        assert_eq!(
+            source_asset_candidates("Data/Objects/foo__m1-1234567890abcdef12345678_LOD2__child.blend")[0],
+            "Data\\Objects\\foo.cgfm"
+        );
         assert_eq!(
             source_asset_candidates("data/objects/foo_LOD0.blend")[0],
             "data\\objects\\foo.cgfm"
