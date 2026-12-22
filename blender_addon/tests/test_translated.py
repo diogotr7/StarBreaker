@@ -664,6 +664,44 @@ class MaterialTreeTests(TranslatedCase):
         self.assertFalse(built)
         self.assertEqual(importer.translation_report()["fallbacks"][0]["reason"], "the palette has no decal texture")
 
+    def palette_decal_build(self, decal: dict, decal_texture: str | None, state: str = "active"):
+        """Build a decal with its own Normal Map and the palette's decal as Base Map (WOR-3106)."""
+        record = self.record(samples.parallax(1), {"Tiling": 2.0, "Depth": 0.3})
+        record.raw[planning.SIDECAR_FIELD]["textures"]["Base Map"] = "$TintPaletteDecal"
+        record.activation_state = state
+        palette = types.SimpleNamespace(**{
+            **vars(self.palette), "id": "palette/decal", "decal_texture": decal_texture,
+            "raw": {**self.palette.raw, "decal": decal},
+        })
+        importer = Importer(self.root)
+        material, built = self.build(importer, record, "decal", palette)
+        return importer, material, built
+
+    def test_a_palette_that_authors_no_decal_gives_an_active_decal_an_empty_stencil(self) -> None:
+        # The Nova: its logo decal has its own texture, and the paint names no decal texture.
+        with mock.patch.object(bpy.data, "images", FakeImages(), create=True):
+            importer, material, built = self.palette_decal_build({"source_path": "", "export_path": None}, None)
+        self.assertTrue(built)
+        images = {n.label: n.image for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage"}
+        self.assertTrue(images["Base Map"].get(translated.PROP_IMAGE_NO_IMAGE))
+        self.assertEqual(tuple(images["Base Map"].generated_color), (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(images["Normal Map"].path, str(self.root / "Data/Textures/Normal_Map.png"))
+        self.assertEqual(importer.translation_report()["fallbacks"], [])
+
+    def test_a_decal_texture_that_the_export_lost_is_still_refused(self) -> None:
+        lost = "Data/Textures/lost_stencil.png"
+        for decal, texture in (
+            ({"source_path": lost, "export_path": None}, lost),  # named, no exported file
+            ({"source_path": lost, "export_path": lost}, lost),  # exported, file gone
+            ({}, None),  # a record that does not say
+        ):
+            with self.subTest(decal=decal):
+                self.assertFalse(self.palette_decal_build(decal, texture)[2])
+
+    def test_an_inactive_decal_with_no_palette_decal_stays_untranslated(self) -> None:
+        # Refused here, so the build makes it NoDraw (`hidden_when_untranslated`).
+        self.assertFalse(self.palette_decal_build({"source_path": "", "export_path": None}, None, "inactive")[2])
+
     def test_a_region_is_one_group_that_each_call_uses(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(3), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
         (step,) = region_groups("Step")

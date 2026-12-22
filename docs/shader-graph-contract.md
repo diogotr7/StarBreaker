@@ -645,8 +645,11 @@ A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
 slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
-decal textures are one-channel masks). A palette with no decal texture is a
-fallback to the hand-made shader.
+decal textures are one-channel masks). A palette that authors no decal (an
+empty `decal.source_path`) gives an active material a stencil with all
+channels 0, so only the material's own textures draw. An inactive material
+(`activation_state`) with such a palette draws nothing. A decal texture that
+the palette names and the export does not have is missing data.
 
 The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
 root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary

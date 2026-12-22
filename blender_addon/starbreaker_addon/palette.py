@@ -299,6 +299,16 @@ def palette_decal_texture(palette: PaletteRecord | None) -> str | None:
     return palette.decal_texture
 
 
+def palette_authors_no_decal(palette: PaletteRecord | None) -> bool:
+    """True when the game's palette names no decal texture (an empty ``source_path``).
+
+    A named texture with no exported file, or a record with no ``source_path``
+    field, is missing data and not this."""
+    raw = getattr(palette, "raw", None)
+    decal = raw.get("decal") if isinstance(raw, dict) else None
+    return isinstance(decal, dict) and "source_path" in decal and not (decal["source_path"] or decal.get("export_path"))
+
+
 def palette_signature_for_submaterial(
     submaterial: SubmaterialRecord,
     palette: PaletteRecord | None,

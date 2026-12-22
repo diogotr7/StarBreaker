@@ -50,7 +50,7 @@ from ...character.choices import (
 )
 from ...character.face_controls import PATTERN, Control, controls_for, parse_controls
 from ...manifest import PaletteRecord, SubmaterialRecord
-from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
+from ...palette import palette_authors_no_decal, palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_MISSING_DATA,
@@ -110,7 +110,8 @@ def render_target_no_image() -> Any:
     The engine draws a UI into a render target only for an entity with a UI component
     (``CRenderToTextureLinks::LinkRTTObject``); another object's target has no image
     (``docs/decomposed-export-contract.md``, ``shader_graph`` textures; WOR-1416). A
-    generated image keeps its colour in the file, so nothing is packed or written."""
+    generated image keeps its colour in the file, so nothing is packed or written.
+    Also the stencil of a palette that authors no decal texture (WOR-3106)."""
     for image in bpy.data.images:
         if image.get(PROP_IMAGE_NO_IMAGE):
             return image
@@ -146,7 +147,7 @@ def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
 class _Translation:
     """What ``_build_translated_material`` needs for one material."""
 
-    def __init__(self, plan: GraphPlan, binding: MaterialBinding, files: dict[str, str]) -> None:
+    def __init__(self, plan: GraphPlan, binding: MaterialBinding, files: dict[str, str | None]) -> None:
         self.plan, self.binding, self.files = plan, binding, files
 
 
@@ -204,7 +205,7 @@ class TranslatedMixin(MissingDataMixin):
                     raise TranslationRefused(NO_GRAPH_REASON)
                 plan = self._graph_plan(binding.variant_key)
                 check_binding(plan.graph, binding, _palette_parts(palette))
-                files = {}
+                files: dict[str, str | None] = {}
                 for name, relative in binding.textures.items():
                     if relative == RENDER_TO_TEXTURE:
                         files[name] = RENDER_TO_TEXTURE  # the object's UI image, at build time
@@ -212,6 +213,11 @@ class TranslatedMixin(MissingDataMixin):
                     if relative == PALETTE_DECAL_TEXTURE:
                         # The image is the decal texture of the object's palette.
                         relative = palette_decal_texture(palette)
+                        if palette_authors_no_decal(palette) and submaterial.activation_state == "active":
+                            # An empty stencil (`None`: all channels 0): the decal's own texture still
+                            # draws. An inactive decal has none and is NoDraw (missing_data.py).
+                            files[name] = None
+                            continue
                         if not relative:
                             raise TranslationRefused("the palette has no decal texture")
                     # Many materials name the same file: one look at the disk for each.

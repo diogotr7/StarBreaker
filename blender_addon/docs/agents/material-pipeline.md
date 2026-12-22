@@ -59,6 +59,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   (`missing_data.hidden_when_untranslated`, WOR-1395).
 - A `$RenderToTexture` input on an object with no UI image reads `SB Render Target No Image`
   (generated 1×1, all channels 0; `translated.render_target_no_image`, WOR-1416/WOR-1519), not `SB_MissingData`.
+- `$TintPaletteDecal` with a palette that authors no decal (empty `decal.source_path`) reads the same
+  zero image on an active decal, so its own logo texture still draws; a named but unexported decal
+  stays `SB_MissingData` (`palette.palette_authors_no_decal`, WOR-3106).
 - `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
   closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
 - Emission of `SB To Principled` and hand-port principled materials goes through
