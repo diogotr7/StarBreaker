@@ -736,7 +736,7 @@ impl Shared {
             .get(word)
             .into_iter()
             .flatten()
-            .flat_map(|f| f.factors.iter().chain(f.zero_when.keys()))
+            .flat_map(|f| f.sources())
             .filter_map(|name| name.strip_prefix("param."))
             .filter(|name| sources.is_some_and(|s| !s.contains_key(&format!("param.{name}"))))
             .map(str::to_owned)

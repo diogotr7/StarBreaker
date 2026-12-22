@@ -102,6 +102,33 @@ pub struct FieldRule {
     /// field that a mode of the layer turns off.
     #[serde(default)]
     pub zero_when: BTreeMap<String, f32>,
+    /// The tint that the engine puts on a specular colour of a layer.
+    #[serde(default)]
+    pub metal_tint: Option<MetalTint>,
+}
+
+/// The tint of a specular colour of a layer, on top of the factors of the
+/// field (WOR-2860; LIVE 5.0 `StarCitizen.exe`, `0x14066be24` in the packer
+/// `0x14066bc90`). The layer's `TintMode` must be 0 or 2 (1 tints the albedo
+/// only). With `ShadingModel` 4 the factor is the tint. With each other model
+/// it is the tint over its largest channel, and only for a metal: the largest
+/// channel of `specular` is above 0.25 and the tint is not black.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetalTint {
+    /// The specular colour that the metal test reads, before the average of
+    /// the spec map.
+    pub specular: String,
+    /// The tint colour of the layer.
+    pub tint: String,
+}
+
+impl FieldRule {
+    /// The names of all sources that the field can read.
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        let tint = self.metal_tint.iter().flat_map(|t| [&*t.specular, &*t.tint, values::TINT_MODE, values::SHADING_MODEL]);
+        self.factors.iter().chain(self.zero_when.keys()).map(String::as_str).chain(tint)
+    }
 }
 
 /// One bit field of a palette word.
@@ -786,6 +813,9 @@ impl Table {
                 let average = |n: &String| n.strip_prefix("texture_average.").map(|t| layer_word && slot(t));
                 if let Some(bad) = f.factors.iter().find(|n| average(n) == Some(false)) {
                     return Err(format!("{word}: the factor {bad} of {} is texture_average.TexSlot<N> in a layer word", f.name));
+                }
+                if f.metal_tint.is_some() && !(layer_word && f.component.is_some_and(|c| c < 3)) {
+                    return Err(format!("{word}: the metal_tint of {} is for a colour component 0 to 2 of a layer word", f.name));
                 }
                 if f.encode == Encode::Half && f.width != 16 {
                     return Err(format!("{word}: a half float field has 16 bits"));

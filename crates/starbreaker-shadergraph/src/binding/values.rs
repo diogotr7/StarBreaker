@@ -1,10 +1,18 @@
 //! Numeric source lookup and packed-field encoding for table bindings.
 //! `Source` preserves absence separately from invalid authored vectors so only
-//! missing data can use an absent or `if_missing` rule.
+//! missing data can use an absent or `if_missing` rule. [`metal_tint`] is the
+//! engine's tint of a layer's specular colour.
 
 use std::collections::BTreeMap;
 
-use super::{Encode, FieldRule, f32_to_half};
+use super::{Encode, FieldRule, MetalTint, f32_to_half};
+
+/// The parameters of a layer material that select its tint ([`metal_tint`]).
+pub(super) const TINT_MODE: &str = "param.TintMode";
+pub(super) const SHADING_MODEL: &str = "param.ShadingModel";
+
+/// The packer's own limit for a metal (`0x1484b7a70`, LIVE 5.0).
+const METAL_SPECULAR: f32 = 0.25;
 
 pub(super) enum Source {
     Missing,
@@ -56,6 +64,9 @@ pub(super) fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Source) -> Opt
         if let Some(constant) = &f.constant { v = constant.value; }
         // A rule can only make the field 0: a field that is 0 reads no mode.
         if v != 0.0 {
+            if let (Some(rule), Some(component)) = (&f.metal_tint, f.component) {
+                v *= metal_tint(rule, usize::from(component), source)?;
+            }
             for (name, off) in &f.zero_when {
                 if source(name).value()? == *off { v = 0.0; }
             }
@@ -63,6 +74,27 @@ pub(super) fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Source) -> Opt
         out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
     }
     Some(out)
+}
+
+/// The factor of one component of a specular colour ([`MetalTint`]). `None`:
+/// a source that decides the factor has no value. A layer with no tint has a
+/// factor if its modes or its specular make the tint of no effect.
+fn metal_tint(rule: &MetalTint, component: usize, source: &dyn Fn(&str) -> Source) -> Option<f32> {
+    let colour = |name: &str| -> Option<[f32; 3]> {
+        let channel = |i: u8| source(&format!("{name}.{i}")).value();
+        Some([channel(0)?, channel(1)?, channel(2)?])
+    };
+    let largest = |c: [f32; 3]| c[0].max(c[1]).max(c[2]);
+    let tint = colour(&rule.tint);
+    // White gives 1 with each mode, so it needs no mode: a layer file of
+    // another shader family has none (WOR-1114).
+    if tint == Some([1.0; 3]) { return Some(1.0) }
+    let mode = source(TINT_MODE).value()?;
+    if mode != 0.0 && mode != 2.0 { return Some(1.0) }
+    if source(SHADING_MODEL).value()? == 4.0 { return Some(tint?[component]) }
+    if largest(colour(&rule.specular)?) <= METAL_SPECULAR { return Some(1.0) }
+    let tint = tint?;
+    Some(if largest(tint) > 0.0 { tint[component] / largest(tint) } else { 1.0 })
 }
 
 fn encode(rule: Encode, width: u32, v: f32) -> u32 {

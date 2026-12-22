@@ -1036,6 +1036,8 @@ fn the_specular_words_of_a_layer_are_scaled_by_its_spec_map_average() {
             let sources = BTreeMap::from([
                 ("material.Specular".to_owned(), vec![specular; 3]),
                 ("param.WearSpecularColor".to_owned(), vec![specular; 3]),
+                ("layer.TintColor".to_owned(), vec![1.0; 3]),
+                ("layer.WearTint".to_owned(), vec![1.0; 3]),
                 ("param.DetailBump".to_owned(), vec![0.2]),
                 ("param.WearGlossiness".to_owned(), vec![0.5]),
                 ("layer.WearGloss".to_owned(), vec![1.0]),
@@ -1053,6 +1055,107 @@ fn the_specular_words_of_a_layer_are_scaled_by_its_spec_map_average() {
         // A spec map whose file has no known average gives no value.
         assert_eq!(word(1.0, Some(None), "SpecRGB_DetailBump"), None, "{family}");
     }
+}
+
+/// WOR-2860: the layer packer of the LIVE 5.0 game (0x14066bc90) tints the
+/// specular of a metal layer. `HardSurface`, `Organic` and `LayerBlend_V2`
+/// layers all go through that packer.
+#[test]
+fn the_tint_of_a_metal_layer_tints_its_specular_words() {
+    // A made-up tint. Over its largest channel it is 1, 0.5, 0.25.
+    const TINT: [f32; 3] = [0.5, 0.25, 0.125];
+    let all = tables().expect("the shipped tables parse");
+    for (family, layer, member) in [
+        ("HardSurface", "Secondary", "Secondary"),
+        ("Organic", "Secondary", "Secondary"),
+        ("LayerBlend_V2", "BaseLayer1", "layerDefinition[0]"),
+    ] {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        // The specular and the wear specular word, both from the same colours.
+        let words = |specular: f32, tint: Option<[f32; 3]>, modes: Option<(f32, f32)>| {
+            let mut sources = BTreeMap::from([
+                ("material.Specular".to_owned(), vec![specular; 3]),
+                ("param.WearSpecularColor".to_owned(), vec![specular; 3]),
+                ("param.DetailBump".to_owned(), vec![1.0]),
+                ("param.WearGlossiness".to_owned(), vec![1.0]),
+                ("layer.WearGloss".to_owned(), vec![1.0]),
+            ]);
+            if let Some(tint) = tint {
+                sources.insert("layer.TintColor".to_owned(), tint.to_vec());
+                sources.insert("layer.WearTint".to_owned(), tint.to_vec());
+            }
+            if let Some((tint_mode, shading_model)) = modes {
+                sources.insert("param.TintMode".to_owned(), vec![tint_mode]);
+                sources.insert("param.ShadingModel".to_owned(), vec![shading_model]);
+            }
+            let layers = BTreeMap::from([(layer.to_owned(), LayerValues { sources, has_material: true })]);
+            let m = MaterialValues { layers, ..MaterialValues::default() };
+            let b = TableBinding::new(table, &m);
+            let [spec, wear] = ["SpecRGB_DetailBump", "WearSpecRGB_WearGloss"]
+                .map(|w| b.value(Kind::I, &format!("{}{member}.{w}", table.material_block)));
+            assert_eq!(spec, wear, "{family}");
+            spec
+        };
+        // Modes 0 and 2: the tint over its largest channel.
+        assert_eq!(words(1.0, Some(TINT), Some((0.0, 0.0))), Some(0xFFB4_80FF), "{family}");
+        assert_eq!(words(1.0, Some(TINT), Some((2.0, 0.0))), Some(0xFFB4_80FF), "{family}");
+        // Mode 1 tints the albedo only, with each shading model.
+        assert_eq!(words(1.0, Some(TINT), Some((1.0, 0.0))), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(1.0, Some(TINT), Some((1.0, 4.0))), Some(0xFFFF_FFFF), "{family}");
+        // Not a metal: the largest specular channel must be above 0.25.
+        assert_eq!(words(0.25, Some(TINT), Some((0.0, 0.0))), Some(0x8080_80FF), "{family}");
+        assert_eq!(words(0.26, Some(TINT), Some((0.0, 0.0))), Some(0x825C_41FF), "{family}");
+        // A black tint has no colour to give.
+        assert_eq!(words(1.0, Some([0.0; 3]), Some((0.0, 0.0))), Some(0xFFFF_FFFF), "{family}");
+        // Shading model 4: the full tint, with no test of either colour.
+        assert_eq!(words(1.0, Some(TINT), Some((0.0, 4.0))), Some(0xB480_5AFF), "{family}");
+        assert_eq!(words(0.25, Some(TINT), Some((2.0, 4.0))), Some(0x5A40_2DFF), "{family}");
+        assert_eq!(words(1.0, Some([0.0; 3]), Some((0.0, 4.0))), Some(0x0000_00FF), "{family}");
+        // The modes are sources. A white tint gives the same word with each
+        // mode, and specular 0 stays 0, so neither reads them.
+        assert_eq!(words(1.0, Some(TINT), None), None, "{family}");
+        assert_eq!(words(1.0, Some([1.0; 3]), None), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(0.0, Some(TINT), None), Some(0x0000_00FF), "{family}");
+        // A layer with no tint keeps its word if the tint cannot change it:
+        // mode 1, or not a metal.
+        assert_eq!(words(1.0, None, Some((1.0, 0.0))), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(1.0, None, Some((1.0, 4.0))), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(0.25, None, Some((0.0, 0.0))), Some(0x8080_80FF), "{family}");
+        assert_eq!(words(0.25, None, Some((2.0, 0.0))), Some(0x8080_80FF), "{family}");
+        // If the tint can change the word, the word is refused.
+        assert_eq!(words(1.0, None, Some((0.0, 0.0))), None, "{family}");
+        assert_eq!(words(0.25, None, Some((0.0, 4.0))), None, "{family}");
+    }
+}
+
+/// The threshold is on the constant of the layer material: the average of the
+/// spec map comes after it.
+#[test]
+fn the_spec_map_average_does_not_change_which_layer_is_a_metal() {
+    let all = tables().expect("the shipped tables parse");
+    let table = all.iter().find(|t| t.family == "HardSurface").expect("the table");
+    let sources = BTreeMap::from([
+        ("material.Specular".to_owned(), vec![1.0; 3]),
+        ("layer.TintColor".to_owned(), vec![0.5, 0.25, 0.0]),
+        ("param.DetailBump".to_owned(), vec![0.0]),
+        ("param.TintMode".to_owned(), vec![0.0]),
+        ("param.ShadingModel".to_owned(), vec![0.0]),
+    ]);
+    let layers = BTreeMap::from([("Wear".to_owned(), LayerValues { sources, has_material: true })]);
+    let texture_averages = BTreeMap::from([("Wear_TexSlot6".to_owned(), Some(0.04))]);
+    let m = MaterialValues { layers, texture_averages, ..MaterialValues::default() };
+    // sqrt(0.04) = 0.2 -> 0x33; sqrt(0.02) -> 0x24.
+    assert_eq!(TableBinding::new(table, &m).value(Kind::I, "PER_MATERIAL.Wear.SpecRGB_DetailBump"), Some(0x3324_0000));
+}
+
+#[test]
+fn a_metal_tint_is_a_rule_of_one_component_of_a_layer_word() {
+    let mut json: serde_json::Value =
+        serde_json::from_str(include_str!("../data/HardSurface.json")).expect("the table is JSON");
+    let rule = json["layer_words"]["SpecRGB_DetailBump"][0]["metal_tint"].clone();
+    json["layer_words"]["SpecRGB_DetailBump"][3]["metal_tint"] = rule;
+    let err = Table::parse(&json.to_string()).unwrap_err();
+    assert!(err.contains("metal_tint"), "{err}");
 }
 
 #[test]

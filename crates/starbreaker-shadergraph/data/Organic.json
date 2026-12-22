@@ -73,7 +73,11 @@
         "factors": [
           "material.Specular.0",
           "texture_average.TexSlot6"
-        ]
+        ],
+        "metal_tint": {
+          "specular": "material.Specular",
+          "tint": "layer.TintColor"
+        }
       },
       {
         "name": "Spec",
@@ -84,7 +88,11 @@
         "factors": [
           "material.Specular.1",
           "texture_average.TexSlot6"
-        ]
+        ],
+        "metal_tint": {
+          "specular": "material.Specular",
+          "tint": "layer.TintColor"
+        }
       },
       {
         "name": "Spec",
@@ -95,7 +103,11 @@
         "factors": [
           "material.Specular.2",
           "texture_average.TexSlot6"
-        ]
+        ],
+        "metal_tint": {
+          "specular": "material.Specular",
+          "tint": "layer.TintColor"
+        }
       },
       {
         "name": "DetailBump",
@@ -222,7 +234,11 @@
         "factors": [
           "param.WearSpecularColor.0",
           "texture_average.TexSlot6"
-        ]
+        ],
+        "metal_tint": {
+          "specular": "param.WearSpecularColor",
+          "tint": "layer.WearTint"
+        }
       },
       {
         "name": "WearSpec",
@@ -233,7 +249,11 @@
         "factors": [
           "param.WearSpecularColor.1",
           "texture_average.TexSlot6"
-        ]
+        ],
+        "metal_tint": {
+          "specular": "param.WearSpecularColor",
+          "tint": "layer.WearTint"
+        }
       },
       {
         "name": "WearSpec",
@@ -244,7 +264,11 @@
         "factors": [
           "param.WearSpecularColor.2",
           "texture_average.TexSlot6"
-        ]
+        ],
+        "metal_tint": {
+          "specular": "param.WearSpecularColor",
+          "tint": "layer.WearTint"
+        }
       },
       {
         "name": "WearGloss",

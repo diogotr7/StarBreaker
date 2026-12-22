@@ -1512,6 +1512,19 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   not proven by a capture. A slot that names a file whose average is not
   known (virtual input, file not in the game data, no `CRYF` header) refuses
   the word; it does not fall back to 1.
+- **Metal tint of a layer (WOR-2860).** The CPU packer (`0x14066bc90`, LIVE
+  5.0.205.33738, read statically) multiplies `Spec` by the layer's
+  `TintColor`, and `WearSpec` by its `WearTint`, when the `TintMode` of the
+  layer material is 0 or 2. With `ShadingModel` 4 the factor is the full
+  tint. With each other model it is the tint over its largest channel, and
+  only if the largest channel of the specular constant (before the spec map
+  average) is above 0.25 and the tint is not black. The table field is
+  `metal_tint` (`specular`, `tint`). `HardSurface` and `Organic` layers reach
+  the packer from the `PER_MATERIAL` layer slots (`0x140c3b68f`), and
+  `LayerBlend_V2` base and wear layers from `0x140c4377c` and `0x140c438a5`.
+  A scan of the executable for direct calls found only these call sites, so
+  these three tables have the rule. The scan does not see indirect calls.
+  A layer with no tint value refuses the word only if the tint can change it.
 - **Linked glow (WOR-1397).** `LayerBlend_V2` adds the instance glow
   (`Instance Glow`, the live vector input of WOR-1381) only when bit 0
   (`MISC_FLAG_LINKED_GLOW`) of `pomDispl_miscFlags` / `iridStrength_miscFlags`

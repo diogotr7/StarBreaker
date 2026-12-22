@@ -16,9 +16,9 @@
       {"name": "DetailDiff", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailDiffuse"]}
     ],
     "SpecRGB_DetailBump": [
-      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0", "texture_average.TexSlot6"]},
-      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1", "texture_average.TexSlot6"]},
-      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2", "texture_average.TexSlot6"]},
+      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0", "texture_average.TexSlot6"], "metal_tint": {"specular": "material.Specular", "tint": "layer.TintColor"}},
+      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1", "texture_average.TexSlot6"], "metal_tint": {"specular": "material.Specular", "tint": "layer.TintColor"}},
+      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2", "texture_average.TexSlot6"], "metal_tint": {"specular": "material.Specular", "tint": "layer.TintColor"}},
       {"name": "DetailBump", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailBump"]}
     ],
     "Tiling_DetailTiling": [
@@ -38,9 +38,9 @@
       {"name": "DetailGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailGloss"]}
     ],
     "WearSpecRGB_WearGloss": [
-      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0", "texture_average.TexSlot6"]},
-      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1", "texture_average.TexSlot6"]},
-      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2", "texture_average.TexSlot6"]},
+      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0", "texture_average.TexSlot6"], "metal_tint": {"specular": "param.WearSpecularColor", "tint": "layer.WearTint"}},
+      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1", "texture_average.TexSlot6"], "metal_tint": {"specular": "param.WearSpecularColor", "tint": "layer.WearTint"}},
+      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2", "texture_average.TexSlot6"], "metal_tint": {"specular": "param.WearSpecularColor", "tint": "layer.WearTint"}},
       {"name": "WearGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.WearGlossiness", "layer.WearGloss"]}
     ],
     "HeightScaleBias": [
