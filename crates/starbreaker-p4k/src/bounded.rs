@@ -48,6 +48,11 @@ pub(crate) fn read_payload(
                     "deflate stream did not end within its output range".into(),
                 ));
             }
+            if decoder.total_in() != entry.compressed_size {
+                return Err(P4kError::ArchiveBounds(
+                    "deflate stream size differs from directory",
+                ));
+            }
             output.truncate(decoder.total_out() as usize);
             output
         }

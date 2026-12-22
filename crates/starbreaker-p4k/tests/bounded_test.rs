@@ -106,6 +106,35 @@ fn bounded_zip_checks_byte_limits_and_deflate_output_size() {
 }
 
 #[test]
+fn bounded_zip_reads_member_with_signature_bytes_in_comment() {
+    let mut bytes = zip(&[(MEMBER, 0, b"x", 1, 1)]);
+    let comment = [b"PK\x05\x06".as_slice(), &[b'x'; 22]].concat();
+    let comment_length = bytes.len() - size_of::<u16>();
+    bytes[comment_length..].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+    bytes.extend(comment);
+
+    with_zip(&bytes, |archive| {
+        assert_eq!(archive.read_file_bounded(MEMBER, 1, 1).unwrap(), b"x");
+    });
+}
+
+#[test]
+fn bounded_zip_deflate_requires_exact_input_length() {
+    let payload = b"synthetic deflate payload";
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(payload).unwrap();
+    let mut compressed = encoder.finish().unwrap();
+    compressed.push(0);
+    let stored_size = compressed.len() as u32;
+    let decoded_size = payload.len() as u32;
+
+    with_zip(&zip(&[(MEMBER, 8, &compressed, stored_size, decoded_size)]), |archive| {
+        let result = archive.read_file_bounded(MEMBER, compressed.len(), payload.len());
+        assert!(matches!(result, Err(P4kError::ArchiveBounds(_))), "{result:?}");
+    });
+}
+
+#[test]
 fn bounded_zip_checks_zstd_window() {
     // Synthetic frame with a one-byte raw block. Only the window descriptor varies.
     let mut frame = [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 9, 0, 0, b'x'];

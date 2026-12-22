@@ -2142,10 +2142,10 @@ impl StarBreakerMcp {
         }
     }
 
-    #[tool(description = "Search decoded shader bins for text (case-insensitive), e.g. a function name ('void SetGBufferBlending'), a uniform ('MeshInvBounds') or a define. Returns bin:line hits; follow up with shader_source and grep for context. Reports when the search reaches a work or output limit.")]
+    #[tool(description = "Search decoded shader bins for text (case-insensitive), e.g. a function name ('void SetGBufferBlending'), a uniform ('MeshInvBounds') or a define. Returns bin:line hits; follow up with shader_source and grep for context. Reports when the search reaches a work or output limit. Pass an exact bin stem from shader_list to search one bin directly.")]
     fn shader_search(&self, Parameters(req): Parameters<crate::shaders::ShaderSearchRequest>) -> String {
         match self.shaders() {
-            Ok(s) => s.search(&req.query, req.limit),
+            Ok(s) => s.search(&req),
             Err(e) => e,
         }
     }

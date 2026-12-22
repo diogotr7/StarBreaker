@@ -6,7 +6,8 @@
 //!   includes (`.cfib`).
 //! - [`Shaders::source`] (`shader_source`): one bin decoded to HLSL, filtered
 //!   ([`grep`]) or windowed ([`window`]).
-//! - [`Shaders::search`] (`shader_search`): a needle across bins within a work budget.
+//! - [`Shaders::search`] (`shader_search`): a bounded search across bins or
+//!   within one exact bin.
 //! - [`Shaders::reflect`] (`shader_reflect`): a family's entries, or one
 //!   entry's permutations and a variant's SPIR-V reflection.
 //! - [`statements`]: decoded source (whole functions on one line) split into
@@ -128,6 +129,8 @@ pub struct ShaderSearchRequest {
     pub query: String,
     #[schemars(description = "Maximum hits (default 50, max 500).")]
     pub limit: Option<u32>,
+    #[schemars(description = "Optional exact, case-sensitive bin stem from shader_list. Search only this bin to reach it directly within the work budget.")]
+    pub bin: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -237,21 +240,33 @@ impl Shaders {
         if result.is_err() { OUTPUT_LIMIT.to_owned() } else { reply.finish() }
     }
 
-    /// Search bins in stem order and report when a work or output cap is reached.
-    pub fn search(&self, query: &str, limit: Option<u32>) -> String {
+    /// Search all bins in stem order or search one exact bin within the same limits.
+    pub fn search(&self, req: &ShaderSearchRequest) -> String {
+        let query = &req.query;
         if let Err(error) = check_query(query) {
             return error.to_owned();
         }
         if query.is_empty() {
             return "Enter a nonempty shader search query.".to_owned();
         }
-        let limit = limit.map_or(DEFAULT_HITS, |l| (l as usize).min(MAX_HITS));
+        let bin = req.bin.as_deref();
+        if let Some(bin) = bin {
+            if let Err(error) = check_query(bin) {
+                return error.to_owned();
+            }
+            if self.pak.shader_bin_ext(bin).is_none() {
+                return "Shader bin not found. Use the exact stem from shader_list.".to_owned();
+            }
+        }
+        let limit = req.limit.map_or(DEFAULT_HITS, |l| (l as usize).min(MAX_HITS));
         let needle = query.to_lowercase();
         let mut remaining = MAX_SEARCH_BYTES;
         let (mut total, mut shown, mut failed) = (0usize, 0usize, 0usize);
         let mut limited = false;
         let mut reply = Reply::default();
-        for (i, stem) in self.pak.shader_bins().enumerate() {
+        let all_bins = self.pak.shader_bins().take_while(|_| bin.is_none());
+        let bins = bin.into_iter().chain(all_bins);
+        for (i, stem) in bins.enumerate() {
             let cost = self.pak.shader_bin_read_cost(stem).unwrap_or(u64::MAX);
             if i == MAX_SEARCH_BINS || cost > remaining {
                 limited = true;
@@ -500,8 +515,20 @@ mod tests {
         let src = s.source(&ShaderSourceRequest { name: "meshdecal".into(), grep: Some("SetGBufferBlending".into()), context: Some(1), start: None, max_lines: None });
         assert!(src.starts_with("// MeshDecal.cfxb:"), "{src}");
         assert!(src.contains("SetGBufferBlending ("), "{src}");
-        let hits = s.search("void SetGBufferBlending", Some(5));
+        let search = serde_json::from_value(serde_json::json!({
+            "query": "void SetGBufferBlending", "limit": 5
+        })).unwrap();
+        let hits = s.search(&search);
         assert!(hits.contains("common:"), "{hits}");
+
+        let mut search: ShaderSearchRequest = serde_json::from_value(serde_json::json!({
+            "query": "SetGBufferBlending", "limit": 5, "bin": "common"
+        })).unwrap();
+        let hits = s.search(&search);
+        let mut rows = hits.lines().skip(1).peekable();
+        assert!(rows.peek().is_some() && rows.all(|row| row.starts_with("common:")));
+        search.bin = Some("missing synthetic shader bin".into());
+        assert!(s.search(&search).starts_with("Shader bin not found."));
         let entries = s.reflect(&ShaderReflectRequest { family: "MeshDecal".into(), entry: None, variant: None, limit: None });
         assert!(entries.contains("MeshDecalZPassPS"), "{entries}");
         let one = s.reflect(&ShaderReflectRequest { family: "HardSurface".into(), entry: Some("HardSurfaceZPassPS".into()), variant: None, limit: Some(2) });

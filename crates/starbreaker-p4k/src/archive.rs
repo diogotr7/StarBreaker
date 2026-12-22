@@ -393,17 +393,7 @@ pub(crate) fn locate_central_directory(
     tail_data: &[u8],
     tail_file_offset: u64,
 ) -> Result<CdLocation, P4kError> {
-    let eocd_offset = find_eocd(tail_data)?;
-
-    let mut reader = SpanReader::new_at(tail_data, eocd_offset);
-    let eocd = reader.read_type::<EocdRecord>()?;
-
-    if eocd.signature != EOCD_SIGNATURE {
-        return Err(P4kError::InvalidSignature {
-            expected: EOCD_SIGNATURE,
-            got: eocd.signature,
-        });
-    }
+    let (eocd_offset, eocd) = find_eocd(tail_data, tail_file_offset)?;
 
     let is_zip64 = eocd.is_zip64();
 
@@ -697,23 +687,37 @@ pub(crate) fn parse_central_directory_from_file(
     Ok((index, complete.then_some(loc.cd_offset)))
 }
 
-/// Search backward from the end of data for the EOCD signature.
-fn find_eocd(data: &[u8]) -> Result<usize, P4kError> {
-    if data.len() < size_of::<EocdRecord>() {
-        return Err(P4kError::EocdNotFound);
-    }
-    // The EOCD record is at least 22 bytes, and at most 22 + 65535 bytes from the end
-    let search_start = data.len().saturating_sub(22 + 65535);
-    let search_end = data.len().saturating_sub(22);
+/// Find a complete EOCD whose comment ends at EOF or before CIG ZIP64 padding.
+fn find_eocd(data: &[u8], tail_offset: u64) -> Result<(usize, &EocdRecord), P4kError> {
+    let record_size = size_of::<EocdRecord>();
+    let last_offset = data.len().checked_sub(record_size).ok_or(P4kError::EocdNotFound)?;
+    let first_offset = last_offset.saturating_sub(usize::from(u16::MAX));
 
-    // Search backward for the magic bytes
-    for i in (search_start..=search_end).rev() {
-        if data[i..i + 4] == EOCD_MAGIC {
-            return Ok(i);
+    // LIVE Data.p4k zero-fills the last 4 KiB block after the ZIP64 comment.
+    const CIG_ZIP64_BLOCK_BYTES: usize = 4096;
+    let archive_end = tail_offset + data.len() as u64;
+    let zero_padding = if archive_end.is_multiple_of(CIG_ZIP64_BLOCK_BYTES as u64) {
+        data.iter().rev().take(CIG_ZIP64_BLOCK_BYTES - 1).take_while(|&&byte| byte == 0).count()
+    } else {
+        0
+    };
+    let mut padded = None;
+    for offset in (first_offset..=last_offset).rev() {
+        if !data[offset..].starts_with(&EOCD_MAGIC) {
+            continue;
+        }
+        let eocd = SpanReader::new_at(data, offset).read_type::<EocdRecord>()?;
+        let trailing = last_offset - offset;
+        let comment = usize::from(eocd.comment_length);
+        if comment == trailing {
+            return Ok((offset, eocd));
+        }
+        if eocd.is_zip64() && comment < trailing && trailing - comment <= zero_padding {
+            padded.get_or_insert((offset, eocd));
         }
     }
 
-    Err(P4kError::EocdNotFound)
+    padded.ok_or(P4kError::EocdNotFound)
 }
 
 /// Search backward from the EOCD for the ZIP64 locator.
@@ -1282,6 +1286,23 @@ mod tests {
                 Err(P4kError::ResourceLimit(section)) if section == expected
             ));
         }
+    }
+
+    #[test]
+    fn zip64_footer_accepts_only_zero_padding_to_block_boundary() {
+        // Synthetic ZIP64 tail with a nonempty comment and a padded final block.
+        let mut tail = vec![0; 4096];
+        tail[..4].copy_from_slice(&EOCD_MAGIC);
+        tail[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
+        let comment = b"comment";
+        let record_size = size_of::<EocdRecord>();
+        tail[record_size - 2..record_size].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+        tail[record_size..record_size + comment.len()].copy_from_slice(comment);
+
+        assert_eq!(find_eocd(&tail, 4096).unwrap().0, 0);
+        assert!(matches!(find_eocd(&tail, 4095), Err(P4kError::EocdNotFound)));
+        tail[record_size + comment.len()] = 1;
+        assert!(matches!(find_eocd(&tail, 4096), Err(P4kError::EocdNotFound)));
     }
 
     #[test]
