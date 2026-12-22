@@ -4972,6 +4972,7 @@ dependencies = [
  "parking_lot",
  "rayon",
  "regex",
+ "serde",
  "serde_json",
  "starbreaker-3d",
  "starbreaker-blend",

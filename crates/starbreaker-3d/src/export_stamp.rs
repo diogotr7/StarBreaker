@@ -45,8 +45,11 @@ pub(crate) fn archive_build_id(p4k: &MappedP4k) -> Result<String, Error> {
     if let Some(id) = manifest_build_id(&p4k.path().with_file_name("build_manifest.id"))? {
         return Ok(id);
     }
-    // Portable archive copies may omit the install manifest. Derive an identity
-    // from the archive directory, never the host path or filesystem timestamps.
+    Ok(archive_directory_build_id(p4k))
+}
+
+/// Identify a P4K from its directory entries, independently of the install manifest.
+pub fn archive_directory_build_id(p4k: &MappedP4k) -> String {
     let mut entries: Vec<_> = p4k.entries().iter().collect();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     let mut hash = Sha256::new();
@@ -60,7 +63,7 @@ pub(crate) fn archive_build_id(p4k: &MappedP4k) -> Result<String, Error> {
         hash.update(e.offset.to_le_bytes());
         hash.update([u8::from(e.is_encrypted)]);
     }
-    Ok(format!("directory-sha256:{}", hex(&hash.finalize())))
+    format!("directory-sha256:{}", hex(&hash.finalize()))
 }
 
 pub(crate) fn stamp<'a>(

@@ -9,6 +9,7 @@ pub(crate) mod landing;
 pub(crate) mod landing_states;
 pub mod error;
 mod export_stamp;
+pub use export_stamp::archive_directory_build_id;
 pub(crate) mod gltf;
 pub(crate) mod included_objects;
 mod included_projector;

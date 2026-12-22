@@ -30,6 +30,7 @@ rayon = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
 image = { workspace = true, features = ["png"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
 filetime = { workspace = true }

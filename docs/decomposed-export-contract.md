@@ -50,6 +50,18 @@ For the LIVE 4.10.2 Gladius fixture at LOD 1 / mip 2, the root has 274 nodes,
 referenced slot is 26. The package has 45 non-empty mesh GLBs, 23 material
 sidecars, 366 PNGs and 63 animation sidecars.
 
+### Missing loadout classes
+
+`entity export --loadout-aliases <file.json>` accepts an object with
+`archive_build_id`, `entity` (the full DataCore record name), and an
+`aliases` array. Use the selected P4K directory ID (`directory-sha256:…`)
+for `archive_build_id`. A scope mismatch reports the expected ID.
+Each entry supplies `missing_class` and `surviving_class`
+as short DataCore class names. An optional `geometry_path` gives the full
+archive path of a `.cga`, `.cgf` or `.skin` mesh present in the selected P4K.
+The alias keeps the parent loadout's port and nested entries. Keep the JSON
+with the export command to reproduce the package.
+
 ### Skybox world
 
 Packages can carry a `world` object in `scene.json`. A decomposed

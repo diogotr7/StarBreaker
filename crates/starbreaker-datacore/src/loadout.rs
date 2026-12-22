@@ -65,10 +65,17 @@ pub struct SubGeometryVariant {
     pub deformer_type: String,
 }
 
+/// A surviving record used for a missing named loadout entry.
+pub struct LoadoutClassAlias<'a> {
+    pub record: &'a Record,
+    pub geometry_path: Option<String>,
+}
+
 /// Pre-built index for fast entity lookups and cached compiled query paths.
 pub struct EntityIndex<'a> {
     /// Lowercase short-name → record index in `db.records()`.
     name_map: HashMap<String, usize>,
+    loadout_aliases: HashMap<String, LoadoutClassAlias<'a>>,
     pub db: &'a Database<'a>,
     /// Cached compiled paths keyed by struct_index → (geom_path, mtl_path).
     geom_paths: std::cell::RefCell<HashMap<i32, Option<(CompiledPath, CompiledPath)>>>,
@@ -90,6 +97,7 @@ impl<'a> EntityIndex<'a> {
         }
         EntityIndex {
             name_map,
+            loadout_aliases: HashMap::new(),
             db,
             geom_paths: std::cell::RefCell::new(HashMap::new()),
         }
@@ -100,6 +108,20 @@ impl<'a> EntityIndex<'a> {
         self.name_map
             .get(&name.to_lowercase())
             .map(|&i| &self.db.records()[i])
+    }
+
+    /// Add a fallback for a named loadout entry. Direct record lookups stay unchanged.
+    pub fn insert_loadout_alias(&mut self, class_name: &str, alias: LoadoutClassAlias<'a>) -> bool {
+        if self.find_record(class_name).is_some() {
+            return false;
+        }
+        match self.loadout_aliases.entry(class_name.to_lowercase()) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(alias);
+                true
+            }
+        }
     }
 
     /// Query geometry and material paths, caching the compiled paths per struct_index.
@@ -456,6 +478,13 @@ fn resolve_ports(
                     info.offset_rotation[0], info.offset_rotation[1], info.offset_rotation[2],
                 );
             }
+        }
+        if !idx.loadout_aliases.is_empty()
+            && let Some(alias) = idx.loadout_aliases.get(&child.entity_name.to_lowercase())
+            && alias.record.id == child.record.id
+            && alias.geometry_path.is_some()
+        {
+            continue;
         }
         let variants = idx.query_sub_geometry(&child.record);
         if variants.is_empty() {
@@ -1168,38 +1197,46 @@ fn collect_entries_recursive(
 
         if !class_name.is_empty() {
             // Path A: entityClassName — O(1) lookup via EntityIndex
-            let child = if let Some(child_record) = idx.find_record(class_name) {
-                let (child_geom, child_mtl) = idx.query_geometry_paths(child_record);
-                let has_geom = child_geom.is_some();
-                log::debug!(
-                    "{indent}loadout: {port_name} -> {class_name} ({})",
-                    if has_geom {
-                        "has geometry"
-                    } else {
-                        "no geometry"
-                    }
-                );
-                LoadoutNode {
-                    record: *child_record,
-                    entity_name: class_name.to_owned(),
-                    item_port_name: port_name.to_owned(),
-                    helper_bone_name: None,
-            no_rotation: false,
-            offset_position: [0.0; 3],
-            offset_rotation: [0.0; 3],
-            offset_in_owner_frame: false,
-            detach_direction: [0.0; 3],
-            port_flags: String::new(),
-            port_tags: String::new(),
-                    geometry_path: child_geom,
-                    material_path: child_mtl,
-                    children: grandchildren,
-                }
+            let direct_record = idx.find_record(class_name);
+            let alias = if direct_record.is_none() && !idx.loadout_aliases.is_empty() {
+                idx.loadout_aliases.get(&class_name.to_lowercase())
             } else {
+                None
+            };
+            let Some(child_record) = direct_record.or_else(|| alias.map(|alias| alias.record)) else {
                 log::warn!("{indent}loadout: {port_name} -> {class_name} (entity not found in EntityIndex)");
                 continue;
             };
-            out.push(child);
+            let (mut child_geom, child_mtl) = idx.query_geometry_paths(child_record);
+            if let Some(alias) = alias {
+                log::info!(
+                    "{indent}loadout: {port_name} -> {class_name} via {}",
+                    idx.db.resolve_string2(alias.record.name_offset)
+                );
+                if let Some(geometry_path) = &alias.geometry_path {
+                    child_geom = Some(geometry_path.clone());
+                }
+            }
+            log::debug!(
+                "{indent}loadout: {port_name} -> {class_name} ({})",
+                if child_geom.is_some() { "has geometry" } else { "no geometry" }
+            );
+            out.push(LoadoutNode {
+                record: *child_record,
+                entity_name: class_name.to_owned(),
+                item_port_name: port_name.to_owned(),
+                helper_bone_name: None,
+                no_rotation: false,
+                offset_position: [0.0; 3],
+                offset_rotation: [0.0; 3],
+                offset_in_owner_frame: false,
+                detach_direction: [0.0; 3],
+                port_flags: String::new(),
+                port_tags: String::new(),
+                geometry_path: child_geom,
+                material_path: child_mtl,
+                children: grandchildren,
+            });
         } else if let Some(ref_val) = get_object_field(entry, "entityClassReference") {
             // Path B: entityClassReference materialized as Object (may be shallow).
             // Try extracting geometry from Value; fall back to targeted record query.

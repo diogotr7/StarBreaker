@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
-use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode};
+use starbreaker_datacore::loadout::{EntityIndex, LoadoutClassAlias, LoadoutNode};
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
@@ -400,6 +400,9 @@ pub enum EntityCommand {
         /// Attach a Skybox OC from the archive to the decomposed package.
         #[arg(long, conflicts_with = "dump_hierarchy")]
         world: Option<String>,
+        /// JSON mapping for missing loadout classes, scoped to one archive build and entity.
+        #[arg(long, value_name = "JSON")]
+        loadout_aliases: Option<PathBuf>,
         #[command(flatten)]
         opts: ExportOpts,
     },
@@ -427,8 +430,9 @@ impl EntityCommand {
                 p4k,
                 dump_hierarchy,
                 world,
+                loadout_aliases,
                 opts,
-            } => export(name, output, p4k, dump_hierarchy, opts, world),
+            } => export(name, output, p4k, dump_hierarchy, opts, world, loadout_aliases.as_deref()),
             Self::Loadout { name, p4k } => loadout(name, p4k),
             Self::Validate { output } => validate(output),
         }
@@ -496,6 +500,74 @@ fn find_candidates<'a>(db: &'a Database, search: &str) -> Result<Vec<&'a Record>
     Ok(candidates)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoadoutAliases {
+    archive_build_id: String,
+    entity: String,
+    aliases: Vec<LoadoutAliasEntry>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoadoutAliasEntry {
+    missing_class: String,
+    surviving_class: String,
+    geometry_path: Option<String>,
+}
+
+fn export_entity_index<'a>(
+    db: &'a Database<'a>,
+    p4k: &MappedP4k,
+    entity: &str,
+    path: Option<&Path>,
+) -> Result<EntityIndex<'a>> {
+    let mut index = EntityIndex::new(db);
+    let Some(path) = path else {
+        return Ok(index);
+    };
+    let bytes = std::fs::read(path)
+        .map_err(|source| CliError::IoPath { source, path: path.display().to_string() })?;
+    let mapping: LoadoutAliases = serde_json::from_slice(&bytes)?;
+    let build = starbreaker_3d::archive_directory_build_id(p4k);
+    if mapping.entity != entity || mapping.archive_build_id != build {
+        return Err(CliError::InvalidInput(format!(
+            "loadout aliases in '{}' must match entity {entity} and archive build {build}",
+            path.display()
+        )));
+    }
+    for entry in mapping.aliases {
+        let class = entry.missing_class;
+        if class.trim().is_empty() {
+            return Err(CliError::InvalidInput("missing_class must be nonempty".into()));
+        }
+        let record = index.find_record(&entry.surviving_class).ok_or_else(|| {
+            CliError::NotFound(format!("unknown surviving loadout class '{}'", entry.surviving_class))
+        })?;
+        let geometry_path = if let Some(geometry) = entry.geometry_path {
+            let archive_path = geometry.replace('/', "\\");
+            let asset = p4k.entry_case_insensitive(&archive_path).ok_or_else(|| {
+                CliError::NotFound(format!("loadout geometry for '{class}' is absent from the archive: {geometry}"))
+            })?;
+            let extension = Path::new(&asset.name).extension().and_then(|ext| ext.to_str());
+            if !extension.is_some_and(|ext| ["cga", "cgf", "skin"].iter().any(|mesh| ext.eq_ignore_ascii_case(mesh))) {
+                return Err(CliError::InvalidInput(format!(
+                    "loadout geometry for '{class}' must be a .cga, .cgf or .skin mesh: {geometry}"
+                )));
+            }
+            Some(asset.name.clone())
+        } else {
+            None
+        };
+        if !index.insert_loadout_alias(&class, LoadoutClassAlias { record, geometry_path }) {
+            return Err(CliError::InvalidInput(format!(
+                "loadout alias '{class}' duplicates an alias or an authored class"
+            )));
+        }
+    }
+    Ok(index)
+}
+
 fn export(
     name: String,
     output: Option<PathBuf>,
@@ -503,6 +575,7 @@ fn export(
     dump_hierarchy: bool,
     opts: ExportOpts,
     world: Option<String>,
+    loadout_aliases: Option<&Path>,
 ) -> Result<()> {
     if world.is_some() && (!opts.kind.eq_ignore_ascii_case("decomposed") || opts.ui_only_files) {
         return Err(CliError::InvalidInput("--world requires a full decomposed export".into()));
@@ -510,7 +583,7 @@ fn export(
     if opts.kind.eq_ignore_ascii_case("decomposed")
         && (!dump_hierarchy || opts.format == crate::common::DecomposedFormat::Blend || world.is_some())
     {
-        return export_decomposed(name, output, p4k_path, opts, world);
+        return export_decomposed(name, output, p4k_path, opts, world, loadout_aliases);
     }
 
     crate::log_mem_stats("start");
@@ -532,7 +605,7 @@ fn export(
         eprintln!("Found {} candidates, using shortest match: {rname}", candidates.len());
     }
 
-    let idx = EntityIndex::new(&db);
+    let idx = export_entity_index(&db, &p4k, rname, loadout_aliases)?;
     let export_opts = starbreaker_3d::ExportOptions::from(&opts);
     let output = output.unwrap_or_else(|| {
         match export_opts.kind {
@@ -598,6 +671,7 @@ fn export_decomposed(
     p4k_path: Option<PathBuf>,
     opts: ExportOpts,
     world: Option<String>,
+    loadout_aliases: Option<&Path>,
 ) -> Result<()> {
     crate::log_mem_stats("start");
     let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
@@ -616,7 +690,7 @@ fn export_decomposed(
         eprintln!("Found {} candidates, using shortest match: {rname}", candidates.len());
     }
 
-    let idx = EntityIndex::new(&db);
+    let idx = export_entity_index(&db, &p4k, rname, loadout_aliases)?;
     let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
     let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
     export_opts.kind = starbreaker_3d::ExportKind::Decomposed;
