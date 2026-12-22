@@ -386,13 +386,22 @@ class TidyDiskTests(unittest.TestCase):
         tmp = self.repo / "target/tmp"
         for name in ("traversed", "destination", "unrelated"):
             (tmp / name).mkdir(parents=True)
-        (self.workspace / "ships/shared").symlink_to(
-            "../StarBreaker/target/tmp/traversed/../destination"
+        link = self.workspace / "ships/shared"
+        targets = (
+            "../StarBreaker/target/tmp/traversed/../destination",
+            str(tmp / "traversed/../destination"),
+            "/" + str(tmp / "traversed/../destination"),
         )
-        self.assertEqual(
-            [Path(entry["path"]).name for entry in json.loads(self.survey())["target_tmp"]["dirs"]],
-            ["unrelated"],
-        )
+        for target in targets:
+            with self.subTest(target=target):
+                link.symlink_to(target)
+                try:
+                    self.assertEqual(link.resolve(strict=True), tmp / "destination")
+                    report = json.loads(self.survey())
+                    candidates = [Path(entry["path"]).name for entry in report["target_tmp"]["dirs"]]
+                    self.assertEqual(candidates, ["unrelated"])
+                finally:
+                    link.unlink()
 
     def test_links_block_bulk_sweeps_and_protect_retired_baselines(self):
         target = self.repo / "target"

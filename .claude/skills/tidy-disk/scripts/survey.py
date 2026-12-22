@@ -155,6 +155,10 @@ def link_destination(link, protected_paths):
     parent = link.parent
     while pending:
         part = pending.popleft()
+        # Linux resolves both absolute anchors to the same root.
+        if part in ("/", "//"):
+            parent = Path("/")
+            continue
         if part == "..":
             protected_paths.setdefault(parent, False)
             parent = parent.parent
