@@ -35,6 +35,7 @@ GRAPH = Path(REPO) / "graphify-out"
 
 
 def ladder_names():
+    check_directories(DEPS)
     names = []
     with os.scandir(DEPS) as entries:
         for entry in entries:
@@ -99,7 +100,7 @@ def check_workspace_paths():
     try:
         check_directories(SCRIPT.absolute().parent)
         for path in (
-            BENCH, DEPS, TARGET / "debug", TARGET / "tmp", TARGET / "perf",
+            BENCH, TARGET / "debug", TARGET / "tmp", TARGET / "perf",
             SHIPS / "dcb_canvas", GRAPH / "cache",
         ):
             check_directories(path, optional=True)

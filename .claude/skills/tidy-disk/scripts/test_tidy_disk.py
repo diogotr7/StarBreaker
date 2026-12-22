@@ -459,6 +459,15 @@ class TidyDiskTests(unittest.TestCase):
         self.assertIn(str(path), result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_ladder_parent_permission_error_still_writes_json(self):
+        release = self.deps.parent
+        release.chmod(0)
+        self.addCleanup(release.chmod, 0o700)
+        if os.access(release, os.X_OK):
+            self.skipTest("runner can traverse a mode-000 directory")
+        report = json.loads(self.survey(expected_exit=1))
+        self.assertIsNone(report["release_deps"]["ladder_count"])
+
     def test_already_absent_items_are_reported(self):
         saved = self.save_survey()
         path = str(self.workspace / "ships/Data")
