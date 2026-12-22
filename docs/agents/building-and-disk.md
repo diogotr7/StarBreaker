@@ -39,8 +39,9 @@ Plain `cargo clean` ignores the locks. Never run it on the shared target.
   the newest file per crate name and kind in `target/debug/deps`,
   `target/release/deps` and `target/debug/examples`, and deletes the rest.
   It never deletes the bare `starbreaker-<hash>` CLI binaries in
-  `release/deps` (the bisect ladder, ~0.5 G), and it does nothing while a
-  cargo/rustc process uses this repo or its target. `--dry-run` lists the
+  `release/deps` (the bisect ladder, ~0.5 G), and it deletes nothing if it
+  sees a cargo/rustc process that uses this repo or its target. It does not
+  see every build: read "Limit" below. `--dry-run` lists the
   files and the bytes it would free. Run from the daily branch sweep and the
   hourly check, so it follows merges without a hook in each worktree. A
   crate that legitimately has two live versions (e.g. `syn` 1 and 2) loses
