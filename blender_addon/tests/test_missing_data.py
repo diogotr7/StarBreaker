@@ -12,10 +12,12 @@ import fake_nodes
 
 fake_nodes.install()
 
+import shader_graph_samples as samples  # noqa: E402
 import test_translated as base  # noqa: E402
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_BUILT_MISSING_DATA,
+    MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_SOURCE,
 )
 from starbreaker_addon.runtime.importer import missing_data  # noqa: E402
@@ -56,6 +58,26 @@ class MissingDataTests(base.TranslatedCase):
         groups = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup"]
         self.assertEqual(len(groups), 1)
         return groups[0]
+
+    def test_a_screen_with_no_glow_is_missing_data_only_for_an_object_with_a_ui(self):
+        # WOR-2761: the graph is right for a render target with no UI (all channels 0).
+        raw = self.record(samples.constants()).raw
+        missing = {"cause": "runtime_value", "reason": "no emission with the values of the material: x"}
+        raw["shader_graph"][missing_data.UI_MISSING_DATA_FIELD] = missing
+        record = SubmaterialRecord.from_value({**raw, "submaterial_name": "screen", "index": 6})
+        with_ui = missing_data.submaterial_for_ui_object(record)
+        self.assertEqual((with_ui.index, with_ui.raw["missing_data"]), (6, missing))
+        self.assertNotIn("shader_graph", with_ui.raw)
+        self.assertIn("shader_graph", record.raw)  # the record of the other objects is not changed
+        importer = self.importer()
+        self.assertEqual(self.managed(importer, record.raw)[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
+        lit = self.managed(importer, with_ui.raw)
+        self.assertEqual(lit[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
+        self.assertIn("runtime_value", self.group_of(lit).label)
+
+    def test_a_graph_with_no_condition_is_the_same_record_for_each_object(self):
+        record = self.record(samples.constants())
+        self.assertIs(missing_data.submaterial_for_ui_object(record), record)
 
     def test_a_material_with_missing_data_gets_the_shared_group(self):
         importer = self.importer()

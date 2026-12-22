@@ -1277,16 +1277,20 @@ fn a_screen_with_an_emissive_image_and_zero_glow_requires_runtime_data() {
     let material = mtl(r#"<Material Shader="DisplayScreen"><Textures><Texture Map="TexSlot9" File="$RenderToTexture"/></Textures></Material>"#);
     let sub = &material.materials[0];
     let flags = vec!["%EMISSIVE_MAP".to_string()];
-    // Glow 0: the graph would show no UI image. The export refuses it; the
-    // glow that lights it is runtime state, so the refusal is missing data.
-    let refused = super::screen_emission(screen, &screen_variant(0.0), sub, &flags).unwrap_err();
+    // Glow 0: the graph shows no UI image. The slot is the render target of
+    // each object, so the graph stays for an object that no UI draws into, and
+    // the reason is kept for an object with a UI (WOR-2761).
+    let refused = super::screen_emission(screen, &screen_variant(0.0), sub, &flags).unwrap().unwrap();
     assert_eq!(super::missing_data::MissingCause::of(&refused), Some(super::missing_data::MissingCause::RuntimeValue));
     assert!(refused.contains("no emission"), "{refused}");
+    // An image file is the same for all objects: the material is refused.
+    let file = mtl(r#"<Material Shader="DisplayScreen"><Textures><Texture Map="TexSlot9" File="textures/screen.tif"/></Textures></Material>"#);
+    super::screen_emission(screen, &screen_variant(0.0), &file.materials[0], &flags).unwrap_err();
     // With a glow the graph shows the image.
-    super::screen_emission(screen, &screen_variant(0.5), sub, &flags).unwrap();
+    assert_eq!(super::screen_emission(screen, &screen_variant(0.5), sub, &flags).unwrap(), None);
     // A family with no such rule keeps each graph.
     let hull = tables.iter().find(|t| t.family == "HardSurface").unwrap();
-    super::screen_emission(hull, &screen_variant(0.0), sub, &flags).unwrap();
+    assert_eq!(super::screen_emission(hull, &screen_variant(0.0), sub, &flags).unwrap(), None);
 }
 
 /// The survey record has the slots of each layer as well, so that the
@@ -1678,7 +1682,7 @@ fn display_screen_authored_empty_emissive_slot_keeps_translation() {
     variant.roots[12..15].fill(zero);
     let material = mtl(r#"<Material Shader="DisplayScreen" Glow="0.5"/>"#);
     let sub = &material.materials[0];
-    super::screen_emission(screen, &variant, sub, &[]).unwrap();
+    assert_eq!(super::screen_emission(screen, &variant, sub, &[]).unwrap(), None);
     assert!(super::screen_emission(screen, &variant, sub, &["%EMISSIVE_MAP".into()]).is_err());
 }
 
@@ -1699,4 +1703,19 @@ fn display_screen_live_blank_controls_keep_the_translated_surface() {
     let graph = graphs.material_graph(&p4k, sub).unwrap();
     assert!(graph["variant_key"].is_string());
     assert!(graph["textures"].get("emissiveTexture").is_none());
+}
+
+/// The mining head's render target screen has no authored Glow: its graph
+/// stays, and the missing glow applies to an object with a UI only (WOR-2761).
+#[test]
+fn display_screen_live_render_target_with_no_glow_keeps_the_graph_for_an_object_with_no_ui() {
+    use starbreaker_p4k::MappedP4k;
+    let Some(path) = std::env::var_os("STARBREAKER_TEST_P4K") else { return };
+    let p4k = MappedP4k::open(path).unwrap();
+    let file = super::load_material_file(&p4k, "Objects/Spaceships/Weapons/THCN/thcn_min_hed_s1_1.mtl").unwrap();
+    let sub = &file.materials[6];
+    assert_eq!((sub.name.as_str(), sub.glow), ("screen", 0.0));
+    let graph = super::ShaderGraphs::open(&p4k, None).unwrap().material_graph(&p4k, sub).unwrap();
+    assert!(graph["variant_key"].is_string());
+    assert_eq!(graph[super::missing_data::UI_SIDECAR_FIELD]["cause"], "runtime_value");
 }

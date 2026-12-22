@@ -131,6 +131,10 @@ def _load_orchestration() -> types.ModuleType:
         lambda material: material is not None
     )
 
+    missing_data_stub = types.ModuleType("sb_scene_test_runtime.importer.missing_data")
+    missing_data_stub.submaterial_for_ui_object = lambda submaterial: submaterial
+    sys.modules["sb_scene_test_runtime.importer.missing_data"] = missing_data_stub
+
     types_stub = types.ModuleType("sb_scene_test_runtime.importer.types")
     types_stub.ImportedTemplate = type("ImportedTemplate", (), {})
     types_stub._bake_bitangent_sign_attribute = lambda *args, **kwargs: None

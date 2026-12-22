@@ -404,19 +404,28 @@ const EMISSION_TRIALS: u64 = 16;
 /// A blank screen can retain its G-buffer surface when the material has
 /// no emissive image and the selected pass omits the image branch. A screen
 /// that can sample an image still needs a supported value that lights it.
-fn screen_emission(table: &Table, variant: &Variant, sub: &SubMaterial, flags: &[String]) -> Result<(), String> {
-    let Some(rule) = &table.screen_emission else { return Ok(()) };
+///
+/// `Ok(Some(reason))`: that value is missing, and the image is the render
+/// target of each object. A target that no UI draws into has all channels 0
+/// (WOR-1416), and 0 times any glow is 0: the graph is right for that object,
+/// and an object with a UI has missing data ([`missing_data::UI_SIDECAR_FIELD`]).
+fn screen_emission(table: &Table, variant: &Variant, sub: &SubMaterial, flags: &[String]) -> Result<Option<String>, String> {
+    let Some(rule) = &table.screen_emission else { return Ok(None) };
     let emission = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?.emission;
     let slot = &table.material_textures[&rule.texture].slot;
-    let has_image = sub.texture_slots.iter().any(|t| t.slot.eq_ignore_ascii_case(slot) && !t.path.trim().is_empty());
+    let image = sub.texture_slots.iter().find(|t| t.slot.eq_ignore_ascii_case(slot) && !t.path.trim().is_empty());
     let image_branch = flags.iter().any(|flag| flag.eq_ignore_ascii_case(&rule.generation_flag));
     let zero = emission.is_none_or(|roots| roots.iter().all(|&root| {
         variant.graph.const_bits(root).is_some_and(|bits| f32::from_bits(bits) == 0.0)
     }));
-    if (!has_image && !image_branch && zero) || emission.is_some_and(|e| variant.emits(&e, EMISSION_TRIALS)) {
-        return Ok(());
+    if (image.is_none() && !image_branch && zero) || emission.is_some_and(|e| variant.emits(&e, EMISSION_TRIALS)) {
+        return Ok(None);
     }
-    Err(format!("no emission with the values of the material: {}", rule.missing_glow))
+    let reason = format!("no emission with the values of the material: {}", rule.missing_glow);
+    if image.is_some_and(|t| t.path.eq_ignore_ascii_case(textures::RENDER_TO_TEXTURE)) {
+        return Ok(Some(reason));
+    }
+    Err(reason)
 }
 
 fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -1143,9 +1152,7 @@ impl Shared {
             }
             return Err(format!("texture without a file: {image} ({})", no_file_reason(&textures, image)));
         }
-        if blend.is_none() {
-            screen_emission(table, &variant, sub, &flags)?;
-        }
+        let unlit_ui = if blend.is_none() { screen_emission(table, &variant, sub, &flags)? } else { None };
         // Each read as plain 2-D reads of the exported image, then the inputs.
         let dither: Vec<String> = table.dither_textures.keys().cloned().collect();
         let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers, &dither)
@@ -1235,6 +1242,9 @@ impl Shared {
         }
         if !slot_defaults.is_empty() {
             graph["slot_defaults"] = serde_json::json!(slot_defaults);
+        }
+        if let Some(reason) = unlit_ui {
+            graph[missing_data::UI_SIDECAR_FIELD] = MissingCause::RuntimeValue.record(&reason);
         }
         Ok((graph, assumed, written))
     }

@@ -73,6 +73,7 @@ from .builders import BuildersMixin
 from .decals import DecalsMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
+from .missing_data import submaterial_for_ui_object
 from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
@@ -420,18 +421,21 @@ class OrchestrationMixin:
         self._ui_binding_records_by_asset = indexed
         return indexed
 
+    def _manifest_ui_candidates(self, obj: bpy.types.Object) -> list[SceneInstanceRecord]:
+        """The scene instances of this object's mesh that have a UI binding."""
+        mesh_asset = _string_prop(obj, PROP_MESH_ASSET)
+        if mesh_asset is None:
+            return []
+        records = self._manifest_ui_binding_records()
+        sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR) or ""
+        return records.get((mesh_asset, sidecar_path)) or records.get((mesh_asset, "")) or []
+
     def _manifest_ui_bindings_for_object(
         self,
         obj: bpy.types.Object,
         payload: dict[str, Any] | None,
     ) -> list[dict[str, Any]] | None:
-        mesh_asset = _string_prop(obj, PROP_MESH_ASSET)
-        if mesh_asset is None:
-            return None
-        sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR) or ""
-        candidates = self._manifest_ui_binding_records().get((mesh_asset, sidecar_path))
-        if not candidates and sidecar_path:
-            candidates = self._manifest_ui_binding_records().get((mesh_asset, ""))
+        candidates = self._manifest_ui_candidates(obj)
         if not candidates:
             return None
         if len(candidates) == 1:
@@ -477,6 +481,20 @@ class OrchestrationMixin:
         if len(unique_bindings) == 1:
             return next(iter(unique_bindings.values()))
         return None
+
+    def _object_can_show_ui(self, obj: bpy.types.Object) -> bool:
+        """Whether a UI can draw into this object's render targets: its instance has a UI binding
+        (also one with no image, or for another mesh), or it has no instance record to tell."""
+        payload = self._instance_payload_dict(obj)
+        return payload is None or bool(payload.get("ui_bindings")) or bool(self._manifest_ui_candidates(obj))
+
+    def _submaterial_for_ui_object(self, submaterial: SubmaterialRecord) -> SubmaterialRecord:
+        """``submaterial_for_ui_object``, one record for each submaterial of this run."""
+        cache = self.__dict__.setdefault("_ui_object_submaterials", {})
+        # The record is kept with its result: `id` is unique only while the object lives.
+        if id(submaterial) not in cache:
+            cache[id(submaterial)] = (submaterial, submaterial_for_ui_object(submaterial))
+        return cache[id(submaterial)][1]
 
     def _ui_binding_for_object(self, obj: bpy.types.Object) -> dict[str, Any] | None:
         payload = self._instance_payload_dict(obj)
@@ -718,6 +736,7 @@ class OrchestrationMixin:
             sidecar,
             slot_mapping,
         )
+        can_show_ui = self._object_can_show_ui(obj)
         ui_binding = self._ui_binding_for_object(obj)
         ui_image_path = (
             ui_binding.get("generated_image_path")
@@ -744,6 +763,7 @@ class OrchestrationMixin:
                 source_sidecar_path,
                 effective_palette_id,
                 ui_image_path,
+                can_show_ui,
                 tuple(slot_mapping),
                 ("channel", precomputed_host_channel)
                 if precomputed_host_channel is not None
@@ -826,7 +846,7 @@ class OrchestrationMixin:
                 material = self.material_for_submaterial(
                     sidecar_path,
                     sidecar,
-                    submaterial,
+                    self._submaterial_for_ui_object(submaterial) if can_show_ui else submaterial,
                     palette,
                     ui_image_path=ui_image_path,
                 )
@@ -873,7 +893,7 @@ class OrchestrationMixin:
             material = self.material_for_submaterial(
                 sidecar_path,
                 sidecar,
-                submaterial,
+                self._submaterial_for_ui_object(submaterial) if can_show_ui else submaterial,
                 palette,
                 ui_image_path=ui_image_path,
             )

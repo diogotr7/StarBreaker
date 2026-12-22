@@ -20,6 +20,11 @@ use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op, ScalarOp};
 /// The field of a submaterial record for a material with missing data.
 pub const SIDECAR_FIELD: &str = "missing_data";
 
+/// The field of a `shader_graph` record whose graph is right only for an
+/// object that no UI draws into. An object with a UI binding has missing
+/// data, with this record in place of the graph (WOR-2761).
+pub const UI_SIDECAR_FIELD: &str = "ui_image_missing_data";
+
 /// Why a material uses the shared missing-data graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MissingCause {

@@ -107,7 +107,7 @@ class StrictLifecycleTests(base.TranslatedCase):
         sidecar = MaterialSidecar.from_value({'source_material_path': 'Data/synthetic.mtl'})
         material = fake_nodes.Material('synthetic cached hand port')
         material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_HAND_PORT
-        importer.material_identity_cache = {('', 0, 'synthetic scope', ''): 'synthetic identity'}
+        importer.material_identity_cache = {('', 0, 'synthetic scope', '', False): 'synthetic identity'}
         importer.material_cache = {'synthetic identity': material}
         importer.material_identity_index = {}
         importer._reusable_material = lambda *args: material

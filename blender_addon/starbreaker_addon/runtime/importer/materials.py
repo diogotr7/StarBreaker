@@ -60,6 +60,7 @@ from ..node_utils import _output_socket
 from ..record_utils import (
     _submaterial_texture_reference,
 )
+from .missing_data import has_missing_data
 from .types import MATERIAL_NODE_LAYOUT
 from .utils import (
     _derived_material_name,
@@ -206,6 +207,7 @@ class MaterialsMixin:
             int(submaterial.index),
             palette_scope,
             effective_ui_image_path or "",
+            has_missing_data(submaterial),  # one index: an object with a UI and one without
         )
         cache_key = identity_cache.get(identity_key) if identity_cache is not None else None
         if cache_key is None:

@@ -628,6 +628,7 @@ class FakeSubmaterial:
         self.index = index
         self.submaterial_name = name
         self.shader_family = "MeshDecal"
+        self.raw = {}
 
 
 class FakePackageWithSidecars:
@@ -909,6 +910,28 @@ class DecalOffsetTests(unittest.TestCase):
                 "generated_image_path": "Data/UI/Generated/1e7b5c1786ffb083_TEX0.png",
             },
         )
+
+    def test_object_can_show_ui_unless_its_instance_has_no_binding(self) -> None:
+        # WOR-2761: a binding whose image failed, one for another mesh and an ambiguous
+        # manifest match are all a UI. Only an instance with no binding has none.
+        mesh_asset = "Data/Objects/synthetic.blend"
+
+        def can_show(instance: dict | None, *manifest: list) -> bool:
+            importer = OrchestrationImporterUnderTest(FakeSidecar([FakeSubmaterial(0, "screen")]))
+            importer.package.scene.children = [
+                SceneInstanceRecord.from_value({"mesh_asset": mesh_asset, "ui_bindings": bindings}) for bindings in manifest
+            ]
+            props = {} if instance is None else {"starbreaker_instance_json": json.dumps(instance)}
+            obj = FakeObject(material_slots=[], mesh=FakeMesh(polygons=[], vertex_count=0), name="screen",
+                             starbreaker_mesh_asset=mesh_asset, **props)
+            return importer._object_can_show_ui(obj)
+
+        self.assertFalse(can_show({"ui_bindings": []}))
+        self.assertFalse(can_show({"ui_bindings": []}, []))
+        self.assertTrue(can_show({"ui_bindings": [{"generated_image_path": None}]}))
+        self.assertTrue(can_show({"ui_bindings": [{"helper_name": "another", "generated_image_path": "a.png"}]}))
+        self.assertTrue(can_show({"ui_bindings": []}, [{"generated_image_path": "a.png"}], [{"generated_image_path": "b.png"}]))
+        self.assertTrue(can_show(None))
 
     def test_ui_binding_for_object_uses_helper_binding_as_fallback_when_unmatched(self) -> None:
         importer = OrchestrationImporterUnderTest(FakeSidecar([FakeSubmaterial(0, "screen")]))
