@@ -195,7 +195,10 @@ fn zip_comment_footer_candidates_require_directory_framing() {
 }
 
 fn zip64_with_comment(comment_len: u16, padding: usize) -> Vec<u8> {
-    let mut bytes = zip(&[(MEMBER, 0, b"x", 1, 1)]);
+    zip64(zip(&[(MEMBER, 0, b"x", 1, 1)]), 1, comment_len, padding)
+}
+
+fn zip64(mut bytes: Vec<u8>, declared_count: u64, comment_len: u16, padding: usize) -> Vec<u8> {
     let mut eocd = bytes.split_off(bytes.len() - 22);
     let dir_size = u32::from_le_bytes(eocd[12..16].try_into().unwrap());
     let dir_offset = u32::from_le_bytes(eocd[16..20].try_into().unwrap());
@@ -207,8 +210,8 @@ fn zip64_with_comment(comment_len: u16, padding: usize) -> Vec<u8> {
     let mut record = [0; 56];
     record[..4].copy_from_slice(b"PK\x06\x06");
     record[4..12].copy_from_slice(&44u64.to_le_bytes());
-    record[24..32].copy_from_slice(&1u64.to_le_bytes());
-    record[32..40].copy_from_slice(&1u64.to_le_bytes());
+    record[24..32].copy_from_slice(&declared_count.to_le_bytes());
+    record[32..40].copy_from_slice(&declared_count.to_le_bytes());
     record[40..48].copy_from_slice(&u64::from(dir_size).to_le_bytes());
     record[48..56].copy_from_slice(&(u64::from(dir_offset) + gap as u64).to_le_bytes());
     bytes.extend(record);
@@ -304,9 +307,45 @@ fn assert_invalid_directory(bytes: &[u8]) {
 
 #[test]
 fn zip64_directory_accepts_an_overstated_record_count() {
-    let mut bytes = zip64_with_comment(0, 0);
-    let zip64_record = bytes.len() - 22 - 20 - 56;
-    bytes[zip64_record + 24..zip64_record + 32].copy_from_slice(&2u64.to_le_bytes());
-    bytes[zip64_record + 32..zip64_record + 40].copy_from_slice(&2u64.to_le_bytes());
-    assert_zip_member(&bytes);
+    assert_zip_member(&zip64(zip(&[(MEMBER, 0, b"x", 1, 1)]), 2, 0, 0));
+}
+
+#[test]
+fn zip64_stale_count_preserves_bounded_datacore_member_reads() {
+    let member = r"Data\Game2.dcb";
+    let payload = b"synthetic DataCore member";
+    let size = payload.len() as u32;
+    let host = zip64(zip(&[(member, 0, payload, size, size)]), 2, 0, 0);
+    with_zip(&host, |archive| {
+        assert_eq!(
+            archive.read_file_bounded(member, payload.len(), payload.len()).unwrap(),
+            payload
+        );
+        assert!(matches!(
+            archive.read_file_bounded(member, payload.len() - 1, payload.len()),
+            Err(P4kError::ResourceLimit("compressed entry bytes"))
+        ));
+    });
+
+    let host = zip64(zip(&[(member, 0, payload, size + 1, size + 1)]), 2, 0, 0);
+    with_zip(&host, |archive| {
+        let limit = payload.len() + 1;
+        assert!(matches!(
+            archive.read_file_bounded(member, limit, limit),
+            Err(P4kError::ArchiveBounds(_))
+        ));
+    });
+}
+
+#[test]
+fn zip64_stale_count_preserves_embedded_archive_reads() {
+    let member = "embedded.pak";
+    let inner = zip(&[(MEMBER, 0, b"x", 1, 1)]);
+    let size = inner.len() as u32;
+    let host = zip64(zip(&[(member, 0, &inner, size, size)]), 2, 0, 0);
+    with_zip(&host, |archive| {
+        let embedded = archive.open_embedded_zip(archive.entry(member).unwrap()).unwrap();
+        assert_eq!(embedded.entries()[0].name, MEMBER);
+        assert_eq!(embedded.read(0, 1).unwrap(), b"x");
+    });
 }

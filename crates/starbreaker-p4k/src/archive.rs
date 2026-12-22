@@ -383,7 +383,7 @@ fn parse_entries(
     total_entries: u64,
     is_zip64: bool,
     progress: Option<&starbreaker_common::Progress>,
-) -> Result<(CentralDirectory, bool), P4kError> {
+) -> Result<CentralDirectory, P4kError> {
     let mut cd_reader = SpanReader::new(cd_data);
     let max_records = cd_data.len() / size_of::<CentralDirHeader>();
     let capacity = total_entries.min(max_records as u64) as usize;
@@ -410,8 +410,7 @@ fn parse_entries(
     if cd_reader.remaining() != 0 {
         return Err(P4kError::ArchiveBounds("directory records remain beyond footer count"));
     }
-    let complete = entries.len() as u64 == total_entries;
-    Ok((build_archive_indexes(entries)?, complete))
+    build_archive_indexes(entries)
 }
 
 fn build_archive_indexes(entries: Vec<P4kEntry>) -> Result<CentralDirectory, P4kError> {
@@ -561,13 +560,13 @@ pub(crate) fn parse_central_directory(
     )?;
     let end = checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
     let cd_data = &data[loc.cd_offset as usize..end as usize];
-    parse_entries(cd_data, loc.total_entries, loc.is_zip64, progress).map(|(index, _)| index)
+    parse_entries(cd_data, loc.total_entries, loc.is_zip64, progress)
 }
 
 /// Parse the central directory from a seekable file handle.
 ///
 /// Reads only the EOCD tail and central directory — avoids mapping the entire file.
-/// Returns the embedded data limit when the host index is complete.
+/// Returns the validated end of the host data region for bounded member reads.
 pub(crate) fn parse_central_directory_from_file(
     file: &mut (impl Read + Seek),
     progress: Option<&starbreaker_common::Progress>,
@@ -610,8 +609,9 @@ pub(crate) fn parse_central_directory_from_file(
     cd_data.resize(directory_size, 0);
     file.read_exact(&mut cd_data)?;
 
-    let (index, complete) = parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)?;
-    Ok((index, complete.then_some(loc.cd_offset)))
+    let index = parse_entries(&cd_data, loc.total_entries, loc.is_zip64, progress)?;
+    // A ZIP64 count can overstate the record count even after all directory bytes were parsed.
+    Ok((index, Some(loc.cd_offset)))
 }
 
 /// Read a single central directory entry.
