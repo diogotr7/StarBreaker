@@ -31,8 +31,13 @@ def mount_id(fd):
     return next(line for line in fdinfo(fd) if line.startswith("mnt_id:"))
 
 
-def open_directory(stack, name, parent=None):
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+def open_directory(stack, name, parent=None, *, allow_missing=False):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except FileNotFoundError:
+        if allow_missing:
+            return None
+        raise
     stack.callback(os.close, fd)
     if parent is not None and mount_id(fd) != mount_id(parent):
         raise ValueError(f"unexpected mount at {name}")
@@ -144,7 +149,10 @@ def sweep(args):
         target = open_directory(stack, args.target)
         sb_lock = open_lock(stack, target, SB_LOCK, args.sb_cargo_lock_fd)
         debug = open_directory(stack, "debug", target)
-        directories = {name: open_directory(stack, name, debug) for name in ("deps", "examples")}
+        directories = {"deps": open_directory(stack, "deps", debug)}
+        examples = open_directory(stack, "examples", debug, allow_missing=True)
+        if examples is not None:
+            directories["examples"] = examples
         native_locks = {name: open_lock(stack, debug, name) for name in CARGO_LOCKS}
         check_activity(args.target, args.main_root)
 
@@ -159,6 +167,12 @@ def sweep(args):
             verify_entry(target, "debug", debug)
             for name, fd in (directories | native_locks).items():
                 verify_entry(debug, name, fd)
+            if examples is None:
+                try:
+                    os.stat("examples", dir_fd=debug, follow_symlinks=False)
+                except FileNotFoundError:
+                    return
+                raise ValueError("path changed during sweep: examples")
 
         # Check all paths and both sides of each deletion before the first unlink.
         check_activity(args.target, args.main_root)

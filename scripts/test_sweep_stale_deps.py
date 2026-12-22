@@ -83,6 +83,39 @@ class DebugSweepTests(unittest.TestCase):
         self.assertEqual(legacy.returncode, 0, legacy.stderr)
         self.assertIn(f"release/deps/{OLD}", legacy.stdout)
 
+    def test_missing_examples_sweeps_stale_deps(self):
+        shutil.rmtree(self.target / "debug/examples")
+        result = self.run_sweep()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.old.with_name(NEW).exists())
+        record = json.loads(self.manifest.read_text())
+        self.assertEqual([entry["path"] for entry in record["candidates"]],
+                         [f"debug/deps/{OLD}"])
+
+    def test_missing_deps_stops_sweep(self):
+        shutil.rmtree(self.old.parent)
+        result = self.run_sweep()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue((self.target / "debug/examples" / OLD).exists())
+        self.assertFalse(self.manifest.exists())
+
+    def test_examples_appearing_during_inventory_prevents_deletion(self):
+        examples = self.target / "debug/examples"
+        shutil.rmtree(examples)
+        args = Namespace(target=self.target, main_root=self.root, sb_cargo_lock_fd=None,
+                         dry_run=False, manifest=self.manifest)
+        inventory = sweep_stale_debug.inventory
+
+        def create_examples(fd):
+            examples.mkdir()
+            return inventory(fd)
+
+        with patch.object(sweep_stale_debug, "inventory", side_effect=create_examples):
+            with self.assertRaisesRegex(ValueError, "path changed during sweep: examples"):
+                sweep_stale_debug.sweep(args)
+        self.assertTrue(self.old.exists())
+
     def test_empty_explicit_target_is_rejected(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         entry_point = self.root / SWEEP.name
