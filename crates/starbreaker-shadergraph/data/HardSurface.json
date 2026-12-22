@@ -27,7 +27,7 @@
     ],
     "Tiling_DetailTiling": [
       {"name": "Tiling", "shift": 16, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling"]},
-      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.DetailTiling"]}
+      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling", "param.DetailTiling"]}
     ],
     "Gloss_SSS_Falloff_ShadingModel": [
       {"name": "Gloss", "shift": 24, "width": 8, "encode": "unorm", "factors": ["material.Shininess", "layer.GlossMult"], "divide": 255},

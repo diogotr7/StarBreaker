@@ -1128,6 +1128,36 @@ fn the_tint_of_a_metal_layer_tints_its_specular_words() {
     }
 }
 
+/// WOR-2861: the same packer (0x14066c04c, 0x14066c051) multiplies the detail
+/// tiling by the layer's own tiling. The shaders read the detail map at the
+/// UV before the layer tiling (`LayerAttribs_ReadDetail` of `layerLib`).
+#[test]
+fn the_detail_tiling_of_a_layer_has_the_layer_tiling() {
+    let all = tables().expect("the shipped tables parse");
+    for (family, member) in
+        [("HardSurface", "Secondary"), ("Organic", "Secondary"), ("LayerBlend_V2", "layerDefinition[0]")]
+    {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        let layer = if family == "LayerBlend_V2" { "BaseLayer1" } else { member };
+        let word = |layer_tiling: f32, uv_tiling: f32, detail_tiling: f32| {
+            let sources = BTreeMap::from([
+                ("param.LayerTiling".to_owned(), vec![layer_tiling]),
+                ("layer.UVTiling".to_owned(), vec![uv_tiling]),
+                ("param.DetailTiling".to_owned(), vec![detail_tiling]),
+            ]);
+            let layers = BTreeMap::from([(layer.to_owned(), LayerValues { sources, has_material: true })]);
+            let m = MaterialValues { layers, ..MaterialValues::default() };
+            let leaf = format!("{}{member}.Tiling_DetailTiling", table.material_block);
+            TableBinding::new(table, &m).value(Kind::I, &leaf)
+        };
+        // Halves: 0x3C00 is 1, 0x4000 is 2, 0x4200 is 3, 0x4600 is 6, 0x4A00 is 12.
+        assert_eq!(word(1.0, 1.0, 3.0), Some(0x3C00_4200), "{family}");
+        assert_eq!(word(2.0, 1.0, 3.0), Some(0x4000_4600), "{family}");
+        assert_eq!(word(1.0, 2.0, 3.0), Some(0x4000_4600), "{family}");
+        assert_eq!(word(2.0, 2.0, 3.0), Some(0x4400_4A00), "{family}");
+    }
+}
+
 /// The threshold is on the constant of the layer material: the average of the
 /// spec map comes after it.
 #[test]

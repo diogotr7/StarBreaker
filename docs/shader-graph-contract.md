@@ -1525,6 +1525,12 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   A scan of the executable for direct calls found only these call sites, so
   these three tables have the rule. The scan does not see indirect calls.
   A layer with no tint value refuses the word only if the tint can change it.
+- **Detail tiling of a layer (WOR-2861).** The same packer (`0x14066c04c`,
+  `0x14066c051`) packs `DetailTiling` as `LayerTiling × UVTiling ×
+  DetailTiling`, so the same three tables have the rule. The shaders do not
+  multiply it again: `HardSurface` and `Organic` give
+  `LayerAttribs_ReadDetail` the UV before the layer tiling. `LayerBlend_V2`
+  packs the word too, but its shader does not read the detail half.
 - **Linked glow (WOR-1397).** `LayerBlend_V2` adds the instance glow
   (`Instance Glow`, the live vector input of WOR-1381) only when bit 0
   (`MISC_FLAG_LINKED_GLOW`) of `pomDispl_miscFlags` / `iridStrength_miscFlags`

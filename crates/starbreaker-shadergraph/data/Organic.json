@@ -136,6 +136,8 @@
         "width": 16,
         "encode": "half",
         "factors": [
+          "param.LayerTiling",
+          "layer.UVTiling",
           "param.DetailTiling"
         ]
       }
