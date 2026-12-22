@@ -86,9 +86,11 @@ from .holo_volumes import HoloVolumesMixin
 from .area_lights import AreaLightsMixin
 from .skin_medium import SkinMediumMixin
 from .slot_ids import (
+    authored_slot_ids,
     hidden_submaterial,
     is_decal_host_variant,
     release_generated_slot_overrides,
+    report_unresolved_slots,
     slot_mtl_ids,
 )
 from .translated import TranslatedMixin
@@ -718,14 +720,18 @@ class OrchestrationMixin:
         if data_pointer not in self.slot_mapping_cache:
             slot_mapping = _slot_mapping_for_object(obj)
             self.slot_mapping_cache[data_pointer] = slot_mapping
-        target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
-        target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
+        authored_mapping = authored_slot_ids(obj)
         source_sidecar_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
         source_sidecar = self.package.load_material_sidecar(source_sidecar_path)
         if source_sidecar is None:
             source_sidecar = sidecar
-        if slot_mapping is None:
-            # Each slot's .mtl ID, resolved through the source sidecar (slot_ids.py).
+        has_unresolved_slots = False
+        if authored_mapping is not None:
+            slot_mapping = authored_mapping
+            has_unresolved_slots = report_unresolved_slots(
+                obj, self.package.scene.root_entity.entity_name, authored_mapping
+            )
+        elif slot_mapping is None:
             slot_mapping = slot_mtl_ids(
                 [slot.material for slot in obj.material_slots],
                 list(mesh_materials) if mesh_materials is not None else None,
@@ -778,7 +784,7 @@ class OrchestrationMixin:
             if material_slot_layout_cache is None:
                 material_slot_layout_cache = {}
                 self.material_slot_layout_cache = material_slot_layout_cache
-            cached_layout = material_slot_layout_cache.get(layout_key)
+            cached_layout = None if has_unresolved_slots else material_slot_layout_cache.get(layout_key)
             if cached_layout is not None and not all(
                 material is None or _material_datablock_is_valid(material) for material in cached_layout[0]
             ):
@@ -801,8 +807,13 @@ class OrchestrationMixin:
                     return cached_applied
             source_submaterials_by_index = self._submaterials_by_index(source_sidecar_path, source_sidecar)
             target_submaterials_by_index = self._submaterials_by_index(sidecar_path, sidecar)
+            if authored_mapping is None:
+                target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
+                target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
             for slot_index, mapped_index in enumerate(slot_mapping):
                 if mapped_index is None:
+                    if authored_mapping is not None:
+                        continue
                     # No .mtl ID for this slot: never guess one from its position.
                     slot_material = (
                         obj.material_slots[slot_index].material if slot_index < len(obj.material_slots) else None
@@ -831,13 +842,16 @@ class OrchestrationMixin:
                     submaterial = hidden_submaterial(-1, None)
                 else:
                     source_submaterial = source_submaterials_by_index.get(mapped_index)
-                    submaterial = _remapped_submaterial_for_slot(
-                        source_submaterial,
-                        mapped_index,
-                        target_submaterials_by_index,
-                        target_submaterials_by_name,
-                        target_submaterials_by_name_all,
-                    )
+                    if authored_mapping is not None:
+                        submaterial = target_submaterials_by_index.get(mapped_index)
+                    else:
+                        submaterial = _remapped_submaterial_for_slot(
+                            source_submaterial,
+                            mapped_index,
+                            target_submaterials_by_index,
+                            target_submaterials_by_name,
+                            target_submaterials_by_name_all,
+                        )
                     if submaterial is None:
                         # The target hides this ID (NoDraw): the game draws nothing there.
                         submaterial = hidden_submaterial(mapped_index, source_submaterial)
@@ -875,13 +889,14 @@ class OrchestrationMixin:
                 host_channel=precomputed_host_channel,
                 fallback_rgb=precomputed_host_rgb,
             )
-            material_slot_layout_cache[layout_key] = (
-                tuple(
-                    obj.material_slots[index].material
-                    for index in range(min(len(slot_mapping), len(obj.material_slots)))
-                ),
-                applied,
-            )
+            if not has_unresolved_slots:
+                material_slot_layout_cache[layout_key] = (
+                    tuple(
+                        obj.material_slots[index].material
+                        for index in range(min(len(slot_mapping), len(obj.material_slots)))
+                    ),
+                    applied,
+                )
             return applied
         assigned_slot_count = 0
         for submaterial in sorted(sidecar.submaterials, key=lambda item: item.index):

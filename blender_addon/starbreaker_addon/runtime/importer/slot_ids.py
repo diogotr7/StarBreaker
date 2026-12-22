@@ -2,20 +2,24 @@
 
 Engine rule: a face keeps its .mtl ID when the ship swaps its .mtl for a paint
 .mtl, and the ID indexes the new .mtl. So a slot resolves to its ID first (the
-ID its built material recorded, else its name in the SOURCE sidecar, the .mtl
-the mesh was exported with), and only then is the ID looked up in the target
-sidecar. A target with no record for the ID hides it there (the exporter drops
+ID written on the native mesh material, or for older libraries the ID its
+built material recorded or its name in the SOURCE sidecar). The authored ID
+indexes the target sidecar directly. A target with no record for the ID hides it there (the exporter drops
 NoDraw and hidden submaterials from a sidecar): the slot gets a NoDraw record.
 """
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from ...manifest import SubmaterialRecord
-from ..constants import PROP_SUBMATERIAL_JSON
-from ..package_ops import _canonical_source_name
+from ..constants import PROP_SOURCE_MATERIAL_ID, PROP_SUBMATERIAL_JSON
+from ..package_ops import _canonical_source_name, _scene_instance_from_object
 
+
+# Versioned native library suffix written by the WOR-3039 exporter.
+_NATIVE_LAYOUT_SUFFIX = re.compile(r"__m1-[0-9a-f]{24}_LOD[0-9]+(?:__child)?\.blend\Z", re.IGNORECASE)
 
 DECAL_HOST_VARIANT_MARKERS = ("__decal_", "__host_mat_", "__host_rgb_", "__host_")
 _DECAL_HOST_VARIANT_PROPS = (
@@ -51,6 +55,54 @@ def release_generated_slot_overrides(obj: Any) -> int:
             slot.link = "DATA"
             changed += 1
     return changed
+
+
+def authored_slot_ids(obj: Any) -> list[int | None] | None:
+    """Read the native library's IDs from the mesh, underneath object overrides."""
+    mesh = obj.data
+    mesh_materials = getattr(mesh, "materials", None)
+    if mesh_materials is None:
+        return None
+    values = [
+        material.get(PROP_SOURCE_MATERIAL_ID)
+        if material is not None and not is_decal_host_variant(material)
+        else None
+        for material in mesh_materials
+    ]
+    if all(value is None for value in values):
+        # A versioned library can lack IDs on every slot. Use its mesh reference
+        # to distinguish it from a legacy library whose names are the only clue.
+        library_path = getattr(getattr(mesh, "library", None), "filepath", None)
+        if not library_path:
+            instance = _scene_instance_from_object(obj)
+            library_path = instance.mesh_asset if instance is not None else None
+        if not library_path or _NATIVE_LAYOUT_SUFFIX.search(library_path) is None:
+            return None
+    return [value if type(value) is int and value >= 0 else None for value in values]
+
+
+def report_unresolved_slots(obj: Any, ship: str, mapping: list[int | None]) -> bool:
+    """Report unresolved native slots and indicate whether their layout can be reused."""
+    unresolved = {
+        index: material
+        for index, (slot_id, material) in enumerate(zip(mapping, obj.data.materials))
+        if slot_id is None and not is_decal_host_variant(material)
+    }
+    if not unresolved:
+        return False
+    face_counts = dict.fromkeys(unresolved, 0)
+    for polygon in obj.data.polygons:
+        index = polygon.material_index
+        if index in face_counts:
+            face_counts[index] += 1
+    for index, material in unresolved.items():
+        name = getattr(material, "name", None)
+        if name is not None or face_counts[index]:
+            print(
+                f"StarBreaker: unresolved material binding: ship={ship!r} object={obj.name!r} "
+                f"slot={index} name={name!r} faces={face_counts[index]}"
+            )
+    return True
 
 
 def recorded_submaterial_index(material: Any) -> int | None:

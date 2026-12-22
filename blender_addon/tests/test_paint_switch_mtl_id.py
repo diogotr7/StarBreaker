@@ -12,11 +12,14 @@ import contextlib
 import io
 import json
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from test_decal_offset import (
     FakeMaterial,
     FakeMesh,
     FakeObject,
+    FakePolygon,
     FakeSlot,
     OrchestrationImporterUnderTest,
 )
@@ -52,9 +55,9 @@ class _Package:
     palettes: dict = {}
 
     def __init__(self):
-        import types
-
-        self.scene = types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=None), children=[])
+        self.scene = SimpleNamespace(
+            root_entity=SimpleNamespace(palette_id=None, entity_name="synthetic_ship"), children=[]
+        )
 
     def load_material_sidecar(self, path):
         return SIDECARS.get(path)
@@ -142,6 +145,71 @@ class PaintSwitchKeepsMtlIdTests(unittest.TestCase):
         built = _rebuild(obj)
 
         self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, 30, "stencil_b", "HardSurface")])
+
+    def test_authored_ids_win_over_names_and_object_overrides(self) -> None:
+        obj = _object(
+            [
+                FakeMaterial("ship_ext:trim", starbreaker_source_material_id=29),
+                FakeMaterial("ship_ext:stencil_b", starbreaker_source_material_id=30),
+                FakeMaterial("ship_ext:trim", starbreaker_source_material_id=29),
+            ],
+            PAINT_SIDECAR,
+        )
+        obj.material_slots[0].material = _built_material("ship_ext:trim", 43)
+        obj.material_slots[2].material = _built_material("trim__host_channel", 43)
+
+        self.assertEqual(
+            [entry[1:] for entry in _rebuild(obj)],
+            [(29, "stencil", "HardSurface"), (30, "stencil_b", "NoDraw"), (29, "stencil", "HardSurface")],
+        )
+
+    def test_target_name_cannot_replace_an_authored_id(self) -> None:
+        target = _Sidecar(_record(43, "renamed_trim"), _record(44, "trim"), _record(45, "stencil_b"))
+        obj = _object(
+            [
+                FakeMaterial("ship_ext:trim", starbreaker_source_material_id=43),
+                FakeMaterial("ship_ext:stencil_b", starbreaker_source_material_id=30),
+            ],
+            PAINT_SIDECAR,
+        )
+        with patch.dict(SIDECARS, {PAINT_SIDECAR: target}):
+            built = _rebuild(obj)
+
+        self.assertEqual([entry[1:] for entry in built], [(43, "renamed_trim", "HardSurface"), (30, "stencil_b", "NoDraw")])
+
+    def test_unknown_slot_in_authored_library_is_reported_and_preserved(self) -> None:
+        unknown = FakeMaterial("ship_ext:trim")
+        obj = _object(
+            [FakeMaterial("ship_ext:trim", starbreaker_source_material_id=43), unknown],
+            DEFAULT_SIDECAR,
+        )
+        obj.data.polygons = [FakePolygon(0, []), FakePolygon(1, []), FakePolygon(1, [])]
+        importer = _Importer()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            importer.rebuild_object_materials(obj, None)
+
+        self.assertEqual(importer.built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface")])
+        self.assertIs(obj.material_slots[1].material, unknown)
+        self.assertIn(
+            "unresolved material binding: ship='synthetic_ship' object='synthetic_hull' "
+            "slot=1 name='ship_ext:trim' faces=2",
+            output.getvalue(),
+        )
+
+    def test_versioned_library_with_no_ids_does_not_fall_back_to_names(self) -> None:
+        material = FakeMaterial("ship_ext:trim")
+        obj = _object([material], DEFAULT_SIDECAR)
+        obj.data.library = SimpleNamespace(filepath="//ship__m1-0123456789abcdef01234567_LOD0__child.blend")
+        obj.data.polygons = [FakePolygon(0, [])]
+        importer = _Importer()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            importer.rebuild_object_materials(obj, None)
+
+        self.assertEqual(importer.built, [])
+        self.assertIs(obj.material_slots[0].material, material)
+        self.assertIn("slot=0 name='ship_ext:trim' faces=1", output.getvalue())
 
     def test_placeholder_the_source_sidecar_dropped_gets_nodraw(self) -> None:
         # WOR-2725: the Greycat UTV bonnet's decal_tint is NoDraw in its own .mtl, so the
