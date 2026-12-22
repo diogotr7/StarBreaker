@@ -284,5 +284,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--verify":
         verify_preservation(sys.argv[2])
         sys.exit(0)
-    json.dump(survey(), sys.stdout, indent=2)
+    report = survey()
+    json.dump(report, sys.stdout, indent=2)
     print()
+    baselines = report["ships_perf_bench"]["ledger_current"]
+    if not isinstance(baselines, list) or not baselines:
+        sys.exit(f"FAIL: current oracle baselines must be resolved before cleanup: {baselines}")

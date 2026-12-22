@@ -38,8 +38,12 @@ class TidyDiskTests(unittest.TestCase):
         self.first.touch()
         (self.deps / "starbreaker-2222222222222222").touch()
 
-    def survey(self):
-        return subprocess.check_output(["bash", self.scripts / "survey.sh"], text=True)
+    def survey(self, *, expected_exit=0):
+        result = subprocess.run(
+            ["bash", self.scripts / "survey.sh"], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, expected_exit, result.stderr)
+        return result.stdout
 
     def verify(self, *args):
         return subprocess.run(
@@ -53,14 +57,14 @@ class TidyDiskTests(unittest.TestCase):
 
     def test_unrecognised_baseline_protects_all_labels(self):
         self.ledger.write_text("## Pass 2026-08-03\n\n- Oracle baselines: see the previous report.\n")
-        bench = json.loads(self.survey())["ships_perf_bench"]
+        bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
         self.assertTrue(bench["ledger_current"].startswith("UNPARSED"))
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
     def test_latest_unrecognised_baseline_overrides_old_mention(self):
         with self.ledger.open("a") as ledger:
             ledger.write("\n## Pass 2026-08-04\n\n- Oracle baselines: `ships_perf_bench/gamma_new`.\n")
-        bench = json.loads(self.survey())["ships_perf_bench"]
+        bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
     def test_latest_pass_requires_an_unambiguous_current_declaration(self):
@@ -76,12 +80,12 @@ class TidyDiskTests(unittest.TestCase):
         ):
             with self.subTest(entry=entry):
                 self.ledger.write_text(earlier + "\n## Pass 2026-08-04\n\n" + entry)
-                bench = json.loads(self.survey())["ships_perf_bench"]
+                bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
                 self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
     def test_invalid_ledger_encoding_protects_all_labels(self):
         self.ledger.write_bytes(b"\xff")
-        bench = json.loads(self.survey())["ships_perf_bench"]
+        bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
 
     def test_inactive_or_duplicate_declarations_fail_closed(self):
@@ -99,7 +103,7 @@ class TidyDiskTests(unittest.TestCase):
         ):
             with self.subTest(entry=entry):
                 self.ledger.write_text(earlier + "\n## Pass 2026-08-04\n\n" + entry)
-                bench = json.loads(self.survey())["ships_perf_bench"]
+                bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
                 result = self.verify(saved)
                 self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -114,7 +118,7 @@ class TidyDiskTests(unittest.TestCase):
                     earlier + f"\nPass 2026-08-04\n{underline}\n\n"
                     "See the latest benchmark report.\n"
                 )
-                bench = json.loads(self.survey())["ships_perf_bench"]
+                bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
                 result = self.verify(saved)
                 self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -135,10 +139,11 @@ class TidyDiskTests(unittest.TestCase):
         self.assertEqual(bench["ledger_current"], ["alpha_old"])
 
     def test_missing_declared_baseline_protects_all_labels(self):
+        saved = self.save_survey()
         self.ledger.write_text(self.ledger.read_text().replace("{alpha,beta}", "{alhpa,beta}"))
-        bench = json.loads(self.survey())["ships_perf_bench"]
+        bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
         self.assertTrue(all(label["protected"] for label in bench["labels"]), bench)
-        result = self.verify(self.save_survey())
+        result = self.verify(saved)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("alhpa_new", result.stderr)
 
@@ -163,7 +168,7 @@ class TidyDiskTests(unittest.TestCase):
         baseline.symlink_to("alpha_old", target_is_directory=True)
 
         with self.subTest(check="survey"):
-            bench = json.loads(self.survey())["ships_perf_bench"]
+            bench = json.loads(self.survey(expected_exit=1))["ships_perf_bench"]
             protection = {label["label"]: label["protected"] for label in bench["labels"]}
             self.assertEqual(protection, {"alpha_new": True, "beta_new": True, "alpha_old": True})
             self.assertIn("alpha_new", bench["ledger_current"])
@@ -383,6 +388,31 @@ class TidyDiskTests(unittest.TestCase):
         result = self.verify(saved)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("invalid pre-cleanup survey", result.stderr)
+
+    def test_pre_cleanup_survey_blocks_unresolved_baseline_set(self):
+        valid_ledger = self.ledger.read_text()
+        (self.repo / "target/tmp/bench_old").mkdir(parents=True)
+        for declaration in (
+            valid_ledger.replace("Oracle baselines unchanged", "Current references"),
+            valid_ledger.replace("{alpha,beta}", "{missing,beta}"),
+        ):
+            with self.subTest(declaration=declaration):
+                self.ledger.write_text(declaration)
+                result = subprocess.run(
+                    ["bash", self.scripts / "survey.sh"], capture_output=True, text=True
+                )
+                report = json.loads(result.stdout)
+                self.assertEqual(report["release_deps"]["ladder_count"], 2)
+                self.assertTrue(report["target_tmp"]["dirs"])
+                self.assertTrue(all(label["protected"] for label in report["ships_perf_bench"]["labels"]))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("current oracle baselines", result.stderr)
+                saved = self.workspace / "before.json"
+                saved.write_text(result.stdout)
+                self.ledger.write_text(valid_ledger)
+                result = self.verify(saved)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("unresolved in pre-cleanup survey", result.stderr)
 
     def test_unrecognised_baselines_fail_verification(self):
         saved = self.save_survey()
