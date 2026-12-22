@@ -11,6 +11,8 @@ use crate::P4kError;
 
 // CIG archives can zero-fill the final 4 KiB block after the ZIP64 comment.
 const CIG_ZIP64_BLOCK_BYTES: usize = 4096;
+// Read directory headers in batches on seekable sources.
+const DIRECTORY_READ_BYTES: usize = 64 * 1024;
 const MAX_COMMENT_BYTES: usize = u16::MAX as usize;
 const MAX_PADDING_BYTES: usize = CIG_ZIP64_BLOCK_BYTES - 1;
 pub(crate) const ZIP_TAIL_BYTES: usize = size_of::<EocdRecord>()
@@ -28,13 +30,14 @@ pub(crate) struct CdLocation {
 }
 
 /// Select the nearest valid unpadded footer, or the nearest valid CIG padded
-/// footer if no unpadded footer qualifies. Probe only one fixed-length header
-/// per candidate. The selected directory is parsed by the caller.
+/// footer if no unpadded footer qualifies. Check the full directory framing
+/// before selection and share a read budget across all candidates.
 pub(crate) fn locate_central_directory(
     data: &[u8],
     tail_offset: u64,
     check_budget: impl Fn(&CdLocation) -> Result<(), P4kError>,
-    mut read_header: impl FnMut(u64, &mut [u8]) -> Result<(), P4kError>,
+    max_directory_bytes: u64,
+    mut read: impl FnMut(u64, &mut [u8]) -> Result<(), P4kError>,
 ) -> Result<CdLocation, P4kError> {
     let tail_len = data.len().min(ZIP_TAIL_BYTES);
     let tail_offset = tail_offset + (data.len() - tail_len) as u64;
@@ -48,6 +51,12 @@ pub(crate) fn locate_central_directory(
         0
     };
 
+    let mut directory = DirectoryProbe {
+        bytes: Vec::new(),
+        start: 0,
+        // Bound both directory I/O and header checks across the tail scan.
+        remaining_work_bytes: 4 * max_directory_bytes.min(archive_end),
+    };
     let mut zip64_index = None;
     let mut padded = None;
     let mut invalid = None;
@@ -79,7 +88,7 @@ pub(crate) fn locate_central_directory(
         };
         let candidate = candidate.and_then(|loc| {
             check_budget(&loc)?;
-            check_directory(&loc, &mut read_header)?;
+            directory.check(&loc, &mut read)?;
             Ok(loc)
         });
         match candidate {
@@ -93,40 +102,79 @@ pub(crate) fn locate_central_directory(
     padded.ok_or_else(|| invalid.unwrap_or(P4kError::EocdNotFound))
 }
 
-fn check_directory(
-    loc: &CdLocation,
-    read_header: &mut impl FnMut(u64, &mut [u8]) -> Result<(), P4kError>,
-) -> Result<(), P4kError> {
-    let invalid = || P4kError::ArchiveBounds("invalid central directory framing");
-    let end = loc.cd_offset.checked_add(loc.cd_size).ok_or_else(invalid)?;
-    if end > loc.footer_offset
-        || (end != loc.footer_offset && (!loc.is_zip64 || loc.cd_size == 0))
-    {
-        return Err(invalid());
-    }
-    if loc.cd_size == 0 && loc.total_entries == 0 {
-        return Ok(());
+struct DirectoryProbe {
+    bytes: Vec<u8>,
+    start: u64,
+    remaining_work_bytes: u64,
+}
+
+impl DirectoryProbe {
+    fn check(
+        &mut self,
+        loc: &CdLocation,
+        read: &mut impl FnMut(u64, &mut [u8]) -> Result<(), P4kError>,
+    ) -> Result<(), P4kError> {
+        let invalid = || P4kError::ArchiveBounds("invalid central directory framing");
+        let end = loc.cd_offset.checked_add(loc.cd_size).ok_or_else(invalid)?;
+        if end > loc.footer_offset
+            || (end != loc.footer_offset && (!loc.is_zip64 || loc.cd_size == 0))
+        {
+            return Err(invalid());
+        }
+
+        let header_size = size_of::<CentralDirHeader>() as u64;
+        if !loc.is_zip64 && loc.total_entries > loc.cd_size / header_size {
+            return Err(invalid());
+        }
+        let mut offset = loc.cd_offset;
+        let mut records = 0;
+        while offset < end {
+            if records == loc.total_entries || end - offset < header_size {
+                return Err(invalid());
+            }
+            let bytes = self.header(offset, end, read)?;
+            let header = CentralDirHeader::ref_from_bytes(bytes).map_err(|_| invalid())?;
+            let record_size = header_size
+                + u64::from(header.file_name_length)
+                + u64::from(header.extra_field_length)
+                + u64::from(header.file_comment_length);
+            if header.signature != CENTRAL_DIR_SIGNATURE || record_size > end - offset {
+                return Err(invalid());
+            }
+            records += 1;
+            offset += record_size;
+        }
+
+        // CryEngine ZIP64 archives can overstate the entry count.
+        if records != loc.total_entries && (!loc.is_zip64 || records == 0) {
+            return Err(invalid());
+        }
+        Ok(())
     }
 
-    let mut bytes = [0; size_of::<CentralDirHeader>()];
-    let max_records = loc.cd_size / bytes.len() as u64;
-    // ZIP64 CIG directories can carry a stale count. Their byte range still
-    // has to include at least one complete entry and a nonzero count.
-    if max_records == 0 || loc.total_entries == 0
-        || (!loc.is_zip64 && loc.total_entries > max_records)
-    {
-        return Err(invalid());
+    fn header(
+        &mut self,
+        offset: u64,
+        end: u64,
+        read: &mut impl FnMut(u64, &mut [u8]) -> Result<(), P4kError>,
+    ) -> Result<&[u8], P4kError> {
+        let header_size = size_of::<CentralDirHeader>();
+        // Charge header work even when candidate ranges overlap in the buffer.
+        let cached = offset >= self.start
+            && offset + header_size as u64 <= self.start + self.bytes.len() as u64;
+        let read_bytes = (end - offset).min(DIRECTORY_READ_BYTES as u64);
+        let cost = if cached { header_size as u64 } else { read_bytes };
+        self.remaining_work_bytes = self.remaining_work_bytes.checked_sub(cost)
+            .ok_or(P4kError::ResourceLimit("ZIP directory candidate work"))?;
+
+        if !cached {
+            self.bytes.resize(read_bytes as usize, 0);
+            read(offset, &mut self.bytes)?;
+            self.start = offset;
+        }
+        let start = (offset - self.start) as usize;
+        Ok(&self.bytes[start..start + header_size])
     }
-    read_header(loc.cd_offset, &mut bytes)?;
-    let header = CentralDirHeader::ref_from_bytes(&bytes).map_err(|_| invalid())?;
-    let first_size = bytes.len() as u64
-        + u64::from(header.file_name_length)
-        + u64::from(header.extra_field_length)
-        + u64::from(header.file_comment_length);
-    if header.signature != CENTRAL_DIR_SIGNATURE || first_size > loc.cd_size {
-        return Err(invalid());
-    }
-    Ok(())
 }
 
 fn zip64_location(

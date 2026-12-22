@@ -147,8 +147,9 @@ impl EmbeddedZip {
                 }
                 Ok(())
             },
-            |offset, header| {
-                pread_exact(&file, header, base + offset)?;
+            MAX_DIRECTORY_BYTES,
+            |offset, bytes| {
+                pread_exact(&file, bytes, base + offset)?;
                 Ok(())
             },
         )?;

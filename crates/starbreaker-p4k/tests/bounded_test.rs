@@ -169,7 +169,7 @@ fn assert_zip_member(bytes: &[u8]) {
             prefix.len() as u64,
             bytes.len() as u64,
         ).unwrap();
-        assert_eq!(embedded.entries()[0].name, MEMBER);
+        assert!(embedded.entries().iter().any(|entry| entry.name == MEMBER));
     });
     with_zip(bytes, |archive| assert!(archive.entry(MEMBER).is_some()));
 }
@@ -266,5 +266,47 @@ fn zip64_stale_locator_offset_uses_complete_record() {
     let mut bytes = zip64_with_comment(0, 0);
     let locator_offset = bytes.len() - 22 - 20;
     bytes[locator_offset + 8..locator_offset + 16].fill(0);
+    assert_zip_member(&bytes);
+}
+
+#[test]
+fn zip_directory_requires_all_records_to_be_counted() {
+    let mut bytes = zip(&[(MEMBER, 0, b"x", 1, 1), ("next", 0, b"y", 1, 1)]);
+    let eocd = bytes.len() - 22;
+    bytes[eocd + 8..eocd + 12].copy_from_slice(&[1, 0, 1, 0]);
+
+    assert_invalid_directory(&bytes);
+}
+
+#[test]
+fn zip_directory_checks_the_last_record_framing() {
+    let long_name = "a".repeat(usize::from(u16::MAX));
+    let mut bytes = zip(&[(&long_name, 0, b"x", 1, 1), (MEMBER, 0, b"y", 1, 1)]);
+    assert_zip_member(&bytes);
+
+    // The last filename must fit inside the declared directory.
+    let last_header = bytes.len() - 22 - MEMBER.len() - 46;
+    bytes[last_header + 28..last_header + 30]
+        .copy_from_slice(&((MEMBER.len() + 1) as u16).to_le_bytes());
+    assert_invalid_directory(&bytes);
+}
+
+fn assert_invalid_directory(bytes: &[u8]) {
+    assert!(matches!(P4kArchive::from_bytes(bytes), Err(P4kError::ArchiveBounds(_))));
+    with_zip_file(bytes, |path| {
+        assert!(matches!(MappedP4k::open(path), Err(P4kError::ArchiveBounds(_))));
+        assert!(matches!(
+            EmbeddedZip::open(std::fs::File::open(path).unwrap(), 0, bytes.len() as u64),
+            Err(P4kError::ArchiveBounds(_))
+        ));
+    });
+}
+
+#[test]
+fn zip64_directory_accepts_an_overstated_record_count() {
+    let mut bytes = zip64_with_comment(0, 0);
+    let zip64_record = bytes.len() - 22 - 20 - 56;
+    bytes[zip64_record + 24..zip64_record + 32].copy_from_slice(&2u64.to_le_bytes());
+    bytes[zip64_record + 32..zip64_record + 40].copy_from_slice(&2u64.to_le_bytes());
     assert_zip_member(&bytes);
 }

@@ -393,14 +393,11 @@ fn parse_entries(
         .map_err(|_| P4kError::ResourceLimit("host ZIP entry allocation"))?;
 
     for i in 0..total_entries {
-        // Embedded archives can carry a stale entry count (the CryEngine `.pak`
-        // inside Data.p4k reports 8 more entries than its directory holds), so
-        // stop cleanly once the directory is exhausted.
-        match read_entry(&mut cd_reader, is_zip64) {
-            Ok(entry) => entries.push(entry),
-            Err(_) if !entries.is_empty() => break,
-            Err(e) => return Err(e),
+        // CryEngine ZIP64 archives can overstate the count.
+        if is_zip64 && cd_reader.remaining() == 0 {
+            break;
         }
+        entries.push(read_entry(&mut cd_reader, is_zip64)?);
         if i % 10_000 == 0 {
             starbreaker_common::progress::report(
                 progress,
@@ -410,7 +407,10 @@ fn parse_entries(
         }
     }
 
-    let complete = entries.len() as u64 == total_entries && cd_reader.remaining() == 0;
+    if cd_reader.remaining() != 0 {
+        return Err(P4kError::ArchiveBounds("directory records remain beyond footer count"));
+    }
+    let complete = entries.len() as u64 == total_entries;
     Ok((build_archive_indexes(entries)?, complete))
 }
 
@@ -548,11 +548,17 @@ pub(crate) fn parse_central_directory(
         )?;
         return build_archive_indexes(entries);
     }
-    let loc = locate_central_directory(data, 0, CdLocation::check_host_budget, |offset, header| {
-        let start = offset as usize;
-        header.copy_from_slice(&data[start..start + header.len()]);
-        Ok(())
-    })?;
+    let loc = locate_central_directory(
+        data,
+        0,
+        CdLocation::check_host_budget,
+        MAX_HOST_ZIP_DIRECTORY_BYTES,
+        |offset, bytes| {
+            let start = offset as usize;
+            bytes.copy_from_slice(&data[start..start + bytes.len()]);
+            Ok(())
+        },
+    )?;
     let end = checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
     let cd_data = &data[loc.cd_offset as usize..end as usize];
     parse_entries(cd_data, loc.total_entries, loc.is_zip64, progress).map(|(index, _)| index)
@@ -580,11 +586,17 @@ pub(crate) fn parse_central_directory_from_file(
         return Ok((build_archive_indexes(entries)?, Some(data_end)));
     }
 
-    let loc = locate_central_directory(&tail, tail_offset, CdLocation::check_host_budget, |offset, header| {
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(header)?;
-        Ok(())
-    })?;
+    let loc = locate_central_directory(
+        &tail,
+        tail_offset,
+        CdLocation::check_host_budget,
+        MAX_HOST_ZIP_DIRECTORY_BYTES,
+        |offset, bytes| {
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(bytes)?;
+            Ok(())
+        },
+    )?;
 
     // Read the central directory entries
     checked_end(loc.cd_offset, loc.cd_size, loc.footer_offset)?;
