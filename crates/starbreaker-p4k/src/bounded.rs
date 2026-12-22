@@ -2,7 +2,9 @@
 
 use std::fs::File;
 
-use structured_zstd::decoding::FrameDecoder;
+use structured_zstd::decoding::{
+    FrameDecoder, errors::ReadFrameHeaderError, find_frame_compressed_size, read_frame_header_info,
+};
 
 use crate::posread::pread_exact;
 use crate::{P4kEntry, P4kError};
@@ -51,12 +53,9 @@ pub(crate) fn read_payload(
         }
         (encrypted, 100) => {
             let raw = if encrypted { crate::crypto::decrypt(&raw)? } else { raw };
-            let mut decoder = FrameDecoder::new();
+            check_zstd_windows(&raw)?;
             let mut output = buffer(output_size)?;
-            decoder
-                .set_max_window_size(MAX_ZSTD_WINDOW_BYTES)
-                .map_err(|e| P4kError::Decompression(format!("zstd: {e}")))?;
-            let actual = decoder
+            let actual = FrameDecoder::new()
                 .decode_all(&raw, &mut output)
                 .map_err(|e| P4kError::Decompression(format!("zstd: {e}")))?;
             output.truncate(actual);
@@ -71,6 +70,24 @@ pub(crate) fn read_payload(
         ));
     }
     Ok(decoded)
+}
+
+// The decoder's slice API uses its own window ceiling. Check each frame
+// before decoding while allowing skippable frames in the stream.
+fn check_zstd_windows(mut input: &[u8]) -> Result<(), P4kError> {
+    while !input.is_empty() {
+        match read_frame_header_info(input, false) {
+            Ok(header) if header.window_size > MAX_ZSTD_WINDOW_BYTES => {
+                return Err(P4kError::ResourceLimit("Zstd window bytes"));
+            }
+            Ok(_) | Err(ReadFrameHeaderError::SkipFrame { .. }) => {}
+            Err(e) => return Err(P4kError::Decompression(format!("zstd: {e}"))),
+        }
+        let frame_size = find_frame_compressed_size(input)
+            .map_err(|e| P4kError::Decompression(format!("zstd frame size: {e:?}")))?;
+        input = &input[frame_size..];
+    }
+    Ok(())
 }
 
 fn buffer(size: usize) -> Result<Vec<u8>, P4kError> {

@@ -1,4 +1,4 @@
-//! File-backed P4K access with indexed entry lookup and pooled positional reads.
+//! File-backed P4K access with indexed lookup, pooled reads, and host record bounds.
 
 use hashbrown::HashTable;
 use parking_lot::Mutex;
@@ -22,7 +22,7 @@ use crate::error::P4kError;
 pub struct MappedP4k {
     path: PathBuf,
     source: File,
-    embedded_data_end: Option<u64>,
+    host_data_end: Option<u64>,
     file_pool: Mutex<Vec<File>>,
     entries: Vec<P4kEntry>,
     path_index: HashTable<u32>,
@@ -45,13 +45,13 @@ impl MappedP4k {
         let path_buf = path.as_ref().to_path_buf();
         let mut file = File::open(&path_buf)?;
 
-        let (index, embedded_data_end) = parse_central_directory_from_file(&mut file, progress)?;
+        let (index, host_data_end) = parse_central_directory_from_file(&mut file, progress)?;
         let (entries, path_index, sorted_index, lowercase_names, sorted_lower_index) = index;
 
         Ok(MappedP4k {
             file_pool: Mutex::new(vec![file.try_clone()?]),
             source: file,
-            embedded_data_end,
+            host_data_end,
             path: path_buf,
             entries,
             path_index,
@@ -68,8 +68,13 @@ impl MappedP4k {
 
     /// Open a stored ZIP on a handle to the same file that supplied this index.
     pub fn open_embedded_zip(&self, entry: &P4kEntry) -> Result<crate::EmbeddedZip, P4kError> {
-        let mut limit = self.embedded_data_end.ok_or(P4kError::ArchiveBounds(
-            "embedded ZIP requires a complete host directory",
+        let limit = self.host_record_end(entry)?;
+        crate::EmbeddedZip::from_stored_entry(self.source.try_clone()?, entry, limit)
+    }
+
+    fn host_record_end(&self, entry: &P4kEntry) -> Result<u64, P4kError> {
+        let mut limit = self.host_data_end.ok_or(P4kError::ArchiveBounds(
+            "bounded reads require a complete host directory",
         ))?;
         let mut matched = false;
         for indexed in &self.entries {
@@ -83,9 +88,9 @@ impl MappedP4k {
             }
         }
         if !matched {
-            return Err(P4kError::ArchiveBounds("embedded ZIP member is absent from host index"));
+            return Err(P4kError::ArchiveBounds("member is absent from host index"));
         }
-        crate::EmbeddedZip::from_stored_entry(self.source.try_clone()?, entry, limit)
+        Ok(limit.min(self.source.metadata()?.len()))
     }
 
     /// Read and decompress an entry's data.
@@ -201,12 +206,8 @@ impl MappedP4k {
         let entry = self
             .entry_case_insensitive(path)
             .ok_or_else(|| P4kError::EntryNotFound(path.to_string()))?;
-        let offset = crate::embedded::payload_offset(
-            &self.source,
-            entry,
-            self.source.metadata()?.len(),
-            false,
-        )?;
+        let end = self.host_record_end(entry)?;
+        let offset = crate::embedded::payload_offset(&self.source, entry, end, false)?;
         crate::bounded::read_payload(&self.source, entry, offset, compressed_limit, output_limit)
     }
 

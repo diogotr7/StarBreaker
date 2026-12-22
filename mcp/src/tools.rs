@@ -3866,6 +3866,76 @@ mod ui_regression_registry_tests {
         );
     }
 
+    fn with_datacore_archive(preferred: Option<&[u8]>, test: impl FnOnce(PathBuf, &[u8]) + std::panic::UnwindSafe) {
+        // An empty version 8 DataCore database is enough to verify which member loaded.
+        let mut legacy = [0; 120];
+        legacy[4..8].copy_from_slice(&8u32.to_le_bytes());
+
+        let mut payload = Vec::new();
+        let mut directory = Vec::new();
+        let mut names = Vec::new();
+        for (name, method, data) in [
+            ("Data/Game.dcb", 0, Some(legacy.as_slice())),
+            ("Data/Game2.dcb", u16::MAX, preferred),
+        ] {
+            let Some(data) = data else { continue };
+            let mut record = [0; 204];
+            let size = (data.len() as u64).to_le_bytes();
+            record[10..18].copy_from_slice(&size);
+            record[18..26].copy_from_slice(&size);
+            record[26..34].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+            record[34..42].copy_from_slice(&(names.len() as u64).to_le_bytes());
+            record[..2].copy_from_slice(&method.to_le_bytes());
+            payload.extend_from_slice(data);
+            directory.extend_from_slice(&record);
+            names.extend(name.bytes().chain([0]));
+        }
+        let mut footer = [0; 175];
+        for (field, value) in [
+            (0, directory.len() / 204),
+            (16, payload.len()),
+            (24, directory.len()),
+            (40, payload.len() + directory.len()),
+            (48, names.len()),
+        ] {
+            footer[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes());
+        }
+        footer[169..].copy_from_slice(&[2, 0, 0x4a, 0x69, 0x6a, 0x69]);
+        payload.extend(directory);
+        payload.extend(names);
+        payload.extend(footer);
+
+        let path = std::env::temp_dir().join(format!(
+            "starbreaker-mcp-datacore-{}-{}.p4k", std::process::id(), preferred.is_some()
+        ));
+        std::fs::write(&path, payload).unwrap();
+        let result = std::panic::catch_unwind(|| test(path.clone(), &legacy));
+        std::fs::remove_file(&path).unwrap();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    fn bounded_datacore_load_falls_back_when_preferred_member_is_missing() {
+        with_datacore_archive(None, |path, legacy| {
+            let server = StarBreakerMcp::new(None);
+            let data = server.switch_p4k_path(path).unwrap();
+            assert_eq!(data.dcb_bytes, legacy);
+        });
+    }
+
+    #[test]
+    fn bounded_datacore_load_returns_rejected_preferred_member_error() {
+        with_datacore_archive(Some(b"synthetic"), |path, _| {
+            let server = StarBreakerMcp::new(None);
+            let error = server.switch_p4k_path(path).err().expect("preferred read must fail");
+            assert!(error.to_string().contains(
+                &starbreaker_p4k::P4kError::UnsupportedCompression(u16::MAX).to_string()
+            ), "{error:#}");
+        });
+    }
+
     #[test]
     #[ignore = "needs Data.p4k"]
     fn bounded_datacore_load_recovers_after_rejected_archive() {
