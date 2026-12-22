@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -35,7 +36,7 @@ class TidyDiskTests(unittest.TestCase):
         self.deps = self.repo / "target/release/deps"
         self.deps.mkdir(parents=True)
         self.first = self.deps / "starbreaker-1111111111111111"
-        self.first.touch()
+        self.first.write_bytes(b"ladder")
         (self.deps / "starbreaker-2222222222222222").touch()
 
     def survey(self, *, expected_exit=0):
@@ -355,6 +356,179 @@ class TidyDiskTests(unittest.TestCase):
                     ["bash", self.scripts / "survey.sh", path], text=True
                 ))
                 self.assertTrue(report["session_scratchpad"].get("protected"))
+
+    def test_nested_links_protect_overlapping_cleanup_paths(self):
+        ships_data = self.workspace / "ships/Data/nested"
+        ships_data.mkdir(parents=True)
+        baseline = self.workspace / "ships_perf_bench/alpha_new"
+        tmp = self.repo / "target/tmp"
+        for directory in ("above/nested", "below", "unrelated"):
+            (tmp / directory).mkdir(parents=True)
+        (ships_data / "library").symlink_to(tmp / "above/nested")
+        (baseline / "shared").symlink_to(tmp)
+        self.assertEqual(json.loads(self.survey())["target_tmp"]["dirs"], [])
+        (baseline / "shared").unlink()
+        self.assertEqual(
+            {Path(item["path"]).name for item in json.loads(self.survey())["target_tmp"]["dirs"]},
+            {"below", "unrelated"},
+        )
+
+    def test_intermediate_link_blocks_cleanup_even_with_external_destination(self):
+        candidate = self.repo / "target/tmp/bench_alias"
+        candidate.mkdir(parents=True)
+        library = self.workspace / "library"
+        library.mkdir()
+        (candidate / "alias").symlink_to(library)
+        (self.workspace / "ships/shared").symlink_to(candidate / "alias")
+        self.assertEqual(json.loads(self.survey())["target_tmp"]["dirs"], [])
+
+    def test_link_protects_directory_traversed_before_parent_step(self):
+        tmp = self.repo / "target/tmp"
+        for name in ("traversed", "destination", "unrelated"):
+            (tmp / name).mkdir(parents=True)
+        link = self.workspace / "ships/shared"
+        targets = (
+            "../StarBreaker/target/tmp/traversed/../destination",
+            str(tmp / "traversed/../destination"),
+            "/" + str(tmp / "traversed/../destination"),
+        )
+        for target in targets:
+            with self.subTest(target=target):
+                link.symlink_to(target)
+                try:
+                    self.assertEqual(link.resolve(strict=True), tmp / "destination")
+                    report = json.loads(self.survey())
+                    candidates = [Path(entry["path"]).name for entry in report["target_tmp"]["dirs"]]
+                    self.assertEqual(candidates, ["unrelated"])
+                finally:
+                    link.unlink()
+
+    def test_double_slash_invocation_preserves_link_protection(self):
+        tmp = self.repo / "target/tmp"
+        protected = tmp / "protected"
+        protected.mkdir(parents=True)
+        (tmp / "unrelated").mkdir()
+        (self.workspace / "ships/shared").symlink_to(protected)
+
+        result = subprocess.run(
+            ["bash", "/" + str(self.scripts / "survey.sh")], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        candidates = [Path(entry["path"]).name for entry in report["target_tmp"]["dirs"]]
+        self.assertEqual(candidates, ["unrelated"])
+
+        saved = self.workspace / "before.json"
+        saved.write_text(result.stdout)
+        for script in (str(self.scripts / "verify.sh"), "/" + str(self.scripts / "verify.sh")):
+            with self.subTest(script=script):
+                result = subprocess.run(
+                    ["bash", script, saved], capture_output=True, text=True
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_links_block_bulk_sweeps_and_protect_retired_baselines(self):
+        target = self.repo / "target"
+        (target / "debug").mkdir()
+        (target / "perf").mkdir()
+        baseline = self.workspace / "ships_perf_bench/alpha_old"
+        ships = self.workspace / "ships"
+        for destination in (target / "debug", target / "perf", self.first, baseline):
+            (ships / destination.name).symlink_to(destination)
+        report = json.loads(self.survey())
+        self.assertEqual(report["target"]["protected"], ["debug", "perf"])
+        self.assertTrue(report["release_deps"]["sweep_blocked_by_protected_link"])
+        self.assertTrue(all(label["protected"] for label in report["ships_perf_bench"]["labels"]))
+
+    def test_fewer_files_fails_even_when_byte_count_is_unchanged(self):
+        baseline = self.workspace / "ships_perf_bench/alpha_new"
+        empty = baseline / "empty"
+        empty.touch()
+        saved = self.save_survey()
+        empty.unlink()
+        result = self.verify(saved)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(str(baseline), result.stderr)
+
+    def test_damaged_protected_items_fail_verification(self):
+        ships_data = self.workspace / "ships/Data"
+        ships_data.mkdir()
+        baseline = self.workspace / "ships_perf_bench/alpha_new"
+        graph = self.repo / "graphify-out"
+        (graph / "cache").mkdir()
+        for path in (baseline / "asset", self.first, ships_data, graph / "cache", graph / "cost.json"):
+            with self.subTest(path=path):
+                if not path.is_dir():
+                    path.write_bytes(b"original")
+                saved = self.save_survey()
+                if path.is_dir():
+                    path.rmdir()
+                elif path == baseline / "asset" or path == graph / "cost.json":
+                    path.unlink()
+                else:
+                    path.write_bytes(b"")
+                result = self.verify(saved)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("ALL CHECKS PASSED", result.stdout)
+                if path in (ships_data, graph / "cache"):
+                    path.mkdir()
+
+    def test_unusable_ps_stops_survey(self):
+        bin_dir = self.workspace / "bin"
+        bin_dir.mkdir()
+        ps = bin_dir / "ps"
+        for command in (None, "exit 1", "exit 0"):
+            with self.subTest(command=command):
+                if command is not None:
+                    ps.write_text(f"#!/bin/sh\n{command}\n")
+                    ps.chmod(0o755)
+                result = subprocess.run(
+                    [sys.executable, self.scripts / "survey.py"], capture_output=True,
+                    text=True, env={**os.environ, "PATH": str(bin_dir)},
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ps", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_unreadable_protected_directory_stops_survey(self):
+        path = self.workspace / "ships/Data/nested"
+        path.mkdir(parents=True)
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o700)
+        if os.access(path, os.R_OK):
+            self.skipTest("runner can read a mode-000 directory")
+        result = subprocess.run(
+            ["bash", self.scripts / "survey.sh"], capture_output=True, text=True
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(path), result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_ladder_parent_permission_error_still_writes_json(self):
+        release = self.deps.parent
+        release.chmod(0)
+        self.addCleanup(release.chmod, 0o700)
+        if os.access(release, os.X_OK):
+            self.skipTest("runner can traverse a mode-000 directory")
+        report = json.loads(self.survey(expected_exit=1))
+        self.assertIsNone(report["release_deps"]["ladder_count"])
+
+    def test_already_absent_items_are_reported(self):
+        saved = self.save_survey()
+        path = str(self.workspace / "ships/Data")
+        self.assertIsNone(json.loads(saved.read_text())["protected_inventory"][path])
+        result = self.verify(saved)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"absent at survey and verification: {path}", result.stdout)
+
+    def test_empty_or_unreadable_ladder_stops_survey_with_json(self):
+        for path in self.deps.iterdir():
+            path.unlink()
+        report = json.loads(self.survey(expected_exit=1))
+        self.assertEqual(report["release_deps"]["ladder_count"], 0)
+        self.deps.rmdir()
+        report = json.loads(self.survey(expected_exit=1))
+        self.assertIsNone(report["release_deps"]["ladder_count"])
 
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())
