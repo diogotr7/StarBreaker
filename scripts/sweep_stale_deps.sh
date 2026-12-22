@@ -13,19 +13,26 @@
 # Never deletes the bare `starbreaker-<hash>` CLI binaries in release/deps (the
 # time-travel-bisect ladder, docs/optimisation-ledger.md item 4).
 # Does nothing if a cargo/rustc process uses this checkout or its target dir, and holds
-# the sb-cargo lock while it runs so no sb-cargo build starts mid-sweep. --dry-run
-# only reads, so it reports even while a build runs.
+# the sb-cargo lock while deleting. The legacy dry run reports even during a build.
+# Debug-only mode takes the sb-cargo and Cargo locks for previews and deletion.
 #
-# Usage: scripts/sweep_stale_deps.sh [--dry-run] [--target-dir DIR]
+# Usage: scripts/sweep_stale_deps.sh [--dry-run] [--target-dir DIR] [--debug-only]
+# Debug-only options: [--manifest NEW_FILE] [--sb-cargo-lock-fd FD]
+# Debug-only deletion requires a new manifest outside the target.
+# Debug-only dry runs also take the locks and refuse a busy target.
 set -euo pipefail
 
 dry=0
+debug_only=0
 target=""
+debug_args=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) dry=1 ;;
+        --debug-only) debug_only=1 ;;
+        --manifest|--sb-cargo-lock-fd) debug_args+=("$1=${2:?missing value for $1}"); shift ;;
         --target-dir) target="$2"; shift ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -36,6 +43,16 @@ common="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common
 main_root="$(dirname "$common")"
 [ -n "$target" ] || target="$main_root/target"
 target="$(cd "$target" && pwd -P)"
+
+if [ "$debug_only" -eq 1 ]; then
+    if [ "$dry" -eq 1 ]; then debug_args+=(--dry-run); fi
+    exec uv run --no-project python "$(dirname "$0")/sweep_stale_debug.py" \
+        "$target" "$main_root" "${debug_args[@]}"
+fi
+if [ "${#debug_args[@]}" -ne 0 ]; then
+    echo "sweep_stale_deps: --manifest and --sb-cargo-lock-fd require --debug-only" >&2
+    exit 2
+fi
 
 # A process whose cwd is in this repo builds into main_root/target via the worktree
 # cargo config, so it counts only when we sweep that target.

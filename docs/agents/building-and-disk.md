@@ -39,6 +39,18 @@ are the time-travel-bisect ladder — see `docs/optimisation-ledger.md` item 4):
   hourly check, so it follows merges without a hook in each worktree. A
   crate that legitimately has two live versions (e.g. `syn` 1 and 2) loses
   the older one and is rebuilt next build — a rebuild, never a broken build.
+- **Stale debug generations only:** pass `--debug-only` to limit the
+  sweep to direct hashed regular files in `target/debug/deps` and
+  `target/debug/examples`. Both directories must exist inside the debug tree.
+  The Linux mode checks for active builds and holds `.sb-cargo.lock` and
+  Cargo 1.97.1's three debug locks through inventory and deletion. It exits
+  with status 75 if the target is busy, including during a debug-only dry run.
+  Pass `--manifest NEW_FILE` to save the JSON candidate list outside the
+  target. Deletion requires that option and writes the list before unlinking.
+  A preview and a deletion each take a fresh inventory. An sb-cargo wrapper
+  can pass its inherited, exclusively locked descriptor with
+  `--sb-cargo-lock-fd 9` and must keep that lock held until the sweep returns.
+  Live use requires the separate security sign-off and applicable cleanup approval.
 - **Debug tree, time-based:** `cargo sweep --time 30` from the repo root
   (install `cargo-sweep` first) drops whole artifacts unused for 30 days,
   including `incremental/` sessions. Never blind-`clean`. It is
