@@ -95,6 +95,7 @@ def is_baseline_directory(path):
 
 
 def verify_preservation(survey_path):
+    bench = checked_bench_root()
     try:
         before = json.loads(Path(survey_path).read_text(encoding="utf-8"))
         if before["repo"] != REPO:
@@ -121,7 +122,6 @@ def verify_preservation(survey_path):
     print(f"  all {len(expected)} pre-cleanup ladder files present")
 
     print("== current oracle baselines")
-    bench = checked_bench_root()
     current = current_baselines()
     if current is None:
         sys.exit("FAIL: could not parse current baselines from docs/optimisation-ledger.md")

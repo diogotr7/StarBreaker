@@ -194,15 +194,30 @@ class TidyDiskTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn(str(bench_root), result.stderr)
 
-    def test_linked_workspace_ancestor_blocks_survey(self):
+    def test_linked_workspace_ancestor_blocks_both_wrappers(self):
+        saved = self.save_survey()
         alias = self.workspace / "alias"
         alias.symlink_to(self.workspace.parent, target_is_directory=True)
         # The link is above the workspace containing the bench root.
-        script = alias / self.workspace.name / (self.scripts / "survey.sh").relative_to(self.workspace)
-        result = subprocess.run(["bash", script], capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(result.stdout, "")
-        self.assertIn(str(alias), result.stderr)
+        linked_scripts = alias / self.workspace.name / self.scripts.relative_to(self.workspace)
+        for scripts in (linked_scripts, linked_scripts.relative_to(self.workspace)):
+            for wrapper, args in (
+                ("survey.sh", []),
+                ("verify.sh", [saved.name]),
+            ):
+                with self.subTest(script=scripts / wrapper):
+                    result = subprocess.run(
+                        ["bash", scripts / wrapper, *args],
+                        cwd=self.workspace,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(
+                        f"bench path component is not a direct directory: {alias}",
+                        result.stderr,
+                    )
+                    self.assertNotIn("ALL CHECKS PASSED", result.stdout)
 
     def test_unchanged_ladder_passes(self):
         result = self.verify(self.save_survey())

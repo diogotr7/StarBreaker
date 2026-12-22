@@ -5,13 +5,16 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 [ "$#" -eq 1 ] || fail "usage: verify.sh <pre-cleanup survey.json>"
 survey="$(realpath -- "$1")"
-cd "$(dirname "$0")/../../../.." || exit 2   # -> StarBreaker repo root
+scripts="$(dirname -- "$0")"
+
+echo "== bisect ladder"
+# Keep the invocation path so Python can check for linked ancestors.
+uv run --no-project python "$scripts/survey.py" --verify "$survey"
+
+CDPATH= cd -- "$scripts/../../../.." || exit 2   # -> StarBreaker repo root
 ws="$(cd .. && pwd)"
 
 echo "== df -h ."; df -h . || fail "df"
-
-echo "== bisect ladder"
-uv run --no-project python .claude/skills/tidy-disk/scripts/survey.py --verify "$survey"
 
 echo "== ships/ guards"
 [ -d "$ws/ships/dcb_canvas" ] || fail "ships/dcb_canvas missing (live-IR harness guard silently disabled)"
