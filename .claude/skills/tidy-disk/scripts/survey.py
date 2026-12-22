@@ -10,6 +10,7 @@ Protected-set rule (conservative — unknown means protected):
 - ships/ in its entirety (incl. dcb_canvas)
 - graphify-out's live set (graph.json, cache/, cost.json, manifest.json)
 """
+from collections import deque
 import json
 import os
 import re
@@ -121,6 +122,120 @@ def is_direct_directory(path):
         return False
 
 
+def snapshot_paths():
+    if not GRAPH.is_dir():
+        return []
+    return sorted(
+        path for path in GRAPH.iterdir()
+        if re.fullmatch(r"20[0-9-]+", path.name) and is_direct_directory(path)
+    )
+
+
+def linked_bench_labels():
+    if not BENCH.is_dir():
+        return []
+    return [path for path in BENCH.iterdir() if path.is_symlink()]
+
+
+def protected_roots(baselines, ladder, retained_snapshots):
+    return [
+        SHIPS, SHIPS / "Data", SHIPS / "dcb_canvas",
+        GRAPH / "graph.json", GRAPH / "cache", GRAPH / "cost.json", GRAPH / "manifest.json",
+        *(BENCH / label for label in baselines),
+        *(DEPS / name for name in ladder),
+        *retained_snapshots,
+    ]
+
+
+def link_destination(link, protected_paths):
+    destination = link.resolve(strict=True)
+    # Keep intermediate symlink entries too. Removing one would break links
+    # even if the final destination itself is outside the cleanup paths.
+    pending = deque(link.readlink().parts)
+    parent = link.parent
+    while pending:
+        part = pending.popleft()
+        if part == "..":
+            parent = parent.parent
+            continue
+        path = parent / part
+        if path.is_symlink():
+            protected_paths.add(path)
+            pending.extendleft(reversed(path.readlink().parts))
+        else:
+            parent = path
+    protected_paths.add(destination)
+    return destination
+
+
+def protected_inventory(roots):
+    inventory = {}
+    linked_paths = set()
+    linked_roots = set()
+    pending = list(roots)
+    try:
+        while pending:
+            root = pending.pop()
+            key = str(root)
+            if key in inventory:
+                continue
+            try:
+                root_info = root.lstat()
+            except FileNotFoundError:
+                if root in linked_roots:
+                    raise
+                inventory[key] = None
+                continue
+
+            files = size = 0
+            entries = [(root, root_info)]
+            while entries:
+                path, info = entries.pop()
+                if stat.S_ISDIR(info.st_mode):
+                    with os.scandir(path) as children:
+                        entries.extend(
+                            (Path(child.path), child.stat(follow_symlinks=False))
+                            for child in children
+                        )
+                    continue
+                files += 1
+                size += info.st_size
+                if stat.S_ISLNK(info.st_mode):
+                    destination = link_destination(path, linked_paths)
+                    linked_roots.add(destination)
+                    pending.append(destination)
+            inventory[key] = {"files": files, "bytes": size}
+    except (OSError, RuntimeError) as error:
+        sys.exit(f"FAIL: could not read protected inventory: {error}")
+    return inventory, linked_paths
+
+
+def overlaps_protected_link(candidate, linked_paths):
+    return any(
+        path.is_relative_to(candidate) or candidate.is_relative_to(path)
+        for path in linked_paths
+    )
+
+
+def verify_inventory(before, after, required_paths):
+    for path, expected in sorted(before.items()):
+        if expected is not None and (
+            not isinstance(expected, dict)
+            or any(type(expected.get(key)) is not int or expected[key] < 0
+                   for key in ("files", "bytes"))
+        ):
+            sys.exit(f"FAIL: invalid pre-cleanup survey inventory: {path}")
+        actual = after.get(path)
+        if actual is None:
+            if expected is not None or path in required_paths:
+                sys.exit(f"FAIL: protected item missing: {path}")
+            print(f"  absent at survey and verification: {path}")
+        elif expected is None:
+            print(f"  absent at survey, now present: {path}")
+        elif any(actual[key] < expected[key] for key in ("files", "bytes")):
+            sys.exit(f"FAIL: protected item has fewer files or bytes: {path}")
+
+
 def verify_preservation(survey_path):
     check_workspace_paths()
     try:
@@ -160,6 +275,26 @@ def verify_preservation(survey_path):
     if sorted(current) != expected_baselines:
         sys.exit("FAIL: baseline set changed or unresolved in pre-cleanup survey; take a fresh survey")
 
+    fixed_roots = protected_roots(current, expected, [])
+    saved = before.get("protected_inventory")
+    try:
+        snapshot_names = [entry["snapshot"] for entry in before["graphify_snapshots"]]
+        if not all(re.fullmatch(r"20[0-9-]+", name) for name in snapshot_names):
+            raise ValueError("invalid graphify snapshot name")
+    except (KeyError, TypeError, ValueError) as error:
+        sys.exit(f"FAIL: invalid pre-cleanup survey: {error}")
+    retained = [GRAPH / name for name in sorted(snapshot_names)[-3:]]
+    roots = [*fixed_roots, *retained]
+    if not isinstance(saved, dict) or any(str(path) not in saved for path in roots):
+        sys.exit("FAIL: invalid pre-cleanup survey: incomplete protected inventory")
+    inventory, _ = protected_inventory([*roots, *linked_bench_labels()])
+    required = {str(path) for path in (
+        SHIPS / "dcb_canvas", GRAPH / "graph.json", GRAPH / "manifest.json",
+        *(BENCH / label for label in current), *(DEPS / name for name in expected), *retained,
+    )}
+    print("== protected file counts and sizes")
+    verify_inventory(saved, inventory, required)
+
 
 def sh(cmd, timeout=120):
     try:
@@ -182,7 +317,9 @@ def survey():
     out["df"] = sh(["df", "-h", REPO])
 
     # Busy checks — any hit blocks related candidates.
-    procs = sh(["ps", "-eo", "comm="]) or ""
+    procs = sh(["ps", "-eo", "comm="])
+    if not procs:
+        sys.exit("FAIL: ps failed or returned no process names")
     names = set(procs.split())
     out["busy"] = {
         "cargo_or_rustc": bool(names & {"cargo", "rustc"}),
@@ -262,15 +399,31 @@ def survey():
     }
 
     # graphify snapshots: live set protected; dated dirs beyond 3 newest proposable
-    snaps = []
-    if GRAPH.is_dir():
-        dated = sorted(
-            path for path in GRAPH.iterdir()
-            if re.fullmatch(r"20[0-9-]+", path.name) and is_direct_directory(path)
-        )
-        for i, path in enumerate(dated):
-            snaps.append({"snapshot": path.name, "size": du(path),
-                          "protected": i >= len(dated) - 3})
+    dated = snapshot_paths()
+    retained = dated[-3:]
+    inventory, linked_paths = protected_inventory(
+        [*protected_roots(current or [], ladder or [], retained), *linked_bench_labels()]
+    )
+    out["protected_inventory"] = inventory
+    out["target_tmp"]["dirs"] = [
+        entry for entry in dirs
+        if not overlaps_protected_link(Path(entry["path"]), linked_paths)
+    ]
+    for path, label in zip(labels, out["ships_perf_bench"]["labels"]):
+        label["protected"] |= overlaps_protected_link(path, linked_paths)
+
+    out["target"]["protected"] = [
+        name for name in ("debug", "perf")
+        if overlaps_protected_link(TARGET / name, linked_paths)
+    ]
+    out["release_deps"]["sweep_blocked_by_protected_link"] = overlaps_protected_link(
+        DEPS, linked_paths
+    )
+    snaps = [
+        {"snapshot": path.name, "size": du(path),
+         "protected": path in retained or overlaps_protected_link(path, linked_paths)}
+        for path in dated
+    ]
     out["graphify_snapshots"] = snaps
     out["graphify_live_set_present"] = (GRAPH / "graph.json").is_file()
 
@@ -290,3 +443,5 @@ if __name__ == "__main__":
     baselines = report["ships_perf_bench"]["ledger_current"]
     if not isinstance(baselines, list) or not baselines:
         sys.exit(f"FAIL: current oracle baselines must be resolved before cleanup: {baselines}")
+    if not report["release_deps"]["ladder_count"]:
+        sys.exit("FAIL: bisect ladder is empty or unreadable")
