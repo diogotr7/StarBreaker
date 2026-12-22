@@ -106,6 +106,8 @@ def _resolve_palette_alias(package: PackageBundle, candidate: str | None) -> str
         return None
     matches: list[tuple[tuple[int, int, int, str], str]] = []
     for palette in package.palettes.values():
+        if is_material_default(palette):
+            continue
         score = _palette_alias_match_score(candidate, palette)
         if score is not None:
             matches.append((score, palette.id))
@@ -115,8 +117,13 @@ def _resolve_palette_alias(package: PackageBundle, candidate: str | None) -> str
     return matches[0][1]
 
 
+def is_material_default(palette: PaletteRecord) -> bool:
+    return palette.raw.get("role") == "material_default"
+
+
 def available_palette_ids(package: PackageBundle) -> list[str]:
-    return sorted(package.palettes.keys())
+    return sorted(palette_id for palette_id, palette in package.palettes.items()
+                  if not is_material_default(palette))
 
 
 def available_livery_ids(package: PackageBundle) -> list[str]:
@@ -124,11 +131,11 @@ def available_livery_ids(package: PackageBundle) -> list[str]:
 
 
 def default_palette_id(package: PackageBundle) -> str | None:
-    if "palette/default" in package.palettes:
-        return "palette/default"
-    if package.scene.root_entity.palette_id in package.palettes:
-        return package.scene.root_entity.palette_id
-    return next(iter(sorted(package.palettes.keys())), None)
+    for palette_id in ("palette/default", package.scene.root_entity.palette_id):
+        palette = package.palettes.get(palette_id)
+        if palette is not None and not is_material_default(palette):
+            return palette_id
+    return next(iter(available_palette_ids(package)), None)
 
 
 def resolved_palette_id(
@@ -136,18 +143,14 @@ def resolved_palette_id(
     palette_id: str | None,
     inherited_palette_id: str | None = None,
 ) -> str | None:
-    for candidate in _palette_id_candidates(palette_id):
-        if candidate in package.palettes:
-            return candidate
-        alias = _resolve_palette_alias(package, candidate)
-        if alias is not None:
-            return alias
-    for candidate in _palette_id_candidates(inherited_palette_id):
-        if candidate in package.palettes:
-            return candidate
-        alias = _resolve_palette_alias(package, candidate)
-        if alias is not None:
-            return alias
+    for request in (palette_id, inherited_palette_id):
+        for candidate in _palette_id_candidates(request):
+            palette = package.palettes.get(candidate)
+            if palette is not None and (candidate == request or not is_material_default(palette)):
+                return candidate
+            alias = _resolve_palette_alias(package, candidate)
+            if alias is not None:
+                return alias
     return default_palette_id(package)
 
 

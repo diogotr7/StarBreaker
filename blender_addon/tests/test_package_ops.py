@@ -241,6 +241,7 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
 
     palette_stub = types.ModuleType("sb_pkg_test_addon.palette")
     palette_stub.palette_id_for_livery_instance = lambda *args, **kwargs: None
+    palette_stub.available_palette_ids = lambda package: sorted(package.palettes)
     palette_stub.resolved_palette_id = lambda package, requested, inherited: requested or inherited
     sys.modules["sb_pkg_test_addon.palette"] = palette_stub
 

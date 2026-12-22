@@ -1077,7 +1077,16 @@ class OrchestrationMixin:
                 decal_host_rgb=placement_decal_host_rgb,
                 raw=placement.raw,
             )
-            effective_palette_id = self._effective_palette_id(instance.palette_id)
+            palette_request = instance.palette_id
+            if (
+                palette_request is None
+                and instance.material_sidecar
+                and self.package.scene.root_entity.palette_id is None
+            ):
+                default_id = self._sidecar_default_palette_id(instance.material_sidecar)
+                if default_id in self.package.palettes:
+                    palette_request = default_id
+            effective_palette_id = self._effective_palette_id(palette_request)
             self._advance_progress(f"Importing {instance.entity_name}")
             placement_anchor = bpy.data.objects.new(instance.entity_name, None)
             placement_anchor.parent = anchor

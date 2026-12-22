@@ -357,6 +357,50 @@ class EntityLightImportTests(unittest.TestCase):
         self.assertIs(anchor.parent, package_root)
         self.assertEqual(anchor.matrix_local, ("container", matrix))
 
+    def test_interior_uses_exact_authored_default_registered_as_regular_palette(self):
+        module = _load_orchestration()
+        module.SceneInstanceRecord = lambda **fields: SimpleNamespace(**fields)
+        unrelated_id = "palette/another_placement"
+        default_id = "palette/authored_default"
+        palettes = {unrelated_id: object(), default_id: object()}
+        root = SimpleNamespace(palette_id=None)
+        package = SimpleNamespace(palettes=palettes, scene=SimpleNamespace(root_entity=root))
+        collection = SimpleNamespace(objects=SimpleNamespace(link=lambda _: None))
+        requests = []
+        importer = SimpleNamespace(
+            package=package,
+            node_index_by_entity_name={},
+            _ensure_interior_collection=lambda: collection,
+            _flush_pending_view_layer_update=lambda: None,
+            _sidecar_default_palette_id=lambda _: default_id,
+            _effective_palette_id=lambda request: request or unrelated_id,
+            _advance_progress=lambda _: None,
+            ensure_template=lambda _: "template",
+            instantiate_template=lambda *args, **kwargs: [],
+            _apply_instance_metadata=lambda objects, instance, palette: requests.append(palette),
+        )
+        placement = SimpleNamespace(
+            raw={}, entity_class_guid="guid", cgf_path=None, material_path=None,
+            material_sidecar="component.materials.json", mesh_asset="component",
+            ui_bindings=[], transform=None,
+        )
+        interior = SimpleNamespace(
+            name="cabin", parent_entity_name=None, parent_node_name=None,
+            palette_id=None, container_transform=None, placements=[placement], lights=[],
+        )
+        for root_id, explicit, expected in [
+            (None, None, default_id),
+            (None, unrelated_id, unrelated_id),
+            (unrelated_id, None, unrelated_id),
+        ]:
+            with self.subTest(root=root_id, explicit=explicit):
+                root.palette_id = root_id
+                placement.raw = {"palette_id": explicit}
+                module.OrchestrationMixin.import_interior_container(
+                    importer, interior, _FakeObject("package", None)
+                )
+                self.assertEqual(requests.pop(), expected)
+
     def test_a_linked_placement_gets_the_instance_glow_of_its_lights(self):
         # WOR-1382: import_package gives the clones of a GeomLink-linked brush the
         # property scene.blend carries, before their materials are built.

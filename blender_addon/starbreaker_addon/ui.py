@@ -16,7 +16,7 @@ from gpu_extras.batch import batch_for_shader
 from .manifest import PackageBundle
 from .material_load import BatchedStepsMixin, STARBREAKER_OT_load_materials, start_material_load
 from .preferences import STARBREAKER_AP_preferences
-from .palette import paint_list_canonical_id
+from .palette import available_palette_ids, paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.lighting_mode import apply_lighting_mode
 from .runtime.render_rule import match_viewport_denoise
@@ -822,7 +822,7 @@ def _palette_items(_: bpy.types.Operator, context: bpy.types.Context) -> list[tu
             ),
             package.palettes[palette_id].source_name or palette_id,
         )
-        for palette_id in sorted(package.palettes.keys())
+        for palette_id in available_palette_ids(package)
     ]
     return _PALETTE_ITEMS_CACHE
 

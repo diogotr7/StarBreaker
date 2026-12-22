@@ -22,7 +22,7 @@ from typing import Any, Callable
 import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
-from ..palette import palette_id_for_livery_instance, resolved_palette_id
+from ..palette import available_palette_ids, palette_id_for_livery_instance, resolved_palette_id
 from .skybox_world import apply_package_world
 from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
@@ -248,7 +248,7 @@ def exterior_palette_ids(package: PackageBundle) -> list[str]:
     Includes both palette-based IDs (from palettes.json) and paint-variant IDs
     (from paints.json), minus any IDs that are interior-only.
     """
-    all_ids = set(package.palettes.keys()) | set(package.paints.keys())
+    all_ids = set(available_palette_ids(package)) | set(package.paints)
     if not all_ids:
         return []
     if not package.liveries:

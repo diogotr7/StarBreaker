@@ -470,6 +470,7 @@ struct PaletteRecord {
     id: String,
     palette: TintPalette,
     decal_texture_export_path: Option<String>,
+    material_default: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2290,6 +2291,22 @@ pub(crate) fn write_decomposed_export(
     crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
+        if root_palette_id.is_none() {
+            let child_sidecars = child_instances.iter()
+                .filter(|instance| instance.palette_id.is_none())
+                .filter_map(|instance| instance.material_sidecar.as_deref());
+            let interior_sidecars = interior_records.iter()
+                .filter(|container| container.palette_id.is_none())
+                .flat_map(|container| &container.placements)
+                .filter(|placement| placement.palette_id.is_none())
+                .filter_map(|placement| placement.material_sidecar.as_deref());
+            register_material_default_palettes(
+                &mut palette_records, &files.material_sidecar_sources,
+                child_sidecars.chain(interior_sidecars),
+                |source| load_mtl_cached(p4k, &mut mtl_cache, source),
+                |path| crate::pipeline::resolve_tint_palette_path(db, path),
+            );
+        }
         finalize_palette_records(
             &mut palette_records,
             &mut files,
@@ -2469,7 +2486,7 @@ fn build_palette_manifest_value(records: &BTreeMap<String, PaletteRecord>) -> se
     serde_json::json!({
         "version": 1,
         "palettes": records.values().map(|record| {
-            serde_json::json!({
+            let mut value = serde_json::json!({
                 "id": record.id,
                 "source_name": record.palette.source_name,
                 "display_name": record.palette.display_name,
@@ -2485,7 +2502,11 @@ fn build_palette_manifest_value(records: &BTreeMap<String, PaletteRecord>) -> se
                     "export_path": record.decal_texture_export_path,
                 },
                 "finish": palette_finish_json(&record.palette.finish),
-            })
+            });
+            if record.material_default {
+                value["role"] = "material_default".into();
+            }
+            value
         }).collect::<Vec<_>>(),
     })
 }
@@ -2886,13 +2907,11 @@ fn write_material_sidecar_with(
     // `insert_canonical` gives it its own path.
     let past_source = load_mtl_cached(p4k, mtl_cache, &source_material_path)
         .is_some_and(|source| sidecar_original_indices.iter().any(|&i| i as usize >= source.materials.len()));
-    if files.contains_key(&relative_path) && !past_source {
-        return relative_path;
-    }
-    if reuse_existing
-        && !past_source
-        && existing_asset_paths.is_some_and(|paths| paths.contains(&relative_path.to_ascii_lowercase()))
+    if !past_source
+        && (files.contains_key(&relative_path)
+            || (reuse_existing && existing_asset_set_contains(existing_asset_paths, &relative_path)))
     {
+        files.material_sidecar_sources.insert(relative_path.clone(), source_material_path);
         return relative_path;
     }
     let extracted = sidecar_materials
@@ -2930,7 +2949,18 @@ fn write_material_sidecar_with(
         add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
         shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
     }
-    insert_json_file(files, relative_path, value)
+    insert_material_sidecar(files, relative_path, source_material_path, value)
+}
+
+fn insert_material_sidecar(
+    files: &mut OutputFiles,
+    relative_path: String,
+    source_material_path: String,
+    value: serde_json::Value,
+) -> String {
+    let path = insert_json_file(files, relative_path, value);
+    files.material_sidecar_sources.insert(path.clone(), source_material_path);
+    path
 }
 
 /// Adds `alpha_config.cull_back` to each submaterial record: the engine culls
@@ -4334,6 +4364,7 @@ fn register_palette_with_id(
         id,
         palette: palette.clone(),
         decal_texture_export_path: None,
+        material_default: false,
     });
 }
 
@@ -4345,6 +4376,81 @@ fn register_paint_variant_palette(
     let palette = variant.palette.as_ref()?;
     register_palette_with_id(records, palette_id.clone(), palette);
     Some(palette_id.clone())
+}
+
+/// Recover the source for interior assets reused directly from a prior
+/// package, which bypass the material sidecar writer and may use an older mip.
+fn reused_material_sidecar_source(sidecar: &str) -> Option<String> {
+    let (directory, filename) = sidecar.rsplit_once('/')?;
+    let stem = filename.strip_suffix(".json")?;
+    let filename = if let Some(filename) = stem.strip_suffix(".materials") {
+        filename
+    } else {
+        let (filename, hash) = stem.rsplit_once(".materials-")?;
+        if hash.is_empty() || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        filename
+    };
+    let (base, compound_tail) = filename.split_once('.').unwrap_or((filename, ""));
+    let (base, mip) = base.rsplit_once("_TEX")?;
+    if mip.is_empty() || !mip.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if compound_tail.is_empty() {
+        Some(format!("{directory}/{base}.mtl"))
+    } else {
+        Some(format!("{directory}/{base}.{compound_tail}.mtl"))
+    }
+}
+
+/// Resolve defaults only for sidecars referenced by eligible placements.
+fn register_material_default_palettes<'a>(
+    records: &mut BTreeMap<String, PaletteRecord>,
+    sidecar_sources: &HashMap<String, String>,
+    sidecars: impl Iterator<Item = &'a str>,
+    mut load_material: impl FnMut(&str) -> Option<Arc<MtlFile>>,
+    resolve_palette: impl Fn(&str) -> Option<TintPalette>,
+) {
+    let mut attempted = BTreeSet::new();
+    for sidecar in sidecars.collect::<BTreeSet<_>>() {
+        let source = sidecar_sources
+            .get(sidecar)
+            .cloned()
+            .or_else(|| reused_material_sidecar_source(sidecar));
+        let Some(source) = source else {
+            continue;
+        };
+        let Some(materials) = load_material(&source) else {
+            continue;
+        };
+        let Some(attribute) = materials.material_set.attributes.iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("DefaultPalette"))
+        else {
+            continue;
+        };
+        let path = attribute.value.trim();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).trim();
+        if name.is_empty() {
+            continue;
+        }
+        // Match the sidecar request ID used by both the blend writer and Blender.
+        // Keep child and swizzle suffixes intact.
+        let id = format!("palette/{}", name.to_lowercase());
+        if records.contains_key(&id) || !attempted.insert(id.clone()) {
+            continue;
+        }
+        let Some(palette) = resolve_palette(path) else {
+            log::warn!("cannot resolve DefaultPalette {path:?} in {source}");
+            continue;
+        };
+        records.insert(id.clone(), PaletteRecord {
+            id,
+            palette,
+            decal_texture_export_path: None,
+            material_default: true,
+        });
+    }
 }
 
 fn finalize_palette_records(
@@ -4874,6 +4980,8 @@ pub(crate) enum StoredBytes {
 pub(crate) struct OutputFiles {
     files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
+    /// Canonical .mtl source for each written or reused material sidecar.
+    material_sidecar_sources: HashMap<String, String>,
     /// When set, binary payloads inserted via [`Self::insert_canonical_streamed`]
     /// are written straight to `<stream_root>/<canonical path>` and dropped from
     /// memory. This is what keeps a capital-ship export from holding its whole
@@ -4889,6 +4997,7 @@ impl OutputFiles {
         Self {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
+            material_sidecar_sources: HashMap::new(),
             stream_root,
         }
     }
@@ -7265,6 +7374,52 @@ mod tests {
             "Objects/Ships/Test/hull_diff.dds".to_string(),
             TextureFlavor::Generic
         )));
+    }
+
+    #[test]
+    fn material_default_is_exported_when_only_the_sidecar_variant_is_referenced() {
+        let source = "Data/Objects/Test/component.mtl";
+        let requested = "Data/Objects/Test/component_TEX0.materials.json";
+        let mut files = OutputFiles::new();
+        let first = insert_material_sidecar(
+            &mut files, requested.into(), source.into(), serde_json::json!({"slots": [0]}),
+        );
+        let variant = insert_material_sidecar(
+            &mut files, requested.into(), source.into(), serde_json::json!({"slots": [0, 1]}),
+        );
+        assert_ne!(first, variant);
+        assert_eq!(files.material_sidecar_sources[&variant], source);
+
+        let material = Arc::new(MtlFile {
+            materials: vec![sample_submaterial()],
+            source_path: Some(source.into()),
+            paint_override: None,
+            material_set: crate::mtl::MaterialSetAuthoredData {
+                attributes: vec![crate::mtl::AuthoredAttribute {
+                    name: "DefaultPalette".into(),
+                    value: "palettes/component_default".into(),
+                }],
+                ..Default::default()
+            },
+        });
+        // A new export carries the source forward. A reused interior from a
+        // prior TEX0 package can be reused by a TEX1 export.
+        for sources in [&files.material_sidecar_sources, &HashMap::new()] {
+            let mut palettes = BTreeMap::new();
+            register_material_default_palettes(
+                &mut palettes,
+                sources,
+                std::iter::once(variant.as_str()),
+                |path| (path == source).then(|| material.clone()),
+                |path| {
+                    assert_eq!(path, "palettes/component_default");
+                    Some(TintPalette::default())
+                },
+            );
+            let manifest = build_palette_manifest_value(&palettes);
+            assert_eq!(manifest["palettes"][0]["id"], "palette/component_default");
+            assert_eq!(manifest["palettes"][0]["role"], "material_default");
+        }
     }
 
     #[test]

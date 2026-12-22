@@ -650,13 +650,13 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
     }
 }
 
-/// Resolve a socpak per-object tint-palette record path (e.g.
+/// Resolve an authored tint-palette record path (e.g.
 /// `Libs/Foundry/Records/TintPalettes/brand/microtech/microtech_default`) to its
 /// colours. Matches the `TintPaletteTree` record by EXACT short name — the
 /// previous `ends_with` match could resolve `default` to any `*_default` record.
 /// A `|<child>` suffix selects a `root.children` node and a `<PST>` suffix
 /// swizzles the entries (`tint_palette_path`).
-fn resolve_interior_palette(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
+pub(crate) fn resolve_tint_palette_path(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
     let Some(parsed) = super::tint_palette_path::parse_tint_palette_path(palette_path) else {
         log::warn!("tint palette path {palette_path:?} has an unrecognised suffix");
         return None;
@@ -827,7 +827,7 @@ pub(crate) fn build_interiors_from_payloads(
                 let palette = palette_name.as_ref().and_then(|name| {
                     palette_cache
                         .entry(name.clone())
-                        .or_insert_with(|| resolve_interior_palette(db, name))
+                        .or_insert_with(|| resolve_tint_palette_path(db, name))
                         .clone()
                 });
                 placements.push(InteriorPlacement {

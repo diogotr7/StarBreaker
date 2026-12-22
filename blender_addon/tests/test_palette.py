@@ -103,6 +103,34 @@ PITBULL_SCENE = _existing_scene(
 )
 
 
+class MaterialDefaultPaletteTests(unittest.TestCase):
+    def test_authored_default_is_available_by_exact_id_only(self) -> None:
+        default_id = "palette/test_component_dark"
+        record = PaletteRecord.from_value({"id": default_id, "role": "material_default"})
+        package = types.SimpleNamespace(
+            palettes={default_id: record},
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=None)),
+        )
+        self.assertEqual(resolved_palette_id(package, default_id), default_id)
+        self.assertIsNone(resolved_palette_id(package, "palette/test_component"))
+        self.assertIsNone(resolved_palette_id(package, "paint/test_component_dark"))
+        self.assertIsNone(default_palette_id(package))
+        self.assertEqual(available_palette_ids(package), [])
+
+    def test_authored_default_does_not_change_existing_fallback(self) -> None:
+        regular_id = "palette/test_ship"
+        default_id = "palette/default"
+        package = types.SimpleNamespace(
+            palettes={
+                regular_id: PaletteRecord.from_value({"id": regular_id}),
+                default_id: PaletteRecord.from_value({"id": default_id, "role": "material_default"}),
+            },
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=None)),
+        )
+        self.assertEqual(default_palette_id(package), regular_id)
+        self.assertEqual(available_palette_ids(package), [regular_id])
+
+
 @unittest.skipUnless(
     ARGO_SCENE.is_file(),
     f"ARGO MOLE fixture not present at {ARGO_SCENE}; skipping palette tests",
