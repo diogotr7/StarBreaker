@@ -1,3 +1,5 @@
+//! File-backed P4K access with indexed entry lookup and pooled positional reads.
+
 use hashbrown::HashTable;
 use parking_lot::Mutex;
 use std::fs::File;
@@ -123,16 +125,32 @@ impl MappedP4k {
     ///
     /// Allocates nothing per call.
     pub fn entry_case_insensitive(&self, path: &str) -> Option<&P4kEntry> {
+        let idx = self.matching_entry_indices(path).next()?;
+        Some(&self.entries[idx])
+    }
+
+    /// Return the first entry in archive order that matches any path,
+    /// ignoring ASCII case. Candidate order does not affect the result.
+    pub fn first_entry_case_insensitive<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&P4kEntry> {
+        let idx = paths
+            .into_iter()
+            .flat_map(|path| self.matching_entry_indices(path))
+            .min()?;
+        Some(&self.entries[idx])
+    }
+
+    fn matching_entry_indices<'a>(&'a self, path: &'a str) -> impl Iterator<Item = usize> + 'a {
         use std::cmp::Ordering;
         let pos = self.sorted_lower_index.partition_point(|&i| {
             cmp_lower_against(&self.lowercase_names[i as usize], path) == Ordering::Less
         });
-        let idx = *self.sorted_lower_index.get(pos)? as usize;
-        if self.lowercase_names[idx].eq_ignore_ascii_case(path) {
-            Some(&self.entries[idx])
-        } else {
-            None
-        }
+        self.sorted_lower_index[pos..]
+            .iter()
+            .map(|&idx| idx as usize)
+            .take_while(move |&idx| self.lowercase_names[idx].eq_ignore_ascii_case(path))
     }
 
     /// Look up and read a file by path (case-insensitive). Returns the decompressed data.

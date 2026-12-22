@@ -1,17 +1,57 @@
 //! Shared tolerant vehicle XML loading: visit base and modification definitions.
 //! Missing or malformed optional sources are diagnosed without blocking export.
-use starbreaker_cryxml::CryXml;
+use std::collections::HashMap;
+use starbreaker_cryxml::{CryXml, CryXmlNode};
+use starbreaker_datacore::loadout::{EntityIndex, LoadoutTree, resolve_loadout_with_port_flags};
 use starbreaker_datacore::{Database, types::Record};
 use starbreaker_p4k::MappedP4k;
 
+/// Resolve an entity loadout using the direct parent vehicle's authored XML
+/// port flags, or DataCore flags for a non-vehicle parent.
+pub fn resolve_archive_loadout(
+    db: &Database,
+    p4k: &MappedP4k,
+    idx: &EntityIndex,
+    record: &Record,
+) -> LoadoutTree {
+    let mut vehicle_flags = HashMap::new();
+    resolve_loadout_with_port_flags(idx, record, |parent, port, datacore_flags| {
+        let flags = vehicle_flags.entry(parent.id).or_insert_with(|| {
+            let mut flags = HashMap::new();
+            visit_vehicle_xml(db, p4k, parent, |xml, _| {
+                collect_port_flags(xml, xml.root(), &mut flags);
+            })
+            .then_some(flags)
+        });
+        match flags {
+            Some(flags) => flags.get(port).cloned(),
+            None => datacore_flags.map(str::to_owned),
+        }
+    })
+}
+
+fn collect_port_flags(xml: &CryXml, node: &CryXmlNode, flags: &mut HashMap<String, String>) {
+    if xml.node_tag(node) == "Part"
+        && let Some((_, name)) = xml.node_attributes(node).find(|(key, _)| *key == "name")
+        && let Some(item_port) = xml.node_children(node).find(|child| xml.node_tag(child) == "ItemPort")
+        && let Some((_, value)) = xml.node_attributes(item_port).find(|(key, _)| *key == "flags")
+    {
+        flags.insert(name.to_ascii_lowercase(), value.to_owned());
+    }
+    for child in xml.node_children(node) {
+        collect_port_flags(xml, child, flags);
+    }
+}
+
 /// Visit base then modification XML. Missing optional vehicle data must not
 /// prevent geometry or light export; each failed source is diagnosed separately.
+/// Returns true when the record declares a vehicle definition.
 pub(super) fn visit_vehicle_xml(
     db: &Database,
     p4k: &MappedP4k,
     record: &Record,
     mut visit: impl FnMut(&CryXml, bool),
-) {
+) -> bool {
     let query = |field: &str| {
         let path = match db.compile_path::<String>(
             record.struct_id(),
@@ -24,7 +64,7 @@ pub(super) fn visit_vehicle_xml(
             }
         };
         match db.query_single::<String>(&path, record) {
-            Ok(value) => value.filter(|value| !value.is_empty()),
+            Ok(value) => value,
             Err(error) => {
                 log::warn!("Vehicle XML query {field}: {error}");
                 None
@@ -32,10 +72,13 @@ pub(super) fn visit_vehicle_xml(
         }
     };
     let Some(base) = query("vehicleDefinition") else {
-        return;
+        return false;
     };
+    if base.is_empty() {
+        return true;
+    }
     let mut paths = vec![base.clone()];
-    if let Some(modification) = query("modification") {
+    if let Some(modification) = query("modification").filter(|value| !value.is_empty()) {
         let normalized = base.replace('\\', "/");
         if let Some((dir, filename)) = normalized.rsplit_once('/') {
             let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem);
@@ -54,6 +97,7 @@ pub(super) fn visit_vehicle_xml(
             |xml| visit(xml, index != 0),
         );
     }
+    true
 }
 
 fn visit_xml_source(
@@ -74,6 +118,25 @@ fn visit_xml_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn port_flags_merge_base_and_modification_by_port_name() {
+        let mut flags = HashMap::new();
+        for source in [
+            r#"<Vehicle><Parts><Part name="Engine"><ItemPort flags="right"/></Part>
+                  <Part name="Control"><ItemPort flags="left"/></Part></Parts></Vehicle>"#,
+            r#"<Vehicle><Parts><Part name="ENGINE"><ItemPort flags=""/></Part>
+                  <Part name="Control"><ItemPort minSize="1"/></Part></Parts></Vehicle>"#,
+        ] {
+            let bytes = crate::test_xml::encode(source);
+            let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+            collect_port_flags(&xml, xml.root(), &mut flags);
+        }
+        assert_eq!(flags, HashMap::from([
+            ("engine".into(), String::new()),
+            ("control".into(), "left".into()),
+        ]));
+    }
+
     #[test]
     fn missing_or_invalid_base_does_not_prevent_valid_modification() {
         let mut visited = 0;

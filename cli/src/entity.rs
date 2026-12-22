@@ -6,11 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
-use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed};
+use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode};
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
 use crate::common::{ExportOpts, load_dcb_bytes};
+use crate::decomposed_output::with_decomposed_export;
 use crate::error::{CliError, Result};
 
 fn bundled_extension(format: starbreaker_3d::ExportFormat) -> &'static str {
@@ -54,70 +55,20 @@ pub(crate) fn sanitize_export_name(name: &str) -> String {
     }
 }
 
-pub(crate) fn prepare_decomposed_output_root(output_root: &PathBuf, package_name: &str) -> Result<()> {
-    if output_root.exists() {
-        if output_root.is_file() {
-            return Err(CliError::InvalidInput(format!(
-                "decomposed output root '{}' already exists as a file",
-                output_root.display(),
-            )));
-        }
-    }
-
-    let packages_root = output_root.join("Packages");
-    let package_root = packages_root.join(package_name);
-    std::fs::create_dir_all(&package_root)
-        .map_err(|e| CliError::IoPath { source: e, path: package_root.display().to_string() })?;
-    Ok(())
-}
-
-fn should_skip_existing_decomposed_asset(
+pub(crate) fn should_skip_existing_decomposed_asset(
     file: &starbreaker_3d::ExportedFile,
     skip_existing_assets: bool,
 ) -> bool {
     skip_existing_assets && file.kind.may_keep_existing_copy()
 }
 
-pub(crate) fn write_decomposed_file(
-    file: &starbreaker_3d::ExportedFile,
-    output_path: &PathBuf,
-    skip_existing_assets: bool,
-    p4k: &MappedP4k,
-    streamed: bool,
-) -> Result<()> {
-    if streamed {
-        // Bytes were already written to this exact path during the export
-        // (ExportOptions::stream_output_root); only the source mtime remains.
-        apply_source_mtime(output_path, p4k, &file.relative_path)?;
-        return Ok(());
-    }
-    if output_path.exists() {
-        if !output_path.is_file() {
-            return Err(CliError::InvalidInput(format!(
-                "decomposed output path '{}' already exists as a directory",
-                output_path.display(),
-            )));
-        }
-        if should_skip_existing_decomposed_asset(file, skip_existing_assets)
-            && existing_asset_matches_source_mtime(output_path, p4k, &file.relative_path)?
-        {
-            return Ok(());
-        }
-    }
-
-    std::fs::write(output_path, &file.bytes)
-        .map_err(|e| CliError::IoPath { source: e, path: output_path.display().to_string() })?;
-    apply_source_mtime(output_path, p4k, &file.relative_path)?;
-    Ok(())
-}
-
-fn should_write_ui_only_decomposed_file(relative_path: &str) -> bool {
+pub(crate) fn should_write_ui_only_decomposed_file(relative_path: &str) -> bool {
     let normalized = relative_path.replace('\\', "/").to_ascii_lowercase();
     normalized.starts_with("data/ui/") || normalized.ends_with("/scene.json")
 }
 
 fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<HashSet<String>> {
-    let data_root = output_root.join("Data");
+    let data_root = starbreaker_common::export_path::directory(output_root, "Data", false)?;
     let mut existing = HashSet::new();
     if !data_root.exists() {
         return Ok(existing);
@@ -171,7 +122,7 @@ fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Re
     Ok(existing)
 }
 
-fn existing_asset_matches_source_mtime(path: &Path, p4k: &MappedP4k, relative_path: &str) -> Result<bool> {
+pub(crate) fn existing_asset_matches_source_mtime(path: &Path, p4k: &MappedP4k, relative_path: &str) -> Result<bool> {
     let Some(source_seconds) = source_modified_unix_seconds(p4k, relative_path) else {
         return Ok(false);
     };
@@ -185,7 +136,7 @@ fn existing_asset_matches_source_mtime(path: &Path, p4k: &MappedP4k, relative_pa
     Ok(asset_seconds.as_secs() == source_seconds)
 }
 
-fn apply_source_mtime(path: &Path, p4k: &MappedP4k, relative_path: &str) -> Result<()> {
+pub(crate) fn apply_source_mtime(path: &Path, p4k: &MappedP4k, relative_path: &str) -> Result<()> {
     let Some(seconds) = source_modified_unix_seconds(p4k, relative_path) else {
         return Ok(());
     };
@@ -269,10 +220,9 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        prepare_decomposed_output_root, should_skip_existing_decomposed_asset,
+        should_skip_existing_decomposed_asset,
         should_write_ui_only_decomposed_file, source_asset_candidates,
     };
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn exported(relative_path: &str, kind: starbreaker_3d::ExportedFileKind) -> starbreaker_3d::ExportedFile {
         starbreaker_3d::ExportedFile { relative_path: relative_path.into(), bytes: Vec::new(), kind }
@@ -310,31 +260,6 @@ mod tests {
     }
 
     #[test]
-    fn prepare_decomposed_output_root_preserves_existing_packages() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!("starbreaker_prepare_package_test_{unique}"));
-        let target_package = root.join("Packages").join("ship").join("DRAK Buccaneer_LOD0_TEX0");
-        let sibling_package = root.join("Packages").join("ship").join("DRAK Ironclad_LOD0_TEX0");
-        std::fs::create_dir_all(&target_package).unwrap();
-        std::fs::create_dir_all(&sibling_package).unwrap();
-        std::fs::write(target_package.join("scene.json"), b"old").unwrap();
-        std::fs::write(sibling_package.join("scene.json"), b"sibling").unwrap();
-
-        prepare_decomposed_output_root(
-            &root,
-            "ship/DRAK Buccaneer_LOD0_TEX0",
-        )
-        .unwrap();
-
-        assert_eq!(std::fs::read(target_package.join("scene.json")).unwrap(), b"old");
-        assert_eq!(std::fs::read(sibling_package.join("scene.json")).unwrap(), b"sibling");
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn ui_only_filter_includes_ui_assets_and_scene_sidecars() {
         assert!(should_write_ui_only_decomposed_file(
             "Data/UI/Generated/ship/drak/Clipper/buildingblocks_canvas_i_door_small_drak.png"
@@ -359,7 +284,7 @@ mod tests {
 }
 
 fn collect_existing_interior_assets(output_root: &Path) -> Result<HashMap<String, (String, Option<String>)>> {
-    let packages_root = output_root.join("Packages");
+    let packages_root = starbreaker_common::export_path::directory(output_root, "Packages", false)?;
     let mut existing = HashMap::new();
     if !packages_root.exists() {
         return Ok(existing);
@@ -440,7 +365,8 @@ fn read_reusable_decomposed_asset(
     if !reusable_asset_paths.contains(&key) {
         return None;
     }
-    std::fs::read(output_root.join(relative_path)).ok()
+    let path = starbreaker_common::export_path::file(output_root, relative_path, false).ok()?;
+    std::fs::read(path).ok()
 }
 
 #[derive(Subcommand)]
@@ -568,9 +494,9 @@ fn export(
         return Err(CliError::InvalidInput("--world requires a full decomposed export".into()));
     }
     if opts.kind.eq_ignore_ascii_case("decomposed")
-        && (opts.format == crate::common::DecomposedFormat::Blend || world.is_some())
+        && (!dump_hierarchy || opts.format == crate::common::DecomposedFormat::Blend || world.is_some())
     {
-        return export_blend(name, output, p4k_path, opts, world);
+        return export_decomposed(name, output, p4k_path, opts, world);
     }
 
     crate::log_mem_stats("start");
@@ -602,27 +528,8 @@ fn export(
             starbreaker_3d::ExportKind::Decomposed => PathBuf::from(name.clone()),
         }
     });
-    let mut export_opts = export_opts;
-    if export_opts.kind == starbreaker_3d::ExportKind::Decomposed {
-        export_opts.stream_output_root = Some(output.clone());
-    }
-    let existing_asset_paths = if export_opts.kind == starbreaker_3d::ExportKind::Decomposed
-        && opts.skip_existing_assets
-    {
-        Some(collect_existing_decomposed_assets(&output, &p4k)?)
-    } else {
-        None
-    };
-    let existing_interior_assets = if export_opts.kind == starbreaker_3d::ExportKind::Decomposed
-        && opts.skip_existing_assets
-    {
-        Some(collect_existing_interior_assets(&output)?)
-    } else {
-        None
-    };
-
     crate::log_mem_stats("before loadout resolve");
-    let tree = resolve_loadout_indexed(&idx, record);
+    let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
     crate::log_mem_stats("after loadout resolve");
 
     eprintln!("\nLoadout tree for {}:", tree.root.entity_name);
@@ -641,20 +548,8 @@ fn export(
     }
 
     crate::log_mem_stats("before export");
-    let existing_asset_loader =
-        |relative_path: &str| existing_asset_paths.as_ref().and_then(|paths| {
-            read_reusable_decomposed_asset(&output, paths, relative_path)
-        });
     let result = starbreaker_3d::assemble_glb_with_loadout_with_progress(
-        &db,
-        &p4k,
-        record,
-        &tree,
-        &export_opts,
-        None,
-        existing_asset_paths.as_ref(),
-        existing_interior_assets.as_ref(),
-        Some(&existing_asset_loader),
+        &db, &p4k, record, &tree, &export_opts, None, None, None, None,
     )?;
     crate::log_mem_stats("after export");
     eprintln!("Geometry: {}", result.geometry_path);
@@ -672,11 +567,8 @@ fn export(
                 .map_err(|e| CliError::IoPath { source: e, path: output.display().to_string() })?;
         }
         starbreaker_3d::ExportKind::Decomposed => {
-            // Unreachable: `--kind decomposed` is intercepted at the top of
-            // `export()` and routed to `export_blend`, which owns the
-            // decomposed write path (parallel write + parent-dir dedupe).
             return Err(CliError::InvalidInput(
-                "decomposed exports are handled by export_blend".into(),
+                "decomposed exports require the package writer".into(),
             ));
         }
     }
@@ -685,15 +577,8 @@ fn export(
     Ok(())
 }
 
-/// Export the root geometry of an entity directly to `.blend` format.
-///
-/// Resolves the entity's geometry path from DataCore, loads the `.skinm` from
-/// the P4K, parses it via `starbreaker_3d::parse_skin`, and writes the result
-/// as a Blender 5.x `.blend` library file containing a single OB_MESH object.
-///
-/// Phase 68 will extend this to handle the full node hierarchy (children,
-/// lights, empties) and per-face material assignments.
-fn export_blend(
+/// Export an entity's package and shared assets through one publication transaction.
+fn export_decomposed(
     name: String,
     output: Option<PathBuf>,
     p4k_path: Option<PathBuf>,
@@ -703,7 +588,7 @@ fn export_blend(
     crate::log_mem_stats("start");
     let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
     crate::log_mem_stats("after p4k+dcb load");
-    let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for entity blend export".into()))?;
+    let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for decomposed entity export".into()))?;
     let db = Database::from_bytes(&dcb_bytes)?;
     crate::log_mem_stats("after db parse");
 
@@ -713,51 +598,36 @@ fn export_blend(
     }
     let record = candidates[0];
     let rname = db.resolve_string2(record.name_offset);
-    let export_name = sanitize_export_name(&export_entity_name(rname));
     if candidates.len() > 1 {
         eprintln!("Found {} candidates, using shortest match: {rname}", candidates.len());
     }
 
-    let is_decomposed = opts.kind.to_lowercase() == "decomposed";
+    let idx = EntityIndex::new(&db);
+    let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
+    let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
+    export_opts.kind = starbreaker_3d::ExportKind::Decomposed;
+    export_opts.world_socpak = world;
 
-    if is_decomposed {
-        // Blend decomposed export: keep the Rust-owned decomposed graph from
-        // `starbreaker_3d`, then assemble `scene.blend` via a Rust-launched
-        // background Blender process from the emitted `scene.json`.
-        let idx = EntityIndex::new(&db);
-        let tree = resolve_loadout_indexed(&idx, record);
-        let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
-        export_opts.kind = starbreaker_3d::ExportKind::Decomposed;
-        export_opts.world_socpak = world;
-
-        let output_dir = output.unwrap_or_else(|| PathBuf::from(&name));
-        export_opts.stream_output_root = Some(output_dir.clone());
-        let package_name = format!(
-            "{export_name}_LOD{}_TEX{}",
-            export_opts.lod_level, export_opts.texture_mip
-        );
-        let package_name = match &export_opts.decomposed_package_subdir {
-            Some(subdir) => format!("{subdir}/{package_name}"),
-            None => package_name,
-        };
-
+    let output_dir = output.unwrap_or_else(|| PathBuf::from(&name));
+    let scene_path = starbreaker_3d::package_scene_path(&tree.root.entity_name, &export_opts);
+    with_decomposed_export(&output_dir, &scene_path, &opts, &p4k, |root, stream_root| {
         let existing_asset_paths = if opts.skip_existing_assets {
-            Some(collect_existing_decomposed_assets(&output_dir, &p4k)?)
+            Some(collect_existing_decomposed_assets(root, &p4k)?)
         } else {
             None
         };
         let existing_interior_assets = if opts.skip_existing_assets {
-            Some(collect_existing_interior_assets(&output_dir)?)
+            Some(collect_existing_interior_assets(root)?)
         } else {
             None
         };
-        prepare_decomposed_output_root(&output_dir, &package_name)?;
-
-        let existing_asset_loader =
-            |relative_path: &str| existing_asset_paths.as_ref().and_then(|paths| {
-                read_reusable_decomposed_asset(&output_dir, paths, relative_path)
-            });
-        crate::log_mem_stats("before export");
+        let existing_asset_loader = |relative_path: &str| {
+            existing_asset_paths.as_ref().and_then(|paths| {
+                read_reusable_decomposed_asset(root, paths, relative_path)
+            })
+        };
+        export_opts.stream_output_root = Some(stream_root.to_path_buf());
+        export_opts.decomposed_output_root = Some(output_dir.clone());
         let result = starbreaker_3d::assemble_glb_with_loadout_with_progress(
             &db,
             &p4k,
@@ -769,114 +639,18 @@ fn export_blend(
             existing_interior_assets.as_ref(),
             Some(&existing_asset_loader),
         )?;
-
-        let decomposed = result
-            .decomposed
-            .as_ref()
-            .ok_or_else(|| CliError::InvalidInput("entity export returned no decomposed files".into()))?;
-
         crate::log_mem_stats("after export");
-        // Parallel write: paths are distinct (`OutputFiles` guarantees
-        // uniqueness) so ordering is irrelevant to the on-disk result.
-        // Parent dirs are deduped and created up front — `create_dir_all`
-        // per file was one syscall-heavy serial pass over ~2.4k files.
-        use rayon::prelude::*;
-        let files_to_write: Vec<_> = decomposed
-            .files
-            .iter()
-            .filter(|file| {
-                !opts.ui_only_files || should_write_ui_only_decomposed_file(&file.relative_path)
-            })
-            .collect();
-        let parents: HashSet<PathBuf> = files_to_write
-            .iter()
-            .filter_map(|file| {
-                output_dir.join(&file.relative_path).parent().map(Path::to_path_buf)
-            })
-            .collect();
-        for parent in &parents {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| CliError::IoPath { source: e, path: parent.display().to_string() })?;
-        }
-        files_to_write.par_iter().try_for_each(|file| {
-            let output_path = output_dir.join(&file.relative_path);
-            write_decomposed_file(
-                file,
-                &output_path,
-                opts.skip_existing_assets,
-                &p4k,
-                decomposed.streamed_paths.contains(&file.relative_path),
-            )
+        let mut export = result.decomposed.ok_or_else(|| {
+            CliError::InvalidInput("entity export returned no decomposed files".into())
         })?;
-        crate::log_mem_stats("after write");
-
-        let scene_json_path = output_dir.join("Packages").join(&package_name).join("scene.json");
-        if !scene_json_path.is_file() {
-            return Err(CliError::NotFound(format!(
-                "decomposed scene manifest missing after export: {}",
-                scene_json_path.display()
-            )));
+        if opts.ui_only_files {
+            export.files.retain(|file| should_write_ui_only_decomposed_file(&file.relative_path));
         }
+        Ok(export)
+    })?;
+    crate::log_mem_stats("after write");
 
-        eprintln!("Written to {}", output_dir.display());
-        return Ok(());
-    }
-
-    // Resolve geometry path from DataCore
-    let geom_compiled = db
-        .compile_path::<String>(
-            record.struct_id(),
-            "Components[SGeometryResourceParams].Geometry.Geometry.Geometry.path",
-        )
-        .map_err(|_| CliError::NotFound(format!("entity '{name}' has no geometry component")))?;
-    let geometry_path = db
-        .query_single::<String>(&geom_compiled, record)
-        .map_err(|e| CliError::InvalidInput(format!("DataCore query failed: {e}")))?
-        .ok_or_else(|| CliError::NotFound(format!("entity '{name}' has no geometry path")))?;
-
-    // Derive the P4K path for the mesh data file (.skinm / .cgfm)
-    // DataCore paths look like "objects/ships/aegs/gladius.skin"; strip Data/ prefix
-    // and convert slashes, then append 'm' for the mashed geometry streams file.
-    let clean_path = geometry_path
-        .strip_prefix("Data/").or_else(|| geometry_path.strip_prefix("Data\\"))
-        .or_else(|| geometry_path.strip_prefix("data/")).or_else(|| geometry_path.strip_prefix("data\\"))
-        .unwrap_or(&geometry_path);
-    let p4k_base = format!("Data\\{}", clean_path.replace('/', "\\"));
-    let lod = opts.lod;
-    let companion_path = if lod > 0 {
-        let lod_path = if let Some(dot) = p4k_base.rfind('.') {
-            format!("{}_lod{}{}", &p4k_base[..dot], lod, &p4k_base[dot..])
-        } else {
-            format!("{}_lod{}", p4k_base, lod)
-        };
-        let lod_companion = format!("{lod_path}m");
-        if p4k.entry_case_insensitive(&lod_companion).is_some() {
-            lod_companion
-        } else {
-            format!("{p4k_base}m")
-        }
-    } else {
-        format!("{p4k_base}m")
-    };
-
-    let entry = p4k
-        .entry_case_insensitive(&companion_path)
-        .ok_or_else(|| CliError::NotFound(format!("mesh data not found in P4K: {companion_path}")))?;
-
-    eprintln!("Loading mesh from: {}", entry.name);
-    let mesh_bytes = p4k.read(entry)
-        .map_err(|e| CliError::InvalidInput(format!("Failed to read mesh data: {e}")))?;
-
-    // The metadata file (.skin / .cgf) holds the NMC and the bone table.
-    let metadata = p4k.entry_case_insensitive(&p4k_base).and_then(|e| p4k.read(e).ok());
-
-    // Bundled blend export: the shared .blend mesh writer, as decomposed exports use.
-    let blend_bytes = starbreaker_3d::skin_to_blend(&export_name, &mesh_bytes, metadata.as_deref())
-        .map_err(|e| CliError::InvalidInput(format!("Failed to convert mesh: {e}")))?;
-    let output = output.unwrap_or_else(|| PathBuf::from(format!("{export_name}.blend")));
-    std::fs::write(&output, &blend_bytes)
-        .map_err(|e| CliError::IoPath { source: e, path: output.display().to_string() })?;
-    eprintln!("Written {} bytes to {}", blend_bytes.len(), output.display());
+    eprintln!("Written to {}", output_dir.display());
     Ok(())
 }
 
@@ -1414,7 +1188,8 @@ if __name__ == "__main__":
 }
 
 fn loadout(name: String, p4k_path: Option<PathBuf>) -> Result<()> {
-    let (_, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
+    let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
+    let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for entity loadout".into()))?;
     let db = Database::from_bytes(&dcb_bytes)?;
 
     let candidates = find_candidates(&db, &name)?;
@@ -1424,7 +1199,7 @@ fn loadout(name: String, p4k_path: Option<PathBuf>) -> Result<()> {
 
     let idx = EntityIndex::new(&db);
     for record in &candidates {
-        let tree = resolve_loadout_indexed(&idx, record);
+        let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
         print_loadout_node(&tree.root, 0);
     }
     Ok(())

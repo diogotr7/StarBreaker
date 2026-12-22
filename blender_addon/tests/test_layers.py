@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +58,11 @@ if "numpy" not in sys.modules:
     sys.modules["numpy"] = numpy
 
 
-from starbreaker_addon.runtime.importer.builders import (_clamp_unit_float, _height_image_background_bias)
+from starbreaker_addon.runtime.importer import builders
+from starbreaker_addon.runtime.importer.builders import (
+    _clamp_unit_float,
+    _height_image_background_bias,
+)
 from starbreaker_addon.runtime.importer.layers import (_stencil_override_selection)
 from starbreaker_addon.runtime.importer.materials import _texture_reference_uses_packed_roughness_green
 
@@ -176,32 +181,57 @@ class PomBiasSliceTests(unittest.TestCase):
             bias, 0.299 * 0.2 + 0.587 * 0.4 + 0.114 * 0.6, places=6
         )
 
-    class _UnreadableImage:
-        """No filepath and no readable pixels — the failure path."""
-
-        def __init__(self):
-            self.props: dict[str, object] = {}
-            self.pixel_reads = 0
+    class _UnreadableImage(dict):
+        filepath = "height.png"
 
         @property
         def pixels(self):
-            self.pixel_reads += 1
             raise RuntimeError("buffer evicted")
 
-        def get(self, key):
-            return self.props.get(key)
+    class _PomNode(dict):
+        bl_idname = "ShaderNodeGroup"
 
-        def __setitem__(self, key, value):
-            self.props[key] = value
+    def test_deferred_pass_retries_shared_unreadable_image_once(self) -> None:
+        cache_key = "starbreaker_pom_bg_bias"
+        for legacy_cache in (False, True):
+            with self.subTest(legacy_cache=legacy_cache):
+                image = self._UnreadableImage()
+                if legacy_cache:
+                    image[cache_key] = -1.0
+                load = Mock(side_effect=RuntimeError("image unavailable"))
+                images = types.SimpleNamespace(
+                    load=load, remove=Mock(), get={"height": image}.get,
+                )
+                materials = []
+                bpy = types.SimpleNamespace(
+                    path=types.SimpleNamespace(abspath=str),
+                    data=types.SimpleNamespace(materials=materials, images=images),
+                )
+                importer = builders.BuildersMixin()
+                height_node = types.SimpleNamespace(image=image)
+                nodes = []
+                with patch.object(builders, "bpy", bpy):
+                    for _ in range(3):
+                        bias = importer._resolve_parallax_bias(None, height_node)
+                        self.assertEqual(bias, 0.5)
+                        node = self._PomNode(sb_pom_height_image="height")
+                        node.inputs = {"Bias": types.SimpleNamespace(default_value=bias)}
+                        nodes.append(node)
+                        tree = types.SimpleNamespace(nodes=[node])
+                        materials.append(types.SimpleNamespace(node_tree=tree))
+                    self.assertEqual(load.call_count, 0 if legacy_cache else 1)
 
-    def test_failure_is_negative_cached(self) -> None:
-        image = self._UnreadableImage()
-        self.assertIsNone(_height_image_background_bias(image))
-        reads = image.pixel_reads
-        self.assertGreater(reads, 0)
-        # Second call must answer from the cache, not re-attempt the decode.
-        self.assertIsNone(_height_image_background_bias(image))
-        self.assertEqual(image.pixel_reads, reads)
+                    load.reset_mock(side_effect=True)
+                    load.return_value = types.SimpleNamespace(pixels=[0.25, 0.25, 0.25, 1.0])
+                    importer._apply_deferred_pom_background_bias()
+                    load.assert_called_once_with(image.filepath, check_existing=False)
+                    images.remove.assert_called_once_with(load.return_value)
+
+                    for node in nodes:
+                        self.assertAlmostEqual(node.inputs["Bias"].default_value, 0.25)
+                        self.assertNotIn("sb_pom_height_image", node)
+                    self.assertAlmostEqual(importer._resolve_parallax_bias(None, height_node), 0.25)
+                    self.assertEqual(load.call_count, 1)
 
 
 if __name__ == "__main__":

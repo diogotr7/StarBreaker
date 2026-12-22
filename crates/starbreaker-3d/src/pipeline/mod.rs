@@ -59,6 +59,7 @@ pub(crate) mod interior_entities;
 pub(crate) use self::interior_animation::*;
 pub(crate) mod engine_glow;
 mod vehicle_xml;
+pub use self::vehicle_xml::resolve_archive_loadout;
 mod vehicle;
 pub use self::vehicle::*;
 mod vehicle_lights;
@@ -202,10 +203,14 @@ pub struct ExportOptions {
     pub socpak_path_filter: Option<HashSet<String>>,
     pub geometry_tag: Option<String>,
     /// When set, large binary payloads (textures, UI renders, EXRs) are written
-    /// straight to `<root>/<relative path>` as they are produced instead of
-    /// accumulating in memory until the final write loop. The write loop skips
-    /// paths listed in `DecomposedExport::streamed_paths`.
+    /// to `<root>/<relative path>` as they are produced to bound memory use.
+    /// Use a private staging root if publishing an export over existing files.
+    /// Consume the staged bytes for paths in `DecomposedExport::streamed_paths`.
     pub stream_output_root: Option<std::path::PathBuf>,
+    /// Live export root when payloads stream into a private staging directory.
+    /// Shader reuse and export provenance use this path when set.
+    #[serde(skip)]
+    pub decomposed_output_root: Option<std::path::PathBuf>,
     /// Decomposed exports: translate the compiled shader of each material to
     /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
     pub shader_graphs: bool,
@@ -242,6 +247,7 @@ impl Default for ExportOptions {
             socpak_path_filter: None,
             geometry_tag: None,
             stream_output_root: None,
+            decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
         }
@@ -377,36 +383,7 @@ impl ReadSibling for P4kSiblingReader<'_> {
     }
 }
 
-/// Load all textures (diffuse + normal) for a material file.
-/// Cache for loaded+encoded texture PNGs, keyed by resolved DDS path.
-/// Prevents redundant DDS decode + PNG encode for the same texture file.
-/// Resolve the MTL file path in P4k format from a MtlName string.
-///
-/// DataCore: `objects/ships/aegs/file.skin` (forward slashes, no prefix)
-/// P4k:      `Data\Objects\Ships\AEGS\file.skin` (backslashes, `Data\` prefix)
-///
-/// Case mismatch is handled by `entry_case_insensitive` on the P4k side.
-pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
-    // Some DataCore paths already include a "Data/" prefix — strip it to avoid "Data\Data\".
-    let clean = path
-        .strip_prefix("Data/")
-        .or_else(|| path.strip_prefix("data/"))
-        .or_else(|| path.strip_prefix("Data\\"))
-        .or_else(|| path.strip_prefix("data\\"))
-        .unwrap_or(path);
-    let clean = clean.replace('/', "\\");
-    // A material names an engine asset from the engine folder
-    // (`engineassets/textures/...`). The game data has engine assets only
-    // under `Engine\EngineAssets\`, not under `Data\`.
-    let first = clean.split('\\').next().unwrap_or_default();
-    if first.eq_ignore_ascii_case("Engine") {
-        clean
-    } else if first.eq_ignore_ascii_case("EngineAssets") {
-        format!("Engine\\{clean}")
-    } else {
-        format!("Data\\{clean}")
-    }
-}
+pub(crate) use starbreaker_common::archive_path::datacore_path_to_p4k;
 
 /// The archive path of the texture file a material names: the game data
 /// holds a `.tif` source as the `.dds` of the same name.

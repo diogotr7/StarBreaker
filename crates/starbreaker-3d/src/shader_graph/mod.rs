@@ -736,11 +736,19 @@ impl Shared {
             return true;
         }
         let Some(root) = &self.root else { return false };
-        let path = root.join(path);
-        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return false };
-        let known = self.on_disk.lock().unwrap().get(dir).cloned();
-        let names = known.unwrap_or_else(|| {
-            let names: HashSet<_> = std::fs::read_dir(dir)
+        let Some((parent, name)) = path.rsplit_once('/') else { return false };
+        if starbreaker_common::export_path::validate(path).is_err() {
+            return false;
+        }
+        let dir = root.join(parent);
+        let known = self.on_disk.lock().unwrap().get(&dir).cloned();
+        let names = if let Some(names) = known {
+            names
+        } else {
+            let Ok(directory) = starbreaker_common::export_path::directory(root, parent, false) else {
+                return false;
+            };
+            let names: HashSet<_> = std::fs::read_dir(directory)
                 .into_iter()
                 .flatten()
                 .flatten()
@@ -748,10 +756,10 @@ impl Shared {
                 .map(|entry| entry.file_name())
                 .collect();
             let names = Arc::new(names);
-            self.on_disk.lock().unwrap().insert(dir.to_path_buf(), names.clone());
+            self.on_disk.lock().unwrap().insert(dir, names.clone());
             names
-        });
-        names.contains(name)
+        };
+        names.contains(std::ffi::OsStr::new(name))
     }
 
     /// The format of the source file of a material texture, or why it has
@@ -1331,6 +1339,15 @@ impl ShaderGraphs {
         Ok(graphs)
     }
 
+    /// Read the live graph index when the export has a private streaming root.
+    pub(crate) fn for_decomposed_export(
+        p4k: &MappedP4k,
+        opts: &crate::ExportOptions,
+    ) -> Result<Self, String> {
+        let root = opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref());
+        Self::for_export(p4k, root, opts.threads)
+    }
+
     /// The state for an export with `threads` worker
     /// threads (0: all cores). The shader cache is not opened here: an export
     /// whose materials are all in the index does not need it.
@@ -1341,7 +1358,10 @@ impl ShaderGraphs {
     ) -> Result<Self, String> {
         let start = std::time::Instant::now();
         let index = root
-            .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join(INDEX_FILE)).ok())
+            .and_then(|root| {
+                starbreaker_common::export_path::file(root, &format!("{GRAPH_DIR}/{INDEX_FILE}"), false).ok()
+            })
+            .and_then(|index| std::fs::read(index).ok())
             .map(|bytes| Index::parse(&bytes))
             .unwrap_or_default();
         let tables = starbreaker_shadergraph::binding::tables()?;

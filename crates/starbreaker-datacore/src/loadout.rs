@@ -8,6 +8,7 @@ use crate::database::Database;
 use crate::query::compile::CompiledPath;
 use crate::query::value::Value;
 use crate::types::{Record, StructId};
+use starbreaker_common::archive_path::datacore_path_to_p4k;
 use std::collections::{HashMap, HashSet};
 
 /// A node in the resolved loadout tree.
@@ -298,7 +299,7 @@ struct PortInfo {
     offset_rotation: [f32; 3],
     offset_in_owner_frame: bool,
     detach_direction: [f32; 3],
-    port_flags: String,
+    port_flags: Option<String>,
     port_tags: String,
 }
 
@@ -404,7 +405,7 @@ fn build_port_info_map(db: &Database, record: &Record) -> HashMap<String, PortIn
                 // components) while the loadout entry's ``itemPortName`` is
                 // always lowercase (e.g. ``hardpoint_jump_drive``). The CryEngine
                 // runtime matches case-insensitively; matching that here ensures
-                // ``apply_port_info`` populates ``helper_bone_name`` and offsets
+                // port resolution populates ``helper_bone_name`` and offsets
                 // for nested item ports.
                 map.insert(port_name.to_ascii_lowercase(), PortInfo {
                     bone_name,
@@ -413,7 +414,7 @@ fn build_port_info_map(db: &Database, record: &Record) -> HashMap<String, PortIn
                     offset_rotation,
                     offset_in_owner_frame: offset_in_owner_frame(attach_impl),
                     detach_direction,
-                    port_flags: get_string_field(port, "Flags").unwrap_or("").to_string(),
+                    port_flags: get_string_field(port, "Flags").map(str::to_owned),
                     port_tags,
                 });
             }
@@ -423,19 +424,29 @@ fn build_port_info_map(db: &Database, record: &Record) -> HashMap<String, PortIn
     map
 }
 
-/// Post-pass: set helper_bone_name and no_rotation on loadout children from parent's item port data.
-fn apply_port_info(db: &Database, parent_record: &Record, children: &mut [LoadoutNode]) {
-    let port_map = build_port_info_map(db, parent_record);
-    for child in children {
-        // Lookup is case-insensitive: see ``build_port_info_map`` for context.
-        if let Some(info) = port_map.get(&child.item_port_name.to_ascii_lowercase()) {
+/// Resolve attachment metadata and SubGeometry against the direct parent.
+fn resolve_ports(
+    idx: &EntityIndex,
+    parent: &Record,
+    children: &mut [LoadoutNode],
+    authored_port_flags: &mut impl FnMut(&Record, &str, Option<&str>) -> Option<String>,
+) {
+    if children.is_empty() {
+        return;
+    }
+    let port_map = build_port_info_map(idx.db, parent);
+    let mut unmatched = Vec::new();
+    for (i, child) in children.iter_mut().enumerate() {
+        let port_name = child.item_port_name.to_ascii_lowercase();
+        let info = port_map.get(&port_name);
+        if let Some(info) = info {
             child.helper_bone_name = info.bone_name.clone();
             child.no_rotation = info.no_rotation;
             child.offset_position = info.offset_position;
             child.offset_rotation = info.offset_rotation;
             child.offset_in_owner_frame = info.offset_in_owner_frame;
             child.detach_direction = info.detach_direction;
-            child.port_flags = info.port_flags.clone();
+            child.port_flags = info.port_flags.clone().unwrap_or_default();
             child.port_tags = info.port_tags.clone();
             if info.offset_position != [0.0; 3] || info.offset_rotation != [0.0; 3] {
                 log::debug!(
@@ -446,22 +457,12 @@ fn apply_port_info(db: &Database, parent_record: &Record, children: &mut [Loadou
                 );
             }
         }
-        // Recurse for grandchildren
-        apply_port_info(db, &child.record, &mut child.children);
-    }
-}
-
-/// Post-pass: override geometry_path on children that have SubGeometry variants.
-/// Matches port_tags or item_port_name against SubGeometry tags.
-fn resolve_sub_geometry(idx: &EntityIndex, children: &mut [LoadoutNode]) {
-    // First pass: direct tag matching for each child.
-    let mut unmatched: Vec<usize> = Vec::new();
-    for (i, child) in children.iter_mut().enumerate() {
         let variants = idx.query_sub_geometry(&child.record);
-        if !should_attempt_sub_geometry_resolution(child.geometry_path.as_deref(), &variants) {
+        if variants.is_empty() {
             continue;
         }
-        if let Some(m) = match_sub_geometry_variant(&variants, &child.port_tags, child.helper_bone_name.as_deref(), &child.item_port_name) {
+        let flags = authored_port_flags(parent, &port_name, info.and_then(|info| info.port_flags.as_deref()));
+        if let Some(m) = match_sub_geometry_variant(&variants, child.geometry_path.as_deref(), flags.as_deref(), &child.port_tags, child.helper_bone_name.as_deref(), &child.item_port_name) {
             log::debug!("  SubGeometry: {} tag='{}' -> {}", child.entity_name, m.tag, m.geometry_path);
             child.geometry_path = Some(m.geometry_path.clone());
             if !m.material_path.is_empty() { child.material_path = Some(m.material_path.clone()); }
@@ -513,15 +514,8 @@ fn resolve_sub_geometry(idx: &EntityIndex, children: &mut [LoadoutNode]) {
 
     // Recurse for grandchildren
     for child in children.iter_mut() {
-        resolve_sub_geometry(idx, &mut child.children);
+        resolve_ports(idx, &child.record, &mut child.children, authored_port_flags);
     }
-}
-
-fn should_attempt_sub_geometry_resolution(
-    geometry_path: Option<&str>,
-    variants: &[SubGeometryVariant],
-) -> bool {
-    geometry_path.is_some() || !variants.is_empty()
 }
 
 fn should_use_unclaimed_sub_geometry_fallback(geometry_path: Option<&str>) -> bool {
@@ -540,11 +534,12 @@ fn has_multiple_geometry_variants(variants: &[SubGeometryVariant]) -> bool {
 }
 
 /// Match SubGeometry variants against port tags, helper bone name, or item port name.
-/// Priority: 1) port_tags, 2) helper_bone_name, 3) item_port_name.
-/// This mirrors scdatatools' behavior where the helper (bone) name is the primary
-/// matching field for SubGeometry variant selection.
+/// Authored flags guard name inference when the base is outside the variant tree.
+/// They do not select a variant: keep the existing helper-then-port priority.
 fn match_sub_geometry_variant<'a>(
     variants: &'a [SubGeometryVariant],
+    base_geometry: Option<&str>,
+    authored_flags: Option<&str>,
     port_tags: &str,
     helper_bone_name: Option<&str>,
     item_port_name: &str,
@@ -554,6 +549,18 @@ fn match_sub_geometry_variant<'a>(
         && let Some(variant) = best_sub_geometry_variant_match(variants, port_tags)
     {
         return Some(variant);
+    }
+
+    if let (Some(base), Some(flags)) = (base_geometry, authored_flags)
+        && !base.is_empty()
+        && best_sub_geometry_variant_match(variants, flags).is_none()
+    {
+        let base = datacore_path_to_p4k(base);
+        if !variants.iter().any(|variant| {
+            datacore_path_to_p4k(&variant.geometry_path).eq_ignore_ascii_case(&base)
+        }) {
+            return None;
+        }
     }
 
     // 2. Try SubGeometry tag as substring of helper bone name
@@ -671,6 +678,16 @@ pub fn resolve_loadout(db: &Database, record: &Record) -> LoadoutTree {
 
 /// Resolve loadout using a pre-built EntityIndex (avoids rebuilding it per call).
 pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTree {
+    resolve_loadout_with_port_flags(idx, record, |_, _, _| None)
+}
+
+/// Resolve a loadout with an authored flag lookup for each direct parent and
+/// lowercased port name. The lookup receives the DataCore flags if present.
+pub fn resolve_loadout_with_port_flags(
+    idx: &EntityIndex,
+    record: &Record,
+    mut authored_port_flags: impl FnMut(&Record, &str, Option<&str>) -> Option<String>,
+) -> LoadoutTree {
     let db = idx.db;
     let entity_name = db.resolve_string2(record.name_offset).to_string();
     let (geometry_path, material_path) = idx.query_geometry_paths(record);
@@ -698,8 +715,7 @@ pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTre
 
     // Resolve helper bone names from parent item port definitions
     let mut children = children;
-    apply_port_info(idx.db, record, &mut children);
-    resolve_sub_geometry(idx, &mut children);
+    resolve_ports(idx, record, &mut children, &mut authored_port_flags);
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -762,8 +778,7 @@ pub fn resolve_manual_loadout_indexed(
     entries: &[ManualLoadoutEntry],
 ) -> Vec<LoadoutNode> {
     let mut nodes = manual_loadout_nodes(idx, entries, 0);
-    apply_port_info(idx.db, parent, &mut nodes);
-    resolve_sub_geometry(idx, &mut nodes);
+    resolve_ports(idx, parent, &mut nodes, &mut |_, _, _| None);
     nodes
 }
 
@@ -1004,6 +1019,8 @@ mod tests {
 
         let matched = match_sub_geometry_variant(
             &variants,
+            None,
+            None,
             "",
             None,
             "hardpoint_thruster_vtol_front_right",
@@ -1015,6 +1032,64 @@ mod tests {
             matched.geometry_path,
             "Objects/Ships/Vulture/Front_Right.cga"
         );
+    }
+
+    #[test]
+    fn authored_port_flags_guard_name_inference() {
+        let variants = [SubGeometryVariant {
+            tag: "right".into(),
+            geometry_path: "Objects/Example/Right.cga".into(),
+            material_path: "Objects/Example/Right.mtl".into(),
+            deformer_type: String::new(),
+        }];
+        let other_base = Some("Objects/Example/Base.cga");
+        for (base, flags, tags, selects_variant) in [
+            (other_base, Some("uneditable"), "", false),
+            (other_base, Some(""), "", false),
+            (other_base, Some("uneditable right"), "", true),
+            (Some("objects\\example\\right.cga"), Some("uneditable"), "", true),
+            (None, Some("uneditable"), "", true),
+            (other_base, None, "", true),
+            (other_base, Some("uneditable"), "right", true),
+        ] {
+            let selected = match_sub_geometry_variant(
+                &variants, base, flags, tags, None, "hardpoint_right",
+            );
+            assert_eq!(
+                selected.map(|variant| variant.material_path.as_str()),
+                selects_variant.then_some("Objects/Example/Right.mtl"),
+                "base={base:?}, flags={flags:?}, tags={tags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn base_mesh_identity_uses_archive_path() {
+        let variants = [
+            SubGeometryVariant {
+                tag: "left".into(),
+                geometry_path: "Objects/Example/Left.cga".into(),
+                material_path: "Objects/Example/Left.mtl".into(),
+                deformer_type: String::new(),
+            },
+            SubGeometryVariant {
+                tag: "right".into(),
+                geometry_path: "Objects/Example/Right.cga".into(),
+                material_path: "Objects/Example/Right.mtl".into(),
+                deformer_type: String::new(),
+            },
+        ];
+        let selected = match_sub_geometry_variant(
+            &variants,
+            Some("Data\\objects\\example\\left.cga"),
+            Some("uneditable"),
+            "",
+            None,
+            "hardpoint_right",
+        )
+        .expect("the base mesh belongs to the variant tree");
+        assert_eq!(selected.geometry_path, "Objects/Example/Right.cga");
+        assert_eq!(selected.material_path, "Objects/Example/Right.mtl");
     }
 
     #[test]
@@ -1035,20 +1110,6 @@ mod tests {
         ];
 
         assert!(!has_multiple_geometry_variants(&variants));
-    }
-
-    #[test]
-    fn should_attempt_sub_geometry_resolution_allows_variant_only_entities() {
-        let variants = vec![SubGeometryVariant {
-            tag: "left".to_string(),
-            geometry_path: "objects/spaceships/ships/drak/cutlass/drak_cutlass_door_side_left.cga"
-                .to_string(),
-            material_path: String::new(),
-            deformer_type: String::new(),
-        }];
-
-        assert!(should_attempt_sub_geometry_resolution(None, &variants));
-        assert!(!should_attempt_sub_geometry_resolution(None, &[]));
     }
 
     #[test]

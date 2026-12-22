@@ -1,10 +1,13 @@
+//! Exports matched object containers as a bundled GLB or a shared-root package.
+
 use std::path::PathBuf;
 
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
 
 use crate::common::{load_dcb_bytes, ExportOpts};
-use crate::entity::{prepare_decomposed_output_root, sanitize_export_name, write_decomposed_file};
+use crate::decomposed_output::with_decomposed_export;
+use crate::entity::sanitize_export_name;
 use crate::error::{CliError, Result};
 
 #[derive(Subcommand)]
@@ -73,41 +76,73 @@ fn export(
         }
         starbreaker_3d::ExportKind::Decomposed => {
             let export_name = sanitize_export_name(&pattern);
-            let decomposed = starbreaker_3d::socpaks_to_decomposed_blend(
-                &db,
-                &p4k,
-                &socpak_paths,
-                &export_name,
-                &export_opts,
-            )?;
             let output = output.unwrap_or_else(|| PathBuf::from(format!("{export_name}_socpak_export")));
-            let package_name = format!(
-                "{export_name}_LOD{}_TEX{}",
-                export_opts.lod_level, export_opts.texture_mip
-            );
-            prepare_decomposed_output_root(&output, &package_name)?;
-            for file in &decomposed.files {
-                let output_path = output.join(&file.relative_path);
-                if let Some(parent) = output_path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| CliError::IoPath {
-                        source: e,
-                        path: parent.display().to_string(),
-                    })?;
-                }
-                write_decomposed_file(
-                    file,
-                    &output_path,
-                    opts.skip_existing_assets,
+            let mut export_opts = export_opts;
+            export_opts.decomposed_output_root = Some(output.clone());
+            let scene_path = starbreaker_3d::package_scene_path(&export_name, &export_opts);
+            with_decomposed_export(&output, &scene_path, &opts, &p4k, |_, _| {
+                Ok(starbreaker_3d::socpaks_to_decomposed_blend(
+                    &db,
                     &p4k,
-                    decomposed.streamed_paths.contains(&file.relative_path),
-                )?;
-            }
-            eprintln!(
-                "Written decomposed socpak Blender package with {} files to {}",
-                decomposed.files.len(),
-                output.display()
-            );
+                    &socpak_paths,
+                    &export_name,
+                    &export_opts,
+                )?)
+            })?;
+            eprintln!("Written decomposed socpak Blender package to {}", output.display());
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use starbreaker_3d::{DecomposedExport, ExportedFile, ExportedFileKind as Kind};
+    use std::fs;
+
+    #[test]
+    fn ui_only_flag_keeps_socpak_world_and_stamp() {
+        #[derive(Parser)]
+        struct Options {
+            #[command(flatten)]
+            export: ExportOpts,
+        }
+        let opts = Options::parse_from(["test", "--ui-only-files"]).export;
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("source.p4k");
+        let mut eocd = [0; 22];
+        eocd[..4].copy_from_slice(b"PK\x05\x06");
+        fs::write(&archive, eocd).unwrap();
+        let p4k = starbreaker_p4k::MappedP4k::open(archive).unwrap();
+        let root = temp.path().join("output");
+        let scene = "Packages/Sky/scene.json";
+        let world = "Data/sky.world.exr";
+        let stamp = "Packages/Sky/.export_stamp.json";
+        let manifest = br#"{"world":{"kind":"skybox","environment":"Data/sky.world.exr"}}"#;
+
+        with_decomposed_export(&root, scene, &opts, &p4k, |_, _| {
+            Ok(DecomposedExport {
+                files: [
+                    (scene, Kind::PackageManifest, manifest.as_slice()),
+                    (world, Kind::TextureAsset, b"sky pixels"),
+                    (stamp, Kind::PackageManifest, b"{}"),
+                ]
+                .into_iter()
+                .map(|(path, kind, bytes)| ExportedFile {
+                    relative_path: path.into(),
+                    bytes: bytes.to_vec(),
+                    kind,
+                })
+                .collect(),
+                streamed_paths: Default::default(),
+            })
+        })
+        .unwrap();
+
+        assert_eq!(fs::read(root.join(scene)).unwrap(), manifest);
+        assert_eq!(fs::read(root.join(world)).unwrap(), b"sky pixels");
+        assert_eq!(fs::read(root.join(stamp)).unwrap(), b"{}");
+    }
 }
