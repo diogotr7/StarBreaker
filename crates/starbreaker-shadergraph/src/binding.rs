@@ -34,7 +34,7 @@
 mod engine_slots;
 mod values;
 
-pub use engine_slots::{SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
+pub use engine_slots::{NO_TEXTURE, SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
 
 use values::{Source, pack, source};
 

@@ -1370,6 +1370,12 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   channels. As above, `absent` gives channels, not dimensions, so a size
   query on that slot is still refused. This replaces the earlier rule
   that a named missing file is missing data.
+- **Failed HardSurface layer texture loads (WOR-2840, WOR-2753).** A loaded
+  layer with an authored 2-D texture absent from the archive keeps a texture
+  average of 1.0 in the packed layer words. A shader read of that slot uses
+  the archive's `ReplaceMeRelease.dds` with the sRGB encoding from its own
+  header. Gloss reads the replacement's alpha. A slot with no texture name
+  follows the empty-slot rule.
 - **Empty slots read the engine default (WOR-1109).** The texture
   declaration names its engine slot (`Texture = $Opacity`). For an empty
   slot the exporter reads the slot's default texture, by the public

@@ -874,7 +874,10 @@ impl Shared {
     fn engine_texture(&self, files: &Files, p4k: &MappedP4k, path: &str) -> Result<EngineTexture, String> {
         let mut engine = self.engine.lock().unwrap();
         if let Some(known) = engine.get(path) {
-            return known.clone();
+            // Inventory calls can share this cache and use separate output maps.
+            if known.as_ref().map_or(true, |texture| files.lock().unwrap().contains_key(&texture.path)) {
+                return known.clone();
+            }
         }
         let export = || -> Result<EngineTexture, String> {
             let p4k_path = path.replace('/', "\\");
@@ -979,7 +982,7 @@ impl Shared {
             true,
             textures.constants.clone(),
             textures.sizes.clone(),
-            layer_slot_averages(record, &mut |source| self.format(p4k, source)),
+            layer_slot_averages(Some(&self.tables[table]), record, &mut |source| self.format(p4k, source)),
         )
         .map_err(|e| with_size_reason(e, &textures))
         .map_err(|e| self.with_layer_reason(e, p4k, source, table, sub, record))?;
@@ -1062,14 +1065,21 @@ impl Shared {
         // empty slot that is an image (WOR-1287).
         let engine: Vec<(String, String)> = read
             .iter()
-            .filter(|image| !textures.inputs.contains_key(*image))
             .filter_map(|image| {
+                if textures.inputs.contains_key(image) && !textures.images.contains_key(image) {
+                    return None;
+                }
                 let path = table.engine_textures.get(image).or_else(|| textures.images.get(image))?;
                 Some((image.clone(), path.clone()))
             })
             .collect();
         for (image, path) in engine {
             let t = self.engine_texture(files, p4k, &path)?;
+            if textures.inputs.contains_key(&image) {
+                // A failed layer load already describes how to read the substitute.
+                textures.paths.insert(image, t.path);
+                continue;
+            }
             // The empty slot of a texture slot that the add-on edits
             // (`SubMaterial::editable`): the default is the material's own
             // image, a sample of each material, which a pattern replaces
@@ -1300,11 +1310,13 @@ fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
 }
 
 /// The versions of this exporter that change the graph files of a material:
-/// contract, variant, translator and select. Part of each index context, and
+/// contract, variant, translator, select and exporter bindings. Part of each index context, and
 /// of a character package's build record (WOR-2117): a package of other
 /// versions names graph files the add-on may refuse, so it is exported again.
 pub fn graph_versions() -> String {
-    format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {}", select::SELECT_VERSION)
+    // WOR-2753 invalidates cached refusals and absent-channel bindings.
+    const EXPORT_BINDINGS_VERSION: u32 = 1;
+    format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {} {EXPORT_BINDINGS_VERSION}", select::SELECT_VERSION)
 }
 
 impl ShaderGraphs {
@@ -1413,7 +1425,8 @@ impl ShaderGraphs {
     /// each layer of `sub` ([`layer_slot_averages`]), from the slots of each
     /// layer's file. For a survey that has no export record.
     pub fn layer_texture_averages(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, Option<f32>> {
-        layer_slot_averages(&survey_record_of(p4k, sub), &mut |source| self.shared.format(p4k, source))
+        let table = self.shared.table(&sub.shader).ok().map(|index| &self.shared.tables[index]);
+        layer_slot_averages(table, &survey_record_of(p4k, sub), &mut |source| self.shared.format(p4k, source))
     }
 
     /// The export's submaterial record of `sub` with no image written (the

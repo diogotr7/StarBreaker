@@ -60,3 +60,37 @@ fn constant_channels_do_not_prove_the_dimensions_of_an_absent_engine_image() {
     assert_eq!(out.constants["Synthetic"], [0.125, 0.25, 0.375, 0.5]);
     assert!(!out.sizes.contains_key("Synthetic"));
 }
+
+#[test]
+fn missing_hardsurface_layer_texture_uses_archive_image_and_neutral_average() {
+    let table = tables().unwrap().into_iter().find(|t| t.family == "HardSurface").unwrap();
+    let record = serde_json::json!({"layer_manifest": [{
+        "name": "Primary",
+        "texture_slots": [
+            {"slot": "TexSlot2", "source_path": "synthetic/missing.dds", "is_virtual": false},
+            {"slot": "TexSlot3", "source_path": "", "is_virtual": false},
+            {"slot": "TexSlot6", "source_path": "synthetic/unreadable.dds", "is_virtual": false}
+        ]
+    }]});
+    let replacement = "Engine/EngineAssets/TextureMsg/ReplaceMeRelease.dds";
+    let mut info = |path: &str| match path {
+        path if path == replacement => Ok(DdsInfo {
+            unorm: true, srgb: true, signed: false, size: (4, 4), average: Some(0.25)
+        }),
+        "synthetic/unreadable.dds" => Err(NoFormat::Refused("synthetic read failure".into())),
+        _ => Err(NoFormat::NotInGameData),
+    };
+    let out = textures_no_slot(&table, &record, &mut info);
+    for name in ["Primary_Normal", "Primary_Gloss"] {
+        assert_eq!(out.images.get(name).map(String::as_str), Some(replacement), "{name}");
+        assert_eq!(out.inputs[name].encoding, starbreaker_shadergraph::Encoding::Srgb);
+        assert_eq!(out.sizes[name], (4, 4));
+    }
+    assert_eq!(out.inputs["Primary_Gloss"].channels[0], starbreaker_shadergraph::reads::Channel::Alpha);
+    assert!(!out.images.contains_key("Primary_Height"));
+    assert!(!out.images.contains_key("Primary_Specular"));
+    let averages = super::textures::layer_slot_averages(Some(&table), &record, &mut info);
+    assert_eq!(averages["Primary_TexSlot2"], Some(1.0));
+    assert_eq!(averages["Primary_TexSlot6"], None);
+    assert!(!averages.contains_key("Primary_TexSlot3"));
+}
