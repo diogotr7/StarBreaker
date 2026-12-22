@@ -2,12 +2,14 @@
 //! Missing or malformed optional sources are diagnosed without blocking export.
 use std::collections::HashMap;
 use starbreaker_cryxml::{CryXml, CryXmlNode};
-use starbreaker_datacore::loadout::{EntityIndex, LoadoutTree, resolve_loadout_with_port_flags};
+use starbreaker_datacore::loadout::{
+    EntityIndex, LoadoutTree, resolve_loadout_with_vehicle_port_flags,
+};
 use starbreaker_datacore::{Database, types::Record};
 use starbreaker_p4k::MappedP4k;
 
-/// Resolve an entity loadout using the direct parent vehicle's authored XML
-/// port flags, or DataCore flags for a non-vehicle parent.
+/// Resolve an entity loadout with the parent vehicle's XML port flags.
+/// Nested attachments can use the assembly selector with their DataCore flags.
 pub fn resolve_archive_loadout(
     db: &Database,
     p4k: &MappedP4k,
@@ -15,7 +17,7 @@ pub fn resolve_archive_loadout(
     record: &Record,
 ) -> LoadoutTree {
     let mut vehicle_flags = HashMap::new();
-    resolve_loadout_with_port_flags(idx, record, |parent, port, datacore_flags| {
+    resolve_loadout_with_vehicle_port_flags(idx, record, |parent, port, datacore_flags| {
         let flags = vehicle_flags.entry(parent.id).or_insert_with(|| {
             let mut flags = HashMap::new();
             visit_vehicle_xml(db, p4k, parent, |xml, _| {
@@ -24,8 +26,8 @@ pub fn resolve_archive_loadout(
             .then_some(flags)
         });
         match flags {
-            Some(flags) => flags.get(port).cloned(),
-            None => datacore_flags.map(str::to_owned),
+            Some(flags) => (true, flags.get(port).cloned()),
+            None => (false, datacore_flags.map(str::to_owned)),
         }
     })
 }

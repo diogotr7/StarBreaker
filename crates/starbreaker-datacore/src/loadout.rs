@@ -1,6 +1,6 @@
 //! Entity loadout resolution: walks `SEntityComponentDefaultLoadoutParams` into a
 //! [`LoadoutTree`] of [`LoadoutNode`]s with item-port helper placement
-//! (`resolve_loadout_indexed`), and resolves manual loadouts authored outside
+//! (with optional vehicle XML selectors), and resolves manual loadouts authored outside
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
 //! Subgeometry selectors share [`sub_geometry_tag_key`] with explicit root
 //! geometry and palette selection.
@@ -451,13 +451,15 @@ fn resolve_ports(
     idx: &EntityIndex,
     parent: &Record,
     children: &mut [LoadoutNode],
-    authored_port_flags: &mut impl FnMut(&Record, &str, Option<&str>) -> Option<String>,
+    inherited_selector: &str,
+    authored_port_flags: &mut impl FnMut(&Record, &str, Option<&str>) -> (bool, Option<String>),
 ) {
     if children.is_empty() {
         return;
     }
     let port_map = build_port_info_map(idx.db, parent);
     let mut unmatched = Vec::new();
+    let mut selectors = vec![String::new(); children.len()];
     for (i, child) in children.iter_mut().enumerate() {
         let port_name = child.item_port_name.to_ascii_lowercase();
         let info = port_map.get(&port_name);
@@ -487,11 +489,35 @@ fn resolve_ports(
             continue;
         }
         let variants = idx.query_sub_geometry(&child.record);
+        if variants.is_empty() && child.children.is_empty() {
+            continue;
+        }
+        let (parent_is_vehicle, flags) = authored_port_flags(
+            parent,
+            &port_name,
+            info.and_then(|info| info.port_flags.as_deref()),
+        );
+        selectors[i] = assembly_selector(
+            parent_is_vehicle,
+            flags.as_deref(),
+            inherited_selector,
+            &child.port_flags,
+        );
+        if !selectors[i].is_empty() && !has_door_component(idx.db, &child.record) {
+            selectors[i].clear();
+        }
         if variants.is_empty() {
             continue;
         }
-        let flags = authored_port_flags(parent, &port_name, info.and_then(|info| info.port_flags.as_deref()));
-        if let Some(m) = match_sub_geometry_variant(&variants, child.geometry_path.as_deref(), flags.as_deref(), &child.port_tags, child.helper_bone_name.as_deref(), &child.item_port_name) {
+        if let Some(m) = match_sub_geometry_variant(
+            &variants,
+            child.geometry_path.as_deref(),
+            flags.as_deref(),
+            &child.port_tags,
+            child.helper_bone_name.as_deref(),
+            &child.item_port_name,
+            &selectors[i],
+        ) {
             log::debug!("  SubGeometry: {} tag='{}' -> {}", child.entity_name, m.tag, m.geometry_path);
             child.geometry_path = Some(m.geometry_path.clone());
             if !m.material_path.is_empty() { child.material_path = Some(m.material_path.clone()); }
@@ -542,9 +568,40 @@ fn resolve_ports(
     }
 
     // Recurse for grandchildren
-    for child in children.iter_mut() {
-        resolve_ports(idx, &child.record, &mut child.children, authored_port_flags);
+    for (child, selector) in children.iter_mut().zip(&selectors) {
+        resolve_ports(
+            idx,
+            &child.record,
+            &mut child.children,
+            selector,
+            authored_port_flags,
+        );
     }
+}
+
+/// A nested vehicle starts a new selector context, even if its XML gives no flags.
+fn assembly_selector(
+    parent_is_vehicle: bool,
+    authored_flags: Option<&str>,
+    inherited: &str,
+    datacore_flags: &str,
+) -> String {
+    if parent_is_vehicle {
+        authored_flags.unwrap_or_default().to_owned()
+    } else if !inherited.is_empty() && !datacore_flags.is_empty() {
+        format!("{inherited} {datacore_flags}")
+    } else {
+        inherited.to_owned()
+    }
+}
+
+// Limit XML-based selection to doors. On other item types the same flags
+// can describe the port without selecting the item's alternate geometry.
+fn has_door_component(db: &Database, record: &Record) -> bool {
+    db.compile_path::<Value>(record.struct_id(), "Components[SCItemDoorParams]")
+        .ok()
+        .and_then(|path| db.query_no_references(&path, record).ok())
+        .is_some_and(|components| !components.is_empty())
 }
 
 fn should_use_unclaimed_sub_geometry_fallback(geometry_path: Option<&str>) -> bool {
@@ -564,7 +621,7 @@ fn has_multiple_geometry_variants(variants: &[SubGeometryVariant]) -> bool {
 
 /// Match SubGeometry variants against port tags, helper bone name, or item port name.
 /// Authored flags guard name inference when the base is outside the variant tree.
-/// They do not select a variant: keep the existing helper-then-port priority.
+/// Try the assembly selector after the existing port tags, helper and port name.
 fn match_sub_geometry_variant<'a>(
     variants: &'a [SubGeometryVariant],
     base_geometry: Option<&str>,
@@ -572,6 +629,7 @@ fn match_sub_geometry_variant<'a>(
     port_tags: &str,
     helper_bone_name: Option<&str>,
     item_port_name: &str,
+    assembly_selector: &str,
 ) -> Option<&'a SubGeometryVariant> {
     // 1. Try match against port_tags
     if !port_tags.is_empty()
@@ -588,7 +646,7 @@ fn match_sub_geometry_variant<'a>(
         if !variants.iter().any(|variant| {
             datacore_path_to_p4k(&variant.geometry_path).eq_ignore_ascii_case(&base)
         }) {
-            return None;
+            return best_sub_geometry_variant_match(variants, assembly_selector);
         }
     }
 
@@ -603,6 +661,7 @@ fn match_sub_geometry_variant<'a>(
 
     // 3. Try SubGeometry tag as substring of item_port_name
     best_sub_geometry_variant_match(variants, item_port_name)
+        .or_else(|| best_sub_geometry_variant_match(variants, assembly_selector))
 }
 
 fn collect_sub_geometry_variants(
@@ -717,6 +776,18 @@ pub fn resolve_loadout_with_port_flags(
     record: &Record,
     mut authored_port_flags: impl FnMut(&Record, &str, Option<&str>) -> Option<String>,
 ) -> LoadoutTree {
+    resolve_loadout_with_vehicle_port_flags(idx, record, |parent, port, flags| {
+        (false, authored_port_flags(parent, port, flags))
+    })
+}
+
+/// Resolve with authored flags and vehicle boundaries. The callback returns
+/// whether the direct parent declares vehicle XML and its authored port flags.
+pub fn resolve_loadout_with_vehicle_port_flags(
+    idx: &EntityIndex,
+    record: &Record,
+    mut authored_port_flags: impl FnMut(&Record, &str, Option<&str>) -> (bool, Option<String>),
+) -> LoadoutTree {
     let db = idx.db;
     let entity_name = db.resolve_string2(record.name_offset).to_string();
     let (geometry_path, material_path) = idx.query_geometry_paths(record);
@@ -744,7 +815,7 @@ pub fn resolve_loadout_with_port_flags(
 
     // Resolve helper bone names from parent item port definitions
     let mut children = children;
-    resolve_ports(idx, record, &mut children, &mut authored_port_flags);
+    resolve_ports(idx, record, &mut children, "", &mut authored_port_flags);
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -807,7 +878,7 @@ pub fn resolve_manual_loadout_indexed(
     entries: &[ManualLoadoutEntry],
 ) -> Vec<LoadoutNode> {
     let mut nodes = manual_loadout_nodes(idx, entries, 0);
-    resolve_ports(idx, parent, &mut nodes, &mut |_, _, _| None);
+    resolve_ports(idx, parent, &mut nodes, "", &mut |_, _, _| (false, None));
     nodes
 }
 
@@ -1053,6 +1124,7 @@ mod tests {
             "",
             None,
             "hardpoint_thruster_vtol_front_right",
+            "",
         )
         .expect("front-right hardpoint should match nested right variant");
 
@@ -1061,6 +1133,49 @@ mod tests {
             matched.geometry_path,
             "Objects/Ships/Vulture/Front_Right.cga"
         );
+    }
+
+    #[test]
+    fn assembly_selector_is_used_after_existing_selectors_miss() {
+        let variants: Vec<_> = ["blue port outer", "blue port outer hatch", "explicit"]
+            .into_iter()
+            .map(|tag| SubGeometryVariant {
+                tag: tag.into(),
+                geometry_path: tag.into(),
+                material_path: String::new(),
+                deformer_type: String::new(),
+            })
+            .collect();
+
+        for (port, local_flags, assembly_selector, expected) in [
+            ("outer", "blue port outer", "blue port outer", Some("blue port outer")),
+            (
+                "nested",
+                "hatch",
+                "blue port outer hatch",
+                Some("blue port outer hatch"),
+            ),
+            ("explicit", "blue port outer", "blue port outer", Some("explicit")),
+            ("nested", "hatch", "", None),
+        ] {
+            let selected = match_sub_geometry_variant(
+                &variants, None, Some(local_flags), "", None, port, assembly_selector,
+            );
+            assert_eq!(selected.map(|variant| variant.tag.as_str()), expected);
+        }
+    }
+
+    #[test]
+    fn assembly_selector_inherits_nested_flags_and_resets_at_a_vehicle() {
+        let outer = assembly_selector(true, Some("blue port outer"), "", "");
+        assert_eq!(
+            assembly_selector(false, Some("hatch"), &outer, "hatch"),
+            "blue port outer hatch"
+        );
+        assert_eq!(assembly_selector(false, None, &outer, ""), outer);
+        assert_eq!(assembly_selector(true, None, &outer, "hatch"), "");
+        assert_eq!(assembly_selector(true, Some("green"), &outer, "hatch"), "green");
+        assert_eq!(assembly_selector(false, Some("hatch"), "", "hatch"), "");
     }
 
     #[test]
@@ -1082,7 +1197,7 @@ mod tests {
             (other_base, Some("uneditable"), "right", true),
         ] {
             let selected = match_sub_geometry_variant(
-                &variants, base, flags, tags, None, "hardpoint_right",
+                &variants, base, flags, tags, None, "hardpoint_right", "",
             );
             assert_eq!(
                 selected.map(|variant| variant.material_path.as_str()),
@@ -1115,6 +1230,7 @@ mod tests {
             "",
             None,
             "hardpoint_right",
+            "",
         )
         .expect("the base mesh belongs to the variant tree");
         assert_eq!(selected.geometry_path, "Objects/Example/Right.cga");
