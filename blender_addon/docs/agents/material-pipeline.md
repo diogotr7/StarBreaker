@@ -62,6 +62,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
 - `$TintPaletteDecal` with a palette that authors no decal (empty `decal.source_path`) reads the same
   zero image on an active decal, so its own logo texture still draws; a named but unexported decal
   stays `SB_MissingData` (`palette.palette_authors_no_decal`, WOR-3106).
+  The image is in the material, not in the palette group: a palette-only switch builds each such
+  material again in place, also a NoDraw one (`MaterialBuildMixin._rebuild_for_palette`, WOR-3115).
 - `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
   closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
 - Emission of `SB To Principled` and hand-port principled materials goes through

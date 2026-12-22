@@ -22,6 +22,7 @@ from ..package_ops import _string_prop
 from .missing_data import hidden_when_untranslated
 from ..node_utils import _refresh_group_node_sockets, _output_socket
 from .relief_pom_overlay import relief_pom_multiply_overlay
+from .utils import _material_identity
 
 
 def _canonical_material_sidecar_path(sidecar_path: str, sidecar: MaterialSidecar) -> str:
@@ -92,6 +93,26 @@ class MaterialBuildMixin:
         # the properties above, so it runs after them.
         if translated and self._relief_pom_multiplies_host(material) and relief_pom_multiply_overlay(material):
             self._sweep_unreachable_nodes(material)
+
+    def _rebuild_for_palette(self, material: bpy.types.Material, palette: PaletteRecord) -> bool:
+        """Build ``material`` again, in place, with another palette (WOR-3115).
+
+        Its objects and slots stay as they are. The identity becomes the one of the
+        new palette, so a later refresh does not take it for the old palette's.
+        False when the package has no sidecar of the material."""
+        sidecar_path = _string_prop(material, PROP_MATERIAL_SIDECAR)
+        sidecar = self.package.load_material_sidecar(sidecar_path)
+        if sidecar is None:
+            return False
+        submaterial = SubmaterialRecord.from_value(json.loads(material[PROP_SUBMATERIAL_JSON]))
+        identity = _material_identity(sidecar_path, sidecar, submaterial, palette, self._palette_scope(palette))
+        # A screen's image is a part of its identity (``material_for_submaterial``).
+        _, marker, ui_image_path = (_string_prop(material, PROP_MATERIAL_IDENTITY) or "").partition("|ui:")
+        self._build_managed_material(
+            material, sidecar_path, sidecar, submaterial, palette, identity + marker + ui_image_path,
+            ui_image_path=ui_image_path or None,
+        )
+        return True
 
     def _build_nodraw_material(self, material: bpy.types.Material) -> None:
         nodes = material.node_tree.nodes

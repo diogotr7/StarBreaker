@@ -58,6 +58,7 @@ from ..constants import (
     PROP_IMAGE_NO_IMAGE,
     PROP_INSTANCE_GLOW_RGB,
     PROP_MATERIAL_SOURCE,
+    PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_KEY,
     PROP_TRANSLATED_CLASS,
     PROP_TRANSLATED_VARIANT,
@@ -240,6 +241,19 @@ class TranslatedMixin(MissingDataMixin):
             "reason": decision.reason if refused else None,
         }
         return None if refused else decision
+
+    def _reads_palette_decal(self, material: bpy.types.Material) -> bool:
+        """True when the record of ``material`` binds the decal texture of the palette, also when
+        the material is now NoDraw or missing data. The image is in the material, not in the
+        palette group: another palette needs a new build (WOR-3115)."""
+        payload = material.get(PROP_SUBMATERIAL_JSON)
+        if not isinstance(payload, str) or PALETTE_DECAL_TEXTURE not in payload:
+            return False
+        try:
+            binding = material_binding(json.loads(payload), self._translated_parallax())
+        except TranslationRefused:
+            return False
+        return binding is not None and PALETTE_DECAL_TEXTURE in binding.textures.values()
 
     def _material_source_is_stale(
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None

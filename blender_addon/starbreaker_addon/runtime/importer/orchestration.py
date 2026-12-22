@@ -927,6 +927,8 @@ class OrchestrationMixin:
                 mat_sidecar = _string_prop(material, PROP_MATERIAL_SIDECAR)
                 if mat_sidecar is not None and mat_sidecar not in allowed_sidecars:
                     continue
+            if self._reads_palette_decal(material) and self._rebuild_for_palette(material, palette):
+                continue
             has_palette_node = any(
                 n.bl_idname == "ShaderNodeGroup"
                 and getattr(getattr(n, "node_tree", None), "name", "").startswith("StarBreaker Palette ")
