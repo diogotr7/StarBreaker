@@ -1433,7 +1433,11 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     `DecalDiffuseOpacity`). Blender draws the decal as one surface with one
     alpha. The game blends the normal and the reflectance with the opacity,
     so where `DecalDiffuseOpacity` is below 1 they show less in Blender than
-    in the game. The hand-made shader does the same. If the reflectance has
+    in the game. The hand-made shader does the same. A relief decal that the
+    add-on multiplies over the surface below (`relief_pom_kind.py`; the
+    exporter's `relief_decal.rs` has the same rules) has the opacity of its
+    normal instead, without `DecalDiffuseOpacity`: many hull decals with
+    vents and panel lines have 0 there and showed nothing (WOR-3465). If the reflectance has
     another opacity than the normal, the material has no graph.
   - `reflectance`: the value before the encode, proven on the luma and the
     blue chroma. The engine keeps the red chroma of the surface below; the
