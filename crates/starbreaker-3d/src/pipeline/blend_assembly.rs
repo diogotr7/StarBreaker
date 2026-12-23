@@ -2457,7 +2457,8 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
         }
         if code == b"ME\0\0" {
             let data = &blend_bytes[data_start..data_end];
-            if data.len() >= 300 {
+            // The end of the last field read below (`totcol`).
+            if data.len() >= 1620 {
                 let raw = &data[42..300];
                 let end = raw.iter().position(|&byte| byte == 0).unwrap_or(raw.len());
                 meshes_by_ptr.insert(
@@ -2578,7 +2579,9 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
             }
             let mut ancestors = Vec::new();
             let mut parent_ptr = object.parent_ptr;
-            while parent_ptr != 0 {
+            // The object itself counts as seen: it is not its own ancestor.
+            let mut visited_objects = HashSet::from([*object_ptr]);
+            while parent_ptr != 0 && visited_objects.insert(parent_ptr) {
                 let Some(parent) = objects_by_ptr.get(&parent_ptr) else {
                     break;
                 };
@@ -5084,6 +5087,8 @@ mod tests_decal_host_split;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;
+#[cfg(test)]
+mod tests_damaged_blend;
 #[cfg(test)]
 mod tests_mesh_steps;
 #[cfg(test)]
