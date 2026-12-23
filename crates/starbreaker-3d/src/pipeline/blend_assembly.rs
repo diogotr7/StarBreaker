@@ -4183,7 +4183,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                                     })
                                     .or_else(|| {
                                         candidate
-                                            .name
+                                            .source_object_name
                                             .eq_ignore_ascii_case(name)
                                             .then_some(preallocated_local_object_ptrs[parent_idx])
                                     })
@@ -4500,7 +4500,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                     })
                     .or_else(|| {
                         candidate
-                            .name
+                            .source_object_name
                             .eq_ignore_ascii_case(node_name)
                             .then_some(preallocated_local_object_ptrs[parent_idx])
                     })

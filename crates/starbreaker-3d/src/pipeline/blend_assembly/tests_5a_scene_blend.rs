@@ -2096,6 +2096,82 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
     );
 }
 
+/// Two turrets that both have a mesh object `turret_left`: the scene makes the second
+/// name unique (`turret_left_001`), but its children still name `turret_left` (WOR-3414).
+#[test]
+fn test_create_scene_blend_resolves_parent_mesh_object_by_its_source_name() {
+    let object = |id: usize, entity: &str, source_name: &str, scene_name: &str| LinkedMeshInstance {
+        scene_instance_id: id,
+        landing_gear_index: None,
+        entity_name: entity.to_string(),
+        parent_entity_name: None,
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0; 3],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0; 3],
+        is_interior: false,
+        source_object_name: source_name.to_string(),
+        name: scene_name.to_string(),
+        mesh_name: format!("{scene_name}_data"),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: Vec::new(),
+        source_ancestors: Vec::new(),
+        source_loc: [0.0; 3],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0; 3],
+        source_parent_name: None,
+        parent_node_name: None,
+        blend_path: format!("//../../Data/{entity}.blend"),
+        mesh_asset: format!("Data/{entity}.blend"),
+        position: [0.0; 3],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0; 3],
+        hidden: false,
+        instance_glow: None,
+    };
+    let gimbal = LinkedMeshInstance {
+        parent_entity_name: Some("Rear_Turret".to_string()),
+        parent_node_name: Some("turret_left".to_string()),
+        ..object(2, "Gimbal", "gimbal", "gimbal")
+    };
+    let glass = LinkedMeshInstance {
+        parent_empty_name: Some("glass_port".to_string()),
+        parent_empty_parent_entity_name: Some("Rear_Turret".to_string()),
+        parent_empty_parent_node_name: Some("turret_left".to_string()),
+        ..object(3, "Glass", "glass", "glass")
+    };
+
+    let blend_bytes = create_scene_blend_with_instances(
+        "TwoTurrets",
+        &[
+            object(0, "Front_Turret", "turret_left", "turret_left"),
+            object(1, "Rear_Turret", "turret_left", "turret_left_001"),
+            // A later object of the same entity: "the last object" must not be the parent.
+            object(4, "Rear_Turret", "turret_base", "turret_base"),
+            gimbal,
+            glass,
+        ],
+        &[],
+    )
+    .unwrap();
+    let blocks = parse_blend_blocks(&blend_bytes);
+    let rear = object_block_by_name(&blocks, "turret_left_001").old_ptr;
+    let parent = |name: &str| {
+        u64::from_le_bytes(object_block_by_name(&blocks, name).data[496..504].try_into().unwrap())
+    };
+
+    assert_eq!(
+        (parent("gimbal_anchor") == rear, parent("glass_port") == rear),
+        (true, true),
+        "(node parent, empty parent) must be the rear turret's own mesh object"
+    );
+}
+
 #[test]
 fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
     let parent = LinkedMeshInstance {
