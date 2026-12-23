@@ -96,6 +96,15 @@ def illum_opacity_map_json(mtl_flags: int) -> str:
     return json.dumps(record)
 
 
+def illum_no_parallax_json(*tokens: str, emissive: str = "0,0,0") -> str:
+    """An Illum relief decal with no parallax, with these tokens and this ``Emissive``."""
+    record = json.loads(ILLUM_RELIEF_JSON)
+    record["decoded_feature_flags"].update(tokens=[*tokens, "DECAL"], has_parallax_occlusion_mapping=False)
+    record["texture_slots"] = [{"slot": "TexSlot1", "role": "base_color"}]
+    record["authored_attributes"].append({"name": "Emissive", "value": emissive})
+    return json.dumps(record)
+
+
 VISIBLE_JSON = json.dumps(
     {
         "shader_family": "MeshDecal",
@@ -374,6 +383,29 @@ class ReliefPomTintTests(base.TranslatedCase):
             with self.subTest(name):
                 importer, material = self.relief_material(family="Illum", payload=illum_opacity_map_json(flags))
                 self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_an_illum_relief_decal_without_parallax_multiplies_the_host(self) -> None:
+        # WOR-3320: the bolts, hatches and strips of the Javelin's manned turrets (``ext_pom_b``)
+        # drew as solid white.
+        payload = illum_no_parallax_json("NORMAL_MAP", "SPECULAR_MAP", "USE_DAMAGE_MAP", "VERTCOLORS")
+        importer, material = self.relief_material(family="Illum", payload=payload)
+        material[PROP_HAS_POM] = False
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_an_emissive_illum_decal_without_parallax_keeps_its_own_surface(self) -> None:
+        # WOR-3320: ``GlowLink_INT`` of the Cutlasses is a glow on a dark sheet; a multiply hides it.
+        importer, material = self.relief_material(
+            family="Illum", payload=illum_no_parallax_json(emissive="1,1,1")
+        )
+        material[PROP_HAS_POM] = False
+        self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_an_emissive_illum_relief_pom_decal_still_multiplies_the_host(self) -> None:
+        # WOR-3320: ``decal_pom_opaque`` of the Carrack's hull has parallax and ``Emissive`` 1,1,1.
+        record = json.loads(ILLUM_RELIEF_JSON)
+        record["authored_attributes"].append({"name": "Emissive", "value": "1,1,1"})
+        importer, material = self.relief_material(family="Illum", payload=json.dumps(record))
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
 
     def test_a_hand_port_illum_relief_pom_decal_is_not_a_multiply(self) -> None:
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON, translated=False)

@@ -2522,7 +2522,7 @@ class BuildersMixin(MaterialBuildMixin):
         (``relief_pom_overlay.py``, WOR-1378), and on a host with a translated material a
         clone of that material with the decal in it (``relief_pom_host_binding.py``,
         WOR-1388). The decal material itself takes no host input. It replaces the host-tint
-        rule (WOR-854). An Illum relief POM decal (``relief_pom_kind.py``, WOR-2435) is one
+        rule (WOR-854). An Illum relief decal (``relief_pom_kind.py``, WOR-2435) is one
         too: the engine multiplies it over the lit surface below, so it keeps the overlay and
         takes no clone (WOR-3166)."""
         if material is None or material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
@@ -2531,7 +2531,7 @@ class BuildersMixin(MaterialBuildMixin):
 
     @staticmethod
     def _illum_pom_is_relief_only(material: bpy.types.Material) -> bool:
-        if material.get(PROP_SHADER_FAMILY) != "Illum" or not bool(material.get(PROP_HAS_POM, False)):
+        if material.get(PROP_SHADER_FAMILY) != "Illum":
             return False
         raw = material.get(PROP_SUBMATERIAL_JSON)
         if not isinstance(raw, str) or not raw.strip():

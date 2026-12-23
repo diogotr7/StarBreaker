@@ -600,7 +600,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   Both replace the host tint of WOR-854 (`SB_ReliefPOMHostTint`), which
   multiplied the decal's diffuse by one flat host colour and took a black
   channel as white.
-  An `Illum` `%DECAL` + POM decal whose `MtlFlags` has bit 0x20000000, with no
+  An `Illum` `%DECAL` decal whose `MtlFlags` has bit 0x20000000, with no
   stencil, blend layer or tint signal (`relief_pom_kind.py`, WOR-2435), is
   drawn as a multiply too. The decoded `IllumDecalPS` selects the pass by the
   runtime flag `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it
@@ -625,6 +625,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   with two exceptions: `pom_thread` of `ORIG_85x_Int` and `thread_pom` of
   `orig_100i_interior` (a coloured sheet, a grey `Diffuse`), which multiply
   too. A decal without the bit keeps its own surface.
+  Parallax is not needed (WOR-3320): the bolts and strips of the Javelin's
+  manned turrets (`ext_pom_b`) have the bit and no parallax. Without parallax,
+  a decal with an `Emissive` colour keeps its own surface: it is a glow
+  (`GlowLink_INT` of the Cutlasses). With parallax `Emissive` changes nothing.
   **Open:** the name of the bit is not known, and no frame capture shows which
   pass draws these decals (WOR-2438).
 - **Fallback.** The add-on's hand-made shader builds the material when the
