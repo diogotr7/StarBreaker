@@ -5058,6 +5058,18 @@ mod tests_package_paths {
         );
     }
 
+    /// The export takes the folder's case from the P4K entry, so the image path
+    /// must keep it: Linux sees `Data/textures` and `Data/Textures` as two folders.
+    #[test]
+    fn gobo_image_path_keeps_the_exported_case() {
+        for path in ["Data/textures/lights/light_ies_5.exr", "Data/Textures/lights/light_ies_5.exr"] {
+            assert_eq!(
+                gobo_image_blend_filepath("ARGO MPUV_LOD0_TEX4", path),
+                format!("//../../{path}")
+            );
+        }
+    }
+
     #[test]
     fn gobo_image_path_for_typed_package_subdir() {
         assert_eq!(
@@ -5320,26 +5332,10 @@ fn exported_projector_texture_paths(scene: &serde_json::Value) -> HashMap<String
     map
 }
 
+/// Blender path of an exported gobo image. `gobo_path` is the export-relative
+/// path from scene.json; its case is the case of the file on disk, so keep it.
 fn gobo_image_blend_filepath(package_name: &str, gobo_path: &str) -> String {
-    let normalized = gobo_path.replace('\\', "/");
-    let lower = normalized.to_ascii_lowercase();
-    if normalized.starts_with("//") || normalized.starts_with('/') {
-        normalized
-    } else if lower.starts_with("data/textures/") {
-        scene_library_blend_path(
-            package_name,
-            &format!("Data/Textures/{}", &normalized["Data/Textures/".len()..]),
-        )
-    } else if lower.starts_with("textures/") {
-        scene_library_blend_path(
-            package_name,
-            &format!("Data/Textures/{}", &normalized["Textures/".len()..]),
-        )
-    } else if normalized.starts_with("Data/") {
-        scene_library_blend_path(package_name, &normalized)
-    } else {
-        scene_library_blend_path(package_name, &normalized)
-    }
+    scene_library_blend_path(package_name, gobo_path)
 }
 
 fn mat4_from_sc_columns(matrix: [[f32; 4]; 4]) -> glam::Mat4 {
