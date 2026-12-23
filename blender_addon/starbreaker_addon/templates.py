@@ -83,7 +83,8 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
         return MaterialTemplatePlan("biological", "Biological", "OPAQUE", "OPAQUE", True, True, False, False, False, False)
     if family == "HairPBR":
         return MaterialTemplatePlan("hair", "Hair", "HASHED", "HASHED", True, True, False, False, False, True)
-    if family in FORWARD_TRANSPARENT_FAMILIES - {"GlassPBR"}:
+    # VFX_Transparent is not in the set: the exporter's list (`decal_host.rs`) must match it.
+    if family in FORWARD_TRANSPARENT_FAMILIES - {"GlassPBR"} or family == "VFX_Transparent":
         return MaterialTemplatePlan("effects", "Effects", "BLEND", "NONE", True, False, False, False, True, True)
     if family == "GlassPBR":
         return MaterialTemplatePlan("physical_surface", "Physical Surface", "BLEND", "HASHED", True, True, False, True, False, True)

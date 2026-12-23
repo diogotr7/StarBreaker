@@ -22,6 +22,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 )
 from starbreaker_addon.runtime.importer import missing_data  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.templates import template_plan_for_submaterial  # noqa: E402
 
 
 class MissingDataTests(base.TranslatedCase):
@@ -219,6 +220,43 @@ class MissingDataTests(base.TranslatedCase):
             "DistanceClouds", "DistanceNebula", "VolumeObject", "Ping", "PingCIG", "MeshDataDebug",
             "SdfDebugDraw", "ReferenceImage", "UpscaleHalfRes", "",
         }))
+
+    def test_a_vfx_transparent_surface_is_blended_with_the_opacity_and_diffuse_of_its_file(self):
+        # WOR-3278: an opaque plan showed the raw noise texture of the Railen's cargo air shields.
+        class Importer(base.Importer, BuildersMixin, base.MaterialsMixin):
+            def _roughness_group_source_socket(self, *args, **kwargs):
+                return None
+
+            def _image_node(self, nodes, image_path, **kwargs):
+                if image_path is None:
+                    return None
+                made = [n for n in nodes if n.bl_idname == "ShaderNodeTexImage"]
+                return made[0] if made else nodes.new("ShaderNodeTexImage")
+
+        record = SubmaterialRecord.from_value({
+            "shader_family": "VFX_Transparent", "submaterial_name": "shield", "activation_state": "active",
+            "alpha_config": {"opacity": 0.25}, "emissive": {"strength": 0.5},
+            "authored_attributes": [{"name": "Diffuse", "value": "0.5,0.25,1"}],
+            "texture_slots": [{"slot": "TexSlot1", "role": "base_color", "export_path": "synthetic_noise.png"}],
+        })
+        plan = template_plan_for_submaterial(record)
+        self.assertEqual((plan.template_key, plan.blend_method, plan.uses_alpha), ("effects", "BLEND", True))
+        material = fake_nodes.Material("synthetic shield")
+        Importer(self.root)._build_principled_material(material, record, None, plan)
+        nodes = material.node_tree.nodes
+        surface = next(n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+        texture = next(n for n in nodes if n.bl_idname == "ShaderNodeTexImage")
+
+        def factor(input_name, texture_output):
+            """The node that multiplies the texture into the input, and its other operand."""
+            node = surface.inputs[input_name].links[0].from_node
+            self.assertEqual(node.operation, "MULTIPLY")
+            self.assertIs(node.inputs[0].links[0].from_socket, texture.outputs[texture_output])
+            return node.inputs[1].default_value
+
+        self.assertEqual(tuple(factor("Base Color", "Color")), (0.5, 0.25, 1.0))
+        self.assertEqual(factor("Alpha", "Alpha"), 0.25)
+        self.assertEqual(surface.inputs["Emission Strength"].default_value, 0.5)
 
     def test_a_refused_layer_blend_v2_material_gets_the_shared_group(self):
         # WOR-1113: LayerBlend_V2 is retired; with no graph it never reaches the hand-made layered shader.
