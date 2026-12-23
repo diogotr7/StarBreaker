@@ -736,6 +736,8 @@ pub struct ResolvedNode {
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").
     pub port_flags: String,
+    /// SubGeometry tag selected by the parent entity (see `LoadoutNode::geometry_tag`).
+    pub geometry_tag: Option<String>,
     /// NMC scene graph (loaded from .cga even if mesh is missing).
     pub nmc: Option<crate::nmc::NodeMeshCombo>,
     /// Skeleton bones from .chr (only for CDF entities).
@@ -772,6 +774,7 @@ impl ResolvedNode {
             offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
+            geometry_tag: self.geometry_tag.clone(),
             nmc: None, // NMC not needed for reparented nodes
             bones: Vec::new(),
             has_geometry: self.has_geometry,
@@ -794,6 +797,7 @@ impl ResolvedNode {
             offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
+            geometry_tag: self.geometry_tag.clone(),
             nmc: self.nmc.clone(),
             bones: self.bones.clone(),
             has_geometry: self.has_geometry,

@@ -103,6 +103,7 @@ pub(super) fn node(record: Record, name: &str) -> LoadoutNode {
         detach_direction: [0.0; 3],
         port_flags: String::new(),
         port_tags: String::new(),
+        geometry_tag: None,
         geometry_path: Some(GEOMETRY.into()),
         material_path: Some(MATERIAL.into()),
         children: vec![],

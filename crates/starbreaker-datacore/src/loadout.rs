@@ -2,6 +2,8 @@
 //! [`LoadoutTree`] of [`LoadoutNode`]s with item-port helper placement
 //! (with optional vehicle XML selectors), and resolves manual loadouts authored outside
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
+//! An item's SubGeometry variant comes from its port; the tags of the entity it
+//! is attached to can select a variant's paint (`parent_tag_variant`).
 //! Subgeometry selectors share [`sub_geometry_tag_key`] with explicit root
 //! geometry and palette selection.
 use crate::database::Database;
@@ -40,6 +42,9 @@ pub struct LoadoutNode {
     pub port_flags: String,
     /// Port tags from SItemPortContainerComponentParams (e.g., for SubGeometry variant selection).
     pub port_tags: String,
+    /// Authored `Tags` of the SubGeometry variant the parent entity's own tags
+    /// select ([`parent_tag_variant`]); its tint palette replaces the item's.
+    pub geometry_tag: Option<String>,
     /// Geometry file path from SGeometryResourceParams, if present.
     pub geometry_path: Option<String>,
     /// Material file path from SGeometryResourceParams, if present.
@@ -177,23 +182,20 @@ impl<'a> EntityIndex<'a> {
 /// Every SubGeometry variant of a record's `SGeometryResourceParams`
 /// (nested tags joined with spaces). Needs no [`EntityIndex`].
 pub fn sub_geometry_variants(db: &Database, record: &Record) -> Vec<SubGeometryVariant> {
-    // Query the full SGeometryResourceParams component, then walk to SubGeometry.
-    // Querying just ".Geometry" may truncate the SubGeometry array.
-    let compiled = match db.compile_path::<Value>(
-        record.struct_id(),
-        "Components[SGeometryResourceParams]",
-    ) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
+    collect_component_variants(&geometry_components(db, record))
+}
 
-    let components = match db.query::<Value>(&compiled, record) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
+/// The record's `SGeometryResourceParams` components. Querying just `.Geometry`
+/// may truncate the SubGeometry array, so callers walk down from here.
+fn geometry_components<'a>(db: &'a Database<'a>, record: &Record) -> Vec<Value<'a>> {
+    db.compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams]")
+        .and_then(|compiled| db.query::<Value>(&compiled, record))
+        .unwrap_or_default()
+}
 
+fn collect_component_variants(components: &[Value]) -> Vec<SubGeometryVariant> {
     let mut variants = Vec::new();
-    for component in &components {
+    for component in components {
         let geom_node = match get_object_field(component, "Geometry") {
             Some(g) => g,
             None => {
@@ -209,6 +211,56 @@ pub fn sub_geometry_variants(db: &Database, record: &Record) -> Vec<SubGeometryV
         }
     }
     variants
+}
+
+/// The paint of a SubGeometry variant selected by the tags of the entity an item
+/// is attached to. It carries no mesh: the shipped data has two such variants that
+/// author another mesh, and neither fits the item. The 125a/135c left cooler door
+/// names the mirrored right door, and the Tempest missile's `flightReady` status
+/// tag names a different missile. The item keeps its own mesh.
+#[derive(Debug, PartialEq)]
+struct ParentTagVariant {
+    tag: String,
+    material_path: Option<String>,
+}
+
+/// Pick the SubGeometry variant whose authored `Tags` are all in the parent
+/// entity's `AttachDef.Tags`; the variant with the most tags wins. One item
+/// shared by several ships authors a variant per ship this way. Tags are whole
+/// words here, not the token subsets that infer a variant from a port name.
+fn parent_tag_variant(components: &[Value], parent_tags: &str) -> Option<ParentTagVariant> {
+    let parent_tags: Vec<&str> = parent_tags.split_whitespace().collect();
+    let mut best: Option<(usize, &Value, &str)> = None;
+    for sub in components
+        .iter()
+        .filter_map(|component| get_array_field(get_object_field(component, "Geometry")?, "SubGeometry"))
+        .flatten()
+    {
+        let tag = get_string_field(sub, "Tags").unwrap_or("");
+        let count = tag.split_whitespace().count();
+        if count > best.map_or(0, |(best_count, ..)| best_count)
+            && tag.split_whitespace().all(|t| parent_tags.iter().any(|p| p.eq_ignore_ascii_case(t)))
+        {
+            best = Some((count, sub, tag));
+        }
+    }
+    let (_, sub, tag) = best?;
+    let (_, material_path) = extract_sub_geometry_paths(sub);
+    Some(ParentTagVariant {
+        tag: tag.to_owned(),
+        // Some variants author the mesh path in the material field. That names no
+        // material, so the item keeps its own.
+        material_path: material_path.filter(|path| path.to_ascii_lowercase().ends_with(".mtl")),
+    })
+}
+
+/// The entity's `AttachDef.Tags`; empty when it authors none.
+fn attach_def_tags(db: &Database, record: &Record) -> String {
+    db.compile_path::<String>(record.struct_id(), "Components[SAttachableComponentParams].AttachDef.Tags")
+        .and_then(|compiled| db.query_single::<String>(&compiled, record))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 /// Borrow any field from a Value::Object.
@@ -458,6 +510,7 @@ fn resolve_ports(
         return;
     }
     let port_map = build_port_info_map(idx.db, parent);
+    let parent_tags = attach_def_tags(idx.db, parent);
     let mut unmatched = Vec::new();
     let mut selectors = vec![String::new(); children.len()];
     for (i, child) in children.iter_mut().enumerate() {
@@ -481,8 +534,16 @@ fn resolve_ports(
                 );
             }
         }
-        let variants = idx.query_sub_geometry(&child.record);
-        if variants.is_empty() && child.children.is_empty() {
+        let components = geometry_components(idx.db, &child.record);
+        let variants = collect_component_variants(&components);
+        // A variant that the port tags select wins over the parent entity's tags.
+        let parent_variant = if best_sub_geometry_variant_match(&variants, &child.port_tags).is_some() {
+            None
+        } else {
+            parent_tag_variant(&components, &parent_tags)
+        };
+        // A parent variant can author no mesh, so it is not always in `variants`.
+        if variants.is_empty() && parent_variant.is_none() && child.children.is_empty() {
             continue;
         }
         let (parent_is_vehicle, flags) = authored_port_flags(
@@ -507,6 +568,12 @@ fn resolve_ports(
             && alias.record.id == child.record.id
             && alias.geometry_path.is_some()
         {
+            continue;
+        }
+        if let Some(variant) = parent_variant {
+            log::debug!("  SubGeometry: {} parent tag='{}'", child.entity_name, variant.tag);
+            child.material_path = variant.material_path.or(child.material_path.take());
+            child.geometry_tag = Some(variant.tag);
             continue;
         }
         if variants.is_empty() {
@@ -898,6 +965,7 @@ pub fn resolve_loadout_with_vehicle_port_flags(
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),
+            geometry_tag: None,
             geometry_path,
             material_path,
             children,
@@ -979,6 +1047,7 @@ fn manual_loadout_nodes(
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),
+            geometry_tag: None,
             geometry_path,
             material_path,
             children,
@@ -1095,6 +1164,59 @@ mod tests {
                 ("Tags", string(tag)),
             ],
         )
+    }
+
+    /// The Origin 100i door: one item, one variant per ship of the family.
+    fn shared_door() -> Value<'static> {
+        let door = "Objects/Ships/Shared/Door.cga";
+        let mut palette_only = geometry_node("ORIG_135c", "", vec![]);
+        // As authored: no mesh, and the mesh path in the material field.
+        if let Value::Object { fields, .. } = &mut palette_only
+            && let Value::Object { fields, .. } = &mut fields[0].1
+        {
+            fields[1].1 = object("GlobalResourceMaterial", vec![("path", string(door))]);
+        }
+        object(
+            "SGeometryResourceParams",
+            vec![(
+                "Geometry",
+                geometry_node("", door, vec![
+                    geometry_node("Destroyed_DISABLE", "Objects/Other.cga", vec![]),
+                    geometry_node("ORIG_125a", door, vec![]),
+                    palette_only,
+                    geometry_node("Paint_100i_Black", door, vec![]),
+                ]),
+            )],
+        )
+    }
+
+    #[test]
+    fn parent_entity_tags_select_the_item_variant() {
+        let door = [shared_door()];
+        let pick = |tags| parent_tag_variant(&door, tags);
+        assert_eq!(pick("orig_125a Ship_Dock_Refuel").map(|v| v.tag), Some("ORIG_125a".into()));
+        // A palette-only variant is still selected, and its non-material path is dropped.
+        assert_eq!(
+            pick("ORIG_135c Ship_Dock_Refuel"),
+            Some(ParentTagVariant { tag: "ORIG_135c".into(), material_path: None })
+        );
+        // Whole tags only: no variant for the base ship, for word parts, or for no tags.
+        for tags in ["ORIG_100i Ship_Dock_Refuel", "ORIG 125a", "Paint_100i", ""] {
+            assert_eq!(pick(tags), None, "{tags}");
+        }
+    }
+
+    #[test]
+    fn parent_tag_variant_prefers_the_most_specific() {
+        let item = [object("SGeometryResourceParams", vec![(
+            "Geometry",
+            geometry_node("", "a.cga", vec![
+                geometry_node("Ship", "b.cga", vec![]),
+                geometry_node("Ship Rear", "c.cga", vec![]),
+            ]),
+        )])];
+        assert_eq!(parent_tag_variant(&item, "Rear Ship").map(|v| v.tag), Some("Ship Rear".into()));
+        assert_eq!(parent_tag_variant(&item, "Ship").map(|v| v.tag), Some("Ship".into()));
     }
 
     fn attach_impl(type_name: &'static str, helper_name: &'static str) -> Value<'static> {
@@ -1480,6 +1602,7 @@ fn collect_entries_recursive(
                 detach_direction: [0.0; 3],
                 port_flags: String::new(),
                 port_tags: String::new(),
+                geometry_tag: None,
                 geometry_path: child_geom,
                 material_path: child_mtl,
                 children: grandchildren,
@@ -1562,6 +1685,7 @@ fn collect_entries_recursive(
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     port_tags: String::new(),
+                    geometry_tag: None,
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
                     children: grandchildren,
@@ -1585,6 +1709,7 @@ fn collect_entries_recursive(
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     port_tags: String::new(),
+                    geometry_tag: None,
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
                     children: grandchildren,
@@ -1633,6 +1758,7 @@ fn collect_entries_recursive(
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),
+            geometry_tag: None,
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
                     children: grandchildren,

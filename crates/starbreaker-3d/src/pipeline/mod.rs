@@ -1018,6 +1018,7 @@ mod tests {
             offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
+            geometry_tag: None,
             nmc: with_nmc.then_some(crate::nmc::NodeMeshCombo {
                 nodes: Vec::new(),
                 material_indices: Vec::new(),
@@ -1030,6 +1031,16 @@ mod tests {
             allows_child_object_containers: true,
             children,
         }
+    }
+
+    #[test]
+    fn child_payload_cache_separates_parent_selected_variants() {
+        let door = resolved_node("door", "hardpoint_door", true, false, Vec::new());
+        let mut painted = door.clone_payload_source();
+        painted.geometry_tag = Some("ORIG_125a".into());
+        assert_ne!(build_child_payload_cache_key(&door), build_child_payload_cache_key(&painted));
+        // The tag survives the clone that defers mesh loading.
+        assert_eq!(painted.clone_payload_source().geometry_tag.as_deref(), Some("ORIG_125a"));
     }
 
     fn sample_mesh(node_parent_indices: &[u16]) -> crate::types::Mesh {

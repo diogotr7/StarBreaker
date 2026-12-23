@@ -25,7 +25,7 @@ use super::bone_placement::BonePlacement;
 use super::default_pose::apply_default_animation_pose_for_skel;
 use super::{
     ExportFormat, ExportKind, ExportOptions, MaterialMode, PngCache, bone_world_transform,
-    datacore_path_to_p4k, load_material_textures, query_tint_palette, resolve_material,
+    datacore_path_to_p4k, load_material_textures, query_item_palette, resolve_material,
     synthesize_nmc_from_bones,
 };
 
@@ -151,9 +151,7 @@ fn export_entity_payload_cached(
         ));
     }
 
-    let palette = opts.geometry_tag.as_deref()
-        .and_then(|tag| super::palette::query_geometry_variant_palette(db, record, tag))
-        .or_else(|| query_tint_palette(db, record));
+    let palette = query_item_palette(db, record, opts.geometry_tag.as_deref());
     Ok((
         mesh,
         mtl_file,

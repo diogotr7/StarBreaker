@@ -709,6 +709,13 @@ pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::
     query_tint_from_record(db, palette_record, Some(short_name))
 }
 
+/// The tint palette of an item: its selected SubGeometry variant's, else its own.
+pub(crate) fn query_item_palette(db: &Database, record: &Record, geometry_tag: Option<&str>) -> Option<mtl::TintPalette> {
+    geometry_tag
+        .and_then(|tag| query_geometry_variant_palette(db, record, tag))
+        .or_else(|| query_tint_palette(db, record))
+}
+
 pub(crate) fn query_related_tint_palettes(
     db: &Database,
     record: &Record,

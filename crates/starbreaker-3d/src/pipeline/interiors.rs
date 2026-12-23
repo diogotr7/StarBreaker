@@ -1374,7 +1374,7 @@ pub(crate) fn expand_loadout_into_placements(
         // TintPaletteTree record). Gadgets like fire-extinguisher cabinets
         // need their own red/black palette regardless of the parent socpak's
         // palette.
-        let child_palette = query_tint_palette(db, &child.record);
+        let child_palette = query_item_palette(db, &child.record, child.geometry_tag.as_deref());
 
         let geom_owned = child_geom.to_string();
         let mtl_owned = child.material_path.clone();
@@ -2143,6 +2143,7 @@ mod tests {
             offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
+            geometry_tag: None,
             nmc: None,
             bones: Vec::new(),
             has_geometry: false,
@@ -2189,6 +2190,7 @@ mod tests {
             offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
+            geometry_tag: None,
             nmc: None,
             bones: Vec::new(),
             has_geometry: true,
