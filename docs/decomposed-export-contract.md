@@ -552,7 +552,7 @@ Each `children[]` entry (`scene_instance_json`) carries:
   [Transform Fields](#transform-fields))
 - `ui_bindings[]` (see [UI Bindings](#ui-bindings))
 
-`port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
+`port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. The exporter adds one flag: a child anywhere below an `invisible` port also carries `invisible`, because its own port does not repeat it. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
 
 ### Fold-away guns stand out
 

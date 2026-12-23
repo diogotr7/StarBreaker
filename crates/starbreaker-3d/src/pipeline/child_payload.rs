@@ -203,6 +203,7 @@ pub(crate) fn collect_child_payload_specs(
             parent_node_name: attach_name,
             no_rotation,
         });
+        let first_below = out.len();
         if child_creates_nodes {
             collect_child_payload_specs(&child.children, &child.entity_name, None, out);
         } else {
@@ -212,6 +213,16 @@ pub(crate) fn collect_child_payload_specs(
                 Some((&child.attachment_name, child.no_rotation)),
                 out,
             );
+        }
+        // An invisible port hides its item and everything attached to that item,
+        // but the ports below it do not repeat the flag.
+        if port_flags_mark_invisible(&child.port_flags) {
+            for below in &mut out[first_below..] {
+                let flags = &mut below.child.port_flags;
+                if !port_flags_mark_invisible(flags) {
+                    *flags = format!("{flags} invisible").trim_start().to_string();
+                }
+            }
         }
     }
 }

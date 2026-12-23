@@ -1276,6 +1276,45 @@ mod tests {
     }
 
     #[test]
+    fn collect_child_payload_specs_hides_everything_below_an_invisible_port() {
+        let mut slot = resolved_node(
+            "slot",
+            "$slot_01",
+            false,
+            false,
+            vec![resolved_node("fuse", "$slot_02", true, false, Vec::new())],
+        );
+        slot.port_flags = "uneditable".into();
+        let mut relay = resolved_node("relay", "hardpoint_relay", true, false, vec![slot]);
+        relay.port_flags = "invisible uneditable".into();
+        let seat = resolved_node(
+            "seat",
+            "hardpoint_seat",
+            true,
+            false,
+            vec![resolved_node("screen", "hardpoint_screen", true, false, Vec::new())],
+        );
+
+        let mut specs = Vec::new();
+        collect_child_payload_specs(&[relay, seat], "root_ship", None, &mut specs);
+
+        let flags: Vec<_> = specs
+            .iter()
+            .map(|spec| (spec.child.entity_name.as_str(), spec.child.port_flags.as_str()))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                ("relay", "invisible uneditable"),
+                ("slot", "uneditable invisible"),
+                ("fuse", "invisible"),
+                ("seat", ""),
+                ("screen", ""),
+            ]
+        );
+    }
+
+    #[test]
     fn tint_palette_family_keys_include_short_name_and_family_suffix() {
         let keys = tint_palette_family_keys("EntityClassDefinition.rsi_aurora_mk2");
 
