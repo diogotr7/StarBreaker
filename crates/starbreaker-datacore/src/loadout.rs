@@ -7,7 +7,8 @@
 //! ship's equipped paint ([`equipped_paint`]) repaints the parts that inherit its
 //! model tag (`host_paint_variant`).
 //! An attached item keeps its own class default loadout on each port that the
-//! entry attaching it does not name (`collect_default_entries`).
+//! entry attaching it does not name (`collect_default_entries`). A port that no
+//! loadout names holds the port's own default item (`default_item_loadout`).
 //! Subgeometry selectors share [`sub_geometry_tag_key`] with explicit root
 //! geometry and palette selection.
 use crate::database::Database;
@@ -1676,8 +1677,37 @@ fn authored_ports(loadout: &Value) -> HashSet<String> {
         .collect()
 }
 
+/// The item port container components of `record`.
+fn item_port_containers<'a>(db: &'a Database<'a>, record: &Record) -> Vec<Value<'a>> {
+    db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams]")
+        .and_then(|compiled| db.query_no_references(&compiled, record))
+        .unwrap_or_default()
+}
+
+/// The items that the ports of `record` name themselves
+/// (`SItemPortDef.defaultItem`), as a manual loadout.
+fn default_item_loadout<'a>(db: &'a Database<'a>, record: &Record) -> Value<'a> {
+    let object = |type_name, fields| Value::Object { type_name, fields, record_id: None };
+    let containers = item_port_containers(db, record);
+    let entries = containers
+        .iter()
+        .filter_map(|container| get_array_field(container, "Ports"))
+        .flatten()
+        .filter_map(|port| {
+            let item = get_guid_field(get_object_field(port, "defaultItem")?, "entityClass")?;
+            let port_name = get_string_field(port, "Name").filter(|name| !name.is_empty())?;
+            Some(object(
+                "SItemPortLoadoutEntryParams",
+                vec![("itemPortName", Value::String(port_name)), ("entityClassReference", Value::Guid(item))],
+            ))
+        })
+        .collect();
+    object("SItemPortLoadoutManualParams", vec![("entries", Value::Array(entries))])
+}
+
 /// Collect the class default loadout of `record`, except on `authored` ports:
 /// the entry that attaches the item wins there, also when it leaves the port empty.
+/// A port that neither names, not even as empty, holds its own default item.
 fn collect_default_entries(
     idx: &EntityIndex,
     record: &Record,
@@ -1685,6 +1715,7 @@ fn collect_default_entries(
     out: &mut Vec<LoadoutNode>,
     depth: usize,
 ) {
+    let mut named_ports = authored.clone();
     // The Value includes nested loadout entries, so one query covers the tree.
     if let Ok(compiled) = idx.db.compile_path::<Value>(
         record.struct_id(),
@@ -1694,9 +1725,12 @@ fn collect_default_entries(
         for component in &components {
             if let Some(loadout) = get_object_field(component, "loadout") {
                 collect_entries_recursive(idx, Some(record), loadout, authored, out, depth);
+                named_ports.extend(authored_ports(loadout));
             }
         }
     }
+    let default_items = default_item_loadout(idx.db, record);
+    collect_entries_recursive(idx, Some(record), &default_items, &named_ports, out, depth);
 }
 
 /// The record that the entry's `entityClassReference` points to.
@@ -1708,11 +1742,7 @@ fn referenced_record<'a>(idx: &EntityIndex<'a>, entry: &Value) -> Option<&'a Rec
 
 /// Item ports of `record`: lowercase name -> accepted attachment types.
 fn item_port_types(db: &Database, record: &Record) -> HashMap<String, Vec<String>> {
-    let components = db
-        .compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams]")
-        .and_then(|compiled| db.query_no_references(&compiled, record))
-        .unwrap_or_default();
-    components
+    item_port_containers(db, record)
         .iter()
         .filter_map(|component| get_array_field(component, "Ports"))
         .flatten()
