@@ -49,6 +49,8 @@ class FlightPose:
     arm_updated_count: int = 0
     wing_clip: str | None = None
     wing_updated_count: int = 0
+    outrigger_clip: str | None = None
+    outrigger_updated_count: int = 0
 
 
 def _gear_assemblies(package, objects):
@@ -287,6 +289,12 @@ def _find_wing_deploy(clips):
     return None, None
 
 
+def _find_outrigger_retract(clips):
+    """The clip that pulls in a ground vehicle's support legs (Centurion, Ballista), which
+    rest with their feet out. Found by name: its fragment has no Deploy or Retract tag."""
+    return next((clip for clip in clips if {"outrigger", "retract"} <= set(_words(clip["name"]).split())), None)
+
+
 def _is_fitted(root, clip):
     """False when the clip has bones and the package has none of them: its item is not in
     the loadout (the MPUV's arm). A clip without bones is broken data, so it stays an error."""
@@ -297,11 +305,11 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, then the mining arm in, then the wings out.
+    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm or a wing clip skips that step. If any step fails, the ship
-    returns to bind and this raises. ``apply_landing_gear_pose(..., "bind")`` resets.
+    without a fitted arm, a wing clip or an outrigger clip skips that step. If any step
+    fails, the ship returns to bind and this raises. ``apply_landing_gear_pose(..., "bind")`` resets.
     """
     def layer(what, clip, record, mode):
         updated = ops._apply_animation_mode_for_clip(
@@ -327,6 +335,10 @@ def apply_flight_pose(context, root) -> FlightPose:
         if wings:
             result.wing_updated_count = layer("wings", wings, record, "snap_last")
             result.wing_clip = wings["name"]
+        legs = _find_outrigger_retract(clips)
+        if legs:
+            result.outrigger_updated_count = layer("support legs", legs, None, "snap_last")
+            result.outrigger_clip = legs["name"]
     except Exception:
         ops._restore_bind_pose(root)
         raise

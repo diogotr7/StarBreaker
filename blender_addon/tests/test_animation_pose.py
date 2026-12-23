@@ -422,6 +422,16 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertEqual(steps, ["cruise"])
         self.assertEqual((pose.arm_clip, pose.wing_clip), (None, None))
 
+    def test_flight_pulls_in_the_support_legs(self) -> None:
+        # The Centurion mesh rests with its support feet out; the clips carry no Deploy or Retract tag.
+        legs = [{"name": f"Outrigger_{end}", "fragments": [{"fragment": "Outrigger"}]} for end in ("Deploy", "Retract")]
+        steps, pose = self._flight_steps(legs)
+        self.assertEqual(steps, ["cruise", ("Outrigger_Retract", "snap_last", None)])
+        self.assertEqual((pose.outrigger_clip, pose.outrigger_updated_count), ("Outrigger_Retract", 3))
+        for clips in ([legs[0]], [{"name": "steering_wheel_deploy_retract"}]):
+            steps, pose = self._flight_steps(clips)
+            self.assertEqual((steps, pose.outrigger_clip), (["cruise"], None))
+
     def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
         # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.
         steps, _ = self._flight_steps([{"name": "wings_deploy", "fragments": [{"fragment": "VTOL"}]}])

@@ -1278,7 +1278,8 @@ class STARBREAKER_OT_apply_flight_pose(Operator):
         else:
             self.report({"INFO"}, (
                 f"Flight pose, objects moved: gear {cruise.gear.updated_count}, VTOL {cruise.vtol_updated_count}, "
-                f"arm {pose.arm_updated_count}, wings {pose.wing_updated_count}"
+                f"arm {pose.arm_updated_count}, wings {pose.wing_updated_count}, "
+                f"support legs {pose.outrigger_updated_count}"
             ))
         return {"FINISHED"}
 
