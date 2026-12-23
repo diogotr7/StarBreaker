@@ -163,7 +163,8 @@ pub struct ExportOptions {
     pub material_mode: MaterialMode,
     /// Include attached items (weapons, thrusters, landing gear, seats, etc.)
     pub include_attachments: bool,
-    /// Include interior rooms from socpak object containers.
+    /// Include interior rooms from socpak object containers. Exterior containers
+    /// (hull glows and lamps, see `socpak::exterior`) are included either way.
     pub include_interior: bool,
     /// Include lights from interior object containers (KHR_lights_punctual).
     pub include_lights: bool,

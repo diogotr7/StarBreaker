@@ -52,6 +52,7 @@ mod geom_link;
 mod item_port_tests;
 mod room_containment;
 mod spawned_ports;
+pub(crate) mod exterior;
 pub(crate) mod room_volume;
 pub(crate) mod environment_probe;
 pub(crate) mod fog_volume;
@@ -282,6 +283,7 @@ pub fn load_interior_from_socpak(
     let mut projector_refusals = Vec::new();
     let mut tint_palette_names = Vec::new();
     let mut spawned_ports = HashSet::new();
+    let mut exterior_evidence = exterior::ExteriorEvidence::default();
 
     for soc_entry in &soc_entries {
         let soc_data = match inner.read(soc_entry) {
@@ -295,6 +297,7 @@ pub fn load_interior_from_socpak(
         match parse_soc(&soc_data, &soc_entry.name, container_transform, &room_guids) {
             Ok((mut payload, palette_names, ports)) => {
                 spawned_ports.extend(ports);
+                exterior_evidence.merge(payload.exterior_evidence);
                 associate_transit_locations(&mut payload.meshes, &transit_destinations);
                 log::debug!(
                     "  .soc '{}' → {} meshes, {} lights",
@@ -375,6 +378,7 @@ pub fn load_interior_from_socpak(
         projectors,
         projector_refusals,
         container_transform,
+        exterior_evidence,
         tint_palette_names,
     })
 }
@@ -833,6 +837,7 @@ fn parse_soc(
     let mut projector_refusals = Vec::new();
     let mut palette_names = Vec::new();
     let mut spawned_ports = HashSet::new();
+    let mut exterior_evidence = exterior::ExteriorEvidence::default();
     let mut included_chunks = 0usize;
 
     for chunk in crch_file.chunks() {
@@ -874,6 +879,7 @@ fn parse_soc(
                     meshes.extend(entity_meshes);
                     lights.extend(entity_lights);
                     spawned_ports.extend(spawned_ports::entity_item_ports(&xml));
+                    exterior_evidence.merge(exterior::ExteriorEvidence::from_entities(&xml));
                     environment_probes.extend(environment_probe::extract(&xml));
                     fog_volumes.extend(fog_volume::extract(&xml));
                     room_volumes.extend(room_volume::extract_room_volumes(&xml, room_guids));
@@ -897,6 +903,7 @@ fn parse_soc(
         projectors,
         projector_refusals,
         container_transform,
+        exterior_evidence,
         tint_palette_names: Vec::new(), // Set by caller from palette_names
     }, palette_names, spawned_ports))
 }

@@ -1363,6 +1363,8 @@ pub struct InteriorPayload {
     pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// 4×4 column-major transform for this container relative to hull.
     pub container_transform: [[f32; 4]; 4],
+    /// Whether the container sits on the hull (see `socpak::exterior`).
+    pub exterior_evidence: crate::socpak::exterior::ExteriorEvidence,
     /// Tint palette record names from IncludedObjects (e.g. "rsi_interior_zeus_base").
     pub tint_palette_names: Vec<String>,
 }

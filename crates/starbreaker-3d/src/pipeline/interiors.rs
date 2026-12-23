@@ -84,6 +84,7 @@ pub(crate) struct InteriorContainerData {
 
 /// Discovery pass: parse socpaks to find unique CGF paths and placements.
 /// No mesh data is loaded — that happens JIT during GLB packing.
+/// Without `opts.include_interior` only exterior containers are returned.
 pub(crate) fn load_interiors(
     db: &Database,
     p4k: &MappedP4k,
@@ -185,6 +186,7 @@ pub(crate) fn load_interiors(
                         root_container_owner_transform(*helper_transform, root.container_transform),
                     );
                 }
+                retain_requested_containers(&mut tree_payloads, opts.include_interior);
                 payloads.append(&mut tree_payloads);
             }
             Err(e) => log::warn!("failed to load {}: {e}", container.file_name),
@@ -499,6 +501,7 @@ pub(crate) fn load_child_interiors(
         override_attachment: Option<&str>,
         root_container_names: &std::collections::HashSet<String>,
         path_filter: Option<&std::collections::HashSet<String>>,
+        include_interior: bool,
         payloads: &mut Vec<crate::types::InteriorPayload>,
     ) {
         let containers = if child.allows_child_object_containers {
@@ -551,6 +554,7 @@ pub(crate) fn load_child_interiors(
                             parent_node_name,
                             false,
                         );
+                        retain_requested_containers(&mut tree_payloads, include_interior);
                         payloads.append(&mut tree_payloads);
                     }
                     Err(e) => log::warn!("failed to load {}: {e}", container.file_name),
@@ -578,6 +582,7 @@ pub(crate) fn load_child_interiors(
                 },
                 root_container_names,
                 path_filter,
+                include_interior,
                 payloads,
             );
         }
@@ -592,6 +597,7 @@ pub(crate) fn load_child_interiors(
             None,
             root_container_names,
             opts.socpak_path_filter.as_ref(),
+            opts.include_interior,
             &mut payloads,
         );
     }
@@ -604,6 +610,14 @@ pub(crate) fn load_child_interiors(
         opts.lod_level,
         light_resolver,
     )
+}
+
+/// Without the interior, keep only the containers that sit on the hull.
+fn retain_requested_containers(
+    payloads: &mut Vec<crate::types::InteriorPayload>,
+    include_interior: bool,
+) {
+    payloads.retain(|payload| include_interior || payload.exterior_evidence.is_exterior());
 }
 
 fn socpak_included(opts: &ExportOptions, path: &str) -> bool {
@@ -1639,6 +1653,7 @@ mod tests {
         compose_root_container_transform, entity_class_name_matches_record_short_name,
         helper_node_name_matches, helper_transform_duplicates_offset,
         remove_root_geometry_duplicate_interior_placements, resolve_nmc_helper_transform,
+        retain_requested_containers,
         transform_bits_key, InteriorCgfEntry, InteriorContainerData, LoadedInteriors,
     };
     use crate::pipeline::nmc_bridge::mat4_from_array;
@@ -2229,6 +2244,7 @@ mod tests {
     fn helper_parented_light_only_root_container_zeros_local_transform() {
         let payload = crate::types::InteriorPayload {
             name: "ext_lights_rear".to_string(),
+            exterior_evidence: Default::default(),
             parent_entity_name: None,
             parent_node_name: None,
             meshes: Vec::new(),
@@ -2306,9 +2322,23 @@ mod tests {
         assert!(translation.abs_diff_eq(glam::Vec3::ZERO, 1e-5));
     }
 
+    #[test]
+    fn without_the_interior_only_exterior_containers_stay() {
+        let names = |include_interior: bool| {
+            let mut hull = light_only_payload("a", [0.0; 3]);
+            hull.exterior_evidence.crew_switched_lights = true;
+            let mut payloads = vec![hull, light_only_payload("b", [0.0; 3])];
+            retain_requested_containers(&mut payloads, include_interior);
+            payloads.into_iter().map(|p| p.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["a"]);
+        assert_eq!(names(true), ["a", "b"]);
+    }
+
     fn light_only_payload(name: &str, pos: [f32; 3]) -> crate::types::InteriorPayload {
         crate::types::InteriorPayload {
             name: name.to_string(),
+            exterior_evidence: Default::default(),
             parent_entity_name: None,
             parent_node_name: None,
             meshes: Vec::new(),

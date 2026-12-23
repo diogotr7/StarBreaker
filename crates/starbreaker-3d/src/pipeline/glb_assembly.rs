@@ -339,12 +339,12 @@ pub fn assemble_glb_with_loadout_with_progress(
     // Interior discovery (no mesh loading — JIT during GLB packing).
     let phase_start = Instant::now();
     let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
-    let mut loaded_interiors = if opts.include_interior && !opts.format.is_stl() {
+    let mut loaded_interiors = if !opts.format.is_stl() {
         load_interiors(db, p4k, record, opts, &mut light_resolver)
     } else {
         LoadedInteriors::default()
     };
-    if opts.include_interior && !opts.format.is_stl() {
+    if !opts.format.is_stl() {
         let root_container_names: std::collections::HashSet<String> = loaded_interiors
             .containers
             .iter()

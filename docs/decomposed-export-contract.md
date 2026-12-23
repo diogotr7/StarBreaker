@@ -529,7 +529,10 @@ assets (`decomposed_physics.rs`):
     `dependentTasks`. Only the root entity's own states are read.
   `null` stands for an absent struct or field.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
-  `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
+  `texture_mip`, `include_attachments`, `include_interior`, `include_lights`.
+  With `include_interior = false`, `interiors[]` still lists the exterior
+  containers (hull glows and lamps): those with a light group the crew can
+  switch and with no area shape or environment probe
 - `children[]`: one scene instance per attached child entity (below)
 - `interiors[]`: interior containers (below)
 - `assembly_kind` and `weapon_assembly`, only for FPS weapon packages

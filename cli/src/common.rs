@@ -75,7 +75,7 @@ pub struct ExportOpts {
     /// Skip attached items (weapons, thrusters, landing gear)
     #[arg(long)]
     pub no_attachments: bool,
-    /// Skip interior geometry from socpak containers
+    /// Skip interior geometry from socpak containers (hull glows and lamps stay)
     #[arg(long)]
     pub no_interior: bool,
     /// Skip lights from interior containers
