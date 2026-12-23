@@ -1,9 +1,9 @@
-use zerocopy::{FromBytes, Immutable, KnownLayout};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 /// File header immediately following the 8-byte magic.
 ///
 /// All offsets are relative to the start of the file (including the magic).
-#[derive(Debug, Clone, Copy, FromBytes, KnownLayout, Immutable)]
+#[derive(Debug, Clone, Copy, FromBytes, IntoBytes, KnownLayout, Immutable)]
 #[repr(C, packed)]
 pub struct CryXmlHeader {
     pub xml_size: u32,
@@ -18,7 +18,7 @@ pub struct CryXmlHeader {
 }
 
 /// A single node in the XML tree (28 bytes, packed).
-#[derive(Debug, Clone, Copy, FromBytes, KnownLayout, Immutable)]
+#[derive(Debug, Clone, Copy, FromBytes, IntoBytes, KnownLayout, Immutable)]
 #[repr(C, packed)]
 pub struct CryXmlNode {
     /// Byte offset into the string data section for this node's tag name.
@@ -40,7 +40,7 @@ pub struct CryXmlNode {
 }
 
 /// A key-value attribute pair (8 bytes, packed).
-#[derive(Debug, Clone, Copy, FromBytes, KnownLayout, Immutable)]
+#[derive(Debug, Clone, Copy, FromBytes, IntoBytes, KnownLayout, Immutable)]
 #[repr(C, packed)]
 pub struct CryXmlAttribute {
     /// Byte offset into the string data section for the attribute key.

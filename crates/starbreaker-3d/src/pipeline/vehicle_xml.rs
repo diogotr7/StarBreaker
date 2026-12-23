@@ -1,4 +1,5 @@
 //! Shared tolerant vehicle XML loading: visit base and modification definitions.
+//! Each source is visited with the inline changes of the active modification applied.
 //! Missing or malformed optional sources are diagnosed without blocking export.
 use std::collections::HashMap;
 use starbreaker_cryxml::{CryXml, CryXmlNode};
@@ -86,13 +87,15 @@ pub(super) fn visit_vehicle_xml(
         return true;
     }
     let mut paths = vec![base.clone()];
-    if let Some(modification) = query("modification").filter(|value| !value.is_empty()) {
+    let modification = query("modification").filter(|value| !value.is_empty());
+    if let Some(modification) = &modification {
         let normalized = base.replace('\\', "/");
         if let Some((dir, filename)) = normalized.rsplit_once('/') {
             let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem);
             paths.push(format!("{dir}/Modifications/{stem}_{modification}.xml"));
         }
     }
+    let mut changes = InlineChanges::new();
     for (index, path) in paths.iter().enumerate() {
         let path = super::datacore_path_to_p4k(path);
         visit_xml_source(
@@ -102,10 +105,66 @@ pub(super) fn visit_vehicle_xml(
                     .ok_or_else(|| "archive entry missing".to_owned())
                     .and_then(|entry| p4k.read(entry).map_err(|e| e.to_string()))
             },
-            |xml| visit(xml, index != 0),
+            |xml| {
+                if index == 0
+                    && let Some(modification) = &modification
+                {
+                    changes = inline_changes(xml, modification);
+                }
+                visit_changed(xml, &changes, |xml| visit(xml, index != 0));
+            },
         );
     }
     true
+}
+
+/// Node `id` -> the attributes a modification sets on it, in authored order.
+type InlineChanges = HashMap<String, Vec<(String, String)>>;
+
+/// The changes that `modification` makes inside the base XML itself:
+/// `<Modifications><Modification name><Elems><Elem idRef name value/>`.
+fn inline_changes(xml: &CryXml, modification: &str) -> InlineChanges {
+    let attribute = |node, name: &str| {
+        xml.node_attributes(node).find(|(key, _)| *key == name).map(|(_, value)| value)
+    };
+    let mut changes = InlineChanges::new();
+    let elems = xml
+        .node_children(xml.root())
+        .filter(|node| xml.node_tag(node) == "Modifications")
+        .flat_map(|node| xml.node_children(node))
+        .filter(|node| {
+            xml.node_tag(node) == "Modification"
+                && attribute(node, "name").is_some_and(|name| name.eq_ignore_ascii_case(modification))
+        })
+        .flat_map(|node| xml.node_children(node))
+        .filter(|node| xml.node_tag(node) == "Elems")
+        .flat_map(|node| xml.node_children(node));
+    for elem in elems.filter(|node| xml.node_tag(node) == "Elem") {
+        if let (Some(id), Some(name), Some(value)) =
+            (attribute(elem, "idRef"), attribute(elem, "name"), attribute(elem, "value"))
+        {
+            changes.entry(id.to_owned()).or_default().push((name.to_owned(), value.to_owned()));
+        }
+    }
+    changes
+}
+
+/// Visit `xml` with `changes` set on the nodes whose `id` they name.
+fn visit_changed(xml: &CryXml, changes: &InlineChanges, visit: impl FnOnce(&CryXml)) {
+    if changes.is_empty() {
+        return visit(xml);
+    }
+    let bytes = xml.with_attributes(|node| {
+        xml.node_attributes(node)
+            .find(|(key, _)| *key == "id")
+            .and_then(|(_, id)| changes.get(id))
+            .map(|set| set.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect())
+            .unwrap_or_default()
+    });
+    match starbreaker_cryxml::from_bytes(&bytes) {
+        Ok(changed) => visit(&changed),
+        Err(error) => log::warn!("Vehicle XML: inline modification: {error}"),
+    }
 }
 
 fn visit_xml_source(
@@ -156,5 +215,37 @@ mod tests {
             visit_xml_source("synthetic.xml", || source, |_| visited += 1);
         }
         assert_eq!(visited, 1);
+    }
+
+    #[test]
+    fn inline_modification_lines_change_only_the_active_version() {
+        let bytes = crate::test_xml::encode(
+            r#"<Vehicle><Parts>
+                <Part name="Turret" skipPart="1" id="part"><ItemPort flags="invisible" id="port"/></Part>
+                <Part name="Other"><ItemPort flags="invisible"/></Part>
+              </Parts>
+              <Modifications>
+                <Modification name="Armed" patchFile=""><Elems>
+                  <Elem idRef="port" name="flags" value="uneditable"/>
+                  <Elem idRef="port" name="portTags" value="Armed_Mount"/>
+                </Elems></Modification>
+                <Modification name="Plain"><Elems>
+                  <Elem idRef="port" name="flags" value="left"/>
+                </Elems></Modification>
+              </Modifications></Vehicle>"#,
+        );
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let flags = |modification| {
+            let mut flags = HashMap::new();
+            visit_changed(&xml, &inline_changes(&xml, modification), |xml| {
+                collect_port_flags(xml, xml.root(), &mut flags);
+                assert_eq!(xml.to_string().contains(r#"portTags="Armed_Mount""#), modification == "Armed");
+            });
+            assert_eq!(flags["other"], "invisible");
+            flags["turret"].clone()
+        };
+        assert_eq!(flags("Armed"), "uneditable");
+        assert_eq!(flags("Plain"), "left");
+        assert_eq!(flags("Unknown"), "invisible");
     }
 }

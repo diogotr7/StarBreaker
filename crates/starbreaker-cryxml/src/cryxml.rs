@@ -1,6 +1,7 @@
 use std::fmt::{self, Write};
 
 use starbreaker_common::SpanReader;
+use zerocopy::IntoBytes;
 
 use crate::error::CryXmlError;
 use crate::types::{CryXmlAttribute, CryXmlHeader, CryXmlNode};
@@ -93,6 +94,71 @@ impl<'a> CryXml<'a> {
         }
         // The data is ASCII so this should always succeed.
         std::str::from_utf8(&data[..len]).unwrap_or("")
+    }
+
+    /// A copy of the document as CryXmlB bytes, with the attributes that `set` returns for a
+    /// node put on that node. A key the node already has gets the new value; another is added.
+    pub fn with_attributes<'b>(
+        &'b self,
+        set: impl Fn(&CryXmlNode) -> Vec<(&'b str, &'b str)>,
+    ) -> Vec<u8> {
+        fn intern(strings: &mut Vec<u8>, value: &str) -> u32 {
+            let offset = strings.len() as u32;
+            strings.extend(value.as_bytes());
+            strings.push(0);
+            offset
+        }
+        let mut nodes = self.nodes.to_vec();
+        let mut attributes = self.attributes.to_vec();
+        let mut strings = self.string_data.to_vec();
+        // The last string may end at the end of the data, with no terminator.
+        strings.push(0);
+        for node in &mut nodes {
+            let changes = set(node);
+            if changes.is_empty() {
+                continue;
+            }
+            let mut own: Vec<(&str, &str)> = self.node_attributes(node).collect();
+            for (key, value) in changes {
+                match own.iter_mut().find(|(name, _)| *name == key) {
+                    Some(attribute) => attribute.1 = value,
+                    None => own.push((key, value)),
+                }
+            }
+            node.first_attribute_index = attributes.len() as i32;
+            node.attribute_count = own.len() as u16;
+            for (key, value) in own {
+                attributes.push(CryXmlAttribute {
+                    key_string_offset: intern(&mut strings, key),
+                    value_string_offset: intern(&mut strings, value),
+                });
+            }
+        }
+
+        let node_table = MAGIC.len() + size_of::<CryXmlHeader>();
+        let child_table = node_table + size_of_val(nodes.as_slice());
+        let attribute_table = child_table + size_of_val(self.child_indices);
+        let string_data = attribute_table + size_of_val(attributes.as_slice());
+        let header = CryXmlHeader {
+            xml_size: (string_data + strings.len()) as u32,
+            node_table_position: node_table as u32,
+            node_count: nodes.len() as u32,
+            attribute_table_position: attribute_table as u32,
+            attribute_count: attributes.len() as u32,
+            child_table_position: child_table as u32,
+            child_count: self.child_indices.len() as u32,
+            string_data_position: string_data as u32,
+            string_data_size: strings.len() as u32,
+        };
+        [
+            MAGIC.as_slice(),
+            header.as_bytes(),
+            nodes.as_bytes(),
+            self.child_indices.as_bytes(),
+            attributes.as_bytes(),
+            &strings,
+        ]
+        .concat()
     }
 
     // ── XML text output ──────────────────────────────────────────────────
