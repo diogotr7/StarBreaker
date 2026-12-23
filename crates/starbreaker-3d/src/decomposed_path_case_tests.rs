@@ -1,0 +1,121 @@
+//! A manifest names each file by the case it has on disk (WOR-3245): screen
+//! and lamp images stored under an earlier folder's case, and files reused
+//! from an export folder that already has them.
+use super::texture_container_tests::fixture::archive_with_extra;
+use super::*;
+
+const SOURCE: &str = "Data/Test/fallback_ddna.dds";
+
+/// An output that already has a file in the folder `data/test`.
+fn files_with_lower_case_folder() -> OutputFiles {
+    let mut files = OutputFiles::new();
+    insert_binary_file(&mut files, "Data/test/first.bin".into(), vec![1]);
+    files
+}
+
+fn on_disk(path: &str) -> ExistingAssetPaths {
+    ExistingAssetPaths::from([(path.to_ascii_lowercase(), path.to_string())])
+}
+
+#[test]
+fn a_screen_binding_names_the_stored_image() {
+    let mut files = OutputFiles::new();
+    insert_binary_file(&mut files, "Data/ui/first.png".into(), vec![1]);
+    let requested = "Data/UI/Generated/screen.png".to_string();
+    let binding = UiBinding { generated_image_path: Some(requested.clone()), ..Default::default() };
+    for image in [vec![2], vec![3]] {
+        let mut bindings = [binding.clone(), UiBinding::default()];
+        store_ui_images(&mut files, &mut bindings, vec![(requested.clone(), image)]);
+        assert_eq!(bindings[0].generated_image_path.as_deref(), Some("Data/ui/Generated/screen.png"));
+        assert_eq!(bindings[1].generated_image_path, None);
+    }
+    assert_eq!(files.get("Data/ui/Generated/screen.png"), Some(vec![2]), "the first image of a path wins");
+    assert_eq!(files.len(), 2);
+}
+
+#[test]
+fn a_projector_light_names_the_stored_image() {
+    let fixture = archive_with_extra(Vec::new());
+    let mut files = files_with_lower_case_folder();
+    let path = projector_texture::export(
+        &mut files, &fixture.p4k, &mut PngCache::new(), &mut HashMap::new(), "Data/Test/synthetic_ddna.dds", 0, None,
+    )
+    .unwrap();
+    assert_eq!(path, "Data/test/synthetic_ddna_TEX0.png");
+    assert!(files.contains_key(&path));
+}
+
+#[test]
+fn a_reused_image_is_named_as_it_is_on_disk() {
+    let fixture = archive_with_extra(Vec::new());
+    let p4k = &fixture.p4k;
+    for (flavor, container) in [
+        (TextureFlavor::Generic, TextureContainer::Png),
+        (TextureFlavor::Generic, TextureContainer::Dds),
+    ] {
+        let source = "Data/Test/synthetic_ddna.dds";
+        let requested = texture_relative_path(p4k, source, flavor, 0, container);
+        let existing = on_disk(&requested.replace("Data/Test", "Data/TEST"));
+        let mut files = OutputFiles::new();
+        let path = export_texture_asset(
+            &mut files, p4k, &mut PngCache::new(), &mut HashMap::new(), source, flavor, 0, Some(&existing), container,
+        );
+        assert_eq!(path.as_ref(), existing.values().next(), "{container:?}");
+        assert_eq!(files.len(), 0);
+    }
+
+    let existing = on_disk("Data/TEST/fallback_ddna.exr");
+    let mut files = OutputFiles::new();
+    let lamp = projector_texture::export(
+        &mut files, p4k, &mut PngCache::new(), &mut HashMap::new(), SOURCE, 0, Some(&existing),
+    );
+    assert_eq!(lamp.as_deref(), Some("Data/TEST/fallback_ddna.exr"));
+}
+
+#[test]
+fn a_reused_roughness_image_is_named_as_it_is_on_disk() {
+    let fixture = archive_with_extra(Vec::new());
+    let source = "Data/Test/synthetic_ddna.dds";
+    let requested =
+        texture_relative_path(&fixture.p4k, source, TextureFlavor::Roughness, 0, TextureContainer::Png);
+    let existing = on_disk(&requested.replace("Data/Test", "Data/TEST"));
+    let (reference, _) = export_ddna_roughness_asset_with_status(
+        &mut OutputFiles::new(), &fixture.p4k, &mut HashMap::new(), &mut HashMap::new(), &mut RoughnessCache::new(),
+        source, 0, Some(&existing), TextureContainer::Png,
+    );
+    assert_eq!(Some(&reference.unwrap().export_path), existing.values().next());
+}
+
+#[test]
+fn a_reused_mesh_is_named_as_it_is_on_disk() {
+    let fixture = archive_with_extra(Vec::new());
+    let existing = on_disk("Data/objects/part_LOD0.blend");
+    let mesh = write_mesh_asset(
+        &mut OutputFiles::new(), &fixture.p4k, "Data/Objects/part.cgf", "Data/Objects/part_LOD0.blend".into(), None,
+        &[], 0, ExportFormat::Blend, Some(&existing), false,
+    );
+    assert_eq!(mesh.unwrap(), "Data/objects/part_LOD0.blend");
+
+    // An older package's manifest may name the interior files in another case.
+    let mut existing = existing;
+    existing.extend(on_disk("Data/objects/part_TEX0.materials.json"));
+    let older = ExistingInteriorAssetMap::from([(
+        "key".to_string(),
+        ("Data/Objects/part_LOD0.blend".to_string(), Some("Data/Objects/part_TEX0.materials.json".to_string())),
+    )]);
+    assert_eq!(
+        existing_interior_asset_paths(Some(&older), Some(&existing), "key"),
+        Some(("Data/objects/part_LOD0.blend".into(), Some("Data/objects/part_TEX0.materials.json".into()))),
+    );
+}
+
+#[test]
+fn a_material_sidecar_names_itself_as_it_is_stored() {
+    let mut files = files_with_lower_case_folder();
+    let requested = "Data/Test/part_TEX0.materials.json".to_string();
+    let value = serde_json::json!({ "normalized_export_relative_path": requested });
+    let path = insert_material_sidecar(&mut files, requested, "Data/Test/part.mtl".into(), value);
+    let stored: serde_json::Value = serde_json::from_slice(&files.get(&path).unwrap()).unwrap();
+    assert_eq!(path, "Data/test/part_TEX0.materials.json");
+    assert_eq!(stored["normalized_export_relative_path"], path);
+}

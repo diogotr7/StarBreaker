@@ -1,5 +1,5 @@
 //! Entity discovery and bundled/decomposed export CLI commands.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -68,9 +68,9 @@ pub(crate) fn should_write_ui_only_decomposed_file(relative_path: &str) -> bool 
     normalized.starts_with("data/ui/") || normalized.ends_with("/scene.json")
 }
 
-pub(crate) fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<HashSet<String>> {
+pub(crate) fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<starbreaker_3d::ExistingAssetPaths> {
     let data_root = starbreaker_common::export_path::directory(output_root, "Data", false)?;
-    let mut existing = HashSet::new();
+    let mut existing = starbreaker_3d::ExistingAssetPaths::new();
     if !data_root.exists() {
         return Ok(existing);
     }
@@ -111,12 +111,11 @@ pub(crate) fn collect_existing_decomposed_assets(output_root: &Path, p4k: &Mappe
                     ))
                 })?
                 .to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase();
+                .replace('\\', "/");
             if !existing_asset_matches_source_mtime(&path, p4k, &relative)? {
                 continue;
             }
-            existing.insert(relative);
+            existing.insert(relative.to_ascii_lowercase(), relative);
         }
     }
 
@@ -228,6 +227,37 @@ mod tests {
 
     fn exported(relative_path: &str, kind: starbreaker_3d::ExportedFileKind) -> starbreaker_3d::ExportedFile {
         starbreaker_3d::ExportedFile { relative_path: relative_path.into(), bytes: Vec::new(), kind }
+    }
+
+    /// An archive with one empty stored entry; only its directory is read.
+    fn archive_with_entry(path: &std::path::Path, name: &str) -> starbreaker_p4k::MappedP4k {
+        let mut entry = [0u8; 46];
+        entry[..4].copy_from_slice(b"PK\x01\x02");
+        entry[28..30].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        let mut end = [0u8; 22];
+        end[..4].copy_from_slice(b"PK\x05\x06");
+        end[8] = 1;
+        end[10] = 1;
+        end[12..16].copy_from_slice(&((entry.len() + name.len()) as u32).to_le_bytes());
+        std::fs::write(path, [&entry[..], name.as_bytes(), &end[..]].concat()).unwrap();
+        starbreaker_p4k::MappedP4k::open(path).unwrap()
+    }
+
+    /// WOR-3245: the exporter names a reused file in `scene.json` as it is on disk.
+    #[test]
+    fn existing_assets_keep_their_case_on_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let p4k = archive_with_entry(&temp.path().join("source.p4k"), "Data\\textures\\lights\\Lamp.dds");
+        let on_disk = "Data/Textures/lights/Lamp_TEX4.png";
+        let file = temp.path().join(on_disk);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"lamp").unwrap();
+        super::apply_source_mtime(&file, &p4k, on_disk).unwrap();
+
+        let existing = super::collect_existing_decomposed_assets(temp.path(), &p4k).unwrap();
+        assert_eq!(existing, [(on_disk.to_ascii_lowercase(), on_disk.to_string())].into());
+        let read = super::read_reusable_decomposed_asset(temp.path(), &existing, "Data/textures/lights/Lamp_TEX4.png");
+        assert_eq!(read.as_deref(), Some(b"lamp".as_slice()));
     }
 
     /// WOR-2489: a material sidecar holds more than its source `.mtl` (the shader
@@ -373,14 +403,12 @@ fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>) -> Str
 
 pub(crate) fn read_reusable_decomposed_asset(
     output_root: &Path,
-    reusable_asset_paths: &HashSet<String>,
+    reusable_asset_paths: &starbreaker_3d::ExistingAssetPaths,
     relative_path: &str,
 ) -> Option<Vec<u8>> {
     let key = relative_path.replace('\\', "/").to_ascii_lowercase();
-    if !reusable_asset_paths.contains(&key) {
-        return None;
-    }
-    let path = starbreaker_common::export_path::file(output_root, relative_path, false).ok()?;
+    let on_disk = reusable_asset_paths.get(&key)?;
+    let path = starbreaker_common::export_path::file(output_root, on_disk, false).ok()?;
     std::fs::read(path).ok()
 }
 

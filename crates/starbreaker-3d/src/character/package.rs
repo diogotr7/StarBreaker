@@ -65,7 +65,7 @@
 use serde_json::json;
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use super::customization::{
     MaterialLookup, customizable_materials, exported_parameters, exported_texture_slots, resolve_chf_materials,
@@ -184,7 +184,6 @@ fn export_package(
     existing: Option<&HashMap<String, String>>,
 ) -> Result<DecomposedExport, CharacterError> {
     let outfit_only = existing.is_some();
-    let existing_paths: Option<HashSet<String>> = existing.map(|e| e.keys().cloned().collect());
     let chf = starbreaker_chf::ChfFile::from_chf(chf_bytes)?
         .parse()
         .map_err(|e| CharacterError::Chf(e.into()))?;
@@ -324,7 +323,7 @@ fn export_package(
         crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None,
             PngCache::new(), Default::default(), Default::default(), &mut |_| None)
     } else {
-        write_decomposed_export_blend(db, p4k, input, opts, None, existing_paths.as_ref(), None, None)
+        write_decomposed_export_blend(db, p4k, input, opts, None, existing, None, None)
     }.map_err(|e| CharacterError::Customization(format!("package export: {e}")))?;
     let outfit_block = |rig: &super::shared::CharacterRig| {
         let mut block = outfit.scene_block(head_covered, &covered_objects);

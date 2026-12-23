@@ -80,7 +80,7 @@ fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
         assert!(path.ends_with("_TEX0.dds"));
         assert!(files.get(&path).unwrap().starts_with(b"DDS "));
         assert!(png.is_empty());
-        let existing = HashSet::from([path.to_ascii_lowercase()]);
+        let existing = ExistingAssetPaths::from([(path.to_ascii_lowercase(), path.clone())]);
         files = OutputFiles::new();
         cache.clear();
         assert_eq!(
@@ -121,7 +121,7 @@ fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
         .unwrap();
         assert!(path.ends_with(".png"));
         assert_eq!(files.get(&path).unwrap(), expected);
-        let existing = HashSet::from([path.to_ascii_lowercase()]);
+        let existing = ExistingAssetPaths::from([(path.to_ascii_lowercase(), path.clone())]);
         files = OutputFiles::new();
         cache.clear();
         assert_eq!(
@@ -227,7 +227,7 @@ fn smoothness_ref_and_prewarm_do_not_decode_or_encode_png() {
         files.get(&reference.export_path),
         Some(package_bytes)
     );
-    let existing = HashSet::from([reference.export_path.to_ascii_lowercase()]);
+    let existing = ExistingAssetPaths::from([(reference.export_path.to_ascii_lowercase(), reference.export_path.clone())]);
     files = OutputFiles::new();
     tc.clear();
     sc.clear();
@@ -375,7 +375,7 @@ fn smoothness_size_mismatch_preserves_png_roughness_fallback() {
         Some(&expected.package_bytes)
     );
     assert!(status.smoothness_mean.is_some());
-    let existing = HashSet::from([reference.export_path.to_ascii_lowercase()]);
+    let existing = ExistingAssetPaths::from([(reference.export_path.to_ascii_lowercase(), reference.export_path.clone())]);
     files = OutputFiles::new();
     tc.clear();
     sc.clear();

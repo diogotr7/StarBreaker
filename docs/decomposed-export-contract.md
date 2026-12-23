@@ -2284,6 +2284,7 @@ Other fields of the table:
 
 - Source game paths are normalized to forward slashes and kept beneath canonical `Data/...` paths rooted at the export directory.
 - Case is canonicalized from the actual P4k entry when possible so `Objects` and `objects` do not create duplicate export trees.
+- A manifest path has the exact case of the file on disk, also for a file reused from an earlier export in the same folder (WOR-3245).
 - Canonical textures preserve the original game-relative location whenever a direct source texture exists.
 - Generated mesh and sidecar paths remain stable for the same source geometry or material path.
 

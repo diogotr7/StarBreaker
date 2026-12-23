@@ -606,7 +606,7 @@ pub fn socpaks_to_decomposed_blend_reusing_assets<F>(
     socpak_paths: &[String],
     export_name: &str,
     opts: &ExportOptions,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
     progress: &mut F,
 ) -> Result<DecomposedExport, Error>

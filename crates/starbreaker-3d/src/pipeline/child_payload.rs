@@ -256,13 +256,13 @@ pub(crate) fn load_child_payload_asset(
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
 ) -> Option<LoadedChildPayload> {
     if mesh_opts.kind == ExportKind::Decomposed {
         if let Some(geometry_path) = child.geometry_path.as_deref() {
             if let Some(mesh_asset_path) = decomposed_mesh_asset_path(p4k, geometry_path) {
                 if existing_asset_paths
-                    .is_some_and(|paths| paths.contains(&mesh_asset_path.to_ascii_lowercase()))
+                    .is_some_and(|paths| paths.contains_key(&mesh_asset_path.to_ascii_lowercase()))
                 {
                     let material_path = child.material_path.as_deref().unwrap_or("");
                     let (nmc, materials) = load_nmc_and_material(p4k, geometry_path, material_path);
@@ -337,7 +337,7 @@ pub(crate) fn load_child_payloads(
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
 ) -> Vec<crate::types::EntityPayload> {
     use rayon::prelude::*;
 

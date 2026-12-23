@@ -276,7 +276,7 @@ fn variant_material_layout_identity() {
         ui_bindings: vec![],
     };
     let export = |input, published: &HashMap<String, Vec<u8>>| {
-        let paths = published.keys().map(|p| p.to_ascii_lowercase()).collect();
+        let paths = published.keys().map(|p| (p.to_ascii_lowercase(), p.clone())).collect();
         write_decomposed_export_blend(
             &db, &fixture.p4k, input, &opts, None, Some(&paths), None,
             Some(&|path| published.get(path).cloned()),

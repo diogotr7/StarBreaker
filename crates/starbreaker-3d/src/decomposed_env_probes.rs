@@ -6,11 +6,11 @@
 //! order (+X, -X, +Y, -Y, +Z, -Z), each face in stored row order
 //! ([`CUBE_LAYOUT`]). Cube bytes come from the probe's socpak when it holds them,
 //! else from the P4k.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use starbreaker_p4k::MappedP4k;
 
-use super::{OutputFiles, float_rgb_to_exr, insert_binary_file, normalize_source_path, replace_extension};
+use super::{ExistingAssetPaths, OutputFiles, existing_asset, float_rgb_to_exr, insert_binary_file, normalize_source_path, replace_extension};
 use crate::error::Error;
 use crate::socpak::environment_probe::{EnvironmentProbe, diffuse_sibling};
 
@@ -25,7 +25,7 @@ pub(crate) fn probe_record(
     probe: &EnvironmentProbe,
     files: &mut OutputFiles,
     p4k: &MappedP4k,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     cache: &mut CubeCache,
 ) -> Result<serde_json::Value, Error> {
     let mut value = serde_json::to_value(probe)?;
@@ -46,7 +46,7 @@ pub(crate) fn probe_record(
 fn export_cube(
     files: &mut OutputFiles,
     p4k: &MappedP4k,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     cache: &mut CubeCache,
     source: &str,
     socpak_bytes: Option<&[u8]>,
@@ -55,11 +55,8 @@ fn export_cube(
         return hit.clone();
     }
     let exr_path = replace_extension(&normalize_source_path(p4k, source), ".exr");
-    let result = if existing_asset_paths.is_some_and(|paths| paths.contains(&exr_path.to_ascii_lowercase())) {
-        Some(exr_path)
-    } else {
-        cube_exr(p4k, source, socpak_bytes).map(|exr| insert_binary_file(files, exr_path, exr))
-    };
+    let result = existing_asset(existing_asset_paths, &exr_path)
+        .or_else(|| cube_exr(p4k, source, socpak_bytes).map(|exr| insert_binary_file(files, exr_path, exr)));
     if result.is_none() {
         log::warn!("environment probe cube '{source}' not exported: missing, unreadable, or not a BC6H cube");
     }

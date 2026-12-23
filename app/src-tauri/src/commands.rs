@@ -1261,7 +1261,7 @@ fn write_decomposed_file(
     file: &starbreaker_3d::ExportedFile,
     file_path: &Path,
     overwrite_existing_assets: bool,
-    export_session_asset_paths: Option<&Mutex<HashSet<String>>>,
+    export_session_asset_paths: Option<&Mutex<starbreaker_3d::ExistingAssetPaths>>,
     p4k: &MappedP4k,
 ) -> Result<DecomposedWriteOutcome, AppError> {
     let reusable_key = file
@@ -1270,7 +1270,8 @@ fn write_decomposed_file(
         .then(|| file.relative_path.replace('\\', "/").to_ascii_lowercase());
     if let (Some(session_assets), Some(key)) = (export_session_asset_paths, reusable_key.as_deref()) {
         let mut session_assets = session_assets.lock().unwrap();
-        if session_assets.contains(key) {
+        // Another package wrote it under another case: this package's manifest names its own, so write that too.
+        if session_assets.get(key) == Some(&file.relative_path) {
             return Ok(DecomposedWriteOutcome::SkippedExisting);
         }
         if file_path.exists() {
@@ -1283,13 +1284,13 @@ fn write_decomposed_file(
             if should_skip_existing_decomposed_asset(file, overwrite_existing_assets)
                 && existing_asset_matches_source_mtime(file_path, p4k, &file.relative_path)?
             {
-                session_assets.insert(key.to_string());
+                session_assets.insert(key.to_string(), file.relative_path.clone());
                 return Ok(DecomposedWriteOutcome::SkippedExisting);
             }
         }
         std::fs::write(file_path, &file.bytes)?;
         apply_source_mtime(file_path, p4k, &file.relative_path)?;
-        session_assets.insert(key.to_string());
+        session_assets.insert(key.to_string(), file.relative_path.clone());
         return Ok(DecomposedWriteOutcome::Written);
     }
 
@@ -1311,9 +1312,9 @@ fn write_decomposed_file(
     Ok(DecomposedWriteOutcome::Written)
 }
 
-fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<HashSet<String>, AppError> {
+fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<starbreaker_3d::ExistingAssetPaths, AppError> {
     let data_root = output_root.join("Data");
-    let mut existing = HashSet::new();
+    let mut existing = starbreaker_3d::ExistingAssetPaths::new();
     if !data_root.exists() {
         return Ok(existing);
     }
@@ -1349,12 +1350,11 @@ fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Re
                     ))
                 })?
                 .to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase();
+                .replace('\\', "/");
             if !existing_asset_matches_source_mtime(&path, p4k, &relative)? {
                 continue;
             }
-            existing.insert(relative);
+            existing.insert(relative.to_ascii_lowercase(), relative);
         }
     }
 
@@ -1523,14 +1523,12 @@ fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>) -> Str
 
 fn read_reusable_decomposed_asset(
     output_root: &Path,
-    reusable_asset_paths: &HashSet<String>,
+    reusable_asset_paths: &starbreaker_3d::ExistingAssetPaths,
     relative_path: &str,
 ) -> Option<Vec<u8>> {
     let key = relative_path.replace('\\', "/").to_ascii_lowercase();
-    if !reusable_asset_paths.contains(&key) {
-        return None;
-    }
-    let path = starbreaker_common::export_path::file(output_root, relative_path, false).ok()?;
+    let on_disk = reusable_asset_paths.get(&key)?;
+    let path = starbreaker_common::export_path::file(output_root, on_disk, false).ok()?;
     std::fs::read(path).ok()
 }
 
@@ -1841,7 +1839,7 @@ pub async fn export_socpaks(
                     )?;
                     if file.kind.is_reusable_asset() {
                         if let Some(existing) = existing.as_mut() {
-                            existing.insert(file.relative_path.to_ascii_lowercase());
+                            existing.insert(file.relative_path.to_ascii_lowercase(), file.relative_path.clone());
                         }
                     }
                     let written = file_index + 1;
@@ -1994,7 +1992,7 @@ pub async fn start_export(
     {
         Arc::new(collect_existing_decomposed_assets(Path::new(&request.output_dir), &p4k)?)
     } else {
-        Arc::new(HashSet::new())
+        Arc::new(HashMap::new())
     };
     let existing_interior_assets = if kind == starbreaker_3d::ExportKind::Decomposed
         && !request.overwrite_existing_assets
@@ -2003,7 +2001,7 @@ pub async fn start_export(
     } else {
         Arc::new(HashMap::new())
     };
-    let export_session_asset_paths = Arc::new(Mutex::new(HashSet::new()));
+    let export_session_asset_paths = Arc::new(Mutex::new(HashMap::new()));
     let opts = starbreaker_3d::ExportOptions {
         kind,
         format,
@@ -2195,9 +2193,9 @@ fn export_single(
     overwrite_existing_assets: bool,
     object_type_dir: Option<&str>,
     progress: Option<&Progress>,
-    existing_asset_paths: &HashSet<String>,
+    existing_asset_paths: &starbreaker_3d::ExistingAssetPaths,
     existing_interior_assets: &HashMap<String, (String, Option<String>)>,
-    export_session_asset_paths: &Mutex<HashSet<String>>,
+    export_session_asset_paths: &Mutex<starbreaker_3d::ExistingAssetPaths>,
 ) -> Result<(), AppError> {
     let record = db
         .record_by_id(record_id)
@@ -2208,10 +2206,10 @@ fn export_single(
         opts.kind == starbreaker_3d::ExportKind::Decomposed && !overwrite_existing_assets;
     let reusable_asset_paths = if use_reusable_assets {
         let mut paths = existing_asset_paths.clone();
-        paths.extend(export_session_asset_paths.lock().unwrap().iter().cloned());
+        paths.extend(export_session_asset_paths.lock().unwrap().clone());
         paths
     } else {
-        HashSet::new()
+        HashMap::new()
     };
     let existing_asset_loader = |relative_path: &str| {
         read_reusable_decomposed_asset(output_path, &reusable_asset_paths, relative_path)

@@ -57,7 +57,7 @@ pub use pipeline::{
     EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
 pub use types::Mesh;
-pub use decomposed::package_scene_path;
+pub use decomposed::{ExistingAssetPaths, package_scene_path};
 
 pub(crate) const NATIVE_LAYOUT_MARKER: &str = "__m1-";
 pub(crate) const NATIVE_LAYOUT_DIGITS: usize = 24;

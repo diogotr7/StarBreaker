@@ -56,6 +56,12 @@ pub(crate) struct DecomposedInput {
     pub landing: Option<serde_json::Value>,
 }
 
+/// The files already in the export folder that this export may reuse:
+/// export-root-relative path in lower case → the path as it is on disk.
+/// A manifest must name the second one: the game's own paths differ in case,
+/// and a case-sensitive file system does not find a file by another case.
+pub type ExistingAssetPaths = HashMap<String, String>;
+
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1137,7 +1143,7 @@ pub(crate) fn write_decomposed_export(
     input: DecomposedInput,
     opts: &ExportOptions,
     progress: Option<&Progress>,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     existing_interior_assets: Option<&ExistingInteriorAssetMap>,
     png_cache: PngCache,
     roughness_cache: RoughnessCache,
@@ -1614,11 +1620,7 @@ pub(crate) fn write_decomposed_export(
         // point — and in the same child order — the serial path used, keeping
         // output byte-identical.
         let (mut ui_bindings, ui_file_records) = std::mem::take(&mut precomputed_child_ui[index]);
-        for (export_path, png_bytes) in ui_file_records {
-            if !files.contains_key(&export_path) {
-                insert_binary_file(&mut files, export_path, png_bytes);
-            }
-        }
+        store_ui_images(&mut files, &mut ui_bindings, ui_file_records);
         write_holo_card_sidecars(
             &mut ui_bindings, &mut files, p4k, &mut png_cache, &mut texture_cache,
             &mut ddna_status_cache, &mut roughness_cache, &palettes_manifest_path, opts,
@@ -1951,13 +1953,18 @@ pub(crate) fn write_decomposed_export(
                             )
                         }
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
-                    let reuse_existing_mesh_asset = (files.contains_key(&requested_mesh_asset)
-                        || existing_asset_paths.is_some_and(|paths| paths.contains(&requested_mesh_asset.to_ascii_lowercase())))
-                        && requested_material_sidecar
-                            .as_ref()
-                            .is_none_or(|requested_path| material_sidecar.as_deref() == Some(requested_path.as_str()));
-                    let mesh_asset = if reuse_existing_mesh_asset {
-                        requested_mesh_asset
+                    let reusable_mesh_asset = if files.contains_key(&requested_mesh_asset) {
+                        Some(requested_mesh_asset.clone())
+                    } else {
+                        existing_asset(existing_asset_paths, &requested_mesh_asset)
+                    }
+                    .filter(|_| {
+                        requested_material_sidecar.as_deref().is_none_or(|requested| {
+                            material_sidecar.as_deref().is_some_and(|path| path.eq_ignore_ascii_case(requested))
+                        })
+                    });
+                    let mesh_asset = if let Some(reusable) = reusable_mesh_asset {
+                        reusable
                     } else {
                         write_mesh_asset(
                             &mut files,
@@ -1999,11 +2006,7 @@ pub(crate) fn write_decomposed_export(
                 material_sidecar.as_deref(),
             );
 
-            for (export_path, png_bytes) in file_records {
-                if !files.contains_key(&export_path) {
-                    insert_binary_file(&mut files, export_path, png_bytes);
-                }
-            }
+            store_ui_images(&mut files, &mut ui_bindings, file_records);
             write_holo_card_sidecars(
                 &mut ui_bindings, &mut files, p4k, &mut png_cache, &mut texture_cache,
                 &mut ddna_status_cache, &mut roughness_cache, &palettes_manifest_path, opts,
@@ -2045,52 +2048,10 @@ pub(crate) fn write_decomposed_export(
                     if let Some(cached) = gobo_export_cache.get(src) {
                         return cached.clone();
                     }
-                    let result = (|| {
-                        let normalized = normalize_source_path(p4k, src);
-                        let exr_path = replace_extension(&normalized, ".exr");
-                        if existing_asset_paths
-                            .is_some_and(|paths| paths.contains(&exr_path.to_ascii_lowercase()))
-                        {
-                            return Some(exr_path);
-                        }
-
-                        // Try HDR EXR export first (for BC6H gobos with values >1.0)
-                        if let Some(exr_data) = export_gobo_as_exr(p4k, src, opts.texture_mip) {
-                            return Some(insert_binary_file(&mut files, exr_path, exr_data));
-                        }
-
-                        // Fall back to standard PNG export (for SDR or unsupported formats)
-                        if export_texture_asset(
-                            &mut files,
-                            p4k,
-                            &mut png_cache,
-                            &mut texture_cache,
-                            src,
-                            TextureFlavor::Generic,
-                            opts.texture_mip,
-                            existing_asset_paths,
-                            TextureContainer::Png,
-                        )
-                        .is_some()
-                        {
-                            return Some(texture_relative_path(
-                                p4k,
-                                src,
-                                TextureFlavor::Generic,
-                                opts.texture_mip,
-                                TextureContainer::Png,
-                            ));
-                        }
-
-                        // Both EXR and PNG failed. Log a warning and use white PNG fallback.
-                        log::warn!(
-                            "Failed to export projector texture '{}' (EXR and PNG both failed). Using white PNG fallback.",
-                            src
-                        );
-                        let fallback_path = replace_extension(&normalized, ".png");
-                        let fallback_png = create_white_png_fallback();
-                        Some(insert_binary_file(&mut files, fallback_path, fallback_png))
-                    })();
+                    let result = projector_texture::export(
+                        &mut files, p4k, &mut png_cache, &mut texture_cache, src, opts.texture_mip,
+                        existing_asset_paths,
+                    );
                     gobo_export_cache.insert(src.to_string(), result.clone());
                     result
                 })
@@ -2735,13 +2696,11 @@ fn write_mesh_asset(
     bones: &[Bone],
     lod_level: u32,
     format: ExportFormat,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     include_physics: bool,
 ) -> Result<String, Error> {
-    if existing_asset_paths
-        .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
-    {
-        return Ok(requested_path);
+    if let Some(existing) = existing_asset(existing_asset_paths, &requested_path) {
+        return Ok(existing);
     }
     // The GLB decomposed format writes the per-mesh GLB
     // (untextured, material names preserved for sidecar slot mapping);
@@ -2829,7 +2788,7 @@ fn write_material_sidecar(
     materials: &MtlFile,
     original_indices: &[u32],
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     mtl_cache: &mut MtlCache,
     texture_container: TextureContainer,
     shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
@@ -2857,7 +2816,7 @@ fn write_holo_card_sidecars(
     roughness_cache: &mut RoughnessCache,
     palettes_manifest_path: &str,
     opts: &ExportOptions,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     mtl_cache: &mut MtlCache,
     mut shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
 ) {
@@ -2913,7 +2872,7 @@ fn write_material_sidecar_with(
     materials: &MtlFile,
     original_indices: &[u32],
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     mtl_cache: &mut MtlCache,
     texture_container: TextureContainer,
     shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
@@ -2941,12 +2900,18 @@ fn write_material_sidecar_with(
     // `insert_canonical` gives it its own path.
     let past_source = load_mtl_cached(p4k, mtl_cache, &source_material_path)
         .is_some_and(|source| sidecar_original_indices.iter().any(|&i| i as usize >= source.materials.len()));
-    if !past_source
-        && (files.contains_key(&relative_path)
-            || (reuse_existing && existing_asset_set_contains(existing_asset_paths, &relative_path)))
-    {
-        files.material_sidecar_sources.insert(relative_path.clone(), source_material_path);
-        return relative_path;
+    let reusable = if past_source {
+        None
+    } else if files.contains_key(&relative_path) {
+        Some(relative_path.clone())
+    } else if reuse_existing {
+        existing_asset(existing_asset_paths, &relative_path)
+    } else {
+        None
+    };
+    if let Some(path) = reusable {
+        files.material_sidecar_sources.insert(path.clone(), source_material_path);
+        return path;
     }
     let extracted = sidecar_materials
         .materials
@@ -2990,8 +2955,12 @@ fn insert_material_sidecar(
     files: &mut OutputFiles,
     relative_path: String,
     source_material_path: String,
-    value: serde_json::Value,
+    mut value: serde_json::Value,
 ) -> String {
+    let relative_path = files.canonicalize_case(&relative_path);
+    if let Some(own_path) = value.get_mut("normalized_export_relative_path") {
+        *own_path = relative_path.as_str().into();
+    }
     let path = insert_json_file(files, relative_path, value);
     files.material_sidecar_sources.insert(path.clone(), source_material_path);
     path
@@ -3105,7 +3074,7 @@ fn extract_material_entry(
     roughness_cache: &mut RoughnessCache,
     material: &SubMaterial,
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     mtl_cache: &mut MtlCache,
     source_material_path: &str,
     texture_container: TextureContainer,
@@ -3643,7 +3612,7 @@ fn build_slot_export_value(
     material: &SubMaterial,
     source_material_path: &str,
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     ddna_smoothness_sources: &HashSet<String>,
     texture_container: TextureContainer,
 ) -> serde_json::Value {
@@ -3768,7 +3737,7 @@ fn generated_ui_texture_for_binding(
     binding: &SemanticTextureBinding,
     _source_material_path: &str,
     _texture_mip: u32,
-    _existing_asset_paths: Option<&HashSet<String>>,
+    _existing_asset_paths: Option<&ExistingAssetPaths>,
 ) -> Option<GeneratedUiTexture> {
     if !binding.is_virtual || binding.role != TextureSemanticRole::RenderToTexture {
         return None;
@@ -4263,7 +4232,7 @@ fn export_texture_asset(
     source_path: &str,
     flavor: TextureFlavor,
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     texture_container: TextureContainer,
 ) -> Option<String> {
     let normalized_source = normalize_source_path(p4k, source_path);
@@ -4276,13 +4245,8 @@ fn export_texture_asset(
         if let Some(bytes) = load_texture_dds(p4k, source_path, flavor, texture_mip) {
             let path =
                 texture_relative_path(p4k, source_path, flavor, texture_mip, TextureContainer::Dds);
-            let stored = if existing_asset_paths
-                .is_some_and(|paths| paths.contains(&path.to_ascii_lowercase()))
-            {
-                path
-            } else {
-                insert_binary_file(files, path, bytes)
-            };
+            let stored = existing_asset(existing_asset_paths, &path)
+                .unwrap_or_else(|| insert_binary_file(files, path, bytes));
             texture_cache.insert(cache_key, stored.clone());
             return Some(stored);
         }
@@ -4290,11 +4254,9 @@ fn export_texture_asset(
 
     let requested_path =
         texture_relative_path(p4k, source_path, flavor, texture_mip, TextureContainer::Png);
-    if existing_asset_paths
-        .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
-    {
-        texture_cache.insert(cache_key, requested_path.clone());
-        return Some(requested_path);
+    if let Some(existing) = existing_asset(existing_asset_paths, &requested_path) {
+        texture_cache.insert(cache_key, existing.clone());
+        return Some(existing);
     }
 
     let bytes = match flavor {
@@ -4494,7 +4456,7 @@ fn finalize_palette_records(
     png_cache: &mut PngCache,
     texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     texture_container: TextureContainer,
 ) {
     for record in records.values_mut() {
@@ -4629,11 +4591,12 @@ fn requested_material_source_path(
     normalize_source_path(p4k, &request)
 }
 
-fn existing_asset_set_contains(
-    existing_asset_paths: Option<&HashSet<String>>,
+/// The on-disk path of a file this export may reuse, found in any case.
+fn existing_asset(
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     relative_path: &str,
-) -> bool {
-    existing_asset_paths.is_some_and(|paths| paths.contains(&relative_path.to_ascii_lowercase()))
+) -> Option<String> {
+    existing_asset_paths?.get(&relative_path.to_ascii_lowercase()).cloned()
 }
 
 pub(crate) fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>) -> String {
@@ -4646,19 +4609,16 @@ pub(crate) fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&s
 
 fn existing_interior_asset_paths(
     existing_interior_assets: Option<&ExistingInteriorAssetMap>,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     lookup_key: &str,
 ) -> Option<(String, Option<String>)> {
     let (mesh_asset, material_sidecar) = existing_interior_assets?.get(lookup_key)?;
-    if !existing_asset_set_contains(existing_asset_paths, mesh_asset) {
-        return None;
-    }
-    if let Some(sidecar) = material_sidecar.as_deref() {
-        if !existing_asset_set_contains(existing_asset_paths, sidecar) {
-            return None;
-        }
-    }
-    Some((mesh_asset.clone(), material_sidecar.clone()))
+    let mesh_asset = existing_asset(existing_asset_paths, mesh_asset)?;
+    let material_sidecar = match material_sidecar {
+        Some(sidecar) => Some(existing_asset(existing_asset_paths, sidecar)?),
+        None => None,
+    };
+    Some((mesh_asset, material_sidecar))
 }
 
 fn reusable_interior_asset_paths(
@@ -4667,12 +4627,10 @@ fn reusable_interior_asset_paths(
     lod_level: u32,
     texture_mip: u32,
     format: ExportFormat,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
 ) -> Option<(String, Option<String>)> {
     let mesh_asset = mesh_asset_relative_path(p4k, &entry.cgf_path, &entry.name, lod_level, format);
-    if !existing_asset_set_contains(existing_asset_paths, &mesh_asset) {
-        return None;
-    }
+    let mesh_asset = existing_asset(existing_asset_paths, &mesh_asset)?;
 
     let material_source = normalize_material_source_for_manifest(
         p4k,
@@ -4680,11 +4638,8 @@ fn reusable_interior_asset_paths(
     );
     let material_sidecar =
         material_sidecar_relative_path(p4k, &material_source, &entry.name, texture_mip);
-    if existing_asset_set_contains(existing_asset_paths, &material_sidecar) {
-        Some((mesh_asset, Some(material_sidecar)))
-    } else {
-        None
-    }
+    let material_sidecar = existing_asset(existing_asset_paths, &material_sidecar)?;
+    Some((mesh_asset, Some(material_sidecar)))
 }
 
 fn mesh_asset_extension(format: ExportFormat) -> &'static str {
@@ -5190,6 +5145,21 @@ pub(crate) fn insert_json_file(
 ) -> String {
     let bytes = serde_json::to_vec_pretty(&value).unwrap_or_else(|_| b"{}".to_vec());
     files.insert_canonical(requested_path, bytes)
+}
+
+/// Stores the rendered screen images and points each binding at the path its
+/// image was stored under, which can differ from the requested one in case.
+fn store_ui_images(files: &mut OutputFiles, bindings: &mut [UiBinding], images: Vec<(String, Vec<u8>)>) {
+    for (requested_path, png_bytes) in images {
+        let path = files.canonicalize_case(&requested_path);
+        // The first image of a path wins.
+        let stored = if files.contains_key(&path) { path } else { insert_binary_file(files, path, png_bytes) };
+        for binding in bindings.iter_mut() {
+            if binding.generated_image_path.as_ref() == Some(&requested_path) {
+                binding.generated_image_path = Some(stored.clone());
+            }
+        }
+    }
 }
 
 pub(crate) fn insert_binary_file(files: &mut OutputFiles, requested_path: String, bytes: Vec<u8>) -> String {
@@ -5846,7 +5816,7 @@ pub(crate) fn prewarm_decomposed_textures(
     assets: &[(MtlFile, String, String)],
     texture_mip: u32,
     texture_container: TextureContainer,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
 ) -> (PngCache, MtlCache, Vec<String>) {
     // Resolve source materials + collect keys serially (cheap .mtl parses,
     // deduped via a local mtl cache). Texture DECODE is the expensive part and
@@ -5911,7 +5881,7 @@ pub(crate) fn prewarm_decomposed_textures(
             !existing_asset_paths.is_some_and(|paths| {
                 // The PNG cache is consulted only on the writer's PNG path, so
                 // the skip key is the PNG one for either container.
-                paths.contains(
+                paths.contains_key(
                     &texture_relative_path(p4k, path, *flavor, texture_mip, TextureContainer::Png)
                         .to_ascii_lowercase(),
                 )
@@ -6059,7 +6029,7 @@ fn export_ddna_roughness_asset_with_status(
     roughness_cache: &mut RoughnessCache,
     source_path: &str,
     texture_mip: u32,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&ExistingAssetPaths>,
     texture_container: TextureContainer,
 ) -> (Option<TextureExportRef>, TextureDerivationStatus) {
     let Some(_) = ddna_texture_identity(source_path) else {
@@ -6150,13 +6120,9 @@ fn export_ddna_roughness_asset_with_status(
             let roughness_mean = loaded.roughness_mean;
             let stored_path = if let Some(cached_path) = texture_cache.get(&cache_key) {
                 cached_path.clone()
-            } else if existing_asset_paths
-                .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
-            {
-                texture_cache.insert(cache_key, requested_path.clone());
-                requested_path
             } else {
-                let stored_path = insert_binary_file(files, requested_path, loaded.package_bytes);
+                let stored_path = existing_asset(existing_asset_paths, &requested_path)
+                    .unwrap_or_else(|| insert_binary_file(files, requested_path, loaded.package_bytes));
                 texture_cache.insert(cache_key, stored_path.clone());
                 stored_path
             };
@@ -7323,9 +7289,9 @@ mod tests {
             "Data/Objects/Ships/Test/part_cdf/part.cga",
         ] {
             for (first, second) in [(cga, cdf), (cdf, cga)] {
-                let existing: HashSet<String> = [path(first).to_ascii_lowercase()].into();
-                assert!(existing_asset_set_contains(Some(&existing), &path(first)), "{first} reuses its own asset");
-                assert!(!existing_asset_set_contains(Some(&existing), &path(second)), "{second} after {first}: {}", path(second));
+                let existing = ExistingAssetPaths::from([(path(first).to_ascii_lowercase(), path(first))]);
+                assert!(existing_asset(Some(&existing), &path(first)).is_some(), "{first} reuses its own asset");
+                assert!(existing_asset(Some(&existing), &path(second)).is_none(), "{second} after {first}: {}", path(second));
             }
         }
         assert_eq!(path("Data/Objects/Ships/Test/part.cga"), "Data/Objects/Ships/Test/part_LOD0.glb", "a model's path is unchanged");
@@ -9864,6 +9830,13 @@ mod holo_card;
 
 #[path = "decomposed_env_probes.rs"]
 mod env_probes;
+
+#[path = "decomposed_projector_texture.rs"]
+mod projector_texture;
+
+#[cfg(test)]
+#[path = "decomposed_path_case_tests.rs"]
+mod path_case_tests;
 
 #[cfg(test)]
 #[path = "decomposed_texture_tests.rs"]
