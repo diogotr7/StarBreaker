@@ -1308,6 +1308,28 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertEqual(capture["target_frame"], 36.5)
         self.assertEqual(capture["anchor_frame"], 36.5)
 
+    def test_retract_ends_at_the_last_key_when_doors_open_and_shut_again(self) -> None:
+        """Reliant: the bay doors start shut, open for the gear, and shut again."""
+        shut, wide = [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
+
+        def _snap_last(tag: str) -> tuple[float, ...]:
+            door = self._make_object("bay_door", (0.0, 0.0, 0.0))
+            fragment = {"fragment": "Landing_Gear", "frag_tags": [tag], "animations": [{"name": "gear"}]}
+            channel = {"rotation": [shut, wide, shut], "rotation_time": [0.0, 30.0, 60.0]}
+            clip = {"name": "gear", "fragments": [fragment], "bones": {"0x00000001": channel}}
+            bind = self._bind_data((0.0, 0.0, 0.0))
+            with patch.object(
+                self.package_ops, "_animation_bone_candidates",
+                lambda *_: ([(door, "0x00000001", bind, channel)], {}, "identity"),
+            ):
+                self.package_ops._apply_animation_mode_for_clip(
+                    None, door, None, clip, "snap_last", fragment=fragment
+                )
+            return door.rotation_quaternion
+
+        self.assertEqual(_snap_last("Retract"), tuple(shut))
+        self.assertEqual(_snap_last("Deploy"), tuple(wide))
+
     def test_paired_clip_fallback_uses_fragment_transition_policy(self) -> None:
         primary_clip = {"name": "landing_gear_retract.caf", "bones": {}}
         paired_fragment = {

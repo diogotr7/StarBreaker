@@ -2535,7 +2535,7 @@ The Blender addon provides four playback modes per animation:
 
 - **None** — leave skeleton bones in bind pose, do not apply animation
 - **Snap to First Frame** — apply rotation and position from keyframe 0 only
-- **Snap to Last Frame** — apply rotation and position from the literal final keyframe, except source-tagged cyclic transition clips (for example Mannequin Open/Close clips whose first/final samples return to the same state) use the timed transition pose selected from the exported source samples
+- **Snap to Last Frame** — apply rotation and position from the literal final keyframe, except source-tagged cyclic transition clips (for example Mannequin Open/Close clips whose first/final samples return to the same state) use the timed transition pose selected from the exported source samples; the end of a forward `Retract` fragment is always the final keyframe
 - **Insert as Action** — create a Blender Action with per-bone f-curve channels for full timeline playback
 
 **Compatibility:**
