@@ -52,6 +52,8 @@ class FlightPose:
     arm_updated_count: int = 0
     wing_clip: str | None = None
     wing_updated_count: int = 0
+    part_clips: list[str] = field(default_factory=list)
+    part_updated_count: int = 0
     outrigger_clip: str | None = None
     outrigger_updated_count: int = 0
     ladder_clips: list[str] = field(default_factory=list)
@@ -347,6 +349,30 @@ def _find_wing_deploy(clips):
     return None, None
 
 
+def _find_hull_parts(clips):
+    """``(clip, mode)`` of each fin, cargo tray and cockpit armor clip the model names itself.
+
+    No fragment plays them: the game drives them from its landing gear and cargo states, which
+    the package does not hold, so the clip name decides (WOR-3496). In flight the cargo tray and
+    the armor are retracted and the fins are out. A fin with its own retract clip is out at the
+    end of its deploy clip (L-21 Wolf). A lone fin clip starts in flight (X1 Velocity), as a lone
+    wing clip does (Zeus)."""
+    named = [
+        clip for clip in clips
+        if not clip.get("owner_entity") and not clip.get("fragments") and "/" not in clip["name"]
+    ]
+    names = {_words(clip["name"]) for clip in named}
+    parts = []
+    for clip in named:
+        name = _words(clip["name"])
+        words = set(name.split())
+        if "retract" in words and words & {"cargo", "armor"}:
+            parts.append((clip, "snap_last"))
+        elif "deploy" in words and words & {"fin", "fins"}:
+            parts.append((clip, "snap_last" if name.replace("deploy", "retract") in names else "snap_first"))
+    return parts
+
+
 def _find_outrigger_retract(clips):
     """The clip that pulls in a ground vehicle's support legs (Centurion, Ballista), which
     rest with their feet out. Found by name: its fragment has no Deploy or Retract tag."""
@@ -374,11 +400,11 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, mining or tractor arm in, wings out, support legs in, ladder folded,
-    turret doors closed.
+    """Pose the whole ship for flight: cruise, mining or tractor arm in, wings and fins out,
+    cargo tray and cockpit armor in, support legs in, ladder folded, turret doors closed.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm, a wing clip, an outrigger clip, a ladder or a turret door fragment
+    without a fitted arm, a wing clip, a fin, tray or armor clip, an outrigger clip, a ladder or a turret door fragment
     skips that step.
     If any step fails, the ship returns to bind and this raises.
     ``apply_landing_gear_pose(..., "bind")`` resets.
@@ -410,6 +436,10 @@ def apply_flight_pose(context, root) -> FlightPose:
             mode = "snap_last" if wings.get("fragments") else "snap_first"
             result.wing_updated_count = layer("wings", wings, record, mode)
             result.wing_clip = wings["name"]
+        for part, mode in _find_hull_parts(clips):
+            if _is_fitted(root, ops._hydrate_animation_clip(package, part)):
+                result.part_updated_count += layer("hull part", part, None, mode)
+                result.part_clips.append(part["name"])
         legs = _find_outrigger_retract(clips)
         if legs:
             result.outrigger_updated_count = layer("support legs", legs, None, "snap_last")

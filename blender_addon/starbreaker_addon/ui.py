@@ -1251,7 +1251,7 @@ class STARBREAKER_OT_apply_flight_pose(Operator):
     state: EnumProperty(  # type: ignore[assignment]
         name="Pose",
         items=(
-            ("flight", "Flight", "Gear up, VTOL off, mining or tractor arm in, wings out"),
+            ("flight", "Flight", "Gear up, VTOL off, mining or tractor arm in, wings and fins out, cargo tray in"),
             ("bind", "Bind", "Put every part back in its bind pose"),
         ),
     )

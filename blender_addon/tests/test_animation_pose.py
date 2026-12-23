@@ -581,6 +581,36 @@ class AnimationPoseTests(unittest.TestCase):
         for clip in (item("item_1__arm_extend", "CollarState"), item("item_1__seat_deploy", "SeatState")):
             self.assertEqual(self._flight_steps([clip])[0], ["cruise"])
 
+    def test_flight_turns_fins_out(self) -> None:
+        # A lone fin clip starts in flight and ends landed (X1 Velocity). A fin with its own
+        # retract clip rests folded in and is out at the end of its deploy clip (L-21 Wolf).
+        steps, pose = self._flight_steps([{"name": "fin_deploy_left"}, {"name": "fin_deploy_right"}])
+        self.assertEqual(steps, [
+            "cruise", ("fin_deploy_left", "snap_first", None), ("fin_deploy_right", "snap_first", None),
+        ])
+        self.assertEqual((pose.part_clips, pose.part_updated_count), (["fin_deploy_left", "fin_deploy_right"], 6))
+        steps, _ = self._flight_steps([{"name": "fin_deploy"}, {"name": "fin_retract"}])
+        self.assertEqual(steps, ["cruise", ("fin_deploy", "snap_last", None)])
+
+    def test_flight_stows_the_cargo_tray_and_the_cockpit_armor(self) -> None:
+        steps, _ = self._flight_steps([
+            {"name": "cargo_deploy"}, {"name": "cargo_retract"}, {"name": "cockpit_armor_retract"},
+        ])
+        self.assertEqual(steps, [
+            "cruise", ("cargo_retract", "snap_last", None), ("cockpit_armor_retract", "snap_last", None),
+        ])
+
+    def test_flight_leaves_other_fin_cargo_and_armor_clips(self) -> None:
+        # Raw files, item clips, clips a fragment plays, other parts, and a part that is not fitted.
+        steps, _ = self._flight_steps([
+            {"name": "animations/ships/x1_fin_deploy_left.caf"},
+            {"name": "item_1__cargo_retract", "owner_entity": "item"},
+            {"name": "cargo_retract", "fragments": [{"fragment": "Cargo", "frag_tags": ["Retract"]}]},
+            {"name": "dashboard_retract"}, {"name": "cargo_door_close"}, {"name": "misc_hull_a_cargo_deploy"},
+            {"name": "fin_deploy", "bones": {_bone_hash("fin_bone"): {"rotation": []}}},
+        ])
+        self.assertEqual(steps, ["cruise"])
+
     def test_flight_without_arm_or_wings_is_the_cruise_pose(self) -> None:
         steps, pose = self._flight_steps([{"name": "wing_cannon_fire"}, {"name": "gear_deploy"}])
         self.assertEqual(steps, ["cruise"])
