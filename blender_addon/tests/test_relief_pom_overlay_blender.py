@@ -3,6 +3,8 @@
 Runs ``relief_pom_overlay_blender_probe.py`` in headless Blender (skipped when Blender is
 not installed; ``BLENDER_BIN`` names the program). Where the decal covers the host, the
 picture is the host's colour times the decal's diffuse; where it does not, the host's own.
+The RGB of the mesh's vertex colour does not tint an Illum decal, its alpha is coverage; a
+MeshDecal keeps both (WOR-3260).
 A snap Blender has its own ``/tmp``: set ``TMPDIR`` to a folder under your home.
 """
 
@@ -36,9 +38,13 @@ class ReliefPomOverlayBlenderTests(unittest.TestCase):
             ("covered", [h * a for h, a in zip(host, albedo)]),
             ("uncovered", host),
             ("bare", host),
+            # Vertex colour (1, 0, 1), alpha 0.5: no purple, half the coverage.
+            ("illum_coloured", [h * (0.5 + 0.5 * a) for h, a in zip(host, albedo)]),
+            ("mesh_decal_coloured", [h * (0.5 + 0.5 * a * c) for h, a, c in zip(host, albedo, (1.0, 0.0, 1.0))]),
         ):
             for got, want in zip(report[name], expected):
                 self.assertAlmostEqual(got, want, delta=0.01, msg=f"{name}: {report[name]} != {expected}")
+        self.assertEqual(report["shared_group_reads"], 1)
 
 
 if __name__ == "__main__":

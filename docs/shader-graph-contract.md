@@ -611,6 +611,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   (WOR-3166). The exporter takes no `Illum` surface as a decal host, so over
   one a clone drew the material of another part (the Herald's console in worn
   metal).
+  The graph also multiplies its albedo by the RGB of the vertex colour. The
+  overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
+  Storm's studded pad has (1, 0, 1) and is neutral grey in the game, and other
+  decals of this kind hold blue, cyan or black there, so it is a mask.
   The `MtlFlags` bit was found by comparing materials (WOR-3166). The decals
   that in-game shots show in the paint below them have it: the Vulture
   `ext_decal_pom` and the Constellation `decals_pom` (opacity map, white
