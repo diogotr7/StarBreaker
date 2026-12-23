@@ -1288,6 +1288,11 @@ class MaterialSettingsTests(TranslatedCase):
             ("shadow", 3.0, 0.0, 1.0),
             ("shadow", 0.0, 1.0, 1.0),  # EEVEE
             ("shadow", 0.0, 0.0, 0.0),
+            # Behind a refracting pane the picture is on a transmission ray: the same camera pass
+            # (the Mantis's inner canopy pane behind its outer one, WOR-3470).
+            ("transmission", 1.0, 1.0, 1.0),
+            ("transmission", 1.0, 0.0, 0.0),
+            ("transmission", 2.0, 1.0, 1.0),
             ("diffuse", 1.0, 1.0, 0.0),
             ("diffuse", 1.0, 0.0, 0.0),
         ):
