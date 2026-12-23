@@ -432,6 +432,31 @@ class AnimationPoseTests(unittest.TestCase):
             steps, pose = self._flight_steps(clips)
             self.assertEqual((steps, pose.outrigger_clip), (["cruise"], None))
 
+    def test_flight_folds_the_cockpit_ladder(self) -> None:
+        # The Mustang rests with its ladder down. A Hornet closes its ladder with the deploy clip in reverse.
+        def ladder(name, fragment, tag, **extra):
+            return {"name": name, "fragments": [{"fragment": fragment, "frag_tags": [tag]}], **extra}
+
+        both = {"name": "ladder_deploy", "fragments": [
+            {"fragment": "Ladder", "frag_tags": ["Open"]}, {"fragment": "Ladder", "frag_tags": ["Close"]},
+        ]}
+        steps, pose = self._flight_steps([
+            both, ladder("left_open", "Left_Ladder", "Open"), ladder("left_close", "Left_Ladder", "Close"),
+            ladder("right_close", "Right_Ladder", "Close"),
+        ])
+        self.assertEqual(steps, [
+            "cruise", ("ladder_deploy", "snap_last", "Ladder"),
+            ("left_close", "snap_last", "Left_Ladder"), ("right_close", "snap_last", "Right_Ladder"),
+        ])
+        self.assertEqual(pose.ladder_clips, ["ladder_deploy", "left_close", "right_close"])
+        self.assertEqual(pose.ladder_updated_count, 9)
+        # No such fragment, or the ladder of an attached item: the ship does not change.
+        steps, pose = self._flight_steps([
+            {"name": "ladder_close"}, ladder("door_close", "Ladder_Entrance", "Close"),
+            ladder("item_close", "Ladder", "Close", owner_entity="item"),
+        ])
+        self.assertEqual((steps, pose.ladder_clips), (["cruise"], []))
+
     def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
         # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.
         steps, _ = self._flight_steps([{"name": "wings_deploy", "fragments": [{"fragment": "VTOL"}]}])

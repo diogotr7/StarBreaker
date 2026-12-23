@@ -12,6 +12,7 @@ from .constants import (
 from .mannequin_scopes import rig_scope_options, skeleton_key
 
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
+_LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
 
 
 @dataclass
@@ -51,6 +52,8 @@ class FlightPose:
     wing_updated_count: int = 0
     outrigger_clip: str | None = None
     outrigger_updated_count: int = 0
+    ladder_clips: list[str] = field(default_factory=list)
+    ladder_updated_count: int = 0
 
 
 def _gear_assemblies(package, objects):
@@ -295,6 +298,16 @@ def _find_outrigger_retract(clips):
     return next((clip for clip in clips if {"outrigger", "retract"} <= set(_words(clip["name"]).split())), None)
 
 
+def _ladder_closes(clips):
+    """``(clip, record)`` of each fragment that folds a cockpit ladder of the ship itself.
+    Some ships (Mustang) rest with it down. The record says if the clip plays in reverse."""
+    return [
+        (clip, record) for clip in clips if not clip.get("owner_entity") for record in clip.get("fragments", ())
+        if record.get("fragment", "").casefold() in _LADDER_FRAGMENTS
+        and "close" in {tag.casefold() for tag in record.get("frag_tags", ())}
+    ]
+
+
 def _is_fitted(root, clip):
     """False when the clip has bones and the package has none of them: its item is not in
     the loadout (the MPUV's arm). A clip without bones is broken data, so it stays an error."""
@@ -305,11 +318,12 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in.
+    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in, ladder folded.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm, a wing clip or an outrigger clip skips that step. If any step
-    fails, the ship returns to bind and this raises. ``apply_landing_gear_pose(..., "bind")`` resets.
+    without a fitted arm, a wing clip, an outrigger clip or a ladder fragment skips that step.
+    If any step fails, the ship returns to bind and this raises.
+    ``apply_landing_gear_pose(..., "bind")`` resets.
     """
     def layer(what, clip, record, mode):
         updated = ops._apply_animation_mode_for_clip(
@@ -339,6 +353,9 @@ def apply_flight_pose(context, root) -> FlightPose:
         if legs:
             result.outrigger_updated_count = layer("support legs", legs, None, "snap_last")
             result.outrigger_clip = legs["name"]
+        for ladder, record in _ladder_closes(clips):
+            result.ladder_updated_count += layer("ladder", ladder, record, "snap_last")
+            result.ladder_clips.append(ladder["name"])
     except Exception:
         ops._restore_bind_pose(root)
         raise

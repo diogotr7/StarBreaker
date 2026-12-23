@@ -114,7 +114,8 @@ drops an applied clip that shares a bone. For a clip an interaction state plays 
 landed (the Hyun's `cargo_deploy`, WOR-1684).
 
 **`landing_gear.apply_flight_pose(context, root)`** — takes the root *object* and poses the
-whole ship for flight: gear up, VTOL off, mining arm in, wings out, support legs in (the panel's **Flight Pose**).
+whole ship for flight: gear up, VTOL off, mining arm in, wings out, support legs in,
+ladder folded (the panel's **Flight Pose**).
 It raises, with the ship back in bind, if any step fails. An arm that the package does not
 have (the MPUV's, by default) is skipped, and `arm_clip` stays `None`.
 `apply_landing_gear_pose(context, root, "bind")` resets.
