@@ -65,6 +65,33 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         self.assertEqual(triangle, 0)
         self.assertAlmostEqual(distance, 3e-5, delta=1e-6)
 
+    def test_a_host_with_its_back_at_the_same_place_is_found(self) -> None:
+        # WOR-3163: the step past the back face must not go past the front that lies on it.
+        for hit, front in self.report["over_two_sided_host"]:
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit[0], front)
+            self.assertAlmostEqual(hit[1], 2e-4, delta=1e-6)
+
+    def test_a_decal_drawn_over_the_paint_above_it_takes_that_paint(self) -> None:
+        # WOR-3163: stored 3 mm under the paint, drawn 2 mm over it. The host is the paint, not
+        # the front of the damage mesh 19 cm below, and the face is cut where the two paints meet.
+        faces = self.report["sunk_drawn_over"]
+        self.assertEqual(
+            [name for name, _low, _high in faces],
+            ["relief_decal__host_relief_matte_grey", "relief_decal__host_relief_paint_blue"],
+        )
+        self.assertClose([x for _name, low, high in faces for x in (low, high)], [0.0, 0.5, 0.5, 1.0])
+
+    def test_a_decal_drawn_over_two_surfaces_takes_the_nearer(self) -> None:
+        # WOR-3163: a switch label lies on its panel, not on the rim of the switch above it.
+        triangle, distance = self.report["between_two_hosts"]
+        self.assertEqual(triangle, 0)
+        self.assertAlmostEqual(distance, 1e-3, delta=1e-6)
+
+    def test_a_decal_drawn_under_the_surface_above_it_keeps_the_host_below(self) -> None:
+        # The offset draws it only 1 mm up, still under the paint 3 mm above.
+        self.assertEqual([name for name, *_x in self.report["sunk_drawn_under"]], ["relief_decal__host_relief_hidden_red"])
+
     def test_the_host_layers_hold_the_other_objects_values_in_its_space(self) -> None:
         self.assertFrameValues(self.report["after"]["corners"])
 
