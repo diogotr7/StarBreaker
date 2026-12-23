@@ -24,6 +24,7 @@ from starbreaker_addon.runtime.package_ops import (
     _effective_fragment_reverse_playback,
     apply_animation_mode_to_package_root,
     _restore_bind_pose,
+    _show_stowed_gear,
     _apply_animation_mode_for_clip,
     _find_animation_clip,
     _ANIMATION_MODES_PROP,
@@ -300,6 +301,7 @@ def apply_animation_layer(
     if selection is None:
         return {"status": "error", "updated_count": 0, "message": f"Animation '{animation_name}' not found"}
     clip, record = selection
+    _show_stowed_gear(obj)
     count = _apply_animation_mode_for_clip(
         context, obj, package, clip, mode, animation_name=animation_name, fragment=record,
         reverse_playback=_effective_fragment_reverse_playback(record),

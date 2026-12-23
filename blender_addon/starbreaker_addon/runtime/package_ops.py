@@ -55,6 +55,7 @@ from .constants import (
     PROP_SHARED_GLOW_CONTROL_JSON,
     PROP_SHARED_GLOW_STRENGTH,
     PROP_SOURCE_NODE_NAME,
+    PROP_STOWED_HIDDEN,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
     PROP_TRANSLATED_VARIANT,
@@ -3125,6 +3126,7 @@ def apply_animation_mode_to_package_root(
     if normalized_mode not in {"none", "snap_first", "snap_last", "action"}:
         raise RuntimeError(f"Unsupported animation mode: {mode}")
 
+    _show_stowed_gear(package_root)
     mode_map = package_animation_mode_map(package_root)
     # If enabling a clip that overlaps channels with already enabled clips,
     # disable those conflicting modes first so poses do not stack into an
@@ -4430,7 +4432,16 @@ def _apply_best_channel_transform(
             obj.location = sample_decoded
 
 
+def _show_stowed_gear(package_root: bpy.types.Object) -> None:
+    """Show the gear that the stowed pose hid: another pose may put it down."""
+    for obj in _iter_package_objects(package_root):
+        if obj.get(PROP_STOWED_HIDDEN):
+            obj.hide_render = obj.hide_viewport = False
+            del obj[PROP_STOWED_HIDDEN]
+
+
 def _restore_bind_pose(package_root: bpy.types.Object) -> int:
+    _show_stowed_gear(package_root)
     restored = 0
     for obj in _iter_package_objects(package_root):
         restore_snap_rig_state(obj)

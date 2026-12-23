@@ -56,6 +56,7 @@ class _StubObject:
         self.rotation_mode = "QUATERNION"
         self.rotation_quaternion = tuple(float(v) for v in rotation_quaternion)
         self.type = "MESH"
+        self.hide_render = self.hide_viewport = False
         self.parent = None
         self.children_recursive: list[object] = []
         self._props: dict[str, object] = {}
@@ -67,6 +68,9 @@ class _StubObject:
 
     def __setitem__(self, key: str, value: object) -> None:
         self._props[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._props[key]
 
     def __contains__(self, key: str) -> bool:
         return key in self._props
@@ -304,6 +308,58 @@ class AnimationPoseTests(unittest.TestCase):
                 self.assertEqual(pose.updated_count, 2 if hull_updates else 0)
                 self.assertEqual(restore.call_count, 1 if hull_updates else 2)
                 self.assertEqual(pose.assemblies[0].problem is None, bool(hull_updates))
+
+    def test_only_stowed_gear_that_the_game_does_not_draw_is_hidden(self) -> None:
+        from sb_anim_test_runtime import constants, landing_gear
+
+        root, hull = _StubObject("ship"), _StubObject("hull mesh")
+        objects, gears, meshes = [root, hull], [], {}
+        for index, flag in enumerate((False, True, None)):
+            anchor, mesh = _StubObject(f"anchor {index}"), _StubObject(f"mesh {index}")
+            anchor[constants.PROP_ATTACHMENT_OWNER] = "ship"
+            anchor[constants.PROP_LANDING_GEAR_INDEX] = index
+            anchor.children_recursive = [mesh]
+            objects += [anchor, mesh]
+            meshes[flag] = mesh
+            gears.append({"index": index, "bone": "leg", "attachment_kind": "external", "always_visible": flag,
+                          "scope_context": "Gear", "skeleton_path": "gear.cga"})
+        already_hidden = _StubObject("hidden by its port")
+        already_hidden.hide_render = already_hidden.hide_viewport = True
+        objects[2].children_recursive.append(already_hidden)
+        objects.append(already_hidden)
+        root.children_recursive = objects[1:]
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw={"entity_name": "ship", "landing": {
+                "fragment": "Gear", "deploy_tag": "Deploy", "retract_tag": "Retract", "gears": gears,
+            }}),
+        ))
+        clips = [{"fragments": [{"fragment": "Gear", "scope_defs": [{"name": "Gear", "context": "Gear"}]}]}]
+        context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+        updated = 1
+
+        def hidden(state):
+            landing_gear.apply_landing_gear_pose(context, root, state)
+            self.assertTrue(already_hidden.hide_render and already_hidden.hide_viewport)
+            self.assertFalse(hull.hide_render)
+            for mesh in meshes.values():
+                self.assertEqual(mesh.hide_render, mesh.hide_viewport)
+            return [flag for flag, mesh in meshes.items() if mesh.hide_render]
+
+        with patch.multiple(
+            landing_gear.ops,
+            _load_package_from_root=lambda *_: package,
+            _animation_clips=lambda *_: clips,
+            _effective_fragment_reverse_playback=lambda *_: False,
+            restore_snap_rig_state=lambda *_: None,
+            _apply_animation_mode_for_clip=lambda *_, **__: updated,
+        ), patch.object(landing_gear, "rig_scope_options", return_value=[({}, {})]), \
+             patch.object(landing_gear, "_scoped_clip", return_value={}):
+            self.assertEqual(hidden("stowed"), [False])
+            self.assertEqual(hidden("deployed"), [])
+            self.assertEqual(hidden("stowed"), [False])
+            self.assertEqual(hidden("bind"), [])
+            updated = 0  # the stow fails, so the gear is down
+            self.assertEqual(hidden("stowed"), [])
 
     def _cruise_calls(self, clips, gear_updates=1):
         """Order of pose steps ``apply_cruise_pose`` takes, with the pose code stubbed."""

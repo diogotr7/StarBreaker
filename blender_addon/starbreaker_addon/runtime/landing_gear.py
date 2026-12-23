@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from . import package_ops as ops
 from .constants import (
     PROP_ATTACHMENT_INSTANCE, PROP_ATTACHMENT_NODE, PROP_ATTACHMENT_OWNER, PROP_ENTITY_NAME,
-    PROP_LANDING_GEAR_INDEX,
+    PROP_LANDING_GEAR_INDEX, PROP_STOWED_HIDDEN,
 )
 from .mannequin_scopes import rig_scope_options, skeleton_key
 
@@ -116,6 +116,20 @@ def _scoped_clip(package, clip, skeleton):
     return {**clip, "bones": bones}
 
 
+def _hide_stowed_gear(assemblies):
+    """Hide each stowed gear the game does not draw when it is up (``alwaysVisible`` false).
+
+    Some of it comes through the hull (Heartseeker). A mesh hidden for another reason is
+    left unmarked, so ``ops._show_stowed_gear`` does not show it."""
+    for gear in assemblies:
+        if gear.always_visible is not False:
+            continue
+        for obj in gear.geometry:
+            if not obj.hide_render:
+                obj.hide_render = obj.hide_viewport = True
+                obj[PROP_STOWED_HIDDEN] = True
+
+
 def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGearPose:
     """Apply an authored endpoint and report geometry separately from hull motion.
 
@@ -213,6 +227,8 @@ def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGear
         result.updated_count = 0
         for gear in assemblies:
             gear.updated_count = 0
+    elif state == "stowed":
+        _hide_stowed_gear(assemblies)
     # The generic clip map replays clips across the package. A scope pose
     # cannot be represented there because the same clip may use two endpoints.
     root[ops._ANIMATION_MODES_PROP] = "{}"
