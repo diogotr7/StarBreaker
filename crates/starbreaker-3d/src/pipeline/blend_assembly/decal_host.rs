@@ -57,12 +57,13 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 4 since a relief stamp over painted markings has no host, a surface just
-/// above a face can be its host and a NoDraw surface cannot (WOR-3323). Value 3: since an opaque Illum surface is a host and the nearest host has a
-/// distance limit (WOR-3172). Value 2 marked parts bound without both, value 1
-/// cut parts written as triangles, whose needles can flip under the decal
-/// offset (WOR-2582).
-pub(crate) const HOST_CUT_VALUE: i32 = 4;
+/// 5 since a name from the palette is a painted marking (WOR-3494). Value 4:
+/// since a relief stamp over painted markings has no host, a surface just above
+/// a face can be its host and a NoDraw surface cannot (WOR-3323). Value 3: since
+/// an opaque Illum surface is a host and the nearest host has a distance limit
+/// (WOR-3172). Value 2 marked parts bound without both, value 1 cut parts
+/// written as triangles, whose needles can flip under the decal offset (WOR-2582).
+pub(crate) const HOST_CUT_VALUE: i32 = 5;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).

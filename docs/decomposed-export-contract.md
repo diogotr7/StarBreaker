@@ -947,7 +947,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   colour between the two (`decal_paint.rs`). Such a decal counts where its
   `TexSlot1` alpha is at least one half, and only when most of its visible
   texels are nearly opaque (dirt streaks are not); a decal with no `TexSlot1`
-  file, or a `TexMod` on it, does not count. The faces of a relief-only
+  file, or a `TexMod` on it, does not count. A stencil decal that names
+  `$TintPaletteDecal` (a ship name, an emblem) counts on its whole card
+  (WOR-3494): packages and paints with other palettes share the mesh asset, so
+  the split does not read the texture of one palette. The faces of a relief-only
   MeshDecal POM that join at a corner position and UV are one stamp. When the
   stamp covers (by its own `TexSlot1` alpha) such paint of the same mesh object,
   more than 0.1 mm below it and less than 1 mm under the host surface, on 3 % or
@@ -1001,16 +1004,17 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 4): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 5): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
   host and the closest host had no distance limit (WOR-3172); value 3 a binding
   without the two rules of WOR-3323 (painted markings under a relief face, a host
-  just above the face).
+  just above the face); value 4 one where a name from the palette did not count
+  as a painted marking (WOR-3494).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 4, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 5, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

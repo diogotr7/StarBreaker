@@ -526,6 +526,24 @@ fn a_relief_face_over_no_paint_keeps_its_host() {
     assert!(binds(None, None), "the map was not read");
 }
 
+/// WOR-3494: a name that comes from the palette is paint on its whole card,
+/// whichever palette is drawn: paints share the mesh and swap the texture.
+#[test]
+fn a_relief_face_over_a_palette_stencil_binds_no_host() {
+    let binds = |mask: &str, slot: &str, path: &str| {
+        let (mesh, mut materials) = colour_decal_scene([0.0095; 3], ("MeshDecal", mask), ("MeshDecal", POM));
+        materials.as_mut().unwrap().materials[3].texture_slots.push(crate::mtl::TextureSlotBinding {
+            slot: slot.into(),
+            path: path.into(),
+            is_virtual: path.starts_with('$'),
+        });
+        !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty()
+    };
+    assert!(!binds("%STENCIL_MAP", "TexSlot7", "$TintPaletteDecal"), "the name of the palette");
+    assert!(binds("%STENCIL_MAP", "TexSlot1", "$RenderToTexture"), "another virtual texture");
+    assert!(binds("", "TexSlot7", "$TintPaletteDecal"), "the shader reads no stencil");
+}
+
 /// WOR-3323: one stamp of the relief atlas gets one look. The second triangle
 /// of the vent is not over the paint, and still keeps its slot; a second vent
 /// that only touches the first (other UVs) keeps its host.

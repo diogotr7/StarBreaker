@@ -89,6 +89,13 @@ impl DecalAlpha {
 /// The alpha maps read so far, by texture path; `None` for one that does not read.
 pub(super) type DecalAlphaCache = HashMap<String, Option<Arc<DecalAlpha>>>;
 
+/// True for a decal that paints a name or emblem from the palette (`TexSlot7`).
+/// It counts as paint on its whole card (WOR-3494): ships and paints with
+/// other palettes share the mesh, so no one texture can decide the split.
+fn is_palette_stencil(sub: &SubMaterial) -> bool {
+    sub.decoded_string_gen_mask().has_stencil_map && sub.has_virtual_input("$TintPaletteDecal")
+}
+
 /// The `TexSlot1` file of a decal; `None` for a virtual input or one with a
 /// `TexMod`, whose map is not read.
 fn alpha_source(sub: &SubMaterial) -> Option<&str> {
@@ -165,7 +172,8 @@ pub(super) fn faces_over_paint(
     };
     let relief = faces_where(&is_relief_only);
     let markings = faces_where(&|sub| {
-        is_colour_decal(sub) && sub.decal_alpha.as_ref().is_some_and(|alpha| alpha.is_marking())
+        is_colour_decal(sub)
+            && (is_palette_stencil(sub) || sub.decal_alpha.as_ref().is_some_and(|alpha| alpha.is_marking()))
     });
     let mut over_paint = vec![false; subs.len()];
     if relief.is_empty() || markings.is_empty() {
