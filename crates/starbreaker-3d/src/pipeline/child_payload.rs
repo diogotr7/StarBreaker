@@ -203,6 +203,7 @@ pub(crate) fn collect_child_payload_specs(
             parent_node_name: attach_name,
             no_rotation,
         });
+        let first_below = out.len();
         if child_creates_nodes {
             collect_child_payload_specs(&child.children, &child.entity_name, None, out);
         } else {
@@ -212,6 +213,16 @@ pub(crate) fn collect_child_payload_specs(
                 Some((&child.attachment_name, child.no_rotation)),
                 out,
             );
+        }
+        // An invisible port hides its item and everything attached to that item,
+        // but the ports below it do not repeat the flag.
+        if port_flags_mark_invisible(&child.port_flags) {
+            for below in &mut out[first_below..] {
+                let flags = &mut below.child.port_flags;
+                if !port_flags_mark_invisible(flags) {
+                    *flags = format!("{flags} invisible").trim_start().to_string();
+                }
+            }
         }
     }
 }
@@ -256,13 +267,13 @@ pub(crate) fn load_child_payload_asset(
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
 ) -> Option<LoadedChildPayload> {
     if mesh_opts.kind == ExportKind::Decomposed {
         if let Some(geometry_path) = child.geometry_path.as_deref() {
             if let Some(mesh_asset_path) = decomposed_mesh_asset_path(p4k, geometry_path) {
                 if existing_asset_paths
-                    .is_some_and(|paths| paths.contains(&mesh_asset_path.to_ascii_lowercase()))
+                    .is_some_and(|paths| paths.contains_key(&mesh_asset_path.to_ascii_lowercase()))
                 {
                     let material_path = child.material_path.as_deref().unwrap_or("");
                     let (nmc, materials) = load_nmc_and_material(p4k, geometry_path, material_path);
@@ -337,7 +348,7 @@ pub(crate) fn load_child_payloads(
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
 ) -> Vec<crate::types::EntityPayload> {
     use rayon::prelude::*;
 

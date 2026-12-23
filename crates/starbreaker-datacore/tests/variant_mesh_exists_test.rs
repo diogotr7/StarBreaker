@@ -109,7 +109,7 @@ fn a_variant_without_a_file_keeps_the_default_mesh() {
     let db = Database::from_bytes(&data).unwrap();
     let mut idx = EntityIndex::new(&db);
     let ship = idx.find_record("Ship").unwrap();
-    assert!(idx.insert_loadout_addition(ship, "extra", "Carrier"));
+    assert!(idx.insert_loadout_addition(ship, "extra", "Carrier", [0.0; 3]));
 
     let default = ("default.cga", "default.mtl");
     let variant = ("lower.cga", "lower.mtl");

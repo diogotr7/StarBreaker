@@ -1,4 +1,4 @@
-"""The material identity v12: plain text with the exporter's record key (WOR-3338).
+"""The material identity v14: plain text with the exporter's record key (WOR-3338).
 
 A record with no ``record_key`` (an older export) keeps the v11 hash of the whole record.
 """
@@ -46,11 +46,11 @@ class MaterialIdentityTests(unittest.TestCase):
         return importer.material_for_submaterial(SIDECAR_PATH, self.sidecar, submaterial, None)
 
     def test_a_record_with_a_key_has_a_plain_text_identity(self) -> None:
-        self.assertEqual(self.identity(record()), f"runtime_material_v12|{SIDECAR_PATH}|3|{KEY}|scope")
+        self.assertEqual(self.identity(record()), f"runtime_material_v14|{SIDECAR_PATH}|3|{KEY}|scope")
 
-    def test_a_record_with_no_key_keeps_its_v11_identity(self) -> None:
-        # Made with the add-on before v12: a file saved with an older export still finds its materials.
-        self.assertEqual(self.identity(record(None)), "634331fe9c6b40a0e448ccabb49351ef")
+    def test_a_record_with_no_key_gets_the_v13_hash(self) -> None:
+        # The fleet's v13, from before the record key: a file saved with it still finds its materials.
+        self.assertEqual(self.identity(record(None)), "c384fdaff0cc770bb588ac36e5bfc255")
 
     def test_a_ui_copy_of_a_record_has_its_own_material(self) -> None:
         # The copy keeps the record key (WOR-3226: the two objects never share a material).
@@ -72,7 +72,7 @@ class MaterialIdentityTests(unittest.TestCase):
             self.assertRegex(name, r"^hull_mtl_panel#[0-9a-f]{8}$")
 
     def test_two_screens_of_one_record_keep_one_name_suffix(self) -> None:
-        # Blender numbers them (``.001``), as before v12.
+        # Blender numbers them (``.001``), as before the plain text.
         self.material(record())
         name = lambda image: _material_name(SIDECAR_PATH, self.sidecar, record(), f"{self.identity(record())}|ui:{image}")  # noqa: E731
         self.assertEqual(name("a.png"), name("b.png"))

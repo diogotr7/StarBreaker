@@ -1220,6 +1220,22 @@ pub(crate) fn load_diffuse_texture(
     encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, dds.is_srgb()))
 }
 
+/// The RGBA pixels (width, height, bytes) of the largest mip of a texture with
+/// no side over `max_side`; the smallest mip when all are larger.
+pub(crate) fn load_rgba_up_to(p4k: &MappedP4k, path: &str, max_side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let dds_path = path.strip_suffix(".tif").map_or_else(|| path.to_string(), |base| format!("{base}.dds"));
+    let base_path = datacore_path_to_p4k(&dds_path);
+    let base_bytes = p4k.read(p4k.entry_case_insensitive(&base_path)?).ok()?;
+    let dds = DdsFile::from_split(&base_bytes, &P4kSiblingReader { p4k, base_path }).ok()?;
+    let fits = |&mip: &usize| {
+        let (width, height) = dds.dimensions(mip);
+        width.max(height) <= max_side
+    };
+    let mip = (0..dds.mip_count()).find(fits).or(dds.mip_count().checked_sub(1))?;
+    let (width, height) = dds.dimensions(mip);
+    Some((width, height, dds.decode_rgba(mip).ok()?))
+}
+
 /// Load a normal-gloss texture as a PNG while preserving DDNA smoothness in alpha.
 ///
 /// The RGB channels come from the decoded normal texture. When sibling alpha mips
@@ -1643,6 +1659,7 @@ mod tests {
     fn test_material() -> mtl::SubMaterial {
         mtl::SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: String::new(),
             shader: "HardSurface".to_string(),
             diffuse: [1.0, 1.0, 1.0],

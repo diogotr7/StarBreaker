@@ -81,6 +81,7 @@ pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
 pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
+pub(crate) use blend_assembly::decal_paint::DecalAlpha;
 pub use self::blend_assembly::write_decomposed_export_blend;
 
 pub fn inspect_socpak_hierarchy(
@@ -606,7 +607,7 @@ pub fn socpaks_to_decomposed_blend_reusing_assets<F>(
     socpak_paths: &[String],
     export_name: &str,
     opts: &ExportOptions,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
     progress: &mut F,
 ) -> Result<DecomposedExport, Error>
@@ -1273,6 +1274,45 @@ mod tests {
         assert_eq!(specs[3].child.entity_name, "missile");
         assert_eq!(specs[3].parent_entity_name, "rack");
         assert_eq!(specs[3].parent_node_name, "hardpoint_missile");
+    }
+
+    #[test]
+    fn collect_child_payload_specs_hides_everything_below_an_invisible_port() {
+        let mut slot = resolved_node(
+            "slot",
+            "$slot_01",
+            false,
+            false,
+            vec![resolved_node("fuse", "$slot_02", true, false, Vec::new())],
+        );
+        slot.port_flags = "uneditable".into();
+        let mut relay = resolved_node("relay", "hardpoint_relay", true, false, vec![slot]);
+        relay.port_flags = "invisible uneditable".into();
+        let seat = resolved_node(
+            "seat",
+            "hardpoint_seat",
+            true,
+            false,
+            vec![resolved_node("screen", "hardpoint_screen", true, false, Vec::new())],
+        );
+
+        let mut specs = Vec::new();
+        collect_child_payload_specs(&[relay, seat], "root_ship", None, &mut specs);
+
+        let flags: Vec<_> = specs
+            .iter()
+            .map(|spec| (spec.child.entity_name.as_str(), spec.child.port_flags.as_str()))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                ("relay", "invisible uneditable"),
+                ("slot", "uneditable invisible"),
+                ("fuse", "invisible"),
+                ("seat", ""),
+                ("screen", ""),
+            ]
+        );
     }
 
     #[test]

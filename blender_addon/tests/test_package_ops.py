@@ -295,6 +295,9 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         def apply_relief_pom_foreign_hosts(self, package_root):
             return 0
 
+        def apply_raised_sheet_shadows(self, package_root):
+            return 0
+
         def apply_environment_probes(self, package_root):
             importer_stub.env_probe_calls.append(package_root.name)
             return []
@@ -1801,6 +1804,9 @@ class PackageOpsTests(unittest.TestCase):
             def apply_relief_pom_foreign_hosts(self, package_root):
                 return 0
 
+            def apply_raised_sheet_shadows(self, package_root):
+                return 0
+
             def apply_environment_probes(self, package_root):
                 return []
 
@@ -2068,6 +2074,9 @@ class PackageOpsTests(unittest.TestCase):
                 return []
 
             def apply_relief_pom_foreign_hosts(self, package_root):
+                return 0
+
+            def apply_raised_sheet_shadows(self, package_root):
                 return 0
 
             def apply_environment_probes(self, package_root):

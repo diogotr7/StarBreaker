@@ -12,7 +12,8 @@ import test_package_ops as base
 
 READY = "starbreaker_ready"
 MESH_PASSES = {
-    "engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "holo_volumes",
+    "engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets",
+    "holo_volumes",
     "game_match", "area_lights", "skin_media",
 }
 OTHER_PASSES = {"environment_probes", "fog_volumes", "world", "transparent_depth"}
@@ -111,7 +112,7 @@ class PackageHandoffTests(unittest.TestCase):
 
     def test_a_pass_that_runs_runs_the_finished_ones_that_need_it(self) -> None:
         self.load(self.root(self.ready(*(ALL_PASSES - {"pom_foreign_hosts"}))))
-        self.assertEqual(self.ran, ["pom_foreign_hosts", "projected_decals", "game_match", "area_lights"])
+        self.assertEqual(self.ran, ["pom_foreign_hosts", "projected_decals", "raised_sheets", "game_match", "area_lights"])
 
     def test_an_empty_slot_runs_the_finished_passes_that_need_the_materials(self) -> None:
         root = self.root(self.ready(*ALL_PASSES), dirty=("dirty",))

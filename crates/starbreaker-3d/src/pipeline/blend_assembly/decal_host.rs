@@ -6,11 +6,9 @@
 //! - [`submaterial_role`]: a submaterial is a host, a POM decal or neither. An
 //!   opaque Illum surface is a host too (WOR-3172).
 //! - [`plan_split`]: each part of a POM decal face takes the host triangle
-//!   straight under it (WOR-2488: a ray down its normal, up only when the ray
-//!   down meets nothing, no further than its size, through a triangle that
-//!   faces away from the decal, WOR-2659; the nearest host triangle
-//!   when no ray meets one, `nearest_triangle`, no further than that size
-//!   either, or the part keeps its slot, WOR-3172). The faces were first cut along
+//!   straight under it or just over it (`decal_host_lookup`); a part with no host
+//!   near it, or a relief stamp over painted markings (`decal_paint`), keeps its slot
+//!   (WOR-3172, WOR-3323). The faces were first cut along
 //!   the host borders (`decal_host_split`), so each part lies over one host
 //!   material. A part is the triangles the cut wrote for one polygon (its
 //!   `parts` id, WOR-2531); as in the add-on, it looks up from the centre of
@@ -41,8 +39,10 @@ use starbreaker_blend::{
     ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT_COLOR, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
+use super::decal_host_lookup::host_under;
 use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
-use super::nearest_triangle::{closest_point_on_triangle, TriangleTree};
+use super::decal_paint::faces_over_paint;
+use super::nearest_triangle::TriangleTree;
 use super::polygons::Polygons;
 use super::uv_to_blender;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
@@ -57,11 +57,12 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 3 since an opaque Illum surface is a host and the nearest host has a
+/// 4 since a relief stamp over painted markings has no host, a surface just
+/// above a face can be its host and a NoDraw surface cannot (WOR-3323). Value 3: since an opaque Illum surface is a host and the nearest host has a
 /// distance limit (WOR-3172). Value 2 marked parts bound without both, value 1
 /// cut parts written as triangles, whose needles can flip under the decal
 /// offset (WOR-2582).
-pub(crate) const HOST_CUT_VALUE: i32 = 3;
+pub(crate) const HOST_CUT_VALUE: i32 = 4;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -82,8 +83,9 @@ pub(crate) enum SlotRole {
     Host,
     /// A relief-only POM decal.
     PomDecal,
-    /// Neither: another decal, or a forward-drawn (transparent) surface that
-    /// writes no G-buffer and never takes a deferred decal (WOR-2488).
+    /// Neither: another decal, a forward-drawn (transparent) surface that
+    /// writes no G-buffer and never takes a deferred decal (WOR-2488), or a
+    /// NoDraw surface, which nothing draws (WOR-3239).
     Other,
 }
 
@@ -92,7 +94,8 @@ pub(crate) enum SlotRole {
 /// The other decal families and the forward-drawn families (the add-on's
 /// `FORWARD_TRANSPARENT_FAMILIES`) are neither, and so is an Illum that blends
 /// with what is behind it (a decal, a glow card, an opacity below 1); an opaque
-/// Illum writes the G-buffer (WOR-3172). Every other family is a host.
+/// Illum writes the G-buffer (WOR-3172). A NoDraw surface is never drawn, so a
+/// decal bound to it would vanish (WOR-3239). Every other family is a host.
 pub(crate) fn submaterial_role(sub: &SubMaterial) -> SlotRole {
     let mask = sub.decoded_string_gen_mask();
     match sub.shader_family() {
@@ -105,30 +108,38 @@ pub(crate) fn submaterial_role(sub: &SubMaterial) -> SlotRole {
         | ShaderFamily::Hologram
         | ShaderFamily::HologramCig
         | ShaderFamily::ShieldHolo
-        | ShaderFamily::UiMesh => SlotRole::Other,
+        | ShaderFamily::UiMesh
+        | ShaderFamily::NoDraw => SlotRole::Other,
         _ => SlotRole::Host,
     }
 }
 
 /// The role of each face, from its submesh's submaterial (`Other` without one).
 pub(super) fn face_roles(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<SlotRole> {
+    face_values(mesh, materials, SlotRole::Other, submaterial_role)
+}
+
+/// `value` of each face's submaterial; `none` for a face without one.
+pub(super) fn face_values<'a, T: Copy>(
+    mesh: &Mesh,
+    materials: &'a Option<MtlFile>,
+    none: T,
+    value: impl Fn(&'a SubMaterial) -> T,
+) -> Vec<T> {
     let faces = mesh.indices.len() / 3;
-    let mut roles = vec![SlotRole::Other; faces];
+    let mut values = vec![none; faces];
     let Some(mtl) = materials else {
-        return roles;
+        return values;
     };
     for submesh in &mesh.submeshes {
         let Some(sub) = mtl.materials.get(submesh.material_id as usize) else {
             continue;
         };
-        let role = submaterial_role(sub);
         let start = (submesh.first_index / 3) as usize;
         let end = (start + (submesh.num_indices / 3) as usize).min(faces);
-        for face_role in roles.iter_mut().take(end).skip(start) {
-            *face_role = role;
-        }
+        values[start.min(end)..end].fill(value(sub));
     }
-    roles
+    values
 }
 
 fn has_role(mesh: &Mesh, materials: &Option<MtlFile>, role: SlotRole) -> bool {
@@ -259,36 +270,6 @@ pub(super) fn interpolate_color(colors: [[u8; 4]; 3], weights: [f64; 3]) -> [u8;
     out
 }
 
-/// The host triangle straight under a decal face (the add-on's `_host_under`,
-/// WOR-2488): the first hit of a ray from `centre` down `normal`, up only when
-/// the ray down meets nothing, no further than `reach` (the face's own size, as
-/// the border cut). A triangle of `triangles` (the tree's) that faces away from
-/// the decal is the back of a surface, which the decal cannot blend over: the
-/// ray goes on through it (WOR-2659, as the add-on's foreign pass, WOR-2657).
-/// A face that no ray meets takes the triangle nearest `centre`, no further
-/// than `reach` either: a farther one is another part of the ship (WOR-3172).
-fn host_under(
-    tree: &TriangleTree,
-    triangles: &[[[f64; 3]; 3]],
-    centre: [f64; 3],
-    normal: [f64; 3],
-    reach: f64,
-) -> Option<usize> {
-    let faces_decal = |index: usize| {
-        let [a, b, c] = triangles[index];
-        let n = cross(sub(b, a), sub(c, a));
-        n[0] * normal[0] + n[1] * normal[1] + n[2] * normal[2] > 0.0
-    };
-    tree.ray_cast(centre, normal.map(|c| -c), reach, faces_decal)
-        .or_else(|| tree.ray_cast(centre, normal, reach, faces_decal))
-        .or_else(|| {
-            tree.nearest(centre).filter(|&index| {
-                let [a, b, c] = triangles[index];
-                length(sub(closest_point_on_triangle(centre, a, b, c), centre)) <= reach
-            })
-        })
-}
-
 fn interpolate_uv(uvs: [[f32; 2]; 3], weights: [f64; 3]) -> [f32; 2] {
     [0, 1].map(|axis| (0..3).map(|k| weights[k] * uvs[k][axis] as f64).sum::<f64>() as f32)
 }
@@ -313,15 +294,21 @@ pub(crate) fn plan_split(
     let host_faces = (0..roles.len()).filter(|&face| roles[face] == SlotRole::Host).collect::<Vec<_>>();
     let host_triangles = host_faces.iter().map(|&face| corners(face).map(position)).collect::<Vec<_>>();
     let tree = TriangleTree::new(host_triangles.clone());
+    let part_of = |face: usize| parts.map_or(face, |parts| parts[face] as usize);
+    // A bound face hides the paint of a colour decal under it, so its stamp keeps its slot (WOR-3323).
+    let over_paint = faces_over_paint(mesh, materials, &tree, &host_triangles, part_of);
 
     // The POM decal triangles of each part, in face order.
     let mut part_faces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for face in (0..roles.len()).filter(|&face| roles[face] == SlotRole::PomDecal) {
-        part_faces.entry(parts.map_or(face, |parts| parts[face] as usize)).or_default().push(face);
+        part_faces.entry(part_of(face)).or_default().push(face);
     }
     // (decal face, host face, weights of the decal corners in the host triangle).
     let mut bound: Vec<(usize, usize, [[f64; 3]; 3])> = Vec::new();
     for faces in part_faces.values() {
+        if faces.iter().any(|&face| over_paint[face]) {
+            continue;
+        }
         // The add-on's lookup point: the centre of the part's largest triangle;
         // its reach: the part's size (its corners' largest distance from the first).
         let area = |face: usize| {

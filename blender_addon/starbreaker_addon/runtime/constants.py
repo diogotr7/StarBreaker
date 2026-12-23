@@ -114,6 +114,8 @@ DECAL_OFFSET_INTERNAL_DEFAULT = 0.001
 # FPS weapons) cap their decal Displace offset tighter than the ship hull default
 # so the relief overlay does not visibly lift off small geometry.
 DECAL_OFFSET_TEMPLATE_CAP = 0.0005
+# Metres (a Blender setting, not game data): any surface behind a decal counts, so longer than any ship.
+DECAL_CARD_RAY_LENGTH = 10000.0
 
 # Parallax-occlusion calibration. The bundled POM_Vector (original StarFab
 # pipeline) is driven from game data: Scale (parallax depth) from the authored
@@ -253,6 +255,13 @@ PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a generated light-link 
 PROP_AREA_EMPTY_RECEIVER = "starbreaker_area_empty_receiver"  # on a receiver collection: its generated Empty
 PROP_AREA_LIGHT_ROOM = "starbreaker_area_light_room"  # on a linked lamp: its room ("" = outside every room)
 PROP_AREA_LIGHT_REPORT = "starbreaker_area_light_report"  # JSON, on a package root
+# Raised opaque sheets (``importer/raised_sheets.py``, WOR-3324).
+PROP_RAISED_SHEET_SOURCE = "starbreaker_raised_sheet_source"  # on a shadowless copy: the material it copies
+RAISED_SHEET_GAP_M = (0.0005, 0.012)  # nearest and farthest height above the surface below (measured on 80 ships, WOR-3312)
+RAISED_SHEET_MIN_COVER = 0.9  # share of the sheet's area that must lie over that surface
+# The limits of that count: a smaller piece shows no line, a more detailed one is a part, not a sheet.
+RAISED_SHEET_MIN_AREA_M2 = 0.005
+RAISED_SHEET_MAX_TRIANGLES = 600
 LAMP_ORIGIN_SHADOW_TOLERANCE_M = 0.02  # Realistic shadow linking (WOR-2642)
 BRUSH_TRANSFORM_ROUNDTRIP_TOLERANCE = 1e-5  # Blender float32 placement matrices
 # On an interior container anchor made by the add-on: its index in ``scene.json``.
@@ -360,9 +369,10 @@ SCENE_AXIS_CONVERSION = Matrix(
 SCENE_AXIS_CONVERSION_INV = SCENE_AXIS_CONVERSION.inverted()
 GLTF_LIGHT_BASIS_CORRECTION = Quaternion((math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0))
 NON_COLOR_INPUT_KEYWORDS = ("normal", "roughness", "gloss", "mask", "height", "specular", "opacity", "id_map")
-MATERIAL_IDENTITY_SCHEMA = "runtime_material_v12"
+#: Not v12 or v13: files hold v12 (keyed) and v13 (hashed) materials from before the two were joined.
+MATERIAL_IDENTITY_SCHEMA = "runtime_material_v14"
 #: A record with no `record_key` (an older export): the identity is a hash of the whole record.
-MATERIAL_IDENTITY_SCHEMA_NO_KEY = "runtime_material_v11"
+MATERIAL_IDENTITY_SCHEMA_NO_KEY = "runtime_material_v13"
 
 # HumanSkin_V2 → Principled BSDF. CryEngine's LIGHTINGMODEL_SKIN (screen-space
 # skin scattering + thin-region transmittance) has no direct Principled

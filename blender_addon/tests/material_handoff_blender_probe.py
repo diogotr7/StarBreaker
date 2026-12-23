@@ -26,7 +26,8 @@ from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 WRITER, READY = "starbreaker_material_writer", "starbreaker_ready"
 IDENTITY, SIDECAR = "starbreaker_material_identity", "starbreaker_material_sidecar"
 SHARED, VERSION = "SB To Principled ", "starbreaker_graph_emitter_version"
-PASSES = ("engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "holo_volumes", "game_match",
+PASSES = ("engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets",
+          "holo_volumes", "game_match",
           "environment_probes", "fog_volumes", "area_lights", "skin_media", "world", "transparent_depth")
 
 

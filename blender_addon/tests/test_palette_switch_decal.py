@@ -160,7 +160,7 @@ class PaletteSwitchDecalTests(base.TranslatedCase):
         record = {**json.loads(active[PROP_SUBMATERIAL_JSON]), "record_key": "00112233445566778899aabbccddeeff"}
         active[PROP_SUBMATERIAL_JSON] = json.dumps(record)
         self.test_the_identity_follows_the_palette_and_keeps_the_screen_image()
-        self.assertTrue(active[PROP_MATERIAL_IDENTITY].startswith(f"runtime_material_v12|{SIDECAR}|0|{record['record_key']}|"))
+        self.assertTrue(active[PROP_MATERIAL_IDENTITY].startswith(f"runtime_material_v14|{SIDECAR}|0|{record['record_key']}|"))
 
 
 if __name__ == "__main__":

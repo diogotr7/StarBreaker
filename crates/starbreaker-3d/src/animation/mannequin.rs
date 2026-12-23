@@ -2,9 +2,9 @@
 //! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
 //! (`scope_defs`: context, layer, tags), read by `read_controller_def`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::matching::{clip_name_lookup_keys, parse_f32_attr, split_tag_list};
+use super::matching::{caf_path_key, clip_name_lookup_keys, parse_f32_attr, split_tag_list};
 use super::{AnimationControllerSource};
 use crate::error::Error;
 
@@ -16,12 +16,34 @@ pub fn annotate_animation_fragments_json(
     let controller = read_controller_def(p4k, &source.animation_controller);
     let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, &source.animation_database, &controller)?;
 
+    attach_fragments(clips, &fragments_by_clip);
+    Ok(())
+}
+
+/// Give each clip the fragments that play it, by its name or by its CAF file name.
+///
+/// The file name does not count when the clip's rigs already have a clip of exactly that name:
+/// their `.chrparams` gives the event to another CAF, and this one is a leftover the game does
+/// not play. An event of that name on other rigs only (a gear rig, say) takes nothing from it.
+fn attach_fragments(
+    clips: &mut [serde_json::Value],
+    fragments_by_clip: &HashMap<String, Vec<serde_json::Value>>,
+) {
+    let rigs_by_name: HashMap<String, HashSet<String>> = clips
+        .iter()
+        .filter_map(|clip| Some((caf_path_key(clip.get("name")?.as_str()?), clip_rigs(clip))))
+        .collect();
     for clip in clips.iter_mut() {
         if clip.get("owner_entity").is_some() { continue; } // already annotated in the child controller namespace
         let Some(name) = clip.get("name").and_then(|value| value.as_str()) else {
             continue;
         };
-        let keys = clip_name_lookup_keys(name);
+        let mut keys = clip_name_lookup_keys(name);
+        let rigs = clip_rigs(clip);
+        // The first key is the clip's own full name.
+        if keys.get(1).and_then(|stem| rigs_by_name.get(stem)).is_some_and(|named| rigs.is_subset(named)) {
+            keys.truncate(1);
+        }
         let mut fragments: Vec<serde_json::Value> = Vec::new();
         for key in keys {
             if let Some(values) = fragments_by_clip.get(&key) {
@@ -36,8 +58,18 @@ pub fn annotate_animation_fragments_json(
             clip["fragments"] = serde_json::Value::Array(fragments);
         }
     }
+}
 
-    Ok(())
+/// The rigs a clip animates, from its `sources`. A single rig's clip list carries no `sources`:
+/// all its clips then compare as the same rig.
+fn clip_rigs(clip: &serde_json::Value) -> HashSet<String> {
+    clip.get("sources")
+        .and_then(|sources| sources.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|source| source.get("skeleton_path")?.as_str())
+        .map(|path| caf_path_key(&crate::pipeline::datacore_path_to_p4k(path)))
+        .collect()
 }
 
 /// Name and speed of each animation in the fragment `fragment` whose FragTags hold `frag_tag`, in

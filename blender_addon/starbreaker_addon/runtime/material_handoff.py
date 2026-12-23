@@ -55,9 +55,12 @@ PACKAGE_PASSES = (
     PackageStep("shared_glow", 1, (MATERIALS,)),
     PackageStep("pom_foreign_hosts", 1, (MATERIALS,)),
     PackageStep("projected_decals", 1, (MATERIALS, "pom_foreign_hosts")),
+    # Copies the materials that the steps above left in the slots.
+    PackageStep("raised_sheets", 1, (MATERIALS, "pom_foreign_hosts", "projected_decals")),
     PackageStep("holo_volumes", 1, (MATERIALS,)),
     # The emission sampling of each material that a step above made.
-    PackageStep("game_match", 1, (MATERIALS, "shared_glow", "pom_foreign_hosts", "projected_decals", "holo_volumes")),
+    PackageStep("game_match", 1, (
+        MATERIALS, "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets", "holo_volumes")),
     PackageStep("environment_probes", 1),
     PackageStep("fog_volumes", 1),
     # Ray casts against the meshes, so also the decal meshes and the cut faces.

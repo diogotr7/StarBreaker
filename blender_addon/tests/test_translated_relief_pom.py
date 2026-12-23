@@ -14,6 +14,7 @@ import json
 import sys
 import types
 import unittest
+from unittest import mock
 
 import shader_graph_samples as samples
 import test_translated as base
@@ -35,7 +36,9 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SHADER_FAMILY,
     PROP_SUBMATERIAL_JSON,
 )
+from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_foreign import _relief_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
     RELIEF_POM_MULTIPLY_MODE,
@@ -94,6 +97,41 @@ def illum_opacity_map_json(mtl_flags: int) -> str:
     record["decoded_feature_flags"]["tokens"].append("DECAL_OPACITY_MAP")
     record["authored_attributes"][0]["value"] = str(mtl_flags)
     return json.dumps(record)
+
+
+def illum_no_parallax_json(*tokens: str, emissive: str = "0,0,0") -> str:
+    """An Illum relief decal with no parallax, with these tokens and this ``Emissive``."""
+    record = json.loads(ILLUM_RELIEF_JSON)
+    record["decoded_feature_flags"].update(tokens=[*tokens, "DECAL"], has_parallax_occlusion_mapping=False)
+    record["texture_slots"] = [{"slot": "TexSlot1", "role": "base_color"}]
+    record["authored_attributes"].append({"name": "Emissive", "value": emissive})
+    return json.dumps(record)
+
+
+def tint_mask_pom_json(mtl_flags: int, extra_slot: str | None = None) -> str:
+    """The gun gimbals' ``component_master_01:Decal_POM`` with these ``MtlFlags`` (WOR-3325)."""
+    slots = [
+        {"slot": "TexSlot1", "role": "base_color"},
+        {"slot": "TexSlot2", "role": "unknown"},
+        {"slot": "TexSlot3", "role": "normal_gloss"},
+        {"slot": "TexSlot4", "role": "height"},
+        {"slot": "TexSlot6", "role": "unknown"},
+    ]
+    if extra_slot:
+        slots.append({"slot": extra_slot, "role": "unknown"})
+    return json.dumps(
+        {
+            "shader_family": "MeshDecal",
+            "decoded_feature_flags": {
+                "tokens": ["DIFFUSE_MAP", "VERTDATA", "PARALLAX_OCCLUSION_MAPPING"],
+                "has_decal": False,
+                "has_stencil_map": False,
+                "has_parallax_occlusion_mapping": True,
+            },
+            "texture_slots": slots,
+            "authored_attributes": [{"name": "MtlFlags", "value": str(mtl_flags)}],
+        }
+    )
 
 
 VISIBLE_JSON = json.dumps(
@@ -383,6 +421,34 @@ class ReliefPomTintTests(base.TranslatedCase):
         rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
         self.assertEqual(self.tints(rgb), [])
 
+    def test_a_tint_mask_relief_pom_decal_multiplies_the_host(self) -> None:
+        # WOR-3325: the gimbal bands between gun and mount drew as solid white. The relief bit
+        # says the sheet darkens the surface below, with or without a tint mask in TexSlot6.
+        importer, material = self.relief_material(payload=tint_mask_pom_json(0x20000000))
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_a_tint_mask_pom_decal_without_the_relief_flag_keeps_its_own_surface(self) -> None:
+        # Without the bit the tint mask still means a visible decal; the bit covers TexSlot6 only.
+        for name, payload in (
+            ("no relief bit", tint_mask_pom_json(0x80)),
+            ("breakup map", tint_mask_pom_json(0x20000000, "TexSlot5")),
+        ):
+            with self.subTest(name):
+                importer, material = self.relief_material(payload=payload)
+                self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_the_reuse_check_knows_a_tint_mask_relief_pom_decal(self) -> None:
+        # WOR-3366: the reuse check of a sidecar record and of a built material had its own copy
+        # of the relief rule, so it asked for no texture of the gimbals' decal.
+        payload = json.loads(tint_mask_pom_json(0x20000000))
+        for texture in payload["texture_slots"]:
+            texture["export_path"] = "Data/synthetic/%s.png" % texture["slot"]
+        wanted = {"TexSlot1_DecalSource", "TexSlot3_NormalGloss", "TexSlot4_Height"}
+        record = SubmaterialRecord.from_value(payload)
+        self.assertEqual(MaterialsMixin._mesh_decal_pom_required_texture_inputs(record), wanted)
+        _importer, material = self.relief_material(payload=json.dumps(payload))
+        self.assertEqual(BuildersMixin._mesh_decal_pom_required_material_texture_inputs(material), wanted)
+
     def test_an_illum_relief_pom_decal_multiplies_the_host(self) -> None:
         # WOR-2435: the Vulture's Illum POM decals drew their own grey, non-metallic surface
         # over the metallic paint. In the game they multiply over the paint and keep its
@@ -403,6 +469,62 @@ class ReliefPomTintTests(base.TranslatedCase):
             with self.subTest(name):
                 importer, material = self.relief_material(family="Illum", payload=illum_opacity_map_json(flags))
                 self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_an_illum_relief_decal_without_parallax_multiplies_the_host(self) -> None:
+        # WOR-3320: the bolts, hatches and strips of the Javelin's manned turrets (``ext_pom_b``)
+        # drew as solid white.
+        payload = illum_no_parallax_json("NORMAL_MAP", "SPECULAR_MAP", "USE_DAMAGE_MAP", "VERTCOLORS")
+        importer, material = self.relief_material(family="Illum", payload=payload)
+        material[PROP_HAS_POM] = False
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_cycles_draws_the_overlay_of_an_illum_relief_decal_without_parallax(self) -> None:
+        # WOR-3353: Cycles takes an output with target CYCLES before the active one, so the output
+        # of a painted decal card hid the overlay (``Poms_EXT`` of the M50).
+        payload = json.loads(illum_no_parallax_json("DECAL_OPACITY_MAP"))
+        for mtl_flags, relief in (("587235488", True), ("0", False)):
+            with self.subTest(mtl_flags=mtl_flags), mock.patch.object(
+                base.bpy.types, "ShaderNodeRaycast", object, create=True
+            ):
+                payload["authored_attributes"][0]["value"] = mtl_flags
+                record = self.record(uv_albedo_graph())
+                record.shader_family = "Illum"
+                record.raw.update(payload)
+                record.decoded_feature_flags = types.SimpleNamespace(**payload["decoded_feature_flags"])
+                importer = Importer(self.root)
+                material, built = self.build(importer, record, "decal", palette=self.palette)
+                self.assertTrue(built)
+                for node in material.node_tree.nodes:  # Blender's location is a vector with x and y
+                    node.location = fake_nodes._Location(tuple(node.location))
+                material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED
+                material[PROP_SHADER_FAMILY] = "Illum"
+                material[PROP_SUBMATERIAL_JSON] = json.dumps(payload)
+                self.assertEqual(importer._relief_pom_multiplies_host(material), relief)
+                if relief:
+                    self.assertTrue(relief_pom_multiply_overlay(material))
+                outputs = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+                cycles = [n for n in outputs if getattr(n, "target", "ALL") == "CYCLES"]
+                active = [n for n in outputs if getattr(n, "is_active_output", False)]
+                drawn = (cycles or active)[0].inputs[0].links[0].from_node
+                if relief:
+                    self.assertEqual(drawn.bl_idname, "ShaderNodeMixShader")  # the camera-ray multiply
+                else:
+                    self.assertEqual(drawn.node_tree.name, "StarBreaker Runtime Decal Card Edge")
+
+    def test_an_emissive_illum_decal_without_parallax_keeps_its_own_surface(self) -> None:
+        # WOR-3320: ``GlowLink_INT`` of the Cutlasses is a glow on a dark sheet; a multiply hides it.
+        importer, material = self.relief_material(
+            family="Illum", payload=illum_no_parallax_json(emissive="1,1,1")
+        )
+        material[PROP_HAS_POM] = False
+        self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_an_emissive_illum_relief_pom_decal_still_multiplies_the_host(self) -> None:
+        # WOR-3320: ``decal_pom_opaque`` of the Carrack's hull has parallax and ``Emissive`` 1,1,1.
+        record = json.loads(ILLUM_RELIEF_JSON)
+        record["authored_attributes"].append({"name": "Emissive", "value": "1,1,1"})
+        importer, material = self.relief_material(family="Illum", payload=json.dumps(record))
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
 
     def test_a_hand_port_illum_relief_pom_decal_is_not_a_multiply(self) -> None:
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON, translated=False)

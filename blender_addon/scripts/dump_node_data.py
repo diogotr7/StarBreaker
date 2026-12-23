@@ -62,6 +62,7 @@ def build_fixed_groups() -> None:
     importer._ensure_runtime_nodraw_group()
     importer._ensure_runtime_shadowless_wrapper_group()
     importer._ensure_runtime_backface_cull_group()
+    importer._ensure_runtime_decal_card_edge_group()
     importer._ensure_tint_decal_adaptor_group()
     missing_data._ensure_missing_data_group()
     relief_pom_game_tangent.frame_group()

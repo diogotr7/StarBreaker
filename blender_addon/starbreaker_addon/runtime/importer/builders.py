@@ -66,8 +66,9 @@ from ...templates import (
     template_plan_for_submaterial,
 )
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
+from .raised_sheets import clear_raised_sheet_shadows
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
-from .relief_pom_kind import illum_pom_payload_is_relief_only
+from .relief_pom_kind import illum_pom_payload_is_relief_only, mesh_decal_pom_payload_is_control_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -90,44 +91,6 @@ def _parallax_height_sampler_extension(uv_tile: float) -> str:
     """
 
     return "REPEAT"
-
-
-def _mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
-    flags = payload.get("decoded_feature_flags") or {}
-    if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
-        return False
-    tokens = {
-        str(token).strip().upper()
-        for token in flags.get("tokens", []) or []
-        if str(token).strip()
-    }
-    if tokens.intersection({"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}):
-        return False
-    visible_roles = {
-        "decal_sheet",
-        "opacity",
-        "stencil",
-        "tint_mask",
-        "tint_palette_decal",
-        "render_to_texture",
-    }
-    for texture in payload.get("texture_slots", []) or []:
-        if not isinstance(texture, dict):
-            continue
-        role = str(texture.get("role", "")).strip().lower()
-        if role in visible_roles:
-            return False
-        slot = str(texture.get("slot", "")).strip().lower()
-        if slot in {"texslot5", "texslot6", "texslot7", "texslot8"}:
-            return False
-    virtual_inputs = {
-        str(value).strip().lower()
-        for value in payload.get("virtual_inputs", []) or []
-        if str(value).strip()
-    }
-    if virtual_inputs.intersection({"$tintpalettedecal", "$rendertotexture"}):
-        return False
-    return True
 
 
 def _height_image_background_bias(
@@ -679,6 +642,9 @@ class BuildersMixin(MaterialBuildMixin):
         surface without authoring an additional decal colour. Those control
         layers carry POM plus diffuse/normal/height slots, but lack the
         structural decal/stencil/tint-mask signals used by visible decals.
+        A tint mask in TexSlot6 is no such signal when ``MtlFlags`` has the
+        relief bit (``relief_pom_kind.py``): the gun gimbals' ``Decal_POM``
+        darkens the surface below it (WOR-3325).
         """
 
         if material is None or not hasattr(material, "get"):
@@ -694,41 +660,7 @@ class BuildersMixin(MaterialBuildMixin):
             payload = json.loads(raw)
         except (TypeError, ValueError):
             return False
-        flags = payload.get("decoded_feature_flags") or {}
-        if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
-            return False
-        tokens = {
-            str(token).strip().upper()
-            for token in flags.get("tokens", []) or []
-            if str(token).strip()
-        }
-        if tokens.intersection({"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}):
-            return False
-        visible_roles = {
-            "decal_sheet",
-            "opacity",
-            "stencil",
-            "tint_mask",
-            "tint_palette_decal",
-            "render_to_texture",
-        }
-        for texture in payload.get("texture_slots", []) or []:
-            if not isinstance(texture, dict):
-                continue
-            role = str(texture.get("role", "")).strip().lower()
-            if role in visible_roles:
-                return False
-            slot = str(texture.get("slot", "")).strip().lower()
-            if slot in {"texslot5", "texslot6", "texslot7", "texslot8"}:
-                return False
-        virtual_inputs = {
-            str(value).strip().lower()
-            for value in payload.get("virtual_inputs", []) or []
-            if str(value).strip()
-        }
-        if virtual_inputs.intersection({"$tintpalettedecal", "$rendertotexture"}):
-            return False
-        return True
+        return mesh_decal_pom_payload_is_control_only(payload)
 
     def _mesh_decal_allows_rgb_host_variant(self, material: bpy.types.Material) -> bool:
         """Return whether a MeshDecal can safely use a fixed-RGB host tint."""
@@ -1371,6 +1303,11 @@ class BuildersMixin(MaterialBuildMixin):
         """Bind the relief POM decal faces over another object to its host; return the faces
         bound (``relief_pom_host_foreign.py``, WOR-2528). Idempotent."""
         return bind_relief_pom_foreign_hosts(self, package_root)
+
+    def apply_raised_sheet_shadows(self, package_root: bpy.types.Object) -> int:
+        """Opaque sheets a few millimetres above a panel cast no shadow; return the slots
+        cleared (``raised_sheets.py``, WOR-3324). Idempotent."""
+        return clear_raised_sheet_shadows(self, package_root)
 
     def _mesh_pom_host_variant(
         self,
@@ -2530,7 +2467,7 @@ class BuildersMixin(MaterialBuildMixin):
         (``relief_pom_overlay.py``, WOR-1378), and on a host with a translated material a
         clone of that material with the decal in it (``relief_pom_host_binding.py``,
         WOR-1388). The decal material itself takes no host input. It replaces the host-tint
-        rule (WOR-854). An Illum relief POM decal (``relief_pom_kind.py``, WOR-2435) is one
+        rule (WOR-854). An Illum relief decal (``relief_pom_kind.py``, WOR-2435) is one
         too: the engine multiplies it over the lit surface below, so it keeps the overlay and
         takes no clone (WOR-3166)."""
         if material is None or material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
@@ -2539,7 +2476,7 @@ class BuildersMixin(MaterialBuildMixin):
 
     @staticmethod
     def _illum_pom_is_relief_only(material: bpy.types.Material) -> bool:
-        if material.get(PROP_SHADER_FAMILY) != "Illum" or not bool(material.get(PROP_HAS_POM, False)):
+        if material.get(PROP_SHADER_FAMILY) != "Illum":
             return False
         raw = material.get(PROP_SUBMATERIAL_JSON)
         if not isinstance(raw, str) or not raw.strip():
@@ -2598,7 +2535,7 @@ class BuildersMixin(MaterialBuildMixin):
             payload = json.loads(raw)
         except (TypeError, ValueError):
             return set()
-        if not _mesh_decal_pom_payload_is_control_only(payload):
+        if not mesh_decal_pom_payload_is_control_only(payload):
             return set()
         slots_to_inputs = {
             "texslot1": "TexSlot1_DecalSource",

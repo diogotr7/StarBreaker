@@ -3,12 +3,15 @@
 //! (with optional vehicle XML selectors), and resolves manual loadouts authored outside
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
 //! An item's SubGeometry variant comes from its port; the tags of the entity it
-//! is attached to can select a variant's paint (`parent_tag_variant`).
+//! is attached to can select a variant's paint (`parent_tag_variant`), and the
+//! ship's equipped paint ([`equipped_paint`]) repaints the parts that inherit its
+//! model tag (`host_paint_variant`).
 //! An attached item keeps its own class default loadout on each port that the
 //! entry attaching it does not name (`collect_default_entries`).
 //! Subgeometry selectors share [`sub_geometry_tag_key`] with explicit root
 //! geometry and palette selection.
 use crate::database::Database;
+use crate::material_variants::parse_node;
 use crate::query::compile::CompiledPath;
 use crate::query::value::Value;
 use crate::types::{Record, StructId};
@@ -45,7 +48,7 @@ pub struct LoadoutNode {
     /// Port tags from SItemPortContainerComponentParams (e.g., for SubGeometry variant selection).
     pub port_tags: String,
     /// Authored `Tags` of the SubGeometry variant the parent entity's own tags
-    /// select ([`parent_tag_variant`]); its tint palette replaces the item's.
+    /// or the ship's paint select ([`parent_tag_variant`], [`host_paint_variant`]); its tint palette replaces the item's.
     pub geometry_tag: Option<String>,
     /// Geometry file path from SGeometryResourceParams, if present.
     pub geometry_path: Option<String>,
@@ -83,8 +86,9 @@ pub struct EntityIndex<'a> {
     /// Lowercase short-name → record index in `db.records()`.
     name_map: HashMap<String, usize>,
     loadout_aliases: HashMap<String, LoadoutClassAlias<'a>>,
-    /// Extra entries per entity record, for hull ports its loadout never names.
-    loadout_additions: HashMap<crate::types::CigGuid, Vec<ManualLoadoutEntry>>,
+    /// Extra entries per entity record, for hull ports its loadout never names,
+    /// each with its rotation on the port (as [`LoadoutNode::offset_rotation`]).
+    loadout_additions: HashMap<crate::types::CigGuid, Vec<(ManualLoadoutEntry, [f32; 3])>>,
     pub db: &'a Database<'a>,
     /// Cached compiled paths keyed by struct_index → (geom_path, mtl_path).
     geom_paths: std::cell::RefCell<HashMap<i32, Option<(CompiledPath, CompiledPath)>>>,
@@ -134,22 +138,31 @@ impl<'a> EntityIndex<'a> {
         }
     }
 
-    /// Attach `class_name` to a port of `entity` that its loadout does not name.
+    /// Attach `class_name` to a port of `entity` that its loadout does not name,
+    /// turned on the port by `rotation` (as [`LoadoutNode::offset_rotation`]). An
+    /// item port definition of `entity` for that port replaces the rotation.
     /// False when the class is unknown or is `entity` itself (its loadout would
     /// never end), or when the port already has an addition.
-    pub fn insert_loadout_addition(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
+    pub fn insert_loadout_addition(
+        &mut self,
+        entity: &Record,
+        port: &str,
+        class_name: &str,
+        rotation: [f32; 3],
+    ) -> bool {
         if self.find_record(class_name).is_none_or(|class| class.id == entity.id) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();
-        if entries.iter().any(|entry| entry.item_port_name.eq_ignore_ascii_case(port)) {
+        if entries.iter().any(|(entry, _)| entry.item_port_name.eq_ignore_ascii_case(port)) {
             return false;
         }
-        entries.push(ManualLoadoutEntry {
+        let entry = ManualLoadoutEntry {
             item_port_name: port.to_owned(),
             entity_class_name: class_name.to_owned(),
             ..Default::default()
-        });
+        };
+        entries.push((entry, rotation));
         true
     }
 
@@ -276,6 +289,58 @@ fn parent_tag_variant(components: &[Value], parent_tags: &str) -> Option<ParentT
         // material, so the item keeps its own.
         material_path: material_path.filter(|path| path.to_ascii_lowercase().ends_with(".mtl")),
     })
+}
+
+/// The paint item in a `paint` port of `children`, with its `@Tag` (`None` when it
+/// authors none). The tag names an entry of the ship's `SubGeometry` or
+/// `materialVariants`, and of each attached part that inherits the model tag.
+pub fn equipped_paint<'n>(db: &Database, children: &'n [LoadoutNode]) -> Option<(&'n LoadoutNode, Option<String>)> {
+    let paint = children.iter().find(|c| c.item_port_name.to_ascii_lowercase().contains("paint"))?;
+    let tags = attach_def_tags(db, &paint.record);
+    Some((paint, tags.split_whitespace().find_map(|t| t.strip_prefix('@')).map(str::to_owned)))
+}
+
+/// The variant that the host's paint tag selects on an attached part: only with
+/// `inheritModelTagFromHost`, from `SubGeometry`, else from `materialVariants`.
+fn host_paint_variant(components: &[Value], paint_tag: &str) -> Option<ParentTagVariant> {
+    if !inherits_model_tag(components) {
+        return None;
+    }
+    parent_tag_variant(components, paint_tag).or_else(|| {
+        components
+            .iter()
+            .filter_map(|component| get_object_field(component, "Material"))
+            .flat_map(|material| parse_node(material).variants)
+            .find(|variant| variant.tags.trim().eq_ignore_ascii_case(paint_tag))
+            .map(|variant| ParentTagVariant {
+                tag: variant.tags,
+                material_path: Some(variant.path).filter(|path| !path.is_empty()),
+            })
+    })
+}
+
+fn inherits_model_tag(components: &[Value]) -> bool {
+    components.iter().any(|c| get_bool_field(c, "inheritModelTagFromHost") == Some(true))
+}
+
+/// Repaint the attached parts that inherit the host's model tag. A part that does
+/// not inherit it has no tag to give to its own parts.
+fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], paint_tag: &str) {
+    for child in children {
+        let components = geometry_components(db, &child.record);
+        if !inherits_model_tag(&components) {
+            continue;
+        }
+        if let Some(variant) = host_paint_variant(&components, paint_tag) {
+            log::info!(
+                "  host paint '{paint_tag}': {} material {:?} -> {:?}",
+                child.entity_name, child.material_path, variant.material_path
+            );
+            child.material_path = variant.material_path.or(child.material_path.take());
+            child.geometry_tag = Some(variant.tag);
+        }
+        apply_host_paint(db, &mut child.children, paint_tag);
+    }
 }
 
 /// The entity's `AttachDef.Tags`; empty when it authors none.
@@ -951,16 +1016,23 @@ pub fn resolve_loadout_with_vehicle_port_flags(
 
     let mut children = Vec::new();
     collect_default_entries(idx, record, &HashSet::new(), &mut children, 0);
-    for entry in idx.loadout_additions.get(&record.id).into_iter().flatten() {
+    for (entry, rotation) in idx.loadout_additions.get(&record.id).into_iter().flatten() {
         if children.iter().any(|child| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name)) {
             log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
             continue;
         }
-        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists));
+        let mut nodes = manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists);
+        for node in &mut nodes {
+            node.offset_rotation = *rotation;
+        }
+        children.extend(nodes);
     }
 
     // Resolve helper bone names from parent item port definitions
     resolve_ports(idx, record, &mut children, "", &mut authored_port_flags, mesh_exists);
+    if let Some((_, Some(paint_tag))) = equipped_paint(db, &children) {
+        apply_host_paint(db, &mut children, &paint_tag);
+    }
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -1249,6 +1321,35 @@ mod tests {
         )])];
         assert_eq!(parent_tag_variant(&item, "Rear Ship").map(|v| v.tag), Some("Ship Rear".into()));
         assert_eq!(parent_tag_variant(&item, "Ship").map(|v| v.tag), Some("Ship".into()));
+    }
+
+    /// The 350r nose fin: its paints are only in `materialVariants`.
+    #[test]
+    fn host_paint_repaints_a_part_that_inherits_the_model_tag() {
+        let material = |tag, path, variants| {
+            object("SMaterialNodeParams", vec![
+                ("Material", object("GlobalResourceMaterial", vec![("path", string(path))])),
+                ("Tags", string(tag)),
+                ("materialVariants", Value::Array(variants)),
+            ])
+        };
+        let part = |inherit, sub| {
+            [object("SGeometryResourceParams", vec![
+                ("Geometry", geometry_node("", "fin.cga", sub)),
+                ("Material", material("", "", vec![
+                    material("300i_Base", "300i.mtl", vec![]),
+                    material("350r_Base", "350r.mtl", vec![]),
+                ])),
+                ("inheritModelTagFromHost", Value::Bool(inherit)),
+            ])]
+        };
+        let pick = |part: &[Value], tag| host_paint_variant(part, tag).map(|v| (v.tag, v.material_path));
+        let fin = part(true, vec![]);
+        assert_eq!(pick(&fin, "350R_base"), Some(("350r_Base".into(), Some("350r.mtl".into()))));
+        assert_eq!(pick(&fin, "350r"), None, "whole tags only");
+        assert_eq!(pick(&part(false, vec![]), "350r_Base"), None, "the part does not inherit");
+        let both = part(true, vec![geometry_node("350r_Base", "fin.cga", vec![])]);
+        assert_eq!(pick(&both, "350r_Base"), Some(("350r_Base".into(), None)), "SubGeometry goes first");
     }
 
     fn attach_impl(type_name: &'static str, helper_name: &'static str) -> Value<'static> {

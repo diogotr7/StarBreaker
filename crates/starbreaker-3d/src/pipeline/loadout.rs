@@ -6,7 +6,7 @@
 //! loadout tree recursively. `expand_loadout_into_placements` converts the resolved
 //! tree into interior-style CGF placements for decomposed export.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::Record;
@@ -85,7 +85,7 @@ pub(crate) fn flatten_resolved_tree(
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
     out: &mut Vec<crate::types::EntityPayload>,
 ) {
     let mut specs = Vec::new();

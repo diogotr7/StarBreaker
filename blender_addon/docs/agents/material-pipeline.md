@@ -39,6 +39,12 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   face the light sees from behind; EEVEE's shadow pass is told apart by `Ray Depth` 0, WOR-2450). Do not read `two_sided` for this: some techniques draw
   with `CullMode = None` whatever the MTL says (HairPBR cards). Exports without `cull_back`
   keep both sides (WOR-1379).
+- **Painted decal cards** (`Illum` with `DECAL` and `DECAL_OPACITY_MAP`, no POM, not a relief decal of `relief_pom_kind.py`) can float up to 0.1 m
+  over a curved skin. A second Material Output with target `CYCLES` goes through
+  `StarBreaker Runtime Decal Card Edge`: a Raycast node away from the viewer, clear when it hits
+  nothing. Keep it off the normal output: EEVEE's ray never hits there and hides every decal (WOR-3353).
+  Limit: any surface counts. With another ship part or a floor behind the card, it still shows past the edge.
+  Do not give a relief decal this output: Cycles takes it before the active output, so the multiply overlay is lost.
 - **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and
   `reflectance` half the lobe weight (the game's hair G-buffer). `to_principled._hair` lights it with
   F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).
@@ -48,8 +54,12 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   normal in it (`importer/relief_pom_host_binding.py`, WOR-1388); the decal faces
   hold the host's UVs/colour, their own in `starbreaker_decal_*`. With no translated
   host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
-  A translated Illum DECAL+POM decal is relief-only when its `MtlFlags` has bit `0x20000000` and it
-  has no stencil / blend layer / tint signal (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). An
+  A tint mask in `TexSlot6` makes a MeshDecal POM a visible decal, unless its `MtlFlags` has bit
+  `0x20000000`: the gun gimbals' `component_master_01:Decal_POM` is relief-only (WOR-3325).
+  A translated Illum decal, with or without parallax (WOR-3320), is relief-only when its `MtlFlags`
+  has bit `0x20000000` and it has no stencil / blend layer / tint signal
+  (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). Without parallax an `Emissive` colour makes
+  it a glow, not a relief decal. An
   opacity map does not change that. It always keeps the multiply overlay and never takes a host
   clone: the exporter takes no Illum surface as a host, so a clone could draw another part's
   material. Without the bit the decal keeps its own surface. The bit was found by comparing
@@ -73,8 +83,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   never `SB_MissingData` and never an invented glow. On an object with a UI binding,
   `submaterial_for_ui_object` adds `missing_data` beside the graph: that object has its own material
   (WOR-2761) and the translation report still counts it as missing data (WOR-3226).
-- Material identity (WOR-3338): plain text v12 with the exporter's `record_key` (`utils._material_identity`);
-  a record with no key keeps the v11 hash. Code that changes a loaded record keeps its key, so the change
+- Material identity (WOR-3338): plain text v14 with the exporter's `record_key` (`utils._material_identity`);
+  a record with no key gets the v13 hash. Code that changes a loaded record keeps its key, so the change
   needs its own part in the identity (as `|missing_data` for the UI copy). `ensure_graph_groups` uses finished
   stage groups before it makes a region.
 - `$TintPaletteDecal` with a palette that authors no decal (empty `decal.source_path`) reads the same

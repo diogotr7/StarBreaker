@@ -18,6 +18,7 @@ from pathlib import Path
 
 import bpy
 
+from ..constants import DECAL_CARD_RAY_LENGTH
 from ..node_utils import (
     _output_socket,
     _set_group_input_default,
@@ -323,6 +324,60 @@ class GroupsMixin:
         links.new(culled.outputs[0], mix_shader.inputs[0])
         links.new(_output_socket(group_input, "Shader"), mix_shader.inputs[1])
         links.new(transparent.outputs[0], mix_shader.inputs[2])
+        links.new(mix_shader.outputs[0], group_output.inputs["Shader"])
+        group_tree["starbreaker_runtime_built_signature"] = signature
+        return group_tree
+
+    def _ensure_runtime_decal_card_edge_group(self) -> bpy.types.ShaderNodeTree:
+        """Wrap a decal so that a ray which finds no surface behind it passes through.
+
+        Some painted decals are flat cards over a curved skin, up to 0.1 m above it (WOR-3331).
+        At a flat angle a part of the card has only sky behind it, and there is no
+        surface there to paint. The ray goes from the decal point away from the viewer.
+        """
+        signature = "decal_card_edge_v1"
+        name = "StarBreaker Runtime Decal Card Edge"
+        self._invalidate_runtime_group_if_unexpected(
+            name,
+            signature,
+            {
+                "NodeGroupInput": 1,
+                "NodeGroupOutput": 1,
+                "ShaderNodeNewGeometry": 1,
+                "ShaderNodeVectorMath": 1,
+                "ShaderNodeRaycast": 1,
+                "ShaderNodeBsdfTransparent": 1,
+                "ShaderNodeMixShader": 1,
+            },
+        )
+        group_tree, group_input, group_output = self._begin_runtime_shared_group(
+            name,
+            signature=signature,
+            inputs=[("Shader", "NodeSocketShader")],
+            outputs=[("Shader", "NodeSocketShader")],
+        )
+        if group_tree.get("starbreaker_runtime_built_signature") == signature:
+            return group_tree
+        nodes = group_tree.nodes
+        links = group_tree.links
+        geometry = nodes.new("ShaderNodeNewGeometry")
+        geometry.location = (-600, -200)
+        away = nodes.new("ShaderNodeVectorMath")
+        away.operation = "SCALE"
+        away.inputs["Scale"].default_value = -1.0
+        away.location = (-400, -200)
+        raycast = nodes.new("ShaderNodeRaycast")
+        raycast.inputs["Length"].default_value = DECAL_CARD_RAY_LENGTH
+        raycast.location = (-200, -200)
+        transparent = nodes.new("ShaderNodeBsdfTransparent")
+        transparent.location = (0, -300)
+        mix_shader = nodes.new("ShaderNodeMixShader")
+        mix_shader.location = (200, 0)
+        links.new(_output_socket(geometry, "Incoming"), away.inputs[0])
+        links.new(_output_socket(away, "Vector"), raycast.inputs["Direction"])
+        links.new(_output_socket(raycast, "Is Hit"), mix_shader.inputs[0])
+        links.new(transparent.outputs[0], mix_shader.inputs[1])
+        links.new(_output_socket(group_input, "Shader"), mix_shader.inputs[2])
         links.new(mix_shader.outputs[0], group_output.inputs["Shader"])
         group_tree["starbreaker_runtime_built_signature"] = signature
         return group_tree
