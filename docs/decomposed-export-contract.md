@@ -952,6 +952,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   `starbreaker_decal_host_material_ids` (mesh ID property, int array) gives
   the authored ID of the host at each extra slot. An entry is -1 when that
   slot has no bound host with an authored ID.
+  In `scene.blend`, a local mesh object carries `starbreaker_source_material_ids`
+  (int array): the authored ID of each slot of the mesh it links, as that library
+  file holds it, else -1. It is absent when the file holds none. The placeholder
+  materials are shared by name, so they carry no ID.
 - **Corner layers**, written only when a face binds: `starbreaker_decal_host_uv`
   and `starbreaker_decal_host_uv2` (FLOAT2, Blender UV space) and
   `starbreaker_decal_host_color` (BYTE_COLOR), each present when the mesh has

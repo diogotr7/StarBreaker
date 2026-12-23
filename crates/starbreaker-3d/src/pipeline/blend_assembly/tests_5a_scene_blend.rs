@@ -367,7 +367,7 @@ fn scene_manifest_instances_inherit_interior_palette_for_placements() {
         kind: ExportedFileKind::PackageManifest,
     }];
 
-    let instances = scene_manifest_instances(&files);
+    let instances = scene_manifest_instances(&files, &[]);
 
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0].palette_id.as_deref(), Some("palette/interior"));
@@ -409,7 +409,9 @@ fn scene_manifest_instances_use_material_sidecar_default_palette() {
         },
     ];
 
-    let instances = scene_manifest_instances(&files);
+    // Sorted as the exporter sorts them: a sidecar is no package manifest.
+    let base = classify_base_files(files);
+    let instances = scene_manifest_instances(&base.manifest_files, &base.other_files);
 
     assert_eq!(instances.len(), 1);
     assert_eq!(
@@ -452,7 +454,7 @@ fn scene_manifest_instances_unique_parent_empty_for_repeated_interior_names() {
         kind: ExportedFileKind::PackageManifest,
     }];
 
-    let instances = scene_manifest_instances(&files);
+    let instances = scene_manifest_instances(&files, &[]);
 
     assert_eq!(instances.len(), 2);
     assert_eq!(
@@ -1082,7 +1084,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
         source_object_name: "rsi_aurora_mk2_airlock_door_LOD0".to_string(),
         name: "rsi_aurora_mk2_airlock_door_LOD0".to_string(),
         mesh_name: "rsi_aurora_mk2_airlock_door_LOD0_mesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1146,7 +1148,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         source_object_name: "idris_screen".to_string(),
         name: "idris_screen".to_string(),
         mesh_name: "idris_screen_mesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1180,7 +1182,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         source_object_name: "s42_screen".to_string(),
         name: "s42_screen".to_string(),
         mesh_name: "s42_screen_mesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1246,7 +1248,7 @@ fn test_create_scene_blend_writes_addon_style_scene_anchors() {
         source_object_name: "anchor_mesh".to_string(),
         name: "anchor_mesh".to_string(),
         mesh_name: "anchor_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1410,7 +1412,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         source_object_name: "geo_body".to_string(),
         name: "geo_body".to_string(),
         mesh_name: "geo_body_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1450,7 +1452,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         source_object_name: "interior_panel".to_string(),
         name: "interior_panel".to_string(),
         mesh_name: "interior_panel_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1519,7 +1521,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         source_object_name: "root_mesh".to_string(),
         name: "root_mesh".to_string(),
         mesh_name: "root_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1568,7 +1570,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         source_object_name: "child_mesh".to_string(),
         name: "child_mesh".to_string(),
         mesh_name: "child_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1636,7 +1638,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
         source_object_name: "parent_mesh".to_string(),
         name: "parent_mesh".to_string(),
         mesh_name: "parent_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1691,7 +1693,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         source_object_name: "first_instance_mesh".to_string(),
         name: "first_instance_mesh".to_string(),
         mesh_name: "first_instance_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1731,7 +1733,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         source_object_name: "second_instance_mesh".to_string(),
         name: "second_instance_mesh".to_string(),
         mesh_name: "second_instance_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1800,7 +1802,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         source_object_name: "decoy_mesh".to_string(),
         name: "decoy_mesh".to_string(),
         mesh_name: "decoy_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1840,7 +1842,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         source_object_name: "housing_mesh".to_string(),
         name: "housing_mesh".to_string(),
         mesh_name: "housing_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1880,7 +1882,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         source_object_name: "geo_mav_main".to_string(),
         name: "geo_mav_main".to_string(),
         mesh_name: "geo_mav_main_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1940,7 +1942,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "first_gimbal_mesh".to_string(),
         name: "first_gimbal_mesh".to_string(),
         mesh_name: "first_gimbal_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1980,7 +1982,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "first_weapon_mesh".to_string(),
         name: "first_weapon_mesh".to_string(),
         mesh_name: "first_weapon_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2014,7 +2016,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "second_gimbal_mesh".to_string(),
         name: "second_gimbal_mesh".to_string(),
         mesh_name: "second_gimbal_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2054,7 +2056,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "second_weapon_mesh".to_string(),
         name: "second_weapon_mesh".to_string(),
         mesh_name: "second_weapon_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2113,7 +2115,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         source_object_name: "retro_mount_mesh".to_string(),
         name: "retro_mount_mesh".to_string(),
         mesh_name: "retro_mount_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2153,7 +2155,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         source_object_name: "retro_thruster_mesh".to_string(),
         name: "retro_thruster_mesh".to_string(),
         mesh_name: "retro_thruster_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2229,7 +2231,7 @@ fn scene_blend_parents_entity_light_to_its_helper_node() {
         source_object_name: "owner_mesh".to_string(),
         name: "owner_mesh".to_string(),
         mesh_name: "owner_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2438,7 +2440,7 @@ fn test_scene_manifest_instances_mark_invisible_port_hidden() {
         kind: ExportedFileKind::PackageManifest,
     }];
 
-    let instances = scene_manifest_instances(&manifest);
+    let instances = scene_manifest_instances(&manifest, &[]);
 
     assert_eq!(instances.len(), 1);
     assert!(
@@ -2464,7 +2466,7 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
         source_object_name: "HiddenMesh".to_string(),
         name: "HiddenMesh".to_string(),
         mesh_name: "HiddenMesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2523,7 +2525,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         source_object_name: "HullMesh".to_string(),
         name: "HullMesh".to_string(),
         mesh_name: "HullMesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: Some(
             "Data/Objects/Spaceships/Ships/DRAK/Clipper/drak_clipper_ext_TEX0.materials.json"
                 .to_string(),
@@ -2856,7 +2858,7 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
         source_object_name: "root".to_string(),
         name: "root".to_string(),
         mesh_name: "root".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),

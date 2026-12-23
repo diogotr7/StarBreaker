@@ -157,7 +157,7 @@ fn link_data_reports_meshes_with_custom_normals() {
     assert!(!blend_link_data_from_bytes(&without).0[0].has_custom_normals);
 }
 
-fn scene_instance() -> LinkedMeshInstance {
+pub(super) fn scene_instance() -> LinkedMeshInstance {
     LinkedMeshInstance {
         scene_instance_id: 0,
         landing_gear_index: None,
@@ -174,7 +174,7 @@ fn scene_instance() -> LinkedMeshInstance {
         source_object_name: "HullMesh".to_string(),
         name: "HullMesh".to_string(),
         mesh_name: "HullMesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         source_ancestors: Vec::new(),

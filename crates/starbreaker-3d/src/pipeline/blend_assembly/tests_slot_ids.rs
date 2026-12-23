@@ -1,0 +1,87 @@
+//! Tests of the authored slot IDs (`slot_ids`): `scene.blend` takes each slot's
+//! ID from the mesh file it links, also from a reused file of an older export.
+
+use super::tests_5a_scene_blend::{object_block_by_name, parse_blend_blocks};
+use super::tests_custom_normals::scene_instance;
+use super::tests_decal_host::{mtl, scene, scene_with_authored_slots, POM};
+use super::*;
+
+fn ids(slots: &[BlendMaterialSlot]) -> Vec<Option<u32>> {
+    slots.iter().map(|slot| slot.source_id).collect()
+}
+
+fn plain_mtl() -> Option<MtlFile> {
+    mtl(&[("HardSurface", ""), ("HardSurface", ""), ("GlassPBR", "")])
+}
+
+#[test]
+fn a_linked_mesh_gives_the_id_of_each_slot() {
+    let pom = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", "")]);
+    let mesh = scene_with_authored_slots();
+    // The split slot repeats the decal's material, so it keeps the decal's ID.
+    let bytes = mesh_to_blend("ids", &mesh, &pom, None, None, &[], &[]).unwrap();
+    assert_eq!(ids(&mesh_object_refs_from_blend_bytes(&bytes)[0].material_slots), [Some(4), Some(9), Some(12), Some(9)]);
+
+    // One slot with no authored ID does not take that of another slot.
+    let mut partial = scene_with_authored_slots();
+    partial.submeshes[1].source_material_id = None;
+    let bytes = mesh_to_blend("ids", &partial, &plain_mtl(), None, None, &[], &[]).unwrap();
+    assert_eq!(ids(&mesh_object_refs_from_blend_bytes(&bytes)[0].material_slots), [Some(4), None, Some(12)]);
+}
+
+#[test]
+fn a_reused_mesh_file_gives_its_own_ids() {
+    let job = BlendAssetJob {
+        blend_path: "Data/ids.blend".to_string(),
+        mesh_name: "ids".to_string(),
+        blend_key: "data/ids.blend".to_string(),
+    };
+    // The mesh of this export has the IDs 4, 9 and 12.
+    let entry = MeshDataEntry {
+        mesh: scene_with_authored_slots(), materials: plain_mtl(), nmc: None, space: AssetSpace::Entity, parts: None,
+    };
+    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let reused_ids = |stored: &Mesh| {
+        let bytes = mesh_to_blend("ids", stored, &plain_mtl(), None, None, &[], &[]).unwrap();
+        let loader = move |_: &str| Some(bytes.clone());
+        let built = build_native_blend_asset(&job, &map, &HashMap::new(), &[], Some(&loader)).unwrap();
+        assert!(built.file.is_none(), "the stored file is reused");
+        ids(&built.linked_mesh_refs[0].material_slots)
+    };
+    let mut other = scene_with_authored_slots();
+    for (submesh, id) in other.submeshes.iter_mut().zip([1, 2, 3]) {
+        submesh.source_material_id = Some(id);
+    }
+    assert_eq!(reused_ids(&other), [Some(1), Some(2), Some(3)]);
+    // A file written before the exporter had IDs: no guess from the new list.
+    assert_eq!(reused_ids(&scene()), [None, None, None]);
+}
+
+/// The int array property `starbreaker_source_material_ids` of the scene object.
+fn object_slot_ids(slots: Vec<BlendMaterialSlot>) -> Option<Vec<i32>> {
+    let instance = LinkedMeshInstance { material_slots: slots, ..scene_instance() };
+    let bytes = create_scene_blend_with_instances("Ids", &[instance], &[]).unwrap();
+    let blocks = parse_blend_blocks(&bytes);
+    let block = |ptr: u64| blocks.iter().find(|block| block.old_ptr == ptr).unwrap();
+    let ptr_at = |data: &[u8], at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+    let object = object_block_by_name(&blocks, "HullMesh");
+    let mut next = ptr_at(block(ptr_at(object.data, 344)).data, 96);
+    while next != 0 {
+        let property = block(next).data;
+        if property[20..].starts_with(b"starbreaker_source_material_ids\0") {
+            let values = block(ptr_at(property, 88)).data;
+            return Some(values.chunks_exact(4).map(|v| i32::from_le_bytes(v.try_into().unwrap())).collect());
+        }
+        next = ptr_at(property, 0);
+    }
+    None
+}
+
+#[test]
+fn the_scene_object_holds_the_id_of_each_slot() {
+    let slot = |name: &str, source_id| BlendMaterialSlot { name: name.to_string(), source_id };
+    // Two slots share a name (and so a placeholder) but not an ID.
+    let slots = vec![slot("hull_mtl_trim_01", Some(4)), slot("hull_mtl_trim_01", Some(9)), slot("glass", None)];
+    assert_eq!(object_slot_ids(slots), Some(vec![4, 9, -1]));
+    assert_eq!(object_slot_ids(vec![slot("old", None)]), None, "an older mesh file has no IDs");
+}

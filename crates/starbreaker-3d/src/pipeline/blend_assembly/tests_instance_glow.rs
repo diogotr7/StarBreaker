@@ -118,7 +118,7 @@ fn a_linked_placement_carries_its_glow_to_the_scene_object() {
         bytes: serde_json::to_vec(&scene).unwrap(),
         kind: ExportedFileKind::PackageManifest,
     };
-    let instances = scene_manifest_instances(&[file]);
+    let instances = scene_manifest_instances(&[file], &[]);
     let glows: Vec<bool> = instances.iter().map(|i| i.instance_glow.is_some()).collect();
     assert_eq!(glows, [true, false, false]);
 }

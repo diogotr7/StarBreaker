@@ -130,7 +130,7 @@ fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> L
         source_object_name: name.to_string(),
         name: name.to_string(),
         mesh_name: name.to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         source_ancestors: Vec::new(),

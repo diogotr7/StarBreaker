@@ -10,9 +10,9 @@ use super::mesh_steps::has_attributes;
 use super::*;
 use crate::types::{Mesh, SubMesh};
 
-const POM: &str = "%PARALLAX_OCCLUSION_MAPPING";
+pub(super) const POM: &str = "%PARALLAX_OCCLUSION_MAPPING";
 
-fn mtl(subs: &[(&str, &str)]) -> Option<MtlFile> {
+pub(super) fn mtl(subs: &[(&str, &str)]) -> Option<MtlFile> {
     let subs = subs
         .iter()
         .enumerate()
@@ -41,7 +41,7 @@ const HOST_COLOR: [u8; 4] = [200, 100, 50, 128];
 /// A 2 x 2 host quad at z = 0 (UV = position / 2, one colour), a POM decal
 /// triangle just above it, and a glass triangle between them (a forward
 /// surface: never a host).
-fn scene() -> Mesh {
+pub(super) fn scene() -> Mesh {
     let mut positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]];
     let decal = [[0.2, 1.0], [0.6, 1.0], [0.2, 1.4]];
     positions.extend(decal.iter().map(|p| [p[0], p[1], 0.01]));
@@ -189,7 +189,7 @@ fn colour_is_interpolated_in_linear_space() {
     assert_eq!(interpolate_color([[0; 4], [255; 4], [0; 4]], [2.0, -1.0, 0.0]), [0; 4]);
 }
 
-fn scene_with_authored_slots() -> Mesh {
+pub(super) fn scene_with_authored_slots() -> Mesh {
     let mut mesh = scene();
     for (submesh, source_id) in mesh.submeshes.iter_mut().zip([4, 9, 12]) {
         submesh.source_material_id = Some(source_id);
@@ -229,7 +229,7 @@ fn the_flat_writer_writes_the_split() {
     // The split slot repeats the decal material: four slots, three materials.
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     assert_eq!(refs.len(), 1);
-    let names = &refs[0].material_names;
+    let names = &refs[0].material_slots;
     assert_eq!(names.len(), 4, "{names:?}");
     assert_eq!(names[3], names[1]);
 
@@ -257,8 +257,8 @@ fn the_hierarchy_writer_writes_the_split() {
     assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     let part = refs.iter().find(|r| r.object_name == "part").expect("the node mesh");
-    assert_eq!(part.material_names.len(), 4, "{:?}", part.material_names);
-    assert_eq!(part.material_names[3], part.material_names[1]);
+    assert_eq!(part.material_slots.len(), 4, "{:?}", part.material_slots);
+    assert_eq!(part.material_slots[3], part.material_slots[1]);
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn two_split_slots_keep_one_decal_id_and_distinct_host_ids() {
     ).unwrap();
     assert_authored_decal_metadata(&bytes, &[-1, -1, -1, 4, 12]);
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
-    let names = &refs[0].material_names;
+    let names = &refs[0].material_slots;
     assert_eq!(names.len(), 5);
     assert_eq!(names[3], names[1]);
     assert_eq!(names[4], names[1]);
