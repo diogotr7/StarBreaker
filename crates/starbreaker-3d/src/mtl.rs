@@ -37,6 +37,8 @@ pub struct TintPalette {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaintOverrideInfo {
     pub paint_item_name: String,
+    /// Tag and index of the entry in `SubGeometry`, or in `materialVariants` when
+    /// the ship authors the paint there.
     pub subgeometry_tag: String,
     pub subgeometry_index: usize,
     pub material_path: Option<String>,

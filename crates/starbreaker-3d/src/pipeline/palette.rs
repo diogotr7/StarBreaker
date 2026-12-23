@@ -67,10 +67,30 @@ pub fn resolve_material(
     try_load_mtl(p4k, &mtl_p4k_path)
 }
 
+/// The tagged paint entries of an `SGeometryResourceParams`, as `(list, index, tag,
+/// entry)`: `Geometry.SubGeometry` first, then `Material.materialVariants`, the two
+/// lists the game data authors paints in. `entry` holds `Material` and `Palette`.
+fn paint_entries<'v, 'a>(
+    component: &'v Value<'a>,
+) -> impl Iterator<Item = (&'static str, usize, &'v str, &'v Value<'a>)> {
+    let list = |node: &str, name: &'static str| {
+        get_value_field(component, node)
+            .and_then(|node| get_value_array(node, name))
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(move |(index, item)| (name, index, item))
+    };
+    list("Geometry", "SubGeometry")
+        .filter_map(|(name, index, sub)| Some((name, index, sub, get_value_field(sub, "Geometry")?)))
+        .chain(list("Material", "materialVariants").map(|(name, index, item)| (name, index, item, item)))
+        .map(|(name, index, item, entry)| (name, index, get_value_string(item, "Tags").unwrap_or(""), entry))
+}
+
 /// Resolve paint-based palette and material overrides from an equipped paint item.
 ///
 /// Finds the paint item in the loadout (hardpoint_paint), extracts the `@Tag` from its
-/// AttachDef.Tags, matches it against the entity's SubGeometry entries, and returns the
+/// AttachDef.Tags, matches it against the entity's `paint_entries`, and returns the
 /// overridden palette and material. Falls through to the originals if no paint is found.
 pub(crate) fn resolve_paint_override(
     db: &Database,
@@ -80,44 +100,20 @@ pub(crate) fn resolve_paint_override(
     default_palette: Option<mtl::TintPalette>,
     default_mtl: Option<mtl::MtlFile>,
 ) -> (Option<mtl::TintPalette>, Option<mtl::MtlFile>) {
-    // Find paint item in loadout children.
-    let paint_node = root_node
-        .children
-        .iter()
-        .find(|c| c.item_port_name.to_lowercase().contains("paint"));
-    let Some(paint_node) = paint_node else {
+    let Some((paint_node, tag)) = starbreaker_datacore::loadout::equipped_paint(db, &root_node.children) else {
         return (default_palette, default_mtl);
     };
-
-    // Query the paint item's AttachDef.Tags to find the @SubGeometry selector.
-    let tags = db
-        .compile_path::<String>(
-            paint_node.record.struct_id(),
-            "Components[SAttachableComponentParams].AttachDef.Tags",
-        )
-        .ok()
-        .and_then(|c| {
-            db.query_single::<String>(&c, &paint_node.record)
-                .ok()
-                .flatten()
-        })
-        .unwrap_or_default();
-
-    // Extract @Tag from the tags string (e.g., "Paint_Gladius @GladiusPirate" → "GladiusPirate").
-    let subgeo_tag = tags.split_whitespace().find_map(|t| t.strip_prefix('@'));
-    let Some(subgeo_tag) = subgeo_tag else {
-        log::info!(
-            "  paint '{}' has no @Tag in '{tags}', using default palette",
-            paint_node.entity_name
-        );
+    // "Paint_Gladius @GladiusPirate" selects "GladiusPirate".
+    let Some(paint_tag) = tag else {
+        log::info!("  paint '{}' has no @Tag, using default palette", paint_node.entity_name);
         return (default_palette, default_mtl);
     };
     log::info!(
-        "  paint '{}' selects SubGeometry tag '{subgeo_tag}'",
+        "  paint '{}' selects tag '{paint_tag}'",
         paint_node.entity_name
     );
 
-    // Query SubGeometry entries via the full SGeometryResourceParams component Value tree
+    // Query the paint entries via the full SGeometryResourceParams component Value tree
     // (same approach as loadout.rs query_sub_geometry — querying SubGeometry directly
     // can truncate the array).
     use starbreaker_datacore::query::value::Value;
@@ -133,26 +129,13 @@ pub(crate) fn resolve_paint_override(
         .unwrap_or_default();
 
     for component in &components {
-        let geom_node = match get_value_field(component, "Geometry") {
-            Some(g) => g,
-            None => continue,
-        };
-        let sub_arr = match get_value_array(geom_node, "SubGeometry") {
-            Some(a) => a,
-            None => continue,
-        };
-
-        for (idx, sub) in sub_arr.iter().enumerate() {
-            let tag = get_value_string(sub, "Tags").unwrap_or("");
-            if !tag.eq_ignore_ascii_case(subgeo_tag) {
+        for (list, idx, tag, entry) in paint_entries(component) {
+            if !tag.trim().eq_ignore_ascii_case(&paint_tag) {
                 continue;
             }
-            log::info!("  matched SubGeometry[{idx}] tag='{tag}'");
+            log::info!("  matched {list}[{idx}] tag='{tag}'");
 
-            // Extract palette from this SubGeometry's Geometry.Palette.RootRecord.root.
-            let palette = get_value_field(sub, "Geometry").and_then(|geometry| {
-                extract_subgeometry_palette(geometry, Some(paint_node.entity_name.clone()))
-            });
+            let palette = extract_subgeometry_palette(entry, Some(paint_node.entity_name.clone()));
 
             if let Some(ref p) = palette {
                 log::info!(
@@ -167,8 +150,7 @@ pub(crate) fn resolve_paint_override(
             }
 
             // Extract material override.
-            let mtl_path = get_value_field(sub, "Geometry")
-                .and_then(|g| get_value_field(g, "Material"))
+            let mtl_path = get_value_field(entry, "Material")
                 .and_then(|m| get_value_string(m, "path"))
                 .filter(|p| !p.is_empty());
 
@@ -195,7 +177,7 @@ pub(crate) fn resolve_paint_override(
         }
     }
 
-    log::warn!("  paint tag '{subgeo_tag}' not found in SubGeometry entries");
+    log::warn!("  paint tag '{paint_tag}' not found in SubGeometry or materialVariants");
     (default_palette, default_mtl)
 }
 
@@ -661,15 +643,11 @@ pub(crate) fn query_geometry_variant_palette(
     let components = db.query::<Value>(&compiled, record).ok()?;
     let source_name = format!("{}:{}", db.resolve_string2(record.name_offset), tag.to_ascii_lowercase());
     components.iter().find_map(|component| {
-        let node = get_value_field(component, "Geometry")?;
-        let variants = get_value_array(node, "SubGeometry")?;
-        let variant = variants.iter().find(|variant| {
-            get_value_string(variant, "Tags").is_some_and(|value| {
-                starbreaker_datacore::loadout::sub_geometry_tag_key(value)
-                    == starbreaker_datacore::loadout::sub_geometry_tag_key(tag)
-            })
+        let (.., entry) = paint_entries(component).find(|(_, _, value, _)| {
+            starbreaker_datacore::loadout::sub_geometry_tag_key(value)
+                == starbreaker_datacore::loadout::sub_geometry_tag_key(tag)
         })?;
-        extract_subgeometry_palette(get_value_field(variant, "Geometry")?, Some(source_name.clone()))
+        extract_subgeometry_palette(entry, Some(source_name.clone()))
     })
 }
 
@@ -1202,6 +1180,35 @@ mod tests {
                 ("glossiness", Value::UInt8(glossiness)),
             ],
         )
+    }
+
+    /// The 300 series authors its paints only in `materialVariants`.
+    #[test]
+    fn paint_entries_read_sub_geometry_then_material_variants() {
+        let path = |path| object("GlobalResourceMaterial", vec![("path", Value::String(path))]);
+        let ship = object("SGeometryResourceParams", vec![
+            ("Geometry", object("SGeometryNodeParams", vec![("SubGeometry", Value::Array(vec![
+                object("SGeometryNodeParams", vec![
+                    ("Tags", Value::String("Pirate")),
+                    ("Geometry", object("SGeometryDataParams", vec![("Material", path("pirate.mtl"))])),
+                ]),
+            ]))])),
+            ("Material", object("SMaterialNodeParams", vec![("materialVariants", Value::Array(vec![
+                object("SMaterialNodeParams", vec![
+                    ("Tags", Value::String("300i_Base")),
+                    ("Material", path("orig_300i_ext.mtl")),
+                ]),
+            ]))])),
+        ]);
+        let found: Vec<_> = paint_entries(&ship)
+            .map(|(list, index, tag, entry)| {
+                (list, index, tag, get_value_field(entry, "Material").and_then(|m| get_value_string(m, "path")))
+            })
+            .collect();
+        assert_eq!(found, vec![
+            ("SubGeometry", 0, "Pirate", Some("pirate.mtl")),
+            ("materialVariants", 0, "300i_Base", Some("orig_300i_ext.mtl")),
+        ]);
     }
 
     #[test]
