@@ -35,13 +35,17 @@ have it too.
 
 The multiply decal uses the multiply overlay (``relief_pom_overlay.py``): the pass multiplies
 the lit frame, so the face shows whatever surface is below it. It takes no host clone
-(``relief_pom_host_binding.py``), as a relief-only MeshDecal POM does (WOR-3166): the exporter
-takes no Illum surface as a host, so over one (most of a Herald's interior) a clone drew the
-material of another part, for example worn metal over the painted console.
+(``relief_pom_host_binding.py``), as a relief-only MeshDecal POM does (WOR-3166). A clone is
+opaque, so it hides a painted marking between the decal and its host. The exporter leaves a
+MeshDecal over such paint without a host (WOR-3323); it does not test an Illum decal.
+
+An opaque Illum surface is a host for a MeshDecal POM (WOR-3172). One that blends with what is
+behind it writes no G-buffer and is none: the exporter's ``SubMaterial::draws_blended``.
 
 - ``illum_pom_payload_is_relief_only(payload)`` -> bool, from the submaterial JSON.
 - ``mesh_decal_pom_payload_is_control_only(payload)`` -> the same question for a MeshDecal POM;
   the one rule for the build, the host binding and the reuse check (WOR-3366).
+- ``illum_payload_draws_blended(payload)`` -> whether an Illum blends, so is no host (WOR-3174).
 """
 
 from __future__ import annotations
@@ -52,6 +56,8 @@ from ..record_utils import _triplet_from_any
 
 #: ``MtlFlags`` bit of a relief decal (see the module doc).
 MTL_FLAG_RELIEF_DECAL = 0x20000000
+#: ``MtlFlags`` bit of an additive material (the exporter's ``SubMaterial::is_additive``).
+MTL_FLAG_ADDITIVE = 0x4
 #: StringGenMask tokens that make an Illum decal's TexSlot1 colour art, not a relief sheet.
 _COLOUR_ART_TOKENS = frozenset({"STENCIL_MAP", "BLENDLAYER"})
 #: Texture roles that carry colour, coverage or tint of their own.
@@ -74,6 +80,22 @@ def _mtl_flags(payload: dict[str, Any]) -> int:
     return int(_authored(payload, "MtlFlags") or 0)
 
 
+def _tokens(payload: dict[str, Any]) -> set[str]:
+    """The StringGenMask tokens, in upper case."""
+    flags = payload.get("decoded_feature_flags") or {}
+    return {str(t).strip().upper() for t in flags.get("tokens", []) or [] if str(t).strip()}
+
+
+def illum_payload_draws_blended(payload: dict[str, Any]) -> bool:
+    """True for an Illum that blends with what is behind it: a decal, an additive card, or an
+    opacity below 1. No authored ``Opacity`` is 0, as in the exporter (WOR-2125)."""
+    return (
+        "DECAL" in _tokens(payload)
+        or bool(_mtl_flags(payload) & MTL_FLAG_ADDITIVE)
+        or float(_authored(payload, "Opacity") or 0.0) < 1.0
+    )
+
+
 def illum_pom_payload_is_relief_only(payload: dict[str, Any]) -> bool:
     """True for an Illum decal whose diffuse is a relief multiplier (see the module doc)."""
     if str(payload.get("shader_family", "")).strip() != "Illum":
@@ -81,7 +103,7 @@ def illum_pom_payload_is_relief_only(payload: dict[str, Any]) -> bool:
     if not _mtl_flags(payload) & MTL_FLAG_RELIEF_DECAL:
         return False
     flags = payload.get("decoded_feature_flags") or {}
-    tokens = {str(t).strip().upper() for t in flags.get("tokens", []) or [] if str(t).strip()}
+    tokens = _tokens(payload)
     if "DECAL" not in tokens:
         return False
     if "PARALLAX_OCCLUSION_MAPPING" not in tokens and any(_triplet_from_any(_authored(payload, "Emissive")) or ()):
@@ -106,7 +128,7 @@ def mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
         return False
     if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
         return False
-    tokens = {str(t).strip().upper() for t in flags.get("tokens", []) or [] if str(t).strip()}
+    tokens = _tokens(payload)
     if tokens & {"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}:
         return False
     visible_slots = {"texslot5", "texslot6", "texslot7", "texslot8"}

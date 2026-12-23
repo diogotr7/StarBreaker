@@ -526,9 +526,8 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertFalse(importer._relief_pom_multiplies_host(material))
 
     def test_an_illum_relief_pom_decal_keeps_its_overlay_and_takes_no_host_clone(self) -> None:
-        # WOR-3166: the exporter binds a decal face over an Illum surface to the nearest other
-        # material, so a clone drew the worn metal of another part over the Herald's console.
-        # The overlay multiplies whatever is really under the face, as the game does.
+        # WOR-3166: the overlay multiplies whatever is under the face. A clone is opaque and
+        # could hide a painted marking there: the exporter tests only a MeshDecal (WOR-3323).
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
         bound = []
         importer._bind_split_pom_decal_slots = lambda obj, palette, slots, **kw: bound.append(list(slots)) or set()

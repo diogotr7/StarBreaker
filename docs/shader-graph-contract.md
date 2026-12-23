@@ -609,9 +609,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `rgb = lerp(1, albedo, opacity)`, albedo only, on the lit frame; with no flag
   it is an alpha-over. So the decal keeps the camera-ray multiply overlay
   (`relief_pom_overlay.py`) on every surface and takes no host clone
-  (WOR-3166). The exporter takes no `Illum` surface as a decal host, so over
-  one a clone drew the material of another part (the Herald's console in worn
-  metal).
+  (WOR-3166): a clone is opaque and hides a painted marking between the decal
+  and its host, and the exporter tests only a `MeshDecal` for that (WOR-3323).
+  An opaque `Illum` surface is a host for a relief `MeshDecal` (WOR-3172,
+  WOR-3174).
   The graph also multiplies its albedo by the RGB of the vertex colour. The
   overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
   Storm's studded pad has (1, 0, 1) and is neutral grey in the game, and other

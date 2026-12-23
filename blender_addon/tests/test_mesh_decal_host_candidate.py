@@ -4,16 +4,19 @@ In the game a MeshDecal is a deferred decal: it changes the G-buffer of the opaq
 under it. A forward-drawn transparent surface (glass, holograms) writes no G-buffer, so it
 never gets the decal. When the nearest face to a relief-only POM decal face was a glass lens,
 the decal face got a clone of the glass material and drew as glass (triangles at the panel
-corners of the Aurora Mk2 hull). Stub suite (no Blender).
+corners of the Aurora Mk2 hull). An opaque Illum surface writes the G-buffer, so it is a
+host, by the exporter's rule (``SubMaterial::draws_blended``, WOR-3172, WOR-3174); one that
+blends with what is behind it is not. Stub suite (no Blender).
 """
 
 from __future__ import annotations
 
+import json
 import unittest
 
 import test_translated  # noqa: F401  (installs the bpy stub)
 
-from starbreaker_addon.runtime.constants import PROP_SHADER_FAMILY
+from starbreaker_addon.runtime.constants import PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON
 from starbreaker_addon.runtime.importer.builders import BuildersMixin
 from starbreaker_addon.templates import FORWARD_TRANSPARENT_FAMILIES
 
@@ -44,6 +47,28 @@ class MeshDecalHostCandidateTests(unittest.TestCase):
         for family in sorted(FORWARD_TRANSPARENT_FAMILIES):
             with self.subTest(family=family):
                 self.assertFalse(self.candidate(family))
+
+    def illum(self, *tokens: str, **attributes: str) -> bool:
+        material = _Material("ship:Illum", "Illum")
+        material[PROP_SUBMATERIAL_JSON] = json.dumps({
+            "shader_family": "Illum",
+            "decoded_feature_flags": {"tokens": list(tokens)},
+            "authored_attributes": [{"name": n, "value": v} for n, v in attributes.items()],
+        })
+        return _Importer()._material_is_mesh_decal_host_candidate(material)
+
+    def test_an_opaque_illum_is_a_host(self) -> None:
+        self.assertTrue(self.illum("NORMAL_MAP", Opacity="1", MtlFlags="50331808"))
+        self.assertTrue(self.illum("PARALLAX_OCCLUSION_MAPPING", Opacity="1"))
+
+    def test_an_illum_that_blends_is_not_a_host(self) -> None:
+        self.assertFalse(self.illum("DECAL", Opacity="1"))
+        self.assertFalse(self.illum(Opacity="0.99000001"))
+        self.assertFalse(self.illum(Opacity="1", MtlFlags="4"), "additive")
+        self.assertFalse(self.illum(), "the exporter reads no Opacity as 0")
+
+    def test_an_illum_without_its_record_is_not_a_host(self) -> None:
+        self.assertFalse(self.candidate("Illum"))
 
 
 if __name__ == "__main__":

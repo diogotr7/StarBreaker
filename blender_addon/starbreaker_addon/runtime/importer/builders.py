@@ -66,7 +66,11 @@ from ...templates import (
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
 from .raised_sheets import clear_raised_sheet_shadows
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
-from .relief_pom_kind import illum_pom_payload_is_relief_only, mesh_decal_pom_payload_is_control_only
+from .relief_pom_kind import (
+    illum_payload_draws_blended,
+    illum_pom_payload_is_relief_only,
+    mesh_decal_pom_payload_is_control_only,
+)
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -757,7 +761,8 @@ class BuildersMixin(MaterialBuildMixin):
         """Return whether ``material`` is a real receiver for MeshDecal POM.
 
         A MeshDecal is a deferred decal: a forward-drawn transparent surface (glass)
-        writes no G-buffer and never gets it (WOR-2488).
+        writes no G-buffer and never gets it (WOR-2488), and neither does an Illum that
+        blends (WOR-3174).
         """
 
         if material is None or not hasattr(material, "get"):
@@ -765,9 +770,10 @@ class BuildersMixin(MaterialBuildMixin):
         if self._material_is_decal_host_variant(material):
             return False
         shader_family = material.get(PROP_SHADER_FAMILY)
-        if shader_family in {"MeshDecal", "Illum"} or shader_family in FORWARD_TRANSPARENT_FAMILIES:
-            return False
-        return True
+        if shader_family == "Illum":
+            raw = material.get(PROP_SUBMATERIAL_JSON)
+            return bool(raw) and not illum_payload_draws_blended(json.loads(raw))
+        return shader_family != "MeshDecal" and shader_family not in FORWARD_TRANSPARENT_FAMILIES
 
     def _package_uses_fps_weapon_pom_rebind(self, obj: bpy.types.Object | None = None) -> bool:
         """Return whether current package should use FPS weapon POM rebinding."""

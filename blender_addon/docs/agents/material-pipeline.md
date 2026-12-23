@@ -55,8 +55,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). Without parallax an `Emissive` colour makes
   it a glow, not a relief decal. An
   opacity map does not change that. It always keeps the multiply overlay and never takes a host
-  clone: the exporter takes no Illum surface as a host, so a clone could draw another part's
-  material. Without the bit the decal keeps its own surface. The bit was found by comparing
+  clone: a clone is opaque and could hide a painted marking under the decal, which the exporter
+  tests only for a MeshDecal (WOR-3323). An opaque Illum surface is a host for a relief MeshDecal
+  (WOR-3174). Without the bit the decal keeps its own surface. The bit was found by comparing
   materials; no frame capture confirms it yet (WOR-2438).
   The clone's decal frame (normal map, POM UV frame) reads the game tangent layer
   `starbreaker_decal_tangent`, not MikkTSpace: half-float decal UVs give zero UV area, where
