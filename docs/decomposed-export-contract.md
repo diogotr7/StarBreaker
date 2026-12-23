@@ -1480,6 +1480,31 @@ Each `*.materials.json` sidecar preserves:
   refuse or name the gap, not invent a value. The Blender add-on reads it for
   the projected Decal blend modes (`AlbedoBlendMode` and the others).
 
+### Record key
+
+Each `submaterials[]` record has `record_key` (WOR-3337): 32 lowercase hex
+characters that identify the content of the record.
+
+```json
+"record_key": "61cc664a5802cf12249704d677b8ab85"
+```
+
+- It is the first 16 bytes of the SHA-256 of the record without `record_key`,
+  as compact JSON with the keys of every object sorted.
+- The same game data, exporter and export options give the same key on each
+  export, also when another package writes the shared sidecar. Any change in
+  the record gives another key: `index`, a name, a parameter, a texture path
+  (so also `--mip`), the shader graph.
+- It covers the record only. The same record in two sidecars has the same key,
+  so a consumer that needs one name per material adds the sidecar path.
+- Consumers compare it as text and do not calculate it: number text differs
+  between languages (`1e-7` in Rust, `1e-07` in Python).
+- The code is `crates/starbreaker-3d/src/decomposed_record_key.rs`. It runs last,
+  after the shader graph records.
+
+The field is optional for a reader, so the schema stays **v2**. A sidecar of an
+older export has no key; a consumer then hashes the record itself, as before.
+
 ### Curated emission and decal semantics (material schema v2)
 
 Every submaterial has `emissive`. The validator checks explicit integer schema

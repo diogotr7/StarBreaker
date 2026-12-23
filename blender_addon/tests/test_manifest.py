@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import os
 import subprocess
@@ -132,6 +133,16 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(sidecar.submaterials[0].screen_effects["apply_crt"])
         self.assertEqual(sidecar.submaterials[0].screen_effects["pixel_layout_slot"], "TexSlot17")
         self.assertEqual(sidecar.submaterials[0].screen_effects["pixel_grid_tiling"]["x"], 300.0)
+
+    def test_material_sidecar_loads_with_and_without_a_record_key(self) -> None:
+        old = {"index": 3, "submaterial_name": "paint", "shader_family": "Illum", "public_params": {"Glow": 0.5}}
+        new = {**old, "record_key": "00112233445566778899aabbccddeeff"}
+        without, with_key = (
+            MaterialSidecar.from_value({"version": 2, "submaterials": [record]}).submaterials[0]
+            for record in (old, new)
+        )
+
+        self.assertEqual(replace(with_key, raw=old), without)
 
     def test_light_record_preserves_type_for_decomposed_runtime(self) -> None:
         light = LightRecord.from_value(

@@ -2990,8 +2990,9 @@ fn insert_material_sidecar(
     files: &mut OutputFiles,
     relative_path: String,
     source_material_path: String,
-    value: serde_json::Value,
+    mut value: serde_json::Value,
 ) -> String {
+    record_key::add_record_keys(&mut value);
     let path = insert_json_file(files, relative_path, value);
     files.material_sidecar_sources.insert(path.clone(), source_material_path);
     path
@@ -9861,6 +9862,9 @@ mod tests {
 
 #[path = "decomposed_holo_card.rs"]
 mod holo_card;
+
+#[path = "decomposed_record_key.rs"]
+mod record_key;
 
 #[path = "decomposed_env_probes.rs"]
 mod env_probes;
