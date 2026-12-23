@@ -1355,8 +1355,8 @@ fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
 /// of a character package's build record (WOR-2117): a package of other
 /// versions names graph files the add-on may refuse, so it is exported again.
 pub fn graph_versions() -> String {
-    // WOR-2753 invalidates cached refusals and absent-channel bindings.
-    const EXPORT_BINDINGS_VERSION: u32 = 1;
+    // WOR-3057 invalidates refusals for BC5 images skipped by the normal loader.
+    const EXPORT_BINDINGS_VERSION: u32 = 2;
     format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {} {EXPORT_BINDINGS_VERSION}", select::SELECT_VERSION)
 }
 

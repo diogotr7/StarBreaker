@@ -7,7 +7,7 @@
 //! Public exports: `PngCache`, `cached_load`, `load_diffuse_texture`,
 //! `load_normal_texture`, `load_roughness_texture`, `load_package_texture_dds`, `decode_png`.
 
-use starbreaker_dds::DdsFile;
+use starbreaker_dds::{DdsError, DdsFile, DxgiFormat};
 use starbreaker_p4k::MappedP4k;
 
 use crate::mtl;
@@ -1265,19 +1265,19 @@ fn game_normal_to_gltf_order(rgba: &mut [u8]) {
     }
 }
 
+fn accepts_normal_texture(path: &str, format: &Result<DxgiFormat, DdsError>) -> bool {
+    // An authored normal slot can reference a BC5 normal without a _ddn or
+    // _ddna filename token. Keep accepting existing named formats as well.
+    matches!(format, Ok(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm))
+        || texture_path_looks_normal_gloss(path)
+}
+
 fn decode_normal_rgba(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<(u32, u32, Vec<u8>)> {
     if tif_path.starts_with('$') {
-        return None;
-    }
-
-    // Only load actual normal maps (_ddna/_ddn), not specular/other textures
-    // that happen to be in TexSlot2.
-    if !texture_path_looks_normal_gloss(tif_path) {
-        log::debug!("  skipping non-normal in TexSlot2: {tif_path}");
         return None;
     }
 
@@ -1290,14 +1290,18 @@ fn decode_normal_rgba(
     let base_entry = p4k.entry_case_insensitive(&p4k_dds_path)?;
     let base_bytes = p4k.read(base_entry).ok()?;
 
+    let header = DdsFile::headers_only(&base_bytes).ok()?;
+    let format =
+        starbreaker_dds::resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref());
+    if !accepts_normal_texture(tif_path, &format) {
+        log::debug!("  skipping non-normal in TexSlot2: {tif_path}");
+        return None;
+    }
     let sibling_reader = P4kSiblingReader {
         p4k,
         base_path: p4k_dds_path,
     };
     let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
-
-    let format =
-        starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref());
     let (dw, dh) = ({ dds.header.width }, { dds.header.height });
     log::debug!("  normal: {tif_path} → {format:?}, {dw}x{dh}");
 
@@ -1730,6 +1734,64 @@ mod tests {
     }
 
     #[test]
+    fn normal_slot_accepts_bc5_with_an_unmarked_filename() {
+        let unmarked = "Data/Objects/Test/surface.tif";
+        assert!(accepts_normal_texture(unmarked, &Ok(DxgiFormat::BC5Snorm)));
+        assert!(accepts_normal_texture(unmarked, &Ok(DxgiFormat::BC5Unorm)));
+        assert!(!accepts_normal_texture(unmarked, &Ok(DxgiFormat::BC1Unorm)));
+        assert!(accepts_normal_texture("surface_ddn.tif", &Ok(DxgiFormat::BC1Unorm)));
+    }
+
+    #[test]
+    fn package_normal_rejects_bc1_before_reading_split_mips() {
+        struct Siblings {
+            reads: std::cell::Cell<usize>,
+            mip: Vec<u8>,
+        }
+
+        impl starbreaker_dds::ReadSibling for Siblings {
+            fn read_sibling(&self, suffix: &str) -> Option<Vec<u8>> {
+                self.reads.set(self.reads.get() + 1);
+                (suffix == ".1").then(|| self.mip.clone())
+            }
+        }
+
+        // A split 4×4 DDS with its only mip in the sibling file.
+        let mut bytes = [0; 128];
+        bytes[..4].copy_from_slice(b"DDS ");
+        for (offset, value) in [
+            (4, 124u32),
+            (8, 0x1007),
+            (12, 4),
+            (16, 4),
+            (76, 32),
+            (80, 4),
+            (108, 0x1000),
+        ] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut siblings = Siblings {
+            reads: std::cell::Cell::new(0),
+            mip: vec![0; 8],
+        };
+        bytes[84..88].copy_from_slice(b"DXT1");
+        assert!(encode_package_texture_dds(&bytes, &siblings, 0, true, false).is_none());
+        assert_eq!(siblings.reads.get(), 0);
+
+        // The same unmarked source can carry a signed BC5 normal.
+        bytes[84..88].copy_from_slice(b"BC5S");
+        siblings.mip.resize(16, 0);
+        let packaged = encode_package_texture_dds(&bytes, &siblings, 0, true, false).unwrap();
+        assert!(siblings.reads.get() > 0);
+        let dds = DdsFile::headers_only(&packaged).unwrap();
+        assert!(matches!(
+            starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()),
+            Ok(DxgiFormat::BC5Snorm)
+        ));
+        assert_eq!(&packaged[148..], &[0; 16]);
+    }
+
+    #[test]
     fn normal_gloss_filename_detection_uses_file_tokens() {
         assert!(texture_path_looks_normal_gloss(
             "Data/Objects/Test/panel-ddna.tif"
@@ -1763,7 +1825,7 @@ pub(crate) fn load_package_texture_dds(
     normal: bool,
     alpha: bool,
 ) -> Option<Vec<u8>> {
-    if source.starts_with('$') || (normal && !crate::mtl::texture_path_looks_normal_gloss(source)) {
+    if source.starts_with('$') {
         return None;
     }
     let path = source
@@ -1777,14 +1839,26 @@ pub(crate) fn load_package_texture_dds(
         p4k,
         base_path: path,
     };
-    let dds = starbreaker_dds::DdsFile::from_split(&bytes, &siblings).ok()?;
-    if normal
-        && !matches!(
-            starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()),
-            Ok(starbreaker_dds::DxgiFormat::BC5Unorm | starbreaker_dds::DxgiFormat::BC5Snorm)
-        )
-    {
-        return None;
+    encode_package_texture_dds(&bytes, &siblings, mip, normal, alpha)
+}
+
+fn encode_package_texture_dds(
+    bytes: &[u8],
+    siblings: &dyn starbreaker_dds::ReadSibling,
+    mip: u32,
+    normal: bool,
+    alpha: bool,
+) -> Option<Vec<u8>> {
+    if normal {
+        let header = DdsFile::headers_only(bytes).ok()?;
+        let format = starbreaker_dds::resolve_format(
+            &header.header.pixel_format,
+            header.dxt10_header.as_ref(),
+        );
+        if !matches!(format, Ok(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm)) {
+            return None;
+        }
     }
+    let dds = DdsFile::from_split(bytes, siblings).ok()?;
     starbreaker_dds::package::write_package_dds(&dds, mip, alpha)
 }
