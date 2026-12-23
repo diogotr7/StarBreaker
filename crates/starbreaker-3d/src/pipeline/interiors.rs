@@ -319,70 +319,56 @@ fn root_container_owner_transform(
     helper_transform.unwrap_or(glam::Mat4::IDENTITY) * mat4_from_array(&container_transform)
 }
 
-/// The objectContainer Offset as it applies under `helper_transform`.
+/// Largest distance (m) from the origin at which a bone still counts as being
+/// there: the noise of the exported hull nodes.
+const BONE_AT_ORIGIN_EPSILON: f32 = 1.5e-2;
+
+/// Container transform of an objectContainer row, relative to its bone.
 ///
-/// A helper-bound container takes its orientation from the helper. Across
-/// every `SVehicleObjectContainerParams` row (WOR-1652 scan, 4,833 rows) a
-/// helper-bound offset rotation is identity or the helper's own rotation
-/// restated in the ship frame (handled by `helper_transform_duplicates_offset`).
-/// So any other offset rotation is dropped. It is never composed on top of
-/// the helper, because the socpak content is authored in that frame already.
-/// The offset position is kept. Without a helper the offset is the whole
-/// placement.
-fn container_offset_transform(
-    offset_position: [f32; 3],
-    offset_rotation: [f32; 3],
-    helper_transform: Option<glam::Mat4>,
-) -> glam::Mat4 {
-    let offset = mat4_from_array(&crate::socpak::build_container_transform(
-        offset_position,
-        offset_rotation,
-    ));
-    match helper_transform {
-        Some(helper) if !helper_transform_duplicates_offset(helper, offset) => mat4_from_array(
-            &crate::socpak::build_container_transform(offset_position, [0.0, 0.0, 0.0]),
-        ),
-        _ => offset,
-    }
-}
-
-fn compose_root_container_transform(
-    offset_position: [f32; 3],
-    offset_rotation: [f32; 3],
-    helper_transform: Option<glam::Mat4>,
-) -> [[f32; 4]; 4] {
-    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
-    let base = match helper_transform {
-        Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => offset,
-        Some(helper_transform) => helper_transform * offset,
-        None => offset,
-    };
-    mat4_to_array(base)
-}
-
+/// The `Offset` of a row is in the ship's frame, not in the bone's. Scan of
+/// every `SVehicleObjectContainerParams` row (WOR-3477, 4,934 rows): on a bone
+/// away from the origin the offset restates the bone (3,339 rows), is zero, or
+/// is out of date (the Constellation Phoenix and Taurus rows still have the
+/// Andromeda's values, but their containers fit their rooms only at the bone).
+/// So there the bone is the whole placement. On a bone at the origin, or with
+/// no bone, the offset is the placement (the rear lights of the Hull C).
+///
+/// The offset rotation never applies under a bone: the socpak content is
+/// authored in the bone's orientation already (WOR-1652).
 fn compose_helper_relative_container_transform(
     offset_position: [f32; 3],
     offset_rotation: [f32; 3],
     helper_transform: Option<glam::Mat4>,
 ) -> [[f32; 4]; 4] {
-    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
-    let local = match helper_transform {
-        Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => {
-            glam::Mat4::IDENTITY
+    match helper_transform {
+        None => crate::socpak::build_container_transform(offset_position, offset_rotation),
+        Some(helper) if helper.w_axis.truncate().length() <= BONE_AT_ORIGIN_EPSILON => {
+            crate::socpak::build_container_transform(offset_position, [0.0; 3])
         }
-        Some(_) | None => offset,
-    };
-    mat4_to_array(local)
+        Some(_) => mat4_to_array(glam::Mat4::IDENTITY),
+    }
 }
 
-fn helper_transform_duplicates_offset(helper_transform: glam::Mat4, offset_transform: glam::Mat4) -> bool {
-    let (helper_scale, helper_rotation, helper_translation) =
-        helper_transform.to_scale_rotation_translation();
-    let (offset_scale, offset_rotation, offset_translation) =
-        offset_transform.to_scale_rotation_translation();
-    helper_scale.abs_diff_eq(offset_scale, 1e-3)
-        && helper_translation.distance(offset_translation) <= 1.5e-2
-        && helper_rotation.angle_between(offset_rotation).abs() < 1e-2
+/// Frame (owner entity space) in which the linked item ports of a container
+/// were authored: the row's offset, or the bone when the row has no offset but
+/// its bone is away from the origin.
+///
+/// It is not always where the container is: an out-of-date offset still names
+/// the frame its item ports were saved in. With the bone instead, such a port
+/// falls outside the container's editor bounds and is dropped.
+fn compose_root_container_transform(
+    offset_position: [f32; 3],
+    offset_rotation: [f32; 3],
+    helper_transform: Option<glam::Mat4>,
+) -> [[f32; 4]; 4] {
+    let Some(helper) = helper_transform else {
+        return crate::socpak::build_container_transform(offset_position, offset_rotation);
+    };
+    let (_, rotation, bone) = helper.to_scale_rotation_translation();
+    let offset = glam::Vec3::from(offset_position);
+    let no_offset = offset.length() <= BONE_AT_ORIGIN_EPSILON && bone.length() > BONE_AT_ORIGIN_EPSILON;
+    let origin = if no_offset { bone } else { offset };
+    mat4_to_array(glam::Mat4::from_rotation_translation(rotation, origin))
 }
 
 fn resolve_nmc_helper_transform(
@@ -452,32 +438,30 @@ fn normalize_root_light_only_container_transform(
 
 /// Apply the parent container's parenting metadata to a freshly loaded socpak tree.
 ///
-/// Only the first payload is the container instance authored on the parent
-/// entity; the remaining payloads are recursively-discovered child socpaks whose
-/// transforms are already composed into world/container space by
-/// [`load_interior_tree_from_socpak_filtered_with_progress`]. Those children must
-/// NOT inherit the root's helper-bone parenting (which would re-parent them under
-/// the wrong scene node) or its light-only transform normalisation (which would
-/// zero a light-only child's composed transform), so the post-processing is
-/// applied to the root payload alone.
+/// The first payload is the container instance authored on the parent entity.
+/// The others are recursively-discovered child socpaks, whose transforms
+/// [`load_interior_tree_from_socpak_filtered_with_progress`] composed on the
+/// root's bone-relative transform. So every payload is in the frame of the same
+/// bone and gets the same parent: without it, a child socpak lands at the
+/// ship's origin instead of at the bone. Only the root gets the light-only
+/// normalisation, which would zero a light-only child's composed transform.
 fn apply_root_container_parenting(
     tree_payloads: &mut [crate::types::InteriorPayload],
     parent_entity_name: Option<String>,
     parent_node_name: Option<String>,
     normalize_light_only_root: bool,
 ) {
-    let Some(root) = tree_payloads.first_mut() else {
-        return;
-    };
-    if normalize_light_only_root {
+    if let Some(root) = tree_payloads.first_mut().filter(|_| normalize_light_only_root) {
         root.container_transform = normalize_root_light_only_container_transform(
             root.container_transform,
             parent_entity_name.is_some(),
             root,
         );
     }
-    root.parent_entity_name = parent_entity_name;
-    root.parent_node_name = parent_node_name;
+    for payload in tree_payloads {
+        payload.parent_entity_name = parent_entity_name.clone();
+        payload.parent_node_name = parent_node_name.clone();
+    }
 }
 
 /// Discovery pass for object containers authored on child loadout entities.
@@ -530,14 +514,24 @@ pub(crate) fn load_child_interiors(
                     );
                     continue;
                 }
-                let container_transform =
-                    socpak::build_container_transform(container.offset_position, container.offset_rotation);
+                let helper_transform =
+                    resolve_nmc_helper_transform(child.nmc.as_ref(), container.bone_name.as_deref());
+                let container_transform = compose_helper_relative_container_transform(
+                    container.offset_position,
+                    container.offset_rotation,
+                    helper_transform,
+                );
+                let reference_transform = compose_root_container_transform(
+                    container.offset_position,
+                    container.offset_rotation,
+                    helper_transform,
+                );
                 match socpak::load_interior_tree_from_socpak_filtered_with_progress(
                     p4k,
                     &container.file_name,
                     container_transform,
                     glam::Mat4::IDENTITY.to_cols_array_2d(),
-                    std::slice::from_ref(&container_transform),
+                    std::slice::from_ref(&reference_transform),
                     path_filter,
                     &mut |_| {},
                 ) {
@@ -1651,7 +1645,7 @@ mod tests {
         prune_colocated_standard_canvas_overlays,
         normalize_root_light_only_container_transform,
         compose_root_container_transform, entity_class_name_matches_record_short_name,
-        helper_node_name_matches, helper_transform_duplicates_offset,
+        helper_node_name_matches,
         remove_root_geometry_duplicate_interior_placements, resolve_nmc_helper_transform,
         retain_requested_containers,
         transform_bits_key, InteriorCgfEntry, InteriorContainerData, LoadedInteriors,
@@ -1771,47 +1765,22 @@ mod tests {
     }
 
     #[test]
-    fn compose_root_container_transform_composes_full_helper_transform() {
-        let helper_transform = glam::Mat4::from_rotation_translation(
+    fn container_on_a_bone_away_from_the_origin_sits_at_the_bone() {
+        // The Phoenix and the Taurus: the row still has the offset of the
+        // Andromeda, but their bone is somewhere else.
+        let helper = glam::Mat4::from_rotation_translation(
             glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-            glam::Vec3::new(1.0, 2.0, 3.0),
+            glam::Vec3::new(0.0, -28.8, 3.4),
         );
-        let transform = compose_root_container_transform(
-            [2.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0],
-            Some(helper_transform),
-        );
-        let transform = mat4_from_array(&transform);
-        let expected = helper_transform
-            * mat4_from_array(&crate::socpak::build_container_transform(
-                [2.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0],
-            ));
-        let actual = transform.to_cols_array();
-        let expected = expected.to_cols_array();
-        for (actual, expected) in actual.iter().zip(expected.iter()) {
-            assert!((actual - expected).abs() < 1e-5);
-        }
-    }
-
-    #[test]
-    fn compose_root_container_transform_skips_duplicate_helper_transform() {
-        let offset = mat4_from_array(&crate::socpak::build_container_transform(
-            [8.0625, -25.4375, 3.625],
-            [0.0, 0.0, 180.0],
-        ));
-        assert!(helper_transform_duplicates_offset(offset, offset));
-        let transform = compose_root_container_transform(
-            [8.0625, -25.4375, 3.625],
-            [0.0, 0.0, 180.0],
-            Some(offset),
-        );
-        let transform = mat4_from_array(&transform);
-        let actual = transform.to_cols_array();
-        let expected = offset.to_cols_array();
-        for (actual, expected) in actual.iter().zip(expected.iter()) {
-            assert!((actual - expected).abs() < 1e-5);
-        }
+        let offset = [0.0, -21.3, 3.4];
+        let local = compose_helper_relative_container_transform(offset, [0.0; 3], Some(helper));
+        assert!(mat4_from_array(&local).abs_diff_eq(glam::Mat4::IDENTITY, 1e-5), "{local:?}");
+        // Its linked item ports were saved in the frame of the offset.
+        let ports = mat4_from_array(&compose_root_container_transform(offset, [0.0; 3], Some(helper)));
+        assert!(ports.w_axis.truncate().abs_diff_eq(offset.into(), 1e-5), "{ports:?}");
+        // A row with no offset has only the bone.
+        let ports = mat4_from_array(&compose_root_container_transform([0.0; 3], [0.0; 3], Some(helper)));
+        assert!(ports.abs_diff_eq(helper, 1e-5), "{ports:?}");
     }
 
     #[test]
@@ -1883,23 +1852,15 @@ mod tests {
     }
 
     #[test]
-    fn compose_helper_relative_container_transform_keeps_offset_for_distinct_helper() {
-        let helper = glam::Mat4::from_translation(glam::Vec3::new(0.0, 20.0, 0.0));
+    fn container_on_a_bone_at_the_origin_keeps_its_offset() {
+        // The rear lights of the Hull C and the hangar parts of the Bengal.
         let transform = compose_helper_relative_container_transform(
-            [0.0, 35.0, 0.0],
-            [0.0, 0.0, 0.0],
-            Some(helper),
+            [0.0, -35.0, 0.0],
+            [0.0; 3],
+            Some(glam::Mat4::IDENTITY),
         );
-        let transform = mat4_from_array(&transform);
-        let expected = mat4_from_array(&crate::socpak::build_container_transform(
-            [0.0, 35.0, 0.0],
-            [0.0, 0.0, 0.0],
-        ));
-        let actual = transform.to_cols_array();
-        let expected = expected.to_cols_array();
-        for (actual, expected) in actual.iter().zip(expected.iter()) {
-            assert!((actual - expected).abs() < 1e-5);
-        }
+        let expected = glam::Mat4::from_translation(glam::Vec3::new(0.0, -35.0, 0.0));
+        assert!(mat4_from_array(&transform).abs_diff_eq(expected, 1e-5), "{transform:?}");
     }
 
     #[test]
@@ -2422,10 +2383,10 @@ mod tests {
     }
 
     #[test]
-    fn root_container_parenting_does_not_touch_child_socpak_payloads() {
+    fn child_socpak_payloads_share_the_parent_of_their_root_container() {
         // payload[0] is the root container instance authored on a parent helper
-        // bone; payload[1] is a recursively-discovered child socpak that already
-        // carries its own world-composed transform.
+        // bone; payload[1] is a recursively-discovered child socpak. The tree
+        // loader composed its transform on the root's bone-relative one.
         let root = light_only_payload("root", [0.0, -35.0, 0.0]);
         let child = light_only_payload("child", [12.0, 3.0, -7.0]);
         let mut tree = vec![root, child];
@@ -2447,10 +2408,13 @@ mod tests {
         assert!(mat4_from_array(&tree[0].container_transform)
             .abs_diff_eq(glam::Mat4::IDENTITY, 1e-5));
 
-        // The child socpak keeps its own composed transform and is NOT re-parented
-        // to the root's helper bone, nor normalised to identity.
-        assert_eq!(tree[1].parent_entity_name, None);
-        assert_eq!(tree[1].parent_node_name, None);
+        // The child socpak keeps its own composed transform (it is not normalised
+        // to identity), in the frame of the same bone.
+        assert_eq!(
+            tree[1].parent_entity_name.as_deref(),
+            Some("EntityClassDefinition.Ship")
+        );
+        assert_eq!(tree[1].parent_node_name.as_deref(), Some("bone"));
         let expected_child = mat4_from_array(&crate::socpak::build_container_transform(
             [12.0, 3.0, -7.0],
             [0.0, 0.0, 0.0],
