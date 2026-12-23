@@ -10,6 +10,7 @@
 //! A `CA_BONE` part is placed by its CDF placement attributes
 //! (`super::bone_placement`) and rigidly bound to its bone. The node offsets of
 //! each later part are baked into it before the merge (`bake_part_nodes`).
+//! An attachment the entity lists in `MaterialAttachments` wears the entity's material.
 //! Public types: `GeometryPart`, `ResolvedGeometry`.
 
 use starbreaker_datacore::error::QueryError;
@@ -135,9 +136,10 @@ fn export_entity_payload_cached(
     png_cache: &mut PngCache,
 ) -> Result<EntityPayload, Error> {
     let (geometry_path, material_path) = entity_geometry_paths(db, record, opts)?;
+    let attachments = super::geometry_variant::material_attachments(db, record, opts.geometry_tag.as_deref());
 
     let (mesh, mtl_file, textures, nmc, skeleton_bones, primary_path, skeleton_source_path) =
-        load_geometry_parts(p4k, &geometry_path, &material_path, opts, png_cache, false)?;
+        load_geometry_parts(p4k, &geometry_path, &material_path, &attachments, opts, png_cache, false)?;
 
     if !opts.material_mode.include_materials() {
         return Ok((
@@ -168,16 +170,20 @@ fn export_entity_payload_cached(
 }
 
 /// Export an entity payload using pre-resolved geometry/material paths (no DataCore lookup).
+/// `material_attachments` names the `.cdf` attachments that wear `material_path`
+/// ([`super::geometry_variant::material_attachments`]).
 pub(crate) fn export_entity_from_paths(
     p4k: &MappedP4k,
     geometry_path: &str,
     material_path: &str,
+    material_attachments: &str,
     opts: &ExportOptions,
 ) -> Result<EntityPayload, Error> {
     export_entity_from_paths_cached(
         p4k,
         geometry_path,
         material_path,
+        material_attachments,
         opts,
         &mut PngCache::new(),
         false,
@@ -188,6 +194,7 @@ pub(crate) fn export_entity_from_paths_cached(
     p4k: &MappedP4k,
     geometry_path: &str,
     material_path: &str,
+    material_attachments: &str,
     opts: &ExportOptions,
     png_cache: &mut PngCache,
     use_model_bbox: bool,
@@ -197,6 +204,7 @@ pub(crate) fn export_entity_from_paths_cached(
             p4k,
             geometry_path,
             material_path,
+            material_attachments,
             opts,
             png_cache,
             use_model_bbox,
@@ -235,6 +243,7 @@ fn load_geometry_parts(
     p4k: &MappedP4k,
     geometry_path: &str,
     material_path: &str,
+    material_attachments: &str,
     opts: &ExportOptions,
     png_cache: &mut PngCache,
     use_model_bbox: bool,
@@ -250,7 +259,8 @@ fn load_geometry_parts(
     ),
     Error,
 > {
-    let resolved = resolve_geometry_files(p4k, geometry_path)?;
+    let mut resolved = resolve_geometry_files(p4k, geometry_path)?;
+    resolved.wear_entity_material(material_path, material_attachments);
     let primary_path = resolved.parts[0].path.clone();
     let skeleton_source_path =
         skeleton_source_paths(resolved.skeleton_path.as_deref(), &primary_path)
@@ -286,7 +296,8 @@ fn load_geometry_parts(
     )?;
 
     // Merge additional parts (CA_BONE/CA_SKIN attachments from CDF). Each draws
-    // with its own material: the attachment's `Material`, else its file's.
+    // with its own material: the entity's when it lists the attachment, else
+    // the attachment's `Material`, else its file's.
     let no_tex_opts = ExportOptions {
         material_mode: MaterialMode::Colors,
         ..opts.clone()
@@ -496,6 +507,8 @@ pub(crate) fn rebase_mesh_submeshes_to_bone_space(
 /// A single geometry file to load, with optional bone attachment info.
 pub(crate) struct GeometryPart {
     pub(crate) path: String,
+    /// `AName` of the CDF attachment. None for a model or a plain geometry file.
+    pub(crate) attachment_name: Option<String>,
     /// Bone name from CDF attachment (for CA_BONE placement). None for CA_SKIN.
     pub(crate) bone_name: Option<String>,
     /// Material override from CDF attachment. Takes priority over the DataCore material.
@@ -511,6 +524,22 @@ pub(crate) struct ResolvedGeometry {
     pub(crate) skeleton_path: Option<String>,
 }
 
+impl ResolvedGeometry {
+    /// Give the attachments named in the comma-separated `attachments` the
+    /// entity's `material` instead of the one the CDF authors.
+    fn wear_entity_material(&mut self, material: &str, attachments: &str) {
+        if material.is_empty() {
+            return;
+        }
+        for part in &mut self.parts {
+            let Some(name) = part.attachment_name.as_deref() else { continue };
+            if attachments.split(',').any(|listed| listed.trim().eq_ignore_ascii_case(name)) {
+                part.material_override = Some(material.to_owned());
+            }
+        }
+    }
+}
+
 /// Resolve a geometry path into the list of actual mesh files to load.
 ///
 /// - `.skin`/`.cgf` etc -> single part
@@ -523,6 +552,7 @@ pub(crate) fn resolve_geometry_files(
         return Ok(ResolvedGeometry {
             parts: vec![GeometryPart {
                 path: geometry_path.to_string(),
+                attachment_name: None,
                 bone_name: None,
                 material_override: None,
                 placement: BonePlacement::default(),
@@ -565,7 +595,7 @@ pub(crate) fn parse_character_definition(
                     // `.cga`/`.cgf` model as an object with its own mesh (an
                     // FPS LMG): that mesh is the primary part.
                     if is_mesh_model(file) {
-                        parts.insert(0, GeometryPart { path: file.to_string(), bone_name: None, material_override: None, placement: BonePlacement::default() });
+                        parts.insert(0, GeometryPart { path: file.to_string(), attachment_name: None, bone_name: None, material_override: None, placement: BonePlacement::default() });
                     }
                 }
             }
@@ -584,6 +614,7 @@ pub(crate) fn parse_character_definition(
                         // the skeleton's coordinate space and merge at origin.
                         parts.push(GeometryPart {
                             path: binding.to_string(),
+                            attachment_name: attrs.get("AName").map(|s| s.to_string()),
                             bone_name: attrs.get("BoneName").map(|s| s.to_string()),
                             material_override: attrs
                                 .get("Material")

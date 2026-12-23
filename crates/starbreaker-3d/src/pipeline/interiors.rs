@@ -1445,7 +1445,7 @@ pub(crate) fn export_cgf_from_path(
         .or_else(|| clean_path.strip_prefix("Data/"))
         .unwrap_or(&clean_path);
     let mtl_path = material_path.unwrap_or("");
-    export_entity_from_paths_cached(p4k, geometry_path, mtl_path, opts, png_cache, use_model_bbox)
+    export_entity_from_paths_cached(p4k, geometry_path, mtl_path, "", opts, png_cache, use_model_bbox)
 }
 
 /// CGA is the authored animated-geometry category: its NMC nodes are the parts

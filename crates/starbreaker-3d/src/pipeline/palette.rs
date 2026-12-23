@@ -70,7 +70,7 @@ pub fn resolve_material(
 /// The tagged paint entries of an `SGeometryResourceParams`, as `(list, index, tag,
 /// entry)`: `Geometry.SubGeometry` first, then `Material.materialVariants`, the two
 /// lists the game data authors paints in. `entry` holds `Material` and `Palette`.
-fn paint_entries<'v, 'a>(
+pub(super) fn paint_entries<'v, 'a>(
     component: &'v Value<'a>,
 ) -> impl Iterator<Item = (&'static str, usize, &'v str, &'v Value<'a>)> {
     let list = |node: &str, name: &'static str| {
@@ -417,7 +417,7 @@ fn paint_attach_tags_match_family(tags: &str, family_keys: &[String]) -> bool {
 }
 
 /// Helper: get an object field from a DataCore Value.
-fn get_value_field<'v, 'a>(
+pub(super) fn get_value_field<'v, 'a>(
     val: &'v starbreaker_datacore::query::value::Value<'a>,
     name: &str,
 ) -> Option<&'v starbreaker_datacore::query::value::Value<'a>> {
@@ -429,7 +429,7 @@ fn get_value_field<'v, 'a>(
 }
 
 /// Helper: get a string field from a DataCore Value.
-fn get_value_string<'a>(
+pub(super) fn get_value_string<'a>(
     val: &starbreaker_datacore::query::value::Value<'a>,
     name: &str,
 ) -> Option<&'a str> {

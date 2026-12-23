@@ -96,7 +96,9 @@ pub(crate) fn load_child_mesh(
     let result = if child.geometry_path.is_some() {
         let gp = child.geometry_path.as_deref().unwrap_or("");
         let mp = child.material_path.as_deref().unwrap_or("");
-        export_entity_from_paths(p4k, gp, mp, opts)
+        let attachments =
+            super::geometry_variant::material_attachments(db, &child.record, child.geometry_tag.as_deref());
+        export_entity_from_paths(p4k, gp, mp, &attachments, opts)
             .map_err(|e| {
                 log::warn!("  {} -> load from paths failed: {e}", child.entity_name);
                 e

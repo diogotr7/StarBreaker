@@ -208,7 +208,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
             } else {
-                match export_entity_from_paths(p4k, gear_path, "", &child_opts) {
+                match export_entity_from_paths(p4k, gear_path, "", "", &child_opts) {
                     Ok((
                         gear_mesh,
                         gear_mtl,
