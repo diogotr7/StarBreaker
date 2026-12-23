@@ -1754,11 +1754,12 @@ material file.
 - `ui_image_missing_data` (optional): a `missing_data` record (`cause`,
   `reason`). The graph is right only for an object that no UI draws into: its
   render target has all channels 0, so the screen is dark with any glow. An
-  object with a UI needs a value that the engine sets at run time. The
-  consumer gives such an object the shared missing-data group with this
-  record in place of the graph (WOR-2761). An object has a UI when its scene
-  instance has an entry in `ui_bindings`, also one with no image or for
-  another mesh. If the consumer cannot tell, it uses the missing-data group.
+  object with a UI needs a glow that the engine sets at run time. The
+  consumer keeps the graph for such an object too, so the screen draws as
+  dark glass. It invents no glow, and it reports this record as missing data
+  (WOR-3226). An object has a UI when its scene instance has an entry in
+  `ui_bindings`, also one with no image or for another mesh. If the consumer
+  cannot tell, it treats the object as one with a UI.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's

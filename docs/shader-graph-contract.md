@@ -1784,9 +1784,9 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     for nonzero emission with the material's values and representative
     samples. A screen that fails that check gets the `runtime_value`
     diagnostic. When the slot is `$RenderToTexture`, the image belongs to
-    the object and not to the material: the graph stays, and the diagnostic
-    applies only to an object with a UI (`ui_image_missing_data` in
-    `docs/decomposed-export-contract.md`). An object with no UI reads a
+    the object and not to the material: every object keeps the graph
+    (dark glass), and the diagnostic is only reported, for an object with a
+    UI (`ui_image_missing_data` in `docs/decomposed-export-contract.md`). An object with no UI reads a
     target with all channels 0, which no glow can light.
   - Historical `TexMod` matrix refusals (55): WOR-987 replaces the global
     matrix with per-slot static matrices; animated matrices remain unavailable.
