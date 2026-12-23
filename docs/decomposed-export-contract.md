@@ -1476,7 +1476,7 @@ Each `*.materials.json` sidecar preserves:
 - authored per-texture metadata, including nested child blocks such as `TexMod`
 - authored non-texture child blocks such as `VertexDeform`
 - material-set identity and palette-routing metadata
-- resolved paint-override selectors when equipped paints choose a palette or material through `SubGeometry` tag matching
+- resolved paint-override selectors when equipped paints choose a palette or material through `SubGeometry` or `materialVariants` tag matching
 - variant-membership hints for palette-routed and layered materials
 - `declared_param_defaults` (optional, per submaterial): an object
   `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
