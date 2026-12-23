@@ -114,6 +114,8 @@ DECAL_OFFSET_INTERNAL_DEFAULT = 0.001
 # FPS weapons) cap their decal Displace offset tighter than the ship hull default
 # so the relief overlay does not visibly lift off small geometry.
 DECAL_OFFSET_TEMPLATE_CAP = 0.0005
+# Metres (a Blender setting, not game data): any surface behind a decal counts, so longer than any ship.
+DECAL_CARD_RAY_LENGTH = 10000.0
 
 # Parallax-occlusion calibration. The bundled POM_Vector (original StarFab
 # pipeline) is driven from game data: Scale (parallax depth) from the authored
@@ -363,7 +365,7 @@ SCENE_AXIS_CONVERSION = Matrix(
 SCENE_AXIS_CONVERSION_INV = SCENE_AXIS_CONVERSION.inverted()
 GLTF_LIGHT_BASIS_CORRECTION = Quaternion((math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0))
 NON_COLOR_INPUT_KEYWORDS = ("normal", "roughness", "gloss", "mask", "height", "specular", "opacity", "id_map")
-MATERIAL_IDENTITY_SCHEMA = "runtime_material_v11"
+MATERIAL_IDENTITY_SCHEMA = "runtime_material_v13"
 
 # HumanSkin_V2 → Principled BSDF. CryEngine's LIGHTINGMODEL_SKIN (screen-space
 # skin scattering + thin-region transmittance) has no direct Principled

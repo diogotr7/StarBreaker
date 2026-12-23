@@ -161,6 +161,9 @@ class Importer(TranslatedMixin, DecalsMixin):
     def _ensure_runtime_backface_cull_group(self):
         return self._wrapper_stub("StarBreaker Runtime Backface Cull")
 
+    def _ensure_runtime_decal_card_edge_group(self):
+        return self._wrapper_stub("StarBreaker Runtime Decal Card Edge")
+
     @staticmethod
     def _wrapper_stub(name: str):
         tree = bpy.data.node_groups.get(name)
@@ -1325,6 +1328,48 @@ class MaterialSettingsTests(TranslatedCase):
         cull = self.surface_link(material)
         self.assertEqual(cull.node_tree.name, "StarBreaker Runtime Backface Cull")
         self.assertEqual(cull.inputs["Shader"].links[0].from_socket.node.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
+
+    def cycles_surface(self, *, family="Illum", tokens=("DECAL", "DECAL_OPACITY_MAP"), has_decal=True, pom=False):
+        """(node on the normal output, node on the Cycles output or None) of a built decal."""
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        record.shader_family = family
+        record.decoded_feature_flags = types.SimpleNamespace(
+            has_decal=has_decal, has_parallax_occlusion_mapping=pom, has_stencil_map=False, tokens=list(tokens))
+        material, built = self.build(Importer(self.root), record, plan=plan_for("decal_stencil"))
+        self.assertTrue(built)
+        outputs = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+        cycles = [n for n in outputs if getattr(n, "target", "ALL") == "CYCLES"]
+        self.assertEqual(len(outputs) - len(cycles), 1)
+        return self.surface_link(material), cycles[0].inputs[0].links[0].from_socket.node if cycles else None
+
+    def test_a_painted_decal_card_is_cut_at_the_edge_of_the_hull_in_cycles_only(self) -> None:
+        # EEVEE's ray finds nothing behind any decal, so its output keeps the card whole (WOR-3353).
+        with mock.patch.object(bpy.types, "ShaderNodeRaycast", object, create=True):
+            normal, cycles = self.cycles_surface()
+            self.assertEqual(normal.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
+            self.assertEqual(cycles.node_tree.name, "StarBreaker Runtime Decal Card Edge")
+            self.assertIs(cycles.inputs["Shader"].links[0].from_socket.node, normal)
+            for other in ({"family": "MeshDecal"}, {"pom": True}, {"tokens": ("DECAL",)}, {"has_decal": False}):
+                with self.subTest(other=other):
+                    self.assertIsNone(self.cycles_surface(**other)[1])
+
+    def test_a_blender_with_no_raycast_node_keeps_the_whole_decal_card(self) -> None:
+        self.assertFalse(hasattr(bpy.types, "ShaderNodeRaycast"))
+        self.assertIsNone(self.cycles_surface()[1])
+
+    def test_the_decal_card_edge_group_shows_the_decal_only_with_a_surface_behind_it(self) -> None:
+        from starbreaker_addon.runtime.importer.groups import GroupsMixin
+
+        tree = GroupsMixin()._ensure_runtime_decal_card_edge_group()
+        mix = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeMixShader")
+        self.assertEqual(mix.inputs[1].links[0].from_socket.node.bl_idname, "ShaderNodeBsdfTransparent")
+        self.assertEqual(mix.inputs[2].links[0].from_socket.node.bl_idname, "NodeGroupInput")
+        away = (0.0, -0.6, -0.8)  # from the point, away from the viewer
+        for behind, distance, shown in ((away, 0.1, 1.0), (away, 150.0, 1.0), ((0.0, 0.6, 0.8), 0.1, 0.0)):
+            with self.subTest(behind=behind, distance=distance):
+                context = fake_nodes.FakeContext(
+                    incoming=(0.0, 0.6, 0.8), raycast=lambda d: distance if vec(d) == vec(behind) else None)
+                self.assertEqual(fake_nodes.evaluate(mix.inputs[0].links[0].from_socket, context), shown)
 
     def test_the_lighting_group_of_a_character_type_is_in_the_material(self) -> None:
         for lighting_type in ("skin", "eye", "hair"):

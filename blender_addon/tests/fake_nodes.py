@@ -64,6 +64,8 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeBsdfHair": ([("Color", C), ("Offset", F), ("RoughnessU", F), ("RoughnessV", F), ("Tangent", V)], [("BSDF", S)]),
     "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Is Transmission Ray", F), ("Is Glossy Ray", F), ("Ray Length", F),
                                  ("Ray Depth", F), ("Diffuse Depth", F), ("Glossy Depth", F)]),
+    "ShaderNodeRaycast": ([("Position", V), ("Direction", V), ("Length", F)],
+                          [("Is Hit", F), ("Self Hit", F), ("Hit Distance", F), ("Hit Position", V), ("Hit Normal", V)]),
     "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
     "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
@@ -449,6 +451,8 @@ class FakeContext:
     frame_start: int = 11
     fps: int = 30
     fps_base: float = 1.001
+    #: Raycast: a ray direction -> the distance to the first surface, or None.
+    raycast: Callable[[tuple], float | None] = lambda direction: None
     #: Light Path "Ray Length": in a light's tree, the distance from the shaded point to the light.
     ray_length: float = 5.0
     #: Texture Coordinate "Object": in a light's tree, the sampled point of the light in its frame.
@@ -602,6 +606,10 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
     if kind == "ShaderNodeAttribute":
         assert node.attribute_type == "VIEW_LAYER" and socket.name == "Fac"
         return context.scene.get(node.attribute_name, 0.0)  # Blender reads a missing property as 0
+    if kind == "ShaderNodeRaycast":
+        assert socket.name == "Is Hit" and not node.inputs[0].links  # Position not linked: the shaded point
+        distance = context.raycast(read(1))
+        return float(distance is not None and distance <= read(2))
     if kind == "ShaderNodeNewGeometry":
         return {"Position": (0.0, 0.0, 0.0), "Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
     raise KeyError(kind)

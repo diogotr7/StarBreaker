@@ -30,6 +30,7 @@ from ..record_utils import (
     _public_param_triplet,
     _resolved_submaterial_palette_color,
 )
+from .relief_pom_kind import illum_pom_payload_is_relief_only
 
 BACKFACE_CULL_GROUP = "StarBreaker Runtime Backface Cull"
 
@@ -45,6 +46,21 @@ def _engine_culls_back_faces(submaterial: SubmaterialRecord | None) -> bool:
     raw = getattr(submaterial, "raw", None) or {}
     alpha_config = raw.get("alpha_config")
     return isinstance(alpha_config, dict) and alpha_config.get("cull_back") is True
+
+
+def _is_painted_decal_card(submaterial: SubmaterialRecord | None) -> bool:
+    """True for an ``Illum`` decal that paints a texture with its own opacity map.
+
+    The game may author it as a flat card over a curved skin (WOR-3331). A POM decal and a
+    ``MeshDecal`` are not in the set. A relief decal is not either: it multiplies the paint
+    below it with its own active output, and Cycles would draw the card's output instead.
+    """
+    if submaterial is None or submaterial.shader_family != "Illum":
+        return False
+    flags = submaterial.decoded_feature_flags
+    if not flags.has_decal or flags.has_parallax_occlusion_mapping or "DECAL_OPACITY_MAP" not in flags.tokens:
+        return False
+    return not illum_pom_payload_is_relief_only(submaterial.raw)
 
 
 class DecalsMixin:
@@ -195,6 +211,11 @@ class DecalsMixin:
         graph hygiene. A material whose sidecar has ``alpha_config.cull_back``
         then goes through ``StarBreaker Runtime Backface Cull``: the engine
         draws it with ``CullMode = Back`` (WOR-1379). Otherwise link directly.
+
+        A painted decal card also gets a second output, for Cycles only, that hides the
+        part with no surface behind it (WOR-3353). *output_node* keeps the card whole:
+        EEVEE's ray is in screen space and finds nothing behind any decal, so there
+        the test would hide them all.
         """
         if surface_shader is None:
             return
@@ -212,6 +233,19 @@ class DecalsMixin:
             links.new(surface_shader, wrapper.inputs["Shader"])
             surface_shader = wrapper.outputs["Shader"]
         links.new(surface_shader, output_node.inputs[0])
+        # An older Blender (the add-on allows 4.2) has no Raycast node: the card shows past the edge there.
+        if hasattr(bpy.types, "ShaderNodeRaycast") and _is_painted_decal_card(submaterial):
+            edge = nodes.new("ShaderNodeGroup")
+            edge.node_tree = self._ensure_runtime_decal_card_edge_group()
+            _refresh_group_node_sockets(edge)
+            edge.location = (output_node.location.x, output_node.location.y - 280)
+            edge.label = "StarBreaker Decal Card Edge"
+            cycles_output = nodes.new("ShaderNodeOutputMaterial")
+            cycles_output.target = "CYCLES"
+            cycles_output.is_active_output = False
+            cycles_output.location = (output_node.location.x + 180, output_node.location.y - 280)
+            links.new(surface_shader, edge.inputs["Shader"])
+            links.new(edge.outputs["Shader"], cycles_output.inputs[0])
 
     @staticmethod
     def _sync_eevee_backface_shadow_culling(material: bpy.types.Material) -> None:

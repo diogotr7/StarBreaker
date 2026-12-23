@@ -14,6 +14,7 @@ import json
 import sys
 import types
 import unittest
+from unittest import mock
 
 import shader_graph_samples as samples
 import test_translated as base
@@ -447,6 +448,39 @@ class ReliefPomTintTests(base.TranslatedCase):
         importer, material = self.relief_material(family="Illum", payload=payload)
         material[PROP_HAS_POM] = False
         self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_cycles_draws_the_overlay_of_an_illum_relief_decal_without_parallax(self) -> None:
+        # WOR-3353: Cycles takes an output with target CYCLES before the active one, so the output
+        # of a painted decal card hid the overlay (``Poms_EXT`` of the M50).
+        payload = json.loads(illum_no_parallax_json("DECAL_OPACITY_MAP"))
+        for mtl_flags, relief in (("587235488", True), ("0", False)):
+            with self.subTest(mtl_flags=mtl_flags), mock.patch.object(
+                base.bpy.types, "ShaderNodeRaycast", object, create=True
+            ):
+                payload["authored_attributes"][0]["value"] = mtl_flags
+                record = self.record(uv_albedo_graph())
+                record.shader_family = "Illum"
+                record.raw.update(payload)
+                record.decoded_feature_flags = types.SimpleNamespace(**payload["decoded_feature_flags"])
+                importer = Importer(self.root)
+                material, built = self.build(importer, record, "decal", palette=self.palette)
+                self.assertTrue(built)
+                for node in material.node_tree.nodes:  # Blender's location is a vector with x and y
+                    node.location = fake_nodes._Location(tuple(node.location))
+                material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED
+                material[PROP_SHADER_FAMILY] = "Illum"
+                material[PROP_SUBMATERIAL_JSON] = json.dumps(payload)
+                self.assertEqual(importer._relief_pom_multiplies_host(material), relief)
+                if relief:
+                    self.assertTrue(relief_pom_multiply_overlay(material))
+                outputs = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+                cycles = [n for n in outputs if getattr(n, "target", "ALL") == "CYCLES"]
+                active = [n for n in outputs if getattr(n, "is_active_output", False)]
+                drawn = (cycles or active)[0].inputs[0].links[0].from_node
+                if relief:
+                    self.assertEqual(drawn.bl_idname, "ShaderNodeMixShader")  # the camera-ray multiply
+                else:
+                    self.assertEqual(drawn.node_tree.name, "StarBreaker Runtime Decal Card Edge")
 
     def test_an_emissive_illum_decal_without_parallax_keeps_its_own_surface(self) -> None:
         # WOR-3320: ``GlowLink_INT`` of the Cutlasses is a glow on a dark sheet; a multiply hides it.
