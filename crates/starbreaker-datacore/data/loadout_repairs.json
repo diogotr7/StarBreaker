@@ -1,0 +1,45 @@
+{
+  "aliases": [
+    {
+      "missing_class": "AEGS_Javelin_Side_Turret_Front",
+      "surviving_class": "AEGS_Javelin_Side_Turret",
+      "evidence": "WOR-3038: the record holds aegs_jav_side_turret.cga and the Side_Turret_Front animation database"
+    },
+    {
+      "missing_class": "AEGS_Javelin_Side_Turret_Middle",
+      "surviving_class": "AEGS_Javelin_Side_Turret",
+      "geometry_path": "Data/Objects/Spaceships/Turrets/AEGS/Javelin/Side/aegs_jav_side_turret_middle.cga",
+      "evidence": "WOR-3038: of the three turret meshes, only this one defines the enter and exit animations that the Side_Turret_Middle animation database plays; no record uses the mesh"
+    },
+    {
+      "missing_class": "AEGS_Javelin_Side_Turret_Rear",
+      "surviving_class": "AEGS_Javelin_Side_Turret_Player_C01",
+      "evidence": "WOR-3038: the record holds aegs_jav_side_turret_rear.cga and the Side_Turret_Rear animation database"
+    },
+    {
+      "missing_class": "APAR_BallisticGatling_S4_CapitalShip",
+      "surviving_class": "APAR_BallisticGatling_S4",
+      "evidence": "Inferred from the name (WOR-3038); game pictures from 2950 and 2952 show a pair of small guns on each side turret (WOR-3102)"
+    }
+  ],
+  "additions": [
+    {
+      "entities": [
+        "AEGS_Javelin",
+        "AEGS_Javelin_PU_AI_UEE",
+        "AEGS_Javelin_PU_AI_UEE_FleetWeek",
+        "AEGS_Javelin_PU_AI_UEE_FleetWeek_2021"
+      ],
+      "ports": [
+        "hardpoint_thruster_centre_front_left_upper",
+        "hardpoint_thruster_centre_front_right_upper",
+        "hardpoint_thruster_centre_left_upper",
+        "hardpoint_thruster_centre_right_upper",
+        "hardpoint_thruster_centre_rear_left_upper",
+        "hardpoint_thruster_centre_rear_right_upper"
+      ],
+      "class": "AEGS_Javelin_Thruster_Mav_Joint_01",
+      "evidence": "Inferred (WOR-3104): the mesh fits the empty mounts of the AEGS_Javelin.cga hull, which all four entities use, to 0.1 m; game pictures from 2950 to 2952 show it"
+    }
+  ]
+}

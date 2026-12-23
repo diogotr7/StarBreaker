@@ -419,3 +419,47 @@ fn javelin_export_has_its_front_winglets() {
         }
     });
 }
+
+/// Fails when a game patch makes a built-in repair useless or breaks it.
+#[test]
+#[ignore = "requires Data.p4k; set STARBREAKER_TEST_P4K when needed"]
+fn built_in_loadout_repairs_match_the_game_data() {
+    with_integration_context(|db, p4k| {
+        let mut idx = starbreaker_datacore::loadout::EntityIndex::new(db);
+        let skipped = starbreaker_3d::add_built_in_loadout_repairs(&mut idx, p4k);
+        assert!(skipped.is_empty(), "out of date: {skipped:#?}");
+        for entry in starbreaker_datacore::loadout_repairs::LoadoutRepairs::built_in().additions {
+            for entity in &entry.entities {
+                let plain = starbreaker_datacore::loadout::EntityIndex::new(db);
+                let record = plain.find_record(entity).unwrap();
+                let before = starbreaker_3d::resolve_archive_loadout(db, p4k, &plain, record);
+                let after = starbreaker_3d::resolve_archive_loadout(db, p4k, &idx, record);
+                for port in &entry.ports {
+                    let item = |tree: &starbreaker_datacore::loadout::LoadoutTree| {
+                        tree.root.children.iter().find(|c| c.item_port_name.eq_ignore_ascii_case(port))
+                            .map(|c| c.entity_name.clone())
+                    };
+                    assert_eq!(item(&before), None, "{entity} now fills {port}");
+                    assert_eq!(item(&after).as_deref(), Some(entry.class.as_str()), "{entity} {port}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires Data.p4k; set STARBREAKER_TEST_P4K when needed"]
+fn plain_javelin_loadout_has_its_side_turrets() {
+    fn count(nodes: &[starbreaker_datacore::loadout::LoadoutNode], name: &str) -> usize {
+        nodes.iter()
+            .map(|n| usize::from(n.entity_name.starts_with(name) && n.geometry_path.is_some()) + count(&n.children, name))
+            .sum()
+    }
+    with_integration_context(|db, p4k| {
+        let idx = starbreaker_3d::archive_entity_index(db, p4k);
+        let record = idx.find_record("AEGS_Javelin").expect("AEGS_Javelin not found");
+        let tree = starbreaker_3d::resolve_archive_loadout(db, p4k, &idx, record);
+        assert_eq!(count(&tree.root.children, "AEGS_Javelin_Side_Turret_"), 6);
+        assert_eq!(count(&tree.root.children, "APAR_BallisticGatling_S4_CapitalShip"), 12);
+    });
+}

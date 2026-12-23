@@ -2053,7 +2053,7 @@ impl StarBreakerMcp {
             None => return format!("No entity found matching '{}'", req.name),
         };
 
-        let idx = starbreaker_datacore::loadout::EntityIndex::new(&db);
+        let idx = starbreaker_3d::archive_entity_index(db, &data.p4k);
         let tree = starbreaker_3d::resolve_archive_loadout(db, &data.p4k, &idx, record);
 
         let mut out = String::new();

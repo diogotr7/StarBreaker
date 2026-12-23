@@ -61,6 +61,8 @@ mod interior_animation;
 pub(crate) mod interior_entities;
 pub(crate) use self::interior_animation::*;
 pub(crate) mod engine_glow;
+mod entity_index;
+pub use self::entity_index::{add_built_in_loadout_repairs, archive_entity_index, find_archive_mesh};
 mod vehicle_xml;
 pub use self::vehicle_xml::resolve_archive_loadout;
 mod vehicle;

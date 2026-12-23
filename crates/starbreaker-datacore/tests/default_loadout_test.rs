@@ -5,6 +5,9 @@
 use starbreaker_datacore::Database;
 use starbreaker_datacore::dcb_builder::DcbBuilder;
 use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed};
+use starbreaker_datacore::loadout_repairs::{
+    LoadoutAdditionEntry, LoadoutAliasEntry, LoadoutRepairs, insert_alias,
+};
 use starbreaker_datacore::types::{
     CigGuid, DataMapping, PropertyDefinition, Record, StringId2, StructDefinition,
 };
@@ -241,4 +244,59 @@ fn an_addition_cannot_attach_an_entity_to_itself() {
     let gun = idx.find_record("Gun").unwrap();
     assert!(!idx.insert_loadout_addition(gun, "bottom", "gUN"));
     assert_eq!(tree(&resolve_loadout_indexed(&idx, gun).root.children), "bar=Barrel");
+}
+
+#[test]
+fn repairs_are_used_only_where_the_data_needs_them() {
+    // The ship asks for "Turret2" and "Lost", which do not exist.
+    let data = database(
+        &["Ship", "Turret", "Gun"],
+        &[&[("front", "Turret2", None), ("rear", "Lost", None), ("top", "Gun", None)], &[], &[]],
+    );
+    let db = Database::from_bytes(&data).unwrap();
+    let alias = |missing: &str, surviving: &str, geometry: Option<&str>| LoadoutAliasEntry {
+        missing_class: missing.into(),
+        surviving_class: surviving.into(),
+        geometry_path: geometry.map(Into::into),
+        evidence: None,
+    };
+    let repairs = LoadoutRepairs {
+        aliases: vec![
+            alias("Turret2", "Turret", Some("Data/turret.cga")),
+            alias("Gun", "Turret", None),
+            alias("Lost", "Gone", None),
+            alias("Lost", "Turret", Some("Data/gone.cga")),
+        ],
+        additions: vec![LoadoutAdditionEntry {
+            entities: vec!["Ship".into(), "OtherShip".into()],
+            ports: vec!["Top".into(), "side".into()],
+            class: "Gun".into(),
+            evidence: "test".into(),
+        }],
+    };
+    let find_mesh = |path: &str| (path == "Data/turret.cga").then(|| "Data\\Turret.cga".to_owned());
+    let mut idx = EntityIndex::new(&db);
+    let skipped = repairs.apply(&mut idx, &find_mesh);
+    assert_eq!(skipped.len(), 4, "existing class, two absent replacements, unknown entity: {skipped:#?}");
+    let ship = resolve_loadout_indexed(&idx, idx.find_record("Ship").unwrap());
+    assert_eq!(tree(&ship.root.children), "front=Turret2 top=Gun side=Gun");
+    assert_eq!(ship.root.children[0].geometry_path.as_deref(), Some("Data\\Turret.cga"));
+
+    // An entry that is already there wins.
+    let mut idx = EntityIndex::new(&db);
+    assert_eq!(insert_alias(&mut idx, &alias("turret2", "Gun", None), &find_mesh), Ok(true));
+    repairs.apply(&mut idx, &find_mesh);
+    let ship = resolve_loadout_indexed(&idx, idx.find_record("Ship").unwrap());
+    assert_eq!(ship.root.children[0].record.id, idx.find_record("Gun").unwrap().id);
+}
+
+#[test]
+fn every_built_in_repair_has_evidence() {
+    let repairs = LoadoutRepairs::built_in();
+    for entry in &repairs.aliases {
+        assert!(entry.evidence.as_deref().is_some_and(|text| !text.trim().is_empty()), "{entry:?}");
+    }
+    for entry in &repairs.additions {
+        assert!(!entry.evidence.trim().is_empty(), "{entry:?}");
+    }
 }

@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
-use starbreaker_datacore::loadout::{EntityIndex, LoadoutClassAlias, LoadoutNode};
+use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode};
+use starbreaker_datacore::loadout_repairs::{LoadoutAliasEntry, insert_addition, insert_alias};
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
@@ -401,6 +402,7 @@ pub enum EntityCommand {
         #[arg(long, conflicts_with = "dump_hierarchy")]
         world: Option<String>,
         /// JSON mapping for missing loadout classes and unnamed ports, scoped to one archive build and entity.
+        /// Its entries win over the built-in ones.
         #[arg(long, value_name = "JSON")]
         loadout_aliases: Option<PathBuf>,
         #[command(flatten)]
@@ -520,14 +522,8 @@ struct LoadoutAdditionEntry {
     evidence: String,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LoadoutAliasEntry {
-    missing_class: String,
-    surviving_class: String,
-    geometry_path: Option<String>,
-}
-
+/// Entity index for an export: the entries of the override file at `path`, then
+/// the built-in loadout repairs.
 fn export_entity_index<'a>(
     db: &'a Database<'a>,
     p4k: &MappedP4k,
@@ -535,10 +531,10 @@ fn export_entity_index<'a>(
     path: Option<&Path>,
 ) -> Result<EntityIndex<'a>> {
     let entity = db.resolve_string2(record.name_offset);
-    let mut index = EntityIndex::new(db);
     let Some(path) = path else {
-        return Ok(index);
+        return Ok(starbreaker_3d::archive_entity_index(db, p4k));
     };
+    let mut index = EntityIndex::new(db);
     let bytes = std::fs::read(path)
         .map_err(|source| CliError::IoPath { source, path: path.display().to_string() })?;
     let mapping: LoadoutAliases = serde_json::from_slice(&bytes)?;
@@ -550,31 +546,12 @@ fn export_entity_index<'a>(
         )));
     }
     for entry in mapping.aliases {
-        let class = entry.missing_class;
-        if class.trim().is_empty() {
-            return Err(CliError::InvalidInput("missing_class must be nonempty".into()));
-        }
-        let record = index.find_record(&entry.surviving_class).ok_or_else(|| {
-            CliError::NotFound(format!("unknown surviving loadout class '{}'", entry.surviving_class))
-        })?;
-        let geometry_path = if let Some(geometry) = entry.geometry_path {
-            let archive_path = geometry.replace('/', "\\");
-            let asset = p4k.entry_case_insensitive(&archive_path).ok_or_else(|| {
-                CliError::NotFound(format!("loadout geometry for '{class}' is absent from the archive: {geometry}"))
-            })?;
-            let extension = Path::new(&asset.name).extension().and_then(|ext| ext.to_str());
-            if !extension.is_some_and(|ext| ["cga", "cgf", "skin"].iter().any(|mesh| ext.eq_ignore_ascii_case(mesh))) {
-                return Err(CliError::InvalidInput(format!(
-                    "loadout geometry for '{class}' must be a .cga, .cgf or .skin mesh: {geometry}"
-                )));
-            }
-            Some(asset.name.clone())
-        } else {
-            None
-        };
-        if !index.insert_loadout_alias(&class, LoadoutClassAlias { record, geometry_path }) {
+        let inserted = insert_alias(&mut index, &entry, &|path| starbreaker_3d::find_archive_mesh(p4k, path))
+            .map_err(CliError::InvalidInput)?;
+        if !inserted {
             return Err(CliError::InvalidInput(format!(
-                "loadout alias '{class}' duplicates an alias or an authored class"
+                "loadout alias '{}' duplicates an alias or an authored class",
+                entry.missing_class
             )));
         }
     }
@@ -582,14 +559,17 @@ fn export_entity_index<'a>(
         if entry.port.trim().is_empty() || entry.evidence.trim().is_empty() {
             return Err(CliError::InvalidInput("a loadout addition needs a port and its evidence".into()));
         }
-        if !index.insert_loadout_addition(record, &entry.port, &entry.class) {
+        let inserted = insert_addition(&mut index, record, &entry.port, &entry.class)
+            .map_err(CliError::InvalidInput)?;
+        if !inserted {
             return Err(CliError::InvalidInput(format!(
-                "loadout addition on '{}' names the class '{}': it is unknown, it is the exported entity itself, or the port already has an addition",
-                entry.port, entry.class
+                "loadout addition on '{}' names the exported entity itself or repeats the port",
+                entry.port
             )));
         }
         log::info!("loadout addition: {} -> {} (inferred: {})", entry.port, entry.class, entry.evidence);
     }
+    starbreaker_3d::add_built_in_loadout_repairs(&mut index, p4k);
     Ok(index)
 }
 
@@ -1310,7 +1290,7 @@ fn loadout(name: String, p4k_path: Option<PathBuf>) -> Result<()> {
         return Err(CliError::NotFound(format!("no EntityClassDefinition records matching '{name}'")));
     }
 
-    let idx = EntityIndex::new(&db);
+    let idx = starbreaker_3d::archive_entity_index(&db, &p4k);
     for record in &candidates {
         let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
         print_loadout_node(&tree.root, 0);

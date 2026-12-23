@@ -52,6 +52,13 @@ sidecars, 366 PNGs and 63 animation sidecars.
 
 ### Missing loadout classes
 
+Every export applies the built-in repairs in
+`crates/starbreaker-datacore/data/loadout_repairs.json`: a surviving class for a
+class that the game data no longer has, and an item for a hull port that the
+loadout does not name. An entry that the archive does not need, or whose
+replacement is absent, is skipped and logged.
+
+`--loadout-aliases` overrides the built-in entries for the same class or port.
 `entity export --loadout-aliases <file.json>` accepts an object with
 `archive_build_id`, `entity` (the full DataCore record name), and an
 `aliases` array. Use the selected P4K directory ID (`directory-sha256:…`)
