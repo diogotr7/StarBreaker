@@ -223,6 +223,9 @@ pub struct MatLayer {
     pub snapshot: Option<MatLayerSnapshot>,
     /// Resolved authored metadata from the selected layer-file submaterial.
     pub resolved_material: Option<ResolvedLayerMaterial>,
+    /// The archive has no file at `path`. False for a file that is there and
+    /// does not read, and before the layer files are loaded.
+    pub file_missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1048,6 +1051,7 @@ fn parse_sub_material(
                             authored_child_blocks,
                             snapshot: None,
                             resolved_material: None,
+                            file_missing: false,
                         });
                     }
                     // First layer with PaletteTint > 0 determines the palette channel

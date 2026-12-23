@@ -1038,6 +1038,7 @@ fn populate_layer_snapshots(p4k: &MappedP4k, mtl: &mut mtl::MtlFile) {
     for material in &mut mtl.materials {
         let parent_surface_type = material.surface_type.clone();
         for layer in &mut material.layers {
+            layer.file_missing = p4k.entry_case_insensitive(&datacore_path_to_p4k(&layer.path)).is_none();
             if layer.snapshot.is_none() || layer.resolved_material.is_none() {
                 if let Some((snapshot, resolved_material)) =
                     load_layer_details(p4k, layer, &parent_surface_type)

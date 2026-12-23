@@ -56,6 +56,8 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod texture_missing_tests;
 #[cfg(test)]
+mod missing_layer_file_tests;
+#[cfg(test)]
 mod missing_data_tests;
 #[cfg(test)]
 mod empty_slot_tests;
@@ -540,7 +542,9 @@ impl Shared {
     /// The values of `sub` with its flags as the engine has them.
     fn values(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial, has_palette: bool) -> MaterialValues {
         let flags = self.flags(source, table, sub).into_iter().collect();
-        values::material_values_with_flags(sub, &flags, source, has_palette)
+        let mut values = values::material_values_with_flags(sub, &flags, source, has_palette);
+        values::fill_missing_layer_files(&mut values, sub, &self.tables[table]);
+        values
     }
 
     /// The variant of `sub`, and the binding of its pixel inputs
@@ -1011,6 +1015,7 @@ impl Shared {
         let compiled = &selected.colour;
         let mut empty = self.empty_slots(p4k, Some(source), table, sub);
         let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source), &mut empty);
+        textures::missing_layer_files(&mut textures, &self.tables[table], sub, &mut |file| self.default_texel(p4k, file));
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
@@ -1356,7 +1361,9 @@ fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
 /// versions names graph files the add-on may refuse, so it is exported again.
 pub fn graph_versions() -> String {
     // WOR-3057 invalidates refusals for BC5 images skipped by the normal loader.
-    const EXPORT_BINDINGS_VERSION: u32 = 2;
+    // WOR-2753 invalidates cached refusals and absent-channel bindings;
+    // WOR-2759 the graphs of a layer whose file is not in the archive.
+    const EXPORT_BINDINGS_VERSION: u32 = 3;
     format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {} {EXPORT_BINDINGS_VERSION}", select::SELECT_VERSION)
 }
 
@@ -1722,6 +1729,9 @@ impl ShaderGraphs {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
                     self.report.translated(&family, key, cached, assumed);
                     self.report.runtime_flags_missing(&family, &name, missing_runtime);
+                    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+                        self.report.missing_layer_file(&family, &name, &layer.path);
+                    }
                     if let Some(key) = reduced_generation_key {
                         self.report.reduced_generation_key(&family, &name, key);
                     }

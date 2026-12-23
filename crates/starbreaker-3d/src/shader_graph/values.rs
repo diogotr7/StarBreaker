@@ -14,10 +14,12 @@
 //! parameters and tiling keep empty vectors so they cannot use absent defaults.
 //! Nothing is invented: the variant is then not translated, and the report names the input;
 //! [`layer_reason`] says why a layer gives no value.
+//! [`fill_missing_layer_files`]: the engine's default block for a layer whose
+//! file is not in the archive.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use starbreaker_shadergraph::binding::{LayerValues, MaterialValues};
+use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, Table};
 
 use crate::mtl::{AuthoredAttribute, AuthoredTexture, PublicParam, SubMaterial};
 
@@ -177,6 +179,17 @@ pub(crate) fn material_values_with_flags(
         moving,
         live_params,
         ..MaterialValues::default()
+    }
+}
+
+/// Give each layer of `sub` whose file is not in the archive the engine's
+/// default block ([`Table::missing_layer_file`]), under its own attributes.
+pub(crate) fn fill_missing_layer_files(values: &mut MaterialValues, sub: &SubMaterial, table: &Table) {
+    let Some(rule) = &table.missing_layer_file else { return };
+    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+        if let Some(own) = values.layers.get_mut(&layer.name) {
+            own.sources.extend(rule.sources.clone());
+        }
     }
 }
 

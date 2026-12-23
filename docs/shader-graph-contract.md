@@ -1502,6 +1502,16 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   whose sources are all 0, with a `missing_layers` rule (no `copy`) for
   each slot. Its images are the `absent` values of `layer_textures`, as
   for any default layer; the image rule of this family was not read.
+  A `HardSurface` layer that names a file absent from the archive is not a
+  missing layer (WOR-2759, same build, read statically, no captured draw).
+  The engine keeps the layer: its own attributes (`TintColor`, `GlossMult`,
+  `UVTiling` and so on) apply over a constant default block (diffuse 1,
+  specular 0, gloss 0, falloff 1, detail 0.5, tilings 1), and each texture
+  slot takes the renderer's default image. The table holds this as
+  `missing_layer_file`. Where such a layer shows, it is matte in its tint.
+  The report names the authored file (`missing_layer_files`). A layer file
+  that is there and does not read stays a refusal. No other family has the
+  rule: their packers were not read for this case.
   `Organic` has no such rule: the hand-made shader gives no value for a
   missing layer, and the decision is with the owner
   ([WOR-924](/WOR/issues/WOR-924)).

@@ -1127,8 +1127,9 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     report.stencil_only("ScopePBR", "scope.mtl: Mask", false);
+    report.missing_layer_file("HardSurface", "hull.mtl: Paint", "layers/Gone.mtl");
     let json = report.to_json();
-    assert_eq!(json["version"], 9);
+    assert_eq!(json["version"], 10);
     // A material that only marks the stencil buffer is counted, not refused.
     let scope = &json["families"]["ScopePBR"];
     assert_eq!(scope["stencil_only"], serde_json::json!(["scope.mtl: Mask"]));
@@ -1153,7 +1154,10 @@ fn the_report_counts_each_family_and_lists_each_reason() {
         illum["not_translated"]["no binding table for the family Illum"],
         serde_json::json!(["hull.mtl: Trim", "hull.mtl: Decal"])
     );
+    // A graph for a layer file that is not there still names the authored path.
+    assert_eq!(hard["missing_layer_files"], serde_json::json!({"layers/Gone.mtl": ["hull.mtl: Paint"]}));
     let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("1 materials name the layer file layers/Gone.mtl")), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("3 of 4")), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("2 materials") && l.contains("assumed")), "{lines:?}");
     assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);

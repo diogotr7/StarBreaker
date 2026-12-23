@@ -454,6 +454,21 @@ pub struct DefaultLayer {
     pub engine: String,
 }
 
+/// What the engine draws for a layer that the material has and whose file is
+/// not in the archive: the layer keeps its own attributes over the engine's
+/// default block. Not the [`DefaultLayer`]: that layer is not there at all.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissingLayerFile {
+    /// The `material.` and `param.` sources of the default block.
+    pub sources: BTreeMap<String, Vec<f32>>,
+    /// Each name of `layer_textures` to the engine's default texture of the
+    /// slot, from the root of the game data.
+    pub textures: BTreeMap<String, String>,
+    /// Where the engine gives these values. The note starts with "engine".
+    pub engine: String,
+}
+
 /// One channel of a texture, at a value, for a missing layer.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -706,6 +721,9 @@ pub struct Table {
     /// The words of a missing layer whose rule copies nothing.
     #[serde(default)]
     pub default_layer: Option<DefaultLayer>,
+    /// What a layer has whose file is not in the archive.
+    #[serde(default)]
+    pub missing_layer_file: Option<MissingLayerFile>,
     /// Texture name to the slot of the material.
     #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
@@ -915,6 +933,15 @@ impl Table {
         if let Some(default) = &table.default_layer {
             if !default.engine.starts_with("engine") || default.sources.values().flatten().any(|v| !v.is_finite()) {
                 return Err("default_layer: finite sources with a note that starts with \"engine\"".to_owned());
+            }
+        }
+        if let Some(rule) = &table.missing_layer_file {
+            let own = |name: &String| name.starts_with("material.") || name.starts_with("param.");
+            if !rule.engine.starts_with("engine")
+                || !rule.sources.iter().all(|(name, v)| own(name) && v.iter().all(|v| v.is_finite()))
+                || !rule.textures.keys().eq(table.layer_textures.keys())
+            {
+                return Err("missing_layer_file: finite material and param sources, a texture for each of layer_textures, and a note that starts with \"engine\"".to_owned());
             }
         }
         for (image, rule) in &table.view_textures {

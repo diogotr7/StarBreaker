@@ -10,6 +10,8 @@
 //!   table's assumed value. A slot whose file is not in the game data
 //!   ([`NoFormat::NotInGameData`]) uses the slot default except for a named
 //!   HardSurface 2-D layer texture, which binds the engine's failed-load image.
+//! - [`missing_layer_files`]: the engine's default textures of a layer whose
+//!   file is not in the archive.
 //! - [`layer_slot_averages`]: the header average brightness of the file of
 //!   each texture slot of each layer, which the engine bakes into the layer
 //!   words.
@@ -21,6 +23,8 @@ use std::collections::BTreeMap;
 use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
+
+use crate::mtl::SubMaterial;
 
 /// What the header of a texture file says about its values (the format and
 /// size, and the CryEngine average brightness).
@@ -382,6 +386,38 @@ pub(crate) fn material_textures(
         }
     }
     out
+}
+
+/// Bind the engine's default textures ([`Table::missing_layer_file`]) in the
+/// slots of each layer of `sub` whose file is not in the archive.
+/// `texel(file)` reads an engine texture as one constant.
+pub(crate) fn missing_layer_files(
+    out: &mut MaterialTextures,
+    table: &Table,
+    sub: &SubMaterial,
+    texel: &mut dyn FnMut(&str) -> Result<DefaultTexel, NotOneValue>,
+) {
+    let Some(engine) = &table.missing_layer_file else { return };
+    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+        for (suffix, file) in &engine.textures {
+            let name = format!("{}_{suffix}", layer.name);
+            // The table's assumed value of the empty slot gives way.
+            out.constants.remove(&name);
+            out.no_default.remove(&name);
+            match texel(file) {
+                Ok(texel) => empty(out, name, &table.layer_textures[suffix], EmptySlot::Default(texel)),
+                Err(NotOneValue::Image(_)) => {
+                    out.images.insert(name, file.clone());
+                }
+                Err(NotOneValue::CubeMap) => {
+                    out.missing.insert(name, format!("the engine default {file} is a cube map"));
+                }
+                Err(NotOneValue::Refused(why)) => {
+                    out.missing.insert(name, format!("the engine default does not read: {why}"));
+                }
+            }
+        }
+    }
 }
 
 /// The header average brightness of the file of each texture slot of each

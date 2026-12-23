@@ -494,6 +494,7 @@ mod tests {
                 normal_tex: None,
                 layers: vec![
                     crate::mtl::MatLayer {
+                        file_missing: false,
                         name: "Primary".into(),
                         path: "libs/materials/base_steel.mtl".into(),
                         sub_material: String::new(),
@@ -541,6 +542,7 @@ mod tests {
                         }),
                     },
                     crate::mtl::MatLayer {
+                        file_missing: false,
                         name: "Wear".into(),
                         path: "libs/materials/wear_scratches.mtl".into(),
                         sub_material: String::new(),

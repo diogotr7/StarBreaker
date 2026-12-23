@@ -6783,6 +6783,7 @@ mod tests {
             diffuse_tex: Some("Objects/Ships/Test/hull_diff.dds".into()),
             normal_tex: Some("Objects/Ships/Test/hull_ddna.dds".into()),
             layers: vec![mtl::MatLayer {
+                file_missing: false,
                 name: "Primary".into(),
                 path: "libs/materials/metal/test_layer.mtl".into(),
                 sub_material: "paint".into(),

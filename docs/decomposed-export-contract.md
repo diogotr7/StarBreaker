@@ -1810,7 +1810,7 @@ family shader). The `cause` is one of:
 | `cause` | Meaning |
 | --- | --- |
 | `texture_file` | A texture file that the material, or the engine default of its slot, names is not in the game data. |
-| `layer_file` | A layer file that the material names is not in the game data. |
+| `layer_file` | A layer file that the material names is not in the game data, and the shader family has no rule for it (`HardSurface` has one: the material gets a graph). |
 | `layer` | The shader reads a layer that the material does not have, a layer entry with no file, or a layer whose file has a shader with none of the layer parameters that the shader reads. |
 | `per_vertex_value` | The vertex stage computes a value of the material for each vertex and the graph has no per-vertex input for it (also wind bending, which reads the time and the world's wind). |
 | `random_value` | The engine gives the value a random number at run time (a TexMod jitter: a new random UV offset each period). |
@@ -1948,7 +1948,7 @@ graph.
 
 ```json
 {
-  "version": 9,
+  "version": 10,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -1962,6 +1962,7 @@ graph.
       "stencil_only": ["<material file>: <submaterial>"],
       "without_parallax": {"materials": 30, "variants": 12, "not_translated": {}},
       "runtime_flags_missing": {"<runtime flag>": ["<material file>: <submaterial>"]},
+      "missing_layer_files": {"<layer file>": ["<material file>: <submaterial>"]},
       "graphs": {
         "<variant_key>": {
           "class": "compiled_translation",
@@ -2017,6 +2018,11 @@ graph.
 - `stencil_only` (version 9): the materials whose pass only marks the
   stencil buffer (see "Stencil only"). They count in `materials`, not in
   `translated`.
+- `missing_layer_files` (version 10): for each layer file that a material
+  names and the game data does not have, the materials that have a graph all
+  the same (`HardSurface`: the engine keeps the layer with default values, see
+  "Missing layers" in `docs/shader-graph-contract.md`). The material record
+  keeps the authored path in `layer_manifest`.
 
 The same lines go to the log at the information level.
 

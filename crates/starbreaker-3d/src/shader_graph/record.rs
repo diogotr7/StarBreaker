@@ -220,6 +220,9 @@ struct FamilyReport {
     /// shader does not have the flag, although the material wants it.
     runtime_missing: BTreeMap<String, Vec<String>>,
     reduced_generation_keys: BTreeMap<String, Vec<String>>,
+    /// For each authored layer file that the archive does not have: the
+    /// materials with a graph that name it.
+    missing_layer_files: BTreeMap<String, Vec<String>>,
     /// The graph files that this export wrote, by variant key.
     graphs: BTreeMap<String, GraphStats>,
 }
@@ -277,6 +280,13 @@ impl Report {
         f.reduced_generation_keys.entry(key.to_owned()).or_default().push(material.to_owned());
     }
 
+    /// A material that has a graph and names a layer file that the archive
+    /// does not have: the authored path.
+    pub(crate) fn missing_layer_file(&mut self, family: &str, material: &str, path: &str) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.missing_layer_files.entry(path.to_owned()).or_default().push(material.to_owned());
+    }
+
     /// A graph file that this export translated and wrote.
     pub(crate) fn graph(&mut self, family: &str, variant_key: &str, stats: GraphStats) {
         self.graphs_translated += 1;
@@ -328,12 +338,13 @@ impl Report {
                     },
                     "runtime_flags_missing": f.runtime_missing,
                     "reduced_generation_keys": f.reduced_generation_keys,
+                    "missing_layer_files": f.missing_layer_files,
                     "graphs": f.graphs,
                 });
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 9, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 10, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -377,6 +388,12 @@ impl Report {
             for (flag, materials) in &f.runtime_missing {
                 lines.push(format!(
                     "shader graphs: {name}: the compiled shader of {} materials does not have the runtime flag {flag}",
+                    materials.len()
+                ));
+            }
+            for (path, materials) in &f.missing_layer_files {
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials name the layer file {path}, which is not in the game data",
                     materials.len()
                 ));
             }
