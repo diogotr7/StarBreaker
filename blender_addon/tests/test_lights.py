@@ -82,6 +82,11 @@ def _load_utils() -> tuple[types.ModuleType, types.ModuleType]:
     package_ops_stub._scene_instance_from_object = lambda *a, **k: None
     package_ops_stub._string_prop = lambda *a, **k: None
     sys.modules["sb_lights_test_runtime.package_ops"] = package_ops_stub
+
+    missing_data_stub = types.ModuleType("sb_lights_test_runtime.importer.missing_data")
+    missing_data_stub.MISSING_DATA_FIELD = "missing_data"
+    missing_data_stub.has_missing_data = lambda *a, **k: False
+    sys.modules["sb_lights_test_runtime.importer.missing_data"] = missing_data_stub
     utils_module = types.ModuleType("sb_lights_test_runtime.importer.utils")
     utils_module.__file__ = str(ADDON_ROOT / "runtime" / "importer" / "utils.py")
     exec(compile(utils_src, utils_module.__file__, "exec"), utils_module.__dict__)

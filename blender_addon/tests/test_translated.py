@@ -857,6 +857,26 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual(calls(first), {step})
         self.assertEqual(calls(second), {step})
 
+    def test_finished_stage_groups_are_used_before_a_region_is_made(self) -> None:
+        # The exporter's region keys are not the add-on's (WOR-3338): with all stages finished no region is made.
+        record = self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3})
+        first, _ = self.build(Importer(self.root), record, "first", self.palette)
+        (step,) = region_groups("Step")
+        step.name = "SB region of the exporter"
+        second, _ = self.build(Importer(self.root), record, "second", self.palette)
+        self.assertEqual(region_groups("Step"), [])
+        stages = lambda m: [  # noqa: E731
+            n.node_tree for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB Synthetic")
+        ]
+        self.assertEqual(len(stages(first)), 4)
+        self.assertEqual([id(tree) for tree in stages(second)], [id(tree) for tree in stages(first)])
+
+        # One old stage: the add-on makes it again, with its own region.
+        stages(first)[0][graph_emit.PROP_EMITTER_VERSION] = graph_emit.EMITTER_VERSION - 1
+        self.build(Importer(self.root), record, "third", self.palette)
+        self.assertEqual(len(region_groups("Step")), 1)
+        self.assertEqual(stages(first)[0][graph_emit.PROP_EMITTER_VERSION], graph_emit.EMITTER_VERSION)
+
     def test_a_region_that_reads_another_input_definition_has_its_own_group(self) -> None:
         importer = Importer(self.root)
         other = samples.constants()

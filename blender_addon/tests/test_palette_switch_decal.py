@@ -5,6 +5,7 @@ path of ``apply_palette_to_package_root`` cannot swap it with the group.
 """
 from __future__ import annotations
 
+import json
 import types
 import unittest
 from unittest import mock
@@ -14,7 +15,9 @@ import shader_graph_samples as samples
 
 from starbreaker_addon.manifest import SubmaterialRecord
 from starbreaker_addon.runtime import shader_graph_plan as planning
-from starbreaker_addon.runtime.constants import PROP_MATERIAL_IDENTITY, PROP_PALETTE_ID, PROP_TRANSLATED_VARIANT
+from starbreaker_addon.runtime.constants import (
+    PROP_MATERIAL_IDENTITY, PROP_PALETTE_ID, PROP_SUBMATERIAL_JSON, PROP_TRANSLATED_VARIANT,
+)
 from starbreaker_addon.runtime.importer import orchestration, translated
 from starbreaker_addon.runtime.importer.material_build import MaterialBuildMixin
 
@@ -91,6 +94,7 @@ class PaletteSwitchDecalTests(base.TranslatedCase):
 
         palettes = {p.id: p for p in (palette("palette/empty", "", None), palette("palette/emblem", STENCIL, STENCIL))}
         self.importer = Importer(self.root, palettes, sidecar)
+        self.package_object = base.fake_nodes.Material("root")  # keeps the scope of each palette
         self.materials = [base.fake_nodes.Material(r.submaterial_name) for r in self.records]
         for target, value in (("images", base.FakeImages()), ("materials", self.materials)):
             patch = mock.patch.object(base.bpy.data, target, value, create=True)
@@ -106,8 +110,7 @@ class PaletteSwitchDecalTests(base.TranslatedCase):
 
     def switch(self, palette_id):
         self.importer.repainted.clear()
-        root = base.fake_nodes.Material("root")
-        self.importer.apply_palette_to_package_root(root, palette_id)
+        self.importer.apply_palette_to_package_root(self.package_object, palette_id)
 
     def stencil(self, material):
         return next(
@@ -145,7 +148,19 @@ class PaletteSwitchDecalTests(base.TranslatedCase):
         self.assertTrue(emblem.endswith("|ui:Data/screen.png"))
         self.assertFalse(emblem.startswith("old"))
         self.switch("palette/empty")
-        self.assertNotEqual(active[PROP_MATERIAL_IDENTITY], emblem)
+        empty = active[PROP_MATERIAL_IDENTITY]
+        self.assertNotEqual(empty, emblem)
+        self.switch("palette/emblem")
+        self.assertEqual(active[PROP_MATERIAL_IDENTITY], emblem)
+        self.switch("palette/empty")
+        self.assertEqual(active[PROP_MATERIAL_IDENTITY], empty)
+
+    def test_the_identity_of_a_record_with_a_key_follows_the_palette_too(self) -> None:
+        active = self.materials[0]
+        record = {**json.loads(active[PROP_SUBMATERIAL_JSON]), "record_key": "00112233445566778899aabbccddeeff"}
+        active[PROP_SUBMATERIAL_JSON] = json.dumps(record)
+        self.test_the_identity_follows_the_palette_and_keeps_the_screen_image()
+        self.assertTrue(active[PROP_MATERIAL_IDENTITY].startswith(f"runtime_material_v12|{SIDECAR}|0|{record['record_key']}|"))
 
 
 if __name__ == "__main__":

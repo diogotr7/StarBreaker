@@ -21,6 +21,7 @@ from ..constants import (
     LIGHT_VISUAL_GAIN,
     LUMENS_PER_WATT_WHITE,
     MATERIAL_IDENTITY_SCHEMA,
+    MATERIAL_IDENTITY_SCHEMA_NO_KEY,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
     PROP_MATERIAL_IDENTITY,
@@ -35,6 +36,7 @@ from ..constants import (
 )
 from ..package_ops import _scene_instance_from_object, _string_prop
 from ...manifest import MaterialSidecar, PackageBundle, PaletteRecord, SubmaterialRecord
+from .missing_data import MISSING_DATA_FIELD, has_missing_data
 
 
 def _material_identity(
@@ -44,9 +46,20 @@ def _material_identity(
     palette: PaletteRecord | None,
     palette_scope: str,
 ) -> str:
+    """The text that finds a finished material again, stored in ``PROP_MATERIAL_IDENTITY``.
+
+    Plain text with the exporter's record key, so that the exporter can write the same text
+    (``docs/decomposed-export-contract.md``, "Record key"). A screen adds ``|ui:<image>``
+    (``material_for_submaterial``). A record with no key (an older export) gets a hash of the record."""
+    canonical_path = _canonical_material_sidecar_path(sidecar_path, sidecar)
+    record_key = submaterial.raw.get("record_key")
+    if record_key:
+        identity = f"{MATERIAL_IDENTITY_SCHEMA}|{canonical_path}|{submaterial.index}|{record_key}|{palette_scope}"
+        # The copy for an object with a UI keeps the key of its record (``submaterial_for_ui_object``).
+        return f"{identity}|{MISSING_DATA_FIELD}" if has_missing_data(submaterial) else identity
     payload = {
-        "schema": MATERIAL_IDENTITY_SCHEMA,
-        "material_sidecar": _canonical_material_sidecar_path(sidecar_path, sidecar),
+        "schema": MATERIAL_IDENTITY_SCHEMA_NO_KEY,
+        "material_sidecar": canonical_path,
         "submaterial": submaterial.raw,
         "palette_scope": palette_scope,
     }
@@ -68,7 +81,10 @@ def _material_name(
     existing_identity = existing.get(PROP_MATERIAL_IDENTITY)
     if isinstance(existing_identity, str) and existing_identity == material_identity:
         return preferred_name
-    return f"{preferred_name}#{material_identity[:8]}"
+    # Screens of one record that show different images share the suffix: Blender numbers them.
+    base_identity = material_identity.partition("|ui:")[0]
+    suffix = hashlib.blake2s(base_identity.encode("utf-8"), digest_size=4).hexdigest()
+    return f"{preferred_name}#{suffix}"
 
 
 def _canonical_material_sidecar_path(sidecar_path: str, sidecar: MaterialSidecar) -> str:
@@ -91,12 +107,12 @@ def _material_is_compatible(
     if existing_sidecar_path is None or existing_sidecar_path not in {sidecar_path, canonical_sidecar_path}:
         return False
 
-    # ``material_identity`` is a blake2s hash over exactly the submaterial
-    # payload plus the canonical sidecar path and palette scope (see
+    # ``material_identity`` stands for the whole submaterial payload (its record
+    # key, or a hash of it), the canonical sidecar path and the palette scope (see
     # ``_material_identity``), so an identity hit already proves the two
     # checks below. Skipping them avoids a full ``json.loads`` + deep dict
     # compare per candidate. A miss falls through to the authoritative
-    # comparison — the hash is a fast path, never a new rejection reason.
+    # comparison — the identity is a fast path, never a new rejection reason.
     identity_hit = (
         material_identity is not None
         and _string_prop(material, PROP_MATERIAL_IDENTITY) == material_identity

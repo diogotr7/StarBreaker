@@ -73,6 +73,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   never `SB_MissingData` and never an invented glow. On an object with a UI binding,
   `submaterial_for_ui_object` adds `missing_data` beside the graph: that object has its own material
   (WOR-2761) and the translation report still counts it as missing data (WOR-3226).
+- Material identity (WOR-3338): plain text v12 with the exporter's `record_key` (`utils._material_identity`);
+  a record with no key keeps the v11 hash. Code that changes a loaded record keeps its key, so the change
+  needs its own part in the identity (as `|missing_data` for the UI copy). `ensure_graph_groups` uses finished
+  stage groups before it makes a region.
 - `$TintPaletteDecal` with a palette that authors no decal (empty `decal.source_path`) reads the same
   zero image on an active decal, so its own logo texture still draws; a named but unexported decal
   stays `SB_MissingData` (`palette.palette_authors_no_decal`, WOR-3106).

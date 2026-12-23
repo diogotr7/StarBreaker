@@ -1505,6 +1505,18 @@ characters that identify the content of the record.
 The field is optional for a reader, so the schema stays **v2**. A sidecar of an
 older export has no key; a consumer then hashes the record itself, as before.
 
+The add-on finds a finished material again by its custom property
+`starbreaker_material_identity` (WOR-3338, `importer/utils.py`,
+`_material_identity`), plain text that a writer of finished materials can make too:
+
+```text
+runtime_material_v12|<sidecar path>|<index>|<record key>|<palette scope>
+```
+
+`|missing_data` follows when the record has that field, also when only the
+add-on's copy for an object with a UI has it; then `|ui:<image path>` for a
+screen with a UI image.
+
 ### Curated emission and decal semantics (material schema v2)
 
 Every submaterial has `emissive`. The validator checks explicit integer schema

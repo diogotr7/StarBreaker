@@ -155,18 +155,33 @@ def needs_pixel_driver_refresh(tree: Any) -> bool:
 
 
 def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
-    """The stage groups of the plan. ``load_image`` gives the image of an engine texture input."""
+    """The stage groups of the plan. ``load_image`` gives the image of an engine texture input.
+
+    Finished stage groups are used as they are, before a region is made: they hold their own
+    regions, and the region names of the exporter are not those of ``region_key``."""
     graph = plan.graph
     base = short_key_name(graph.family, graph.variant_key)
+    count = len(plan.stages)
+    stage_names = [base if count == 1 else f"{base} [{index + 1}/{count}]" for index in range(count)]
+
+    def finished(name: str, key: str) -> Any | None:
+        tree = bpy.data.node_groups.get(name)
+        current = tree is not None and tree.get(PROP_VARIANT_KEY) == key and tree.get(PROP_EMITTER_VERSION) == EMITTER_VERSION
+        return tree if current else None
+
+    stages = [finished(name, graph.variant_key) for name in stage_names]
+    if all(tree is not None for tree in stages):
+        return stages
     inputs = {item.name: item for item in graph.inputs}
     region_trees: dict[str, Any] = {}
 
     def group(
         name: str, key: str, sockets_in: list[tuple[str, str]], sockets_out: list[tuple[str, str]], fill: Callable[[_Body], None]
     ) -> Any:
-        tree = bpy.data.node_groups.get(name)
-        if tree is not None and tree.get(PROP_VARIANT_KEY) == key and tree.get(PROP_EMITTER_VERSION) == EMITTER_VERSION:
+        tree = finished(name, key)
+        if tree is not None:
             return tree
+        tree = bpy.data.node_groups.get(name)
         interface = _interface_key(sockets_in, sockets_out)
         source = bpy.data.node_groups.get(_INTERFACE_SOURCES.get(interface, ""))
         if tree is None and source is not None and _interface_key_of(source) == interface:
@@ -234,16 +249,15 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
             [(o.name, o.value_type) for o in region.outputs],
             fill_region(region),
         )
-    count = len(plan.stages)
     return [
         group(
-            base if count == 1 else f"{base} [{index + 1}/{count}]",
+            name,
             graph.variant_key,
             [(s.name, s.value_type) for s in stage.inputs],
             [(s.name, s.value_type) for s in stage.outputs],
             fill_stage(stage),
         )
-        for index, stage in enumerate(plan.stages)
+        for name, stage in zip(stage_names, plan.stages)
     ]
 
 
