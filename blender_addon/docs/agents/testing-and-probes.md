@@ -105,3 +105,8 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   Test set: ARGO MPUV (POM, probe, fog, lamps and light linking, instance and engine glow),
   ORIG 125a (holo, POM, transparent), a character (skin). None shows a room, a skybox or a
   projected decal yet.
+- Node data for the Rust material writer (WOR-3335): `tests/test_node_data_blender.py` fails when
+  `crates/starbreaker-nodes/data/` is not what the add-on makes now. After a change to a fixed group
+  (`SB To Principled *`, NoDraw, the wrappers, `SB_MissingData`, ...) or a new node type, run
+  `scripts/dump_node_data.py` again and commit the files. It needs Blender 5.1 (`BLENDER_5_1_BIN`) and
+  is skipped without it, so a green suite with that skip does not prove the files are current.

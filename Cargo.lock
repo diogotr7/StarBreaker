@@ -5196,6 +5196,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "starbreaker-nodes"
+version = "0.4.0"
+
+[[package]]
 name = "starbreaker-p4k"
 version = "0.4.0"
 dependencies = [
