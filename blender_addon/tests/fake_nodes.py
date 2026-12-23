@@ -560,9 +560,12 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
             return drive(socket, context)
         return socket.default_value
     if kind == "ShaderNodeTexImage":
-        assert node.extension == "REPEAT"
+        assert node.extension in ("REPEAT", "EXTEND")
         assert node.inputs[0].links, "an Image Texture with no coordinate uses the active UV layer"
-        return context.image(node.image, read(0))[index]
+        at = read(0)
+        if node.extension == "EXTEND":  # the engine's clamp samplers
+            at = tuple(min(max(x, 0.0), 1.0) for x in at)
+        return context.image(node.image, at)[index]
     if kind == "ShaderNodeUVMap":
         return context.uv[node.uv_map]
     if kind == "ShaderNodeTangent":

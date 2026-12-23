@@ -2,7 +2,7 @@
 
 Routes each material: the translated shader, else the missing-data group, else
 NoDraw (also an inactive decal that does not translate), else (only an excluded
-family) the principled builder.
+family) the glow surface builder (``glow_surfaces.py``) or the principled builder.
 """
 from __future__ import annotations
 
@@ -63,6 +63,9 @@ class MaterialBuildMixin:
             # An untranslated inactive decal is NoDraw too: no report entry (importer/missing_data.py).
             self._translated_state()["report"].pop(material.name, None)
             self._build_nodraw_material(material)
+        elif plan.template_key == "effects":
+            # Ping and VFX_Transparent, the excluded families with a template of their own.
+            self._build_glow_surface(material, submaterial, plan)
         else:
             # Only an excluded family (importer/missing_data.py) gets here: the others
             # have the missing-data group in place of a hand-made shader.

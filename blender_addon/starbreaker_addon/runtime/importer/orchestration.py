@@ -74,6 +74,7 @@ from ...palette import palette_for_id, resolved_palette_id
 
 from .builders import BuildersMixin
 from .decals import DecalsMixin
+from .glow_surfaces import GlowSurfacesMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
 from .missing_data import submaterial_for_ui_object
@@ -1685,6 +1686,7 @@ class PackageImporter(
     LayersMixin,
     MaterialsMixin,
     BuildersMixin,
+    GlowSurfacesMixin,
     TranslatedMixin,
     GroupsMixin,
     ProjectedDecalsMixin,

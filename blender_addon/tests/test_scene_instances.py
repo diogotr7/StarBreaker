@@ -111,6 +111,7 @@ def _load_orchestration() -> types.ModuleType:
 
     for submodule, class_name in {
         "builders": "BuildersMixin",
+        "glow_surfaces": "GlowSurfacesMixin",
         "decals": "DecalsMixin",
         "groups": "GroupsMixin",
         "layers": "LayersMixin",

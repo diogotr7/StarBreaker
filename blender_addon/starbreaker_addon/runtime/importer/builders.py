@@ -1,8 +1,9 @@
 """Material-builder mixin for :class:`PackageImporter`.
 
-Shared lifecycle and identity are in ``material_build.py``. Contains the one
-hand-made builder left, ``_build_principled_material``: only the families
-excluded from the shader retirement reach it (``missing_data.EXCLUDED_FAMILIES``).
+Shared lifecycle and identity are in ``material_build.py``. Contains the hand-made
+builder ``_build_principled_material``: only the families excluded from the shader
+retirement reach it (``missing_data.EXCLUDED_FAMILIES``), but for the glow surfaces
+(``glow_surfaces.py``).
 The rest of the mixin is the POM wiring (``_wire_runtime_parallax``), the
 unreachable-node sweep, and the decal host variants: a decal material copied per
 host material so it takes the host's colour; a POM decal slot the exporter split per
@@ -49,7 +50,6 @@ from ..constants import (
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..record_utils import (
-    _authored_attribute_triplet,
     _optional_float_public_param,
 )
 from .slot_ids import DECAL_HOST_VARIANT_MARKERS, is_decal_host_variant
@@ -443,29 +443,12 @@ class BuildersMixin(MaterialBuildMixin):
             primary = self._palette_color_socket(nodes, palette, "primary", x=80, y=120)
             base_socket = primary
 
-        # An effect takes its tint, opacity and glow from the material file (WOR-3278).
-        is_effect = plan.template_key == "effects"
-        diffuse = _authored_attribute_triplet(submaterial, "Diffuse") if is_effect else None
-        if base_socket is not None and diffuse is not None:
-            tint = nodes.new("ShaderNodeVectorMath")
-            tint.operation, tint.label = "MULTIPLY", "Diffuse"
-            links.new(base_socket, tint.inputs[0])
-            tint.inputs[1].default_value = diffuse
-            base_socket = tint.outputs[0]
-
         if base_socket is not None:
             links.new(base_socket, _input_socket(principled, "Base Color"))
 
         if plan.uses_alpha:
             alpha_socket = _input_socket(principled, "Alpha")
             alpha_source = self._alpha_source_socket(nodes, submaterial, textures, x=80, y=20)
-            opacity = (submaterial.raw.get("alpha_config") or {}).get("opacity") if is_effect else None
-            if alpha_source is not None and opacity is not None:
-                faded = nodes.new("ShaderNodeMath")
-                faded.operation, faded.label = "MULTIPLY", "Opacity"
-                links.new(alpha_source, faded.inputs[0])
-                faded.inputs[1].default_value = opacity
-                alpha_source = faded.outputs[0]
             if alpha_socket is not None and alpha_source is not None:
                 links.new(alpha_source, alpha_socket)
 
@@ -524,9 +507,6 @@ class BuildersMixin(MaterialBuildMixin):
             emission_strength = _input_socket(principled, "Emission Strength")
             if emission_strength is not None:
                 emission_strength.default_value = 2.0
-                glow = (submaterial.raw.get("emissive") or {}).get("strength") if is_effect else None
-                if glow is not None:
-                    emission_strength.default_value = glow
 
         self._wire_surface_shader_to_output(nodes, links, surface_shader, output, plan, submaterial)
 
