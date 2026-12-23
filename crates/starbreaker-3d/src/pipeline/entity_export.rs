@@ -284,13 +284,6 @@ fn load_geometry_parts(
         |_, _| {},
     )?;
 
-    if nmc.is_none() {
-        nmc = synthesize_nmc_from_bones(&mesh, &skeleton_bones);
-        if nmc.is_some() {
-            rebase_mesh_submeshes_to_bone_space(&mut mesh, &skeleton_bones);
-        }
-    }
-
     // Merge additional parts (CA_BONE/CA_SKIN attachments from CDF). Each draws
     // with its own material: the attachment's `Material`, else its file's.
     let no_tex_opts = ExportOptions {
@@ -339,6 +332,8 @@ fn load_geometry_parts(
     }
     let mtl_file = materials.map(|m| m.materials);
 
+    // Only here, after the merge: each part is in model space until all parts
+    // move into bone space together (WOR-3412).
     if !nmc_covers_mesh_submesh_nodes(nmc.as_ref(), &mesh) {
         if let Some(skeleton_nmc) = synthesize_nmc_from_bones(&mesh, &skeleton_bones) {
             if rebase_mesh_submeshes_to_bone_space(&mut mesh, &skeleton_bones) {
@@ -820,6 +815,10 @@ fn nmc_covers_mesh_submesh_nodes(nmc: Option<&nmc::NodeMeshCombo>, mesh: &crate:
         .iter()
         .all(|submesh| (submesh.node_parent_index as usize) < nmc.nodes.len())
 }
+
+#[cfg(test)]
+#[path = "merged_parts_tests.rs"]
+mod merged_parts_tests;
 
 #[cfg(test)]
 mod tests {
