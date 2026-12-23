@@ -5,7 +5,12 @@
 //! still on the file the ship replaces: a variant ship reuses the base hull,
 //! whose mesh names the base file, and DataCore names another one. That swap is
 //! the one the hull makes, so its slots fit. A part on any other file (an
-//! interior, a weapon) keeps it. A craft docked on the ship is its own root and
+//! interior, a weapon) keeps it, with one exception: a variant with a hull mesh
+//! of its own replaces nothing, yet its parts can still name the paint of a
+//! sister ship. Such a part takes the ship's file when a vehicle record names the
+//! part's file as a hull paint ([`hull_paints`]) and each slot its mesh uses has
+//! the same shader in the ship's file ([`slots_fit`]; slot names differ between
+//! sister files, their order does not). A craft docked on the ship is its own root and
 //! keeps its paint. A part without a palette of its own takes the ship's too:
 //! left empty, a reader falls back to the `DefaultPalette` of its material.
 //!
@@ -23,20 +28,24 @@
 //!
 //! [`apply_root_paint`] marks the resolved loadout, before its meshes load.
 
+use std::cell::OnceCell;
+
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
 use starbreaker_datacore::types::{CigGuid, Record};
 use starbreaker_p4k::MappedP4k;
 
 use super::*;
-use crate::mtl::{MtlFile, TintPalette};
+use crate::mtl::{MtlFile, SubMaterial, TintPalette};
 use crate::types::ResolvedNode;
 
 /// The ship's paint, as its flagged parts take it.
 struct RootPaint {
     palette: Option<TintPalette>,
-    /// P4k paths: the file the hull mesh names, and the one the ship wears.
-    replaced_material: Option<(String, String)>,
+    /// P4k path of the material file the ship wears.
+    worn: Option<String>,
+    /// P4k path of the file the hull mesh names, when the ship wears another one.
+    replaced: Option<String>,
     /// Name of the `DefaultPalette` of the ship's material.
     default_palette: Option<String>,
     /// The ship's own entity record: its wheels and treads carry it too.
@@ -55,6 +64,8 @@ struct PartFacts {
     default_palette: Option<String>,
     /// On a wheel or tread: what its material draws with away from the ship.
     vehicle_part_palette: Option<TintPalette>,
+    /// That file is the paint of a sister hull, and the ship's file fits the part.
+    wears_sister_paint: bool,
 }
 
 /// Give the parts in `children` that wear the paint of their ship that paint, and
@@ -69,12 +80,21 @@ pub(crate) fn apply_root_paint(
     root_palette: Option<&TintPalette>,
 ) {
     let worn = root_material.and_then(|material| material.source_path.clone());
-    let replaced_material = mesh_material_path(p4k, root_geometry_path)
-        .zip(worn)
-        .filter(|(named, worn)| !named.eq_ignore_ascii_case(worn));
+    let named = mesh_material_path(p4k, root_geometry_path);
+    let own_hull = named.as_ref().zip(worn.as_ref()).is_some_and(|(named, worn)| named.eq_ignore_ascii_case(worn));
+    let replaced = named.filter(|_| worn.is_some() && !own_hull);
     let default_palette = root_material.and_then(material_default_palette);
-    let paint = RootPaint { palette: root_palette.cloned(), replaced_material, default_palette, record_id: root.id };
-    mark_parts(children, &paint, &|part| part_facts(db, p4k, part, &paint));
+    let paint = RootPaint { palette: root_palette.cloned(), worn, replaced, default_palette, record_id: root.id };
+    let paints = OnceCell::new();
+    mark_parts(children, &paint, &|part| {
+        let mut facts = part_facts(db, p4k, part, &paint);
+        if own_hull && let (Some(own), Some(ship)) = (&facts.material, root_material) {
+            facts.wears_sister_paint = !paint.worn.as_ref().is_some_and(|worn| worn.eq_ignore_ascii_case(own))
+                && paints.get_or_init(|| hull_paints(db)).contains(&own.to_ascii_lowercase())
+                && part_fits(p4k, part, own, ship);
+        }
+        facts
+    });
 }
 
 fn mark_parts(children: &mut [ResolvedNode], paint: &RootPaint, facts: &dyn Fn(&ResolvedNode) -> PartFacts) {
@@ -85,8 +105,9 @@ fn mark_parts(children: &mut [ResolvedNode], paint: &RootPaint, facts: &dyn Fn(&
         }
         if part.root_override_paint {
             child.root_palette = paint.palette.clone();
-            if let (Some((named, worn)), Some(own)) = (&paint.replaced_material, &part.material)
-                && own.eq_ignore_ascii_case(named)
+            if let (Some(worn), Some(own)) = (&paint.worn, &part.material)
+                && (part.wears_sister_paint
+                    || paint.replaced.as_ref().is_some_and(|named| own.eq_ignore_ascii_case(named)))
             {
                 log::info!("  rootOverridePaint: {} material {own} -> {worn}", child.entity_name);
                 child.material_path = Some(worn.clone());
@@ -129,7 +150,7 @@ fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootP
         return PartFacts { default_palette, ..Default::default() };
     }
     let authored = part.material_path.as_deref().filter(|path| !path.is_empty());
-    let material = match (paint.replaced_material.is_some(), authored) {
+    let material = match (paint.worn.is_some(), authored) {
         (false, _) => None,
         (true, Some(path)) => Some(resolve_mtl_p4k_path(path, "")),
         (true, None) => part.geometry_path.as_deref().and_then(|path| mesh_material_path(p4k, path)),
@@ -155,6 +176,60 @@ fn vehicle_part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode) -> Pa
 
 fn material_default_palette(material: &MtlFile) -> Option<String> {
     material.material_set.default_palette_path().map(crate::mtl::default_palette_name)
+}
+
+/// Lower-case P4k paths of the material files that the vehicle records name for
+/// their hulls: the default one and those of the paints.
+fn hull_paints(db: &Database) -> HashSet<String> {
+    let mut paints = HashSet::new();
+    for record in db.records_by_type_name("EntityClassDefinition") {
+        let query = |path: &str| {
+            db.compile_path::<Value>(record.struct_id(), path)
+                .and_then(|compiled| db.query::<Value>(&compiled, record))
+                .unwrap_or_default()
+        };
+        if query("Components[VehicleComponentParams]").is_empty() {
+            continue;
+        }
+        for node in query("Components[SGeometryResourceParams].Geometry") {
+            collect_paints(&node, &mut paints);
+        }
+    }
+    paints
+}
+
+fn collect_paints(node: &Value, paints: &mut HashSet<String>) {
+    let path = get_value_field(node, "Geometry")
+        .and_then(|geometry| get_value_field(geometry, "Material"))
+        .and_then(|material| get_value_string(material, "path"))
+        .filter(|path| !path.is_empty());
+    if let Some(path) = path {
+        paints.insert(resolve_mtl_p4k_path(path, "").to_ascii_lowercase());
+    }
+    for variant in get_value_array(node, "SubGeometry").into_iter().flatten() {
+        collect_paints(variant, paints);
+    }
+}
+
+/// Whether the ship's file can serve the mesh of `part`, now on the file `own`.
+fn part_fits(p4k: &MappedP4k, part: &ResolvedNode, own: &str, ship: &MtlFile) -> bool {
+    let used = part.geometry_path.as_deref().and_then(|geometry| {
+        let path = datacore_path_to_p4k(geometry);
+        let bytes = crate::socpak::read_geometry_file(p4k, &resolve_companion_path(p4k, &path, 0))
+            .or_else(|| crate::socpak::read_geometry_file(p4k, &path))?;
+        let mesh = crate::parse_skin(&bytes).ok()?;
+        Some(mesh.submeshes.iter().map(|submesh| submesh.material_id as usize).collect::<HashSet<_>>())
+    });
+    used.zip(try_load_mtl(p4k, own))
+        .is_some_and(|(used, own)| slots_fit(&used, &own.materials, &ship.materials))
+}
+
+/// Every used slot exists in both files, with the same shader.
+fn slots_fit(used: &HashSet<usize>, own: &[SubMaterial], ship: &[SubMaterial]) -> bool {
+    !used.is_empty()
+        && used.iter().all(|&slot| {
+            own.get(slot).zip(ship.get(slot)).is_some_and(|(a, b)| a.shader_family_name().eq_ignore_ascii_case(&b.shader_family_name()))
+        })
 }
 
 /// P4k path of the material file that a geometry file names.
@@ -190,6 +265,7 @@ mod tests {
                 let name = if has("other_default") { "other_default" } else { "default" };
                 TintPalette { source_name: Some(name.into()), ..Default::default() }
             }),
+            wears_sister_paint: has("sister"),
         }
     }
 
@@ -197,7 +273,8 @@ mod tests {
         let palette = TintPalette { source_name: Some("ship".into()), ..Default::default() };
         RootPaint {
             palette: Some(palette),
-            replaced_material: Some((BASE.into(), VARIANT.into())),
+            worn: Some(VARIANT.into()),
+            replaced: Some(BASE.into()),
             default_palette: Some("hull_default".into()),
             record_id: CigGuid::EMPTY,
         }
@@ -285,5 +362,33 @@ mod tests {
         for own_paint in [&parts[1], &parts[1].children[0]] {
             assert!(own_paint.material_path.is_none() && own_paint.root_palette.is_none());
         }
+    }
+
+    #[test]
+    fn on_a_hull_that_replaces_nothing_only_a_sister_paint_gives_way() {
+        let paint = RootPaint { replaced: None, ..ship_paint() };
+        let mut parts = [part("door flag sister", vec![]), part("lift flag", vec![]), part("gear sister", vec![])];
+        mark_parts(&mut parts, &paint, &facts);
+
+        assert_eq!(parts[0].material_path.as_deref(), Some(VARIANT));
+        // Not a sister paint, or no flag: the file stays.
+        assert!(parts[1].material_path.is_none() && parts[2].material_path.is_none());
+    }
+
+    #[test]
+    fn slots_fit_by_position_and_shader_not_by_name() {
+        let file = |slots: &str| {
+            let xml = format!("<Material><SubMaterials>{slots}</SubMaterials></Material>");
+            crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap().materials
+        };
+        let door = file(r#"<Material Name="Paint_Secondary" Shader="LayerBlend_V2"/><Material Name="trim" Shader="Illum"/>"#);
+        let ship = file(r#"<Material Name="Paint_Blue" Shader="Layerblend_v2"/><Material Name="proxy" Shader="NoDraw"/>"#);
+        let used = |slots: &[usize]| slots.iter().copied().collect::<HashSet<_>>();
+
+        assert!(slots_fit(&used(&[0]), &door, &ship));
+        // Slot 1 would turn invisible, slot 2 is missing, and no slot proves nothing.
+        assert!(!slots_fit(&used(&[0, 1]), &door, &ship));
+        assert!(!slots_fit(&used(&[0, 2]), &door, &ship));
+        assert!(!slots_fit(&used(&[]), &door, &ship));
     }
 }

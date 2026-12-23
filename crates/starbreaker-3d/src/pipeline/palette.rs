@@ -462,7 +462,7 @@ pub fn query_animation_controller_source(
 }
 
 /// Helper: get an array field from a DataCore Value.
-fn get_value_array<'v, 'a>(
+pub(super) fn get_value_array<'v, 'a>(
     val: &'v starbreaker_datacore::query::value::Value<'a>,
     name: &str,
 ) -> Option<&'v Vec<starbreaker_datacore::query::value::Value<'a>>> {
