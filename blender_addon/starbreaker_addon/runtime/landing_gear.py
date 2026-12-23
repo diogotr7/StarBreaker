@@ -12,6 +12,7 @@ from .constants import (
 from .mannequin_scopes import rig_scope_options, skeleton_key
 
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
+_SEAT_FRAGMENT = "seatstate"  # the FragmentID an item plays when its operator sits down (Deploy) or leaves
 _LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
 _TURRET_DOOR_FRAGMENTS = {"turretdoortop", "turretdoorsbottom"}  # the Constellations' turret doors
 
@@ -296,16 +297,31 @@ def _words(name):
 
 
 def _find_arm_extend(clips):
-    """A mining arm whose bind pose is half extended (Prospector). No fragment names its
-    clip, so the first frame is the only authored stowed pose (WOR-3029). A clip that a
-    fragment names, such as the Constellation's item arm, stays with its fragment."""
-    return next((clip for clip in clips
-                 if not clip.get("fragments")
-                 and re.search(r"\barm extend( caf)?$", _words(clip["name"]))), None)
+    """An arm whose bind pose is not stowed; the first frame of its extend clip is.
+
+    Either no fragment names the clip (the Prospector's mining arm, WOR-3029), or it is an
+    item's clip that plays when an operator takes the seat (the SRV's tractor arm, WOR-3468).
+    An arm that another fragment drives, such as the Constellation's docking arm, stays
+    with its fragment."""
+    def extends(clip):
+        name = _words(clip["name"])
+        fragments = clip.get("fragments")
+        if not fragments:
+            return re.search(r"\barm extend( caf)?$", name)
+        return clip.get("owner_entity") and name.split()[-1] == "extend" and any(
+            record.get("fragment", "").casefold() == _SEAT_FRAGMENT
+            and "deploy" in {tag.casefold() for tag in record.get("frag_tags", ())}
+            for record in fragments
+        )
+
+    return next(filter(extends, clips), None)
 
 
 def _find_wing_deploy(clips):
     """``(clip, fragment record or None)`` that spreads the wings, by clip name, else by fragment.
+
+    Of several names the clip that drives the most parts wins: the Zeus also lists one raw
+    clip per wing, and each of those moves that wing only.
 
     A clip the VTOL fragment drives (Talon) is skipped: cruise already holds it, and its
     last frame is VTOL on."""
@@ -314,10 +330,12 @@ def _find_wing_deploy(clips):
         clip for clip in clips
         if not any(record.get("fragment", "").casefold() == _VTOL_FRAGMENT for record in clip.get("fragments", ()))
     ]
-    for clip in clips:
-        name = _words(clip["name"])
-        if wing.search(name) and "deploy" in name.split() and "retract" not in name.split():
-            return clip, None
+    named = [
+        clip for clip in clips
+        if wing.search(name := _words(clip["name"])) and "deploy" in name.split() and "retract" not in name.split()
+    ]
+    if named:
+        return max(named, key=lambda clip: len(clip.get("sources", ()))), None
     for clip in clips:
         if "retract" in _words(clip["name"]).split():
             continue
@@ -356,7 +374,7 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in, ladder folded,
+    """Pose the whole ship for flight: cruise, mining or tractor arm in, wings out, support legs in, ladder folded,
     turret doors closed.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
@@ -383,11 +401,14 @@ def apply_flight_pose(context, root) -> FlightPose:
         clips = ops._animation_clips(package)
         arm = _find_arm_extend(clips)
         if arm and _is_fitted(root, ops._hydrate_animation_clip(package, arm)):
-            result.arm_updated_count = layer("mining arm", arm, None, "snap_first")
+            result.arm_updated_count = layer("arm", arm, None, "snap_first")
             result.arm_clip = arm["name"]
         wings, record = _find_wing_deploy(clips)
         if wings:
-            result.wing_updated_count = layer("wings", wings, record, "snap_last")
+            # A wing clip that no fragment plays follows a vehicle variable. The game shows
+            # its start in flight: the Zeus fins tilt out there and are upright at its end (WOR-3468).
+            mode = "snap_last" if wings.get("fragments") else "snap_first"
+            result.wing_updated_count = layer("wings", wings, record, mode)
             result.wing_clip = wings["name"]
         legs = _find_outrigger_retract(clips)
         if legs:

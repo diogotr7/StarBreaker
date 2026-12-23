@@ -19,7 +19,7 @@ The material sidecars preserve shader family, decoded feature flags, semantic te
 - paint, palette and livery switching driven by the exported metadata
 - light-state switching across the authored CryEngine states (default, auxiliary, emergency, cinematic)
 - animation controls: snap a clip to its first or last frame, or insert it as an action
-- **Flight Pose** button: gear up, VTOL off, mining arm in, wings out; **Bind Pose** puts the ship back
+- **Flight Pose** button: gear up, VTOL off, mining or tractor arm in, wings out; **Bind Pose** puts the ship back
 - Cycles-first material defaults with EEVEE-safe fallbacks
 - metadata inspection and raw JSON dumping for imported objects and materials
 

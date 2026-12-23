@@ -557,6 +557,30 @@ class AnimationPoseTests(unittest.TestCase):
         ])
         self.assertEqual(steps, ["cruise", ("wing_open", "snap_last", "Wings")])
 
+    def test_flight_spreads_all_wings_not_the_first_one(self) -> None:
+        # The Zeus lists one raw clip per wing before the clip that drives all four. No
+        # fragment plays it: the fins rest at its end (landed) and fly at its start.
+        steps, _ = self._flight_steps([
+            {"name": "ship_wing_bottom_left_deploy.caf", "sources": [{}]},
+            {"name": "ship_wing_top_left_deploy.caf", "sources": [{}]},
+            {"name": "wings_deploy", "sources": [{}, {}, {}, {}]},
+        ])
+        self.assertEqual(steps, ["cruise", ("wings_deploy", "snap_first", None)])
+
+    def test_flight_folds_the_arm_that_a_seated_operator_extends(self) -> None:
+        # The SRV's tractor arm rests in its raw model pose; its first frame is folded in.
+        def item(name, fragment):
+            return {"name": name, "owner_entity": "arm", "fragments": [
+                {"fragment": fragment, "frag_tags": ["Deploy"]}, {"fragment": fragment, "frag_tags": ["Retract"]},
+            ]}
+
+        steps, pose = self._flight_steps([item("item_1__tractorbeam_extend", "SeatState")])
+        self.assertEqual(steps, ["cruise", ("item_1__tractorbeam_extend", "snap_first", None)])
+        self.assertEqual(pose.arm_clip, "item_1__tractorbeam_extend")
+        # A docking arm, or a seat clip that does not extend: the ship does not change.
+        for clip in (item("item_1__arm_extend", "CollarState"), item("item_1__seat_deploy", "SeatState")):
+            self.assertEqual(self._flight_steps([clip])[0], ["cruise"])
+
     def test_flight_without_arm_or_wings_is_the_cruise_pose(self) -> None:
         steps, pose = self._flight_steps([{"name": "wing_cannon_fire"}, {"name": "gear_deploy"}])
         self.assertEqual(steps, ["cruise"])
@@ -627,7 +651,7 @@ class AnimationPoseTests(unittest.TestCase):
     def test_flight_skips_an_arm_that_is_not_fitted(self) -> None:
         # The MPUV lists its arm clip, but the arm is an item its default loadout lacks.
         arm = {"name": "arm_extend", "bones": {_bone_hash("arm_bone"): {"rotation": []}}}
-        wings = {"name": "wings_deploy"}
+        wings = {"name": "wings_deploy", "fragments": [{"fragment": "Wings", "frag_tags": ["Deploy"]}]}
         steps, pose = self._flight_steps([arm, wings], unbound=["arm_extend"], bones=["hull"])
         self.assertEqual(steps, ["cruise", ("wings_deploy", "snap_last", None)])
         self.assertEqual((pose.arm_clip, pose.arm_updated_count), (None, 0))
@@ -645,7 +669,8 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertEqual(steps, ["cruise", "bind"])
 
     def test_flight_failure_raises_and_returns_to_bind(self) -> None:
-        arm, wings = {"name": "arm_extend"}, {"name": "wings_deploy"}
+        arm = {"name": "arm_extend"}
+        wings = {"name": "wings_deploy", "fragments": [{"fragment": "Wings", "frag_tags": ["Deploy"]}]}
         for name, kwargs, last in (
             ("front: no channels", {"gear_problem": "front: no channels"}, "cruise"),
             ("arm_extend", {"unbound": ["arm_extend"]}, ("arm_extend", "snap_first", None)),
