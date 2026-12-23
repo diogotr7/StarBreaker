@@ -41,6 +41,7 @@ mod rtt_stage;
 pub(crate) use self::child_payload::*;
 mod holo_volume;
 mod loadout;
+mod root_paint;
 mod port_nodes;
 mod deploy_pose;
 mod hull_parts;
@@ -1009,7 +1010,7 @@ mod tests {
         }
     }
 
-    fn resolved_node(
+    pub(super) fn resolved_node(
         entity_name: &str,
         attachment_name: &str,
         has_geometry: bool,
@@ -1026,6 +1027,7 @@ mod tests {
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             geometry_tag: None,
+            root_palette: None,
             nmc: with_nmc.then_some(crate::nmc::NodeMeshCombo {
                 nodes: Vec::new(),
                 material_indices: Vec::new(),
@@ -1046,6 +1048,9 @@ mod tests {
         let mut painted = door.clone_payload_source();
         painted.geometry_tag = Some("ORIG_125a".into());
         assert_ne!(build_child_payload_cache_key(&door), build_child_payload_cache_key(&painted));
+        let mut root_painted = door.clone_payload_source();
+        root_painted.root_palette = Some(Default::default());
+        assert_ne!(build_child_payload_cache_key(&door), build_child_payload_cache_key(&root_painted));
         // The tag survives the clone that defers mesh loading.
         assert_eq!(painted.clone_payload_source().geometry_tag.as_deref(), Some("ORIG_125a"));
     }
