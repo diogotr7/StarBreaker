@@ -397,3 +397,25 @@ fn representative_bundled_exports_preserve_semantic_metadata() {
         );
     });
 }
+
+/// The Javelin's vehicle file declares four front winglets that its hull mesh
+/// lacks (`data/hull_part_repairs.json`). A plain export has them.
+#[test]
+#[ignore = "requires Game2.dcb and Data.p4k; set STARBREAKER_TEST_DCB/STARBREAKER_TEST_P4K when needed"]
+fn javelin_export_has_its_front_winglets() {
+    with_integration_context(|db, p4k| {
+        let idx = starbreaker_datacore::loadout::EntityIndex::new(db);
+        let record = idx.find_record("AEGS_Javelin").expect("AEGS_Javelin not found");
+        let opts = starbreaker_3d::ExportOptions {
+            material_mode: starbreaker_3d::MaterialMode::Colors,
+            include_interior: false,
+            include_attachments: false,
+            ..Default::default()
+        };
+        let glb = export_entity_json(db, p4k, record, &opts);
+        for name in ["Wing_Front_Right_Top", "Wing_Front_Right_Bottom", "Wing_Front_Left_Top", "Wing_Front_Left_Bottom"] {
+            let materials = node_material_names(&glb, name);
+            assert!(materials.iter().any(|m| m.to_lowercase().contains("mid_panel")), "{name}: {materials:?}");
+        }
+    });
+}
