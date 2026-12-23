@@ -16,33 +16,65 @@ use crate::error::Error;
 
 use super::*;
 
+/// Position and rotation (XYZ Euler, degrees) of a vehicle sub-part under its hull bone.
+type AnchorOffset = ([f32; 3], [f32; 3]);
+
 fn vehicle_subpart_anchor_offset(
     p4k: &MappedP4k,
     geometry_path: &str,
     geometry_name: Option<&str>,
-) -> [f32; 3] {
-    let Some(geometry_name) = geometry_name else {
-        return [0.0; 3];
-    };
-    if geometry_name.is_empty() {
-        return [0.0; 3];
-    }
+    bone_rotation: Option<glam::Quat>,
+) -> AnchorOffset {
+    geometry_name
+        .filter(|name| !name.is_empty())
+        .and_then(|name| {
+            subpart_anchor_offset(&load_nmc_for_cgf(p4k, geometry_path)?, name, bone_rotation)
+        })
+        .unwrap_or_default()
+}
 
-    let Some(nmc) = load_nmc_for_cgf(p4k, geometry_path) else {
-        return [0.0; 3];
-    };
-    let world_transforms = compute_nmc_world_transforms(&nmc);
+/// Offset that cancels the placement the named node has inside its own file.
+/// The hull bone places the sub-part, so the node's position never applies. The
+/// node's turn is dropped only when the bone carries the same turn: then it is one
+/// turn authored in both files. Any other turn belongs to the wheel alone.
+fn subpart_anchor_offset(
+    nmc: &crate::nmc::NodeMeshCombo,
+    geometry_name: &str,
+    bone_rotation: Option<glam::Quat>,
+) -> Option<AnchorOffset> {
     let target = geometry_name.to_ascii_lowercase();
     let node_index = nmc.nodes.iter().position(|node| {
         let name = node.name.to_ascii_lowercase();
         name == target || name.ends_with(&format!("_{target}"))
-    });
-    let Some(node_index) = node_index else {
-        return [0.0; 3];
+    })?;
+    let mut root_index = node_index;
+    while let Some(parent) = nmc.nodes[root_index].parent_index {
+        root_index = parent as usize;
+    }
+    let world = compute_nmc_world_transforms(nmc);
+    let (_, rotation, translation) = world[node_index].to_scale_rotation_translation();
+    let (_, root_rotation, _) = world[root_index].to_scale_rotation_translation();
+    let turn_in_file = root_rotation.inverse() * rotation;
+    let is_same_turn = |bone: glam::Quat| {
+        glam::Mat3::from_quat(bone).abs_diff_eq(glam::Mat3::from_quat(turn_in_file), 1e-3)
     };
+    let cancel = if bone_rotation.is_some_and(is_same_turn) {
+        root_rotation * rotation.inverse()
+    } else {
+        glam::Quat::IDENTITY
+    };
+    let (x, y, z) = cancel.to_euler(glam::EulerRot::XYZ);
+    Some((
+        (cancel * -translation).to_array(),
+        [x.to_degrees(), y.to_degrees(), z.to_degrees()],
+    ))
+}
 
-    let (_, _, translation) = world_transforms[node_index].to_scale_rotation_translation();
-    [-translation.x, -translation.y, -translation.z]
+/// Rotation of the named hull node in the vehicle's frame.
+fn hull_bone_rotation(nmc: Option<&crate::nmc::NodeMeshCombo>, name: &str) -> Option<glam::Quat> {
+    let nmc = nmc?;
+    let index = nmc.nodes.iter().position(|node| node.name.eq_ignore_ascii_case(name))?;
+    Some(compute_nmc_world_transforms(nmc)[index].to_scale_rotation_translation().1)
 }
 
 pub(crate) fn flatten_resolved_tree(
@@ -142,7 +174,6 @@ pub fn resolve_loadout_meshes(
             .filter(|p| p.children.is_empty()) // wheels have no children
             .map(|p| (p.name.to_lowercase(), p))
             .collect();
-        let mut wheel_offset_cache: HashMap<(String, String), [f32; 3]> = HashMap::new();
 
         for part in &veh_parts {
             if existing_names.contains(&part.name.to_lowercase()) {
@@ -163,19 +194,12 @@ pub fn resolve_loadout_meshes(
                 p4k.entry_case_insensitive(&companion).is_some()
             };
             log::debug!("  vehicle part '{}' has_geometry={} path={}", part.name, part_has_geom, p4k_path);
-            let part_offset = if let Some(geometry_name) = part.geometry_name.as_deref() {
-                let cache_key = (p4k_path.to_ascii_lowercase(), geometry_name.to_ascii_lowercase());
-                if let Some(cached) = wheel_offset_cache.get(&cache_key).copied() {
-                    cached
-                } else {
-                    let computed =
-                        vehicle_subpart_anchor_offset(p4k, &part.geometry_path, Some(geometry_name));
-                    wheel_offset_cache.insert(cache_key, computed);
-                    computed
-                }
-            } else {
-                [0.0; 3]
-            };
+            let (part_position, part_rotation) = vehicle_subpart_anchor_offset(
+                p4k,
+                &part.geometry_path,
+                part.geometry_name.as_deref(),
+                hull_bone_rotation(nmc.as_ref(), &part.name),
+            );
 
             // Resolve wheel children for treads.
             let mut part_children = Vec::new();
@@ -188,29 +212,19 @@ pub fn resolve_loadout_meshes(
                         let wheel_companion = resolve_companion_path(p4k, &wheel_p4k, opts.lod_level);
                         p4k.entry_case_insensitive(&wheel_companion).is_some()
                     };
-                    let wheel_offset = if let Some(geometry_name) = wheel.geometry_name.as_deref() {
-                        let cache_key = (wheel_p4k.to_ascii_lowercase(), geometry_name.to_ascii_lowercase());
-                        if let Some(cached) = wheel_offset_cache.get(&cache_key).copied() {
-                            cached
-                        } else {
-                            let computed = vehicle_subpart_anchor_offset(
-                                p4k,
-                                &wheel_p4k,
-                                Some(geometry_name),
-                            );
-                            wheel_offset_cache.insert(cache_key, computed);
-                            computed
-                        }
-                    } else {
-                        [0.0; 3]
-                    };
+                    let (wheel_position, wheel_rotation) = vehicle_subpart_anchor_offset(
+                        p4k,
+                        &wheel.geometry_path,
+                        wheel.geometry_name.as_deref(),
+                        hull_bone_rotation(nmc.as_ref(), &wheel.name),
+                    );
 
                     part_children.push(crate::types::ResolvedNode {
                         entity_name: wheel.name.clone(),
                         attachment_name: wheel.name.clone(),
                         no_rotation: false,
-                        offset_position: wheel_offset,
-                        offset_rotation: [0.0; 3],
+                        offset_position: wheel_position,
+                        offset_rotation: wheel_rotation,
                         offset_in_owner_frame: false,
                         detach_direction: [0.0; 3],
                         port_flags: String::new(),
@@ -235,8 +249,8 @@ pub fn resolve_loadout_meshes(
                 entity_name: part.name.clone(),
                 attachment_name: part.name.clone(),
                 no_rotation: false,
-                offset_position: part_offset,
-                offset_rotation: [0.0; 3],
+                offset_position: part_position,
+                offset_rotation: part_rotation,
                 offset_in_owner_frame: false,
                 detach_direction: [0.0; 3],
                 port_flags: String::new(),
@@ -468,5 +482,44 @@ mod tests {
         assert!(port_flags_mark_invisible("uneditable invisible"));
         assert!(!port_flags_mark_invisible("dockingport1"));
         assert!(!port_flags_mark_invisible("not_invisible"));
+    }
+
+    #[test]
+    fn subpart_anchor_offset_cancels_a_turn_the_hull_bone_also_carries() {
+        let node = |name: &str, parent_index, x_deg: f32, position: [f32; 3]| {
+            let (sin, cos) = x_deg.to_radians().sin_cos();
+            crate::nmc::NmcNode {
+                name: name.to_string(),
+                parent_index,
+                world_to_bone: [[0.0; 4]; 3],
+                bone_to_world: [
+                    [1.0, 0.0, 0.0, position[0]],
+                    [0.0, cos, -sin, position[1]],
+                    [0.0, sin, cos, position[2]],
+                ],
+                scale: [1.0; 3],
+                geometry_type: 0,
+                properties: HashMap::new(),
+            }
+        };
+        let nmc = crate::nmc::NodeMeshCombo {
+            nodes: vec![
+                node("root", None, 0.0, [0.1, 0.2, 0.3]),
+                node("spindle_mesh", Some(0), 40.0, [1.0, -2.0, 0.5]),
+            ],
+            material_indices: Vec::new(),
+        };
+
+        let bone = |x_deg: f32| Some(glam::Quat::from_rotation_x(x_deg.to_radians()));
+        let node_world = compute_nmc_world_transforms(&nmc)[1];
+
+        let (position, rotation) = subpart_anchor_offset(&nmc, "Spindle_Mesh", bone(40.0)).unwrap();
+        let offset = crate::gltf::offset_to_gltf_matrix(position, rotation).unwrap();
+        let placed = glam::Mat4::from_cols_array(&offset) * node_world;
+        assert!(placed.abs_diff_eq(glam::Mat4::IDENTITY, 1e-5), "{placed}");
+
+        let (position, rotation) = subpart_anchor_offset(&nmc, "Spindle_Mesh", bone(0.0)).unwrap();
+        assert_eq!(rotation, [0.0; 3], "a turn the bone does not carry stays");
+        assert_eq!(position, (-node_world.w_axis.truncate()).to_array());
     }
 }
