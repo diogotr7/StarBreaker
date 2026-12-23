@@ -52,6 +52,12 @@ EXPECTED = {
     "excluded": "layers/ViewLayer/children/SB Area room/exclude",
     "moved_collection": "collections/Ship/children",
     "render_engine": "scenes/Scene/engine",
+    "frame_rate": "scenes/Scene/frame_rate/fps",
+    "frame_rate_base": "scenes/Scene/frame_rate/fps_base",
+    "denoising_passes": "scenes/Scene/layer_cycles/ViewLayer/denoising_store_passes",
+    "no_room": "objects/lamp/custom/starbreaker_area_light_room",
+    "no_skybox": "scenes/Scene/world",
+    "no_projected_decal": "objects/decal",
     "exposure": "view/exposure",
     "leftover": "unused/materials/Old paint",
     "flipped_face": "attributes/.corner_vert",
@@ -116,6 +122,15 @@ class ReadyFileCheckBlenderTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("required feature 'fog' is not in the file", output)
         self.assertNotIn("required feature 'lamps'", output)
+
+    def test_a_scene_without_its_room_skybox_or_decal_is_not_a_pass(self) -> None:
+        names = "rooms,skybox,projected_decals"
+        code, output, _ = self.check("again", "--require", names)
+        self.assertEqual(code, 0, output)
+        for fault, feature in (("no_room", "rooms"), ("no_skybox", "skybox"), ("no_projected_decal", "projected_decals")):
+            with self.subTest(fault=fault):
+                _, output, report = self.check(fault, "--require", names)
+                self.assertEqual(report["problems"], {"A": [], "B": [f"required feature {feature!r} is not in the file"]}, output)
 
     def test_an_unreadable_file_is_not_a_pass(self) -> None:
         (self.folder / "junk.blend").write_bytes(b"not a blend file")

@@ -163,6 +163,23 @@ def build(faces=((0, 1, 2, 3), (1, 4, 5, 2))) -> None:
         slot.link, slot.material = "OBJECT", block
     add_modifiers(hull)
     add_fade_driver(lamp)
+    add_package_passes(hull, lamp)
+
+
+def add_package_passes(hull, lamp) -> None:
+    """The marks that the add-on leaves for a room, a skybox and a projected decal."""
+    lamp["starbreaker_area_light_room"] = "0/room-guid"
+    world = bpy.data.worlds.new("Skybox")
+    world["starbreaker_skybox_environment"] = "Data/sky.world.exr"
+    bpy.context.scene.world = world
+    decal = bpy.data.objects.new("decal", bpy.data.meshes.new("decal"))
+    decal["starbreaker_decal_projector"] = "0.projector"
+    decal.parent = hull
+    bpy.context.scene.collection.objects.link(decal)
+
+
+def lose_room():  # the mark of a lamp outside every room
+    bpy.data.objects["lamp"]["starbreaker_area_light_room"] = "outside"
 
 
 def swap_slots():
@@ -275,6 +292,12 @@ FAULTS = {
     "excluded": exclude_collection,
     "moved_collection": move_collection,
     "render_engine": edit("D.scenes[0].render.engine", "CYCLES"),
+    "frame_rate": edit("D.scenes[0].render.fps", 30),
+    "frame_rate_base": edit("D.scenes[0].render.fps_base", 1.001),
+    "denoising_passes": edit("D.scenes[0].view_layers[0].cycles.denoising_store_passes", True),
+    "no_room": lose_room,
+    "no_skybox": edit("D.scenes[0].world", None),
+    "no_projected_decal": lambda: bpy.data.objects.remove(bpy.data.objects["decal"]),
     "exposure": edit("D.scenes[0].view_settings.exposure", 1.0),
     "leftover": leftover,
     "flipped_face": flip_faces,

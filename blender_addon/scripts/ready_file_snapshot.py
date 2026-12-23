@@ -489,10 +489,15 @@ class Snapshot:
                 "view": self.plain(scene.view_settings, frozenset()), "drivers": self._drivers(scene),
                 "collection": self._collection(scene.collection),
                 "layers": {layer.name: self._layer(layer.layer_collection) for layer in scene.view_layers},
+                "layer_cycles": {layer.name: self.settings(layer.cycles) for layer in scene.view_layers},
+                "frame_rate": {"fps": scene.render.fps, "fps_base": scene.render.fps_base},
             }
             for scene in bpy.data.scenes if scene.library is None
         }
         skybox = any(scene.world and "starbreaker_skybox_environment" in scene.world for scene in bpy.data.scenes)
+        # A lamp or probe in a room has "<interior>/<room>"; one in no room has "outside" (Game match only).
+        rooms = {str(obj.get("starbreaker_area_light_room", "")) for obj in bpy.data.objects}
+        self.features["rooms"] += sum("/" in room for room in rooms)
         self.features["skybox"] += skybox
         self.features["no_skybox"] += not skybox
         for library in bpy.data.libraries:
