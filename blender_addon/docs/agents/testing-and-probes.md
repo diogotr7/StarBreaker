@@ -95,3 +95,13 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   is "missing data" and the ship renders flat magenta (WOR-2494). `scripts/skybox_export_button_probe.py`
   runs a modal CLI operator in a window and records the progress texts and the longest UI gap.
   With no shell `&`, start Xvfb from a small Python `subprocess.Popen` wrapper and terminate it by PID.
+- Ready-file check (WOR-3212): `scripts/ready_file_check.py <a.blend> <b.blend>` says if two saved
+  files hold the same materials and package passes (exit 0 same, 1 not, 2 not checked).
+  Numbering of faces and edges, and the random palette scopes, are not a difference.
+  Nor is the number of equal copies of a material: measure open time and block counts apart.
+  `--require probes,fog` also fails a file that has none of a feature (the report prints the counts).
+  Run it through `aqua-slot run blender`. `tests/test_ready_file_check_blender.py` proves that it
+  catches each fault; a new kind of saved state needs a fault there and a row in `EXPECTED`.
+  Test set: ARGO MPUV (POM, probe, fog, lamps and light linking, instance and engine glow),
+  ORIG 125a (holo, POM, transparent), a character (skin). None shows a room, a skybox or a
+  projected decal yet.
