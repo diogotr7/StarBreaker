@@ -318,6 +318,7 @@ fn export_package(
         animations: rig.animations.clone(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
     let mut export = if glb {
         crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None,

@@ -54,6 +54,8 @@ pub(crate) struct DecomposedInput {
     pub physics_grid: Option<serde_json::Value>,
     /// `root_entity.landing` (see [`crate::landing`]); vehicles only.
     pub landing: Option<serde_json::Value>,
+    /// Longest side of the vehicle in metres (see `pipeline::vehicle::query_vehicle_length`); vehicles only.
+    pub vehicle_length: Option<f32>,
 }
 
 /// The files already in the export folder that this export may reuse:

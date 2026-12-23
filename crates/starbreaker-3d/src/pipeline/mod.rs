@@ -714,6 +714,7 @@ where
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
 
     write_decomposed_export_blend(

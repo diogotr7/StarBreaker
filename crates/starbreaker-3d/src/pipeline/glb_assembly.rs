@@ -532,6 +532,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             animations: Vec::new(),
             physics_grid,
             landing,
+            vehicle_length: crate::pipeline::vehicle::query_vehicle_length(db, record),
         };
 
         let phase_start = Instant::now();

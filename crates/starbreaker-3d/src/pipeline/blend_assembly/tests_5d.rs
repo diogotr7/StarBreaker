@@ -45,6 +45,7 @@ fn assign_decal_materials_basic() {
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -89,6 +90,7 @@ fn assign_decal_materials_no_materials() {
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -133,6 +135,7 @@ fn assign_decal_materials_empty_mesh() {
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -217,6 +220,7 @@ fn assign_decal_materials_multiple_children() {
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -305,6 +309,7 @@ fn assign_decal_materials_with_child_mesh() {
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);

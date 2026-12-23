@@ -203,6 +203,7 @@ fn scene_wrapper_stack(custom_normal_refs: &HashSet<(String, String)>) -> Vec<u3
         &HashMap::new(),
         &HashSet::new(),
         custom_normal_refs,
+        LARGE_HULL_DECAL_LIFT,
         None,
     )
     .unwrap();

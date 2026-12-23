@@ -573,6 +573,11 @@ clears a paint face at the same depth and stays below the other decals
 (WOR-3004, the Starfarer `dirt_decals`). A `MeshDecal` with `USE_DAMAGE_MAP`
 and no projection flag is not in the group.
 
+`scene.blend` sets its own strength on each object (also in
+`starbreaker_decal_offset_strength`). The hull gets 5 mm, or 1 mm when the
+longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).
+A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that

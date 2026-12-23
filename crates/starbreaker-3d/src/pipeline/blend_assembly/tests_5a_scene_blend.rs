@@ -2469,6 +2469,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     }
 }
 
@@ -2582,8 +2583,8 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
     );
 }
 
-#[test]
-fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
+/// The Displace strength scene.blend gives a decal mesh on the hull of a vehicle of this length.
+fn hull_decal_lift_in_scene(vehicle_length: Option<f32>) -> f32 {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
         landing_gear_index: None,
@@ -2634,6 +2635,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         &HashMap::new(),
         &decal_mesh_refs,
         &HashSet::new(),
+        hull_decal_lift(vehicle_length),
         None,
     )
     .unwrap();
@@ -2648,9 +2650,21 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
     assert_eq!(displace.old_ptr, last_modifier_ptr);
     assert_eq!(cstr_at(displace.data, 40, 64), DECAL_OFFSET_MODIFIER_NAME);
     assert_eq!(cstr_at(displace.data, 288, 64), DECAL_OFFSET_GROUP_NAME);
-    assert!(
-        (f32::from_le_bytes(displace.data[280..284].try_into().unwrap()) - 0.005).abs() < 0.000001
-    );
+    f32::from_le_bytes(displace.data[280..284].try_into().unwrap())
+}
+
+#[test]
+fn hull_decals_of_a_small_vehicle_get_the_small_lift() {
+    // MRAI Pulse and DRAK Golem: the smallest and the longest of the ships WOR-3419 names.
+    assert_eq!(hull_decal_lift_in_scene(Some(3.5)), SMALL_HULL_DECAL_LIFT as f32);
+    assert_eq!(hull_decal_lift_in_scene(Some(15.5)), SMALL_HULL_DECAL_LIFT as f32);
+}
+
+#[test]
+fn hull_decals_of_a_large_or_unmeasured_vehicle_keep_the_large_lift() {
+    // AEGS Avenger Titan: a small lift hides a part of its decals.
+    assert_eq!(hull_decal_lift_in_scene(Some(20.0)), 0.005);
+    assert_eq!(hull_decal_lift_in_scene(None), 0.005);
 }
 
 #[test]
@@ -2951,7 +2965,7 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
         hidden: false,
         instance_glow: None,
     };
-    let props = scene_instance_properties("pkg", &instance);
+    let props = scene_instance_properties("pkg", &instance, LARGE_HULL_DECAL_LIFT);
     let entity = props.iter().find(|(key, _)| key == "starbreaker_entity_name").map(|(_, value)| value);
     assert!(matches!(entity, Some(IdPropValue::String(name)) if name == "rifle@back"), "{entity:?}");
 }
