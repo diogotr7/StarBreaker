@@ -118,3 +118,25 @@ fn fragment_and_tag_pick_the_animations_to_play() {
     assert_eq!(option_animations(&fragments, "Tail_Turret", "Retract"), [("tail_out".to_owned(), -1.0)]);
     assert!(option_animations(&fragments, "Nose_Turret", "Deploy").is_empty());
 }
+
+/// A hull whose `.chrparams` gives the event `gear_deploy` to another CAF does not play the
+/// database's leftover `gear_deploy.caf`. A hull that names its CAFs by wildcard has no such
+/// event: there the file name is the event name, also when the gear rig has its own `gear_deploy`.
+#[test]
+fn file_name_match_yields_to_the_same_rigs_event_of_that_name() {
+    let fragments = HashMap::from([("gear_deploy".to_string(), vec![serde_json::json!({"fragment": "Gear"})])]);
+    let annotated = |event_rigs: &[&str]| {
+        let sources: Vec<_> = event_rigs.iter().map(|rig| serde_json::json!({"skeleton_path": rig})).collect();
+        let mut clips = vec![
+            serde_json::json!({"name": "gear_deploy", "sources": sources}),
+            serde_json::json!({
+                "name": "animations/ship/gear_deploy.caf",
+                "sources": [{"skeleton_path": "Data/Objects/Ship/Hull.cga"}],
+            }),
+        ];
+        attach_fragments(&mut clips, &fragments);
+        clips.iter().map(|clip| clip.get("fragments").is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(annotated(&["Objects\\Ship\\hull.cga", "Objects/Ship/gear.chr"]), [true, false]);
+    assert_eq!(annotated(&["Objects/Ship/gear.chr"]), [true, true]);
+}
