@@ -35,7 +35,9 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SHADER_FAMILY,
     PROP_SUBMATERIAL_JSON,
 )
+from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_foreign import _relief_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
     RELIEF_POM_MULTIPLY_MODE,
@@ -404,6 +406,18 @@ class ReliefPomTintTests(base.TranslatedCase):
             with self.subTest(name):
                 importer, material = self.relief_material(payload=payload)
                 self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_the_reuse_check_knows_a_tint_mask_relief_pom_decal(self) -> None:
+        # WOR-3366: the reuse check of a sidecar record and of a built material had its own copy
+        # of the relief rule, so it asked for no texture of the gimbals' decal.
+        payload = json.loads(tint_mask_pom_json(0x20000000))
+        for texture in payload["texture_slots"]:
+            texture["export_path"] = "Data/synthetic/%s.png" % texture["slot"]
+        wanted = {"TexSlot1_DecalSource", "TexSlot3_NormalGloss", "TexSlot4_Height"}
+        record = SubmaterialRecord.from_value(payload)
+        self.assertEqual(MaterialsMixin._mesh_decal_pom_required_texture_inputs(record), wanted)
+        _importer, material = self.relief_material(payload=json.dumps(payload))
+        self.assertEqual(BuildersMixin._mesh_decal_pom_required_material_texture_inputs(material), wanted)
 
     def test_an_illum_relief_pom_decal_multiplies_the_host(self) -> None:
         # WOR-2435: the Vulture's Illum POM decals drew their own grey, non-metallic surface

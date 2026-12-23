@@ -72,14 +72,14 @@ if "numpy" not in sys.modules:
 
 from starbreaker_addon.runtime.constants import (MATERIAL_BUILT_HAND_PORT, MATERIAL_BUILT_TRANSLATED, PROP_MATERIAL_SOURCE, PROP_TRANSLATED_VARIANT, PROP_ASSEMBLY_KIND, PROP_DECAL_HOST_CHANNEL, PROP_DECAL_HOST_RGB, PROP_HAS_POM, PROP_MATERIAL_IDENTITY, PROP_MATERIAL_SIDECAR, PROP_PALETTE_SCOPE, PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON, PROP_TEMPLATE_KEY)
 from starbreaker_addon.manifest import MaterialSidecar, SceneInstanceRecord, SubmaterialRecord
-from starbreaker_addon.runtime.importer.builders import (BuildersMixin, _illum_payload_is_local_opacity_decal, _mesh_decal_pom_payload_is_control_only as _builder_mesh_decal_pom_payload_is_control_only, _parallax_height_sampler_extension)
+from starbreaker_addon.runtime.importer.builders import (BuildersMixin, _illum_payload_is_local_opacity_decal, _parallax_height_sampler_extension)
 from starbreaker_addon.runtime.importer.decals import DecalsMixin
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
 from starbreaker_addon.runtime.importer.materials import (
     _material_datablock_is_valid,
-    _mesh_decal_pom_payload_is_control_only as _materials_mesh_decal_pom_payload_is_control_only,
 )
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin
+from starbreaker_addon.runtime.importer.relief_pom_kind import mesh_decal_pom_payload_is_control_only
 from starbreaker_addon.runtime.importer.translated import TranslatedMixin
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_material_sidecar_path,
@@ -729,8 +729,7 @@ class DecalOffsetTests(unittest.TestCase):
             ],
         }
 
-        self.assertTrue(_builder_mesh_decal_pom_payload_is_control_only(payload))
-        self.assertTrue(_materials_mesh_decal_pom_payload_is_control_only(payload))
+        self.assertTrue(mesh_decal_pom_payload_is_control_only(payload))
 
     def test_mesh_decal_pom_without_visible_authoring_signals_remains_control_only(self) -> None:
         payload = {
@@ -761,11 +760,10 @@ class DecalOffsetTests(unittest.TestCase):
             ],
         }
 
-        self.assertTrue(_builder_mesh_decal_pom_payload_is_control_only(payload))
-        self.assertTrue(_materials_mesh_decal_pom_payload_is_control_only(payload))
+        self.assertTrue(mesh_decal_pom_payload_is_control_only(payload))
 
     def test_mesh_decal_pom_payload_handles_null_tokens(self) -> None:
-        # decoded_feature_flags.tokens may be explicitly null; both copies must
+        # decoded_feature_flags.tokens may be explicitly null; the rule must
         # treat it as empty rather than raising TypeError while iterating.
         payload = {
             "shader_family": "MeshDecal",
@@ -795,8 +793,7 @@ class DecalOffsetTests(unittest.TestCase):
             ],
         }
 
-        self.assertTrue(_builder_mesh_decal_pom_payload_is_control_only(payload))
-        self.assertTrue(_materials_mesh_decal_pom_payload_is_control_only(payload))
+        self.assertTrue(mesh_decal_pom_payload_is_control_only(payload))
 
     def test_invalid_material_datablock_is_detected(self) -> None:
         self.assertFalse(_material_datablock_is_valid(FakeInvalidMaterial()))

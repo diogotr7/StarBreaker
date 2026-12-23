@@ -61,6 +61,7 @@ from ..record_utils import (
     _submaterial_texture_reference,
 )
 from .missing_data import has_missing_data
+from .relief_pom_kind import mesh_decal_pom_payload_is_control_only
 from .types import MATERIAL_NODE_LAYOUT
 from .utils import (
     _derived_material_name,
@@ -130,46 +131,6 @@ def _illum_payload_is_local_opacity_decal(payload: dict[str, Any]) -> bool:
         if role == "tint_palette_decal" and bool(texture.get("is_virtual")):
             return False
     return True
-
-
-def _mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
-    if str(payload.get("shader_family", "")).strip() != "MeshDecal":
-        return False
-    flags = payload.get("decoded_feature_flags") or {}
-    if not bool(flags.get("has_parallax_occlusion_mapping")):
-        return False
-    if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
-        return False
-    tokens = {
-        str(token).strip().upper()
-        for token in flags.get("tokens", []) or []
-        if str(token).strip()
-    }
-    if tokens.intersection({"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}):
-        return False
-    visible_roles = {
-        "decal_sheet",
-        "opacity",
-        "stencil",
-        "tint_mask",
-        "tint_palette_decal",
-        "render_to_texture",
-    }
-    for texture in payload.get("texture_slots", []) or []:
-        if not isinstance(texture, dict):
-            continue
-        role = str(texture.get("role", "")).strip().lower()
-        if role in visible_roles:
-            return False
-        slot = str(texture.get("slot", "")).strip().lower()
-        if slot in {"texslot5", "texslot6", "texslot7", "texslot8"}:
-            return False
-    virtual_inputs = {
-        str(value).strip().lower()
-        for value in payload.get("virtual_inputs", []) or []
-        if str(value).strip()
-    }
-    return not virtual_inputs.intersection({"$tintpalettedecal", "$rendertotexture"})
 
 
 def _texture_reference_uses_packed_roughness_green(texture: Any) -> bool:
@@ -367,7 +328,7 @@ class MaterialsMixin:
         if not submaterial.decoded_feature_flags.has_parallax_occlusion_mapping:
             return set()
         raw = getattr(submaterial, "raw", None)
-        if not isinstance(raw, dict) or not _mesh_decal_pom_payload_is_control_only(raw):
+        if not isinstance(raw, dict) or not mesh_decal_pom_payload_is_control_only(raw):
             return set()
         required: set[str] = set()
         for texture in submaterial.texture_slots:

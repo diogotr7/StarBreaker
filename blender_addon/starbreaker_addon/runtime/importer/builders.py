@@ -66,7 +66,7 @@ from ...templates import (
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
 from .raised_sheets import clear_raised_sheet_shadows
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
-from .relief_pom_kind import MTL_FLAG_RELIEF_DECAL, _mtl_flags, illum_pom_payload_is_relief_only
+from .relief_pom_kind import illum_pom_payload_is_relief_only, mesh_decal_pom_payload_is_control_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -89,44 +89,6 @@ def _parallax_height_sampler_extension(uv_tile: float) -> str:
     """
 
     return "REPEAT"
-
-
-def _mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
-    flags = payload.get("decoded_feature_flags") or {}
-    if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
-        return False
-    tokens = {
-        str(token).strip().upper()
-        for token in flags.get("tokens", []) or []
-        if str(token).strip()
-    }
-    if tokens.intersection({"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}):
-        return False
-    visible_roles = {
-        "decal_sheet",
-        "opacity",
-        "stencil",
-        "tint_mask",
-        "tint_palette_decal",
-        "render_to_texture",
-    }
-    for texture in payload.get("texture_slots", []) or []:
-        if not isinstance(texture, dict):
-            continue
-        role = str(texture.get("role", "")).strip().lower()
-        if role in visible_roles:
-            return False
-        slot = str(texture.get("slot", "")).strip().lower()
-        if slot in {"texslot5", "texslot6", "texslot7", "texslot8"}:
-            return False
-    virtual_inputs = {
-        str(value).strip().lower()
-        for value in payload.get("virtual_inputs", []) or []
-        if str(value).strip()
-    }
-    if virtual_inputs.intersection({"$tintpalettedecal", "$rendertotexture"}):
-        return False
-    return True
 
 
 def _height_image_background_bias(
@@ -696,44 +658,7 @@ class BuildersMixin(MaterialBuildMixin):
             payload = json.loads(raw)
         except (TypeError, ValueError):
             return False
-        flags = payload.get("decoded_feature_flags") or {}
-        if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
-            return False
-        tokens = {
-            str(token).strip().upper()
-            for token in flags.get("tokens", []) or []
-            if str(token).strip()
-        }
-        if tokens.intersection({"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}):
-            return False
-        visible_roles = {
-            "decal_sheet",
-            "opacity",
-            "stencil",
-            "tint_mask",
-            "tint_palette_decal",
-            "render_to_texture",
-        }
-        visible_slots = {"texslot5", "texslot6", "texslot7", "texslot8"}
-        if _mtl_flags(payload) & MTL_FLAG_RELIEF_DECAL:
-            visible_slots.remove("texslot6")
-        for texture in payload.get("texture_slots", []) or []:
-            if not isinstance(texture, dict):
-                continue
-            role = str(texture.get("role", "")).strip().lower()
-            if role in visible_roles:
-                return False
-            slot = str(texture.get("slot", "")).strip().lower()
-            if slot in visible_slots:
-                return False
-        virtual_inputs = {
-            str(value).strip().lower()
-            for value in payload.get("virtual_inputs", []) or []
-            if str(value).strip()
-        }
-        if virtual_inputs.intersection({"$tintpalettedecal", "$rendertotexture"}):
-            return False
-        return True
+        return mesh_decal_pom_payload_is_control_only(payload)
 
     def _mesh_decal_allows_rgb_host_variant(self, material: bpy.types.Material) -> bool:
         """Return whether a MeshDecal can safely use a fixed-RGB host tint."""
@@ -2602,7 +2527,7 @@ class BuildersMixin(MaterialBuildMixin):
             payload = json.loads(raw)
         except (TypeError, ValueError):
             return set()
-        if not _mesh_decal_pom_payload_is_control_only(payload):
+        if not mesh_decal_pom_payload_is_control_only(payload):
             return set()
         slots_to_inputs = {
             "texslot1": "TexSlot1_DecalSource",
