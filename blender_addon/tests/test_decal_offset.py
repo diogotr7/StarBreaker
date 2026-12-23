@@ -596,6 +596,8 @@ class ControlOnlyPomReliefBuilderUnderTest(MaterialsMixin, BuildersMixin):
 
 
 class ManagedMaterialBuildImporterUnderTest(BuildersMixin, TranslatedMixin):
+    _stale_materials_marked = True  # these stubs have no bpy.data.materials (material_handoff.py)
+
     def __init__(self):
         self.build_calls: list[str] = []
 

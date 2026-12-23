@@ -285,6 +285,10 @@ STORED_VALUES_IMAGE_SUFFIX = " (stored)"
 # On an image: the render target of an object with no UI image, all four channels 0
 # (``docs/decomposed-export-contract.md``, ``shader_graph`` textures; WOR-1416).
 PROP_IMAGE_NO_IMAGE = "starbreaker_render_target_no_image"
+# On a material: "exporter:<n>" when the exporter wrote its nodes. On a package root: JSON of
+# the steps that the exporter finished (``material_handoff.py``, WOR-3217).
+PROP_MATERIAL_WRITER = "starbreaker_material_writer"
+PROP_PACKAGE_READY = "starbreaker_ready"
 # On a package root: JSON report of the last material build (see ``translation_report``).
 PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
 # On a package root: JSON, by material name: the palette finish parts that the material

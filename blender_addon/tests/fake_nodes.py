@@ -371,7 +371,8 @@ def install(test: Any = None) -> Any:
     """The ``bpy`` of the stub suite (made here when no other test made one), with the
     package stubs that let a test import one importer module and not the whole add-on.
 
-    With ``test``: ``bpy.data.node_groups`` is a fresh ``NodeGroups`` for that test."""
+    With ``test``: ``bpy.data.node_groups`` is a fresh ``NodeGroups`` for that test, and
+    ``bpy.data.materials`` is an empty list when no other test made one."""
     root = Path(__file__).resolve().parents[1] / "starbreaker_addon"
     for name, path in (
         ("starbreaker_addon", root),
@@ -400,6 +401,9 @@ def install(test: Any = None) -> Any:
         before = getattr(bpy.data, "node_groups", missing)
         bpy.data.node_groups = NodeGroups()
         test.addCleanup(lambda: delattr(bpy.data, "node_groups") if before is missing else setattr(bpy.data, "node_groups", before))
+        if getattr(bpy.data, "materials", None) is None:
+            bpy.data.materials = []
+            test.addCleanup(setattr, bpy.data, "materials", None)
     return bpy
 
 

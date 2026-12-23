@@ -1,0 +1,199 @@
+"""An object with finished and empty slots: the load refresh builds only the empty ones (WOR-3217).
+
+The exporter's finished material is made here by the add-on itself, then marked as the
+exporter marks it. It has another identity than the add-on would give it, so a kept slot is
+not only a reused one. Records are synthetic."""
+
+from __future__ import annotations
+
+import json
+import types
+import unittest
+from unittest import mock
+
+from test_decal_offset import FakeMaterial, FakeObject, FakeSlot
+import test_ui_image_slots as slots_base
+import test_translated as base
+
+import bpy  # noqa: E402
+import shader_graph_samples as samples  # noqa: E402
+from starbreaker_addon.manifest import MaterialSidecar  # noqa: E402
+
+WRITER = "starbreaker_material_writer"
+SIDECAR = "Data/synthetic/hull_TEX0.materials.json"
+
+
+class _Importer(slots_base._Importer):
+    """The real rebuild; the decal host binding is recorded (it has its own tests)."""
+
+    def _rebind_mesh_decal_for_host(self, obj, palette, **kwargs):
+        self.bound = getattr(self, "bound", []) + [(obj.name, set(kwargs.get("finished_slots", ())))]
+        return 0
+
+
+class FinishedSlotTests(base.TranslatedCase):
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(bpy.data, "materials", slots_base._Materials(), create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        raw = self.record(samples.constants()).raw
+        records = [
+            {**raw, "index": index, "submaterial_name": name, "shader_family": "Synthetic", "activation_state": "active"}
+            for index, name in enumerate(("hull", "trim"))
+        ]
+        self.sidecar = MaterialSidecar.from_value({"submaterials": records})
+        self.mesh = slots_base._Mesh(polygons=[], vertex_count=0)
+
+    def importer(self, keep: bool):
+        importer = _Importer(self.root, self.sidecar)
+        importer.keep_finished_slots = keep
+        return importer
+
+    def object(self, *materials, name="mixed"):
+        return FakeObject(
+            material_slots=[FakeSlot(material) for material in materials],
+            mesh=self.mesh,
+            name=name,
+            starbreaker_material_sidecar=SIDECAR,
+            starbreaker_instance_json=json.dumps({"entity_name": name, "ui_bindings": []}),
+        )
+
+    def finished(self, writer="exporter:1"):
+        """A stand-in for the exporter's material of slot 0."""
+        built = self.object(FakeMaterial("ship:hull"), FakeMaterial("ship:trim"), name="source")
+        self.importer(False).rebuild_object_materials(built, None)
+        material = built.material_slots[0].material
+        bpy.data.materials.clear()
+        bpy.data.materials.append(material)
+        material["starbreaker_material_identity"] = "exporter identity"
+        material[WRITER] = writer
+        return material
+
+    def test_the_finished_slot_is_kept_and_the_empty_slot_is_built(self) -> None:
+        finished = self.finished()
+        empty = FakeMaterial("ship:trim")
+        obj = self.object(finished, empty)
+        importer = self.importer(True)
+        self.assertEqual(importer.rebuild_object_materials(obj, None), 1)
+        self.assertIs(obj.material_slots[0].material, finished)
+        self.assertEqual(finished["starbreaker_material_identity"], "exporter identity")
+        built = obj.material_slots[1].material
+        self.assertIsNot(built, empty)
+        self.assertTrue(len(built.node_tree.nodes))
+        self.assertNotIn(WRITER, built)
+        self.assertEqual(len(importer.bound), 1, "the decal host binding still runs")
+
+    def test_a_second_object_of_the_mesh_keeps_its_own_finished_slot(self) -> None:
+        # The layout cache is per mesh and palette: it must not hand one object's slots to another.
+        first, second = self.finished(), None
+        importer = self.importer(True)
+        plain = self.object(FakeMaterial("ship:hull"), FakeMaterial("ship:trim"), name="plain")
+        importer.rebuild_object_materials(plain, None)
+        second = self.object(first, FakeMaterial("ship:trim"), name="mixed")
+        importer.rebuild_object_materials(second, None)
+        self.assertIs(second.material_slots[0].material, first)
+        self.assertIsNot(plain.material_slots[0].material, first)
+        self.assertIs(second.material_slots[1].material, plain.material_slots[1].material)
+
+    def test_a_paint_or_a_manual_refresh_does_not_keep_it(self) -> None:
+        finished = self.finished()
+        obj = self.object(finished, FakeMaterial("ship:trim"))
+        self.assertEqual(self.importer(False).rebuild_object_materials(obj, None), 2)
+        self.assertNotEqual(obj.material_slots[0].material["starbreaker_material_identity"], "exporter identity")
+        self.assertNotIn(WRITER, obj.material_slots[0].material)
+
+    def test_a_finished_slot_from_an_older_writer_or_emitter_is_built_again(self) -> None:
+        from starbreaker_addon.runtime import material_handoff
+        from starbreaker_addon.runtime.importer import graph_emit, to_principled
+
+        finished = self.finished()
+        self.assertTrue(material_handoff.is_finished_material(finished))
+        with mock.patch.object(graph_emit, "EMITTER_VERSION", graph_emit.EMITTER_VERSION + 1):
+            self.assertFalse(material_handoff.is_finished_material(finished))
+            self.assertTrue(material_handoff.exporter_material_is_stale(finished))
+        versions = {name: version + 1 for name, version in to_principled._VERSIONS.items()}
+        with mock.patch.object(to_principled, "_VERSIONS", versions):
+            self.assertFalse(material_handoff.is_finished_material(finished))
+            obj = self.object(finished, FakeMaterial("ship:trim"))
+            self.assertEqual(self.importer(True).rebuild_object_materials(obj, None), 2)
+            self.assertNotIn(WRITER, obj.material_slots[0].material)
+        with mock.patch.object(material_handoff, "MATERIAL_WRITER_VERSION", 2):
+            finished[WRITER] = "exporter:1"
+            self.assertFalse(material_handoff.is_finished_material(finished))
+
+    def test_every_old_material_is_built_again_when_they_share_a_group(self) -> None:
+        # The first build makes the shared group current in place: the others keep old nodes round it.
+        from starbreaker_addon.runtime import material_handoff
+        from starbreaker_addon.runtime.importer import graph_emit, to_principled
+
+        raised = (
+            (graph_emit, "EMITTER_VERSION", graph_emit.EMITTER_VERSION + 1),
+            (to_principled, "_VERSIONS", {name: version + 1 for name, version in to_principled._VERSIONS.items()}),
+        )
+        for module, name, value in raised:
+            for case in ("one object", "two objects", "stopped, then opened again"):
+                with self.subTest(raised=name, case=case):
+                    bpy.data.materials.clear()
+                    source = self.object(FakeMaterial("ship:hull"), FakeMaterial("ship:trim"), name="source")
+                    self.importer(False).rebuild_object_materials(source, None)
+                    hull, trim = (slot.material for slot in source.material_slots)
+                    hull[WRITER] = trim[WRITER] = "exporter:1"
+                    if case == "one object":
+                        objects = [self.object(hull, trim)]
+                    else:
+                        objects = [self.object(hull, FakeMaterial("ship:trim"), name="first"),
+                                   self.object(FakeMaterial("ship:hull"), trim, name="second")]
+                        # Not the material that the first object's empty slot gets.
+                        trim["starbreaker_material_identity"] = "exporter identity"
+                    with mock.patch.object(module, name, value):
+                        importer = self.importer(True)
+                        for obj in objects:
+                            if case.startswith("stopped") and obj is objects[1]:
+                                self.assertTrue(material_handoff.exporter_material_is_stale(trim))
+                                importer = self.importer(True)
+                            importer.rebuild_object_materials(obj, None)
+                        for obj in objects:
+                            for slot in obj.material_slots:
+                                self.assertNotIn(WRITER, slot.material)
+                                self.assertFalse(material_handoff.exporter_material_is_stale(slot.material))
+
+    def test_a_current_material_stays_finished_when_an_old_one_is_built(self) -> None:
+        finished = self.finished()
+        old = FakeMaterial("ship:trim")
+        old.node_tree.nodes.append(object())
+        old[WRITER] = "exporter:0"
+        bpy.data.materials.append(old)
+        obj = self.object(finished, old)
+        self.assertEqual(self.importer(True).rebuild_object_materials(obj, None), 1)
+        self.assertIs(obj.material_slots[0].material, finished)
+        self.assertEqual(finished[WRITER], "exporter:1")
+
+    def test_a_material_of_the_add_on_is_never_a_finished_one(self) -> None:
+        from starbreaker_addon.runtime import material_handoff
+
+        for writer in (None, "", "add-on", "exporter:", "exporter:x"):
+            with self.subTest(writer=writer):
+                material = self.finished()
+                if writer is None:
+                    del material[WRITER]
+                else:
+                    material[WRITER] = writer
+                self.assertFalse(material_handoff.is_finished_material(material))
+                self.assertFalse(material_handoff.exporter_material_is_stale(material))
+
+    def test_the_faces_of_a_finished_decal_clone_stay_in_its_slot(self) -> None:
+        # The base decal in slot 0 would take them back in a full rebuild (WOR-1549).
+        importer = self.importer(True)
+        decal, clone = FakeMaterial("ship:decal"), FakeMaterial("ship:decal__host_primary")
+        polygon = types.SimpleNamespace(material_index=1)
+        obj = self.object(decal, clone)
+        obj.data = types.SimpleNamespace(polygons=[polygon])
+        importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=2, finished_slots={1})
+        self.assertEqual(polygon.material_index, 1)
+        importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=2)
+        self.assertEqual(polygon.material_index, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

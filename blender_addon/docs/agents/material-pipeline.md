@@ -2,6 +2,14 @@
 
 Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS.md` (WOR-2068); paths are relative to `blender_addon/` unless they start with `../`.
 
+- **Finished by the exporter** (`runtime/material_handoff.py`, WOR-3217; format in its module doc). The
+  load refresh keeps a slot whose material has `starbreaker_material_writer` = `exporter:<n>`, and with a
+  `starbreaker_ready` root mark it runs only the open closing passes and the passes that need them. A
+  paint change and a manual refresh keep nothing. When you change what a closing pass writes, raise its
+  version in `PACKAGE_PASSES`; a new pass goes in that table and in `package_ops._PACKAGE_PASS_CALLS`.
+  A versioned node group that the exporter also writes belongs in `material_handoff._has_old_group`.
+  Ask `exporter_material_is_stale` before you reuse a material that you found by its name: the groups of
+  a stale one can be current already, because materials share them (`mark_stale_materials`).
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.

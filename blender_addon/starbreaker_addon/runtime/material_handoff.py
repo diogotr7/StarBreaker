@@ -1,0 +1,202 @@
+"""What the exporter already finished in a ``scene.blend``, and what is left to do on open (WOR-3217).
+
+The exporter marks two things, and the load refresh (``package_ops``) does only the rest:
+
+- **A material:** ``starbreaker_material_writer`` = ``exporter:<n>``. A slot with such a material
+  is kept, unless the material is stale (``exporter_material_is_stale``). When the add-on builds a
+  material again it removes the mark (``importer/material_build.py``). Materials share node groups,
+  and the first build makes a group current for all its users. So before the first build every stale
+  material gets the mark ``exporter:0`` (``mark_stale_materials``): it stays stale until it is built,
+  also in a later load after Esc.
+- **The package root:** ``starbreaker_ready``, a JSON text::
+
+      {"schema": 1, "materials": 1, "passes": {"holo_volumes": 1, "world": 1}}
+
+  Each number is the version of the finished step. ``materials`` is the per-object step: the slots,
+  the decal host binding, the instance glow colour and the screen marks. Without it, each object is visited once; its finished
+  slots are still kept. ``passes`` has the closing passes by the names in ``PACKAGE_PASSES``. A step
+  runs when it is absent, when its number is lower than the add-on's, or when a step that it needs
+  runs (``steps_to_run``).
+
+A root with no ``starbreaker_ready`` works as before the handoff: one empty slot runs every pass, and
+a package with no empty slot runs none. The marks of the steps that run are removed first and written
+back at the end, so a load that Esc or an error stops does them again on the next open.
+
+A paint change or a manual refresh keeps no slot. No bpy at import.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, NamedTuple
+
+from .constants import PROP_MATERIAL_WRITER, PROP_PACKAGE_READY
+
+READY_SCHEMA = 1
+#: The oldest exporter material that this add-on keeps is of this version.
+MATERIAL_WRITER_VERSION = 1
+WRITER_PREFIX = "exporter:"
+#: The mark of a stale material: older than every version of the writer.
+STALE_WRITER = f"{WRITER_PREFIX}0"
+MATERIALS = "materials"
+
+
+class PackageStep(NamedTuple):
+    name: str
+    version: int
+    needs: tuple[str, ...] = ()
+
+
+#: The per-object step. It runs before the closing passes.
+MATERIALS_STEP = PackageStep(MATERIALS, 1)
+#: The closing passes, in the order in which they run. ``package_ops`` has the call of each one.
+PACKAGE_PASSES = (
+    PackageStep("engine_glow", 1, (MATERIALS,)),
+    PackageStep("shared_glow", 1, (MATERIALS,)),
+    PackageStep("pom_foreign_hosts", 1, (MATERIALS,)),
+    PackageStep("projected_decals", 1, (MATERIALS, "pom_foreign_hosts")),
+    PackageStep("holo_volumes", 1, (MATERIALS,)),
+    # The emission sampling of each material that a step above made.
+    PackageStep("game_match", 1, (MATERIALS, "shared_glow", "pom_foreign_hosts", "projected_decals", "holo_volumes")),
+    PackageStep("environment_probes", 1),
+    PackageStep("fog_volumes", 1),
+    # Ray casts against the meshes, so also the decal meshes and the cut faces.
+    PackageStep("area_lights", 1, (MATERIALS, "pom_foreign_hosts", "projected_decals")),
+    PackageStep("skin_media", 1, (MATERIALS,)),
+    PackageStep("world", 1),
+    PackageStep("transparent_depth", 1),
+)
+STEPS = (MATERIALS_STEP, *PACKAGE_PASSES)
+
+
+# -- the material mark -----------------------------------------------------------
+
+
+def writer_version(material: Any) -> int | None:
+    """The version of the exporter's writer, or ``None`` when the exporter did not write it."""
+    get = getattr(material, "get", None)
+    mark = get(PROP_MATERIAL_WRITER) if callable(get) else None
+    if not isinstance(mark, str) or not mark.startswith(WRITER_PREFIX):
+        return None
+    number = mark[len(WRITER_PREFIX):]
+    return int(number) if number.isascii() and number.isdigit() else None
+
+
+def exporter_material_is_stale(material: Any) -> bool:
+    """True for a material of the exporter that this add-on would now build in another way."""
+    version = writer_version(material)
+    if version is None:
+        return False
+    return version < MATERIAL_WRITER_VERSION or _has_old_group(getattr(material, "node_tree", None))
+
+
+def mark_stale_materials(materials: Any) -> None:
+    """Keep the answer of ``exporter_material_is_stale`` for each stale material of ``materials``.
+    To call before a build changes a shared group: after it, their groups look current."""
+    for material in materials:
+        if getattr(material, "library", None) is None and exporter_material_is_stale(material):
+            material[PROP_MATERIAL_WRITER] = STALE_WRITER
+
+
+def is_finished_material(material: Any) -> bool:
+    """True when the load refresh keeps the slot of this material."""
+    if writer_version(material) is None or getattr(material, "library", None) is not None:
+        return False
+    nodes = getattr(getattr(material, "node_tree", None), "nodes", None)
+    return nodes is not None and len(nodes) > 0 and not exporter_material_is_stale(material)
+
+
+def _has_old_group(tree: Any) -> bool:
+    """A versioned group of another version. A build of the material makes each one again, in place."""
+    from .importer.graph_emit import EMITTER_VERSION, PROP_EMITTER_VERSION, PROP_VARIANT_KEY
+    from .importer.missing_data import MISSING_DATA_GROUP, MISSING_DATA_SIGNATURE
+    from .importer.to_principled import to_principled_version
+
+    for node in getattr(tree, "nodes", ()):
+        group = getattr(node, "node_tree", None)
+        if group is None:
+            continue
+        if group.name == MISSING_DATA_GROUP:
+            if group.get("starbreaker_runtime_built_signature") != MISSING_DATA_SIGNATURE:
+                return True
+            continue
+        wanted = EMITTER_VERSION if group.get(PROP_VARIANT_KEY) else to_principled_version(group.name)
+        if wanted is not None and group.get(PROP_EMITTER_VERSION) != wanted:
+            return True
+    return False
+
+
+# -- the package mark --------------------------------------------------------------
+
+
+def finished_steps(package_root: Any) -> dict[str, int] | None:
+    """The finished steps by name, or ``None`` when the root has no mark. A mark that this add-on
+    cannot read is a package with no finished step."""
+    ready = _ready(package_root)
+    if ready is None:
+        return None
+    passes = ready.get("passes")
+    steps = {**(passes if isinstance(passes, dict) else {}), MATERIALS: ready.get(MATERIALS)}
+    return {name: version for name, version in steps.items() if type(version) is int}
+
+
+def steps_to_run(finished: dict[str, int], *, materials: bool = False) -> set[str]:
+    """The steps that are not finished, and each finished one that needs a step that runs.
+    ``materials``: slots are built now, so the per-object step runs."""
+    run: set[str] = {MATERIALS} if materials else set()
+    for step in STEPS:
+        if finished.get(step.name, 0) < step.version or run.intersection(step.needs):
+            run.add(step.name)
+    return run
+
+
+def has_unfinished_steps(package_root: Any) -> bool:
+    """True when the exporter marked the package and a step is left. False without a mark."""
+    finished = finished_steps(package_root)
+    return finished is not None and bool(steps_to_run(finished))
+
+
+def set_steps_finished(package_root: Any, names: set[str], finished: bool) -> None:
+    """Write or remove the marks of ``names``. A root with no mark stays without one."""
+    ready = _ready(package_root)
+    if ready is None:
+        return
+    passes = ready.get("passes")
+    passes = dict(passes) if isinstance(passes, dict) else {}
+    for step in STEPS:
+        if step.name in names:
+            target = ready if step is MATERIALS_STEP else passes
+            if finished:
+                target[step.name] = step.version
+            else:
+                target.pop(step.name, None)
+    package_root[PROP_PACKAGE_READY] = json.dumps({**ready, "schema": READY_SCHEMA, "passes": passes}, sort_keys=True)
+
+
+def _ready(package_root: Any) -> dict[str, Any] | None:
+    raw = package_root.get(PROP_PACKAGE_READY)
+    if raw is None:
+        return None
+    try:
+        ready = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return ready if isinstance(ready, dict) and ready.get("schema") == READY_SCHEMA else {}
+
+
+# -- the report ----------------------------------------------------------------------
+
+
+def with_exporter_report(exporter: dict[str, Any] | None, built: dict[str, Any]) -> dict[str, Any]:
+    """The translation report of the kept materials (the exporter's) and of the ones built now."""
+    if not exporter:
+        return built
+    missing = dict(exporter.get("missing_data", {}))
+    for cause, count in built["missing_data"].items():
+        missing[cause] = missing.get(cause, 0) + count
+    return {
+        "translated": exporter.get("translated", 0) + built["translated"],
+        "fallbacks": [*exporter.get("fallbacks", []), *built["fallbacks"]],
+        "missing_data": dict(sorted(missing.items())),
+        "missing_data_examples": {**built["missing_data_examples"], **exporter.get("missing_data_examples", {})},
+    }

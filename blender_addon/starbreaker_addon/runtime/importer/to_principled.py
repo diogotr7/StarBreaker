@@ -401,6 +401,12 @@ def to_principled_name(lighting_type: str) -> str:
     return f"{TO_PRINCIPLED_PREFIX}{lighting_type.title()}"
 
 
+def to_principled_version(group_name: str) -> int | None:
+    """The current version of the group with this name (also ``<name>.001``), or ``None`` for another group."""
+    base = group_name.partition(".")[0]
+    return next((version for kind, version in _VERSIONS.items() if to_principled_name(kind) == base), None)
+
+
 def ensure_to_principled_group(lighting_type: str) -> Any:
     if lighting_type not in _BUILDERS:
         raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")

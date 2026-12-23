@@ -257,6 +257,35 @@ class ReliefPomTintTests(base.TranslatedCase):
                 )
                 self.assertEqual(set(self.materials), {material.name})
 
+    def test_an_old_host_variant_of_the_exporter_is_copied_again(self) -> None:
+        # Found by its name, with the nodes of an older writer (WOR-3217).
+        for route in ("channel", "host", "mesh_rgb"):
+            with self.subTest(route=route):
+                self.materials.clear()
+                importer, material = self.relief_material(translated=False)
+                host = self.copy_of(material)
+                host["starbreaker_material_identity"] = "synthetic host identity"
+
+                def variant():
+                    if route == "channel":
+                        return importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+                    if route == "host":
+                        return importer._ensure_mesh_decal_host_material_variant(material, host)
+                    return importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
+
+                old = variant()
+                name = old.name
+                self.materials[name] = old
+                old["starbreaker_material_writer"] = "exporter:0"
+                remapped = []
+                old.user_remap = remapped.append
+                importer._issued_decal_host_variants = set()  # another load
+                new = variant()
+                self.assertIsNot(new, old)
+                self.assertEqual(new.name, name)
+                self.assertEqual([id(item) for item in remapped], [id(new)])
+                self.assertNotIn("starbreaker_material_writer", new)
+
     def test_a_reused_channel_clone_is_reported_for_the_new_import(self) -> None:
         importer, material = self.relief_material(translated=False)
         variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)

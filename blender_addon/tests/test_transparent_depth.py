@@ -35,9 +35,9 @@ class TransparentDepthTests(unittest.TestCase):
         # Both ways a package reaches a scene (import, and the material refresh that a
         # character import and a file load run) set the limit.
         source = (ADDON / "starbreaker_addon" / "runtime" / "package_ops.py").read_text(encoding="utf-8")
-        # The refresh body runs in its generator (WOR-2436).
-        for name in ("import_package", "iter_refresh_materials_for_package_root"):
-            body = re.search(rf"^def {name}\(.*?(?=^def )", source, re.S | re.M).group(0)
+        # The refresh runs it as a closing pass (``test_package_handoff.py`` runs the pass table).
+        for name, start in (("import_package", r"def import_package\("), ("refresh", "_PACKAGE_PASS_CALLS: ")):
+            body = re.search(rf"^{start}.*?(?=^def )", source, re.S | re.M).group(0)
             self.assertIn("apply_transparent_depth(context", body, name)
 
 

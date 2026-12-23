@@ -1381,6 +1381,9 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(copy.name, "ship:Glow__shared_glow")
         ops._find_shared_glow_override_material = lambda key, base_name: copy
         self.assertIs(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
+        # The exporter's copy with the nodes of an older writer (WOR-3217).
+        copy["starbreaker_material_writer"] = "exporter:0"
+        self.assertIsNot(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
 
     def test_shared_glow_control_enabled_discovers_mesh_decal_glow_targets(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)

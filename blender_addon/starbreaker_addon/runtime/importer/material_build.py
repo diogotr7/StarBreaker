@@ -16,8 +16,9 @@ from ..constants import (
     PROP_TRANSLATED_VARIANT, PROP_SHADER_FAMILY, PROP_TEMPLATE_KEY,
     PROP_PALETTE_ID, PROP_PALETTE_SCOPE, PROP_PALETTE_SCOPE_MAP, PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_IDENTITY, PROP_SUBMATERIAL_JSON, PROP_SURFACE_SHADER_MODE,
-    PROP_HAS_POM, SURFACE_SHADER_MODE_PRINCIPLED,
+    PROP_HAS_POM, PROP_MATERIAL_WRITER, SURFACE_SHADER_MODE_PRINCIPLED,
 )
+from ..material_handoff import mark_stale_materials
 from ..package_ops import _string_prop
 from .missing_data import hidden_when_untranslated
 from ..node_utils import _refresh_group_node_sockets, _output_socket
@@ -48,7 +49,12 @@ class MaterialBuildMixin:
         ui_image_path: str | None = None,
     ) -> None:
         palette_key = palette.id if palette is not None else "none"
+        if not getattr(self, "_stale_materials_marked", False):
+            # Once, before this importer's first build changes a shared group (material_handoff.py).
+            mark_stale_materials(bpy.data.materials)
+            self._stale_materials_marked = True
         material.use_nodes = True
+        material.pop(PROP_MATERIAL_WRITER, None)  # no longer the exporter's (material_handoff.py)
         plan = template_plan_for_submaterial(submaterial)
         translated = plan.template_key != "nodraw" and self._build_translated_material(
             material, submaterial, palette, plan, ui_image_path, sidecar.source_material_path

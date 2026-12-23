@@ -20,6 +20,7 @@ from .palette import available_palette_ids, paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
 from .runtime.lighting_mode import apply_lighting_mode
+from .runtime.material_handoff import has_unfinished_steps
 from .runtime.render_rule import match_viewport_denoise
 from . import system_sky_panel
 from .runtime import (
@@ -1775,7 +1776,8 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
         if not callable(get_prop) or not bool(get_prop(PROP_PACKAGE_ROOT)):
             continue
         dirty_objects = dirty_package_material_objects(obj)
-        if not dirty_objects:
+        # An exported file with no empty slot can still have closing passes to do (WOR-3217).
+        if not dirty_objects and not has_unfinished_steps(obj):
             continue
         palette_id = obj.get(PROP_PALETTE_ID, "")
         package_name = obj.get(PROP_PACKAGE_NAME, obj.name)

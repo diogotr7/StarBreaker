@@ -25,6 +25,7 @@ from .layer_blend_decals import prepare_decal_coordinates
 from ..container_scope import container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
+from ..material_handoff import is_finished_material
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
 from ..render_rule import match_viewport_denoise
 
@@ -136,6 +137,8 @@ class OrchestrationMixin:
         self.import_palette_override: str | None = None
         self.import_paint_variant_sidecar: str | None = None
         self.runtime_shared_groups_ready = False
+        # The load refresh sets it: keep the slots that the exporter finished (material_handoff.py).
+        self.keep_finished_slots = False
         self.material_identity_cache: dict[tuple[str, int, str, str], str] = {}
         self.material_identity_index: dict[str, bpy.types.Material] = {}
         self.material_identity_index_ready = False
@@ -761,12 +764,17 @@ class OrchestrationMixin:
             obj[PROP_UI_PILOT_VIEW_ONLY] = True
         elif callable(getattr(obj, "get", None)):
             clear_pilot_view_mark(obj)
+        finished_slots = (
+            {index for index, slot in enumerate(obj.material_slots) if is_finished_material(slot.material)}
+            if getattr(self, "keep_finished_slots", False)
+            else set()
+        )
         if slot_mapping is not None:
             if mesh_materials is not None:
                 while len(mesh_materials) < len(slot_mapping):
                     mesh_materials.append(None)
             # Before the cached-layout return, so a saved file heals on any refresh (WOR-1580).
-            release_generated_slot_overrides(obj)
+            release_generated_slot_overrides(obj, finished_slots)
             layout_key = (
                 data_pointer,
                 sidecar_path,
@@ -780,6 +788,8 @@ class OrchestrationMixin:
                 else ("rgb", tuple(round(component, 6) for component in precomputed_host_rgb))
                 if precomputed_host_rgb is not None
                 else None,
+                # The finished slots belong to this object, not to the mesh.
+                tuple((index, obj.material_slots[index].material.name) for index in sorted(finished_slots)),
             )
             material_slot_layout_cache = getattr(self, "material_slot_layout_cache", None)
             if material_slot_layout_cache is None:
@@ -812,6 +822,8 @@ class OrchestrationMixin:
                 target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
                 target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
             for slot_index, mapped_index in enumerate(slot_mapping):
+                if slot_index in finished_slots:
+                    continue
                 if mapped_index is None:
                     if authored_mapping is not None:
                         continue
@@ -878,6 +890,7 @@ class OrchestrationMixin:
             self._restore_generated_decal_host_variant_polygons(
                 obj,
                 protected_slot_count=min(len(slot_mapping), len(obj.material_slots)),
+                finished_slots=finished_slots,
             )
             # Option E2-Lite: after every slot is assigned, rebind decal
             # slots to per-host-channel clones so each decal picks up the
@@ -887,6 +900,7 @@ class OrchestrationMixin:
                 palette,
                 host_channel=precomputed_host_channel,
                 fallback_rgb=precomputed_host_rgb,
+                finished_slots=finished_slots,
             )
             if not has_unresolved_slots:
                 material_slot_layout_cache[layout_key] = (
@@ -906,6 +920,9 @@ class OrchestrationMixin:
                 print(
                     f"StarBreaker: submaterial index {submaterial.index} exceeds material slot count for {obj.name}"
                 )
+                continue
+            if submaterial.index in finished_slots:
+                assigned_slot_count = max(assigned_slot_count, submaterial.index + 1)
                 continue
             material = self.material_for_submaterial(
                 sidecar_path,
@@ -927,6 +944,7 @@ class OrchestrationMixin:
         self._restore_generated_decal_host_variant_polygons(
             obj,
             protected_slot_count=assigned_slot_count,
+            finished_slots=finished_slots,
         )
         # Option E2-Lite: after every slot is assigned, rebind decal
         # slots to per-host-channel clones so each decal picks up the
@@ -936,6 +954,7 @@ class OrchestrationMixin:
             palette,
             host_channel=precomputed_host_channel,
             fallback_rgb=precomputed_host_rgb,
+            finished_slots=finished_slots,
         )
         return applied
 

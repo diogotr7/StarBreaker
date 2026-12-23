@@ -1,0 +1,194 @@
+"""Which closing passes a load refresh runs, from ``starbreaker_ready`` on the package root (WOR-3217)."""
+
+from __future__ import annotations
+
+import json
+import types
+import unittest
+from contextlib import nullcontext
+from unittest import mock
+
+import test_package_ops as base
+
+READY = "starbreaker_ready"
+MESH_PASSES = {
+    "engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "holo_volumes",
+    "game_match", "area_lights", "skin_media",
+}
+OTHER_PASSES = {"environment_probes", "fog_volumes", "world", "transparent_depth"}
+ALL_PASSES = MESH_PASSES | OTHER_PASSES
+
+
+class PackageHandoffTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ops, _bpy = base._load_package_ops()
+        self.ran: list[str] = []
+        self.visited: list[tuple[str, str | None]] = []
+        self.keep: list[bool] = []
+        self.reports: list[object] = []
+        self.fail_in: str | None = None
+        test = self
+
+        class Importer(__import__("sys").modules["sb_pkg_test_runtime.importer"].PackageImporter):
+            def rebuild_object_materials(self, obj, palette_id):
+                test.visited.append((obj.name, palette_id))
+                test.keep.append(self.keep_finished_slots)
+                return 1 if obj["dirty"] else 0
+
+            def publish_translation_report(self, exporter_report=None):
+                test.reports.append(exporter_report)
+
+        def call(name):
+            def run(*_args):
+                test.ran.append(name)
+                if name == test.fail_in:
+                    raise RuntimeError("synthetic")
+            return run
+
+        self.assertEqual(set(self.ops._PACKAGE_PASS_CALLS), ALL_PASSES)
+        for target, name, value in (
+            (__import__("sys").modules["sb_pkg_test_runtime.importer"], "PackageImporter", Importer),
+            (self.ops, "_PACKAGE_PASS_CALLS", {name: call(name) for name in ALL_PASSES}),
+            (self.ops, "_suspend_heavy_viewports", nullcontext),
+            (self.ops, "_temporary_object_mode", nullcontext),
+            (self.ops, "_load_package_from_root", lambda _root: types.SimpleNamespace(
+                load_material_sidecar=lambda _path: types.SimpleNamespace(
+                    submaterials=[types.SimpleNamespace(index=0, submaterial_name="Mat_A")]))),
+        ):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def root(self, ready=None, dirty=(), clean=("clean",)):
+        root = base.FakeObject("Root", starbreaker_package_root=True)
+        if ready is not None:
+            root[READY] = ready if isinstance(ready, str) else json.dumps(ready)
+        for name in (*clean, *dirty):
+            mesh = base.FakeObject(name, starbreaker_material_sidecar="mesh.materials.json", dirty=name in dirty)
+            mesh.type, mesh.parent = "MESH", root
+            mesh.data = base.FakeMeshData(base.FakeUVLayers(["UVMap"]))
+            material = base.FakeMaterial("mesh_mtl_Mat_A_00")
+            if name not in dirty:
+                material.node_tree = base.FakeNodeTree(1.0)
+            mesh.material_slots = [base.FakeSlot(material)]
+            root.children.append(mesh)
+        return root
+
+    def load(self, root, palette_id=None, **kwargs):
+        """As the load timer: the objects with an empty slot are the target."""
+        targets = [obj for obj in root.children if obj["dirty"]]
+        return self.ops.refresh_materials_for_package_root(
+            types.SimpleNamespace(view_layer=base.FakeViewLayer()), root, palette_id,
+            only_unloaded=True, target_objects=targets, **kwargs)
+
+    def ready(self, *passes, materials=1):
+        return {"schema": 1, "materials": materials, "passes": {name: 1 for name in passes}}
+
+    def test_a_file_with_no_mark_works_as_before(self) -> None:
+        root = self.root(dirty=("dirty",))
+        self.assertTrue(self.ops.package_root_needs_material_refresh(root))
+        self.assertFalse(self.ops.package_root_needs_material_refresh(self.root()))
+        self.load(root)
+        self.assertEqual(self.visited, [("dirty", None)])
+        self.assertEqual(self.ran, [step.name for step in self.ops.PACKAGE_PASSES])
+        self.assertNotIn(READY, root)
+        self.assertEqual(self.reports, [None])
+
+    def test_the_passes_run_in_the_order_of_the_dependencies(self) -> None:
+        seen = {"materials"}
+        for step in self.ops.PACKAGE_PASSES:
+            self.assertLessEqual(set(step.needs), seen, step.name)
+            seen.add(step.name)
+
+    def test_every_slot_finished_runs_only_the_missing_passes(self) -> None:
+        root = self.root(self.ready(*(ALL_PASSES - {"fog_volumes", "world"})))
+        self.assertTrue(self.ops.package_root_needs_material_refresh(root))
+        self.load(root)
+        self.assertEqual((self.visited, self.ran), ([], ["fog_volumes", "world"]))
+        self.assertEqual(self.reports, [], "the exporter's report stays")
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+        self.assertFalse(self.ops.package_root_needs_material_refresh(root))
+
+    def test_a_pass_that_runs_runs_the_finished_ones_that_need_it(self) -> None:
+        self.load(self.root(self.ready(*(ALL_PASSES - {"pom_foreign_hosts"}))))
+        self.assertEqual(self.ran, ["pom_foreign_hosts", "projected_decals", "game_match", "area_lights"])
+
+    def test_an_empty_slot_runs_the_finished_passes_that_need_the_materials(self) -> None:
+        root = self.root(self.ready(*ALL_PASSES), dirty=("dirty",))
+        self.load(root)
+        self.assertEqual(self.visited, [("dirty", None)])
+        self.assertEqual(self.keep, [True])
+        self.assertEqual(set(self.ran), MESH_PASSES)
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+    def test_an_open_per_object_step_visits_each_object_and_keeps_its_palette(self) -> None:
+        root = self.root(self.ready(*ALL_PASSES, materials=None), dirty=("dirty",))
+        clean = next(obj for obj in root.children if obj.name == "clean")
+        clean["starbreaker_palette_id"] = "palette/interior"
+        self.load(root, "palette/paint")
+        self.assertCountEqual(self.visited, [("clean", "palette/interior"), ("dirty", "palette/paint")])
+        self.assertEqual(clean["starbreaker_palette_id"], "palette/interior")
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+    def test_a_pass_with_a_newer_version_runs_again(self) -> None:
+        import sys
+        handoff = sys.modules["sb_pkg_test_runtime.material_handoff"]
+        steps = tuple(s._replace(version=2) if s.name == "world" else s for s in handoff.STEPS)
+        with mock.patch.object(handoff, "STEPS", steps):
+            root = self.root(self.ready(*ALL_PASSES))
+            self.load(root)
+            self.assertEqual(self.ran, ["world"])
+            self.assertEqual(json.loads(root[READY])["passes"]["world"], 2)
+
+    def test_a_stopped_load_leaves_its_steps_open(self) -> None:
+        root = self.root(self.ready(*ALL_PASSES), dirty=("dirty",))
+        steps = self.ops.iter_refresh_materials_for_package_root(
+            types.SimpleNamespace(view_layer=base.FakeViewLayer()), root, only_unloaded=True,
+            target_objects=[root.children[1]], should_stop=lambda: True)
+        list(steps)
+        self.assertEqual(set(self.ran), MESH_PASSES, "the closing passes still run")
+        self.assertEqual(json.loads(root[READY]), {"schema": 1, "passes": {name: 1 for name in OTHER_PASSES}})
+
+    def test_an_error_leaves_the_steps_open(self) -> None:
+        self.fail_in = "projected_decals"
+        root = self.root(self.ready())
+        with self.assertRaises(RuntimeError):
+            self.load(root)
+        self.assertEqual(json.loads(root[READY])["passes"], {})
+        self.assertTrue(self.ops.package_root_needs_material_refresh(root))
+
+    def test_a_mark_that_cannot_be_read_is_a_package_with_no_finished_step(self) -> None:
+        for mark in ("not json", "[]", json.dumps({"schema": 99, "materials": 1, "passes": {"world": 1}})):
+            with self.subTest(mark=mark):
+                self.ran.clear()
+                self.load(self.root(mark))
+                self.assertEqual(set(self.ran), ALL_PASSES)
+
+    def test_a_manual_refresh_keeps_no_slot_and_runs_every_pass(self) -> None:
+        root = self.root(self.ready(*ALL_PASSES))
+        self.ops.refresh_materials_for_package_root(types.SimpleNamespace(view_layer=base.FakeViewLayer()), root)
+        self.assertEqual((self.visited, self.keep, set(self.ran)), ([("clean", None)], [False], ALL_PASSES))
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+    def test_a_manual_refresh_of_some_objects_does_not_finish_the_per_object_step(self) -> None:
+        root = self.root(self.ready(materials=None))
+        self.ops.refresh_materials_for_package_root(
+            types.SimpleNamespace(view_layer=base.FakeViewLayer()), root, target_objects=[root.children[0]])
+        self.assertIsNone(json.loads(root[READY]).get("materials"))
+
+    def test_the_report_adds_the_built_materials_to_the_exporter_s(self) -> None:
+        import sys
+        exporter = {"translated": 5, "fallbacks": [], "missing_data": {"a": 1}, "missing_data_examples": {}}
+        root = self.root(self.ready(*ALL_PASSES), dirty=("dirty",))
+        root["starbreaker_translation_report"] = json.dumps(exporter)
+        self.load(root)
+        self.assertEqual(self.reports, [exporter])
+        merge = sys.modules["sb_pkg_test_runtime.material_handoff"].with_exporter_report
+        built = {"translated": 2, "fallbacks": [{"reason": "x"}], "missing_data": {"a": 1, "b": 1}, "missing_data_examples": {}}
+        self.assertEqual(merge(exporter, built), {
+            "translated": 7, "fallbacks": [{"reason": "x"}], "missing_data": {"a": 2, "b": 1}, "missing_data_examples": {}})
+        self.assertIs(merge(None, built), built)
+
+
+if __name__ == "__main__":
+    unittest.main()

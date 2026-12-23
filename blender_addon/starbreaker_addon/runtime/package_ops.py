@@ -59,6 +59,7 @@ from .constants import (
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
     PROP_TRANSLATED_VARIANT,
+    PROP_TRANSLATION_REPORT,
 )
 from .animation_fps import (
     FPS_POLICY_ADAPT_SCENE,
@@ -69,6 +70,15 @@ from .animation_fps import (
 from .container_scope import container_member_names
 from .light_specular import state_energy
 from .lighting_mode import sync_game_match_flag
+from .material_handoff import (
+    MATERIALS,
+    PACKAGE_PASSES,
+    exporter_material_is_stale,
+    finished_steps,
+    has_unfinished_steps,
+    set_steps_finished,
+    steps_to_run,
+)
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .snap_skin import apply_snap_skin_pose, restore_snap_rig_state
 from .validators import (
@@ -372,17 +382,27 @@ def iter_refresh_materials_for_package_root(
     thread-safe: every step runs on the main thread). When ``should_stop``
     returns True, the remaining objects are skipped (they stay unloaded) and
     the package-wide passes still run, so the rebuilt part is consistent.
+
+    ``only_unloaded`` is the load refresh: it keeps the slots and skips the closing
+    passes that the exporter finished (``material_handoff.py``, WOR-3217).
     """
     from .importer import PackageImporter
 
     package = _load_package_from_root(package_root)
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
+    importer.keep_finished_slots = only_unloaded
     applied = 0
     needs_view_layer_update = False
     sidecar_cache: dict[str, Any] = {}
     default_palette_cache: dict[str, str | None] = {}
+    finished = finished_steps(package_root)
+    materials_open = finished is not None and MATERIALS in steps_to_run(finished)
+    # The per-object step is not finished: visit each object once, also one with no empty slot.
+    visit_all = only_unloaded and materials_open
+    if visit_all:
+        target_objects = None
     objects = target_objects if target_objects is not None else list(_iter_package_objects(package_root))
-    work_items: list[tuple[bpy.types.Object, str, Any]] = []
+    work_items: list[tuple[bpy.types.Object, str | None]] = []
     for obj in objects:
         if getattr(obj, "type", None) != "MESH":
             continue
@@ -390,23 +410,31 @@ def iter_refresh_materials_for_package_root(
         if sidecar_path is None:
             continue
         sidecar = _material_refresh_sidecar(package, sidecar_cache, sidecar_path)
-        if only_unloaded and target_objects is None and not _object_needs_material_refresh(obj, sidecar):
+        dirty = not only_unloaded or _object_needs_material_refresh(obj, sidecar)
+        if target_objects is None and not dirty and not visit_all:
             continue
-        work_items.append((obj, sidecar_path, sidecar))
+        # An object with no empty slot keeps its palette: only its bindings are done.
+        work_items.append((obj, palette_id if dirty or not visit_all else None))
     total_work_items = len(work_items)
+    steps = {MATERIALS, *(step.name for step in PACKAGE_PASSES)}
+    if only_unloaded and finished is not None:
+        steps = steps_to_run(finished, materials=bool(work_items))
+    set_steps_finished(package_root, steps, False)  # until the end: Esc or an error leaves them open
+    stopped = False
     yield 0.0, f"Refreshing 0/{total_work_items} objects", True
     _sync_instance_glows(objects)
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        for index, (obj, _sidecar_path, _sidecar) in enumerate(work_items, start=1):
+        for index, (obj, new_palette_id) in enumerate(work_items, start=1):
             if should_stop is not None and should_stop():
+                stopped = True
                 break
             object_palette_id = _material_refresh_palette_id(
-                package, obj, palette_id, default_palette_cache
+                package, obj, new_palette_id, default_palette_cache
             )
             applied += importer.rebuild_object_materials(obj, object_palette_id)
             needs_view_layer_update = _refresh_mesh_material_evaluation(obj) or needs_view_layer_update
-            if palette_id is not None:
-                obj[PROP_PALETTE_ID] = palette_id
+            if new_palette_id is not None:
+                obj[PROP_PALETTE_ID] = new_palette_id
             yield (
                 0.95 * (index / max(total_work_items, 1)),
                 f"Refreshing {index}/{total_work_items} objects",
@@ -414,28 +442,14 @@ def iter_refresh_materials_for_package_root(
             )
         if palette_id is not None:
             package_root[PROP_PALETTE_ID] = palette_id
-    if needs_view_layer_update:
+    if needs_view_layer_update or finished is not None:
         view_layer = getattr(context, "view_layer", None)
         update = getattr(view_layer, "update", None)
         if callable(update):
             update()
-    if engine_glow_control_enabled(package_root):
-        sync_engine_glow(package_root)
-    if shared_glow_control_enabled(package_root):
-        apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
-    # A rebuild moved the foreign-host faces back to the decal slot (WOR-2528, idempotent).
-    importer.apply_relief_pom_foreign_hosts(package_root)
-    # A rebuilt material lost its projector composition: put it back (idempotent).
-    importer.apply_projected_decals(package_root)
-    importer.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208)
-    sync_game_match_flag(context)  # the emission gate of the rebuilt materials (WOR-1973)
-    # Probe boxes are rebuilt with the materials (idempotent).
-    importer.apply_environment_probes(package_root)
-    importer.apply_fog_volumes(package_root)
-    # Lamp shadows and area light linking follow the meshes (idempotent).
-    importer.apply_area_lights(package_root)
-    # Skin meshes of one skeleton scatter as one medium (WOR-2292; idempotent).
-    importer.apply_skin_media(package_root)
+    for step in PACKAGE_PASSES:
+        if step.name in steps:
+            _PACKAGE_PASS_CALLS[step.name](context, package, importer, package_root)
     # Rebuilt POM materials carry the deferred background-bias tag; without this
     # pass (import_scene runs it, this path previously did not) Bias stays at
     # the 0.5 fallback on every file-open refresh. Idempotent: handled nodes
@@ -450,16 +464,59 @@ def iter_refresh_materials_for_package_root(
     flush_orphans = getattr(importer, "_flush_pending_orphan_materials", None)
     if callable(flush_orphans):
         flush_orphans()
-    apply_package_world(context, package)
-    apply_transparent_depth(context)
     yield 0.95, "Cleaning up...", True
     _purge_orphaned_managed_materials()
-    importer.publish_translation_report()
+    if not only_unloaded or finished is None:
+        importer.publish_translation_report()
+    elif applied:
+        importer.publish_translation_report(_exporter_translation_report(package_root))
     _purge_orphaned_runtime_groups()
     _purge_orphaned_runtime_actions()
     _purge_orphaned_file_backed_images()
+    if not stopped:
+        # A manual refresh of some objects does not finish the per-object step.
+        partial = materials_open and target_objects is not None
+        set_steps_finished(package_root, steps - {MATERIALS} if partial else steps, True)
     yield 1.0, "Done", True
     return applied
+
+
+def _sync_engine_glow_if_enabled(package_root: bpy.types.Object) -> None:
+    if engine_glow_control_enabled(package_root):
+        sync_engine_glow(package_root)
+
+
+def _sync_shared_glow_if_enabled(package_root: bpy.types.Object) -> None:
+    if shared_glow_control_enabled(package_root):
+        apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
+
+
+#: The call of each closing pass (``material_handoff.PACKAGE_PASSES`` has the order). Each one is
+#: idempotent: a rebuilt material or a stopped load runs it again.
+_PACKAGE_PASS_CALLS: dict[str, Callable[[Any, Any, Any, Any], Any]] = {
+    "engine_glow": lambda context, package, importer, root: _sync_engine_glow_if_enabled(root),
+    "shared_glow": lambda context, package, importer, root: _sync_shared_glow_if_enabled(root),
+    # A rebuild moved the foreign-host faces back to the decal slot (WOR-2528).
+    "pom_foreign_hosts": lambda context, package, importer, root: importer.apply_relief_pom_foreign_hosts(root),
+    # A rebuilt material lost its projector composition: put it back.
+    "projected_decals": lambda context, package, importer, root: importer.apply_projected_decals(root),
+    "holo_volumes": lambda context, package, importer, root: importer.apply_holo_volumes(root),  # Sphere3D radars (WOR-2208)
+    # The emission gate of the rebuilt materials (WOR-1973).
+    "game_match": lambda context, package, importer, root: sync_game_match_flag(context),
+    "environment_probes": lambda context, package, importer, root: importer.apply_environment_probes(root),
+    "fog_volumes": lambda context, package, importer, root: importer.apply_fog_volumes(root),
+    # Lamp shadows and area light linking follow the meshes.
+    "area_lights": lambda context, package, importer, root: importer.apply_area_lights(root),
+    # Skin meshes of one skeleton scatter as one medium (WOR-2292).
+    "skin_media": lambda context, package, importer, root: importer.apply_skin_media(root),
+    "world": lambda context, package, importer, root: apply_package_world(context, package),
+    "transparent_depth": lambda context, package, importer, root: apply_transparent_depth(context),
+}
+
+
+def _exporter_translation_report(package_root: bpy.types.Object) -> dict[str, Any] | None:
+    raw = _string_prop(package_root, PROP_TRANSLATION_REPORT)
+    return json.loads(raw) if raw else None
 
 
 def _sync_instance_glows(objects: list[bpy.types.Object]) -> None:
@@ -744,7 +801,7 @@ def _tag_id_for_refresh(data_block: Any) -> bool:
 
 
 def package_root_needs_material_refresh(package_root: bpy.types.Object) -> bool:
-    return bool(dirty_package_material_objects(package_root, limit=1))
+    return has_unfinished_steps(package_root) or bool(dirty_package_material_objects(package_root, limit=1))
 
 
 def dirty_package_material_objects(
@@ -779,6 +836,8 @@ def _material_slot_needs_refresh(material: Any) -> bool:
         return True
     nodes = getattr(node_tree, "nodes", None)
     if nodes is not None and len(nodes) == 0:
+        return True
+    if exporter_material_is_stale(material):
         return True
     if getattr(material, "get", None) and material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
         from .importer.graph_emit import needs_pixel_driver_refresh
@@ -1695,9 +1754,11 @@ def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material)
 
     A material refresh can build the material again from the other shader
     source, or from its other graph. A glow copy of the earlier build then
-    has the nodes of that build."""
+    has the nodes of that build, as has a stale copy of the exporter."""
     if copy is material:
         return True
+    if exporter_material_is_stale(copy):
+        return False
 
     def build(item: bpy.types.Material) -> tuple[Any, Any]:
         return (item.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT, item.get(PROP_TRANSLATED_VARIANT))

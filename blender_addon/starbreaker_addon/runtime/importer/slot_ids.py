@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from typing import Any
 
 from ...manifest import MaterialSidecar, SubmaterialRecord
@@ -40,18 +41,19 @@ def is_decal_host_variant(material: Any) -> bool:
     return any(material.get(prop) is not None for prop in _DECAL_HOST_VARIANT_PROPS)
 
 
-def release_generated_slot_overrides(obj: Any) -> int:
+def release_generated_slot_overrides(obj: Any, finished_slots: Collection[int] = ()) -> int:
     """Hand each slot whose mesh material is a generated decal-host variant back to the
     mesh (``link = DATA``); return how many changed. Before WOR-1549 a repaint of a second
     instance of a shared mesh overrode such a slot on the object with the clone's host,
-    which hid the decal (WOR-1580). The mesh's clone is the binder's result."""
+    which hid the decal (WOR-1580). The mesh's clone is the binder's result. An override in
+    ``finished_slots`` is the exporter's (``material_handoff.py``) and stays."""
     mesh_materials = getattr(getattr(obj, "data", None), "materials", None)
     if mesh_materials is None:
         return 0
     changed = 0
     slots = list(getattr(obj, "material_slots", []) or [])
-    for slot, mesh_material in zip(slots, mesh_materials):
-        if is_decal_host_variant(mesh_material) and slot.link == "OBJECT":
+    for index, (slot, mesh_material) in enumerate(zip(slots, mesh_materials)):
+        if index not in finished_slots and is_decal_host_variant(mesh_material) and slot.link == "OBJECT":
             slot.link = "DATA"
             changed += 1
     return changed

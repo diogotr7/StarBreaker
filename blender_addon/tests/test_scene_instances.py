@@ -178,6 +178,7 @@ def _load_orchestration() -> types.ModuleType:
     source = source.replace("from ..light_specular import", "from sb_scene_test_runtime.light_specular import")
     source = source.replace("from ..lamp_fog import", "from sb_scene_test_runtime.lamp_fog import")
     source = source.replace("from ..lighting_mode import", "from sb_scene_test_runtime.lighting_mode import")
+    source = source.replace("from ..material_handoff import", "from sb_scene_test_runtime.material_handoff import")
     source = source.replace("from ..decal_offset import", "from sb_scene_test_runtime.decal_offset import")
     source = source.replace("from ..render_rule import", "from sb_scene_test_runtime.render_rule import")
     source = source.replace("from .", "from sb_scene_test_runtime.importer.")

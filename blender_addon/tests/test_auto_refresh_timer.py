@@ -112,6 +112,25 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         self.assertEqual(len(deferred_focus_calls), 1)
         self.assertEqual(deferred_focus_calls[0][1:], (0.25, False))
 
+    def test_a_file_with_no_empty_slot_starts_only_for_an_open_pass(self) -> None:
+        # WOR-3217: the exporter finished every slot; a closing pass can still be open.
+        for unfinished in (True, False):
+            with self.subTest(unfinished=unfinished):
+                prompt_timer, namespace = _load_material_refresh_prompt_timer()
+                root = _MockObject("Root", starbreaker_package_root=True, starbreaker_package_name="Test Package")
+                start_calls: list[tuple] = []
+                namespace["_get_prefs"] = lambda: object()
+                namespace["_should_auto_refresh_unloaded_materials_on_load"] = lambda _prefs: True
+                namespace["_loaded_package_roots"] = lambda _objects, max_depth=2: [root]
+                namespace["_focus_loaded_package_root"] = lambda *_args: None
+                namespace["match_viewport_denoise"] = lambda _cycles: None
+                namespace["dirty_package_material_objects"] = lambda obj: []
+                namespace["has_unfinished_steps"] = lambda obj, unfinished=unfinished: unfinished
+                namespace["start_material_load"] = lambda *args: start_calls.append(args)
+                prompt_timer(token=1)
+                expected = [(namespace["bpy"].context, root, None, [], "Test Package")]
+                self.assertEqual(start_calls, expected if unfinished else [])
+
     def test_skips_refresh_when_pref_disabled(self) -> None:
         prompt_timer, namespace = _load_material_refresh_prompt_timer()
         root = _MockObject(

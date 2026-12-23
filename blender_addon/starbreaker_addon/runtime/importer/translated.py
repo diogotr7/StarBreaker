@@ -67,6 +67,7 @@ from ..constants import (
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
     SCENE_TRANSLATED_PARALLAX_PROP,
 )
+from ..material_handoff import exporter_material_is_stale, with_exporter_report
 from ..shader_graph import FLOAT, SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
@@ -265,6 +266,8 @@ class TranslatedMixin(MissingDataMixin):
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
     ) -> bool:
         """True when the material was built from another source than its record now gives."""
+        if exporter_material_is_stale(material):
+            return True
         if material.get(PROP_TEMPLATE_KEY) == "nodraw":
             # As its build (importer/material_build.py): no graph, no report entry. A
             # material whose plan is no longer nodraw is rebuilt by its template key.
@@ -505,9 +508,10 @@ class TranslatedMixin(MissingDataMixin):
             },
         }
 
-    def publish_translation_report(self) -> dict[str, Any]:
-        """Store the report on the package root and print its counts."""
-        report = self.translation_report()
+    def publish_translation_report(self, exporter_report: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Store the report on the package root and print its counts. ``exporter_report`` has the
+        counts of the materials that this run kept (``material_handoff.py``)."""
+        report = with_exporter_report(exporter_report, self.translation_report())
         package_root = getattr(self, "package_root", None)
         if package_root is None:
             return report

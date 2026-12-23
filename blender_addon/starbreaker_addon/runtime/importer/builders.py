@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Collection
 from typing import Any
 
 import bpy
@@ -26,6 +27,7 @@ from .emission_gate import emission_gate
 from .game_normal import game_normal_color
 
 from ..image_encoding import color_space_for_color_image
+from ..material_handoff import exporter_material_is_stale
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_MISSING_DATA,
@@ -783,6 +785,7 @@ class BuildersMixin(MaterialBuildMixin):
         obj: bpy.types.Object,
         *,
         protected_slot_count: int,
+        finished_slots: Collection[int] = (),
     ) -> int:
         """Move polygons from stale generated decal-host slots back to base slots.
 
@@ -792,6 +795,7 @@ class BuildersMixin(MaterialBuildMixin):
         pointing at those old clones. Fold those polygons back to the current
         sidecar's matching source material so the rebind can regenerate clones
         from the active paint variant instead of preserving old skin colours.
+        A clone in ``finished_slots`` is current (``material_handoff.py``) and keeps its faces.
         """
 
         slots = list(getattr(obj, "material_slots", []) or [])
@@ -815,7 +819,7 @@ class BuildersMixin(MaterialBuildMixin):
         restore_slot_by_stale_slot: dict[int, int] = {}
         for slot_index, slot in enumerate(slots):
             material = slot.material if slot is not None else None
-            if material is None or not self._material_is_decal_host_variant(material):
+            if slot_index in finished_slots or material is None or not self._material_is_decal_host_variant(material):
                 continue
             base_name = self._decal_host_variant_base_name(material)
             source_name = _canonical_source_name(base_name)
@@ -1916,8 +1920,10 @@ class BuildersMixin(MaterialBuildMixin):
             and self._mesh_decal_pom_material_requires_decal_source_texture(base_material)
         )
         clone = bpy.data.materials.get(clone_name)
+        outdated = clone is not None and exporter_material_is_stale(clone)
         if self._decal_host_variant_was_issued(clone, base_key, channel, variant_mode) or (
             clone is not None
+            and not outdated
             and clone.get("starbreaker_decal_host_channel") == channel
             and clone.get("starbreaker_decal_host_base_key") == base_key
             and (
@@ -1940,7 +1946,8 @@ class BuildersMixin(MaterialBuildMixin):
         if (
             clone is not None
             and (
-                clone.get("starbreaker_decal_host_base_key") != base_key
+                outdated
+                or clone.get("starbreaker_decal_host_base_key") != base_key
                 or (
                     control_only_pom
                     and (
@@ -2102,6 +2109,7 @@ class BuildersMixin(MaterialBuildMixin):
         use_host_overlay = bool(self._control_only_pom_relief_sources(base_material))
         if self._decal_host_variant_was_issued(clone, base_key, host_key, variant_mode) or (
             clone is not None
+            and not exporter_material_is_stale(clone)
             and clone.get("starbreaker_decal_host_material_key") == host_key
             and clone.get("starbreaker_decal_host_base_key") == base_key
             and clone.get("starbreaker_mesh_decal_variant_mode") == variant_mode
@@ -2647,6 +2655,7 @@ class BuildersMixin(MaterialBuildMixin):
         *,
         host_channel: str | None = None,
         fallback_rgb: tuple[float, float, float] | None = None,
+        finished_slots: Collection[int] = (),
     ) -> int:
         """Post-pass called after all slots on ``obj`` have been
         assigned. For each slot carrying a MeshDecal material, detect
@@ -2660,6 +2669,9 @@ class BuildersMixin(MaterialBuildMixin):
         - Falls back to an RGB variant (``__host_rgb_<hex>``) that
           wires Host Tint to the dominant host paint's authored tint
           when no palette channel can be identified.
+
+        A clone in ``finished_slots`` is already bound (``material_handoff.py``). A finished
+        decal that is not a clone gets its host like any other.
         """
         decal_slots: list[tuple[bpy.types.MaterialSlot, bpy.types.Material, str]] = []
         mesh_pom_slots: list[tuple[int, bpy.types.Material]] = []
@@ -2667,7 +2679,7 @@ class BuildersMixin(MaterialBuildMixin):
         rebound = 0
         for real_slot_index, slot in enumerate(getattr(obj, "material_slots", []) or []):
             mat = slot.material if slot is not None else None
-            if mat is None:
+            if mat is None or (real_slot_index in finished_slots and self._material_is_decal_host_variant(mat)):
                 continue
             # SB_MissingData marks a material with no shader to build: it has no decal
             # inputs to wire to a host, so it gets no host variant (WOR-1320).
@@ -2859,11 +2871,14 @@ class BuildersMixin(MaterialBuildMixin):
             return base_material  # the host renders through it: no host input (WOR-1378)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
-        if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
+        stale = clone if clone is not None and exporter_material_is_stale(clone) else None
+        if stale is None and clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
             self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
             return clone
-        if clone is None:
+        if clone is None or stale is not None:
             clone = base_material.copy()
+            if stale is not None:
+                self._retire_stale_decal_host_variant(stale, clone)
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
         self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
