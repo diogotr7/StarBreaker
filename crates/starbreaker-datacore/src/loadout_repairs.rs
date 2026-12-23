@@ -31,7 +31,11 @@ pub struct LoadoutAdditionEntry {
     pub entities: Vec<String>,
     pub ports: Vec<String>,
     pub class: String,
-    /// Why the item belongs there: the game data does not say it.
+    /// Turn of the item on each port, about the port's own axes: Euler degrees,
+    /// as `LoadoutNode::offset_rotation`. Left out when the port is right as it is.
+    #[serde(default)]
+    pub rotation: [f32; 3],
+    /// Why the item belongs there, and turned so: the game data does not say it.
     pub evidence: String,
 }
 
@@ -64,7 +68,7 @@ impl LoadoutRepairs {
                     continue;
                 };
                 for port in &entry.ports {
-                    let outcome = insert_addition(index, record, port, &entry.class);
+                    let outcome = insert_addition(index, record, port, &entry.class, entry.rotation);
                     note(outcome, &format!("addition on '{port}' of '{entity}'"), &mut skipped);
                 }
             }
@@ -124,7 +128,7 @@ pub fn insert_alias(
     Ok(index.insert_loadout_alias(class, LoadoutClassAlias { record, geometry_path }))
 }
 
-/// Attach `class` to a hull port. `Ok(false)` when the port already has an
+/// Attach `class` to a hull port, turned by `rotation`. `Ok(false)` when the port already has an
 /// addition; an error when the class does not exist. The resolver ignores the
 /// addition if the loadout of `entity` fills the port.
 pub fn insert_addition(
@@ -132,9 +136,10 @@ pub fn insert_addition(
     entity: &Record,
     port: &str,
     class: &str,
+    rotation: [f32; 3],
 ) -> Result<bool, String> {
     if index.find_record(class).is_none() {
         return Err(format!("loadout addition on '{port}' names the unknown class '{class}'"));
     }
-    Ok(index.insert_loadout_addition(entity, port, class))
+    Ok(index.insert_loadout_addition(entity, port, class, rotation))
 }

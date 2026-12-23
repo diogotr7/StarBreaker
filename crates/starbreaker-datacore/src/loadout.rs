@@ -83,8 +83,9 @@ pub struct EntityIndex<'a> {
     /// Lowercase short-name → record index in `db.records()`.
     name_map: HashMap<String, usize>,
     loadout_aliases: HashMap<String, LoadoutClassAlias<'a>>,
-    /// Extra entries per entity record, for hull ports its loadout never names.
-    loadout_additions: HashMap<crate::types::CigGuid, Vec<ManualLoadoutEntry>>,
+    /// Extra entries per entity record, for hull ports its loadout never names,
+    /// each with its rotation on the port (as [`LoadoutNode::offset_rotation`]).
+    loadout_additions: HashMap<crate::types::CigGuid, Vec<(ManualLoadoutEntry, [f32; 3])>>,
     pub db: &'a Database<'a>,
     /// Cached compiled paths keyed by struct_index → (geom_path, mtl_path).
     geom_paths: std::cell::RefCell<HashMap<i32, Option<(CompiledPath, CompiledPath)>>>,
@@ -134,22 +135,31 @@ impl<'a> EntityIndex<'a> {
         }
     }
 
-    /// Attach `class_name` to a port of `entity` that its loadout does not name.
+    /// Attach `class_name` to a port of `entity` that its loadout does not name,
+    /// turned on the port by `rotation` (as [`LoadoutNode::offset_rotation`]). An
+    /// item port definition of `entity` for that port replaces the rotation.
     /// False when the class is unknown or is `entity` itself (its loadout would
     /// never end), or when the port already has an addition.
-    pub fn insert_loadout_addition(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
+    pub fn insert_loadout_addition(
+        &mut self,
+        entity: &Record,
+        port: &str,
+        class_name: &str,
+        rotation: [f32; 3],
+    ) -> bool {
         if self.find_record(class_name).is_none_or(|class| class.id == entity.id) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();
-        if entries.iter().any(|entry| entry.item_port_name.eq_ignore_ascii_case(port)) {
+        if entries.iter().any(|(entry, _)| entry.item_port_name.eq_ignore_ascii_case(port)) {
             return false;
         }
-        entries.push(ManualLoadoutEntry {
+        let entry = ManualLoadoutEntry {
             item_port_name: port.to_owned(),
             entity_class_name: class_name.to_owned(),
             ..Default::default()
-        });
+        };
+        entries.push((entry, rotation));
         true
     }
 
@@ -951,12 +961,16 @@ pub fn resolve_loadout_with_vehicle_port_flags(
 
     let mut children = Vec::new();
     collect_default_entries(idx, record, &HashSet::new(), &mut children, 0);
-    for entry in idx.loadout_additions.get(&record.id).into_iter().flatten() {
+    for (entry, rotation) in idx.loadout_additions.get(&record.id).into_iter().flatten() {
         if children.iter().any(|child| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name)) {
             log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
             continue;
         }
-        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists));
+        let mut nodes = manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists);
+        for node in &mut nodes {
+            node.offset_rotation = *rotation;
+        }
+        children.extend(nodes);
     }
 
     // Resolve helper bone names from parent item port definitions

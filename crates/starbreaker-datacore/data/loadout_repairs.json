@@ -39,7 +39,8 @@
         "hardpoint_thruster_centre_rear_right_upper"
       ],
       "class": "AEGS_Javelin_Thruster_Mav_Joint_01",
-      "evidence": "Inferred (WOR-3104): the mesh fits the empty mounts of the AEGS_Javelin.cga hull, which all four entities use, to 0.1 m; game pictures from 2950 to 2952 show it"
+      "rotation": [-52.0, 0.0, 0.0],
+      "evidence": "Inferred (WOR-3104): the mesh fits the empty mounts of the AEGS_Javelin.cga hull, which all four entities use, to 0.1 m; game pictures from 2950 to 2952 show it. Rotation measured on the left side in a game picture, +/- 5 degrees; the right side is its mirror (WOR-3341)"
     }
   ]
 }

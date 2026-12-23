@@ -225,10 +225,10 @@ fn an_addition_fills_only_a_port_the_loadout_leaves_out() {
     let db = Database::from_bytes(&data).unwrap();
     let mut idx = EntityIndex::new(&db);
     let ship = idx.find_record("Turret").unwrap();
-    assert!(idx.insert_loadout_addition(ship, "bottom", "Gun"));
-    assert!(!idx.insert_loadout_addition(ship, "BOTTOM", "Gun"), "one addition per port");
-    assert!(!idx.insert_loadout_addition(ship, "back", "Unknown"));
-    assert!(idx.insert_loadout_addition(ship, "Top", "OtherGun"));
+    assert!(idx.insert_loadout_addition(ship, "bottom", "Gun", [0.0; 3]));
+    assert!(!idx.insert_loadout_addition(ship, "BOTTOM", "Gun", [0.0; 3]), "one addition per port");
+    assert!(!idx.insert_loadout_addition(ship, "back", "Unknown", [0.0; 3]));
+    assert!(idx.insert_loadout_addition(ship, "Top", "OtherGun", [0.0; 3]));
     let turret = resolve_loadout_indexed(&idx, ship);
     assert_eq!(
         tree(&turret.root.children),
@@ -242,7 +242,7 @@ fn an_addition_cannot_attach_an_entity_to_itself() {
     let db = Database::from_bytes(&data).unwrap();
     let mut idx = EntityIndex::new(&db);
     let gun = idx.find_record("Gun").unwrap();
-    assert!(!idx.insert_loadout_addition(gun, "bottom", "gUN"));
+    assert!(!idx.insert_loadout_addition(gun, "bottom", "gUN", [0.0; 3]));
     assert_eq!(tree(&resolve_loadout_indexed(&idx, gun).root.children), "bar=Barrel");
 }
 
@@ -271,6 +271,7 @@ fn repairs_are_used_only_where_the_data_needs_them() {
             entities: vec!["Ship".into(), "OtherShip".into()],
             ports: vec!["Top".into(), "side".into()],
             class: "Gun".into(),
+            rotation: [-52.0, 0.0, 0.0],
             evidence: "test".into(),
         }],
     };
@@ -281,6 +282,9 @@ fn repairs_are_used_only_where_the_data_needs_them() {
     let ship = resolve_loadout_indexed(&idx, idx.find_record("Ship").unwrap());
     assert_eq!(tree(&ship.root.children), "front=Turret2 top=Gun side=Gun");
     assert_eq!(ship.root.children[0].geometry_path.as_deref(), Some("Data\\Turret.cga"));
+    // The addition is turned; the item that the game puts on "top" is not.
+    let turns: Vec<_> = ship.root.children.iter().map(|child| child.offset_rotation).collect();
+    assert_eq!(turns, [[0.0; 3], [0.0; 3], [-52.0, 0.0, 0.0]]);
 
     // An entry that is already there wins.
     let mut idx = EntityIndex::new(&db);

@@ -437,10 +437,10 @@ fn built_in_loadout_repairs_match_the_game_data() {
                 for port in &entry.ports {
                     let item = |tree: &starbreaker_datacore::loadout::LoadoutTree| {
                         tree.root.children.iter().find(|c| c.item_port_name.eq_ignore_ascii_case(port))
-                            .map(|c| c.entity_name.clone())
+                            .map(|c| (c.entity_name.clone(), c.offset_rotation))
                     };
                     assert_eq!(item(&before), None, "{entity} now fills {port}");
-                    assert_eq!(item(&after).as_deref(), Some(entry.class.as_str()), "{entity} {port}");
+                    assert_eq!(item(&after), Some((entry.class.clone(), entry.rotation)), "{entity} {port}");
                 }
             }
         }

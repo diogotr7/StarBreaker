@@ -587,7 +587,7 @@ fn export_entity_index<'a>(
         if entry.port.trim().is_empty() || entry.evidence.trim().is_empty() {
             return Err(CliError::InvalidInput("a loadout addition needs a port and its evidence".into()));
         }
-        let inserted = insert_addition(&mut index, record, &entry.port, &entry.class)
+        let inserted = insert_addition(&mut index, record, &entry.port, &entry.class, [0.0; 3])
             .map_err(CliError::InvalidInput)?;
         if !inserted {
             return Err(CliError::InvalidInput(format!(

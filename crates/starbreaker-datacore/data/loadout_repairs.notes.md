@@ -15,6 +15,24 @@ entries here on LIVE 4.10.2 and rejected (WOR-3195):
   vehicle file names the six `hardpoint_thruster_centre_*_upper` nodes, so
   nothing in the data says which item belongs there.
 
+**Rotation of an addition.** `rotation` is optional: Euler degrees about the
+port's own axes, the same as an item port offset. Use it only when the hull node
+does not give the angle that the game shows. The six Javelin pods have
+`[-52, 0, 0]` (WOR-3341, WOR-3342):
+
+- *No angle in the data.* The rest rotations of the joints in the thruster mesh
+  are zero, the thruster item names no joint, and the hull node only has the 20
+  degree tilt of the panel.
+- *Measured.* A camera was matched to 14 hull points of a game picture. The
+  outlines of the three left pods fit best at 50 to 55 degrees; the error is
+  +/- 5 degrees. The open grille then points 72 degrees above horizontal.
+- *Not proven.* The picture shows only the left side. The right side uses the
+  same turn about its own mirrored node.
+- *Limit.* Above 55 degrees the pod starts to touch the lower edge of its opening.
+
+If the game gives the port its own item port definition, the rotation of that
+definition is used.
+
 **When the game changes**, an entry is skipped and logged if its class exists
 again, its port is filled, or its replacement or mesh is gone. No entry is tied
 to one archive build. This live check fails when an entry is out of date; remove
