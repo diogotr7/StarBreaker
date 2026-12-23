@@ -13,6 +13,7 @@ from .mannequin_scopes import rig_scope_options, skeleton_key
 
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
 _LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
+_TURRET_DOOR_FRAGMENTS = {"turretdoortop", "turretdoorsbottom"}  # the Constellations' turret doors
 
 
 @dataclass
@@ -54,6 +55,8 @@ class FlightPose:
     outrigger_updated_count: int = 0
     ladder_clips: list[str] = field(default_factory=list)
     ladder_updated_count: int = 0
+    turret_door_clips: list[str] = field(default_factory=list)
+    turret_door_updated_count: int = 0
 
 
 def _gear_assemblies(package, objects):
@@ -332,12 +335,13 @@ def _find_outrigger_retract(clips):
     return next((clip for clip in clips if {"outrigger", "retract"} <= set(_words(clip["name"]).split())), None)
 
 
-def _ladder_closes(clips):
-    """``(clip, record)`` of each fragment that folds a cockpit ladder of the ship itself.
-    Some ships (Mustang) rest with it down. The record says if the clip plays in reverse."""
+def _closes(clips, fragments):
+    """``(clip, record)`` of each ``Close`` record of the ship itself for these FragmentIDs. Some
+    ships rest open: the Mustang's ladder is down, the Constellation's turret doors are apart.
+    The record says if the clip plays in reverse."""
     return [
         (clip, record) for clip in clips if not clip.get("owner_entity") for record in clip.get("fragments", ())
-        if record.get("fragment", "").casefold() in _LADDER_FRAGMENTS
+        if record.get("fragment", "").casefold() in fragments
         and "close" in {tag.casefold() for tag in record.get("frag_tags", ())}
     ]
 
@@ -352,10 +356,12 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in, ladder folded.
+    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in, ladder folded,
+    turret doors closed.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm, a wing clip, an outrigger clip or a ladder fragment skips that step.
+    without a fitted arm, a wing clip, an outrigger clip, a ladder or a turret door fragment
+    skips that step.
     If any step fails, the ship returns to bind and this raises.
     ``apply_landing_gear_pose(..., "bind")`` resets.
     """
@@ -387,9 +393,12 @@ def apply_flight_pose(context, root) -> FlightPose:
         if legs:
             result.outrigger_updated_count = layer("support legs", legs, None, "snap_last")
             result.outrigger_clip = legs["name"]
-        for ladder, record in _ladder_closes(clips):
+        for ladder, record in _closes(clips, _LADDER_FRAGMENTS):
             result.ladder_updated_count += layer("ladder", ladder, record, "snap_last")
             result.ladder_clips.append(ladder["name"])
+        for doors, record in _closes(clips, _TURRET_DOOR_FRAGMENTS):
+            result.turret_door_updated_count += layer("turret doors", doors, record, "snap_last")
+            result.turret_door_clips.append(doors["name"])
     except Exception:
         ops._restore_bind_pose(root)
         raise

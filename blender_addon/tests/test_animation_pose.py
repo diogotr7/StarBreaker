@@ -597,6 +597,28 @@ class AnimationPoseTests(unittest.TestCase):
         ])
         self.assertEqual((steps, pose.ladder_clips), (["cruise"], []))
 
+    def test_flight_closes_the_turret_doors(self) -> None:
+        # The Constellation rests with its top and bottom turret doors open.
+        def door(name, fragment, tag, **extra):
+            return {"name": name, "fragments": [{"fragment": fragment, "frag_tags": [tag]}], **extra}
+
+        steps, pose = self._flight_steps([
+            door("top_deploy", "TurretDoorTop", "Open"), door("top_retract", "TurretDoorTop", "Close"),
+            door("bottom_deploy", "TurretDoorsBottom", "Open"), door("bottom_retract", "TurretDoorsBottom", "Close"),
+        ])
+        self.assertEqual(steps, [
+            "cruise", ("top_retract", "snap_last", "TurretDoorTop"),
+            ("bottom_retract", "snap_last", "TurretDoorsBottom"),
+        ])
+        self.assertEqual(pose.turret_door_clips, ["top_retract", "bottom_retract"])
+        self.assertEqual((pose.turret_door_updated_count, pose.ladder_updated_count), (6, 0))
+        # Another fragment name, or the door of an attached item: the ship does not change.
+        steps, pose = self._flight_steps([
+            {"name": "top_turret_retract"}, door("other_close", "Turret_Door", "Close"),
+            door("item_close", "TurretDoorTop", "Close", owner_entity="item"),
+        ])
+        self.assertEqual((steps, pose.turret_door_clips), (["cruise"], []))
+
     def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
         # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.
         steps, _ = self._flight_steps([{"name": "wings_deploy", "fragments": [{"fragment": "VTOL"}]}])
