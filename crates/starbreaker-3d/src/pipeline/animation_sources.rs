@@ -24,10 +24,13 @@ pub(crate) fn discover_animation_sources(
     .map(|path| (entity, path));
     let mut child_sources = Vec::new();
     if opts.include_attachments {
-        for (path, _) in query_landing_gear(db, record) {
-            let owner = path.rsplit('/').next().unwrap_or(&path).to_owned();
-            if let Some(rig) = resolve_rig(p4k, &owner, Some(&path), || Ok(path.clone())) {
-                child_sources.push((owner, rig));
+        if let Some(landing) = crate::landing::query_landing(db, record) {
+            for gear in landing["gears"].as_array().into_iter().flatten() {
+                let Some(path) = gear["authored_geometry_path"].as_str() else { continue };
+                let owner = path.rsplit('/').next().unwrap_or(path).to_owned();
+                if let Some(rig) = resolve_rig(p4k, &owner, Some(path), || Ok(path.to_owned())) {
+                    child_sources.push((owner, rig));
+                }
             }
         }
         fn visit(

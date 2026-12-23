@@ -1069,6 +1069,7 @@ fn linked_scene_object_names_use_geometry_nodes_for_nmc_assets() {
 fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "rsi_aurora_mk2_airlock_door_LOD0".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1132,6 +1133,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
 fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
     let first = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "idris_screen".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1165,6 +1167,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "s42_screen".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1230,6 +1233,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
 fn test_create_scene_blend_writes_addon_style_scene_anchors() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "anchor_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1393,6 +1397,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
     // The interior mesh must NOT accidentally parent to the exterior's StarBreaker_Y_up node.
     let exterior = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "geo_body".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1432,6 +1437,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
     };
     let interior = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "interior_panel".to_string(),
         parent_entity_name: None,
         parent_empty_name: Some("interior_cabin".to_string()),
@@ -1500,6 +1506,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
 fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
     let root = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "root_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1548,6 +1555,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "child_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1615,6 +1623,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
 fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "parent_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1669,6 +1678,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
 fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name() {
     let first = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "first_instance_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1708,6 +1718,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "second_instance_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1776,6 +1787,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
 fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs() {
     let global_decoy = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "decoy_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1815,6 +1827,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
     };
     let instance_source_tree_holder = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "mav_housing".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1854,6 +1867,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
     };
     let second_mesh_ref_same_scene_instance = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "geo_mav_main".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1913,6 +1927,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
 fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_instance() {
     let first_parent = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "Mount_Gimbal_S2".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1952,6 +1967,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
     };
     let first_weapon = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "KLWE_LaserRepeater_S2".to_string(),
         parent_entity_name: Some("Mount_Gimbal_S2".to_string()),
         parent_empty_name: None,
@@ -1985,6 +2001,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
     };
     let second_parent = LinkedMeshInstance {
         scene_instance_id: 2,
+        landing_gear_index: None,
         entity_name: "Mount_Gimbal_S2".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2024,6 +2041,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
     };
     let second_weapon = LinkedMeshInstance {
         scene_instance_id: 3,
+        landing_gear_index: None,
         entity_name: "KLWE_LaserRepeater_S2".to_string(),
         parent_entity_name: Some("Mount_Gimbal_S2".to_string()),
         parent_empty_name: None,
@@ -2082,6 +2100,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
 fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
     let parent = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "RetroMount".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2121,6 +2140,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "RetroThruster".to_string(),
         parent_entity_name: Some("RetroMount".to_string()),
         parent_empty_name: None,
@@ -2196,6 +2216,7 @@ fn scene_blend_parents_entity_light_to_its_helper_node() {
     // the node's animation (WOR-2090).
     let owner = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "Owner".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2335,6 +2356,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
             entity_name: format!("child_{}", i),
             entity_category: None,
             attach_def_type: None,
+            landing_gear_index: None,
             parent_node_name: "Root".to_string(),
             parent_entity_name: entity_name.to_string(),
             no_rotation: false,
@@ -2429,6 +2451,7 @@ fn test_scene_manifest_instances_mark_invisible_port_hidden() {
 fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "HiddenComponent".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2487,6 +2510,7 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
 fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "HullComponent".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2819,6 +2843,7 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
     // the Python importer stamps it (`record.entity_name`).
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "rifle@back".to_string(),
         parent_entity_name: Some("pack".to_string()),
         parent_empty_name: None,

@@ -445,4 +445,4 @@ fn join_glb(root: &Value, bin: &[u8]) -> Result<Vec<u8>, Error> {
 
 #[cfg(test)]
 #[path = "decomposed_physics_tests.rs"]
-mod tests;
+pub(crate) mod tests;

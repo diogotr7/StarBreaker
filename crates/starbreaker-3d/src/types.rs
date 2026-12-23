@@ -534,6 +534,15 @@ pub fn build_mesh_with_rig(
     use_model_bbox: bool,
     joint_names: Option<&[String]>,
 ) -> Mesh {
+    build_mesh_and_rigid_splits(skin, materials, use_model_bbox, joint_names).0
+}
+
+pub(crate) fn build_mesh_and_rigid_splits(
+    skin: &SkinMesh,
+    materials: &[MaterialName],
+    use_model_bbox: bool,
+    joint_names: Option<&[String]>,
+) -> (Mesh, Vec<bool>) {
     let (dequant_min, dequant_max) = if use_model_bbox {
         (&skin.info.model_min, &skin.info.model_max)
     } else {
@@ -653,7 +662,7 @@ pub fn build_mesh_with_rig(
         tangent_decode.map(|td| td.iter().map(|nt| nt.tangent).collect());
     let rig = soft_skin(&skin.streams, positions.len(), &submeshes, &indices, &rigid, joint_names);
 
-    Mesh {
+    (Mesh {
         positions,
         indices,
         uvs,
@@ -668,7 +677,7 @@ pub fn build_mesh_with_rig(
         scaling_max: skin.info.max_bound,
         skin: rig,
         morph_targets: Vec::new(),
-    }
+    }, rigid)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -969,6 +978,8 @@ pub struct EntityPayload {
     pub entity_category: Option<String>,
     /// DataCore SAttachableComponentParams.AttachDef.Type for this payload, if present.
     pub attach_def_type: Option<String>,
+    /// Ordinal of the authored root landing gear row that created this payload.
+    pub landing_gear_index: Option<usize>,
     /// NMC node name in the parent to attach under.
     pub parent_node_name: String,
     /// Fallback: parent entity name to attach to if parent_node_name isn't found.
@@ -1889,4 +1900,47 @@ mod tests {
         );
         assert_eq!(mesh.submeshes[0].num_indices, 3);
     }
+}
+
+/// Bind a rigid split's skin joint to the destination skeleton's node table.
+pub(crate) fn rigid_skin_target(
+    joint: u16,
+    source: Option<&[String]>,
+    target: &[&str],
+) -> Result<u16, crate::Error> {
+    let name = source
+        .and_then(|names| names.get(usize::from(joint)))
+        .ok_or_else(|| crate::Error::Other(format!("rigid skin joint {joint} has no source name")))?;
+    let mut matches = target.iter().enumerate().filter(|(_, candidate)| candidate.eq_ignore_ascii_case(name));
+    let node = matches.next().and_then(|(index, _)| u16::try_from(index).ok());
+    node.filter(|_| matches.next().is_none())
+        .ok_or_else(|| crate::Error::Other(format!("rigid skin joint {name:?} has no unique destination node")))
+}
+
+
+#[cfg(test)]
+#[test]
+fn rigid_skin_joints_bind_by_name_without_remapping_soft_nodes() {
+    let mut nodes = [2, 4, 0];
+    let names = ["unused", "unused2", "AXLE", "unused3", "foot"].map(String::from);
+    let target = ["root", "Foot", "axle"];
+    let mut remapped = nodes
+        .into_iter()
+        .zip([false, true, true])
+        .map(|(node, rigid)| {
+            if rigid {
+                rigid_skin_target(node, Some(&names), &target)
+            } else {
+                Ok(node)
+            }
+        });
+    for node in &mut nodes {
+        match remapped.next().unwrap() {
+            Ok(mapped) => *node = mapped,
+            Err(_) => break,
+        }
+    }
+    assert_eq!(nodes, [2, 1, 0]);
+    assert!(rigid_skin_target(0, Some(&names), &target).is_err());
+    assert_eq!(rigid_skin_target(2, Some(&names), &["axle", "root"]).unwrap(), 0);
 }

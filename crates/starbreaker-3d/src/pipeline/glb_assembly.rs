@@ -170,13 +170,27 @@ pub fn assemble_glb_with_loadout_with_progress(
         material_mode: child_material_mode,
         ..payload_opts.clone()
     };
-    let gear_parts = query_landing_gear(db, record);
+    let mut landing = crate::landing::query_landing(db, record);
+    let mut gear_parts = Vec::new();
+    if let Some(landing) = landing.as_mut() {
+        landing["hull_skeleton_path"] = serde_json::json!(root_skeleton_source_path);
+        if let Some(gears) = landing["gears"].as_array_mut() {
+            for (index, gear) in gears.iter_mut().enumerate() {
+                let Some(path) = gear["authored_geometry_path"].as_str() else { continue };
+                if is_hull_gear(p4k, path) {
+                    gear["attachment_kind"] = serde_json::json!("hull");
+                } else if let Some(bone) = gear["bone"].as_str() {
+                    gear_parts.push((index, path.to_owned(), bone.to_owned()));
+                }
+            }
+        }
+    }
     let mut child_payloads: Vec<EntityPayload> = Vec::new();
     report_progress(progress, FLATTEN_STAGE_START, "Flattening attachments")?;
     let phase_start = Instant::now();
     if opts.include_attachments {
         let mut gear_cache: HashMap<String, LandingGearAsset> = HashMap::new();
-        for (gear_path, bone_name) in &gear_parts {
+        for (gear_index, gear_path, bone_name) in &gear_parts {
             let asset = if let Some(cached) = gear_cache.get(gear_path.as_str()) {
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
@@ -247,6 +261,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                         .to_string(),
                     entity_category: None,
                     attach_def_type: None,
+                    landing_gear_index: Some(*gear_index),
                     parent_node_name: bone_name.clone(),
                     parent_entity_name: resolved.entity_name.clone(),
                     no_rotation: false,
@@ -477,6 +492,14 @@ pub fn assemble_glb_with_loadout_with_progress(
         } else {
             None
         };
+        if let Some(gears) = landing.as_mut().and_then(|value| value["gears"].as_array_mut()) {
+            for child in &child_payloads {
+                if let Some(index) = child.landing_gear_index {
+                    gears[index]["geometry_path"] = serde_json::json!(child.geometry_path);
+                    gears[index]["skeleton_path"] = serde_json::json!(child.skeleton_source_path);
+                }
+            }
+        }
         let decomposed_input = crate::decomposed::DecomposedInput {
             entity_name: resolved.entity_name.clone(),
             geometry_path: geometry_path.clone(),
@@ -501,7 +524,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             paint_variants,
             animations: Vec::new(),
             physics_grid,
-            landing: crate::landing::query_landing(db, record),
+            landing,
         };
 
         let phase_start = Instant::now();

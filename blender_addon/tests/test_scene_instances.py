@@ -216,6 +216,8 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
         parent_node = SimpleNamespace(name="hardpoint")
         record = SimpleNamespace(
             entity_name="child",
+            parent_entity_name="root",
+            parent_node_name="hardpoint",
             resolved_no_rotation=True,
             local_transform_sc=((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
             source_transform_basis="cryengine_z_up",
@@ -223,6 +225,7 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
             offset_rotation=(0.0, 0.0, 0.0),
             no_rotation=True,
             mesh_asset="missing.glb",
+            raw={"landing_gear_index": 0},
         )
 
         anchor, clones = self.orchestration.OrchestrationMixin.instantiate_scene_instance(
@@ -234,6 +237,9 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
 
         self.assertIs(anchor.parent, parent_node)
         self.assertEqual(anchor.matrix_basis, ("converted", record.local_transform_sc))
+        self.assertEqual(anchor["starbreaker_attachment_owner"], "root")
+        self.assertEqual(anchor["starbreaker_attachment_node"], "hardpoint")
+        self.assertEqual(anchor["starbreaker_landing_gear_index"], 0)
         self.assertEqual(clones, [anchor])
         self.assertEqual(linked, [anchor])
 
@@ -264,6 +270,8 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
         parent_node = SimpleNamespace(name="hardpoint")
         record = SimpleNamespace(
             entity_name="child",
+            parent_entity_name=None,
+            parent_node_name=None,
             resolved_no_rotation=False,
             local_transform_sc=((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
             source_transform_basis="gltf_y_up",

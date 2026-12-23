@@ -159,7 +159,7 @@ pub(crate) fn synthesize_nmc_from_bones(
         referenced_node_indices.insert(index);
     }
 
-    if referenced_node_indices.len() <= 1 {
+    if referenced_node_indices.len() == 1 && referenced_node_indices.contains(&0) {
         return None;
     }
 

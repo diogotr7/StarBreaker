@@ -274,13 +274,15 @@ fn load_geometry_parts(
         .material_override
         .as_deref()
         .unwrap_or(material_path);
-    let (mut mesh, mtl_file, textures, mut nmc) = load_single_mesh(
+    let (mut mesh, mtl_file, textures, mut nmc) = load_mesh_with_binding(
         p4k,
         &primary_path,
         effective_material,
         opts,
         png_cache,
         use_model_bbox,
+        &skeleton_bones,
+        |_, _| {},
     )?;
 
     if nmc.is_none() {
@@ -681,6 +683,30 @@ pub(crate) fn load_single_mesh_with(
     ),
     Error,
 > {
+    load_mesh_with_binding(
+        p4k, geometry_path, material_path, opts, png_cache, use_model_bbox, &[], before_drop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_mesh_with_binding(
+    p4k: &MappedP4k,
+    geometry_path: &str,
+    material_path: &str,
+    opts: &ExportOptions,
+    png_cache: &mut PngCache,
+    use_model_bbox: bool,
+    skeleton: &[crate::skeleton::Bone],
+    before_drop: impl FnOnce(&mut crate::Mesh, &[u8]),
+) -> Result<
+    (
+        crate::Mesh,
+        Option<mtl::MtlFile>,
+        Option<MaterialTextures>,
+        Option<nmc::NodeMeshCombo>,
+    ),
+    Error,
+> {
     let p4k_geom_path = datacore_path_to_p4k(geometry_path);
     let companion_path = resolve_companion_path(p4k, &p4k_geom_path, opts.lod_level);
 
@@ -693,7 +719,16 @@ pub(crate) fn load_single_mesh_with(
     let (nmc, mut mtl_file) = load_nmc_and_material(p4k, geometry_path, material_path);
     // The metadata file (.skin / .cgf) holds the bone table naming the skin's joints.
     let metadata_bytes = crate::socpak::read_geometry_file(p4k, &p4k_geom_path);
-    let mut mesh = crate::parse_skin_pair_with_options(&mesh_bytes, metadata_bytes.as_deref(), use_model_bbox)?;
+    // Synthetic nodes follow the destination .chr, while the split indices
+    // initially follow the source skin. Authored NMC geometry keeps its own nodes.
+    let target_nodes = (nmc.is_none() && !skeleton.is_empty())
+        .then(|| skeleton.iter().map(|bone| bone.name.as_str()).collect::<Vec<_>>());
+    let mut mesh = crate::parse_skin_pair_with_node_binding(
+        &mesh_bytes, metadata_bytes.as_deref(), use_model_bbox, target_nodes.as_deref(),
+    ).map_err(|error| match error {
+        Error::Other(message) => Error::Other(format!("{geometry_path}: {message}")),
+        other => other,
+    })?;
     if material_path_is_incompatible_with_mesh(&mesh, mtl_file.as_ref()) {
         if let Some(fallback_mtl) = resolve_material(p4k, "", &p4k_geom_path, metadata_bytes.as_deref()) {
             if !material_path_is_incompatible_with_mesh(&mesh, Some(&fallback_mtl)) {

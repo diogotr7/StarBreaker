@@ -34,6 +34,7 @@ import math
 import sys
 import types
 import unittest
+from unittest.mock import patch
 import zlib
 from pathlib import Path
 
@@ -186,6 +187,119 @@ class AnimationPoseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.package_ops = _load_package_ops()
+
+    def test_landing_gear_ignores_only_unused_slots(self) -> None:
+        from sb_anim_test_runtime import constants, landing_gear
+
+        owner = "ship"
+        anchor = _StubObject("left gear anchor")
+        anchor[constants.PROP_ATTACHMENT_OWNER] = owner
+        anchor[constants.PROP_ATTACHMENT_NODE] = "left"
+        mesh = _StubObject("left gear mesh")
+        anchor.children_recursive = [mesh]
+        root = {
+            "entity_name": owner,
+            "landing": {"gears": [
+                {"index": 0, "bone": None, "spring": None},
+                {"index": 1, "bone": "left"},
+                {"index": 2, "bone": None, "spring": None, "scope_context": "Right"},
+            ]},
+        }
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw=root),
+        ))
+
+        left, unresolved = landing_gear._gear_assemblies(package, [anchor])
+
+        self.assertEqual((left.index, left.geometry, left.problem), (1, (mesh,), None))
+        self.assertEqual(unresolved.index, 2)
+        self.assertIsNotNone(unresolved.problem)
+
+    def test_authored_gear_index_distinguishes_attachments_on_the_same_bone(self) -> None:
+        from sb_anim_test_runtime import constants, landing_gear
+
+        def anchor(name, index, has_mesh=True):
+            obj = _StubObject(name)
+            obj[constants.PROP_ATTACHMENT_OWNER] = "ship"
+            obj[constants.PROP_ATTACHMENT_NODE] = "shared"
+            obj["starbreaker_landing_gear_index"] = index
+            obj.children_recursive = [_StubObject(name + " mesh")] if has_mesh else []
+            return obj
+
+        first, second, empty = anchor("first", 1), anchor("second", 2), anchor("empty", 4, False)
+        root = {"entity_name": "ship", "landing": {"gears": [
+            {"index": 0, "bone": "shared", "attachment_kind": "hull"},
+            {"index": 1, "bone": "shared", "attachment_kind": "external"},
+            {"index": 2, "bone": "shared", "attachment_kind": "external"},
+            {"index": 3, "bone": "shared", "attachment_kind": "external"},
+            {"index": 4, "bone": "shared", "attachment_kind": "external"},
+            {"index": 5, "bone": "shared", "attachment_kind": "none"},
+        ]}}
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw=root),
+        ))
+
+        hull, first_gear, second_gear, missing, meshless = landing_gear._gear_assemblies(
+            package, [first, second, empty]
+        )
+
+        self.assertEqual((hull.anchors, hull.geometry, hull.problem), ((), (), None))
+        self.assertEqual(first_gear.geometry, tuple(first.children_recursive))
+        self.assertEqual(second_gear.geometry, tuple(second.children_recursive))
+        self.assertIn("found 0", missing.problem)
+        self.assertIn("has no mesh", meshless.problem)
+
+    def test_hull_motion_is_required_even_when_external_gear_binds(self) -> None:
+        from sb_anim_test_runtime import constants, landing_gear
+
+        root = _StubObject("ship")
+        hull = _StubObject("hull mesh")
+        anchor = _StubObject("gear anchor")
+        anchor[constants.PROP_ATTACHMENT_OWNER] = "ship"
+        anchor[constants.PROP_LANDING_GEAR_INDEX] = 1
+        mesh = _StubObject("gear mesh")
+        anchor.children_recursive = [mesh]
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw={"entity_name": "ship", "landing": {
+                "fragment": "Gear", "deploy_tag": "Deploy", "retract_tag": "Retract",
+                "hull_skeleton_path": "hull.cga",
+                "gears": [
+                    {"index": 0, "bone": "shared", "attachment_kind": "hull",
+                     "scope_context": "Placeholder"},
+                    {"index": 1, "bone": "shared", "attachment_kind": "external",
+                     "scope_context": "External", "skeleton_path": "gear.cga"},
+                ],
+            }}),
+        ))
+        definitions = [
+            {"name": "Ship", "context": "Ship"},
+            {"name": "External", "context": "External", "layer": 1},
+            {"name": "Placeholder", "context": "Placeholder", "layer": 2},
+        ]
+        clips = [{"fragments": [{"fragment": "Gear", "scope_defs": definitions}]}]
+        context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+
+        for hull_updates in (0, 1):
+            with self.subTest(hull_updates=hull_updates), patch.multiple(
+                landing_gear.ops,
+                _load_package_from_root=lambda *_: package,
+                _iter_package_objects=lambda *_: [root, hull, anchor, mesh],
+                _animation_clips=lambda *_: clips,
+                _effective_fragment_reverse_playback=lambda *_: False,
+            ), patch.object(landing_gear, "rig_scope_options", return_value=[({}, {})]) as options, \
+                 patch.object(landing_gear, "_scoped_clip", return_value={}), \
+                 patch.object(landing_gear.ops, "_restore_bind_pose") as restore, \
+                 patch.object(landing_gear.ops, "_apply_animation_mode_for_clip", side_effect=(
+                     lambda *_, targets, **kwargs: hull_updates if hull in targets else int(mesh in targets)
+                 )) as apply:
+                pose = landing_gear.apply_landing_gear_pose(context, root)
+                self.assertTrue(all(call.args[3]["name"] != "Placeholder" for call in options.call_args_list))
+                hull_targets = apply.call_args_list[0].kwargs["targets"]
+                self.assertIn(hull, hull_targets)
+                self.assertNotIn(mesh, hull_targets)
+                self.assertEqual(pose.updated_count, 2 if hull_updates else 0)
+                self.assertEqual(restore.call_count, 1 if hull_updates else 2)
+                self.assertEqual(pose.assemblies[0].problem is None, bool(hull_updates))
 
     # ---- pure decoder ------------------------------------------------
 
@@ -916,6 +1030,7 @@ class AnimationPoseTests(unittest.TestCase):
                 endpoint_policy,
                 target_frame=None,
                 anchor_frame=None,
+                targets=None,
             ):
                 capture["frame_index"] = frame_index
                 capture["endpoint_policy"] = endpoint_policy
@@ -972,6 +1087,7 @@ class AnimationPoseTests(unittest.TestCase):
                 endpoint_policy,
                 target_frame=None,
                 anchor_frame=None,
+                targets=None,
             ):
                 calls.append(
                     {

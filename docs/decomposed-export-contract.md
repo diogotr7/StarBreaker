@@ -452,7 +452,25 @@ assets (`decomposed_physics.rs`):
     frame. It is the ground contact below the origin (Hyun z -18.37,
     Aurora Mk2 z -2.82). Not every ship authors it: the Clipper's is
     `[0, 0, 0]`.
+  - `fragment`, `deploy_tag`, `retract_tag` and `compress_tag` name the
+    authored Mannequin controls. `hull_skeleton_path` identifies the hull's
+    animation source. Unset values are null.
   - `gears[]`: one entry per `landingSystem.gears[]`, in DataCore order.
+    `index` is the zero-based position in that array. `scope_context` and
+    `vehicle_scope_context` are ControllerDef context names from DataCore.
+    `always_visible` copies the authored flag when present.
+    `authored_geometry_path` preserves the DataCore path even if export fails.
+    `attachment_kind` is `unused` for an empty slot, `none` for a row with no
+    geometry, `hull` for a collision-only controller, or `external` for a
+    separate gear asset. A hull row has no separate mesh target. It is posed
+    by the hull scope and requires at least one bound hull animation channel.
+    For an exported external assembly, `geometry_path` and `skeleton_path`
+    identify the child payload and animation source. The child carries
+    `landing_gear_index`, and its Blender anchor carries
+    `starbreaker_landing_gear_index`. Resolve identity by that index and
+    `starbreaker_attachment_owner`. Group hierarchy anchors with the same
+    `starbreaker_attachment_instance`. Several assemblies can share a bone
+    or rig asset.
     `bone` is the gear's hardpoint. `spring` is `null` when the gear has
     none, otherwise `{ bone, follow_bone_animation, length_target,
     length_min, length_max, offset, rotational_offset_deg }`.

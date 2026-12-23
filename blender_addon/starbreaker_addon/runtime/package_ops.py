@@ -69,6 +69,7 @@ from .container_scope import container_member_names
 from .light_specular import state_energy
 from .lighting_mode import sync_game_match_flag
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
+from .snap_skin import apply_snap_skin_pose, restore_snap_rig_state
 from .validators import (
     _purge_orphaned_file_backed_images,
     _purge_orphaned_managed_materials,
@@ -3141,9 +3142,11 @@ def apply_animation_mode_to_package_root(
                 if target_hashes & _clip_bone_hashes(other_clip):
                     conflicting_names.add(other_name)
 
-        if conflicting_names:
-            # Rebuild the active pose stack from bind so removed conflicts are
-            # guaranteed to stop contributing transforms.
+        replacing_snap = (
+            normalized_mode == "action" and mode_map.get(animation_name) in {"snap_first", "snap_last"}
+        )
+        if conflicting_names or replacing_snap:
+            # Clear the removed snaps before replaying the remaining modes.
             _restore_bind_pose(package_root)
             for other_name in conflicting_names:
                 mode_map[other_name] = "none"
@@ -3238,6 +3241,8 @@ def _apply_animation_mode_for_clip(
     fragment: dict[str, Any] | None = None,
     reverse_playback: bool = False,
     fps_policy: str = FPS_POLICY_ADAPT_SCENE,
+    *,
+    targets: set[bpy.types.Object] | None = None,
 ) -> int:
     normalized_mode = mode.strip().lower()
     if normalized_mode == "none":
@@ -3257,8 +3262,9 @@ def _apply_animation_mode_for_clip(
             endpoint_policy,
             target_frame=target_frame,
             anchor_frame=cyclic_target_frame,
+            targets=targets,
         )
-        if updated == 0:
+        if updated == 0 and targets is None:
             paired = _paired_clip_for_snap(package, clip, frame_index)
             if paired is not None:
                 paired_clip, paired_frame_index = paired
@@ -4130,11 +4136,14 @@ def _select_animation_sample_decoder(
 def _animation_bone_candidates(
     package_root: bpy.types.Object,
     bones: dict[str, list[dict[str, Any]]],
+    targets: set[bpy.types.Object] | None = None,
 ) -> tuple[list[tuple[bpy.types.Object, str, dict[str, Any], dict[str, Any]]], dict[int, bool], str]:
     candidates: list[tuple[bpy.types.Object, str, dict[str, Any], dict[str, Any]]] = []
     groups: dict[str, list[tuple[bpy.types.Object, dict[str, Any], dict[str, Any]]]] = {}
 
     for obj in _iter_candidate_bone_objects(package_root):
+        if targets is not None and obj not in targets:
+            continue
         key = None
         variants = None
         for candidate_key in _object_bone_hash_keys(obj):
@@ -4423,7 +4432,10 @@ def _apply_best_channel_transform(
 
 def _restore_bind_pose(package_root: bpy.types.Object) -> int:
     restored = 0
-    for obj in _iter_candidate_bone_objects(package_root):
+    for obj in _iter_package_objects(package_root):
+        restore_snap_rig_state(obj)
+        if obj.type not in {"EMPTY", "MESH"}:
+            continue
         data = _bind_pose_payload(obj)
         if data is None:
             continue
@@ -4439,11 +4451,13 @@ def _apply_animation_pose(
     endpoint_policy: str = "literal",
     target_frame: float | None = None,
     anchor_frame: float | None = None,
+    *,
+    targets: set[bpy.types.Object] | None = None,
 ) -> int:
     bones = _normalized_bone_channels(clip)
     if not bones:
         return 0
-    candidates, position_policy, sample_decoder = _animation_bone_candidates(package_root, bones)
+    candidates, position_policy, sample_decoder = _animation_bone_candidates(package_root, bones, targets)
     updated = 0
     for obj, key, bind_data, channel in candidates:
         allow_position = position_policy.get(id(obj), True)
@@ -4463,6 +4477,9 @@ def _apply_animation_pose(
             sample_decoder=sample_decoder,
         )
         updated += 1
+    if candidates:
+        sampled = {obj: bind for obj, _key, bind, _channel in candidates}
+        apply_snap_skin_pose(_iter_package_objects(package_root), sampled, _object_source_name_candidates)
     return updated
 
 

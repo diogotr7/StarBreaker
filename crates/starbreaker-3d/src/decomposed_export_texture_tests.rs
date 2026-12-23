@@ -264,6 +264,7 @@ fn variant_material_layout_identity() {
         entity_name: name.into(),
         entity_category: None,
         attach_def_type: None,
+        landing_gear_index: None,
         parent_node_name: String::new(),
         parent_entity_name: "Alpha".into(),
         no_rotation: false,

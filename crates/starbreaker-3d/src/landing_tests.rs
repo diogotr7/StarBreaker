@@ -21,18 +21,46 @@ fn attitude_offset_and_gear_springs_are_carried() {
         ("springBone", Value::String("springbone_test")),
     ]);
     let gears = vec![
-        obj("VehicleLandingGear", vec![("bone", Value::String("hardpoint_test_a")), ("spring", spring)]),
+        obj("VehicleLandingGear", vec![
+            ("bone", Value::String("hardpoint_test_a")),
+            ("scopeContext", Value::String("TestLeg")),
+            ("vehicleScopeContext", Value::String("TestHull")),
+            ("alwaysVisible", Value::Bool(false)),
+            ("spring", spring),
+            ("geometry", obj("GlobalResourceGeometry", vec![
+                ("path", Value::String("Objects/Test/test_gear.skin")),
+            ])),
+        ]),
         obj("VehicleLandingGear", vec![("bone", Value::String("hardpoint_test_b")), ("spring", Value::Null)]),
+        Value::Null,
     ];
     let params = obj("VehicleComponentParams", vec![
         ("landingRotationOffset", vec3("Ang3", 10.0, 0.0, 0.0)),
         ("landingOffset", vec3("Vec3", 0.0, 0.0, -2.0)),
-        ("landingSystem", obj("VehicleLandingGearSystem", vec![("gears", Value::Array(gears))])),
+        ("landingSystem", obj("VehicleLandingGearSystem", vec![
+            ("fragment", Value::String("TestGear")),
+            ("fragmentDeploy", Value::String("TestDeploy")),
+            ("fragmentRetract", Value::String("TestRetract")),
+            ("fragmentCompress", Value::String("TestCompress")),
+            ("gears", Value::Array(gears)),
+        ])),
     ]);
     let landing = landing_json(&params);
     assert_eq!(landing["rotation_offset_deg"], json!([10.0, 0.0, 0.0]));
     assert_eq!(landing["offset"], json!([0.0, 0.0, -2.0]));
+    assert_eq!(landing["fragment"], "TestGear");
+    assert_eq!(landing["deploy_tag"], "TestDeploy");
+    assert_eq!(landing["retract_tag"], "TestRetract");
+    assert_eq!(landing["compress_tag"], "TestCompress");
     let gear = &landing["gears"][0];
+    assert_eq!(gear["index"], 0);
+    assert_eq!(gear["authored_geometry_path"], "Objects/Test/test_gear.skin");
+    assert_eq!(gear["attachment_kind"], "external");
+    assert_eq!(landing["gears"][1]["attachment_kind"], "none");
+    assert_eq!(landing["gears"][2]["attachment_kind"], "unused");
+    assert_eq!(gear["scope_context"], "TestLeg");
+    assert_eq!(gear["vehicle_scope_context"], "TestHull");
+    assert_eq!(gear["always_visible"], false);
     assert_eq!(gear["bone"], "hardpoint_test_a");
     assert_eq!(gear["spring"]["bone"], "springbone_test");
     assert_eq!(gear["spring"]["follow_bone_animation"], false);

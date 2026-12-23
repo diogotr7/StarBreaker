@@ -364,6 +364,15 @@ pub(crate) fn parse_skin_pair_with_options(
     metadata: Option<&[u8]>,
     use_model_bbox: bool,
 ) -> Result<Mesh, Error> {
+    parse_skin_pair_with_node_binding(data, metadata, use_model_bbox, None)
+}
+
+pub(crate) fn parse_skin_pair_with_node_binding(
+    data: &[u8],
+    metadata: Option<&[u8]>,
+    use_model_bbox: bool,
+    target_nodes: Option<&[&str]>,
+) -> Result<Mesh, Error> {
     let chunk_file = ChunkFile::from_bytes(data)?;
     let ivo = match &chunk_file {
         ChunkFile::Ivo(ivo) => ivo,
@@ -394,7 +403,17 @@ pub(crate) fn parse_skin_pair_with_options(
         .find_map(skeleton::parse_skeleton)
         .filter(|bones| !bones.is_empty())
         .map(|bones| bones.into_iter().map(|b| b.name).collect());
-    Ok(types::build_mesh_with_rig(&skin_mesh, &materials, use_model_bbox, joint_names.as_deref()))
+    let (mut mesh, rigid) =
+        types::build_mesh_and_rigid_splits(&skin_mesh, &materials, use_model_bbox, joint_names.as_deref());
+    if let Some(nodes) = target_nodes {
+        for (submesh, is_rigid) in mesh.submeshes.iter_mut().zip(rigid) {
+            if is_rigid {
+                submesh.node_parent_index =
+                    types::rigid_skin_target(submesh.node_parent_index, joint_names.as_deref(), nodes)?;
+            }
+        }
+    }
+    Ok(mesh)
 }
 
 /// Parse a `.skin`/`.cgf` IVO file and write it as a native `.blend` (one

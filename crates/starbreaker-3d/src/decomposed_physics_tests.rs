@@ -128,7 +128,7 @@ fn records_carry_the_collision_class_of_their_node() {
 }
 
 /// A minimal IVO chunk file: `chunks` as (type, data) after the 16-byte header and the 16-byte table entries.
-fn ivo(chunks: &[(u32, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn ivo(chunks: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut b = Vec::new();
     for v in [0x6F76_6923u32, 0x900, chunks.len() as u32, 16] { b.extend(v.to_le_bytes()); }
     let mut offset = 16 + 16 * chunks.len() as u64;

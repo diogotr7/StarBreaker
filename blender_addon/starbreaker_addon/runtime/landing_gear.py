@@ -1,0 +1,196 @@
+"""Resolve authored landing gear and apply each Mannequin scope to its own rig."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from . import package_ops as ops
+from .constants import (
+    PROP_ATTACHMENT_INSTANCE, PROP_ATTACHMENT_NODE, PROP_ATTACHMENT_OWNER, PROP_ENTITY_NAME,
+    PROP_LANDING_GEAR_INDEX,
+)
+from .mannequin_scopes import rig_scope_options, skeleton_key
+
+
+@dataclass
+class LandingGearAssembly:
+    index: int
+    bone: str
+    scope: str | None
+    always_visible: bool | None
+    anchors: tuple
+    geometry: tuple = ()
+    updated_count: int = 0
+    problem: str | None = None
+    skeleton: str = field(default="", repr=False)
+    attachment_kind: str = "external"
+
+
+@dataclass
+class LandingGearPose:
+    assemblies: list[LandingGearAssembly]
+    updated_count: int = 0
+    unresolved_scopes: list[str] = field(default_factory=list)
+
+
+def _gear_assemblies(package, objects):
+    root = package.scene.root_entity.raw
+    owner = root["entity_name"]
+    anchors = {}
+    for obj in objects:
+        if obj.get(PROP_ATTACHMENT_OWNER) == owner:
+            gear_index = obj.get(PROP_LANDING_GEAR_INDEX)
+            bone = obj.get(PROP_ATTACHMENT_NODE)
+            key = gear_index if gear_index is not None else (bone or "").casefold()
+            if key != "":
+                instance = obj.get(PROP_ATTACHMENT_INSTANCE, obj)
+                anchors.setdefault(key, {}).setdefault(instance, []).append(obj)
+    result = []
+    for index, gear in enumerate((root.get("landing") or {}).get("gears", ())):
+        bone = gear.get("bone") or ""
+        kind = gear.get("attachment_kind")
+        if kind in {"unused", "none"}:
+            continue
+        if kind is None and not bone and all(
+            gear.get(key) is None for key in ("spring", "scope_context", "vehicle_scope_context", "skeleton_path")
+        ):
+            continue
+        gear_index = gear.get("index", index)
+        key = bone.casefold() if kind is None else gear_index
+        matches = {} if kind == "hull" else anchors.get(key, {})
+        assembly_anchors = tuple(next(iter(matches.values()))) if len(matches) == 1 else ()
+        assembly = LandingGearAssembly(
+            gear_index, bone, gear.get("scope_context"),
+            gear.get("always_visible"), assembly_anchors,
+            skeleton=skeleton_key(gear.get("skeleton_path")),
+            attachment_kind=kind or "external",
+        )
+        if kind == "hull":
+            result.append(assembly)
+            continue
+        if not assembly_anchors:
+            assembly.problem = f"{bone}: expected one authored attachment, found {len(matches)}"
+        else:
+            assembly.geometry = tuple(dict.fromkeys(
+                obj for anchor in assembly_anchors for obj in anchor.children_recursive if obj.type == "MESH"
+            ))
+            if not assembly.geometry:
+                assembly.problem = f"{bone}: attachment has no mesh"
+        result.append(assembly)
+    return result
+
+
+def _scoped_clip(package, clip, skeleton):
+    clip = ops._hydrate_animation_clip(package, clip)
+    bones = {}
+    for key, channels in ops._normalized_bone_channels(clip).items():
+        scoped = [
+            channel for channel in channels
+            if skeleton_key(channel.get("source_skeleton_path")) == skeleton
+        ]
+        if scoped:
+            bones[key] = scoped
+    return {**clip, "bones": bones}
+
+
+def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGearPose:
+    """Apply an authored endpoint and report geometry separately from hull motion.
+
+    Each assembly's anchors and mesh objects are suitable for later visibility
+    controls. Hull scopes (including bay doors) contribute only to the pose.
+    """
+    if state not in {"stowed", "deployed", "bind"}:
+        raise ValueError(f"Unknown landing gear state {state!r}")
+    package = ops._load_package_from_root(root)
+    vehicle = package.scene.root_entity.raw
+    landing = vehicle.get("landing") or {}
+    objects = ops._iter_package_objects(root)
+    assemblies = _gear_assemblies(package, objects)
+    result = LandingGearPose(assemblies)
+    if state == "bind":
+        ops._restore_bind_pose(root)
+        root[ops._ANIMATION_MODES_PROP] = "{}"
+        context.view_layer.update()
+        return result
+    fragment, deploy, retract = (landing.get(key) for key in ("fragment", "deploy_tag", "retract_tag"))
+    if not (fragment and deploy and retract):
+        for gear in assemblies:
+            gear.problem = f"{gear.bone}: package needs an export with authored landing controls"
+        return result
+
+    clips = ops._animation_clips(package)
+    definitions = next(
+        (record["scope_defs"] for clip in clips if not clip.get("owner_entity")
+         for record in clip.get("fragments", ())
+         if record.get("fragment", "").casefold() == fragment.casefold() and record.get("scope_defs")),
+        (),
+    )
+    hull_contexts = {"ship"} | {
+        gear["vehicle_scope_context"].casefold() for gear in landing.get("gears", ())
+        if gear.get("vehicle_scope_context")
+    }
+    hull = {obj for obj in objects if obj.get(PROP_ENTITY_NAME) in (None, vehicle["entity_name"])}
+    # Native source nodes may omit the entity property. Their instance anchor
+    # remains authoritative for excluding attached assemblies and docked ships.
+    for obj in objects:
+        if obj.get(PROP_ATTACHMENT_OWNER):
+            hull.difference_update((obj, *obj.children_recursive))
+
+    ops._restore_bind_pose(root)
+    context.view_layer.update()
+    attempted = set()
+    hull_updates = 0
+    for scope in sorted(definitions, key=lambda scope: scope.get("layer", 0)):
+        context_key = (scope.get("context") or "").casefold()
+        rigs = [
+            (gear, gear.skeleton, {obj for anchor in gear.anchors for obj in anchor.children_recursive})
+            for gear in assemblies
+            if gear.attachment_kind == "external" and not gear.problem
+            and (gear.scope or "").casefold() == context_key and context_key
+        ]
+        if context_key in hull_contexts:
+            rigs.append((None, skeleton_key(landing.get("hull_skeleton_path")), hull))
+        elif not context_key:
+            result.unresolved_scopes.append(scope["name"])
+        for gear, skeleton, targets in rigs:
+            if gear is not None:
+                attempted.add(gear.index)
+            endpoints = [(deploy, "snap_last")] if state == "deployed" else [
+                (retract, "snap_last"), (deploy, "snap_first")
+            ]
+            updated = 0
+            for tag, mode in endpoints:
+                for clip, record in rig_scope_options(clips, fragment, tag, scope, skeleton):
+                    scoped = _scoped_clip(package, clip, skeleton)
+                    count = ops._apply_animation_mode_for_clip(
+                        context, root, package, scoped, mode, fragment=record, targets=targets,
+                        reverse_playback=ops._effective_fragment_reverse_playback(record),
+                    )
+                    updated += count
+                if updated:
+                    break
+            result.updated_count += updated
+            if gear is not None:
+                gear.updated_count += updated
+            else:
+                hull_updates += updated
+
+    for gear in assemblies:
+        if gear.problem:
+            continue
+        if gear.attachment_kind == "hull":
+            if not hull_updates:
+                gear.problem = f"{gear.bone}: no {state} channels bound to the hull"
+        elif gear.index not in attempted:
+            gear.problem = f"{gear.bone}: no authored scope for {gear.scope!r}"
+        elif not gear.updated_count:
+            gear.problem = f"{gear.bone}: no {state} channels bound in {gear.scope!r}"
+    if any(gear.problem for gear in assemblies):
+        ops._restore_bind_pose(root)
+        result.updated_count = 0
+        for gear in assemblies:
+            gear.updated_count = 0
+    # The generic clip map replays clips across the package. A scope pose
+    # cannot be represented there because the same clip may use two endpoints.
+    root[ops._ANIMATION_MODES_PROP] = "{}"
+    context.view_layer.update()
+    return result

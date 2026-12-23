@@ -116,6 +116,7 @@ fn morph_targets_become_shape_keys() {
 fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> LinkedMeshInstance {
     LinkedMeshInstance {
         scene_instance_id: id,
+        landing_gear_index: None,
         ui_bindings: Vec::new(),
         entity_name: name.to_string(),
         parent_entity_name: parent.map(str::to_string),

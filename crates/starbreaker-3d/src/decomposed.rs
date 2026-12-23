@@ -154,6 +154,7 @@ pub(crate) struct DecomposedMaterialView {
 
 #[derive(Debug, Clone)]
 struct SceneInstanceRecord {
+    landing_gear_index: Option<usize>,
     /// DataCore SAttachableComponentParams.AttachDef.Type; absent for non-item attachments.
     item_type: Option<String>,
     entity_name: String,
@@ -404,6 +405,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
                 entity_name: child.entity_name.clone(),
                 entity_category: child.entity_category.clone(),
                 attach_def_type: child.attach_def_type.clone(),
+                landing_gear_index: child.landing_gear_index,
                 parent_node_name: child.parent_node_name.clone(),
                 parent_entity_name: child.parent_entity_name.clone(),
                 no_rotation: child.no_rotation,
@@ -1617,6 +1619,7 @@ pub(crate) fn write_decomposed_export(
 
         let resolved_transform = resolved_child_transforms[index];
         child_instances.push(SceneInstanceRecord {
+            landing_gear_index: child.landing_gear_index,
             item_type: child.attach_def_type.clone(),
             entity_name: child.entity_name.clone(),
             geometry_path: normalize_source_path(p4k, &child.geometry_path),
@@ -2624,6 +2627,7 @@ fn scene_instance_json(instance: &SceneInstanceRecord) -> serde_json::Value {
         "material_sidecar": instance.material_sidecar,
         "palette_id": instance.palette_id,
         "parent_node_name": instance.parent_node_name,
+        "landing_gear_index": instance.landing_gear_index,
         "parent_entity_name": instance.parent_entity_name,
         "source_transform_basis": instance.source_transform_basis,
         "local_transform_sc": instance.local_transform_sc,
@@ -8924,6 +8928,7 @@ mod tests {
     #[test]
     fn scene_manifest_uses_relative_asset_paths_for_children_and_interiors() {
         let child = SceneInstanceRecord {
+            landing_gear_index: None,
             item_type: Some("Seat".into()), // synthetic category fixture
             entity_name: "child_a".into(),
             geometry_path: "Data/Objects/Ships/Test/child.skin".into(),
@@ -9282,6 +9287,7 @@ mod tests {
             entity_name: "thruster".into(),
             entity_category: Some("Thruster".into()),
             attach_def_type: Some("MainThruster".into()),
+            landing_gear_index: None,
             parent_node_name: "bone".into(),
             parent_entity_name: "parent".into(),
             no_rotation: false,
@@ -9437,6 +9443,7 @@ mod tests {
             entity_name: "DRAK_Test_Command_Module".to_string(),
             entity_category: None,
             attach_def_type: None,
+            landing_gear_index: None,
             parent_node_name: "hardpoint_docking_module".to_string(),
             parent_entity_name: "root".to_string(),
             no_rotation: true,
@@ -9514,6 +9521,7 @@ mod tests {
             entity_name: "cooler".to_string(),
             entity_category: None,
             attach_def_type: None,
+            landing_gear_index: None,
             parent_node_name: "hardpoint_cooler_02".to_string(),
             parent_entity_name: "EntityClassDefinition.Ship".to_string(),
             no_rotation: true,
@@ -9807,7 +9815,7 @@ mod env_probes;
 
 #[cfg(test)]
 #[path = "decomposed_texture_tests.rs"]
-mod texture_container_tests;
+pub(crate) mod texture_container_tests;
 
 #[cfg(test)]
 #[path = "decomposed_paint_drawn_tests.rs"]

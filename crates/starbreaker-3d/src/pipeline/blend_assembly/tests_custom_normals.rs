@@ -160,6 +160,7 @@ fn link_data_reports_meshes_with_custom_normals() {
 fn scene_instance() -> LinkedMeshInstance {
     LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         ui_bindings: Vec::new(),
         entity_name: "Hull".to_string(),
         parent_entity_name: None,

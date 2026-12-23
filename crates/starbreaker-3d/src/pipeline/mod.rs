@@ -1182,6 +1182,22 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_skin_nmc_keeps_a_single_non_root_attachment() {
+        let mesh = sample_mesh(&[1, 1]);
+        let bones = vec![
+            sample_bone("root", None, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            sample_bone("foot", Some(0), [1.5, 2.5, 0.0], [1.5, 2.5, 0.0]),
+        ];
+
+        let nmc = synthesize_nmc_from_bones(&mesh, &bones)
+            .expect("a mesh on one non-root bone needs its node");
+
+        assert_eq!(nmc.nodes.len(), 2);
+        assert_eq!(nmc.nodes[1].name, "foot");
+        assert_eq!(nmc.nodes[1].parent_index, Some(0));
+    }
+
+    #[test]
     fn bundled_bytes_are_only_available_for_bundled_results() {
         let bundled = sample_export_result(ExportKind::Bundled, vec![1, 2, 3]);
         assert_eq!(bundled.bundled_bytes(), Some(&[1, 2, 3][..]));

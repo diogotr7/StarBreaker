@@ -35,6 +35,9 @@ from ..constants import (
     PROP_DECAL_HOST_RGB,
     PROP_ENGINE_GLOW_CONTROL_JSON,
     PROP_ENGINE_GLOW_STRENGTH,
+    PROP_ATTACHMENT_NODE,
+    PROP_ATTACHMENT_OWNER,
+    PROP_LANDING_GEAR_INDEX,
     PROP_ENTITY_NAME,
     PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
@@ -974,6 +977,13 @@ class OrchestrationMixin:
         anchor = bpy.data.objects.new(record.entity_name, None)
         anchor.empty_display_type = "PLAIN_AXES"
         self.collection.objects.link(anchor)
+
+        if record.parent_entity_name and record.parent_node_name:
+            anchor[PROP_ATTACHMENT_OWNER] = record.parent_entity_name
+            anchor[PROP_ATTACHMENT_NODE] = record.parent_node_name
+            gear_index = record.raw.get("landing_gear_index")
+            if type(gear_index) is int:
+                anchor[PROP_LANDING_GEAR_INDEX] = gear_index
 
         target_parent = parent_node or parent
         anchor.parent = target_parent

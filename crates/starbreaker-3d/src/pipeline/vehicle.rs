@@ -1,7 +1,7 @@
 //! Vehicle XML parsing, landing gear queries, and invisible-port extraction.
 //!
-//! `query_landing_gear` reads landing gear geometry paths and bone names from a
-//! `VehicleLandingGearSystem` DataCore record. `load_invisible_ports` reads the
+//! `is_hull_gear` recognises authored collision-only landing controllers.
+//! `load_invisible_ports` reads the
 //! vehicle XML override to find ports that should be hidden in the scene.
 //! `load_vehicle_xml_parts` parses the vehicle XML into a flat list of `VehicleXmlPart`
 //! structs, each describing a named geometry attachment with transform and flags.
@@ -13,70 +13,21 @@ use starbreaker_p4k::MappedP4k;
 use super::datacore_path_to_p4k;
 
 
-/// Query landing gear geometry paths + bone names from VehicleLandingGearSystem.
-///
-/// `VehicleComponentParams.landingSystem` is a Reference to a `VehicleLandingGearSystem` record.
-/// That record has `gears[]`, each with a geometry path (.skin) and a bone name.
-pub(crate) fn query_landing_gear(db: &Database, record: &Record) -> Vec<(String, String)> {
-    // Step 1: Get the landingSystem reference (a Record pointer).
-    use starbreaker_datacore::query::value::Value;
-    let Ok(compiled) = db.compile_path::<Value>(
-        record.struct_id(),
-        "Components[VehicleComponentParams].landingSystem",
-    ) else {
-        return Vec::new();
-    };
-    let Ok(values) = db.query::<Value>(&compiled, record) else {
-        return Vec::new();
-    };
-    if values.is_empty() {
-        return Vec::new();
+/// Recognise an authored collision-only CGA used to drive hull gear.
+pub(crate) fn is_hull_gear(p4k: &MappedP4k, path: &str) -> bool {
+    let archive_path = datacore_path_to_p4k(path);
+    if !archive_path.to_ascii_lowercase().ends_with(".cga")
+        || p4k.entry_case_insensitive(&format!("{archive_path}m")).is_some()
+    {
+        return false;
     }
-    // landingSystem is a Reference that auto-resolves to an Object containing gears[].
-    let Value::Object { fields, .. } = &values[0] else {
-        log::debug!("landing gear: landingSystem not an Object");
-        return Vec::new();
-    };
-    let Some(Value::Array(gears_arr)) = fields.iter().find(|(k, _)| *k == "gears").map(|(_, v)| v) else {
-        log::debug!("landing gear: no gears array");
-        return Vec::new();
-    };
-    log::info!("landing gear: {} gears found", gears_arr.len());
-
-    let mut parts = Vec::new();
-    for gear in gears_arr {
-        let Value::Object { fields, .. } = gear else { continue };
-        let fields_map: std::collections::HashMap<&str, &Value> = fields.iter().map(|(k, v)| (*k, v)).collect();
-        let bone = match fields_map.get("bone") {
-            Some(Value::String(s)) => s.to_string(),
-            _ => continue,
-        };
-        // geometry is GlobalResourceGeometry { path: "...cdf" } or
-        // SGeometryResourceParams { Geometry: { Geometry: { path: "..." } } }
-        let geom_path = (|| {
-            let Value::Object { fields: gf, .. } = fields_map.get("geometry")? else { return None };
-            let gf_map: std::collections::HashMap<&str, &Value> = gf.iter().map(|(k, v)| (*k, v)).collect();
-            // Try direct path first (GlobalResourceGeometry)
-            if let Some(Value::String(s)) = gf_map.get("path") {
-                return Some(s.to_string());
-            }
-            // Try nested Geometry.Geometry.path (SGeometryResourceParams)
-            let Value::Object { fields: g2, .. } = gf_map.get("Geometry")? else { return None };
-            let g2_map: std::collections::HashMap<&str, &Value> = g2.iter().map(|(k, v)| (*k, v)).collect();
-            let Value::Object { fields: g3, .. } = g2_map.get("Geometry")? else { return None };
-            let g3_map: std::collections::HashMap<&str, &Value> = g3.iter().map(|(k, v)| (*k, v)).collect();
-            match g3_map.get("path") {
-                Some(Value::String(s)) => Some(s.to_string()),
-                _ => None,
-            }
-        })();
-        if let Some(path) = geom_path {
-            if !path.is_empty() {
-                parts.push((path, bone));
-            }
-        }
-    }
-    parts
+    let (nmc, materials) = super::entity_export::load_nmc_and_material(p4k, path, "");
+    // Require readable metadata and a material set authored entirely as
+    // NoDraw. An absent render stream alone is a broken external assembly.
+    nmc.is_some_and(|nmc| !nmc.nodes.is_empty())
+        && materials.is_some_and(|set| {
+            !set.materials.is_empty() && set.materials.iter().all(|material| material.is_nodraw)
+        })
 }
 
 /// Resolve and parse the .mtl material file for a mesh.
@@ -333,5 +284,78 @@ fn collect_vehicle_parts(
 
     for child in xml.node_children(node) {
         collect_vehicle_parts(xml, child, parts);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_hull_gear;
+    use crate::decomposed::texture_container_tests::fixture::archive_with_extra;
+    use crate::decomposed_physics::tests::ivo;
+    use starbreaker_chunks::known_types::ivo::MTL_NAME_IVO320;
+
+    const GEAR: &str = "Objects/Test/gear.cga";
+    const ALL_NODRAW: [&str; 2] = ["NoDraw", "NoDraw"];
+
+    fn material_name_chunk() -> (u32, Vec<u8>) {
+        let mut name = b"gear".to_vec();
+        name.resize(128, 0);
+        (MTL_NAME_IVO320, name)
+    }
+
+    /// An `NMC_Full` chunk with one root node.
+    fn node_chunk() -> (u32, Vec<u8>) {
+        let name = b"gear\0";
+        let mut chunk = Vec::new();
+        for v in [0i32, 1, 1, 0, 0, name.len() as i32, 0, 0] {
+            chunk.extend(v.to_le_bytes());
+        }
+        let mut node = [0u8; 208];
+        node[148..150].copy_from_slice(&u16::MAX.to_le_bytes());
+        chunk.extend(node);
+        chunk.extend([0u8; 32]);
+        chunk.extend(name);
+        (crate::nmc::NMC_FULL, chunk)
+    }
+
+    fn classify(metadata: Vec<u8>, shaders: [&str; 2], render_stream: bool) -> bool {
+        let [a, b] = shaders;
+        let materials = crate::test_xml::encode(&format!(
+            r#"<Material><SubMaterials><Material Name="a" Shader="{a}"/><Material Name="b" Shader="{b}"/></SubMaterials></Material>"#
+        ));
+        let mut entries = vec![
+            (r"Data\Objects\Test\gear.cga", metadata),
+            (r"Data\Objects\Test\gear.mtl", materials),
+        ];
+        if render_stream {
+            entries.push((r"Data\Objects\Test\gear.cgam", vec![0; 4]));
+        }
+        is_hull_gear(&archive_with_extra(entries).p4k, GEAR)
+    }
+
+    fn readable() -> Vec<u8> {
+        ivo(&[material_name_chunk(), node_chunk()])
+    }
+
+    #[test]
+    fn collision_only_cga_is_hull_gear() {
+        assert!(classify(readable(), ALL_NODRAW, false));
+    }
+
+    #[test]
+    fn one_visible_material_is_not_hull_gear() {
+        assert!(!classify(readable(), ["NoDraw", "Illum"], false));
+    }
+
+    #[test]
+    fn unreadable_metadata_is_not_hull_gear() {
+        assert!(!classify(vec![0; 64], ALL_NODRAW, false));
+        // The materials resolve here, so only the missing node table rejects it.
+        assert!(!classify(ivo(&[material_name_chunk()]), ALL_NODRAW, false));
+    }
+
+    #[test]
+    fn a_render_stream_is_not_hull_gear() {
+        assert!(!classify(readable(), ALL_NODRAW, true));
     }
 }

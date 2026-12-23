@@ -489,6 +489,7 @@ fn interior_parent_empty_name(
 
 #[derive(Debug, Clone)]
 struct SceneManifestInstance {
+    landing_gear_index: Option<i32>,
     entity_name: String,
     parent_entity_name: Option<String>,
     parent_empty_name: Option<String>,
@@ -689,6 +690,8 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
             .as_deref()
             .and_then(|path| default_palette_by_sidecar.get(path).cloned());
         out.push(SceneManifestInstance {
+            landing_gear_index: value.get("landing_gear_index").and_then(|id| id.as_u64())
+                .and_then(|id| i32::try_from(id).ok()),
             entity_name,
             parent_entity_name: value
                 .get("parent_entity_name")
@@ -781,6 +784,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
                         .as_deref()
                         .and_then(|path| default_palette_by_sidecar.get(path).cloned());
                     out.push(SceneManifestInstance {
+                        landing_gear_index: None,
                         entity_name: placement
                             .get("cgf_path")
                             .and_then(|v| v.as_str())
@@ -1502,6 +1506,7 @@ pub fn write_decomposed_export_blend(
                     let name = unique_scene_object_name(&linked_mesh_ref.object_name, &mut used_scene_object_names);
                     scene_mesh_instances.push(LinkedMeshInstance {
                         scene_instance_id,
+                        landing_gear_index: None,
                         entity_name: linked_mesh_ref.object_name.clone(),
                         parent_entity_name: None,
                         parent_empty_name: None,
@@ -1558,6 +1563,7 @@ pub fn write_decomposed_export_blend(
                     };
                     scene_mesh_instances.push(LinkedMeshInstance {
                         scene_instance_id,
+                        landing_gear_index: manifest_instance.landing_gear_index,
                         entity_name: manifest_instance.entity_name.clone(),
                         parent_entity_name: manifest_instance.parent_entity_name.clone(),
                         parent_empty_name: manifest_instance.parent_empty_name.clone(),
@@ -3772,6 +3778,7 @@ fn mesh_to_blend_hierarchy(
 #[derive(Debug, Clone)]
 pub struct LinkedMeshInstance {
     pub scene_instance_id: usize,
+    pub landing_gear_index: Option<i32>,
     pub entity_name: String,
     pub parent_entity_name: Option<String>,
     pub parent_empty_name: Option<String>,
@@ -3867,6 +3874,7 @@ pub fn create_scene_blend(
             let name = format!("mesh_{idx}");
             LinkedMeshInstance {
                 scene_instance_id: idx,
+                landing_gear_index: None,
                 entity_name: name.clone(),
                 parent_entity_name: None,
                 parent_empty_name: None,
@@ -4064,7 +4072,19 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         }
         let anchor_ptr = ptrs.alloc();
         let anchor_coll_obj_ptr = ptrs.alloc();
-        let anchor_idprops = allocate_idprop_blocks(&mut ptrs, scene_instance_properties(package_name, instance));
+        let mut anchor_props = scene_instance_properties(package_name, instance);
+        if let (Some(owner), Some(node)) = (&instance.parent_entity_name, &instance.parent_node_name) {
+            anchor_props.push(("starbreaker_attachment_owner".into(), IdPropValue::String(owner.clone())));
+            anchor_props.push(("starbreaker_attachment_node".into(), IdPropValue::String(node.clone())));
+            anchor_props.push((
+                "starbreaker_attachment_instance".into(),
+                IdPropValue::String(instance.scene_instance_id.to_string()),
+            ));
+        }
+        if let Some(index) = instance.landing_gear_index {
+            anchor_props.push(("starbreaker_landing_gear_index".into(), IdPropValue::Int(index)));
+        }
+        let anchor_idprops = allocate_idprop_blocks(&mut ptrs, anchor_props);
         let mut local_source_node_ptrs = HashMap::new();
         let mut local_source_node_entries = Vec::new();
         for (node_index, source_node) in instance.source_nodes.iter().enumerate() {
