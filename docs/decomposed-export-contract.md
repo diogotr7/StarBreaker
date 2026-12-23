@@ -1381,6 +1381,13 @@ multi-material override too short for the mesh falls back to the mesh's own
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
+A `.cdf` merges its attachments into one mesh with one sidecar, that of the
+first part's `.mtl`. Each later part draws with its own material: the
+attachment's `Material`, else the material its geometry file names. A material
+such a part uses from another `.mtl` is appended the same way, once per `.mtl`
+and slot, after the first `.mtl`'s submaterials (WOR-3105). No field changes:
+the mesh's authored IDs and the sidecar's `index` still match.
+
 A submaterial that its `.mtl` hides (the NoDraw shader; opacity never drops
 geometry, the shader's pass blends with it, WOR-2125) is left out of
 the mesh and the sidecar, unless another `.mtl` of the same paint family draws

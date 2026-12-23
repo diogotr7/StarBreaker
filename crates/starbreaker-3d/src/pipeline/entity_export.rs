@@ -17,6 +17,7 @@ use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
 use crate::error::Error;
+use crate::material_slots::PartMaterials;
 use crate::mtl;
 use crate::nmc;
 use crate::types::MaterialTextures;
@@ -272,7 +273,7 @@ fn load_geometry_parts(
         .material_override
         .as_deref()
         .unwrap_or(material_path);
-    let (mut mesh, mtl_file, textures, mut nmc) = load_mesh_with_binding(
+    let (mut mesh, mtl_file, mut textures, mut nmc) = load_mesh_with_binding(
         p4k,
         &primary_path,
         effective_material,
@@ -290,21 +291,27 @@ fn load_geometry_parts(
         }
     }
 
-    // Merge additional parts (CA_BONE/CA_SKIN attachments from CDF).
+    // Merge additional parts (CA_BONE/CA_SKIN attachments from CDF). Each draws
+    // with its own material: the attachment's `Material`, else its file's.
     let no_tex_opts = ExportOptions {
         material_mode: MaterialMode::Colors,
         ..opts.clone()
     };
+    let mut materials = mtl_file.map(PartMaterials::new);
     for part in &resolved.parts[1..] {
         match load_single_mesh(
             p4k,
             &part.path,
-            material_path,
+            part.material_override.as_deref().unwrap_or_default(),
             &no_tex_opts,
             png_cache,
             use_model_bbox,
         ) {
-            Ok((mut extra_mesh, _, _, _)) => {
+            Ok((mut extra_mesh, extra_mtl, _, _)) => {
+                match (materials.as_mut(), extra_mtl) {
+                    (Some(materials), Some(extra_mtl)) => materials.add_part(&mut extra_mesh, &extra_mtl),
+                    _ => log::warn!("  CDF part '{}': no material set, slots left as authored", part.path),
+                }
                 if let Some(ref bone_name) = part.bone_name {
                     if let Some(bone) = skeleton_bones
                         .iter()
@@ -318,6 +325,19 @@ fn load_geometry_parts(
             Err(e) => log::warn!("  CDF part '{}' failed: {e}", part.path),
         }
     }
+
+    if let Some(materials) = materials.as_ref().filter(|m| textures.is_some() && m.added_any()) {
+        textures = Some(load_material_textures(
+            p4k,
+            &materials.materials,
+            None,
+            opts.texture_mip,
+            png_cache,
+            opts.material_mode.include_normals(),
+            opts.material_mode.experimental(),
+        ));
+    }
+    let mtl_file = materials.map(|m| m.materials);
 
     if !nmc_covers_mesh_submesh_nodes(nmc.as_ref(), &mesh) {
         if let Some(skeleton_nmc) = synthesize_nmc_from_bones(&mesh, &skeleton_bones) {

@@ -16,7 +16,11 @@
 //! writer sees only valid slots and draws the same submeshes. A slot it moves
 //! changes in `material_id` and `source_material_id` alike: both index the
 //! resolved set, and readers prefer the source one.
+//! [`PartMaterials`] gives a mesh merged from several files (the attachments
+//! of a `.cdf`) one set, where each part still draws with its own materials.
 //! [`DEFAULT_MATERIAL_PATH`] is the engine default's P4k path.
+
+use std::collections::HashMap;
 
 use crate::error::Error;
 use crate::mtl::{MtlFile, SubMaterial};
@@ -59,6 +63,66 @@ pub fn resolve_material_slots(
 fn set_slot(submesh: &mut SubMesh, slot: u32) {
     submesh.material_id = slot;
     submesh.source_material_id = Some(slot);
+}
+
+/// The one material set of a mesh merged from several parts, each resolved
+/// against its own `.mtl` ([`resolve_material_slots`]).
+///
+/// The first part's set keeps its slots. A material of a later part is added
+/// after them, once per `.mtl` and slot, so a slot past the first `.mtl` means
+/// the same to every reader as the engine default does.
+pub(crate) struct PartMaterials {
+    pub(crate) materials: MtlFile,
+    /// `.mtl` path (lower case) and slot in it, to the slot in `materials`.
+    slots: HashMap<(String, u32), u32>,
+    first_len: usize,
+}
+
+impl PartMaterials {
+    pub(crate) fn new(materials: MtlFile) -> Self {
+        let mut slots = HashMap::new();
+        if let Some(source) = source_key(&materials) {
+            slots.extend((0..materials.materials.len() as u32).map(|slot| ((source.clone(), slot), slot)));
+        }
+        let first_len = materials.materials.len();
+        Self { materials, slots, first_len }
+    }
+
+    /// Point the submeshes of `mesh`, whose slots index `part`, at the same
+    /// materials in the merged set.
+    pub(crate) fn add_part(&mut self, mesh: &mut Mesh, part: &MtlFile) {
+        let source = source_key(part);
+        // A part without a source path shares slots only with itself.
+        let mut own = HashMap::new();
+        for submesh in &mut mesh.submeshes {
+            let Some(material) = part.materials.get(submesh.material_id as usize) else {
+                continue; // no such slot after `resolve_material_slots`
+            };
+            let materials = &mut self.materials.materials;
+            let mut append = || {
+                materials.push(material.clone());
+                materials.len() as u32 - 1
+            };
+            let slot = match &source {
+                Some(source) => *self.slots.entry((source.clone(), submesh.material_id)).or_insert_with(append),
+                None => *own.entry(submesh.material_id).or_insert_with(&mut append),
+            };
+            set_slot(submesh, slot);
+        }
+        // A single material serves every slot; with more than one it cannot.
+        if self.added_any() {
+            self.materials.material_set.sub_materials = true;
+        }
+    }
+
+    /// Whether a later part added a material to the first part's set.
+    pub(crate) fn added_any(&self) -> bool {
+        self.materials.materials.len() > self.first_len
+    }
+}
+
+fn source_key(materials: &MtlFile) -> Option<String> {
+    materials.source_path.as_ref().map(|path| path.to_ascii_lowercase())
 }
 
 /// The engine default material from `p4k`, named after its file.
@@ -166,5 +230,65 @@ mod tests {
         resolve_material_slots(&mut m, &mut materials, || panic!("not needed")).unwrap();
         assert_eq!(slots(&m), [0, 0]);
         assert_eq!(materials.materials.len(), 1);
+    }
+
+    fn sourced(path: &str, names: &[&str]) -> MtlFile {
+        MtlFile { source_path: Some(path.to_owned()), ..mtl(names, true) }
+    }
+
+    /// Material name each submesh draws with.
+    fn drawn<'a>(mesh: &Mesh, materials: &'a MtlFile) -> Vec<&'a str> {
+        mesh.submeshes.iter().map(|s| {
+            assert_eq!(s.source_material_id, Some(s.material_id));
+            materials.materials[s.material_id as usize].name.as_str()
+        }).collect()
+    }
+
+    /// WOR-3105: a merged `.cdf` part keeps its own `.mtl`'s materials, for a
+    /// slot past the first part's set (its faces were dropped) and for one
+    /// that also exists there (it drew with the wrong material).
+    #[test]
+    fn each_merged_part_draws_with_its_own_materials() {
+        let nozzle = sourced("nozzle.mtl", &["n0", "n1", "n2"]);
+        let hull = sourced("hull.mtl", &["h0", "h1", "h2", "h3", "h4"]);
+        let mut parts = PartMaterials::new(nozzle.clone());
+
+        let mut housing = mesh(&[4, 1]);
+        parts.add_part(&mut housing, &hull);
+        assert_eq!(drawn(&housing, &parts.materials), ["h4", "h1"]);
+
+        // The same `.mtl` again adds nothing for a slot it already has.
+        let mut second = mesh(&[1, 0]);
+        parts.add_part(&mut second, &sourced("HULL.mtl", &["h0", "h1", "h2", "h3", "h4"]));
+        assert_eq!(drawn(&second, &parts.materials), ["h1", "h0"]);
+        assert_eq!(parts.materials.materials.len(), 6);
+
+        // A part of the first `.mtl` keeps its slots.
+        let mut same = mesh(&[2]);
+        parts.add_part(&mut same, &nozzle);
+        assert_eq!(slots(&same), [2]);
+        assert_eq!(parts.materials.source_path.as_deref(), Some("nozzle.mtl"));
+
+        // No face is dropped by the decomposed export's material view.
+        let mut merged = mesh(&[0]);
+        for part in [housing, second, same] {
+            merged.submeshes.extend(part.submeshes);
+        }
+        let view = crate::decomposed::build_decomposed_material_view(
+            &merged, Some(&parts.materials), None, false, false, &Default::default(),
+        );
+        let names: Vec<_> = view.mesh.submeshes.iter().filter_map(|s| s.material_name.as_deref()).collect();
+        assert_eq!(names, ["n0", "h4", "h1", "h1", "h0", "n2"]);
+    }
+
+    /// A single material serves every slot, until a second part adds its own.
+    #[test]
+    fn a_single_material_first_part_does_not_serve_the_other_parts() {
+        let mut parts = PartMaterials::new(mtl(&["only"], false));
+        let mut extra = mesh(&[1]);
+        parts.add_part(&mut extra, &mtl(&["a", "b"], true));
+        assert!(parts.added_any());
+        resolve_material_slots(&mut extra, &mut parts.materials, || panic!("not needed")).unwrap();
+        assert_eq!(drawn(&extra, &parts.materials), ["b"]);
     }
 }
