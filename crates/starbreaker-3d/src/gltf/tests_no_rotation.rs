@@ -55,6 +55,7 @@ fn barrel(parent_entity_name: &str) -> EntityPayload {
         entity_name: "barrel".into(),
         entity_category: None,
         attach_def_type: None,
+        thruster_anim_driver: None,
         parent_node_name: "hardpoint_bar".into(),
         parent_entity_name: parent_entity_name.into(),
         no_rotation: true,

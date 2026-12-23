@@ -547,6 +547,7 @@ Each `children[]` entry (`scene_instance_json`) carries:
 - `entity_name`, `geometry_path`, `material_path`, `mesh_asset`,
   `material_sidecar`, `palette_id`
 - `item_type`: authored `SAttachableComponentParams.AttachDef.Type`, or null when absent. Consumers of older manifests must also accept an absent field; do not infer categories from entity names.
+- `thruster_anim_driver`: authored `SCItemThrusterParams.thrusterAnimDriver`, what drives the engine's nozzle animation (`ThrustWithAfterburner`, `Thrust`, `Velocity`, `ForwardOnlyVelocity`, `Nutcracker`), or null when the item has no such component. Older packages do not have the field; do not infer it from a name.
 - the attachment relationship: `parent_node_name`, `parent_entity_name`,
   `offset_position`, `offset_rotation`, `no_rotation`, `detach_direction`
   (the port's detach direction in port-local source axes), and `port_flags`

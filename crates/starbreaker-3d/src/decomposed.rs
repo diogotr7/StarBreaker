@@ -165,6 +165,8 @@ struct SceneInstanceRecord {
     landing_gear_index: Option<usize>,
     /// DataCore SAttachableComponentParams.AttachDef.Type; absent for non-item attachments.
     item_type: Option<String>,
+    /// DataCore SCItemThrusterParams.thrusterAnimDriver; absent for items that are not thrusters.
+    thruster_anim_driver: Option<String>,
     entity_name: String,
     geometry_path: String,
     material_path: String,
@@ -432,6 +434,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
                 entity_name: child.entity_name.clone(),
                 entity_category: child.entity_category.clone(),
                 attach_def_type: child.attach_def_type.clone(),
+                thruster_anim_driver: child.thruster_anim_driver.clone(),
                 landing_gear_index: child.landing_gear_index,
                 docking_collar_port: child.docking_collar_port.clone(),
                 parent_node_name: child.parent_node_name.clone(),
@@ -1653,6 +1656,7 @@ pub(crate) fn write_decomposed_export(
         child_instances.push(SceneInstanceRecord {
             landing_gear_index: child.landing_gear_index,
             item_type: child.attach_def_type.clone(),
+            thruster_anim_driver: child.thruster_anim_driver.clone(),
             entity_name: child.entity_name.clone(),
             geometry_path: normalize_source_path(p4k, &child.geometry_path),
             material_path: normalize_source_path(p4k, &child.material_path),
@@ -2627,6 +2631,7 @@ fn scene_instance_json(instance: &SceneInstanceRecord) -> serde_json::Value {
         "detach_direction": instance.detach_direction,
         "port_flags": instance.port_flags,
         "item_type": instance.item_type,
+        "thruster_anim_driver": instance.thruster_anim_driver,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }
@@ -7551,6 +7556,7 @@ mod tests {
         let part = |sidecar: &str, palette_id: Option<&str>| SceneInstanceRecord {
             landing_gear_index: None,
             item_type: None,
+            thruster_anim_driver: None,
             entity_name: sidecar.into(),
             geometry_path: String::new(),
             material_path: String::new(),
@@ -9121,6 +9127,7 @@ mod tests {
         let child = SceneInstanceRecord {
             landing_gear_index: None,
             item_type: Some("Seat".into()), // synthetic category fixture
+            thruster_anim_driver: Some("Nutcracker".into()),
             entity_name: "child_a".into(),
             geometry_path: "Data/Objects/Ships/Test/child.skin".into(),
             material_path: "Data/Objects/Ships/Test/child.mtl".into(),
@@ -9144,8 +9151,11 @@ mod tests {
         };
         assert!(scene_instance_json(&child).as_object().unwrap().contains_key("item_type"));
         assert_eq!(scene_instance_json(&child)["item_type"], "Seat");
-        let unknown = SceneInstanceRecord { item_type: None, ..child.clone() };
+        assert_eq!(scene_instance_json(&child)["thruster_anim_driver"], "Nutcracker");
+        let unknown = SceneInstanceRecord { item_type: None, thruster_anim_driver: None, ..child.clone() };
         assert!(scene_instance_json(&unknown)["item_type"].is_null());
+        assert!(scene_instance_json(&unknown).as_object().unwrap().contains_key("thruster_anim_driver"));
+        assert!(scene_instance_json(&unknown)["thruster_anim_driver"].is_null());
         let interior = InteriorContainerRecord {
             name: "interior_main".into(),
             parent_entity_name: Some("child_entity".into()),
@@ -9478,6 +9488,7 @@ mod tests {
             entity_name: "thruster".into(),
             entity_category: Some("Thruster".into()),
             attach_def_type: Some("MainThruster".into()),
+            thruster_anim_driver: None,
             landing_gear_index: None,
             docking_collar_port: None,
             parent_node_name: "bone".into(),
@@ -9494,6 +9505,7 @@ mod tests {
 
         let maneuver_child = EntityPayload {
             attach_def_type: Some("ManneuverThruster".into()),
+            thruster_anim_driver: None,
             ..child
         };
         assert!(!should_export_engine_glow_targets(&maneuver_child));
@@ -9635,6 +9647,7 @@ mod tests {
             entity_name: "DRAK_Test_Command_Module".to_string(),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
             landing_gear_index: None,
             docking_collar_port: None,
             parent_node_name: "hardpoint_docking_module".to_string(),
@@ -9775,6 +9788,7 @@ mod tests {
             entity_name: "cooler".to_string(),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
             landing_gear_index: None,
             docking_collar_port: None,
             parent_node_name: "hardpoint_cooler_02".to_string(),

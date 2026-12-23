@@ -546,6 +546,8 @@ pub(crate) fn load_child_payloads(
             let child = &spec.child;
             let entity_category = entity_record_category(db, &child.record);
             let attach_def_type = entity_record_attach_def_type(db, &child.record);
+            let thruster_anim_driver =
+                query_string_path(db, &child.record, "Components[SCItemThrusterParams].thrusterAnimDriver");
             let mut ui_bindings = ui_bindings_by_parent
                 .get(&child.entity_name)
                 .cloned()
@@ -644,6 +646,7 @@ pub(crate) fn load_child_payloads(
                     entity_name: child.entity_name.clone(),
                     entity_category,
                     attach_def_type,
+                    thruster_anim_driver,
                     landing_gear_index: None,
                     docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
@@ -670,6 +673,7 @@ pub(crate) fn load_child_payloads(
                     entity_name: child.entity_name.clone(),
                     entity_category,
                     attach_def_type,
+                    thruster_anim_driver,
                     landing_gear_index: None,
                     docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),

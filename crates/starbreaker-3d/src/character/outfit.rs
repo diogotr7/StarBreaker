@@ -338,6 +338,7 @@ impl Outfit {
                     entity_name: object.clone(),
                     entity_category: None,
                     attach_def_type: Some(r.garment.item_type.clone()),
+                    thruster_anim_driver: None,
                     landing_gear_index: None,
                     docking_collar_port: None,
                     parent_node_name: r.mount.bone.clone(),

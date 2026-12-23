@@ -2432,6 +2432,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
             entity_name: format!("child_{}", i),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
             landing_gear_index: None,
             docking_collar_port: None,
             parent_node_name: "Root".to_string(),

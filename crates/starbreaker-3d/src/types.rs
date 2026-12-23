@@ -987,6 +987,8 @@ pub struct EntityPayload {
     pub entity_category: Option<String>,
     /// DataCore SAttachableComponentParams.AttachDef.Type for this payload, if present.
     pub attach_def_type: Option<String>,
+    /// DataCore SCItemThrusterParams.thrusterAnimDriver for this payload, if present.
+    pub thruster_anim_driver: Option<String>,
     /// Ordinal of the authored root landing gear row that created this payload.
     pub landing_gear_index: Option<usize>,
     /// Port of this entity that holds its `DockingCollar` item, for an entity on a
