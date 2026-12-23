@@ -110,7 +110,7 @@ pub(crate) fn extract_skeleton_json(
 }
 
 /// The chrparams of a rig (its path and parsed form), or `None` when the rig has none.
-fn read_rig_chrparams(
+pub(super) fn read_rig_chrparams(
     p4k: &starbreaker_p4k::MappedP4k,
     skeleton_path: &str,
 ) -> Result<Option<(String, crate::chrparams::ChrParams)>, Error> {

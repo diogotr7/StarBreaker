@@ -547,6 +547,15 @@ Each `children[]` entry (`scene_instance_json`) carries:
 
 `port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
 
+### Fold-away guns stand out
+
+The hull nodes that carry a fold-away gun are written at the end of its deploy
+clip, not in the hull file's stored pose. It applies to each vehicle XML port
+that takes a `Turret` item, names a `deployAnim` and has `deployAnimState`
+`Deploy`. Missile bays, bomb bays and crewed (`Enter`) turrets keep the stored
+pose. The clips are unchanged: the first frame of the deploy clip still gives
+the folded pose (WOR-3201).
+
 ### Decal offset in the mesh `.blend`
 
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The

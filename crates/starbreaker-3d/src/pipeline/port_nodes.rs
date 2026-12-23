@@ -92,11 +92,11 @@ fn from_origin(nmc: &NodeMeshCombo, index: usize) -> Mat4 {
     }
 }
 
-fn matrix(rows: &[[f32; 4]; 3]) -> Mat4 {
+pub(super) fn matrix(rows: &[[f32; 4]; 3]) -> Mat4 {
     Mat4::from_cols(rows[0].into(), rows[1].into(), rows[2].into(), Vec4::W).transpose()
 }
 
-fn rows(matrix: Mat4) -> [[f32; 4]; 3] {
+pub(super) fn rows(matrix: Mat4) -> [[f32; 4]; 3] {
     [matrix.row(0).into(), matrix.row(1).into(), matrix.row(2).into()]
 }
 

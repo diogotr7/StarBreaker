@@ -40,6 +40,7 @@ pub use anim_info::{AnimInfo, caf_anim_info};
 pub mod binding_report;
 pub mod serialise;
 pub mod mannequin;
+pub(crate) mod fragment_pose;
 pub(crate) mod rig_sources;
 pub(crate) mod extraction;
 pub mod matching;

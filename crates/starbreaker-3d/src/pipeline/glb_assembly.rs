@@ -123,12 +123,15 @@ pub fn assemble_glb_with_loadout_with_progress(
         mut root_palette,
         geometry_path,
         material_path,
-        root_bones,
+        mut root_bones,
         root_skeleton_source_path,
     ) = export_entity_payload(db, p4k, record, &payload_opts)?;
     let mut root_nmc = select_root_nmc(resolved.nmc, exported_root_nmc);
     if let Some(nmc) = root_nmc.as_mut() {
         super::port_nodes::add_missing_port_nodes(p4k, &geometry_path, &resolved.children, &root_bones, nmc);
+    }
+    if let Some(skeleton) = root_skeleton_source_path.as_deref() {
+        super::deploy_pose::deploy_gun_ports(db, p4k, record, skeleton, root_nmc.as_mut(), &mut root_bones);
     }
     log::info!(
         "[timing] export_entity_payload: {:.2}s",

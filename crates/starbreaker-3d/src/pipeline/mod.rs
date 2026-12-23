@@ -42,6 +42,7 @@ pub(crate) use self::child_payload::*;
 mod holo_volume;
 mod loadout;
 mod port_nodes;
+mod deploy_pose;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;
