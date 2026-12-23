@@ -2315,8 +2315,11 @@ that name, so the clip keeps every contributing animation apart
   start pose, not a key block: two animations of one rig that agree on all of
   them share a record. A rig that contributes no channel has none, and every
   record is named by at least one channel.
-  `skeleton_path` is the rig the animation was read for; a channel re-stamped to
-  the geometry that owns its node keeps its `source`.
+  `skeleton_path` is the rig the record's channels name in their
+  `source_skeleton_path` (compare without case, slash direction or a leading
+  `Data/`). A channel read for the hull and re-stamped to the geometry that owns
+  its node moves to that rig's record: the hull's timing and start pose, with the
+  owning rig's path. The hull keeps a record only when it keeps a channel.
 - Every channel (each variant of a variant array included) carries `source`, the
   index of its animation in `sources`. Its key times are frames at that
   animation's `fps`, within `0..=frame_count` of that record.
@@ -2331,8 +2334,8 @@ that name, so the clip keeps every contributing animation apart
 A consumer times and anchors a channel by its `sources` record: played forward
 every animation starts with the clip and a shorter one holds its last key;
 played backward (a fragment with `speed: -1`) every animation starts at its own
-end. The Blender addon does not read `sources` yet and still uses the clip-level
-values. Clips that were not built by this merge (the player's) have no
+end. The Blender addon reads only `skeleton_path`, to pick a landing gear rig's
+clips, and still uses the clip-level values. Clips that were not built by this merge (the player's) have no
 `sources`; their clip-level values apply to every
 channel.
 
@@ -2349,8 +2352,8 @@ Known gaps of the pairing (flagged, not worked around):
 - Clips are merged by name alone, so unrelated items whose animations share a
   name (the `open` / `close` of a power plant, a jump module and a fuel port)
   land in one clip and play together.
-- The Blender addon ignores `sources`: it times every channel by the clip-level
-  `fps` / `frame_count` and anchors it on the clip-level start pose.
+- The Blender addon ignores the timing in `sources`: it times every channel by
+  the clip-level `fps` / `frame_count` and anchors it on the clip-level start pose.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
