@@ -190,6 +190,7 @@ pub(crate) fn extract_animated_interior_children(
             entity_category: None,
             attach_def_type: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: String::new(),
             parent_entity_name: String::new(),
             no_rotation: false,

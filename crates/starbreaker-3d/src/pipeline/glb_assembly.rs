@@ -275,6 +275,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                     entity_category: None,
                     attach_def_type: None,
                     landing_gear_index: Some(*gear_index),
+                    docking_collar_port: None,
                     parent_node_name: bone_name.clone(),
                     parent_entity_name: resolved.entity_name.clone(),
                     no_rotation: false,

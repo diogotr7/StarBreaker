@@ -59,6 +59,7 @@ fn barrel(parent_entity_name: &str) -> EntityPayload {
         parent_entity_name: parent_entity_name.into(),
         no_rotation: true,
         landing_gear_index: None,
+        docking_collar_port: None,
         offset_position: [0.0; 3],
         offset_rotation: [0.0; 3],
         offset_in_owner_frame: false,

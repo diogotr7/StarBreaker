@@ -295,6 +295,13 @@ pub fn resolve_loadout_meshes(
     })
 }
 
+/// Whether the item port accepts a docking vehicle (`Docking_Request_Accepting`).
+pub(crate) fn port_accepts_docking(port_flags: &str) -> bool {
+    port_flags
+        .split_whitespace()
+        .any(|flag| flag.eq_ignore_ascii_case("Docking_Request_Accepting"))
+}
+
 pub(crate) fn resolve_children(
     db: &Database,
     p4k: &MappedP4k,

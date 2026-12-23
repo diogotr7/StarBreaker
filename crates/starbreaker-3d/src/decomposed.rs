@@ -305,23 +305,34 @@ fn child_docking_vehicle_translation(nmc: Option<&NodeMeshCombo>) -> Option<glam
     })
 }
 
+/// The child's docking collar in the child's own frame.
+fn child_docking_collar_translation(child: &crate::types::EntityPayload) -> Option<glam::Vec3> {
+    let port = child.docking_collar_port.as_deref()?;
+    let nmc = child.nmc.as_ref()?;
+    let index = nmc.nodes.iter().position(|node| node.name.eq_ignore_ascii_case(port))?;
+    Some(crate::pipeline::compute_nmc_world_transforms(nmc)[index].w_axis.truncate())
+}
+
 fn docking_entity_attachment_offset(
     builder: &GlbBuilder,
     target_idx: usize,
     child: &crate::types::EntityPayload,
 ) -> Option<glam::Vec3> {
-    // Vehicle docking entity attachments align the child vehicle attach helper
-    // to a sibling docking host/door helper, not to the item-port node origin.
-    if !child
-        .port_flags
-        .split_whitespace()
-        .any(|flag| flag.eq_ignore_ascii_case("Docking_Request_Accepting"))
-    {
+    if !crate::pipeline::port_accepts_docking(&child.port_flags) {
         return None;
     }
     let target_world = glam::Mat4::from_cols_array(&builder.compute_node_world_matrix(target_idx));
-    let host_world = glam::Mat4::from_cols_array(&docking_host_world_matrix(builder, target_idx)?);
-    let child_attach = child_docking_vehicle_translation(child.nmc.as_ref())?;
+    // Vehicle docking entity attachments align the child vehicle attach helper
+    // to a sibling docking host/door helper, not to the item-port node origin.
+    // Ships without these helpers dock collar to collar: the item port sits on
+    // the host's own collar, and the child's collar meets it.
+    let (host_world, child_attach) = match (
+        docking_host_world_matrix(builder, target_idx),
+        child_docking_vehicle_translation(child.nmc.as_ref()),
+    ) {
+        (Some(host), Some(attach)) => (glam::Mat4::from_cols_array(&host), attach),
+        _ => (target_world, child_docking_collar_translation(child)?),
+    };
     let desired_world = (host_world.w_axis
         - glam::Vec4::new(child_attach.x, child_attach.y, child_attach.z, 0.0))
     .truncate();
@@ -422,6 +433,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
                 entity_category: child.entity_category.clone(),
                 attach_def_type: child.attach_def_type.clone(),
                 landing_gear_index: child.landing_gear_index,
+                docking_collar_port: child.docking_collar_port.clone(),
                 parent_node_name: child.parent_node_name.clone(),
                 parent_entity_name: child.parent_entity_name.clone(),
                 no_rotation: child.no_rotation,
@@ -9309,6 +9321,7 @@ mod tests {
             entity_category: Some("Thruster".into()),
             attach_def_type: Some("MainThruster".into()),
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "bone".into(),
             parent_entity_name: "parent".into(),
             no_rotation: false,
@@ -9465,6 +9478,7 @@ mod tests {
             entity_category: None,
             attach_def_type: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "hardpoint_docking_module".to_string(),
             parent_entity_name: "root".to_string(),
             no_rotation: true,
@@ -9482,6 +9496,67 @@ mod tests {
         assert!((offset.x - 0.01448).abs() < 0.0001);
         assert!((offset.y - 3.24666).abs() < 0.0001);
         assert!((offset.z - 0.74132).abs() < 0.0001);
+    }
+
+    /// A docked ship with no `docking_vehicle` helper meets its host collar to
+    /// collar and keeps the host's rotation. Its collar node is nested, and the
+    /// port's empty helper offset must not put it at the host's origin (WOR-3489).
+    #[test]
+    fn docked_ship_meets_the_host_collar_with_its_own_collar() {
+        // Collar frame of both ships: z points to the rear.
+        let collar = |t: [f32; 3]| {
+            [[1.0, 0.0, 0.0, t[0]], [0.0, 0.0, -1.0, t[1]], [0.0, 1.0, 0.0, t[2]]]
+        };
+        let moved = |t: [f32; 3]| {
+            [[1.0, 0.0, 0.0, t[0]], [0.0, 1.0, 0.0, t[1]], [0.0, 0.0, 1.0, t[2]]]
+        };
+        let nmc = |nodes| NodeMeshCombo { nodes, material_indices: Vec::new() };
+        let host = nmc(vec![
+            test_nmc_node("host", None, moved([0.0; 3])),
+            test_nmc_node("tail", Some(0), moved([0.0, -20.0, 1.0])),
+            test_nmc_node("hardpoint_rear", Some(1), collar([0.0, -6.0, 1.0])),
+            // A door helper beside the port must not win over the port itself.
+            test_nmc_node("hardpoint_docking_door", Some(1), moved([0.0, -9.0, 5.0])),
+        ]);
+        let mut child = crate::character::shared::part_payload(
+            "host",
+            "docked".to_string(),
+            String::new(),
+            empty_test_mesh(),
+            None,
+            None,
+        );
+        child.nmc = Some(nmc(vec![
+            test_nmc_node("docked", None, moved([0.0; 3])),
+            test_nmc_node("body", Some(0), moved([0.0, 0.5, -1.0])),
+            test_nmc_node("hardpoint_top", Some(1), collar([0.0, -2.0, 2.0])),
+        ]));
+        child.parent_node_name = "hardpoint_rear".to_string();
+        child.no_rotation = true;
+        child.offset_in_owner_frame = true;
+        child.port_flags = "Docking_Request_Accepting".to_string();
+        child.docking_collar_port = Some("hardpoint_top".to_string());
+
+        let mut builder = GlbBuilder::new();
+        let dummy_packed = PackedMeshInfo {
+            mesh_idx: 0,
+            newly_added_flat_mesh: false,
+            vertex: crate::gltf::VertexAccessors::default(),
+            submesh_mat_indices: Vec::new(),
+            submesh_idx_accessors: Vec::new(),
+        };
+        let scene: Vec<_> = builder
+            .build_nmc_hierarchy(&dummy_packed, &host, &[], false)
+            .into_iter()
+            .map(json::Index::new)
+            .collect();
+        let port = builder.node_name_to_idx["hardpoint_rear"] as usize;
+        let world = glam::Mat4::from_cols_array(&builder.compute_node_world_matrix(port))
+            * glam::Mat4::from_cols_array(&no_rotation_child_local_matrix(&builder, &scene, &child));
+
+        // host collar (0, -26, 2) - docked collar (0, -1.5, 1)
+        let expected = glam::Mat4::from_translation(glam::Vec3::new(0.0, -24.5, 1.0));
+        assert!(world.abs_diff_eq(expected, 1e-4), "{world:?}");
     }
 
     /// A component port with no helper (an entity attachment) authors its offset
@@ -9543,6 +9618,7 @@ mod tests {
             entity_category: None,
             attach_def_type: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "hardpoint_cooler_02".to_string(),
             parent_entity_name: "EntityClassDefinition.Ship".to_string(),
             no_rotation: true,

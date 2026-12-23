@@ -229,6 +229,24 @@ pub(crate) fn collect_child_payload_specs(
     }
 }
 
+/// The port of the docked entity `specs[index]` that holds its docking collar.
+/// `None` for an entity that is not on a docking port or has no collar.
+/// The items of an entity follow it in `specs` (depth-first order).
+fn docking_collar_port(
+    specs: &[ChildPayloadSpec],
+    index: usize,
+    is_collar: impl Fn(&Record) -> bool,
+) -> Option<String> {
+    let docked = &specs[index].child;
+    if !port_accepts_docking(&docked.port_flags) {
+        return None;
+    }
+    specs[index + 1..]
+        .iter()
+        .find(|spec| spec.parent_entity_name == docked.entity_name && is_collar(&spec.child.record))
+        .map(|spec| spec.parent_node_name.clone())
+}
+
 pub(crate) fn empty_child_mesh() -> crate::types::Mesh {
     crate::types::Mesh::empty()
 }
@@ -510,10 +528,19 @@ pub(crate) fn load_child_payloads(
         })
         .collect();
 
+    let docking_collar_ports: Vec<Option<String>> = (0..specs.len())
+        .map(|index| {
+            docking_collar_port(&specs, index, |record| {
+                entity_record_attach_def_type(db, record).as_deref() == Some("DockingCollar")
+            })
+        })
+        .collect();
+
     specs
         .into_iter()
+        .zip(docking_collar_ports)
         .enumerate()
-        .filter_map(|(spec_index, spec)| {
+        .filter_map(|(spec_index, (spec, docking_collar_port))| {
             let child = &spec.child;
             let entity_category = entity_record_category(db, &child.record);
             let attach_def_type = entity_record_attach_def_type(db, &child.record);
@@ -616,6 +643,7 @@ pub(crate) fn load_child_payloads(
                     entity_category,
                     attach_def_type,
                     landing_gear_index: None,
+                    docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
                     parent_entity_name: spec.parent_entity_name.clone(),
                     no_rotation: spec.no_rotation,
@@ -641,6 +669,7 @@ pub(crate) fn load_child_payloads(
                     entity_category,
                     attach_def_type,
                     landing_gear_index: None,
+                    docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
                     parent_entity_name: spec.parent_entity_name.clone(),
                     no_rotation: spec.no_rotation,

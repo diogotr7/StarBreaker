@@ -988,6 +988,9 @@ pub struct EntityPayload {
     pub attach_def_type: Option<String>,
     /// Ordinal of the authored root landing gear row that created this payload.
     pub landing_gear_index: Option<usize>,
+    /// Port of this entity that holds its `DockingCollar` item, for an entity on a
+    /// docking port: the two collars meet when it is docked.
+    pub docking_collar_port: Option<String>,
     /// NMC node name in the parent to attach under.
     pub parent_node_name: String,
     /// Fallback: parent entity name to attach to if parent_node_name isn't found.
