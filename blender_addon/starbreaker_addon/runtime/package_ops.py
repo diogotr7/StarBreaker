@@ -3819,12 +3819,36 @@ def _object_bone_hash(obj: bpy.types.Object) -> str:
     return _object_bone_hash_keys(obj)[0]
 
 
+def _exact_source_names(obj: bpy.types.Object) -> set[str]:
+    return {
+        name.strip()
+        for name in (obj.get(PROP_SOURCE_NODE_NAME), obj.name)
+        if isinstance(name, str) and name.strip()
+    }
+
+
 def _object_bone_hash_keys(obj: bpy.types.Object) -> list[str]:
     import zlib
+
+    own_names = _exact_source_names(obj)
+    ancestor_names: set[str] = set()
+    ancestor = getattr(obj, "parent", None)
+    while ancestor is not None:
+        ancestor_names |= _exact_source_names(ancestor)
+        ancestor = getattr(ancestor, "parent", None)
 
     keys: list[str] = []
     seen_keys: set[str] = set()
     for name in _object_source_name_candidates(obj):
+        # `wing_02` under `wing` already moves with `wing`: dropping its number
+        # would give it the parent's channel a second time. A repeat the exporter
+        # numbered (`door_001`) is not under its namesake and keeps the match.
+        if (
+            name in ancestor_names
+            and name not in own_names
+            and any(own.startswith(f"{name}_") for own in own_names)
+        ):
+            continue
         digest = zlib.crc32(name.encode("utf-8")) & 0xFFFFFFFF
         key = f"0x{digest:08X}"
         if key in seen_keys:

@@ -888,6 +888,31 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertIs(candidates[0][0], child)
         self.assertEqual(candidates[0][1], source_hash)
 
+    def _assert_numbered_child_stays_with_animated_parent(self, wing_name: str) -> None:
+        root = self._make_object("StarBreaker XNAA SanTokYai_LOD0_TEX1", (0.0, 0.0, 0.0))
+        wing = self._make_object(wing_name, (1.0, 0.0, 0.0))
+        wing.parent = root
+        cover = self._make_object(f"{wing_name}_02", (0.0, 0.0, 0.0))
+        cover.parent = wing
+        # The exporter's name for a second copy of a part: not under the first one.
+        copy = self._make_object(f"{wing_name}_001", (2.0, 0.0, 0.0))
+        copy.parent = root
+        root.children_recursive = [wing, cover, copy]
+        for part in root.children_recursive:
+            part[self.package_ops._ANIMATION_BIND_TRS_PROP] = json.dumps(self._bind_data(part.location))
+        key = f"0x{zlib.crc32(wing_name.encode()) & 0xFFFFFFFF:08X}"
+        bones = {key: [{"rotation": [[1.0, 0.0, 0.0, 0.0]]}]}
+
+        candidates, _policy, _decoder = self.package_ops._animation_bone_candidates(root, bones)
+
+        self.assertEqual([candidate[0].name for candidate in candidates], [wing.name, copy.name])
+
+    def test_numbered_cover_does_not_repeat_left_wing_turn(self) -> None:
+        self._assert_numbered_child_stays_with_animated_parent("wing_front_bottom_left")
+
+    def test_numbered_cover_does_not_repeat_right_wing_turn(self) -> None:
+        self._assert_numbered_child_stays_with_animated_parent("wing_front_bottom_right")
+
     def test_channel_variant_selection_uses_parent_hierarchy_provenance(self) -> None:
         rear_parent = self._make_object("door_upper_anim_001_0_drak_clipper_landing_gear_rear", (0, 0, 0))
         rear_obj = self._make_object("door_upper_anim_001_14_swingarm_big_anim", (0, 0, 0))
