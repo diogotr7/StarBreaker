@@ -18,6 +18,7 @@ from .material_load import BatchedStepsMixin, STARBREAKER_OT_load_materials, sta
 from .preferences import STARBREAKER_AP_preferences
 from .palette import available_palette_ids, paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
 from .runtime.lighting_mode import apply_lighting_mode
 from .runtime.render_rule import match_viewport_denoise
 from . import system_sky_panel
@@ -1238,6 +1239,50 @@ class STARBREAKER_OT_apply_animation_mode(Operator):
         return {"FINISHED"}
 
 
+class STARBREAKER_OT_apply_flight_pose(Operator):
+    """Pose the whole ship for flight, or put it back in its bind pose"""
+
+    bl_idname = "starbreaker.apply_flight_pose"
+    bl_label = "Flight Pose"
+    bl_options = {"REGISTER", "UNDO"}
+
+    state: EnumProperty(  # type: ignore[assignment]
+        name="Pose",
+        items=(
+            ("flight", "Flight", "Gear up, VTOL off, mining arm in, wings out"),
+            ("bind", "Bind", "Put every part back in its bind pose"),
+        ),
+    )
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return find_package_root(context.active_object) is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        package_root = _package_root_from_context(context)
+        if package_root is None:
+            self.report({"ERROR"}, "Select an imported StarBreaker object first")
+            return {"CANCELLED"}
+        try:
+            if self.state == "bind":
+                apply_landing_gear_pose(context, package_root, "bind")
+                self.report({"INFO"}, "Bind pose restored")
+                return {"FINISHED"}
+            pose = apply_flight_pose(context, package_root)
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        cruise = pose.cruise
+        if cruise.unbound_vtol_clips:
+            self.report({"WARNING"}, f"VTOL clips that moved nothing: {', '.join(cruise.unbound_vtol_clips)}")
+        else:
+            self.report({"INFO"}, (
+                f"Flight pose, objects moved: gear {cruise.gear.updated_count}, VTOL {cruise.vtol_updated_count}, "
+                f"arm {pose.arm_updated_count}, wings {pose.wing_updated_count}"
+            ))
+        return {"FINISHED"}
+
+
 class STARBREAKER_OT_edit_animation_instance(Operator):
     bl_idname = "starbreaker.apply_animation_instance_start_frame"
     bl_label = "Apply Animation Instance Start Frame"
@@ -1583,6 +1628,10 @@ class STARBREAKER_PT_tools(Panel):
             if not animation_items:
                 animation_box.label(text="No animations exported in this scene.json")
             else:
+                if "landing" in package.scene.root_entity.raw:  # vehicles only
+                    pose_row = animation_box.row(align=True)
+                    for state, label in (("flight", "Flight Pose"), ("bind", "Bind Pose")):
+                        pose_row.operator(STARBREAKER_OT_apply_flight_pose.bl_idname, text=label).state = state
                 animation_box.prop(context.scene, _SCENE_ANIMATION_FPS_POLICY_PROP, text="FPS")
                 try:
                     mode_map = package_animation_mode_map(package_root)
@@ -1771,6 +1820,7 @@ CLASSES = [
     STARBREAKER_OT_meter_exposure,
     STARBREAKER_OT_make_instances_real,
     STARBREAKER_OT_apply_animation_mode,
+    STARBREAKER_OT_apply_flight_pose,
     STARBREAKER_OT_edit_animation_instance,
     STARBREAKER_OT_delete_animation_instance,
     STARBREAKER_OT_mute_animation_instance,

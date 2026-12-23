@@ -1,6 +1,7 @@
-"""Resolve authored landing gear, pose each Mannequin scope on its own rig, and pose cruise."""
+"""Resolve authored landing gear, pose each Mannequin scope on its own rig, and pose cruise and flight."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from . import package_ops as ops
@@ -39,6 +40,15 @@ class CruisePose:
     gear: LandingGearPose
     vtol_updated_count: int = 0
     unbound_vtol_clips: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FlightPose:
+    cruise: CruisePose
+    arm_clip: str | None = None
+    arm_updated_count: int = 0
+    wing_clip: str | None = None
+    wing_updated_count: int = 0
 
 
 def _gear_assemblies(package, objects):
@@ -236,4 +246,91 @@ def apply_cruise_pose(context, root) -> CruisePose:
                 result.unbound_vtol_clips.append(clip["name"])
     root[ops._ANIMATION_MODES_PROP] = "{}"
     context.view_layer.update()
+    return result
+
+
+def _words(name):
+    return re.sub(r"[^a-zA-Z0-9]+", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", name)).lower()
+
+
+def _find_arm_extend(clips):
+    """A mining arm whose bind pose is half extended (Prospector). No fragment names its
+    clip, so the first frame is the only authored stowed pose (WOR-3029). A clip that a
+    fragment names, such as the Constellation's item arm, stays with its fragment."""
+    return next((clip for clip in clips
+                 if not clip.get("fragments")
+                 and re.search(r"\barm extend( caf)?$", _words(clip["name"]))), None)
+
+
+def _find_wing_deploy(clips):
+    """``(clip, fragment record or None)`` that spreads the wings, by clip name, else by fragment.
+
+    A clip the VTOL fragment drives (Talon) is skipped: cruise already holds it, and its
+    last frame is VTOL on."""
+    wing = re.compile(r"\bwings?\b")
+    clips = [
+        clip for clip in clips
+        if not any(record.get("fragment", "").casefold() == _VTOL_FRAGMENT for record in clip.get("fragments", ()))
+    ]
+    for clip in clips:
+        name = _words(clip["name"])
+        if wing.search(name) and "deploy" in name.split() and "retract" not in name.split():
+            return clip, None
+    for clip in clips:
+        if "retract" in _words(clip["name"]).split():
+            continue
+        for record in clip.get("fragments", ()):
+            label = _words(record.get("fragment", ""))
+            tags = {tag.lower() for tag in record.get("frag_tags", ())}
+            if wing.search(label) and "deploy" in tags | set(label.split()):
+                return clip, record
+    return None, None
+
+
+def _is_fitted(root, clip):
+    """False when the clip has bones and the package has none of them: its item is not in
+    the loadout (the MPUV's arm). A clip without bones is broken data, so it stays an error."""
+    bones = ops._normalized_bone_channels(clip)
+    return not bones or any(
+        key in bones for obj in ops._iter_candidate_bone_objects(root) for key in ops._object_bone_hash_keys(obj)
+    )
+
+
+def apply_flight_pose(context, root) -> FlightPose:
+    """Pose the whole ship for flight: cruise, then the mining arm in, then the wings out.
+
+    Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
+    without a fitted arm or a wing clip skips that step. If any step fails, the ship
+    returns to bind and this raises. ``apply_landing_gear_pose(..., "bind")`` resets.
+    """
+    def layer(what, clip, record, mode):
+        updated = ops._apply_animation_mode_for_clip(
+            context, root, package, ops._hydrate_animation_clip(package, clip), mode,
+            fragment=record, reverse_playback=ops._effective_fragment_reverse_playback(record),
+        )
+        if not updated:
+            raise RuntimeError(f"Could not pose the {what}: {clip['name']} moved nothing")
+        return updated
+
+    try:
+        result = FlightPose(apply_cruise_pose(context, root))
+        package = ops._load_package_from_root(root)
+        problems = [gear.problem for gear in result.cruise.gear.assemblies if gear.problem]
+        if problems:
+            raise RuntimeError("Could not stow the landing gear: " + ", ".join(problems))
+        clips = ops._animation_clips(package)
+        arm = _find_arm_extend(clips)
+        if arm and _is_fitted(root, ops._hydrate_animation_clip(package, arm)):
+            result.arm_updated_count = layer("mining arm", arm, None, "snap_first")
+            result.arm_clip = arm["name"]
+        wings, record = _find_wing_deploy(clips)
+        if wings:
+            result.wing_updated_count = layer("wings", wings, record, "snap_last")
+            result.wing_clip = wings["name"]
+    except Exception:
+        ops._restore_bind_pose(root)
+        raise
+    finally:
+        root[ops._ANIMATION_MODES_PROP] = "{}"
+        context.view_layer.update()
     return result

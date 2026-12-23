@@ -75,6 +75,10 @@ class _StubObject:
         return self._props.get(key, default)
 
 
+def _bone_hash(name: str) -> str:
+    return f"0x{zlib.crc32(name.encode()) & 0xFFFFFFFF:08X}"
+
+
 def _load_package_ops() -> types.ModuleType:
     bpy = sys.modules.get("bpy")
     if bpy is None:
@@ -351,6 +355,110 @@ class AnimationPoseTests(unittest.TestCase):
         clips = [{"name": "left", "fragments": [{"fragment": "VTOL"}]}]
         steps, _ = self._cruise_calls(clips, gear_updates=0)
         self.assertEqual(steps, ["stowed", "bind", ("left", "snap_first")])
+
+    def _flight_steps(self, clips, unbound=(), gear_problem=None, bones=("arm_bone",), cruise_error=None):
+        """Layers ``apply_flight_pose`` puts on top of the cruise pose.
+
+        ``bones`` are the package's bones; a clip may name the ones it drives."""
+        from sb_anim_test_runtime import landing_gear
+
+        root = _StubObject("ship")
+        steps = []
+        gear = landing_gear.LandingGearPose(
+            [landing_gear.LandingGearAssembly(0, "front", None, None, (), problem=gear_problem)], updated_count=1,
+        )
+
+        def cruise(*_):
+            steps.append("cruise")
+            if cruise_error:
+                raise cruise_error
+            return landing_gear.CruisePose(gear)
+
+        def layer(_context, _root, _package, clip, mode, *, fragment, reverse_playback):
+            steps.append((clip["name"], mode, fragment and fragment["fragment"]))
+            return 0 if clip["name"] in unbound else 3
+
+        with patch.multiple(
+            landing_gear.ops,
+            _load_package_from_root=lambda *_: None,
+            _animation_clips=lambda *_: clips,
+            _hydrate_animation_clip=lambda _package, clip: clip,
+            _iter_candidate_bone_objects=lambda *_: [_StubObject(name) for name in bones],
+            _restore_bind_pose=lambda *_: steps.append("bind"),
+            _apply_animation_mode_for_clip=layer,
+        ), patch.object(landing_gear, "apply_cruise_pose", side_effect=cruise):
+            context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+            try:
+                pose = landing_gear.apply_flight_pose(context, root)
+            except RuntimeError as exc:
+                return steps, exc
+        self.assertEqual(root[landing_gear.ops._ANIMATION_MODES_PROP], "{}")
+        return steps, pose
+
+    def test_flight_layers_the_arm_then_the_wings_over_cruise(self) -> None:
+        steps, pose = self._flight_steps([
+            {"name": "wings_retract", "fragments": [{"fragment": "Wings", "frag_tags": ["Retract"]}]},
+            {"name": "ship_wings_deploy", "fragments": [{"fragment": "Wings", "frag_tags": ["Deploy"]}]},
+            {"name": "item_arm_extend", "fragments": [{"fragment": "Arm"}]},
+            {"name": "animations/ships/prospector_arm_extend.caf"},
+        ])
+        self.assertEqual(steps, [
+            "cruise",
+            ("animations/ships/prospector_arm_extend.caf", "snap_first", None),
+            ("ship_wings_deploy", "snap_last", None),
+        ])
+        self.assertEqual((pose.arm_updated_count, pose.wing_updated_count), (3, 3))
+
+    def test_flight_finds_wings_by_their_deploy_fragment(self) -> None:
+        steps, _ = self._flight_steps([
+            {"name": "wing_open", "fragments": [
+                {"fragment": "Wings", "frag_tags": ["Retract"]}, {"fragment": "Wings", "frag_tags": ["Deploy"]},
+            ]},
+        ])
+        self.assertEqual(steps, ["cruise", ("wing_open", "snap_last", "Wings")])
+
+    def test_flight_without_arm_or_wings_is_the_cruise_pose(self) -> None:
+        steps, pose = self._flight_steps([{"name": "wing_cannon_fire"}, {"name": "gear_deploy"}])
+        self.assertEqual(steps, ["cruise"])
+        self.assertEqual((pose.arm_clip, pose.wing_clip), (None, None))
+
+    def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
+        # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.
+        steps, _ = self._flight_steps([{"name": "wings_deploy", "fragments": [{"fragment": "VTOL"}]}])
+        self.assertEqual(steps, ["cruise"])
+
+    def test_flight_skips_an_arm_that_is_not_fitted(self) -> None:
+        # The MPUV lists its arm clip, but the arm is an item its default loadout lacks.
+        arm = {"name": "arm_extend", "bones": {_bone_hash("arm_bone"): {"rotation": []}}}
+        wings = {"name": "wings_deploy"}
+        steps, pose = self._flight_steps([arm, wings], unbound=["arm_extend"], bones=["hull"])
+        self.assertEqual(steps, ["cruise", ("wings_deploy", "snap_last", None)])
+        self.assertEqual((pose.arm_clip, pose.arm_updated_count), (None, 0))
+
+    def test_flight_raises_when_a_fitted_arm_does_not_move(self) -> None:
+        arm = {"name": "arm_extend", "bones": {_bone_hash("arm_bone"): {"rotation": []}}}
+        steps, error = self._flight_steps([arm], unbound=["arm_extend"], bones=["hull", "arm_bone"])
+        self.assertIsInstance(error, RuntimeError)
+        self.assertIn("arm_extend", str(error))
+        self.assertEqual(steps, ["cruise", ("arm_extend", "snap_first", None), "bind"])
+
+    def test_flight_returns_to_bind_when_cruise_fails(self) -> None:
+        steps, error = self._flight_steps([], cruise_error=RuntimeError("cruise broke"))
+        self.assertEqual(str(error), "cruise broke")
+        self.assertEqual(steps, ["cruise", "bind"])
+
+    def test_flight_failure_raises_and_returns_to_bind(self) -> None:
+        arm, wings = {"name": "arm_extend"}, {"name": "wings_deploy"}
+        for name, kwargs, last in (
+            ("front: no channels", {"gear_problem": "front: no channels"}, "cruise"),
+            ("arm_extend", {"unbound": ["arm_extend"]}, ("arm_extend", "snap_first", None)),
+            ("wings_deploy", {"unbound": ["wings_deploy"]}, ("wings_deploy", "snap_last", None)),
+        ):
+            with self.subTest(name):
+                steps, error = self._flight_steps([arm, wings], **kwargs)
+                self.assertIsInstance(error, RuntimeError)
+                self.assertIn(name, str(error))
+                self.assertEqual(steps[-2:], [last, "bind"])
 
     # ---- pure decoder ------------------------------------------------
 
