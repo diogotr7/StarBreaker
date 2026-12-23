@@ -1641,7 +1641,11 @@ Bundled exports, player-package `texture_png`, generated UI PNGs, and gobo PNG/E
 exports retain their existing paths. `ui_only_files` projected paths remain PNG-only.
 
 Supported sources are written as `Data/.../<stem>_TEX<mip>.dds`; sidecar
-`export_path` always names the emitted container. Unsupported sources use the
+`export_path` always names the emitted container. `<mip>` is the mip of the export,
+except for a slot with the role `stencil`: it is always written at full size
+(`_TEX0`), in either container, because the shader cuts it at a threshold and a
+smaller mip breaks thin shapes. So read the path from `export_path`; do not build
+it from the mip in the package name. Unsupported sources use the
 existing PNG conversion. Block-compressed sources also fall back to PNG when the
 selected top mip width or height is not a multiple of 4 (including 1×1, 2×2 and
 odd sizes). Smaller tail mips are allowed. Empty chains and chains exceeding

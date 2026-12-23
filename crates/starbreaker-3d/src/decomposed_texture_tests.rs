@@ -432,3 +432,45 @@ fn unaligned_compressed_tops_use_identical_png_fallback() {
 
 #[path = "decomposed_export_texture_tests.rs"]
 mod export_tests;
+
+/// A stencil is cut at a threshold, so it exports at full size whatever mip
+/// the export asks for; another role of the same source keeps the asked mip,
+/// in either order (WOR-3490).
+#[test]
+fn stencil_slot_exports_full_size_and_other_roles_keep_the_requested_mip() {
+    let fixture = archive();
+    let source = "Data/Test/synthetic_ddna.tif";
+    let stencil = (TextureSemanticRole::Stencil, "_TEX0.png");
+    let breakup = (TextureSemanticRole::Breakup, "_TEX1.png");
+    for slots in [[stencil, breakup], [breakup, stencil]] {
+        let mut files = OutputFiles::new();
+        let mut png = PngCache::new();
+        let mut cache = HashMap::new();
+        for (role, suffix) in slots {
+            let binding = SemanticTextureBinding {
+                slot: "TexSlot7".into(),
+                path: source.into(),
+                is_virtual: false,
+                role,
+                authored_attributes: Vec::new(),
+                authored_child_blocks: Vec::new(),
+            };
+            let slot = build_slot_export_value(
+                &mut files,
+                &fixture.p4k,
+                &mut png,
+                &mut cache,
+                &binding,
+                &super::tests::sample_submaterial(),
+                "Data/Test/test.mtl",
+                1,
+                None,
+                &HashSet::new(),
+                TextureContainer::Png,
+            );
+            let path = slot["export_path"].as_str().unwrap();
+            assert!(path.ends_with(suffix), "{role:?}: {path}");
+            assert!(files.contains_key(path));
+        }
+    }
+}

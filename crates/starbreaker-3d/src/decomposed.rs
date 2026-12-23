@@ -3655,7 +3655,7 @@ fn build_slot_export_value(
             texture_cache,
             &binding.path,
             export_flavor,
-            texture_mip,
+            slot_texture_mip(binding.role, texture_mip),
             existing_asset_paths,
             texture_container,
         )
@@ -4250,7 +4250,7 @@ fn export_texture_asset(
     texture_container: TextureContainer,
 ) -> Option<String> {
     let normalized_source = normalize_source_path(p4k, source_path);
-    let cache_key = texture_cache_key(&normalized_source, flavor, texture_container);
+    let cache_key = texture_cache_key(&normalized_source, flavor, texture_mip, texture_container);
     if let Some(existing) = texture_cache.get(&cache_key) {
         return Some(existing.clone());
     }
@@ -4320,12 +4320,16 @@ fn load_texture_dds(
     )
 }
 
+/// The mip is part of the key: one source can be a stencil at full size and
+/// another role at the export's mip ([`slot_texture_mip`]).
 fn texture_cache_key(
     normalized_source: &str,
     flavor: TextureFlavor,
+    mip: u32,
     container: TextureContainer,
 ) -> (String, TextureFlavor, TextureContainer) {
-    (normalized_source.to_ascii_lowercase(), flavor, container)
+    let source = crate::pipeline::png_cache_key(&normalized_source.to_ascii_lowercase(), mip, "");
+    (source, flavor, container)
 }
 
 /// Decode one P4k texture to its package PNG: `(relative path, bytes)`, at
@@ -5648,7 +5652,18 @@ fn slot_texture_flavor(role: TextureSemanticRole) -> TextureFlavor {
     }
 }
 
-/// List every `(raw texture path, flavor)` pair that `export_texture_asset`
+/// The mip that a slot of `role` exports. The shader cuts a stencil at a
+/// threshold (CalcStencilParams in stencilLib), so a smaller mip does not blur
+/// the shape: it closes thin gaps and drops thin lines. A stencil is exported
+/// at full size whatever mip the export asks for (WOR-3490).
+fn slot_texture_mip(role: TextureSemanticRole, texture_mip: u32) -> u32 {
+    match role {
+        TextureSemanticRole::Stencil => 0,
+        _ => texture_mip,
+    }
+}
+
+/// List every `(raw texture path, flavor, mip)` key that `export_texture_asset`
 /// would decode for `materials`, covering each submaterial's non-virtual
 /// semantic slots plus direct diffuse (Generic) and normal-gloss (Normal)
 /// textures. Pure and P4K-free: paths are the verbatim slot paths, matching the
@@ -5657,33 +5672,38 @@ fn slot_texture_flavor(role: TextureSemanticRole) -> TextureFlavor {
 /// prewarm walk via [`texture_load_keys_from_material`] on each resolved layer
 /// submaterial (an unenumerated path only forfeits pre-decode speedup, never
 /// correctness — it decodes serially as before).
-fn texture_load_keys_from_materials(materials: &MtlFile) -> Vec<(String, TextureFlavor)> {
+fn texture_load_keys_from_materials(materials: &MtlFile, texture_mip: u32) -> Vec<(String, TextureFlavor, u32)> {
     let mut keys = Vec::new();
     for material in &materials.materials {
-        texture_load_keys_from_material(material, &mut keys);
+        texture_load_keys_from_material(material, texture_mip, &mut keys);
     }
     keys
 }
 
-/// Collect the `(raw texture path, flavor)` pairs `export_texture_asset` would
+/// Collect the `(raw texture path, flavor, mip)` keys `export_texture_asset` would
 /// decode for one submaterial: non-virtual semantic slots plus direct diffuse
 /// (Generic) and normal-gloss (Normal). Shared by the top-level walk and the
 /// layer-submaterial walk so both feed the same prewarm request set.
 fn texture_load_keys_from_material(
     material: &crate::mtl::SubMaterial,
-    keys: &mut Vec<(String, TextureFlavor)>,
+    texture_mip: u32,
+    keys: &mut Vec<(String, TextureFlavor, u32)>,
 ) {
     for binding in material.semantic_texture_slots() {
         if binding.is_virtual {
             continue;
         }
-        keys.push((binding.path.clone(), slot_texture_flavor(binding.role)));
+        keys.push((
+            binding.path.clone(),
+            slot_texture_flavor(binding.role),
+            slot_texture_mip(binding.role, texture_mip),
+        ));
     }
     if let Some(path) = material.diffuse_tex.as_deref() {
-        keys.push((path.to_string(), TextureFlavor::Generic));
+        keys.push((path.to_string(), TextureFlavor::Generic, texture_mip));
     }
     if let Some(path) = material.normal_tex.as_deref() {
-        keys.push((path.to_string(), TextureFlavor::Normal));
+        keys.push((path.to_string(), TextureFlavor::Normal, texture_mip));
     }
 }
 
@@ -5836,7 +5856,7 @@ pub(crate) fn prewarm_decomposed_textures(
     // deduped via a local mtl cache). Texture DECODE is the expensive part and
     // is parallelized below.
     let mut mtl_cache: MtlCache = HashMap::new();
-    let mut requests: HashSet<(String, TextureFlavor)> = HashSet::new();
+    let mut requests: HashSet<(String, TextureFlavor, u32)> = HashSet::new();
     // DDNA→roughness sources, enumerated from the SAME canonical sidecar
     // materials the writer walks — including layer submaterials via
     // `resolve_layer_submaterial` (previously enumerated from the raw
@@ -5858,7 +5878,7 @@ pub(crate) fn prewarm_decomposed_textures(
             &[],
             &mut mtl_cache,
         );
-        for key in texture_load_keys_from_materials(&sidecar_materials) {
+        for key in texture_load_keys_from_materials(&sidecar_materials, texture_mip) {
             requests.insert(key);
         }
         for material in &sidecar_materials.materials {
@@ -5880,7 +5900,7 @@ pub(crate) fn prewarm_decomposed_textures(
                     // them into the parallel prewarm with the same raw-path
                     // keys the writer's `export_texture_asset` calls use.
                     let mut layer_keys = Vec::new();
-                    texture_load_keys_from_material(layer_sub, &mut layer_keys);
+                    texture_load_keys_from_material(layer_sub, texture_mip, &mut layer_keys);
                     requests.extend(layer_keys);
                 }
             }
@@ -5889,14 +5909,14 @@ pub(crate) fn prewarm_decomposed_textures(
     // Honour `--skip-existing-assets`: the writer short-circuits on
     // `existing_asset_paths` BEFORE consulting the cache, so decoding those
     // textures here would be paid in full and never consulted.
-    let jobs: Vec<(String, TextureFlavor)> = requests
+    let jobs: Vec<(String, TextureFlavor, u32)> = requests
         .into_iter()
-        .filter(|(path, flavor)| {
+        .filter(|(path, flavor, mip)| {
             !existing_asset_paths.is_some_and(|paths| {
                 // The PNG cache is consulted only on the writer's PNG path, so
                 // the skip key is the PNG one for either container.
                 paths.contains_key(
-                    &texture_relative_path(p4k, path, *flavor, texture_mip, TextureContainer::Png)
+                    &texture_relative_path(p4k, path, *flavor, *mip, TextureContainer::Png)
                         .to_ascii_lowercase(),
                 )
             })
@@ -5904,22 +5924,22 @@ pub(crate) fn prewarm_decomposed_textures(
         .collect();
     let png_cache: PngCache = jobs
         .par_iter()
-        .filter(|(path, flavor)| {
+        .filter(|(path, flavor, mip)| {
             texture_container != TextureContainer::Dds
-                || load_texture_dds(p4k, path, *flavor, texture_mip).is_none()
+                || load_texture_dds(p4k, path, *flavor, *mip).is_none()
         })
-        .map(|(path, flavor)| match flavor {
+        .map(|(path, flavor, mip)| match flavor {
             TextureFlavor::Generic => (
-                crate::pipeline::png_cache_key(path, texture_mip, ""),
-                crate::pipeline::load_diffuse_texture(p4k, path, texture_mip),
+                crate::pipeline::png_cache_key(path, *mip, ""),
+                crate::pipeline::load_diffuse_texture(p4k, path, *mip),
             ),
             TextureFlavor::Normal => (
-                crate::pipeline::png_cache_key(path, texture_mip, "@n"),
-                crate::pipeline::load_normal_texture(p4k, path, texture_mip),
+                crate::pipeline::png_cache_key(path, *mip, "@n"),
+                crate::pipeline::load_normal_texture(p4k, path, *mip),
             ),
             TextureFlavor::Roughness => (
-                crate::pipeline::png_cache_key(path, texture_mip, "@r"),
-                crate::pipeline::load_roughness_texture(p4k, path, texture_mip),
+                crate::pipeline::png_cache_key(path, *mip, "@r"),
+                crate::pipeline::load_roughness_texture(p4k, path, *mip),
             ),
         })
         .collect();
@@ -6090,6 +6110,7 @@ fn export_ddna_roughness_asset_with_status(
     let cache_key = texture_cache_key(
         &normalized_source,
         TextureFlavor::Roughness,
+        texture_mip,
         texture_container,
     );
     // Consult the prewarmed pure-decode cache (keyed by RAW source path) before
@@ -7178,16 +7199,16 @@ mod tests {
     #[test]
     fn texture_cache_key_normalizes_case_by_flavor() {
         assert_eq!(
-            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, TextureContainer::Png),
+            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, 1, TextureContainer::Png),
             (
-                "data/objects/test/panel_ddna.dds".to_string(),
+                "data/objects/test/panel_ddna.dds@mip1".to_string(),
                 TextureFlavor::Roughness,
                 TextureContainer::Png
             )
         );
         assert_ne!(
-            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Normal, TextureContainer::Png),
-            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, TextureContainer::Png)
+            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Normal, 1, TextureContainer::Png),
+            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, 1, TextureContainer::Png)
         );
     }
 
@@ -7404,14 +7425,16 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let keys = texture_load_keys_from_materials(&materials);
+        let keys = texture_load_keys_from_materials(&materials, 1);
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_diff.dds".to_string(),
-            TextureFlavor::Generic
+            TextureFlavor::Generic,
+            1
         )));
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_ddna.dds".to_string(),
-            TextureFlavor::Normal
+            TextureFlavor::Normal,
+            1
         )));
     }
 
@@ -7422,17 +7445,18 @@ mod tests {
         // whole-file collector yields for a top-level submaterial.
         let material = sample_submaterial();
         let mut keys = Vec::new();
-        texture_load_keys_from_material(&material, &mut keys);
+        texture_load_keys_from_material(&material, 1, &mut keys);
         let whole_file = texture_load_keys_from_materials(&MtlFile {
             materials: vec![sample_submaterial()],
             source_path: None,
             paint_override: None,
             material_set: Default::default(),
-        });
+        }, 1);
         assert_eq!(keys, whole_file);
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_diff.dds".to_string(),
-            TextureFlavor::Generic
+            TextureFlavor::Generic,
+            1
         )));
     }
 
