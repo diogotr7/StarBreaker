@@ -309,6 +309,55 @@ class AnimationPoseTests(unittest.TestCase):
                 self.assertEqual(restore.call_count, 1 if hull_updates else 2)
                 self.assertEqual(pose.assemblies[0].problem is None, bool(hull_updates))
 
+    def _stow_with_still_leg(self, hull_updates, clip_skeletons, leg_skeleton="Data/Gear.cga"):
+        """Stow a ship whose one leg does not move by itself; ``clip_skeletons`` have a clip."""
+        from sb_anim_test_runtime import constants, landing_gear
+
+        root, hull = _StubObject("ship"), _StubObject("hull mesh")
+        anchor, mesh = _StubObject("gear anchor"), _StubObject("gear mesh")
+        anchor[constants.PROP_ATTACHMENT_OWNER] = "ship"
+        anchor[constants.PROP_LANDING_GEAR_INDEX] = 0
+        anchor.children_recursive = [mesh]
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw={"entity_name": "ship", "landing": {
+                "fragment": "Gear", "deploy_tag": "Deploy", "retract_tag": "Retract",
+                "hull_skeleton_path": "hull.cga",
+                "gears": [{"index": 0, "bone": "leg", "attachment_kind": "external",
+                           "scope_context": "Leg", "skeleton_path": leg_skeleton}],
+            }}),
+        ))
+        definitions = [{"name": "Ship", "context": "Ship"}, {"name": "Leg", "context": "Leg", "layer": 1}]
+        clips = [{
+            "name": skeleton, "sources": [{"skeleton_path": skeleton}], "bones": {},
+            "fragments": [{"fragment": "Gear", "frag_tags": ["Retract"], "guid": "retract", "scope_defs": definitions}],
+        } for skeleton in clip_skeletons]
+        context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+        with patch.multiple(
+            landing_gear.ops,
+            _load_package_from_root=lambda *_: package,
+            _iter_package_objects=lambda *_: [root, hull, anchor, mesh],
+            _animation_clips=lambda *_: clips,
+            _restore_bind_pose=lambda *_: None,
+            _apply_animation_mode_for_clip=lambda *_, targets, **__: hull_updates if hull in targets else 0,
+        ):
+            return landing_gear.apply_landing_gear_pose(context, root)
+
+    def test_leg_without_any_clip_folds_with_the_hull(self) -> None:
+        pose = self._stow_with_still_leg(3, ["hull.cga"])
+        self.assertIsNone(pose.assemblies[0].problem)
+        self.assertEqual((pose.updated_count, pose.assemblies[0].updated_count), (3, 0))
+
+    def test_leg_that_did_not_move_is_otherwise_an_error(self) -> None:
+        for why, args in {
+            "the leg has a clip": (3, ["hull.cga", "gear.cga"]),
+            "the hull did not move": (0, ["hull.cga"]),
+            "the leg has no skeleton": (3, ["hull.cga"], None),
+        }.items():
+            with self.subTest(why):
+                pose = self._stow_with_still_leg(*args)
+                self.assertIn("no stowed channels bound", pose.assemblies[0].problem)
+                self.assertEqual(pose.updated_count, 0)
+
     def test_gear_record_without_a_speed_plays_forward_whatever_its_clip_is_called(self) -> None:
         from sb_anim_test_runtime import landing_gear
 

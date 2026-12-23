@@ -116,6 +116,15 @@ def _scoped_clip(package, clip, skeleton):
     return {**clip, "bones": bones}
 
 
+def _has_no_clips(gear, clips):
+    """True when no clip in the package is for this leg's skeleton. The game ships none for
+    some legs (Nomad, RAFT): they keep their rest shape and fold with the hull part they are on."""
+    return bool(gear.skeleton) and not any(
+        skeleton_key(source.get("skeleton_path")) == gear.skeleton
+        for clip in clips for source in clip.get("sources", ())
+    )
+
+
 def _with_default_speed(record):
     """The record with Mannequin's default speed (1.0) written where the ADB sets none.
 
@@ -229,7 +238,7 @@ def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGear
                 gear.problem = f"{gear.bone}: no {state} channels bound to the hull"
         elif gear.index not in attempted:
             gear.problem = f"{gear.bone}: no authored scope for {gear.scope!r}"
-        elif not gear.updated_count:
+        elif not gear.updated_count and not (hull_updates and _has_no_clips(gear, clips)):
             gear.problem = f"{gear.bone}: no {state} channels bound in {gear.scope!r}"
     if any(gear.problem for gear in assemblies):
         ops._restore_bind_pose(root)
