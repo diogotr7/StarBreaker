@@ -2,7 +2,8 @@
 //!
 //! Encodes mesh geometry, UV layers, vertex colors, custom normals, vertex groups,
 //! empties, lights, parent hierarchies (object and bone parents: `parent_to_bone`), and IDProperties (custom object properties)
-//! into the binary `.blend` format understood by Blender 5.1.x.
+//! into the binary `.blend` format understood by Blender 5.1.x. Shader node trees and
+//! shared node groups: [`node_tree`]; struct layouts by field name: [`dna`].
 //!
 //! All layout constants (SDNA indices, struct sizes, field offsets) were extracted
 //! from a live Blender 5.1.1 instance and cross-checked against the bundled DNA1
@@ -18,6 +19,8 @@ pub mod action;
 pub mod armature;
 pub mod constraint;
 pub mod custom_normals;
+pub mod dna;
+pub mod node_tree;
 pub mod reader;
 pub mod shape_keys;
 mod idprop;
@@ -1858,12 +1861,8 @@ pub fn write_world_with_sky_shader(
         &build_bnode_socket(0, 0, "Vector", "Vector",
             1, 0x00c8u16 as i16, 1, 1, "NodeSocketVector", sky_vector_def_ptr, 0));
     {
-        let mut d = vec![0u8; BNSV_VECTOR_SIZE];
-        // subtype=0, value={0,0,0}, min=-FLT_MAX, max=+FLT_MAX, dims=3
-        write_f32(&mut d, 16, f32::from_bits(0xff7fffff));
-        write_f32(&mut d, 20, f32::from_bits(0x7f7fffff));
-        write_i32(&mut d, 24, 3);
-        write_block(out, b"DATA", SDNA_IDX_BNSV_VECTOR, sky_vector_def_ptr, 1, &d);
+        let value = node_tree::SocketValue::Vector([0.0; 3]).default_record().expect("a vector has a value");
+        value.write(out, b"DATA", sky_vector_def_ptr);
     }
     // SkyTexture.Color (RGBA out)
     write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, sky_color_out_ptr, 1,
@@ -1929,8 +1928,8 @@ pub fn write_light_gobo_node_tree(
     write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, ptrs);
 }
 
-/// `NodeTexImage` storage of a gobo Image Texture node.
-fn gobo_image_storage() -> Vec<u8> {
+/// `NodeTexImage` storage of an Image Texture node, with Blender's defaults.
+pub fn image_texture_storage() -> Vec<u8> {
     // Image Texture storage (1024 bytes).
     // NodeTexImage.iuser (ImageUser) starts at offset 960.
     // BKE_imageuser_default sets frames=100 (offset 972) and sfra=1 (offset 980).
@@ -1997,52 +1996,6 @@ fn write_gobo_image(out: &mut Vec<u8>, image_ptr: u64, image_name: &str, image_f
     write_block(out, b"DATA", SDNA_IDX_IMAGE_TILE, image_tile_ptr, 1, &build_image_tile());
 }
 
-
-
-
-
-
-fn write_vector_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 3]) {
-    let mut d = vec![0u8; BNSV_VECTOR_SIZE];
-    write_f32(&mut d, 4, value[0]);
-    write_f32(&mut d, 8, value[1]);
-    write_f32(&mut d, 12, value[2]);
-    write_f32(&mut d, 16, f32::from_bits(0xff7fffff));
-    write_f32(&mut d, 20, f32::from_bits(0x7f7fffff));
-    write_i32(&mut d, 24, 3);
-    write_block(out, b"DATA", SDNA_IDX_BNSV_VECTOR, ptr, 1, &d);
-}
-
-fn write_color_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 4]) {
-    let mut d = vec![0u8; BNSV_RGBA_SIZE];
-    for (idx, component) in value.iter().enumerate() {
-        write_f32(&mut d, idx * 4, *component);
-    }
-    write_block(out, b"DATA", SDNA_IDX_BNSV_RGBA, ptr, 1, &d);
-}
-
-
-fn write_node_link(
-    out: &mut Vec<u8>,
-    ptr: u64,
-    prev_ptr: u64,
-    next_ptr: u64,
-    from_node: u64,
-    to_node: u64,
-    from_socket: u64,
-    to_socket: u64,
-) {
-    let mut d = vec![0u8; BNODE_LINK_SIZE];
-    write_ptr(&mut d, 0, next_ptr);
-    write_ptr(&mut d, 8, prev_ptr);
-    write_ptr(&mut d, 16, from_node);
-    write_ptr(&mut d, 24, to_node);
-    write_ptr(&mut d, 32, from_socket);
-    write_ptr(&mut d, 40, to_socket);
-    write_i32(&mut d, 48, 2);
-    write_block(out, b"DATA", SDNA_IDX_BNODE_LINK, ptr, 1, &d);
-}
-
 fn build_bnode_socket(
     next_ptr: u64,
     prev_ptr: u64,
@@ -2070,7 +2023,6 @@ fn build_bnode_socket(
     write_ptr(&mut d, 0x190, link_ptr);
     d
 }
-
 
 /// Compress `.blend` bytes using Blender 5.x Zstandard format (alias of [`compress_blend_bytes`]).
 ///
@@ -2244,7 +2196,6 @@ pub fn set_object_modifiers_listbase(data: &mut Vec<u8>, first_ptr: u64, last_pt
     write_ptr(data, 656, first_ptr);
     write_ptr(data, 664, last_ptr);
 }
-
 
 #[cfg(test)]
 mod tests {

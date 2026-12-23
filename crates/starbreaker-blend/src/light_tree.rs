@@ -8,11 +8,13 @@
 //! area lights, with the Planar spot cone of `light_tree_cone.rs`) times the clip box ([`crate::LampClipBox`], built in
 //! `light_tree_clip.rs`) driving the Emission strength. Rule:
 //! `docs/engine-light-ambient-exposure-rule.md` section 2 "Cycles window" and
-//! "Light clip box". A small crate-private graph builder (`Graph`) lays out
-//! nodes, sockets and links. Node type numbers and Math / Vector Math operations
-//! were read from a Blender 5.3.1 save.
+//! "Light clip box". The nodes go through the shared writer
+//! ([`crate::node_tree`]); [`NodeTree::math`] is the Math node helper. Node type
+//! numbers and Math / Vector Math operations were read from a Blender 5.3.1 save.
 
 use super::*;
+use crate::dna::Record;
+use crate::node_tree::{NodeTree, SocketValue, NODE_DO_OUTPUT};
 
 /// Projector texture that colours the lamp's emission.
 pub struct LightGobo<'a> {
@@ -96,94 +98,8 @@ const MATH_DIVIDE: i16 = 3;
 const MATH_MAXIMUM: i16 = 13;
 pub(crate) const MATH_MULTIPLY_ADD: i16 = 36;
 const MATH_USE_CLAMP: i16 = 1;
-const NODE_DO_OUTPUT: u32 = 0x40;
 
-pub(crate) enum Kind {
-    Float(f32),
-    Color([f32; 4]),
-    Vector([f32; 3]),
-    Shader,
-}
-
-struct Socket {
-    ptr: u64,
-    default_ptr: u64,
-    identifier: &'static str,
-    name: &'static str,
-    kind: Kind,
-}
-
-struct Node {
-    ptr: u64,
-    name: String,
-    idname: &'static str,
-    node_type: i16,
-    custom1: i16,
-    custom2: i16,
-    flag: u32,
-    id_ptr: u64,
-    storage_ptr: u64,
-    location: [f32; 2],
-    inputs: Vec<Socket>,
-    outputs: Vec<Socket>,
-}
-
-struct Link {
-    ptr: u64,
-    from: (usize, usize),
-    to: (usize, usize),
-}
-
-#[derive(Default)]
-pub(crate) struct Graph {
-    nodes: Vec<Node>,
-    links: Vec<Link>,
-}
-
-impl Graph {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn node(
-        &mut self,
-        ptrs: &mut PtrAlloc,
-        name: &str,
-        idname: &'static str,
-        node_type: i16,
-        location: [f32; 2],
-        inputs: Vec<(&'static str, &'static str, Kind)>,
-        outputs: Vec<(&'static str, &'static str, Kind)>,
-    ) -> usize {
-        let ptr = ptrs.alloc();
-        let mut sockets = |specs: Vec<(&'static str, &'static str, Kind)>| {
-            specs
-                .into_iter()
-                .map(|(identifier, name, kind)| Socket {
-                    ptr: ptrs.alloc(),
-                    default_ptr: if matches!(kind, Kind::Shader) { 0 } else { ptrs.alloc() },
-                    identifier,
-                    name,
-                    kind,
-                })
-                .collect()
-        };
-        let inputs = sockets(inputs);
-        let outputs = sockets(outputs);
-        self.nodes.push(Node {
-            ptr,
-            name: name.to_string(),
-            idname,
-            node_type,
-            custom1: 0,
-            custom2: 0,
-            flag: 0x0001_0002,
-            id_ptr: 0,
-            storage_ptr: 0,
-            location,
-            inputs,
-            outputs,
-        });
-        self.nodes.len() - 1
-    }
-
+impl NodeTree {
     /// A Math node `op(a, b, c)`; the inputs are constants until linked.
     pub(crate) fn math(&mut self, ptrs: &mut PtrAlloc, label: &str, op: i16, clamp: bool, x: f32, values: [f32; 3]) -> usize {
         let idx = self.node(
@@ -193,117 +109,16 @@ impl Graph {
             SH_NODE_MATH,
             [x, -250.0],
             vec![
-                ("Value", "Value", Kind::Float(values[0])),
-                ("Value_001", "Value", Kind::Float(values[1])),
-                ("Value_002", "Value", Kind::Float(values[2])),
+                ("Value", "Value", SocketValue::Float(values[0])),
+                ("Value_001", "Value", SocketValue::Float(values[1])),
+                ("Value_002", "Value", SocketValue::Float(values[2])),
             ],
-            vec![("Value", "Value", Kind::Float(0.0))],
+            vec![("Value", "Value", SocketValue::Float(0.0))],
         );
-        self.nodes[idx].custom1 = op;
-        self.nodes[idx].custom2 = if clamp { MATH_USE_CLAMP } else { 0 };
+        let node = self.node_mut(idx);
+        node.custom1 = op;
+        node.custom2 = if clamp { MATH_USE_CLAMP } else { 0 };
         idx
-    }
-
-    /// Set the storage pointer of node `idx` (its storage block is written by the caller).
-    pub(crate) fn set_storage(&mut self, idx: usize, storage_ptr: u64) {
-        self.nodes[idx].storage_ptr = storage_ptr;
-    }
-
-    pub(crate) fn set_custom1(&mut self, idx: usize, custom1: i16) {
-        self.nodes[idx].custom1 = custom1;
-    }
-
-    pub(crate) fn link(&mut self, ptrs: &mut PtrAlloc, from: (usize, usize), to: (usize, usize)) {
-        self.links.push(Link { ptr: ptrs.alloc(), from, to });
-    }
-
-    fn write(&self, out: &mut Vec<u8>, lamp_ptr: u64, node_tree_ptr: u64) {
-        let first_ptr = |v: &[u64]| v.first().copied().unwrap_or(0);
-        let last_ptr = |v: &[u64]| v.last().copied().unwrap_or(0);
-        let node_ptrs: Vec<u64> = self.nodes.iter().map(|n| n.ptr).collect();
-        let link_ptrs: Vec<u64> = self.links.iter().map(|l| l.ptr).collect();
-
-        let mut d = vec![0u8; BNODE_TREE_SIZE];
-        write_id_name(&mut d, "NT", "Shader Nodetree");
-        write_i16(&mut d, 298, 0x0400); // ID_FLAG_EMBEDDED_DATA
-        write_ptr(&mut d, 416, lamp_ptr); // owner_id
-        write_cstr_fixed(&mut d, 432, 64, "ShaderNodeTree");
-        write_ptr(&mut d, 520, first_ptr(&node_ptrs));
-        write_ptr(&mut d, 528, last_ptr(&node_ptrs));
-        write_ptr(&mut d, 536, first_ptr(&link_ptrs));
-        write_ptr(&mut d, 544, last_ptr(&link_ptrs));
-        write_i32(&mut d, 552, 0); // NTREE_SHADER
-        write_block(out, b"DATA", SDNA_IDX_BNODE_TREE, node_tree_ptr, 1, &d);
-
-        for (i, node) in self.nodes.iter().enumerate() {
-            let prev = if i == 0 { 0 } else { node_ptrs[i - 1] };
-            let next = node_ptrs.get(i + 1).copied().unwrap_or(0);
-            let in_ptrs: Vec<u64> = node.inputs.iter().map(|s| s.ptr).collect();
-            let out_ptrs: Vec<u64> = node.outputs.iter().map(|s| s.ptr).collect();
-            let mut b = vec![0u8; BNODE_SIZE];
-            write_ptr(&mut b, 0x000, next);
-            write_ptr(&mut b, 0x008, prev);
-            write_ptr(&mut b, 0x010, first_ptr(&in_ptrs));
-            write_ptr(&mut b, 0x018, last_ptr(&in_ptrs));
-            write_ptr(&mut b, 0x020, first_ptr(&out_ptrs));
-            write_ptr(&mut b, 0x028, last_ptr(&out_ptrs));
-            write_cstr_fixed(&mut b, 0x030, 64, &node.name);
-            write_i32(&mut b, 0x070, i as i32 + 1); // identifier, unique in the tree
-            write_i32(&mut b, 0x074, node.flag as i32);
-            write_cstr_fixed(&mut b, 0x078, 64, node.idname);
-            write_i16(&mut b, 0x0c0, node.node_type);
-            write_i16(&mut b, 0x0c4, node.custom1);
-            write_i16(&mut b, 0x0c6, node.custom2);
-            write_ptr(&mut b, 0x0d8, node.id_ptr);
-            write_ptr(&mut b, 0x0e0, node.storage_ptr);
-            write_f32(&mut b, 0x100, node.location[0]);
-            write_f32(&mut b, 0x104, node.location[1]);
-            write_f32(&mut b, 0x108, 140.0);
-            write_f32(&mut b, 0x10c, 100.0);
-            write_block(out, b"DATA", SDNA_IDX_BNODE, node.ptr, 1, &b);
-
-            for (in_out, sockets) in [(1i16, &node.inputs), (2i16, &node.outputs)] {
-                for (j, s) in sockets.iter().enumerate() {
-                    let prev = if j == 0 { 0 } else { sockets[j - 1].ptr };
-                    let next = sockets.get(j + 1).map(|n| n.ptr).unwrap_or(0);
-                    let link = if in_out == 1 {
-                        self.links.iter().find(|l| l.to == (i, j)).map(|l| l.ptr).unwrap_or(0)
-                    } else {
-                        0
-                    };
-                    let limit = if in_out == 1 { 1 } else { 4095 };
-                    let (sock_type, flag, idname) = match s.kind {
-                        Kind::Float(_) => (0, 0x0040, "NodeSocketFloat"),
-                        Kind::Vector(_) => (1, 0x0044, "NodeSocketVector"),
-                        Kind::Color(_) => (2, 0x0044, "NodeSocketColor"),
-                        Kind::Shader => (3, 0x0044, "NodeSocketShader"),
-                    };
-                    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, s.ptr, 1,
-                        &build_bnode_socket(next, prev, s.identifier, s.name, sock_type, flag, limit, in_out,
-                            idname, s.default_ptr, link));
-                    match s.kind {
-                        Kind::Float(v) => {
-                            let mut f = vec![0u8; BNSV_FLOAT_SIZE];
-                            write_f32(&mut f, 4, v);
-                            write_f32(&mut f, 8, f32::MIN);
-                            write_f32(&mut f, 12, f32::MAX);
-                            write_block(out, b"DATA", SDNA_IDX_BNSV_FLOAT, s.default_ptr, 1, &f);
-                        }
-                        Kind::Color(v) => write_color_default(out, s.default_ptr, v),
-                        Kind::Vector(v) => write_vector_default(out, s.default_ptr, v),
-                        Kind::Shader => {}
-                    }
-                }
-            }
-        }
-
-        for (k, link) in self.links.iter().enumerate() {
-            let prev = if k == 0 { 0 } else { link_ptrs[k - 1] };
-            let next = link_ptrs.get(k + 1).copied().unwrap_or(0);
-            let (from, to) = (&self.nodes[link.from.0], &self.nodes[link.to.0]);
-            write_node_link(out, link.ptr, prev, next, from.ptr, to.ptr,
-                from.outputs[link.from.1].ptr, to.inputs[link.to.1].ptr);
-        }
     }
 }
 
@@ -320,7 +135,7 @@ pub fn write_light_node_tree(
     clip_box: Option<&crate::LampClipBox>,
     ptrs: &mut PtrAlloc,
 ) {
-    let mut g = Graph::default();
+    let mut g = NodeTree::default();
     let emission = g.node(
         ptrs,
         "Emission",
@@ -328,10 +143,10 @@ pub fn write_light_node_tree(
         SH_NODE_EMISSION,
         [-100.0, 0.0],
         vec![
-            ("Color", "Color", Kind::Color([1.0, 1.0, 1.0, 1.0])),
-            ("Strength", "Strength", Kind::Float(1.0)),
+            ("Color", "Color", SocketValue::Color([1.0, 1.0, 1.0, 1.0])),
+            ("Strength", "Strength", SocketValue::Float(1.0)),
         ],
-        vec![("Emission", "Emission", Kind::Shader)],
+        vec![("Emission", "Emission", SocketValue::Shader)],
     );
     let output = g.node(
         ptrs,
@@ -339,10 +154,10 @@ pub fn write_light_node_tree(
         "ShaderNodeOutputLight",
         SH_NODE_OUTPUT_LIGHT,
         [100.0, 0.0],
-        vec![("Surface", "Surface", Kind::Shader)],
+        vec![("Surface", "Surface", SocketValue::Shader)],
         vec![],
     );
-    g.nodes[output].flag |= NODE_DO_OUTPUT;
+    g.node_mut(output).flag |= NODE_DO_OUTPUT;
     g.link(ptrs, (emission, 0), (output, 0));
 
     // The shaded point in the lamp's frame, shared by the gobo and the clip box.
@@ -355,16 +170,14 @@ pub fn write_light_node_tree(
             "ShaderNodeTexImage",
             SH_NODE_TEX_IMAGE,
             [-300.0, 0.0],
-            vec![("Vector", "Vector", Kind::Vector([0.0; 3]))],
-            vec![("Color", "Color", Kind::Color([0.0; 4])), ("Alpha", "Alpha", Kind::Float(0.0))],
+            vec![("Vector", "Vector", SocketValue::Vector([0.0; 3]))],
+            vec![("Color", "Color", SocketValue::Color([0.0; 4])), ("Alpha", "Alpha", SocketValue::Float(0.0))],
         );
-        let storage_ptr = ptrs.alloc();
+        g.set_storage(ptrs, tex, Record::from_bytes("NodeTexImage", image_texture_storage()));
+        g.node_mut(tex).id_ptr = gobo.image_ptr;
         image_tile_ptr = ptrs.alloc();
-        g.nodes[tex].id_ptr = gobo.image_ptr;
-        g.nodes[tex].storage_ptr = storage_ptr;
-        write_block(out, b"DATA", SDNA_IDX_NODE_TEX_IMAGE, storage_ptr, 1, &gobo_image_storage());
         g.link(ptrs, (tex, 0), (emission, 0));
-        let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+        let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, ptrs));
         let uv = crate::light_tree_point::gobo_uv(&mut g, ptrs, point, gobo.spot_size);
         g.link(ptrs, uv, (tex, 0));
     }
@@ -373,21 +186,21 @@ pub fn write_light_node_tree(
     let mut factors: Vec<(usize, usize)> = Vec::new();
     match distance {
         Some(LightDistance::Punctual(w)) => {
-            let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+            let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, ptrs));
             let d = crate::light_tree_point::centre_distance(&mut g, ptrs, point);
             factors.push(punctual_window(&mut g, ptrs, w, d));
         }
         Some(LightDistance::Planar(w)) => {
             factors.push(planar_window(&mut g, ptrs, w));
             if let Some(cone) = &w.cone {
-                let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+                let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, ptrs));
                 factors.push(crate::light_tree_cone::cone_factor(&mut g, ptrs, point, cone));
             }
         }
         None => {}
     }
     if let Some(clip_box) = clip_box {
-        let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+        let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, ptrs));
         factors.push(crate::light_tree_clip::clip_box_factor(&mut g, ptrs, point, clip_box));
     }
     let strength = factors.into_iter().reduce(|acc, next| {
@@ -400,14 +213,14 @@ pub fn write_light_node_tree(
         g.link(ptrs, strength, (emission, 1));
     }
 
-    g.write(out, lamp_ptr, node_tree_ptr);
+    g.write_embedded(out, lamp_ptr, node_tree_ptr).expect("a lamp tree is fixed: its names fit and its links are valid");
     if let Some(gobo) = gobo.filter(|gobo| gobo.write_image_block) {
         write_gobo_image(out, gobo.image_ptr, gobo.image_name, gobo.image_filepath, image_tile_ptr);
     }
 }
 
 /// `phys(d) fade(d) (t d / rb)^2` of a punctual light, `d` = the centre distance `path`.
-fn punctual_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &LightWindow, path: (usize, usize)) -> (usize, usize) {
+fn punctual_window(g: &mut NodeTree, ptrs: &mut PtrAlloc, w: &LightWindow, path: (usize, usize)) -> (usize, usize) {
     let (rb, t, r, f) = (w.bulb_radius_m, w.attenuation_tweak, w.radius_m, w.fade_fraction);
     // g = t d/rb / (1 + t max(d/rb - 1, 0)); h = saturate((1 - d/R) / f); strength = (g h)^2
     let td = g.math(ptrs, "t d / rb", MATH_MULTIPLY, false, -1300.0, [0.0, t / rb, 0.0]);
@@ -433,7 +246,7 @@ fn punctual_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &LightWindow, path: (u
 }
 
 /// `saturate((1 - d/R) / f)^2` of a Planar light, `d` = Ray Length.
-fn planar_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &PlanarWindow) -> (usize, usize) {
+fn planar_window(g: &mut NodeTree, ptrs: &mut PtrAlloc, w: &PlanarWindow) -> (usize, usize) {
     let (r, f) = (w.radius_m, w.fade_fraction);
     let path = light_path(g, ptrs);
     let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
@@ -445,7 +258,7 @@ fn planar_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &PlanarWindow) -> (usize
 }
 
 /// A Light Path node with its Ray Length output only (socket 0).
-pub(crate) fn light_path(g: &mut Graph, ptrs: &mut PtrAlloc) -> usize {
+pub(crate) fn light_path(g: &mut NodeTree, ptrs: &mut PtrAlloc) -> usize {
     g.node(
         ptrs,
         "Light Path",
@@ -453,6 +266,6 @@ pub(crate) fn light_path(g: &mut Graph, ptrs: &mut PtrAlloc) -> usize {
         SH_NODE_LIGHT_PATH,
         [-1500.0, -250.0],
         vec![],
-        vec![("Ray Length", "Ray Length", Kind::Float(0.0))],
+        vec![("Ray Length", "Ray Length", SocketValue::Float(0.0))],
     )
 }

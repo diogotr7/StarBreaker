@@ -13,7 +13,8 @@
 //! Rule: `docs/engine-light-ambient-exposure-rule.md` section 1, "Planar lights".
 
 use super::*;
-use crate::light_tree::{Graph, MATH_MULTIPLY, MATH_MULTIPLY_ADD};
+use crate::light_tree::{MATH_MULTIPLY, MATH_MULTIPLY_ADD};
+use crate::node_tree::NodeTree;
 use crate::light_tree_point::{vector_math, VECTOR_MATH_DOT_PRODUCT, VECTOR_MATH_SUBTRACT};
 
 /// Blender `NodeVectorMathOperation` values (Blender 5.3.1).
@@ -53,7 +54,7 @@ impl PlanarCone {
 
 /// Add the cone factor of `point` (the shaded point in the lamp's frame) to `g`;
 /// returns its (node, socket).
-pub(crate) fn cone_factor(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize), cone: &PlanarCone) -> (usize, usize) {
+pub(crate) fn cone_factor(g: &mut NodeTree, ptrs: &mut PtrAlloc, point: (usize, usize), cone: &PlanarCone) -> (usize, usize) {
     let [hx, hy] = cone.half_size;
     let upper = vector_math(g, ptrs, "min(p, half size)", VECTOR_MATH_MINIMUM, [hx, hy, 0.0]);
     let closest = vector_math(g, ptrs, "closest point", VECTOR_MATH_MAXIMUM, [-hx, -hy, 0.0]);
