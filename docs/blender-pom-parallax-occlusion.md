@@ -99,7 +99,7 @@ grow independently without the mid-level swimming.
    bias resolution as the `:POM` relief: pass `None` (→ background), never a
    literal 0.5. `_wire_runtime_parallax`'s default `bias_value` is `None`.
 8. **Relief decal faces drawn as glass (jagged triangles at a lens edge).** A
-   relief-only POM decal face takes a clone of the nearest host face's material
+   relief-only MeshDecal POM face takes a clone of the nearest host face's material
    (`__host_relief_<key>`). A MeshDecal is a deferred decal: only opaque
    G-buffer surfaces get it, never a forward-drawn transparent one (glass,
    holograms: `templates.FORWARD_TRANSPARENT_FAMILIES`).

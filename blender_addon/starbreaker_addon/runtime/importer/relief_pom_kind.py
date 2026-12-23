@@ -1,29 +1,35 @@
 """Which Illum POM decals are relief-only: a multiply over the surface below (WOR-2435).
 
-An Illum ``%DECAL %PARALLAX_OCCLUSION_MAPPING`` material with no ``DECAL_OPACITY_MAP`` has a
-light-grey relief sheet in TexSlot1 (white faces, dark recesses) and its height map in
-TexSlot8. ``IllumDecalPS`` has two paths. The runtime flag ``%_RT_MULTIPLYBLEND``
+A relief decal has a light-grey relief sheet in TexSlot1 (white faces, dark recesses) and its
+height map in TexSlot8. ``IllumDecalPS`` has two paths. The runtime flag ``%_RT_MULTIPLYBLEND``
 (``RunTime.ext``, bit 0x80000000) selects ``MaterialAttribs_ForwardMultiplyBlend``: colour
 ``lerp(1, albedo, opacity)``, alpha 1, a multiply over the surface below, albedo only. With
-no flag it is an alpha-over (``Illum_ForwardRender``). The flag is not in the material: in
-the shader cache every gen mask of ``IllumDecalPS`` that has multiply permutations also has
-plain ones, and no ``MtlFlags`` bit tells the two apart, so the renderer sets it per draw.
+no flag it is an alpha-over (``Illum_ForwardRender``).
 
-This module takes the multiply for every decal of this kind. That is proven for the Vulture
-(``drak_vulture_alt_c.mtl`` ``ext_decal_pom``) by elimination: its sheet is white with grey
-detail and its opacity is binary (``DecalFalloff`` 0.0044), so an alpha-over would paint
-white patches over the paint, but in game the patches keep the paint colour and its metal.
-For other materials of the same signature (Carrack ``decal_pom_opaque`` and
-``decal_pom_blended``: same ``MtlFlags``, same gen mask) it is not proven. Open item:
-``docs/shader-graph-contract.md``.
+This module takes ``MtlFlags`` bit 0x20000000 as the material's choice of the multiply
+(WOR-3166). The name of the bit is not known and no frame capture shows the draw yet
+(WOR-2438), but in the materials of the fleet exports (22 Dec 2026):
 
-The multiply decal uses the multiply overlay (``relief_pom_overlay.py``) and the host
-clones (``relief_pom_host_binding.py``) of a relief-only MeshDecal POM
-(``BuildersMixin._mesh_decal_pom_is_control_only``), but its clone keeps the host's normal.
+- the decals that in-game shots show in the paint below them have it (the Constellation
+  ``decals_pom``, the Vulture ``ext_decal_pom``);
+- of the 2617 Illum materials with parallax that are no decal, 1 has it;
+- no printed text, logo, livery or dirt decal has it (engraved text on a relief sheet does:
+  the San'tok.yai ``Int_Decal_POM_dashboard_text``);
+- POM decals with a coloured sheet (the orange switches of the Herald's ``Buttons``) and
+  stitches with a thread colour in ``Diffuse`` do not have it, with two exceptions:
+  ``pom_thread`` of ``ORIG_85x_Int`` and ``thread_pom`` of ``orig_100i_interior`` (a coloured
+  sheet, a grey ``Diffuse``). They multiply too; in a render of the 85X seat the red thread
+  stays.
 
-An opacity map, a stencil, a blend layer or a tint/render-to-texture input makes TexSlot1
-colour art that blends by its own alpha (for example leather stitches): such a decal keeps
-its own surface.
+A stitch with a white ``Diffuse`` can have the bit or not, so do not tell a stitch by it.
+
+``DECAL_OPACITY_MAP`` says only that the sheet has a coverage alpha (WOR-3126).
+
+The multiply decal uses the multiply overlay (``relief_pom_overlay.py``): the pass multiplies
+the lit frame, so the face shows whatever surface is below it. It takes no host clone
+(``relief_pom_host_binding.py``), as a relief-only MeshDecal POM does (WOR-3166): the exporter
+takes no Illum surface as a host, so over one (most of a Herald's interior) a clone drew the
+material of another part, for example worn metal over the painted console.
 
 - ``illum_pom_payload_is_relief_only(payload)`` -> bool, from the submaterial JSON.
 """
@@ -32,8 +38,10 @@ from __future__ import annotations
 
 from typing import Any
 
+#: ``MtlFlags`` bit of a relief decal (see the module doc).
+MTL_FLAG_RELIEF_DECAL = 0x20000000
 #: StringGenMask tokens that make an Illum decal's TexSlot1 colour art, not a relief sheet.
-_COLOUR_ART_TOKENS = frozenset({"DECAL_OPACITY_MAP", "STENCIL_MAP", "BLENDLAYER"})
+_COLOUR_ART_TOKENS = frozenset({"STENCIL_MAP", "BLENDLAYER"})
 #: Texture roles that carry colour, coverage or tint of their own.
 _COLOUR_ART_ROLES = frozenset(
     {"decal_sheet", "opacity", "stencil", "tint_mask", "tint_palette_decal", "render_to_texture"}
@@ -41,9 +49,19 @@ _COLOUR_ART_ROLES = frozenset(
 _COLOUR_ART_VIRTUAL_INPUTS = frozenset({"$tintpalettedecal", "$rendertotexture"})
 
 
+def _mtl_flags(payload: dict[str, Any]) -> int:
+    """The material's authored ``MtlFlags``; 0 when the record does not have it."""
+    for attribute in payload.get("authored_attributes", []) or []:
+        if isinstance(attribute, dict) and attribute.get("name") == "MtlFlags":
+            return int(attribute.get("value") or 0)
+    return 0
+
+
 def illum_pom_payload_is_relief_only(payload: dict[str, Any]) -> bool:
     """True for an Illum POM decal whose diffuse is a relief multiplier (see the module doc)."""
     if str(payload.get("shader_family", "")).strip() != "Illum":
+        return False
+    if not _mtl_flags(payload) & MTL_FLAG_RELIEF_DECAL:
         return False
     flags = payload.get("decoded_feature_flags") or {}
     tokens = {str(t).strip().upper() for t in flags.get("tokens", []) or [] if str(t).strip()}

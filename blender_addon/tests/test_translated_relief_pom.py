@@ -36,6 +36,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SUBMATERIAL_JSON,
 )
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.relief_pom_host_foreign import _relief_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
     RELIEF_POM_MULTIPLY_MODE,
     relief_pom_multiply_overlay,
@@ -63,8 +64,8 @@ CONTROL_WITH_SOURCE_JSON = json.dumps(
         ],
     )
 )
-# An Illum ``%DECAL %PARALLAX_OCCLUSION_MAPPING`` decal with no opacity map: its TexSlot1 is a
-# light-grey relief sheet that the engine multiplies over the surface below
+# An Illum ``%DECAL %PARALLAX_OCCLUSION_MAPPING`` decal with the relief bit in ``MtlFlags``: its
+# TexSlot1 is a light-grey relief sheet that the engine multiplies over the surface below
 # (``IllumDecalPS`` with ``_RT_MULTIPLYBLEND``: ``lerp(1, albedo, opacity)``). TexSlot8 is
 # its height map (WOR-2435: the POM decal patches of the Vulture's hull paint).
 ILLUM_RELIEF_JSON = json.dumps(
@@ -82,21 +83,19 @@ ILLUM_RELIEF_JSON = json.dumps(
             {"slot": "TexSlot4", "role": "specular_support"},
             {"slot": "TexSlot8", "role": "height"},
         ],
+        "authored_attributes": [{"name": "MtlFlags", "value": "587235488"}, {"name": "Diffuse", "value": "1,1,1"}],
     }
 )
-# The same decal with a ``DECAL_OPACITY_MAP``: TexSlot1 is colour art that blends by its own
-# alpha (the leather stitches of a ship interior), not a relief multiplier.
-ILLUM_OPACITY_MAP_JSON = json.dumps(
-    dict(
-        json.loads(ILLUM_RELIEF_JSON),
-        decoded_feature_flags={
-            "tokens": ["NORMAL_MAP", "SPECULAR_MAP", "DECAL", "DECAL_OPACITY_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-            "has_decal": True,
-            "has_stencil_map": False,
-            "has_parallax_occlusion_mapping": True,
-        },
-    )
-)
+
+
+def illum_opacity_map_json(mtl_flags: int) -> str:
+    """The same decal with a ``DECAL_OPACITY_MAP`` and these ``MtlFlags``."""
+    record = json.loads(ILLUM_RELIEF_JSON)
+    record["decoded_feature_flags"]["tokens"].append("DECAL_OPACITY_MAP")
+    record["authored_attributes"][0]["value"] = str(mtl_flags)
+    return json.dumps(record)
+
+
 VISIBLE_JSON = json.dumps(
     {
         "shader_family": "MeshDecal",
@@ -362,22 +361,38 @@ class ReliefPomTintTests(base.TranslatedCase):
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
         self.assertTrue(importer._relief_pom_multiplies_host(material))
 
-    def test_an_illum_pom_decal_with_an_opacity_map_keeps_its_own_surface(self) -> None:
-        importer, material = self.relief_material(family="Illum", payload=ILLUM_OPACITY_MAP_JSON)
-        self.assertFalse(importer._relief_pom_multiplies_host(material))
+    def test_an_illum_relief_pom_decal_with_an_opacity_map_multiplies_the_host(self) -> None:
+        # WOR-3126: the bolts, seams and vents of the Constellations drew as white rectangles.
+        importer, material = self.relief_material(family="Illum", payload=illum_opacity_map_json(0x200000A0))
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_an_illum_pom_decal_without_the_relief_flag_keeps_its_own_surface(self) -> None:
+        # WOR-3166: a multiply took the orange off the Herald's switches (``Buttons``) and the
+        # white thread off the Mustang's seats (``Seat_Stitching``). Only ``MtlFlags`` tells them
+        # from a relief decal.
+        for name, flags in (("Buttons", 0x30000A0), ("Seat_Stitching", 0x80)):
+            with self.subTest(name):
+                importer, material = self.relief_material(family="Illum", payload=illum_opacity_map_json(flags))
+                self.assertFalse(importer._relief_pom_multiplies_host(material))
 
     def test_a_hand_port_illum_relief_pom_decal_is_not_a_multiply(self) -> None:
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON, translated=False)
         self.assertFalse(importer._relief_pom_multiplies_host(material))
 
-    def test_the_faces_of_an_illum_relief_pom_decal_bind_to_host_clones(self) -> None:
+    def test_an_illum_relief_pom_decal_keeps_its_overlay_and_takes_no_host_clone(self) -> None:
+        # WOR-3166: the exporter binds a decal face over an Illum surface to the nearest other
+        # material, so a clone drew the worn metal of another part over the Herald's console.
+        # The overlay multiplies whatever is really under the face, as the game does.
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
-        # Its split slots take the host clones like a MeshDecal POM (WOR-2511).
         bound = []
         importer._bind_split_pom_decal_slots = lambda obj, palette, slots, **kw: bound.append(list(slots)) or set()
-        obj = types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)])
-        importer._rebind_mesh_decal_for_host(obj, self.palette)
-        self.assertEqual(bound, [[(0, material)]])
+        slot = types.SimpleNamespace(material=material)
+        importer._rebind_mesh_decal_for_host(types.SimpleNamespace(material_slots=[slot]), self.palette)
+        self.assertEqual(bound, [])
+        self.assertIs(slot.material, material)
+        self.assertIsNone(_relief_decal(importer, material))
+        mesh_importer, mesh_decal = self.relief_material()
+        self.assertIs(_relief_decal(mesh_importer, mesh_decal), mesh_decal)
 
     def test_a_missing_data_relief_pom_keeps_its_material_and_removes_none(self) -> None:
         # WOR-1342: the SB_MissingData tree has no host inputs, so a clone of it could

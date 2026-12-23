@@ -20,10 +20,8 @@ corner values in the graph layers, and the ``starbreaker_decal_host_*`` layers h
 the graph layers (WOR-2511). The copied decal nodes build the decal tangent frame (normal map
 and POM UV frame) from the game tangent layer, not MikkTSpace (``relief_pom_game_tangent.py``,
 WOR-2618).
-An Illum relief POM decal (``relief_pom_kind.py``, WOR-2435) is drawn with ``_RT_MULTIPLYBLEND``:
-``IllumDecalPS`` then returns ``MaterialAttribs_ForwardMultiplyBlend``, the albedo only, and no
-G-buffer pass writes its normal. Its clone is built with ``blend_normal=False``: albedo as above,
-the host's normal unchanged.
+An Illum relief POM decal (``relief_pom_kind.py``) takes no clone: the game multiplies it over
+the lit surface below, which is the multiply overlay (WOR-3166).
 
 ``build_relief_pom_host_material`` fills a fresh copy of the host material. A material whose
 decal or host has no ``SB To Principled`` group is not built (False): the face keeps the
@@ -222,11 +220,8 @@ def _blend_decal_normal(nodes: Any, links: Any, normal_in: Any, decal_normal: An
     links.new(normal.outputs[0], normal_in)
 
 
-def build_relief_pom_host_material(
-    clone: bpy.types.Material, decal: bpy.types.Material, *, blend_normal: bool = True
-) -> bool:
-    """Make ``clone`` (a fresh copy of the host material) the decal face's material.
-    ``blend_normal=False`` keeps the host's normal (a multiply-blend decal: albedo only)."""
+def build_relief_pom_host_material(clone: bpy.types.Material, decal: bpy.types.Material) -> bool:
+    """Make ``clone`` (a fresh copy of the host material) the decal face's material."""
     tree = getattr(clone, "node_tree", None)
     decal_tree = getattr(decal, "node_tree", None)
     if tree is None or decal_tree is None:
@@ -270,8 +265,7 @@ def build_relief_pom_host_material(
     links.new(albedo.outputs[0], albedo_in)
 
     # Normal: the decal's over the host's, by coverage.
-    if blend_normal:
-        _blend_decal_normal(nodes, links, surface.inputs["Normal"], values["Normal"], coverage)
+    _blend_decal_normal(nodes, links, surface.inputs["Normal"], values["Normal"], coverage)
 
     # Drawn for camera rays where the decal covers; clear elsewhere.
     covered = nodes.new("ShaderNodeMath")

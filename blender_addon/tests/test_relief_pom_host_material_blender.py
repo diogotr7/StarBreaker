@@ -5,8 +5,7 @@ is not installed; ``BLENDER_BIN`` names the program). With one sun straight abov
 diffuse-only host, a lit pixel is ``albedo * cos * K``; the bare host pixel gives ``K``.
 Where the decal covers, the picture is the host's albedo (read at the host's UV) times the
 decal's (read at the decal's own UV), lit through the decal's normal. Where the decal's own
-alpha is 0, the host renders through. With ``blend_normal=False`` (an Illum multiply-blend
-decal, WOR-2435) the covered face is the same albedo lit through the host's normal.
+alpha is 0, the host renders through.
 A snap Blender has its own ``/tmp``: set ``TMPDIR`` to a folder under your home.
 """
 
@@ -59,17 +58,6 @@ class ReliefPomHostMaterialBlenderTests(unittest.TestCase):
 
     def test_uncovered_face_shows_the_host(self) -> None:
         self.assertLit("uncovered", self.report["uncovered"]["host_albedo"], 1.0)
-
-
-class ReliefPomHostAlbedoOnlyBlenderTests(ReliefPomHostMaterialBlenderTests):
-    """``blend_normal=False``: the covered face keeps the host's normal (``cos`` is 1)."""
-
-    PROBE_ARGS = ("albedo_only",)
-
-    def test_covered_face_keeps_the_host_normal(self) -> None:
-        covered = self.report["covered"]
-        albedo = [h * d for h, d in zip(covered["host_albedo"], self.report["decal_albedo"])]
-        self.assertLit("covered", albedo, 1.0)
 
 
 class ReliefPomHostGameTangentBlenderTests(ReliefPomHostMaterialBlenderTests):

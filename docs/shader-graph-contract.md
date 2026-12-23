@@ -600,23 +600,29 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   Both replace the host tint of WOR-854 (`SB_ReliefPOMHostTint`), which
   multiplied the decal's diffuse by one flat host colour and took a black
   channel as white.
-  An `Illum` `%DECAL` + POM decal with no opacity map, stencil, blend layer or
-  tint signal (`relief_pom_kind.py`, WOR-2435) is drawn as a multiply too. The
-  decoded `IllumDecalPS` selects the pass by the runtime flag
-  `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it the pass writes
-  `MaterialAttribs_ForwardMultiplyBlend`, `rgb = lerp(1, albedo, opacity)`,
-  albedo only; with no flag it is an alpha-over. So the host clone multiplies
-  the albedo and keeps the host's normal (`blend_normal=False`).
-  **Open:** no material value selects the flag. In the shader cache every
-  `IllumDecalPS` gen mask with multiply permutations also has plain ones, and
-  no `MtlFlags` bit separates the materials (0x8000 is the linked-glow bit in
-  Star Citizen, not CryEngine's forward-rendering bit). The multiply is proven
-  only for the Vulture `ext_decal_pom`, by elimination: a white sheet with a
-  binary opacity would paint white patches as an alpha-over, but in game the
-  patches keep the paint and its metal. Carrack `decal_pom_opaque` has the
-  same flags and gen mask as `decal_pom_blended` and the Vulture decal; which
-  pass draws it is not known. A GPU frame capture of the draw would close it.
-  An `Illum` POM decal with an opacity map keeps its own surface.
+  An `Illum` `%DECAL` + POM decal whose `MtlFlags` has bit 0x20000000, with no
+  stencil, blend layer or tint signal (`relief_pom_kind.py`, WOR-2435), is
+  drawn as a multiply too. The decoded `IllumDecalPS` selects the pass by the
+  runtime flag `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it
+  the pass writes `MaterialAttribs_ForwardMultiplyBlend`,
+  `rgb = lerp(1, albedo, opacity)`, albedo only, on the lit frame; with no flag
+  it is an alpha-over. So the decal keeps the camera-ray multiply overlay
+  (`relief_pom_overlay.py`) on every surface and takes no host clone
+  (WOR-3166). The exporter takes no `Illum` surface as a decal host, so over
+  one a clone drew the material of another part (the Herald's console in worn
+  metal).
+  The `MtlFlags` bit was found by comparing materials (WOR-3166). The decals
+  that in-game shots show in the paint below them have it: the Vulture
+  `ext_decal_pom` and the Constellation `decals_pom` (opacity map, white
+  sheet, WOR-3126). In the fleet exports of 22 Dec 2026, 1 of the 2617 `Illum`
+  parallax materials that are no decal has it, and no printed text, logo,
+  livery or dirt decal has it. POM decals with a coloured sheet (the Herald's
+  `Buttons`) and stitches with a thread colour in `Diffuse` do not have it,
+  with two exceptions: `pom_thread` of `ORIG_85x_Int` and `thread_pom` of
+  `orig_100i_interior` (a coloured sheet, a grey `Diffuse`), which multiply
+  too. A decal without the bit keeps its own surface.
+  **Open:** the name of the bit is not known, and no frame capture shows which
+  pass draws these decals (WOR-2438).
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or

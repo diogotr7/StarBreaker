@@ -51,8 +51,7 @@ def ensure_relief_pom_host_clone(importer: Any, decal: Any, host: Any) -> Any:
     # When no clone builds, None is returned and the split slot keeps the decal material
     # the refresh gave it (no face moves: the mesh stays linked), so it gets the overlay.
     clone = host.copy()
-    # An Illum relief POM is a multiply-blend decal: albedo only (WOR-2435).
-    if not build_relief_pom_host_material(clone, base, blend_normal=not importer._illum_pom_is_relief_only(base)):
+    if not build_relief_pom_host_material(clone, base):
         _remove(clone)
         return None
     if stale is not None:

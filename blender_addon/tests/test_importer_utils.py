@@ -665,7 +665,7 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
 
     NAME = "m:Decal_POM_A__host_relief_93ce2c70"
 
-    def _ensure(self, builds: bool, illum_relief: bool = False):
+    def _ensure(self, builds: bool):
         from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding
 
         meshes: list[list[Any]] = []
@@ -704,32 +704,15 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
             _decal_host_variant_was_issued = staticmethod(lambda *args: False)
             _set_decal_host_variant_identity = staticmethod(lambda *args: None)
             _issue_decal_host_variant = staticmethod(lambda clone: None)
-            _illum_pom_is_relief_only = staticmethod(lambda material: illum_relief)
-
-        blend_normals: list[bool] = []
-
-        def build(clone, decal, *, blend_normal=True):
-            blend_normals.append(blend_normal)
-            return builds
 
         saved_bpy, saved_build = binding.bpy, binding.build_relief_pom_host_material
         binding.bpy = types.SimpleNamespace(data=types.SimpleNamespace(materials=_Materials({self.NAME: stale})))
-        binding.build_relief_pom_host_material = build
+        binding.build_relief_pom_host_material = lambda clone, decal: builds
         try:
             clone = binding.ensure_relief_pom_host_clone(_Importer(), _Mat("m:Decal_POM_A"), _Mat("m:Panel_LF_Metal_A"))
         finally:
             binding.bpy, binding.build_relief_pom_host_material = saved_bpy, saved_build
-        self.blend_normals = blend_normals
         return clone, stale, other_mesh, removed
-
-    def test_mesh_decal_clone_blends_the_decal_normal(self) -> None:
-        self._ensure(builds=True)
-        self.assertEqual(self.blend_normals, [True])
-
-    def test_illum_relief_clone_keeps_the_host_normal(self) -> None:
-        # WOR-2435: IllumDecalPS with _RT_MULTIPLYBLEND returns the albedo only.
-        self._ensure(builds=True, illum_relief=True)
-        self.assertEqual(self.blend_normals, [False])
 
     def test_stale_clone_users_move_to_the_rebuilt_clone(self) -> None:
         clone, stale, other_mesh, removed = self._ensure(builds=True)

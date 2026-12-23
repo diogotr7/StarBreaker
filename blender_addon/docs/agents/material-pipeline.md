@@ -36,14 +36,16 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).
 - **POM decals** gate host-material tinting: decals with POM height
   inherit the host palette; flat MeshDecals do not. A translated relief-only
-  POM face draws a clone of its host face's material with the decal's diffuse and
+  MeshDecal POM face draws a clone of its host face's material with the decal's diffuse and
   normal in it (`importer/relief_pom_host_binding.py`, WOR-1388); the decal faces
   hold the host's UVs/colour, their own in `starbreaker_decal_*`. With no translated
   host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
-  A translated Illum DECAL+POM decal with no opacity map / stencil / tint signal is relief-only
-  too (`importer/relief_pom_kind.py`, WOR-2435; engine `IllumDecalPS` with `_RT_MULTIPLYBLEND`,
-  a per-draw flag that no material value gives). Its clone multiplies the albedo only and keeps
-  the host normal (`build_relief_pom_host_material(..., blend_normal=False)`).
+  A translated Illum DECAL+POM decal is relief-only when its `MtlFlags` has bit `0x20000000` and it
+  has no stencil / blend layer / tint signal (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). An
+  opacity map does not change that. It always keeps the multiply overlay and never takes a host
+  clone: the exporter takes no Illum surface as a host, so a clone could draw another part's
+  material. Without the bit the decal keeps its own surface. The bit was found by comparing
+  materials; no frame capture confirms it yet (WOR-2438).
   The clone's decal frame (normal map, POM UV frame) reads the game tangent layer
   `starbreaker_decal_tangent`, not MikkTSpace: half-float decal UVs give zero UV area, where
   MikkTSpace has no tangent (`importer/relief_pom_game_tangent.py`, WOR-2618).

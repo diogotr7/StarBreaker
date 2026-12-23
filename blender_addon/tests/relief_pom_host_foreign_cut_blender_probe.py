@@ -144,6 +144,9 @@ class Importer(BuildersMixin):
     def _relief_pom_multiplies_host(self, mat):
         return mat is not None and bool(mat.get("relief"))
 
+    def _illum_pom_is_relief_only(self, mat):
+        return False
+
     def _decal_host_variant_base_material(self, mat):
         return bpy.data.materials.get(self._decal_host_variant_base_name(mat), mat)
 

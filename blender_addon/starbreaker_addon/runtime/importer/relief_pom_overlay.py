@@ -9,16 +9,16 @@ yellow panel under them). The decoded ``MeshDecalZPassPS`` writes its own albedo
 and smoothness with ``SetGBufferBlending``; the blend state of ``technique DecalZPass`` that
 turns that into the game's result is not in the decoded source (shader-graph contract,
 "Blended decals"), so this module follows the render. An Illum relief POM decal
-(``relief_pom_kind.py``, WOR-2435) uses it too: the source shows the multiply path
-(``IllumDecalPS`` with the per-draw flag ``%_RT_MULTIPLYBLEND`` writes
-``lerp(1, albedo, opacity)``); which decals get that flag is proven only for the Vulture.
+(``relief_pom_kind.py``, WOR-2435) always draws this way: ``IllumDecalPS`` with the per-draw
+flag ``%_RT_MULTIPLYBLEND`` writes ``lerp(1, albedo, opacity)`` over the lit frame, so its
+faces need no host (WOR-3166).
 
 ``relief_pom_multiply_overlay`` replaces the surface of such a material: for a camera ray a
 Transparent BSDF whose colour is ``lerp(1, albedo, alpha * (1 - discard))``, so Cycles shows
 the host face under the decal multiplied by the decal's diffuse; every other ray passes through
 clear (no shadow, no second darkening of light that reaches the host through the decal). The
 decal's own normal is not drawn here. The decal's own surface stays on an inactive Material
-Output: a decal face over a host with a translated material draws a host clone instead
+Output: a MeshDecal face over a host with a translated material draws a host clone instead
 (``relief_pom_host_material.py``, WOR-1388), which copies the decal values from it. This
 overlay is the face's material when there is no such host.
 """

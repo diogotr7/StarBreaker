@@ -63,13 +63,15 @@ def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
 
 
 def _relief_decal(importer: Any, material: Any) -> Any:
-    """The relief POM decal that a slot material draws (the decal itself, or the decal of a
+    """The relief-only MeshDecal POM that a slot material draws (the decal itself, or the decal of a
     generated host variant: a relief clone, or the object-wide variant E2-Lite gives a decal
     slot after a rebuild), or None."""
     if material is None:
         return None
     if importer._material_is_decal_host_variant(material):
         material = importer._decal_host_variant_base_material(material)
+    if importer._illum_pom_is_relief_only(material):
+        return None  # its overlay multiplies whatever is below: no host (WOR-3166)
     return material if importer._relief_pom_multiplies_host(material) else None
 
 

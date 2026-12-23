@@ -13,8 +13,6 @@ layers. The probe builds the host clone for the decal faces (WOR-2511), lights
 the plane with one sun from straight above and renders a top view in Cycles. It writes the
 linear colour at decal A, decal B and a bare host point, with the albedos the host and decal
 layers give there, to the JSON file named after ``--``. All values are synthetic.
-A second argument ``albedo_only`` builds the clone with ``blend_normal=False`` (an Illum
-multiply-blend decal, WOR-2435): the covered face is then lit through the host's normal.
 A second argument ``tangent`` or ``bitangent`` (WOR-2618) makes the decal albedo
 ``0.5 + 0.5 * axis`` of its frame, read in a node group the way the emitters read it (a
 Tangent node, or a Normal Map node with the colour (0.5, 1, 0.5), on ``UVMap``). The decal
@@ -37,7 +35,6 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :]
 result_path = Path(ARGS[0])
-BLEND_NORMAL = "albedo_only" not in ARGS[1:]
 DECAL_UV = (0.5, 0.25)  # decal albedo = (0.5, 0.25, 0.5)
 DECAL_NORMAL = (0.6, 0.0, 0.8)  # cos to the sun = 0.8
 FRAME_AXIS = next((a for a in ARGS[1:] if a in ("tangent", "bitangent")), None)
@@ -156,7 +153,7 @@ mesh.materials.append(host)
 mesh.materials.append(decal)
 assert mesh.uv_layers.active.name == "UVMap" and mesh.uv_layers.active_render.name == "UVMap"
 clone = host.copy()
-assert build_relief_pom_host_material(clone, decal, blend_normal=BLEND_NORMAL), "host clone not built"
+assert build_relief_pom_host_material(clone, decal), "host clone not built"
 mesh.materials.append(clone)
 mesh.polygons[1].material_index = mesh.polygons[2].material_index = 2
 
@@ -213,7 +210,7 @@ result_path.write_text(
             "decal_albedo": [DECAL_UV[0], DECAL_UV[1], 0.5]
             if FRAME_AXIS is None
             else [0.5 + 0.5 * a for a in expected_axis()],
-            "cos": DECAL_NORMAL[2] if BLEND_NORMAL else 1.0,
+            "cos": DECAL_NORMAL[2],
             "covered": at(-1.0, 0.0),
             "uncovered": at(1.0, 0.0),
             "bare": at(0.0, 1.2),
