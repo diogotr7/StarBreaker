@@ -528,6 +528,7 @@ fn resolve_ports(
     children: &mut [LoadoutNode],
     inherited_selector: &str,
     authored_port_flags: &mut impl FnMut(&Record, &str, Option<&str>) -> (bool, Option<String>),
+    mesh_exists: &dyn Fn(&str) -> bool,
 ) {
     if children.is_empty() {
         return;
@@ -611,6 +612,16 @@ fn resolve_ports(
             &child.item_port_name,
             variant_fallback(&selectors[i], parent_is_vehicle, flags.as_deref()),
         ) {
+            if let Some(default) = child.geometry_path.as_deref()
+                && !mesh_exists(&m.geometry_path)
+                && mesh_exists(default)
+            {
+                log::info!(
+                    "  SubGeometry: {} tag='{}' names a missing mesh {}; keeping {default}",
+                    child.entity_name, m.tag, m.geometry_path
+                );
+                continue;
+            }
             log::debug!("  SubGeometry: {} tag='{}' -> {}", child.entity_name, m.tag, m.geometry_path);
             child.geometry_path = Some(m.geometry_path.clone());
             if !m.material_path.is_empty() { child.material_path = Some(m.material_path.clone()); }
@@ -668,6 +679,7 @@ fn resolve_ports(
             &mut child.children,
             selector,
             authored_port_flags,
+            mesh_exists,
         );
     }
 }
@@ -919,15 +931,18 @@ pub fn resolve_loadout_with_port_flags(
 ) -> LoadoutTree {
     resolve_loadout_with_vehicle_port_flags(idx, record, |parent, port, flags| {
         (false, authored_port_flags(parent, port, flags))
-    })
+    }, &|_| true)
 }
 
 /// Resolve with authored flags and vehicle boundaries. The callback returns
 /// whether the direct parent declares vehicle XML and its authored port flags.
+/// `mesh_exists` tells whether a DataCore geometry path has a file: a variant
+/// without one does not replace a default mesh that has one.
 pub fn resolve_loadout_with_vehicle_port_flags(
     idx: &EntityIndex,
     record: &Record,
     mut authored_port_flags: impl FnMut(&Record, &str, Option<&str>) -> (bool, Option<String>),
+    mesh_exists: &dyn Fn(&str) -> bool,
 ) -> LoadoutTree {
     let db = idx.db;
     let entity_name = db.resolve_string2(record.name_offset).to_string();
@@ -940,11 +955,11 @@ pub fn resolve_loadout_with_vehicle_port_flags(
             log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
             continue;
         }
-        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0));
+        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists));
     }
 
     // Resolve helper bone names from parent item port definitions
-    resolve_ports(idx, record, &mut children, "", &mut authored_port_flags);
+    resolve_ports(idx, record, &mut children, "", &mut authored_port_flags, mesh_exists);
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -1007,8 +1022,8 @@ pub fn resolve_manual_loadout_indexed(
     parent: &Record,
     entries: &[ManualLoadoutEntry],
 ) -> Vec<LoadoutNode> {
-    let mut nodes = manual_loadout_nodes(idx, entries, 0);
-    resolve_ports(idx, parent, &mut nodes, "", &mut |_, _, _| (false, None));
+    let mut nodes = manual_loadout_nodes(idx, entries, 0, &|_| true);
+    resolve_ports(idx, parent, &mut nodes, "", &mut |_, _, _| (false, None), &|_| true);
     nodes
 }
 
@@ -1016,6 +1031,7 @@ fn manual_loadout_nodes(
     idx: &EntityIndex,
     entries: &[ManualLoadoutEntry],
     depth: usize,
+    mesh_exists: &dyn Fn(&str) -> bool,
 ) -> Vec<LoadoutNode> {
     if depth >= MAX_LOADOUT_DEPTH {
         return Vec::new();
@@ -1041,8 +1057,12 @@ fn manual_loadout_nodes(
             continue;
         };
         let children = match &entry.children {
-            Some(nested) => manual_loadout_nodes(idx, nested, depth + 1),
-            None => resolve_loadout_indexed(idx, record).root.children,
+            Some(nested) => manual_loadout_nodes(idx, nested, depth + 1, mesh_exists),
+            None => {
+                resolve_loadout_with_vehicle_port_flags(idx, record, |_, _, _| (false, None), mesh_exists)
+                    .root
+                    .children
+            }
         };
         let (geometry_path, material_path) = idx.query_geometry_paths(record);
         let full_name = idx.db.resolve_string2(record.name_offset);
