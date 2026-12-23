@@ -8,7 +8,8 @@
 //! CDF exports synthesize a skeleton-backed NMC when merged skin attachments
 //! reference bone indices that the primary CGF's NMC does not cover.
 //! A `CA_BONE` part is placed by its CDF placement attributes
-//! (`super::bone_placement`) and rigidly bound to its bone.
+//! (`super::bone_placement`) and rigidly bound to its bone. The node offsets of
+//! each later part are baked into it before the merge (`bake_part_nodes`).
 //! Public types: `GeometryPart`, `ResolvedGeometry`.
 
 use starbreaker_datacore::error::QueryError;
@@ -300,7 +301,10 @@ fn load_geometry_parts(
             png_cache,
             use_model_bbox,
         ) {
-            Ok((mut extra_mesh, extra_mtl, _, _)) => {
+            Ok((mut extra_mesh, extra_mtl, _, part_nmc)) => {
+                if let Some(part_nmc) = &part_nmc {
+                    bake_part_nodes(&mut extra_mesh, &part_nmc.nodes);
+                }
                 match (materials.as_mut(), extra_mtl) {
                     (Some(materials), Some(extra_mtl)) => materials.add_part(&mut extra_mesh, &extra_mtl),
                     _ => log::warn!("  CDF part '{}': no material set, slots left as authored", part.path),
@@ -403,6 +407,33 @@ pub(crate) fn load_skeleton(
     Vec::new()
 }
 
+/// Move each submesh of a merged part from its own node's space into the part's
+/// model space. The merged mesh keeps only the first part's node table, so
+/// nothing places the nodes of a later part after the merge (WOR-3492).
+fn bake_part_nodes(mesh: &mut crate::Mesh, nodes: &[nmc::NmcNode]) {
+    let world = crate::nmc_world_matrices(nodes);
+    let node_matrix = |submesh: &crate::types::SubMesh| {
+        let world = world.get(submesh.node_parent_index as usize)?.as_ref()?;
+        Some(glam::Mat4::from_cols_array(&crate::gltf::mat3x4_to_gltf(world)))
+    };
+    if mesh.submeshes.iter().any(|s| node_matrix(s).is_some_and(|m| m != glam::Mat4::IDENTITY)) {
+        *mesh = transform_submeshes(mesh, |s| node_matrix(s).unwrap_or(glam::Mat4::IDENTITY));
+    }
+}
+
+/// `mesh` with each submesh moved by its own `matrix`. Submeshes no longer
+/// share vertices.
+fn transform_submeshes(mesh: &crate::Mesh, matrix: impl Fn(&crate::types::SubMesh) -> glam::Mat4) -> crate::Mesh {
+    let mut parts = mesh.submeshes.iter().enumerate().map(|(index, submesh)| {
+        let (mut part, _) = mesh.subset(&[index]);
+        part.transform(glam::Affine3A::from_mat4(matrix(submesh)));
+        part
+    });
+    let mut rebuilt = parts.next().unwrap_or_else(crate::Mesh::empty);
+    parts.for_each(|part| rebuilt.merge_from(part));
+    rebuilt
+}
+
 /// Move a CA_BONE attachment to its default-pose placement on its bone
 /// ([`BonePlacement::world`]) and bind it rigidly to that bone.
 fn transform_mesh_by_bone(mesh: &mut crate::Mesh, bone: &crate::skeleton::Bone, placement: &BonePlacement) {
@@ -429,20 +460,9 @@ pub(crate) fn rebase_mesh_submeshes_to_bone_space(
         return false;
     }
 
-    // Each submesh, moved into its bone's space, then concatenated.
-    let mut rebuilt: Option<crate::Mesh> = None;
-    for (index, submesh) in mesh.submeshes.iter().enumerate() {
-        let bone = &bones[submesh.node_parent_index as usize];
-        let (mut part, _) = mesh.subset(&[index]);
-        part.transform(glam::Affine3A::from_mat4(
-            bone_world_transform(bone).inverse(),
-        ));
-        match rebuilt.as_mut() {
-            Some(out) => out.merge_from(part),
-            None => rebuilt = Some(part),
-        }
-    }
-    let Some(mut rebuilt) = rebuilt else { return false };
+    let mut rebuilt = transform_submeshes(mesh, |submesh| {
+        bone_world_transform(&bones[submesh.node_parent_index as usize]).inverse()
+    });
     // Bone-space parts share no frame, so the model bbox is the bounds of the
     // rebased positions (as before); the dequantization bbox is unchanged.
     if let (Some(min), Some(max)) = (
