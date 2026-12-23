@@ -20,7 +20,7 @@ struct Consumers {
 
 fn fields(fields: &[FieldRule], material: &mut BTreeSet<String>, params: &mut BTreeSet<String>, layer: &mut BTreeSet<String>) {
     for field in fields {
-        for source in field.factors.iter().chain(field.zero_when.keys()) {
+        for source in field.sources() {
             if let Some(name) = source.strip_prefix("material.") { material.insert(name.into()); }
             if let Some(name) = source.strip_prefix("param.") { params.insert(name.into()); }
             if let Some(name) = source.strip_prefix("layer.") { layer.insert(name.into()); }

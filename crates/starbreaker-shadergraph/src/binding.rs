@@ -102,6 +102,12 @@ pub struct FieldRule {
     /// field that a mode of the layer turns off.
     #[serde(default)]
     pub zero_when: BTreeMap<String, f32>,
+    /// The tint of a diffuse colour of a layer, `layer.<attribute>.<index>`:
+    /// one more factor, which is 1 if the layer's `TintMode` is not 0 or 1
+    /// (WOR-2877; LIVE 5.0 `StarCitizen.exe`, `0x14066bd09` in the packer
+    /// `0x14066bc90`).
+    #[serde(default)]
+    pub diffuse_tint: Option<String>,
     /// The tint that the engine puts on a specular colour of a layer.
     #[serde(default)]
     pub metal_tint: Option<MetalTint>,
@@ -127,7 +133,8 @@ impl FieldRule {
     /// The names of all sources that the field can read.
     pub fn sources(&self) -> impl Iterator<Item = &str> {
         let tint = self.metal_tint.iter().flat_map(|t| [&*t.specular, &*t.tint, values::TINT_MODE, values::SHADING_MODEL]);
-        self.factors.iter().chain(self.zero_when.keys()).map(String::as_str).chain(tint)
+        let diffuse = self.diffuse_tint.iter().flat_map(|t| [&**t, values::TINT_MODE]);
+        self.factors.iter().chain(self.zero_when.keys()).map(String::as_str).chain(tint).chain(diffuse)
     }
 }
 
@@ -834,6 +841,9 @@ impl Table {
                 }
                 if f.metal_tint.is_some() && !(layer_word && f.component.is_some_and(|c| c < 3)) {
                     return Err(format!("{word}: the metal_tint of {} is for a colour component 0 to 2 of a layer word", f.name));
+                }
+                if f.diffuse_tint.as_ref().is_some_and(|t| !(layer_word && t.starts_with("layer."))) {
+                    return Err(format!("{word}: the diffuse_tint of {} is a layer.<attribute> in a layer word", f.name));
                 }
                 if f.encode == Encode::Half && f.width != 16 {
                     return Err(format!("{word}: a half float field has 16 bits"));

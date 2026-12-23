@@ -1,13 +1,13 @@
 //! Numeric source lookup and packed-field encoding for table bindings.
 //! `Source` preserves absence separately from invalid authored vectors so only
-//! missing data can use an absent or `if_missing` rule. [`metal_tint`] is the
-//! engine's tint of a layer's specular colour.
+//! missing data can use an absent or `if_missing` rule. [`diffuse_tint`] and
+//! [`metal_tint`] are the engine's tints of a layer's colours.
 
 use std::collections::BTreeMap;
 
 use super::{Encode, FieldRule, MetalTint, f32_to_half};
 
-/// The parameters of a layer material that select its tint ([`metal_tint`]).
+/// The parameters of a layer material that select its tint ([`diffuse_tint`], [`metal_tint`]).
 pub(super) const TINT_MODE: &str = "param.TintMode";
 pub(super) const SHADING_MODEL: &str = "param.ShadingModel";
 
@@ -64,6 +64,7 @@ pub(super) fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Source) -> Opt
         if let Some(constant) = &f.constant { v = constant.value; }
         // A rule can only make the field 0: a field that is 0 reads no mode.
         if v != 0.0 {
+            if let Some(tint) = &f.diffuse_tint { v *= diffuse_tint(tint, source)?; }
             if let (Some(rule), Some(component)) = (&f.metal_tint, f.component) {
                 v *= metal_tint(rule, usize::from(component), source)?;
             }
@@ -74,6 +75,17 @@ pub(super) fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Source) -> Opt
         out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
     }
     Some(out)
+}
+
+/// The factor of one component of a diffuse colour
+/// ([`FieldRule::diffuse_tint`]). `None`: a source that decides the factor
+/// has no value.
+fn diffuse_tint(tint: &str, source: &dyn Fn(&str) -> Source) -> Option<f32> {
+    let tint = source(tint).value();
+    // 1 is the factor with each mode, so it needs no mode (see `metal_tint`).
+    if tint == Some(1.0) { return tint }
+    let mode = source(TINT_MODE).value()?;
+    if mode == 0.0 || mode == 1.0 { tint } else { Some(1.0) }
 }
 
 /// The factor of one component of a specular colour ([`MetalTint`]). `None`:

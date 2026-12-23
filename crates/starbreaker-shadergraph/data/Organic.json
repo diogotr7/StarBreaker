@@ -27,9 +27,9 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "material.Diffuse.0",
-          "layer.TintColor.0"
-        ]
+          "material.Diffuse.0"
+        ],
+        "diffuse_tint": "layer.TintColor.0"
       },
       {
         "name": "Diff",
@@ -38,9 +38,9 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "material.Diffuse.1",
-          "layer.TintColor.1"
-        ]
+          "material.Diffuse.1"
+        ],
+        "diffuse_tint": "layer.TintColor.1"
       },
       {
         "name": "Diff",
@@ -49,9 +49,9 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "material.Diffuse.2",
-          "layer.TintColor.2"
-        ]
+          "material.Diffuse.2"
+        ],
+        "diffuse_tint": "layer.TintColor.2"
       },
       {
         "name": "DetailDiff",
@@ -190,9 +190,9 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "param.WearDiffuseColor.0",
-          "layer.WearTint.0"
-        ]
+          "param.WearDiffuseColor.0"
+        ],
+        "diffuse_tint": "layer.WearTint.0"
       },
       {
         "name": "WearDiff",
@@ -201,9 +201,9 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "param.WearDiffuseColor.1",
-          "layer.WearTint.1"
-        ]
+          "param.WearDiffuseColor.1"
+        ],
+        "diffuse_tint": "layer.WearTint.1"
       },
       {
         "name": "WearDiff",
@@ -212,9 +212,9 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "param.WearDiffuseColor.2",
-          "layer.WearTint.2"
-        ]
+          "param.WearDiffuseColor.2"
+        ],
+        "diffuse_tint": "layer.WearTint.2"
       },
       {
         "name": "DetailGloss",

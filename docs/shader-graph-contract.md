@@ -1554,6 +1554,13 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   A scan of the executable for direct calls found only these call sites, so
   these three tables have the rule. The scan does not see indirect calls.
   A layer with no tint value refuses the word only if the tint can change it.
+- **Diffuse tint of a layer (WOR-2877).** The same packer (`0x14066bd09`)
+  multiplies `Diff` by the layer's `TintColor`, and `WearDiff` by its
+  `WearTint`, only when the `TintMode` of the layer material is 0 or 1. With
+  each other mode the factor is 1. Mode 2 is "Specular only", so this agrees
+  with bit 2 of the palette word. The table field is `diffuse_tint`, in the
+  same three tables. A layer with a tint that is not 1 and no `TintMode`
+  refuses the word.
 - **Detail tiling of a layer (WOR-2861).** The same packer (`0x14066c04c`,
   `0x14066c051`) packs `DetailTiling` as `LayerTiling × UVTiling ×
   DetailTiling`, so the same three tables have the rule. The shaders do not
