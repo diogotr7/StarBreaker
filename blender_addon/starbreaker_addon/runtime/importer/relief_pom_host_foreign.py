@@ -10,8 +10,10 @@ This package pass runs after every object has its materials. One world-space ray
 the host triangles of every rendered object. From each relief POM face, the same rays as the
 exporter (down the face normal, up only when the ray down meets nothing, no further than the
 face's size; through a triangle that faces away from the decal, WOR-2657) find the first
-host. A face whose first host is another object's surface moves
-to a slot that draws the clone of that host material
+host. One addition: a decal stored just under a surface is drawn over it by the decal offset
+modifier, so that surface is its host when it is nearer than the one below (WOR-3163).
+A face whose first host is another object's surface moves to a slot that draws the clone of that
+host material
 (``relief_pom_host_binding.ensure_relief_pom_host_clone``), and its corners get that surface's
 values in the ``starbreaker_decal_host_*`` layers (``HOST_LAYER_NAMES``); its own values in the
 graph layers do not change. Faces over their own mesh, and faces no ray meets, keep the
@@ -36,7 +38,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..constants import PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS
+from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS
 from ..relief_pom_host import host_corner_values
 from . import relief_pom_host_binding as binding
 from .graph_emit import COLOR_ATTRIBUTE
@@ -138,35 +140,57 @@ def _points_inside(mesh: Any, faces: set[int]) -> dict[int, Any]:
     return {face: center for face, (_area, center) in best.items()}
 
 
-def _first_host(tree: Any, point: Any, normal: Any, reach: float) -> tuple[int, float] | None:
-    """(tree triangle, distance) of the first host under ``point``: down the normal, up only
-    when the ray down meets nothing, no further than ``reach``. A triangle that faces away
-    from the decal is the back of a surface, which the decal cannot blend over: the ray goes
-    on through it (WOR-2657: a door lock decal 30 um under its own host, with the back of
-    the airlock frame 19 mm below)."""
-    for direction in (-normal, normal):
-        start, gone = point, 0.0
-        while gone < reach:
-            location, hit_normal, index, distance = tree.ray_cast(start, direction, reach - gone)
-            if index is None:
-                break
-            gone += distance
-            if hit_normal.dot(normal) > 0.0:
-                return index, gone
-            start, gone = location + direction * _PAST_BACK_FACE, gone + _PAST_BACK_FACE
+def _first_host(tree: Any, point: Any, normal: Any, reach: float, lift: float = 0.0) -> tuple[int, float] | None:
+    """(tree triangle, distance) of the host of a decal point that is stored at ``point`` and
+    drawn ``lift`` above it: the first surface down the normal, or the one above when it is
+    nearer and the decal is drawn over it (WOR-3163). When nothing is below, the first one
+    above. No further than ``reach``."""
+    below = _first_front(tree, point, normal, -normal, reach)
+    return _first_front(tree, point, normal, normal, reach if below is None else min(lift, below[1])) or below
+
+
+def _first_front(tree: Any, point: Any, normal: Any, direction: Any, reach: float) -> tuple[int, float] | None:
+    """(tree triangle, distance) of the first triangle along ``direction`` that faces the
+    decal. One that faces away is the back of a surface, which the decal cannot blend over:
+    the ray goes on through it (WOR-2657: a door lock decal 30 um under its own host, with
+    the back of the airlock frame 19 mm below)."""
+    start, gone = point, 0.0
+    while gone < reach:
+        location, hit_normal, index, distance = tree.ray_cast(start, direction, reach - gone)
+        if index is None:
+            break
+        gone += distance
+        if hit_normal.dot(normal) > 0.0:
+            return index, gone
+        # A two-sided surface: its front lies on the back just met, and the step past
+        # that back would go past the front too (WOR-3163).
+        for _location, near_normal, near, _distance in tree.find_nearest_range(location, _PAST_BACK_FACE):
+            if near_normal.dot(normal) > 0.0:
+                return near, gone
+        start, gone = location + direction * _PAST_BACK_FACE, gone + _PAST_BACK_FACE
     return None
 
 
+def _decal_lift(obj: Any) -> float:
+    """How far above its stored faces the decal offset modifier draws a decal of ``obj``, in
+    its own space. The modifier, not the exporter's property: the offset sliders and the
+    template limit change only the modifier."""
+    modifier = obj.modifiers.get(DECAL_OFFSET_MODIFIER_NAME)
+    return modifier.strength if modifier is not None else 0.0
+
+
 def _face_rays(obj: Any, decal_faces: list[int]) -> Any:
-    """(face, point inside it, world normal, reach) of each decal face, world space."""
+    """(face, point inside it, world normal, reach, lift) of each decal face; reach and lift
+    (see ``_first_host``) in world units."""
     mesh = obj.data
     matrix = obj.matrix_world
     normal_matrix = matrix.to_3x3().inverted_safe().transposed()
     scale = max(abs(s) for s in matrix.to_scale())
+    lift = scale * _decal_lift(obj)
     mesh.calc_loop_triangles()
     for face, point in _points_inside(mesh, set(decal_faces)).items():
         polygon = mesh.polygons[face]
-        yield face, point, (normal_matrix @ polygon.normal).normalized(), scale * _face_size(mesh, polygon)
+        yield face, point, (normal_matrix @ polygon.normal).normalized(), scale * _face_size(mesh, polygon), lift
 
 
 def _faces_over_others(
@@ -175,8 +199,8 @@ def _faces_over_others(
     """Decal face -> (object number, loop triangle) of the first host under it, for the
     faces where that host is not on ``obj`` itself."""
     out: dict[int, tuple[int, int]] = {}
-    for face, point, normal, reach in _face_rays(obj, decal_faces):
-        hit = _first_host(tree, obj.matrix_world @ point, normal, reach)
+    for face, point, normal, reach, lift in _face_rays(obj, decal_faces):
+        hit = _first_host(tree, obj.matrix_world @ point, normal, reach, lift)
         if hit is not None and owners[hit[0]][0] != number:
             out[face] = owners[hit[0]][:2]
     return out
@@ -186,8 +210,8 @@ def _faces_across_others(
     tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int]
 ) -> dict[int, tuple[set[int], float]]:
     """Decal face -> (the other objects with a host under it, its decal-to-host gap in
-    ``obj``'s space) for each face whose sample points (the point inside it, and each corner
-    moved ``_CORNER_INSET`` of the way to that point) meet more than one host (object and
+    ``obj``'s space, from the stored face: the cut works on the stored mesh) for each face
+    whose sample points (the point inside it, and each corner moved ``_CORNER_INSET`` of the way to that point) meet more than one host (object and
     material slot), at least one on another object: two host materials of one other object
     have a border too (WOR-2637). A border that no sample point sees (a thin strip of another
     host across the middle of the face) does not cut it."""
@@ -195,9 +219,9 @@ def _faces_across_others(
     matrix = obj.matrix_world
     scale = max(abs(s) for s in matrix.to_scale())
     out: dict[int, tuple[set[int], float]] = {}
-    for face, point, normal, reach in _face_rays(obj, decal_faces):
+    for face, point, normal, reach, lift in _face_rays(obj, decal_faces):
         samples = [point] + [mesh.vertices[v].co.lerp(point, _CORNER_INSET) for v in mesh.polygons[face].vertices]
-        hits = [hit for p in samples if (hit := _first_host(tree, matrix @ p, normal, reach)) is not None]
+        hits = [hit for p in samples if (hit := _first_host(tree, matrix @ p, normal, reach, lift)) is not None]
         hosts = {(owners[index][0], owners[index][2]) for index, _distance in hits}
         objects = {obj_number for obj_number, _slot in hosts}
         if len(hosts) > 1 and objects - {number}:

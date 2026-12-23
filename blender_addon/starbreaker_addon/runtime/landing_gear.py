@@ -7,11 +7,12 @@ from dataclasses import dataclass, field
 from . import package_ops as ops
 from .constants import (
     PROP_ATTACHMENT_INSTANCE, PROP_ATTACHMENT_NODE, PROP_ATTACHMENT_OWNER, PROP_ENTITY_NAME,
-    PROP_LANDING_GEAR_INDEX,
+    PROP_LANDING_GEAR_INDEX, PROP_STOWED_HIDDEN,
 )
 from .mannequin_scopes import rig_scope_options, skeleton_key
 
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
+_LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
 
 
 @dataclass
@@ -49,6 +50,10 @@ class FlightPose:
     arm_updated_count: int = 0
     wing_clip: str | None = None
     wing_updated_count: int = 0
+    outrigger_clip: str | None = None
+    outrigger_updated_count: int = 0
+    ladder_clips: list[str] = field(default_factory=list)
+    ladder_updated_count: int = 0
 
 
 def _gear_assemblies(package, objects):
@@ -109,6 +114,20 @@ def _scoped_clip(package, clip, skeleton):
         if scoped:
             bones[key] = scoped
     return {**clip, "bones": bones}
+
+
+def _hide_stowed_gear(assemblies):
+    """Hide each stowed gear the game does not draw when it is up (``alwaysVisible`` false).
+
+    Some of it comes through the hull (Heartseeker). A mesh hidden for another reason is
+    left unmarked, so ``ops._show_stowed_gear`` does not show it."""
+    for gear in assemblies:
+        if gear.always_visible is not False:
+            continue
+        for obj in gear.geometry:
+            if not obj.hide_render:
+                obj.hide_render = obj.hide_viewport = True
+                obj[PROP_STOWED_HIDDEN] = True
 
 
 def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGearPose:
@@ -208,6 +227,8 @@ def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGear
         result.updated_count = 0
         for gear in assemblies:
             gear.updated_count = 0
+    elif state == "stowed":
+        _hide_stowed_gear(assemblies)
     # The generic clip map replays clips across the package. A scope pose
     # cannot be represented there because the same clip may use two endpoints.
     root[ops._ANIMATION_MODES_PROP] = "{}"
@@ -287,6 +308,22 @@ def _find_wing_deploy(clips):
     return None, None
 
 
+def _find_outrigger_retract(clips):
+    """The clip that pulls in a ground vehicle's support legs (Centurion, Ballista), which
+    rest with their feet out. Found by name: its fragment has no Deploy or Retract tag."""
+    return next((clip for clip in clips if {"outrigger", "retract"} <= set(_words(clip["name"]).split())), None)
+
+
+def _ladder_closes(clips):
+    """``(clip, record)`` of each fragment that folds a cockpit ladder of the ship itself.
+    Some ships (Mustang) rest with it down. The record says if the clip plays in reverse."""
+    return [
+        (clip, record) for clip in clips if not clip.get("owner_entity") for record in clip.get("fragments", ())
+        if record.get("fragment", "").casefold() in _LADDER_FRAGMENTS
+        and "close" in {tag.casefold() for tag in record.get("frag_tags", ())}
+    ]
+
+
 def _is_fitted(root, clip):
     """False when the clip has bones and the package has none of them: its item is not in
     the loadout (the MPUV's arm). A clip without bones is broken data, so it stays an error."""
@@ -297,11 +334,12 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, then the mining arm in, then the wings out.
+    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in, ladder folded.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm or a wing clip skips that step. If any step fails, the ship
-    returns to bind and this raises. ``apply_landing_gear_pose(..., "bind")`` resets.
+    without a fitted arm, a wing clip, an outrigger clip or a ladder fragment skips that step.
+    If any step fails, the ship returns to bind and this raises.
+    ``apply_landing_gear_pose(..., "bind")`` resets.
     """
     def layer(what, clip, record, mode):
         updated = ops._apply_animation_mode_for_clip(
@@ -327,6 +365,13 @@ def apply_flight_pose(context, root) -> FlightPose:
         if wings:
             result.wing_updated_count = layer("wings", wings, record, "snap_last")
             result.wing_clip = wings["name"]
+        legs = _find_outrigger_retract(clips)
+        if legs:
+            result.outrigger_updated_count = layer("support legs", legs, None, "snap_last")
+            result.outrigger_clip = legs["name"]
+        for ladder, record in _ladder_closes(clips):
+            result.ladder_updated_count += layer("ladder", ladder, record, "snap_last")
+            result.ladder_clips.append(ladder["name"])
     except Exception:
         ops._restore_bind_pose(root)
         raise

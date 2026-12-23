@@ -611,6 +611,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   (WOR-3166). The exporter takes no `Illum` surface as a decal host, so over
   one a clone drew the material of another part (the Herald's console in worn
   metal).
+  The graph also multiplies its albedo by the RGB of the vertex colour. The
+  overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
+  Storm's studded pad has (1, 0, 1) and is neutral grey in the game, and other
+  decals of this kind hold blue, cyan or black there, so it is a mask.
   The `MtlFlags` bit was found by comparing materials (WOR-3166). The decals
   that in-game shots show in the paint below them have it: the Vulture
   `ext_decal_pom` and the Constellation `decals_pom` (opacity map, white
@@ -1784,9 +1788,9 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     for nonzero emission with the material's values and representative
     samples. A screen that fails that check gets the `runtime_value`
     diagnostic. When the slot is `$RenderToTexture`, the image belongs to
-    the object and not to the material: the graph stays, and the diagnostic
-    applies only to an object with a UI (`ui_image_missing_data` in
-    `docs/decomposed-export-contract.md`). An object with no UI reads a
+    the object and not to the material: every object keeps the graph
+    (dark glass), and the diagnostic is only reported, for an object with a
+    UI (`ui_image_missing_data` in `docs/decomposed-export-contract.md`). An object with no UI reads a
     target with all channels 0, which no glow can light.
   - Historical `TexMod` matrix refusals (55): WOR-987 replaces the global
     matrix with per-slot static matrices; animated matrices remain unavailable.

@@ -6609,6 +6609,7 @@ fn apply_channel_owner_restamp(
             Some(ChannelOwner::Conflicting) | None => {}
         }
     });
+    clips.iter_mut().for_each(crate::animation::rig_sources::realign_channel_sources);
     restamped
 }
 
@@ -6693,6 +6694,49 @@ mod tests {
         assert!(bones["0x00000005"].get("source_node_name").is_none());
         // Already-named channel: untouched.
         assert_eq!(bones["0x00000004"]["source_node_name"], "already");
+    }
+
+    #[test]
+    fn a_restamped_channel_moves_its_source_record_to_the_owning_rig() {
+        let hull = |frames: u64| serde_json::json!({"skeleton_path": "Ship\\Hull.cga", "fps": 30, "frame_count": frames});
+        let foot = serde_json::json!({"skeleton_path": "Data/Ship/Foot.chr", "fps": 30, "frame_count": 40});
+        let on_hull = serde_json::json!({"source": 0, "source_skeleton_path": "Ship/Hull.cga"});
+        let own_foot = serde_json::json!({"source": 1, "source_skeleton_path": "ship/foot.chr", "source_node_name": "toe"});
+        let mut clips = vec![
+            // Every channel belongs to the foot: the hull plays nothing in this clip.
+            serde_json::json!({"sources": [hull(40)], "bones": {"0x2": on_hull, "0x3": [on_hull]}}),
+            // One channel stays on the hull.
+            serde_json::json!({"sources": [hull(40)], "bones": {"0x2": on_hull, "0x9": on_hull}}),
+            // The foot already has an equal record of its own, spelt differently.
+            serde_json::json!({"sources": [hull(40), {"skeleton_path": "Ship\\Foot.chr", "fps": 30, "frame_count": 40}],
+                "bones": {"0x2": on_hull, "0x4": own_foot}}),
+            // The foot's own animation has another length, so the timing stays apart.
+            serde_json::json!({"sources": [hull(70), foot], "bones": {"0x2": on_hull, "0x4": own_foot}}),
+            // A clip that was not merged has no `sources`, and gets none.
+            serde_json::json!({"bones": {"0x2": {}}}),
+        ];
+        let owner = |name: &str| ChannelOwner::Unique {
+            node_name: name.to_string(),
+            source_path: "Data/Ship/Foot.chr".to_string(),
+        };
+        let owners = std::collections::HashMap::from([(2u32, owner("heel")), (3u32, owner("arch"))]);
+        apply_channel_owner_restamp(&mut clips, &owners);
+
+        assert_eq!(clips[0]["sources"], serde_json::json!([foot]));
+        assert_eq!((&clips[0]["bones"]["0x2"]["source"], &clips[0]["bones"]["0x3"][0]["source"]), (&0.into(), &0.into()));
+
+        assert_eq!(clips[1]["sources"], serde_json::json!([hull(40), foot]));
+        assert_eq!((&clips[1]["bones"]["0x9"]["source"], &clips[1]["bones"]["0x2"]["source"]), (&0.into(), &1.into()));
+
+        assert_eq!(clips[2]["sources"].as_array().unwrap().len(), 1);
+        assert_eq!((&clips[2]["bones"]["0x2"]["source"], &clips[2]["bones"]["0x4"]["source"]), (&0.into(), &0.into()));
+
+        let mut long_foot = foot.clone();
+        long_foot["frame_count"] = 70.into();
+        assert_eq!(clips[3]["sources"], serde_json::json!([foot, long_foot]));
+        assert_eq!((&clips[3]["bones"]["0x4"]["source"], &clips[3]["bones"]["0x2"]["source"]), (&0.into(), &1.into()));
+
+        assert!(clips[4].get("sources").is_none());
     }
 
     #[test]

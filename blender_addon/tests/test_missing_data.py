@@ -22,6 +22,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 )
 from starbreaker_addon.runtime.importer import missing_data  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.templates import template_plan_for_submaterial  # noqa: E402
 
 
 class MissingDataTests(base.TranslatedCase):
@@ -59,21 +60,33 @@ class MissingDataTests(base.TranslatedCase):
         self.assertEqual(len(groups), 1)
         return groups[0]
 
-    def test_a_screen_with_no_glow_is_missing_data_only_for_an_object_with_a_ui(self):
+    def test_a_screen_with_no_glow_keeps_its_graph_and_is_reported_only_for_an_object_with_a_ui(self):
         # WOR-2761: the graph is right for a render target with no UI (all channels 0).
+        # WOR-3226: an object with a UI keeps the graph too (dark glass, not magenta) and the warning.
         raw = self.record(samples.constants()).raw
         missing = {"cause": "runtime_value", "reason": "no emission with the values of the material: x"}
         raw["shader_graph"][missing_data.UI_MISSING_DATA_FIELD] = missing
         record = SubmaterialRecord.from_value({**raw, "submaterial_name": "screen", "index": 6})
         with_ui = missing_data.submaterial_for_ui_object(record)
         self.assertEqual((with_ui.index, with_ui.raw["missing_data"]), (6, missing))
-        self.assertNotIn("shader_graph", with_ui.raw)
-        self.assertIn("shader_graph", record.raw)  # the record of the other objects is not changed
+        self.assertEqual(with_ui.raw["shader_graph"], record.raw["shader_graph"])
+        self.assertNotIn("missing_data", record.raw)  # the record of the other objects is not changed
+        plain = self.importer()
+        self.assertEqual(self.managed(plain, record.raw)[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
+        self.assertEqual(plain.translation_report()["missing_data"], {})
         importer = self.importer()
-        self.assertEqual(self.managed(importer, record.raw)[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
-        lit = self.managed(importer, with_ui.raw)
-        self.assertEqual(lit[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
-        self.assertIn("runtime_value", self.group_of(lit).label)
+        material = self.managed(importer, with_ui.raw)
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
+        warning = ({"runtime_value": 1}, {"runtime_value": f"surface: {missing['reason']}"})
+        report = importer.translation_report()
+        self.assertEqual((report["missing_data"], report["missing_data_examples"]), warning)
+        # A refresh that keeps the material gives the same warning.
+        again = self.importer()
+        kept = SubmaterialRecord.from_value({**with_ui.raw, "shader_family": "Synthetic",
+                                             "submaterial_name": "surface", "activation_state": "active"})
+        self.assertFalse(again._material_source_is_stale(material, kept, None))
+        report = again.translation_report()
+        self.assertEqual((report["missing_data"], report["missing_data_examples"]), warning)
 
     def test_a_graph_with_no_condition_is_the_same_record_for_each_object(self):
         record = self.record(samples.constants())
@@ -207,6 +220,43 @@ class MissingDataTests(base.TranslatedCase):
             "DistanceClouds", "DistanceNebula", "VolumeObject", "Ping", "PingCIG", "MeshDataDebug",
             "SdfDebugDraw", "ReferenceImage", "UpscaleHalfRes", "",
         }))
+
+    def test_a_vfx_transparent_surface_is_blended_with_the_opacity_and_diffuse_of_its_file(self):
+        # WOR-3278: an opaque plan showed the raw noise texture of the Railen's cargo air shields.
+        class Importer(base.Importer, BuildersMixin, base.MaterialsMixin):
+            def _roughness_group_source_socket(self, *args, **kwargs):
+                return None
+
+            def _image_node(self, nodes, image_path, **kwargs):
+                if image_path is None:
+                    return None
+                made = [n for n in nodes if n.bl_idname == "ShaderNodeTexImage"]
+                return made[0] if made else nodes.new("ShaderNodeTexImage")
+
+        record = SubmaterialRecord.from_value({
+            "shader_family": "VFX_Transparent", "submaterial_name": "shield", "activation_state": "active",
+            "alpha_config": {"opacity": 0.25}, "emissive": {"strength": 0.5},
+            "authored_attributes": [{"name": "Diffuse", "value": "0.5,0.25,1"}],
+            "texture_slots": [{"slot": "TexSlot1", "role": "base_color", "export_path": "synthetic_noise.png"}],
+        })
+        plan = template_plan_for_submaterial(record)
+        self.assertEqual((plan.template_key, plan.blend_method, plan.uses_alpha), ("effects", "BLEND", True))
+        material = fake_nodes.Material("synthetic shield")
+        Importer(self.root)._build_principled_material(material, record, None, plan)
+        nodes = material.node_tree.nodes
+        surface = next(n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+        texture = next(n for n in nodes if n.bl_idname == "ShaderNodeTexImage")
+
+        def factor(input_name, texture_output):
+            """The node that multiplies the texture into the input, and its other operand."""
+            node = surface.inputs[input_name].links[0].from_node
+            self.assertEqual(node.operation, "MULTIPLY")
+            self.assertIs(node.inputs[0].links[0].from_socket, texture.outputs[texture_output])
+            return node.inputs[1].default_value
+
+        self.assertEqual(tuple(factor("Base Color", "Color")), (0.5, 0.25, 1.0))
+        self.assertEqual(factor("Alpha", "Alpha"), 0.25)
+        self.assertEqual(surface.inputs["Emission Strength"].default_value, 0.5)
 
     def test_a_refused_layer_blend_v2_material_gets_the_shared_group(self):
         # WOR-1113: LayerBlend_V2 is retired; with no graph it never reaches the hand-made layered shader.

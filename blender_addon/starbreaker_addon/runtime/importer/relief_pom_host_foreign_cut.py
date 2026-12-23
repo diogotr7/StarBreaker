@@ -268,7 +268,10 @@ def cut_at_foreign_borders(obj: Any, across: dict[int, tuple[set[int], float]], 
     faces = {index: bm.faces[index] for index in across}
     others = set().union(*(numbers for numbers, _band in across.values()))
     wanted = {index: numbers for index, (numbers, _band) in across.items()}
-    height = max(band for _numbers, band in across.values())
+    # As high as ``_cut_once`` accepts: with an even gap a wall of the bare band only touches the face.
+    height = max(
+        band + _on_boundary_tolerance(faces[index], _face_size(faces[index])) for index, (_numbers, band) in across.items()
+    )
     chains = _chains(obj, others, meshes, host_slots, faces, wanted, height, cache)
     layer = None
     if chains and mesh.has_custom_normals:

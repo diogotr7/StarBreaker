@@ -21,6 +21,13 @@ decal's own normal is not drawn here. The decal's own surface stays on an inacti
 Output: a MeshDecal face over a host with a translated material draws a host clone instead
 (``relief_pom_host_material.py``, WOR-1388), which copies the decal values from it. This
 overlay is the face's material when there is no such host.
+
+The RGB of the mesh's vertex colour does not tint an Illum relief decal (WOR-3260). The graph
+multiplies the albedo by it, but the studded pad of the Storm (``Decal_POM_Int``) has vertex
+colour (1, 0, 1) and is neutral grey in the game. In the fleet exports (23 Dec 2026) 54 Illum
+relief decals that read it have coloured corners, nearly all blue, magenta or cyan at full
+strength: masks, not paint. The vertex alpha still counts, as part of the opacity. A MeshDecal
+keeps the RGB: a few of its stitches and buttons have colours that no in-game shot has checked.
 """
 
 from __future__ import annotations
@@ -29,7 +36,10 @@ from typing import Any
 
 import bpy
 
+from ..constants import PROP_SHADER_FAMILY
 from ..node_utils import _output_socket
+from .graph_emit import COLOR_ATTRIBUTE
+from .layer_group_copy import layer_group_copy
 from .to_principled import TO_PRINCIPLED_PREFIX
 
 #: Value of ``PROP_MESH_DECAL_MATERIAL_MODE`` on a material built by this module.
@@ -37,6 +47,9 @@ RELIEF_POM_MULTIPLY_MODE = "relief_pom_multiply_v1"
 PROP_MESH_DECAL_MATERIAL_MODE = "starbreaker_mesh_decal_material_mode"
 #: Label of the inactive Material Output that keeps the decal's own surface.
 DECAL_SURFACE_OUTPUT_LABEL = "Decal surface (for host clones)"
+
+#: Suffix of a node group copy that takes the vertex colour's RGB as white.
+WHITE_VERTEX_GROUP_SUFFIX = " (white vertex colour)"
 
 
 def _source(socket: Any) -> Any:
@@ -50,6 +63,37 @@ def _feed(links: Any, socket_from: Any, socket_to: Any, value: Any) -> None:
         links.new(socket_from, socket_to)
     else:
         socket_to.default_value = value
+
+
+def _is_tinting_read(node: Any) -> bool:
+    return (
+        node.bl_idname == "ShaderNodeVertexColor"
+        and node.layer_name == COLOR_ATTRIBUTE
+        and node.outputs["Color"].is_linked
+    )
+
+
+def _reads_vertex_rgb(tree: Any) -> bool:
+    return any(
+        _is_tinting_read(node)
+        or (node.bl_idname == "ShaderNodeGroup" and node.node_tree is not None and _reads_vertex_rgb(node.node_tree))
+        for node in tree.nodes
+    )
+
+
+def _whiten_vertex_rgb(tree: Any, node: Any) -> None:
+    """Feed white where ``node`` feeds the vertex colour's RGB; its alpha links stay."""
+    if node.bl_idname == "ShaderNodeGroup" and node.node_tree is not None:
+        group = layer_group_copy(node.node_tree, WHITE_VERTEX_GROUP_SUFFIX, _reads_vertex_rgb, _whiten_vertex_rgb)
+        if group is not node.node_tree:
+            node.node_tree = group
+    elif _is_tinting_read(node):
+        white = tree.nodes.new("ShaderNodeRGB")
+        white.label = "Vertex colour not used (WOR-3260)"
+        white.location = node.location
+        white.outputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+        for link in list(node.outputs["Color"].links):
+            tree.links.new(white.outputs[0], link.to_socket)
 
 
 def relief_pom_multiply_overlay(material: bpy.types.Material) -> bool:
@@ -77,6 +121,9 @@ def relief_pom_multiply_overlay(material: bpy.types.Material) -> bool:
     albedo_in, alpha_in, discard_in = (surface.inputs.get(name) for name in ("Albedo", "Alpha", "Discard"))
     if albedo_in is None or alpha_in is None:
         return False
+    if material.get(PROP_SHADER_FAMILY) == "Illum":
+        for node in list(nodes):
+            _whiten_vertex_rgb(tree, node)
 
     # Coverage: the opacity of the decal, as the group's opacity (alpha * (1 - discard)).
     keep = nodes.new("ShaderNodeMath")

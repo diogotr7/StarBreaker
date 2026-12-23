@@ -52,6 +52,13 @@ sidecars, 366 PNGs and 63 animation sidecars.
 
 ### Missing loadout classes
 
+Every export applies the built-in repairs in
+`crates/starbreaker-datacore/data/loadout_repairs.json`: a surviving class for a
+class that the game data no longer has, and an item for a hull port that the
+loadout does not name. An entry that the archive does not need, or whose
+replacement is absent, is skipped and logged.
+
+`--loadout-aliases` overrides the built-in entries for the same class or port.
 `entity export --loadout-aliases <file.json>` accepts an object with
 `archive_build_id`, `entity` (the full DataCore record name), and an
 `aliases` array. Use the selected P4K directory ID (`directory-sha256:…`)
@@ -63,7 +70,7 @@ The alias keeps the parent loadout's port and nested entries.
 
 An optional `additions` array attaches an item to a hull port that the entity's
 loadout does not name. Each entry supplies `port` (the hull node name), `class`
-(a short DataCore class name) and `evidence` (why the item belongs there). An
+(a short DataCore class name, not the entity itself) and `evidence` (why the item belongs there). An
 addition is inferred, not game data: a port that the loadout fills keeps the
 loadout's item. Keep the JSON with the export command to reproduce the package.
 
@@ -547,6 +554,15 @@ Each `children[]` entry (`scene_instance_json`) carries:
 
 `port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
 
+### Fold-away guns stand out
+
+The hull nodes that carry a fold-away gun are written at the end of its deploy
+clip, not in the hull file's stored pose. It applies to each vehicle XML port
+that takes a `Turret` item, names a `deployAnim` and has `deployAnimState`
+`Deploy`. Missile bays, bomb bays and crewed (`Enter`) turrets keep the stored
+pose. The clips are unchanged: the first frame of the deploy clip still gives
+the folded pose (WOR-3201).
+
 ### Decal offset in the mesh `.blend`
 
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
@@ -882,8 +898,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 - **Roles.** A POM decal slot is a MeshDecal with
   `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
   `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
-  MeshDecal, Illum, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
-  (NoDraw and unknown families are hosts).
+  MeshDecal, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
+  (NoDraw and unknown families are hosts). An Illum is a host when its pass
+  writes the G-buffer, and not when it blends (a decal, an additive glow, an
+  opacity below 1; WOR-3172). An importer that cannot draw a clone of an Illum
+  host keeps the decal's own material on that slot.
 - **Border cut** (WOR-2527, the add-on's rule from WOR-2488). Before the
   binding, a POM decal face that lies across a host border is cut along it
   (`decal_host_split.rs`). A host border is a host edge with one host face,
@@ -908,7 +927,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   A host triangle that faces away from the decal (the back of a surface) is
   not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
   pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
-  that centre. All triangles of a part take the same host, so a small or
+  that centre, no further than the part's size either; with none that near, the
+  part keeps its slot (WOR-3172). All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
   A degenerate host triangle binds nothing; the part keeps its slot.
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
@@ -959,13 +979,14 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 2): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 3): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
-  written as triangles.
+  written as triangles; value 2 an older binding, where no Illum surface was a
+  host and the closest host had no distance limit (WOR-3172).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 2, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 3, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
@@ -1749,11 +1770,12 @@ material file.
 - `ui_image_missing_data` (optional): a `missing_data` record (`cause`,
   `reason`). The graph is right only for an object that no UI draws into: its
   render target has all channels 0, so the screen is dark with any glow. An
-  object with a UI needs a value that the engine sets at run time. The
-  consumer gives such an object the shared missing-data group with this
-  record in place of the graph (WOR-2761). An object has a UI when its scene
-  instance has an entry in `ui_bindings`, also one with no image or for
-  another mesh. If the consumer cannot tell, it uses the missing-data group.
+  object with a UI needs a glow that the engine sets at run time. The
+  consumer keeps the graph for such an object too, so the screen draws as
+  dark glass. It invents no glow, and it reports this record as missing data
+  (WOR-3226). An object has a UI when its scene instance has an entry in
+  `ui_bindings`, also one with no image or for another mesh. If the consumer
+  cannot tell, it treats the object as one with a UI.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's
@@ -2315,8 +2337,11 @@ that name, so the clip keeps every contributing animation apart
   start pose, not a key block: two animations of one rig that agree on all of
   them share a record. A rig that contributes no channel has none, and every
   record is named by at least one channel.
-  `skeleton_path` is the rig the animation was read for; a channel re-stamped to
-  the geometry that owns its node keeps its `source`.
+  `skeleton_path` is the rig the record's channels name in their
+  `source_skeleton_path` (compare without case, slash direction or a leading
+  `Data/`). A channel read for the hull and re-stamped to the geometry that owns
+  its node moves to that rig's record: the hull's timing and start pose, with the
+  owning rig's path. The hull keeps a record only when it keeps a channel.
 - Every channel (each variant of a variant array included) carries `source`, the
   index of its animation in `sources`. Its key times are frames at that
   animation's `fps`, within `0..=frame_count` of that record.
@@ -2331,8 +2356,8 @@ that name, so the clip keeps every contributing animation apart
 A consumer times and anchors a channel by its `sources` record: played forward
 every animation starts with the clip and a shorter one holds its last key;
 played backward (a fragment with `speed: -1`) every animation starts at its own
-end. The Blender addon does not read `sources` yet and still uses the clip-level
-values. Clips that were not built by this merge (the player's) have no
+end. The Blender addon reads only `skeleton_path`, to pick a landing gear rig's
+clips, and still uses the clip-level values. Clips that were not built by this merge (the player's) have no
 `sources`; their clip-level values apply to every
 channel.
 
@@ -2349,8 +2374,8 @@ Known gaps of the pairing (flagged, not worked around):
 - Clips are merged by name alone, so unrelated items whose animations share a
   name (the `open` / `close` of a power plant, a jump module and a fuel port)
   land in one clip and play together.
-- The Blender addon ignores `sources`: it times every channel by the clip-level
-  `fps` / `frame_count` and anchors it on the clip-level start pose.
+- The Blender addon ignores the timing in `sources`: it times every channel by
+  the clip-level `fps` / `frame_count` and anchors it on the clip-level start pose.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
@@ -2526,7 +2551,7 @@ The Blender addon provides four playback modes per animation:
 
 - **None** — leave skeleton bones in bind pose, do not apply animation
 - **Snap to First Frame** — apply rotation and position from keyframe 0 only
-- **Snap to Last Frame** — apply rotation and position from the literal final keyframe, except source-tagged cyclic transition clips (for example Mannequin Open/Close clips whose first/final samples return to the same state) use the timed transition pose selected from the exported source samples
+- **Snap to Last Frame** — apply rotation and position from the literal final keyframe, except source-tagged cyclic transition clips (for example Mannequin Open/Close clips whose first/final samples return to the same state) use the timed transition pose selected from the exported source samples; the end of a forward `Retract` fragment is always the final keyframe
 - **Insert as Action** — create a Blender Action with per-bone f-curve channels for full timeline playback
 
 **Compatibility:**

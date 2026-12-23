@@ -21,6 +21,7 @@ PROP_ENTITY_NAME = "starbreaker_entity_name"
 PROP_ATTACHMENT_OWNER = "starbreaker_attachment_owner"
 PROP_ATTACHMENT_NODE = "starbreaker_attachment_node"
 PROP_LANDING_GEAR_INDEX = "starbreaker_landing_gear_index"
+PROP_STOWED_HIDDEN = "starbreaker_stowed_hidden"  # on a mesh the gear stow hid
 PROP_ATTACHMENT_INSTANCE = "starbreaker_attachment_instance"
 PROP_DECAL_OFFSET_EXTERNAL = "starbreaker_decal_offset_external"
 PROP_DECAL_OFFSET_INTERNAL = "starbreaker_decal_offset_internal"

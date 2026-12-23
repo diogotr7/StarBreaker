@@ -40,11 +40,41 @@ pub fn annotate_animation_fragments_json(
     Ok(())
 }
 
-fn read_mannequin_fragments_by_clip(
+/// Name and speed of each animation in the fragment `fragment` whose FragTags hold `frag_tag`, in
+/// play order. The first such option is taken, as the database lists them.
+pub(super) fn fragment_animations(
+    p4k: &starbreaker_p4k::MappedP4k,
+    source: &AnimationControllerSource,
+    fragment: &str,
+    frag_tag: &str,
+) -> Result<Vec<(String, f64)>, Error> {
+    let fragments = read_mannequin_fragments(p4k, &source.animation_database, &ControllerDef::default())?;
+    Ok(option_animations(&fragments, fragment, frag_tag))
+}
+
+fn option_animations(fragments: &[serde_json::Value], fragment: &str, frag_tag: &str) -> Vec<(String, f64)> {
+    fragments
+        .iter()
+        .find(|option| {
+            option["fragment"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(fragment))
+                && option["frag_tags"].as_array().into_iter().flatten()
+                    .any(|tag| tag.as_str().is_some_and(|tag| tag.eq_ignore_ascii_case(frag_tag)))
+        })
+        .and_then(|option| option["animations"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|animation| {
+            // An animation without a `speed` plays at the engine's normal rate.
+            Some((animation["name"].as_str()?.to_owned(), animation["speed"].as_f64().unwrap_or(1.0)))
+        })
+        .collect()
+}
+
+fn read_mannequin_fragments(
     p4k: &starbreaker_p4k::MappedP4k,
     animation_database: &str,
     controller: &ControllerDef,
-) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
+) -> Result<Vec<serde_json::Value>, Error> {
     let path = mannequin_adb_p4k_path(animation_database);
     let data = p4k
         .entry_case_insensitive(&path)
@@ -53,9 +83,17 @@ fn read_mannequin_fragments_by_clip(
         .to_vec();
     let xml = starbreaker_cryxml::from_bytes(&data)
         .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
-
     let mut fragments = Vec::new();
     collect_mannequin_fragments(&xml, xml.root(), None, false, controller, &mut fragments);
+    Ok(fragments)
+}
+
+fn read_mannequin_fragments_by_clip(
+    p4k: &starbreaker_p4k::MappedP4k,
+    animation_database: &str,
+    controller: &ControllerDef,
+) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
+    let fragments = read_mannequin_fragments(p4k, animation_database, controller)?;
 
     let mut by_clip: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
     for fragment in fragments {

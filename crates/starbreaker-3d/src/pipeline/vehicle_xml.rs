@@ -10,6 +10,7 @@ use starbreaker_p4k::MappedP4k;
 
 /// Resolve an entity loadout with the parent vehicle's XML port flags.
 /// Nested attachments can use the assembly selector with their DataCore flags.
+/// A geometry variant with no file in the archive does not replace the default mesh.
 pub fn resolve_archive_loadout(
     db: &Database,
     p4k: &MappedP4k,
@@ -29,6 +30,11 @@ pub fn resolve_archive_loadout(
             Some(flags) => (true, flags.get(port).cloned()),
             None => (false, datacore_flags.map(str::to_owned)),
         }
+    }, &|geometry| {
+        // The same two files the mesh loader looks for: the asset or its companion.
+        let path = super::datacore_path_to_p4k(geometry);
+        p4k.entry_case_insensitive(&path).is_some()
+            || p4k.entry_case_insensitive(&format!("{path}m")).is_some()
     })
 }
 

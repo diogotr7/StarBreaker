@@ -56,6 +56,7 @@ class _StubObject:
         self.rotation_mode = "QUATERNION"
         self.rotation_quaternion = tuple(float(v) for v in rotation_quaternion)
         self.type = "MESH"
+        self.hide_render = self.hide_viewport = False
         self.parent = None
         self.children_recursive: list[object] = []
         self._props: dict[str, object] = {}
@@ -67,6 +68,9 @@ class _StubObject:
 
     def __setitem__(self, key: str, value: object) -> None:
         self._props[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._props[key]
 
     def __contains__(self, key: str) -> bool:
         return key in self._props
@@ -305,6 +309,58 @@ class AnimationPoseTests(unittest.TestCase):
                 self.assertEqual(restore.call_count, 1 if hull_updates else 2)
                 self.assertEqual(pose.assemblies[0].problem is None, bool(hull_updates))
 
+    def test_only_stowed_gear_that_the_game_does_not_draw_is_hidden(self) -> None:
+        from sb_anim_test_runtime import constants, landing_gear
+
+        root, hull = _StubObject("ship"), _StubObject("hull mesh")
+        objects, gears, meshes = [root, hull], [], {}
+        for index, flag in enumerate((False, True, None)):
+            anchor, mesh = _StubObject(f"anchor {index}"), _StubObject(f"mesh {index}")
+            anchor[constants.PROP_ATTACHMENT_OWNER] = "ship"
+            anchor[constants.PROP_LANDING_GEAR_INDEX] = index
+            anchor.children_recursive = [mesh]
+            objects += [anchor, mesh]
+            meshes[flag] = mesh
+            gears.append({"index": index, "bone": "leg", "attachment_kind": "external", "always_visible": flag,
+                          "scope_context": "Gear", "skeleton_path": "gear.cga"})
+        already_hidden = _StubObject("hidden by its port")
+        already_hidden.hide_render = already_hidden.hide_viewport = True
+        objects[2].children_recursive.append(already_hidden)
+        objects.append(already_hidden)
+        root.children_recursive = objects[1:]
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw={"entity_name": "ship", "landing": {
+                "fragment": "Gear", "deploy_tag": "Deploy", "retract_tag": "Retract", "gears": gears,
+            }}),
+        ))
+        clips = [{"fragments": [{"fragment": "Gear", "scope_defs": [{"name": "Gear", "context": "Gear"}]}]}]
+        context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+        updated = 1
+
+        def hidden(state):
+            landing_gear.apply_landing_gear_pose(context, root, state)
+            self.assertTrue(already_hidden.hide_render and already_hidden.hide_viewport)
+            self.assertFalse(hull.hide_render)
+            for mesh in meshes.values():
+                self.assertEqual(mesh.hide_render, mesh.hide_viewport)
+            return [flag for flag, mesh in meshes.items() if mesh.hide_render]
+
+        with patch.multiple(
+            landing_gear.ops,
+            _load_package_from_root=lambda *_: package,
+            _animation_clips=lambda *_: clips,
+            _effective_fragment_reverse_playback=lambda *_: False,
+            restore_snap_rig_state=lambda *_: None,
+            _apply_animation_mode_for_clip=lambda *_, **__: updated,
+        ), patch.object(landing_gear, "rig_scope_options", return_value=[({}, {})]), \
+             patch.object(landing_gear, "_scoped_clip", return_value={}):
+            self.assertEqual(hidden("stowed"), [False])
+            self.assertEqual(hidden("deployed"), [])
+            self.assertEqual(hidden("stowed"), [False])
+            self.assertEqual(hidden("bind"), [])
+            updated = 0  # the stow fails, so the gear is down
+            self.assertEqual(hidden("stowed"), [])
+
     def _cruise_calls(self, clips, gear_updates=1):
         """Order of pose steps ``apply_cruise_pose`` takes, with the pose code stubbed."""
         from sb_anim_test_runtime import landing_gear
@@ -421,6 +477,41 @@ class AnimationPoseTests(unittest.TestCase):
         steps, pose = self._flight_steps([{"name": "wing_cannon_fire"}, {"name": "gear_deploy"}])
         self.assertEqual(steps, ["cruise"])
         self.assertEqual((pose.arm_clip, pose.wing_clip), (None, None))
+
+    def test_flight_pulls_in_the_support_legs(self) -> None:
+        # The Centurion mesh rests with its support feet out; the clips carry no Deploy or Retract tag.
+        legs = [{"name": f"Outrigger_{end}", "fragments": [{"fragment": "Outrigger"}]} for end in ("Deploy", "Retract")]
+        steps, pose = self._flight_steps(legs)
+        self.assertEqual(steps, ["cruise", ("Outrigger_Retract", "snap_last", None)])
+        self.assertEqual((pose.outrigger_clip, pose.outrigger_updated_count), ("Outrigger_Retract", 3))
+        for clips in ([legs[0]], [{"name": "steering_wheel_deploy_retract"}]):
+            steps, pose = self._flight_steps(clips)
+            self.assertEqual((steps, pose.outrigger_clip), (["cruise"], None))
+
+    def test_flight_folds_the_cockpit_ladder(self) -> None:
+        # The Mustang rests with its ladder down. A Hornet closes its ladder with the deploy clip in reverse.
+        def ladder(name, fragment, tag, **extra):
+            return {"name": name, "fragments": [{"fragment": fragment, "frag_tags": [tag]}], **extra}
+
+        both = {"name": "ladder_deploy", "fragments": [
+            {"fragment": "Ladder", "frag_tags": ["Open"]}, {"fragment": "Ladder", "frag_tags": ["Close"]},
+        ]}
+        steps, pose = self._flight_steps([
+            both, ladder("left_open", "Left_Ladder", "Open"), ladder("left_close", "Left_Ladder", "Close"),
+            ladder("right_close", "Right_Ladder", "Close"),
+        ])
+        self.assertEqual(steps, [
+            "cruise", ("ladder_deploy", "snap_last", "Ladder"),
+            ("left_close", "snap_last", "Left_Ladder"), ("right_close", "snap_last", "Right_Ladder"),
+        ])
+        self.assertEqual(pose.ladder_clips, ["ladder_deploy", "left_close", "right_close"])
+        self.assertEqual(pose.ladder_updated_count, 9)
+        # No such fragment, or the ladder of an attached item: the ship does not change.
+        steps, pose = self._flight_steps([
+            {"name": "ladder_close"}, ladder("door_close", "Ladder_Entrance", "Close"),
+            ladder("item_close", "Ladder", "Close", owner_entity="item"),
+        ])
+        self.assertEqual((steps, pose.ladder_clips), (["cruise"], []))
 
     def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
         # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.
@@ -1216,6 +1307,28 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertEqual(capture["endpoint_policy"], "transition_end")
         self.assertEqual(capture["target_frame"], 36.5)
         self.assertEqual(capture["anchor_frame"], 36.5)
+
+    def test_retract_ends_at_the_last_key_when_doors_open_and_shut_again(self) -> None:
+        """Reliant: the bay doors start shut, open for the gear, and shut again."""
+        shut, wide = [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
+
+        def _snap_last(tag: str) -> tuple[float, ...]:
+            door = self._make_object("bay_door", (0.0, 0.0, 0.0))
+            fragment = {"fragment": "Landing_Gear", "frag_tags": [tag], "animations": [{"name": "gear"}]}
+            channel = {"rotation": [shut, wide, shut], "rotation_time": [0.0, 30.0, 60.0]}
+            clip = {"name": "gear", "fragments": [fragment], "bones": {"0x00000001": channel}}
+            bind = self._bind_data((0.0, 0.0, 0.0))
+            with patch.object(
+                self.package_ops, "_animation_bone_candidates",
+                lambda *_: ([(door, "0x00000001", bind, channel)], {}, "identity"),
+            ):
+                self.package_ops._apply_animation_mode_for_clip(
+                    None, door, None, clip, "snap_last", fragment=fragment
+                )
+            return door.rotation_quaternion
+
+        self.assertEqual(_snap_last("Retract"), tuple(shut))
+        self.assertEqual(_snap_last("Deploy"), tuple(wide))
 
     def test_paired_clip_fallback_uses_fragment_transition_policy(self) -> None:
         primary_clip = {"name": "landing_gear_retract.caf", "bones": {}}

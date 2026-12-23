@@ -5128,6 +5128,7 @@ dependencies = [
  "quick-xml",
  "rayon",
  "rustc-hash 2.1.3",
+ "serde",
  "serde_json",
  "starbreaker-common",
  "starbreaker-p4k",

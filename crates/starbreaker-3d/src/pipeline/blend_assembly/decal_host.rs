@@ -3,12 +3,14 @@
 //! surface under it, so the exporter does the add-on's old per-mesh work in
 //! the mesh asset and the add-on no longer copies whole linked meshes.
 //!
-//! - [`submaterial_role`]: a submaterial is a host, a POM decal or neither.
+//! - [`submaterial_role`]: a submaterial is a host, a POM decal or neither. An
+//!   opaque Illum surface is a host too (WOR-3172).
 //! - [`plan_split`]: each part of a POM decal face takes the host triangle
 //!   straight under it (WOR-2488: a ray down its normal, up only when the ray
 //!   down meets nothing, no further than its size, through a triangle that
 //!   faces away from the decal, WOR-2659; the nearest host triangle
-//!   when no ray meets one, `nearest_triangle`). The faces were first cut along
+//!   when no ray meets one, `nearest_triangle`, no further than that size
+//!   either, or the part keeps its slot, WOR-3172). The faces were first cut along
 //!   the host borders (`decal_host_split`), so each part lies over one host
 //!   material. A part is the triangles the cut wrote for one polygon (its
 //!   `parts` id, WOR-2531); as in the add-on, it looks up from the centre of
@@ -40,7 +42,7 @@ use starbreaker_blend::{
 };
 
 use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
-use super::nearest_triangle::TriangleTree;
+use super::nearest_triangle::{closest_point_on_triangle, TriangleTree};
 use super::polygons::Polygons;
 use super::uv_to_blender;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
@@ -54,10 +56,12 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// along the host borders and bound to the host straight under them (WOR-2527);
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
-/// The [`HOST_CUT_PROPERTY`] value the writers write: 2 since each cut part is
-/// one polygon (WOR-2582). Value 1 marked cut parts written as triangles,
-/// whose needles can flip under the decal offset; reuse needs this value.
-pub(crate) const HOST_CUT_VALUE: i32 = 2;
+/// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
+/// 3 since an opaque Illum surface is a host and the nearest host has a
+/// distance limit (WOR-3172). Value 2 marked parts bound without both, value 1
+/// cut parts written as triangles, whose needles can flip under the decal
+/// offset (WOR-2582).
+pub(crate) const HOST_CUT_VALUE: i32 = 3;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -86,12 +90,15 @@ pub(crate) enum SlotRole {
 /// The role of a submaterial. A MeshDecal with POM is a POM decal, and so is
 /// an Illum with both the DECAL and POM tokens (the add-on binds that too).
 /// The other decal families and the forward-drawn families (the add-on's
-/// `FORWARD_TRANSPARENT_FAMILIES`) are neither; every other family is a host.
+/// `FORWARD_TRANSPARENT_FAMILIES`) are neither, and so is an Illum that blends
+/// with what is behind it (a decal, a glow card, an opacity below 1); an opaque
+/// Illum writes the G-buffer (WOR-3172). Every other family is a host.
 pub(crate) fn submaterial_role(sub: &SubMaterial) -> SlotRole {
     let mask = sub.decoded_string_gen_mask();
     match sub.shader_family() {
         ShaderFamily::MeshDecal if mask.has_parallax_occlusion_mapping => SlotRole::PomDecal,
         ShaderFamily::Illum if mask.has_decal && mask.has_parallax_occlusion_mapping => SlotRole::PomDecal,
+        ShaderFamily::Illum if !sub.draws_blended() => SlotRole::Host,
         ShaderFamily::MeshDecal
         | ShaderFamily::Illum
         | ShaderFamily::GlassPbr
@@ -258,7 +265,8 @@ pub(super) fn interpolate_color(colors: [[u8; 4]; 3], weights: [f64; 3]) -> [u8;
 /// the border cut). A triangle of `triangles` (the tree's) that faces away from
 /// the decal is the back of a surface, which the decal cannot blend over: the
 /// ray goes on through it (WOR-2659, as the add-on's foreign pass, WOR-2657).
-/// A face that no ray meets takes the triangle nearest `centre`.
+/// A face that no ray meets takes the triangle nearest `centre`, no further
+/// than `reach` either: a farther one is another part of the ship (WOR-3172).
 fn host_under(
     tree: &TriangleTree,
     triangles: &[[[f64; 3]; 3]],
@@ -273,7 +281,12 @@ fn host_under(
     };
     tree.ray_cast(centre, normal.map(|c| -c), reach, faces_decal)
         .or_else(|| tree.ray_cast(centre, normal, reach, faces_decal))
-        .or_else(|| tree.nearest(centre))
+        .or_else(|| {
+            tree.nearest(centre).filter(|&index| {
+                let [a, b, c] = triangles[index];
+                length(sub(closest_point_on_triangle(centre, a, b, c), centre)) <= reach
+            })
+        })
 }
 
 fn interpolate_uv(uvs: [[f32; 2]; 3], weights: [f64; 3]) -> [f32; 2] {

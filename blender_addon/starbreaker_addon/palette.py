@@ -6,6 +6,11 @@ from .manifest import LiveryRecord, PackageBundle, PaletteRecord, SceneInstanceR
 from .templates import material_palette_channels
 
 
+# The palette of last resort (``default_palette_id``). It is no ship's paint, so it is
+# never an alias: its one word is in every ``*_default`` id (WOR-3277).
+_FALLBACK_PALETTE_ID = "palette/default"
+
+
 def _palette_id_candidates(palette_id: str | None) -> tuple[str, ...]:
     if not palette_id:
         return ()
@@ -106,7 +111,7 @@ def _resolve_palette_alias(package: PackageBundle, candidate: str | None) -> str
         return None
     matches: list[tuple[tuple[int, int, int, str], str]] = []
     for palette in package.palettes.values():
-        if is_material_default(palette):
+        if palette.id == _FALLBACK_PALETTE_ID or is_material_default(palette):
             continue
         score = _palette_alias_match_score(candidate, palette)
         if score is not None:
@@ -131,7 +136,7 @@ def available_livery_ids(package: PackageBundle) -> list[str]:
 
 
 def default_palette_id(package: PackageBundle) -> str | None:
-    for palette_id in ("palette/default", package.scene.root_entity.palette_id):
+    for palette_id in (_FALLBACK_PALETTE_ID, package.scene.root_entity.palette_id):
         palette = package.palettes.get(palette_id)
         if palette is not None and not is_material_default(palette):
             return palette_id

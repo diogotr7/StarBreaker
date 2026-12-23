@@ -55,6 +55,7 @@ from .constants import (
     PROP_SHARED_GLOW_CONTROL_JSON,
     PROP_SHARED_GLOW_STRENGTH,
     PROP_SOURCE_NODE_NAME,
+    PROP_STOWED_HIDDEN,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
     PROP_TRANSLATED_VARIANT,
@@ -2542,6 +2543,8 @@ def _fragment_endpoint_policy(fragment: dict[str, Any] | None, mode: str) -> str
             non-cyclic channels, or the mid-clip extreme for cyclic channels
             (those whose first and last samples coincide, e.g. a front
             landing-gear channel bound in the stowed pose that arcs back to it).
+            The end of a forward ``Retract`` is always the last sample
+            (``_ends_retracted``).
 
     For a forward fragment, ``snap_first`` -> ``start`` and ``snap_last`` ->
     ``end``. For a reverse-playback fragment (``speed = -1``), playback
@@ -2572,6 +2575,15 @@ def _fragment_endpoint_policy(fragment: dict[str, Any] | None, mode: str) -> str
     if normalized_mode == "snap_first":
         return "transition_end" if reverse else "transition_start"
     return "transition_start" if reverse else "transition_end"
+
+
+def _ends_retracted(fragment: dict[str, Any] | None, mode: str) -> bool:
+    """True for the end of a forward ``Retract`` fragment: the clip's last key is the stowed pose."""
+    return (
+        _fragment_endpoint_policy(fragment, mode) == "transition_end"
+        and mode == "snap_last"
+        and "retract" in {tag.lower() for tag in _fragment_tags(fragment, "frag_tags")}
+    )
 
 
 def _is_preferred_package_animation_name(name: str) -> bool:
@@ -3125,6 +3137,7 @@ def apply_animation_mode_to_package_root(
     if normalized_mode not in {"none", "snap_first", "snap_last", "action"}:
         raise RuntimeError(f"Unsupported animation mode: {mode}")
 
+    _show_stowed_gear(package_root)
     mode_map = package_animation_mode_map(package_root)
     # If enabling a clip that overlaps channels with already enabled clips,
     # disable those conflicting modes first so poses do not stack into an
@@ -3253,7 +3266,10 @@ def _apply_animation_mode_for_clip(
             str(clip.get("name", "")), normalized_mode
         )
         sample_frame_index = (-1 if frame_index == 0 else 0) if reverse_playback and endpoint_policy == "literal" else frame_index
-        cyclic_target_frame = _clip_cyclic_transition_target_frame(clip)
+        # A gear retract ends stowed at its last key, also when its bay doors open and shut again.
+        cyclic_target_frame = (
+            None if _ends_retracted(fragment, normalized_mode) else _clip_cyclic_transition_target_frame(clip)
+        )
         target_frame = cyclic_target_frame if endpoint_policy == "transition_end" else None
         updated = _apply_animation_pose(
             package_root,
@@ -4430,7 +4446,16 @@ def _apply_best_channel_transform(
             obj.location = sample_decoded
 
 
+def _show_stowed_gear(package_root: bpy.types.Object) -> None:
+    """Show the gear that the stowed pose hid: another pose may put it down."""
+    for obj in _iter_package_objects(package_root):
+        if obj.get(PROP_STOWED_HIDDEN):
+            obj.hide_render = obj.hide_viewport = False
+            del obj[PROP_STOWED_HIDDEN]
+
+
 def _restore_bind_pose(package_root: bpy.types.Object) -> int:
+    _show_stowed_gear(package_root)
     restored = 0
     for obj in _iter_package_objects(package_root):
         restore_snap_rig_state(obj)

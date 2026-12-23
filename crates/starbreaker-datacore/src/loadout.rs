@@ -135,9 +135,10 @@ impl<'a> EntityIndex<'a> {
     }
 
     /// Attach `class_name` to a port of `entity` that its loadout does not name.
-    /// False when the class is unknown or the port already has an addition.
+    /// False when the class is unknown or is `entity` itself (its loadout would
+    /// never end), or when the port already has an addition.
     pub fn insert_loadout_addition(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
-        if self.find_record(class_name).is_none() {
+        if self.find_record(class_name).is_none_or(|class| class.id == entity.id) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();
@@ -528,6 +529,7 @@ fn resolve_ports(
     children: &mut [LoadoutNode],
     inherited_selector: &str,
     authored_port_flags: &mut impl FnMut(&Record, &str, Option<&str>) -> (bool, Option<String>),
+    mesh_exists: &dyn Fn(&str) -> bool,
 ) {
     if children.is_empty() {
         return;
@@ -611,6 +613,16 @@ fn resolve_ports(
             &child.item_port_name,
             variant_fallback(&selectors[i], parent_is_vehicle, flags.as_deref()),
         ) {
+            if let Some(default) = child.geometry_path.as_deref()
+                && !mesh_exists(&m.geometry_path)
+                && mesh_exists(default)
+            {
+                log::info!(
+                    "  SubGeometry: {} tag='{}' names a missing mesh {}; keeping {default}",
+                    child.entity_name, m.tag, m.geometry_path
+                );
+                continue;
+            }
             log::debug!("  SubGeometry: {} tag='{}' -> {}", child.entity_name, m.tag, m.geometry_path);
             child.geometry_path = Some(m.geometry_path.clone());
             if !m.material_path.is_empty() { child.material_path = Some(m.material_path.clone()); }
@@ -668,6 +680,7 @@ fn resolve_ports(
             &mut child.children,
             selector,
             authored_port_flags,
+            mesh_exists,
         );
     }
 }
@@ -919,15 +932,18 @@ pub fn resolve_loadout_with_port_flags(
 ) -> LoadoutTree {
     resolve_loadout_with_vehicle_port_flags(idx, record, |parent, port, flags| {
         (false, authored_port_flags(parent, port, flags))
-    })
+    }, &|_| true)
 }
 
 /// Resolve with authored flags and vehicle boundaries. The callback returns
 /// whether the direct parent declares vehicle XML and its authored port flags.
+/// `mesh_exists` tells whether a DataCore geometry path has a file: a variant
+/// without one does not replace a default mesh that has one.
 pub fn resolve_loadout_with_vehicle_port_flags(
     idx: &EntityIndex,
     record: &Record,
     mut authored_port_flags: impl FnMut(&Record, &str, Option<&str>) -> (bool, Option<String>),
+    mesh_exists: &dyn Fn(&str) -> bool,
 ) -> LoadoutTree {
     let db = idx.db;
     let entity_name = db.resolve_string2(record.name_offset).to_string();
@@ -940,11 +956,11 @@ pub fn resolve_loadout_with_vehicle_port_flags(
             log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
             continue;
         }
-        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0));
+        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists));
     }
 
     // Resolve helper bone names from parent item port definitions
-    resolve_ports(idx, record, &mut children, "", &mut authored_port_flags);
+    resolve_ports(idx, record, &mut children, "", &mut authored_port_flags, mesh_exists);
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -1007,8 +1023,8 @@ pub fn resolve_manual_loadout_indexed(
     parent: &Record,
     entries: &[ManualLoadoutEntry],
 ) -> Vec<LoadoutNode> {
-    let mut nodes = manual_loadout_nodes(idx, entries, 0);
-    resolve_ports(idx, parent, &mut nodes, "", &mut |_, _, _| (false, None));
+    let mut nodes = manual_loadout_nodes(idx, entries, 0, &|_| true);
+    resolve_ports(idx, parent, &mut nodes, "", &mut |_, _, _| (false, None), &|_| true);
     nodes
 }
 
@@ -1016,6 +1032,7 @@ fn manual_loadout_nodes(
     idx: &EntityIndex,
     entries: &[ManualLoadoutEntry],
     depth: usize,
+    mesh_exists: &dyn Fn(&str) -> bool,
 ) -> Vec<LoadoutNode> {
     if depth >= MAX_LOADOUT_DEPTH {
         return Vec::new();
@@ -1041,8 +1058,12 @@ fn manual_loadout_nodes(
             continue;
         };
         let children = match &entry.children {
-            Some(nested) => manual_loadout_nodes(idx, nested, depth + 1),
-            None => resolve_loadout_indexed(idx, record).root.children,
+            Some(nested) => manual_loadout_nodes(idx, nested, depth + 1, mesh_exists),
+            None => {
+                resolve_loadout_with_vehicle_port_flags(idx, record, |_, _, _| (false, None), mesh_exists)
+                    .root
+                    .children
+            }
         };
         let (geometry_path, material_path) = idx.query_geometry_paths(record);
         let full_name = idx.db.resolve_string2(record.name_offset);
@@ -1571,19 +1592,90 @@ fn collect_default_entries(
     {
         for component in &components {
             if let Some(loadout) = get_object_field(component, "loadout") {
-                collect_entries_recursive(idx, loadout, authored, out, depth);
+                collect_entries_recursive(idx, Some(record), loadout, authored, out, depth);
             }
         }
     }
 }
 
+/// The record that the entry's `entityClassReference` points to.
+fn referenced_record<'a>(idx: &EntityIndex<'a>, entry: &Value) -> Option<&'a Record> {
+    get_guid_field(entry, "entityClassReference")
+        .or_else(|| get_object_field(entry, "entityClassReference").and_then(get_record_id))
+        .and_then(|guid| idx.db.record_by_id(&guid))
+}
+
+/// Item ports of `record`: lowercase name -> accepted attachment types.
+fn item_port_types(db: &Database, record: &Record) -> HashMap<String, Vec<String>> {
+    let components = db
+        .compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams]")
+        .and_then(|compiled| db.query_no_references(&compiled, record))
+        .unwrap_or_default();
+    components
+        .iter()
+        .filter_map(|component| get_array_field(component, "Ports"))
+        .flatten()
+        .filter_map(|port| {
+            let types = get_array_field(port, "Types").into_iter().flatten();
+            let types = types.filter_map(|t| match get_field(t, "Type") {
+                Some(Value::Enum(name)) => Some((*name).to_owned()),
+                _ => None,
+            });
+            let types = types.collect();
+            Some((get_string_field(port, "Name")?.to_ascii_lowercase(), types))
+        })
+        .collect()
+}
+
+/// Whether the item has the type that a port accepts.
+fn has_accepted_type(db: &Database, item: &Record, accepted: &[String]) -> bool {
+    db.compile_path::<String>(item.struct_id(), "Components[SAttachableComponentParams].AttachDef.Type")
+        .and_then(|compiled| db.query_single::<String>(&compiled, item))
+        .ok()
+        .flatten()
+        .is_some_and(|item_type| accepted.contains(&item_type))
+}
+
+/// Whether an entry that names one item and references another means the
+/// referenced one. Neither field is always the current one: a gun or missile
+/// name is left over on a gimbal mount, but a ship variant names its own part
+/// and still references the part of its base ship. So the name wins, unless
+/// only the referenced item fits the port of `parent`, or it has more of the
+/// ports that the entry's `nested` loadout fills.
+fn reference_fits_better(
+    idx: &EntityIndex,
+    parent: Option<&Record>,
+    port_name: &str,
+    nested: &HashSet<String>,
+    named: &Record,
+    referenced: &Record,
+) -> bool {
+    if named.id == referenced.id {
+        return false;
+    }
+    let parent_ports = parent.map(|item| item_port_types(idx.db, item)).unwrap_or_default();
+    if let Some(accepted) = parent_ports.get(&port_name.to_ascii_lowercase())
+        && has_accepted_type(idx.db, referenced, accepted)
+        && !has_accepted_type(idx.db, named, accepted)
+    {
+        return true;
+    }
+    let filled_ports = |item| {
+        let ports = item_port_types(idx.db, item);
+        nested.iter().filter(|port| ports.contains_key(*port)).count()
+    };
+    filled_ports(referenced) > filled_ports(named)
+}
+
 /// Walk a loadout Value tree recursively, collecting LoadoutNodes.
+/// `parent` is the item whose ports the entries fill, when it is known.
 /// Entries on a port in `skip_ports` (lowercase) are left out.
 /// The `loadout_value` is a SItemPortLoadoutManualParams with an `entries` array.
 /// Each entry may have its own nested `loadout` field, and may reference child
 /// entities via either `entityClassName` (string) or `entityClassReference` (inline record).
 fn collect_entries_recursive(
     idx: &EntityIndex,
+    parent: Option<&Record>,
     loadout_value: &Value,
     skip_ports: &HashSet<String>,
     out: &mut Vec<LoadoutNode>,
@@ -1605,14 +1697,22 @@ fn collect_entries_recursive(
         if skip_ports.contains(&port_name.to_ascii_lowercase()) {
             continue;
         }
-        let class_name = get_string_field(entry, "entityClassName").unwrap_or("");
+        let mut class_name = get_string_field(entry, "entityClassName").unwrap_or("");
+        let nested_loadout = get_object_field(entry, "loadout");
+        let authored = nested_loadout.map(authored_ports).unwrap_or_default();
+        let named = idx.find_record(class_name);
+        let referenced = referenced_record(idx, entry);
+        if let (Some(named), Some(referenced)) = (named, referenced)
+            && reference_fits_better(idx, parent, port_name, &authored, named, referenced)
+        {
+            class_name = "";
+        }
 
         // Recurse into the entry's own nested loadout (from the parent's Value tree)
         let mut grandchildren = Vec::new();
-        let mut authored = HashSet::new();
-        if let Some(nested_loadout) = get_object_field(entry, "loadout") {
-            authored = authored_ports(nested_loadout);
-            collect_entries_recursive(idx, nested_loadout, &HashSet::new(), &mut grandchildren, depth + 1);
+        if let Some(nested_loadout) = nested_loadout {
+            let item = if class_name.is_empty() { referenced } else { named };
+            collect_entries_recursive(idx, item, nested_loadout, &HashSet::new(), &mut grandchildren, depth + 1);
         }
 
         if !class_name.is_empty() {
@@ -1667,7 +1767,7 @@ fn collect_entries_recursive(
 
             // Also walk the referenced entity's own loadout for further children
             if let Some(ref_loadout) = extract_loadout_from_value(ref_val) {
-                collect_entries_recursive(idx, ref_loadout, &authored, &mut grandchildren, depth + 1);
+                collect_entries_recursive(idx, referenced, ref_loadout, &authored, &mut grandchildren, depth + 1);
             }
 
             // Resolve the entity record. Prefer the record_id stamped by the

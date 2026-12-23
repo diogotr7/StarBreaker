@@ -130,6 +130,28 @@ class MaterialDefaultPaletteTests(unittest.TestCase):
         self.assertEqual(default_palette_id(package), regular_id)
         self.assertEqual(available_palette_ids(package), [regular_id])
 
+    def test_missing_palette_takes_the_ship_paint_with_or_without_palette_default(self) -> None:
+        """WOR-3277: the interior adds ``palette/default``; ``*_default`` is not its alias."""
+        root_id = "palette/test_ship"
+        scene = types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=root_id))
+        for ids in ((root_id,), (root_id, "palette/default")):
+            package = types.SimpleNamespace(
+                palettes={i: PaletteRecord.from_value({"id": i, "source_name": i.split("/")[1]}) for i in ids},
+                scene=scene,
+            )
+            with self.subTest(palettes=ids):
+                self.assertEqual(resolved_palette_id(package, "palette/other_hull_default", root_id), root_id)
+        # A part that asks for palette/default itself keeps it.
+        self.assertEqual(resolved_palette_id(package, "palette/default", root_id), "palette/default")
+
+    def test_one_word_livery_stays_an_alias(self) -> None:
+        ids = ("palette/test_ship", "palette/delta")
+        package = types.SimpleNamespace(
+            palettes={i: PaletteRecord.from_value({"id": i}) for i in ids},
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=ids[0])),
+        )
+        self.assertEqual(resolved_palette_id(package, "palette/ship_delta_ninetails", ids[0]), ids[1])
+
 
 @unittest.skipUnless(
     ARGO_SCENE.is_file(),

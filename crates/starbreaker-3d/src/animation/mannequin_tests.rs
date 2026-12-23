@@ -101,3 +101,20 @@ fn fragment_and_scope_names_match_in_any_case() {
         serde_json::json!({"name": "LegA", "context": "LegA", "layer": 0, "tags": ["Tag_Leg"]})
     );
 }
+
+/// A port's `deployAnim` and state pick one option, in any case; its animations keep their speed.
+#[test]
+fn fragment_and_tag_pick_the_animations_to_play() {
+    let bytes = crate::test_xml::encode(
+        r#"<AnimDB><FragmentList><Tail_Turret>
+          <Fragment FragTags="Deploy"><AnimLayer><Animation name="tail_out" /></AnimLayer></Fragment>
+          <Fragment FragTags="Retract"><AnimLayer><Animation name="tail_out" speed="-1" /></AnimLayer></Fragment>
+        </Tail_Turret></FragmentList></AnimDB>"#,
+    );
+    let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+    let mut fragments = Vec::new();
+    collect_mannequin_fragments(&xml, xml.root(), None, false, &ControllerDef::default(), &mut fragments);
+    assert_eq!(option_animations(&fragments, "tail_turret", "deploy"), [("tail_out".to_owned(), 1.0)]);
+    assert_eq!(option_animations(&fragments, "Tail_Turret", "Retract"), [("tail_out".to_owned(), -1.0)]);
+    assert!(option_animations(&fragments, "Nose_Turret", "Deploy").is_empty());
+}

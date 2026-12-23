@@ -3,7 +3,8 @@
 //! `ClipCollection::append` merges same-named clips of different rigs into one clip. Each rig
 //! plays its own animation of that name, so the merged clip lists every contributing
 //! animation in `sources` (rig, frame rate, length, start pose) and each channel names the
-//! one it came from by index (`source`). `read_source_clips` resolves each rig's CAFs against
+//! one it came from by index (`source`). `realign_channel_sources` keeps those records true
+//! after a channel is moved to the rig that owns its node. `read_source_clips` resolves each rig's CAFs against
 //! the tracks databases of every rig in the export (`SceneTracks`).
 use serde_json::Value;
 use starbreaker_p4k::MappedP4k;
@@ -97,20 +98,70 @@ fn source_record(source: &RigSource, clip: &Value) -> Value {
 
 /// Name `index` (into the clip's `sources`) on every channel, and every variant of a channel.
 fn stamp_channel_source(clip: &mut Value, index: usize) {
-    let Some(bones) = clip.get_mut("bones").and_then(Value::as_object_mut) else {
+    let Some(bones) = clip.get_mut("bones") else {
         return;
     };
-    for entry in bones.values_mut() {
-        let channels = match entry {
-            Value::Array(variants) => variants.iter_mut().collect(),
-            channel => vec![channel],
-        };
-        for channel in channels {
-            if let Some(channel) = channel.as_object_mut() {
-                channel.insert("source".into(), serde_json::json!(index));
-            }
+    for channel in channels_mut(bones) {
+        if let Some(channel) = channel.as_object_mut() {
+            channel.insert("source".into(), serde_json::json!(index));
         }
     }
+}
+
+/// Every channel (each variant included) of a clip's `bones`.
+fn channels_mut(bones: &mut Value) -> impl Iterator<Item = &mut Value> {
+    bones.as_object_mut().into_iter().flat_map(|bones| bones.values_mut()).flat_map(|entry| match entry {
+        Value::Array(variants) => variants.iter_mut().collect::<Vec<_>>(),
+        channel => vec![channel],
+    })
+}
+
+/// Make every channel's `sources` record name the rig the channel names.
+///
+/// The hull reads component tracks of a shared database, and a later pass moves such a channel
+/// to the rig that owns its node (`source_skeleton_path`). It still plays the same animation,
+/// so its record is the old one with the owning rig. A record no channel names is dropped.
+pub(crate) fn realign_channel_sources(clip: &mut Value) {
+    let Some(old) = clip["sources"].as_array().filter(|sources| !sources.is_empty()).cloned() else {
+        return;
+    };
+    let key = |path: &Value| path.as_str().map(crate::pipeline::animation_sources::geometry_key);
+    let same_rig = |a: &Value, b: &Value| key(a) == key(b);
+    let mut records = old.clone();
+    let mut used = std::collections::BTreeSet::new();
+    for channel in channels_mut(&mut clip["bones"]) {
+        let Some(index) = channel["source"].as_u64().map(|index| index as usize) else {
+            continue;
+        };
+        let rig = channel["source_skeleton_path"].clone();
+        let Some(record) = old.get(index) else {
+            continue;
+        };
+        let mut target = index;
+        if rig.is_string() && !same_rig(&record["skeleton_path"], &rig) {
+            let mut moved = record.clone();
+            moved["skeleton_path"] = rig;
+            let known = records.iter().position(|known| {
+                let mut known_as_moved = known.clone();
+                known_as_moved["skeleton_path"] = moved["skeleton_path"].clone();
+                same_rig(&known["skeleton_path"], &moved["skeleton_path"]) && known_as_moved == moved
+            });
+            target = known.unwrap_or_else(|| {
+                records.push(moved);
+                records.len() - 1
+            });
+            channel["source"] = serde_json::json!(target);
+        }
+        used.insert(target);
+    }
+    let used: Vec<usize> = used.into_iter().collect();
+    for channel in channels_mut(&mut clip["bones"]) {
+        let index = channel["source"].as_u64().map(|index| index as usize);
+        if let Some(position) = index.and_then(|index| used.binary_search(&index).ok()) {
+            channel["source"] = serde_json::json!(position);
+        }
+    }
+    clip["sources"] = used.into_iter().map(|index| records[index].clone()).collect();
 }
 
 /// `frames` of an animation running at `own_fps`, in frames of a clip running at `clip_fps`

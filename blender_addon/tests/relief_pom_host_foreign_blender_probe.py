@@ -18,7 +18,7 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from starbreaker_addon.runtime.constants import PROP_SUBMATERIAL_JSON  # noqa: E402
+from starbreaker_addon.runtime.constants import DECAL_OFFSET_MODIFIER_NAME, PROP_SUBMATERIAL_JSON  # noqa: E402
 from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.slot_ids import slot_mtl_ids  # noqa: E402
@@ -278,4 +278,64 @@ def under_mirrored_host():
 
 
 report["under_mirrored_host"] = under_mirrored_host()
+
+
+def over_two_sided_host():
+    """A decal drawn 1 mm above a host whose front and back lie at the same place (a MOLE
+    relay, WOR-3163), with each side first in the tree. Returns each hit and the front's index."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    points = [(-1.0, -1.0, 2e-4), (1.0, -1.0, 2e-4), (0.0, 1.0, 2e-4)]
+    out = []
+    for triangles, front in (([(0, 1, 2), (0, 2, 1)], 0), ([(0, 2, 1), (0, 1, 2)], 1)):
+        tree = BVHTree.FromPolygons(points, triangles, all_triangles=True)
+        hit = foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.02, 0.001)
+        out.append([None if hit is None else [hit[0], hit[1]], front])
+    return out
+
+
+report["over_two_sided_host"] = over_two_sided_host()
+
+
+def sunk_under_paint(strength):
+    """A vent decal stored 3 mm under the paint of two other objects that meet at its middle,
+    with the front of a damage mesh 19 cm below (the MOLE engine, WOR-3163). Its Displace
+    modifier draws it ``strength`` above the stored face. Returns the host clone and x range
+    of each decal face after the pass."""
+    def quad(name, mat, low, high, z, margin=0.5):  # a host reaches past the decal on y
+        verts = [(low, -margin, z), (high, -margin, z), (high, 1.0 + margin, z), (low, 1.0 + margin, z)]
+        return make_object(f"{name}_{strength}", verts, [(0, 1, 2, 3)], [mat], (0.0, 0.0, 0.0))
+
+    vent = quad("vent", decal, 0.0, 1.0, 0.0, margin=0.0)
+    modifier = vent.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = strength, 0.0
+    paint = [quad("paint_left", grey, -1.0, 0.5, 0.003), quad("paint_right", blue, 0.5, 2.0, 0.003)]
+    parent = bpy.data.objects.new("sunk_root", None)
+    bpy.context.scene.collection.objects.link(parent)
+    for obj in (vent, *paint, quad("damage", red, -1.0, 2.0, -0.19)):
+        obj.parent = parent
+    bpy.context.view_layer.update()
+    foreign.bind_relief_pom_foreign_hosts(importer, parent)
+    faces = []
+    for polygon in vent.data.polygons:
+        xs = [vent.data.vertices[v].co.x for v in polygon.vertices]
+        faces.append([vent.material_slots[polygon.material_index].material.name, min(xs), max(xs)])
+    return sorted(faces, key=lambda face: face[1])
+
+
+def between_two_hosts():
+    """A decal 1 mm above its panel and 2.4 mm under the rim of a switch, drawn 5 mm up (the
+    MOLE switch labels, WOR-3163). Returns the hit; the panel is triangle 0, the rim 1."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    points = [(x, y, z) for z in (-1e-3, 2.4e-3) for x, y in ((-1.0, -1.0), (1.0, -1.0), (0.0, 1.0))]
+    tree = BVHTree.FromPolygons(points, [(0, 1, 2), (3, 4, 5)], all_triangles=True)
+    return foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.02, 0.005)
+
+
+report["between_two_hosts"] = between_two_hosts()
+report["sunk_drawn_over"] = sunk_under_paint(0.005)
+report["sunk_drawn_under"] = sunk_under_paint(0.001)
 result_path.write_text(json.dumps(report), encoding="utf-8")

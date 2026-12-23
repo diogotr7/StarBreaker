@@ -1,0 +1,37 @@
+{
+  "hulls": [
+    {
+      "hull": "Data/Objects/Spaceships/Ships/AEGS/Javelin/Exteriors/AEGS_Javelin.cga",
+      "source": "Data/Objects/Spaceships/Ships/AEGS/Javelin/Exteriors/dmg/AEGS_Javelin.cga",
+      "evidence": "WOR-3110: the vehicle file declares the four Wing_Front_* parts and the hull has no node for them. In the source hull, 18 of the 21 damage effect points of these parts lie within 0.6 m of the winglets. A game picture shows the winglets in this place.",
+      "parts": [
+        {
+          "name": "Wing_Front_Right_Top",
+          "node": "Nose_Prong_Right",
+          "min": [46.21, 124.23, 0.34],
+          "max": [69.81, 146.67, 12.30]
+        },
+        {
+          "name": "Wing_Front_Right_Bottom",
+          "node": "Nose_Prong_Right",
+          "min": [46.21, 124.23, -12.03],
+          "max": [69.81, 146.67, -0.07]
+        },
+        {
+          "name": "Wing_Front_Left_Bottom",
+          "node": "Nose_Prong_Left",
+          "min": [-69.81, 124.23, -12.03],
+          "max": [-46.21, 146.67, -0.07]
+        }
+      ],
+      "mirrored": [
+        {
+          "name": "Wing_Front_Left_Top",
+          "of": "Wing_Front_Right_Top",
+          "without_materials": ["decal_text"],
+          "evidence": "WOR-3110: this winglet is torn in the source hull. The other pair is a left-right mirror. Mirrored text would read backwards, so it is left out."
+        }
+      ]
+    }
+  ]
+}
