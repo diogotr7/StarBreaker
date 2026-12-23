@@ -996,7 +996,7 @@ pub(crate) fn build_decomposed_material_view(
     }
 }
 
-fn filter_mesh_geometry(
+pub(crate) fn filter_mesh_geometry(
     mesh: &Mesh,
     materials: Option<&MtlFile>,
     nmc: Option<&NodeMeshCombo>,
