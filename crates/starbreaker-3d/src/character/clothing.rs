@@ -3,7 +3,7 @@
 //! Every wearable item (`SCItemClothingParams`) claims body zones —
 //! `Chunks[].MeshChunk`, the `EMeshChunks` enum (`torso01_zone`,
 //! `l_hand_zone`, …) — at a `Layer` (body 0, undersuit 3, armour 4), and
-//! may hide whole item ports (`HiddenParts`: an undersuit hides the
+//! may hide whole item ports (`HiddenParts`: some undersuits hide
 //! `Clothing_*` ports, a full helmet `Head_ItemPort`).
 //!
 //! A mesh names the zone of each submesh: the `.skinm` descriptor's

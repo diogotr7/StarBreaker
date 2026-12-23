@@ -350,7 +350,7 @@ fn a_carried_weapon_keeps_its_magazine_and_sight() {
 
     // Each worn item names the ports it hides (`HiddenParts`, WOR-1917): the
     // add-on takes off an item that hides none (and owns no port) without a
-    // call. The undersuit hides the body's clothes ports; the rifle hides none.
+    // call. The undersuit hides a port; the rifle hides none.
     let index = starbreaker_datacore::loadout::EntityIndex::new(&db);
     let hidden = |class: &str| {
         let record = index.find_record(class).unwrap();

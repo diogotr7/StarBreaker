@@ -1,6 +1,6 @@
 //! Which worn item hides a wear port (WOR-1509): an item's
-//! `SCItemClothingParams.HiddenParts` names the ports it hides (an undersuit
-//! the body's `Clothing_*` ports, a helmet `Hat_ItemPort`, a full helmet
+//! `SCItemClothingParams.HiddenParts` names the ports it hides (some
+//! undersuits the body's `Clothing_*` ports, a helmet `Hat_ItemPort`, a full helmet
 //! `Head_ItemPort`). The loadout does not wear an item on a hidden port, or on
 //! a port below one ([`super::loadout::resolve_garments`]); the builder's slot
 //! rows of such ports cannot be used ([`super::wear::WearSlot::hidden_by`]).

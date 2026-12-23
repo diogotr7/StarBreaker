@@ -116,25 +116,31 @@ fn picked_pieces_dress_like_the_loadout() {
     assert_eq!(worn(&placed.entries), expected);
 }
 
-/// A shirt picked with an undersuit goes on the body's torso clothing port,
-/// which the undersuit hides; an unknown name is reported, not guessed.
+/// Trousers picked with an undersuit go on the body's legs clothing port. An
+/// undersuit that lists the port in `HiddenParts` hides them; one that does
+/// not (most, since LIVE 5.0: only `Underwear`) leaves clothes worn over it.
+/// An unknown name is reported, not guessed.
 #[test]
 fn undersuits_hide_picked_clothing_and_unknown_names_are_reported() {
     use starbreaker_3d::character::loadout::resolve_garments;
     use starbreaker_3d::character::wear::dress_entries;
+    const TROUSERS: &str = "dmc_pants_01_01_01";
     let Some(p4k) = p4k() else { return };
     let dcb = db_bytes(&p4k);
     let db = Database::from_bytes(&dcb).unwrap();
     let chf = chf(&p4k, "masculinedefault");
-    let picked: Vec<String> = ["cds_undersuit_01_01_01", "ctl_shirt_06_01_01", "cds_armor_heavy"].iter().map(|s| s.to_string()).collect();
-    let placed = dress_entries(&db, &chf, &[], &picked).unwrap();
-    assert_eq!(placed.unplaced.len(), 1, "{:?}", placed.unplaced);
-    assert!(placed.unplaced[0].starts_with("cds_armor_heavy:"), "a partial name is not an item: {:?}", placed.unplaced);
-    let shirt_port = placed.entries[0].children.iter().find(|e| e.item == "ctl_shirt_06_01_01").map(|e| e.port.clone());
-    assert_eq!(shirt_port.as_deref(), Some("Clothing_Torso_0"));
-    let worn = resolve_garments(&db, &placed.entries, "Male", "body_itemport");
-    assert!(worn.garments.iter().all(|g| g.item != "ctl_shirt_06_01_01"), "the undersuit hides the shirt");
-    assert!(worn.garments.iter().any(|g| g.item == "cds_undersuit_01_01_01"));
+    for (undersuit, hides) in [("basl_combat_light_flightsuit_02_01_01", true), ("cds_undersuit_01_01_01", false)] {
+        let picked: Vec<String> = [undersuit, TROUSERS, "cds_armor_heavy"].iter().map(|s| s.to_string()).collect();
+        let placed = dress_entries(&db, &chf, &[], &picked).unwrap();
+        assert_eq!(placed.unplaced.len(), 1, "{:?}", placed.unplaced);
+        assert!(placed.unplaced[0].starts_with("cds_armor_heavy:"), "a partial name is not an item: {:?}", placed.unplaced);
+        let port = placed.entries[0].children.iter().find(|e| e.item == TROUSERS).map(|e| e.port.as_str());
+        assert_eq!(port, Some("Clothing_Legs"));
+        let worn = resolve_garments(&db, &placed.entries, "Male", "body_itemport");
+        let wears = |item: &str| worn.garments.iter().any(|g| g.item == item);
+        assert!(wears(undersuit), "{undersuit} is worn");
+        assert_eq!(wears(TROUSERS), !hides, "{undersuit} hides the trousers: {hides}");
+    }
 }
 
 /// Without a CHF, the wearer is the game's default character of the gender.
