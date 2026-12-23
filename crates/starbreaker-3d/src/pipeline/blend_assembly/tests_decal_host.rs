@@ -16,7 +16,7 @@ fn mtl(subs: &[(&str, &str)]) -> Option<MtlFile> {
     let subs = subs
         .iter()
         .enumerate()
-        .map(|(i, (shader, flags))| format!(r#"<Material Name="m{i}" Shader="{shader}" StringGenMask="{flags}"/>"#))
+        .map(|(i, (shader, flags))| format!(r#"<Material Name="m{i}" Shader="{shader}" Opacity="1" StringGenMask="{flags}"/>"#))
         .collect::<String>();
     let xml = format!("<Material><SubMaterials>{subs}</SubMaterials></Material>");
     Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap())
@@ -85,11 +85,18 @@ fn roles_follow_the_family_and_flags() {
         ("UIMesh", ""),
         ("NoDraw", ""),
         ("SomethingNew", ""),
-    ])
-    .unwrap();
+        ("Illum", ""),
+        ("Illum", "%DECAL"),
+        ("Illum", ""),
+        ("Illum", ""),
+    ]);
+    let mut materials = materials.unwrap();
+    // An Illum that blends (opacity below 1, or additive) writes no G-buffer.
+    materials.materials[11].opacity = 0.5;
+    materials.materials[12].authored_attributes.push(crate::mtl::AuthoredAttribute { name: "MtlFlags".into(), value: "4".into() });
     let roles = materials.materials.iter().map(submaterial_role).collect::<Vec<_>>();
     use SlotRole::*;
-    assert_eq!(roles, vec![Host, PomDecal, Other, PomDecal, Other, Other, Other, Host, Host]);
+    assert_eq!(roles, vec![Host, PomDecal, Other, PomDecal, Host, Other, Other, Host, Host, Host, Other, Other, Other]);
 }
 
 #[test]
@@ -128,6 +135,40 @@ fn without_a_host_the_decal_keeps_its_slot() {
     assert!(plan.split_slots.is_empty());
     assert_eq!(plan.host_slots, vec![-1, -1]);
     assert!(plan.host_uv.is_none() && plan.host_color.is_none());
+}
+
+/// WOR-3172: the decal lies over an opaque Illum surface (slot 3), with a
+/// HardSurface plate of another part beside it: it binds the Illum surface.
+#[test]
+fn a_decal_over_an_illum_surface_binds_that_surface() {
+    let mut mesh = scene();
+    // The plate: the host quad moved aside, off the ray but nearest of the HardSurface.
+    mesh.positions.extend([[0.0, 2.1, 0.0], [2.0, 2.1, 0.0], [2.0, 3.0, 0.0]]);
+    mesh.indices.extend([10, 11, 12]);
+    mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 3]);
+    mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 3]);
+    mesh.colors.as_mut().unwrap().extend([[0; 4]; 3]);
+    mesh.submeshes = vec![submesh(3, 0, 2), submesh(1, 2, 1), submesh(2, 3, 1), submesh(0, 4, 1)];
+    let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("Illum", "")]);
+    let plan = plan_split(&mesh, &materials, &[3, 3, 1, 2, 0], 4, None).unwrap();
+    assert_eq!(plan.split_slots, vec![(1, 3)]);
+}
+
+/// WOR-3172: a host that no ray meets and that is farther than the face's own
+/// size is another part: the decal binds nothing. A nearer one still binds.
+#[test]
+fn a_host_farther_than_the_face_size_is_no_host() {
+    let shifted = |x: f32| {
+        let mut mesh = scene(); // the decal: size 0.4, its centre at x = 1/3
+        for p in &mut mesh.positions[..4] {
+            p[0] += x;
+        }
+        plan_split(&mesh, &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap()
+    };
+    assert_eq!(shifted(0.6).split_slots, vec![(1, 0)]);
+    let far = shifted(1.0);
+    assert!(far.split_slots.is_empty(), "{:?}", far.split_slots);
+    assert_eq!((far.material_indices, far.host_slots), (vec![0, 0, 1, 2], vec![-1, -1, -1]));
 }
 
 #[test]
@@ -239,11 +280,11 @@ fn two_split_slots_keep_one_decal_id_and_distinct_host_ids() {
     assert_eq!(names[4], names[1]);
 }
 
-/// A mesh asset on disk is reused only when its cut marker says the cut
-/// parts are polygons (WOR-2582); one written with triangle parts (marker 1,
-/// WOR-2527 builds) is written again.
+/// A mesh asset on disk is reused only when its cut marker is the current
+/// one; one bound by an older rule (marker 2: an Illum surface was no host,
+/// WOR-3172) is written again.
 #[test]
-fn a_mesh_asset_with_triangle_cut_parts_is_written_again() {
+fn a_mesh_asset_with_an_older_binding_is_written_again() {
     let stored = mesh_to_blend("decal_host", &scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
     let job = BlendAssetJob {
         blend_path: "Data/decal_host.blend".to_string(),
@@ -261,15 +302,15 @@ fn a_mesh_asset_with_triangle_cut_parts_is_written_again() {
     let needle = format!("{HOST_CUT_PROPERTY}\0");
     let at = stored.windows(needle.len()).position(|w| w == needle.as_bytes()).unwrap();
     let mut old = stored;
-    old[at - 20 + 120..at - 20 + 124].copy_from_slice(&1i32.to_le_bytes());
-    assert!(build(old).file.is_some(), "an asset with marker 1 is written again");
+    old[at - 20 + 120..at - 20 + 124].copy_from_slice(&2i32.to_le_bytes());
+    assert!(build(old).file.is_some(), "an asset with marker 2 is written again");
 }
 
 /// A host floor at z = 0 and a host wall at x = 2.05 beside a POM decal part
 /// 0.1 above the floor: a large triangle and a small one at the wall side (as
 /// the triangulation of a cut part makes, WOR-2531). The part binds as one
 /// from its large triangle; the small one alone reaches no host under it and
-/// its nearest host is the wall.
+/// its nearest host, the wall, is farther than its own size (WOR-3172).
 fn part_scene() -> (Mesh, Option<MtlFile>, Vec<i32>) {
     let positions = vec![
         [-1.0, -1.0, 0.0], [2.04, -1.0, 0.0], [2.04, 2.0, 0.0], [-1.0, 2.0, 0.0],
@@ -300,9 +341,9 @@ fn part_scene() -> (Mesh, Option<MtlFile>, Vec<i32>) {
 fn a_cut_part_binds_as_one_from_its_largest_triangle() {
     let (mesh, materials, indices) = part_scene();
     let host_of = |plan: &super::decal_host::SplitPlan, face: usize| plan.host_slots[plan.material_indices[face] as usize];
-    // Each triangle alone: the small one takes the wall.
+    // Each triangle alone: the small one has no host.
     let plan = plan_split(&mesh, &materials, &indices, 3, None).unwrap();
-    assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, 2));
+    assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, -1));
     // One part: both take the floor under the part.
     let parts = [0, 1, 2, 3, 4, 4];
     let plan = plan_split(&mesh, &materials, &indices, 3, Some(&parts)).unwrap();

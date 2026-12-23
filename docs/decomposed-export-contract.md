@@ -882,8 +882,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 - **Roles.** A POM decal slot is a MeshDecal with
   `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
   `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
-  MeshDecal, Illum, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
-  (NoDraw and unknown families are hosts).
+  MeshDecal, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
+  (NoDraw and unknown families are hosts). An Illum is a host when its pass
+  writes the G-buffer, and not when it blends (a decal, an additive glow, an
+  opacity below 1; WOR-3172). An importer that cannot draw a clone of an Illum
+  host keeps the decal's own material on that slot.
 - **Border cut** (WOR-2527, the add-on's rule from WOR-2488). Before the
   binding, a POM decal face that lies across a host border is cut along it
   (`decal_host_split.rs`). A host border is a host edge with one host face,
@@ -908,7 +911,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   A host triangle that faces away from the decal (the back of a surface) is
   not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
   pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
-  that centre. All triangles of a part take the same host, so a small or
+  that centre, no further than the part's size either; with none that near, the
+  part keeps its slot (WOR-3172). All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
   A degenerate host triangle binds nothing; the part keeps its slot.
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
@@ -959,13 +963,14 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 2): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 3): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
-  written as triangles.
+  written as triangles; value 2 an older binding, where no Illum surface was a
+  host and the closest host had no distance limit (WOR-3172).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 2, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 3, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
