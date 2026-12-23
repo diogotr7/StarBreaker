@@ -1,4 +1,4 @@
-"""Resolve authored landing gear and apply each Mannequin scope to its own rig."""
+"""Resolve authored landing gear, pose each Mannequin scope on its own rig, and pose cruise."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -9,6 +9,8 @@ from .constants import (
     PROP_LANDING_GEAR_INDEX,
 )
 from .mannequin_scopes import rig_scope_options, skeleton_key
+
+_VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
 
 
 @dataclass
@@ -30,6 +32,13 @@ class LandingGearPose:
     assemblies: list[LandingGearAssembly]
     updated_count: int = 0
     unresolved_scopes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CruisePose:
+    gear: LandingGearPose
+    vtol_updated_count: int = 0
+    unbound_vtol_clips: list[str] = field(default_factory=list)
 
 
 def _gear_assemblies(package, objects):
@@ -191,6 +200,40 @@ def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGear
             gear.updated_count = 0
     # The generic clip map replays clips across the package. A scope pose
     # cannot be represented there because the same clip may use two endpoints.
+    root[ops._ANIMATION_MODES_PROP] = "{}"
+    context.view_layer.update()
+    return result
+
+
+def apply_cruise_pose(context, root) -> CruisePose:
+    """Stow the gear, then hold VTOL off, as the ship flies in space.
+
+    The engine drives the ``VTOL`` fragment by hand from 0 (off) to 1 (VTOL), so
+    cruise is the first frame of every option. It is a higher layer than the
+    gear, and a gear stow may itself turn engines to VTOL, so it goes on last.
+    Bind is not cruise: some ships are authored in VTOL mode. A ship without the
+    fragment keeps the stowed pose. ``apply_landing_gear_pose(..., "bind")`` resets.
+    """
+    result = CruisePose(apply_landing_gear_pose(context, root, "stowed"))
+    if not result.gear.updated_count:
+        # The gear call may leave an earlier pose in place when it cannot stow.
+        ops._restore_bind_pose(root)
+    package = ops._load_package_from_root(root)
+    targets = set(ops._iter_package_objects(root))
+    for clip in ops._animation_clips(package):
+        if clip.get("owner_entity"):
+            continue
+        for record in clip.get("fragments", ()):
+            if record.get("fragment", "").casefold() != _VTOL_FRAGMENT:
+                continue
+            updated = ops._apply_animation_mode_for_clip(
+                context, root, package, ops._hydrate_animation_clip(package, clip),
+                "snap_first", fragment=record, targets=targets,
+                reverse_playback=ops._effective_fragment_reverse_playback(record),
+            )
+            result.vtol_updated_count += updated
+            if not updated:
+                result.unbound_vtol_clips.append(clip["name"])
     root[ops._ANIMATION_MODES_PROP] = "{}"
     context.view_layer.update()
     return result

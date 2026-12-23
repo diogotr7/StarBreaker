@@ -301,6 +301,57 @@ class AnimationPoseTests(unittest.TestCase):
                 self.assertEqual(restore.call_count, 1 if hull_updates else 2)
                 self.assertEqual(pose.assemblies[0].problem is None, bool(hull_updates))
 
+    def _cruise_calls(self, clips, gear_updates=1):
+        """Order of pose steps ``apply_cruise_pose`` takes, with the pose code stubbed."""
+        from sb_anim_test_runtime import landing_gear
+
+        root = _StubObject("ship")
+        steps = []
+        gear = landing_gear.LandingGearPose([], updated_count=gear_updates)
+
+        def layer(_context, _root, _package, clip, mode, *, fragment, reverse_playback, targets):
+            self.assertIn(root, targets)
+            steps.append((clip["name"], mode))
+            return clip.get("binds", 1)
+
+        with patch.multiple(
+            landing_gear.ops,
+            _load_package_from_root=lambda *_: None,
+            _iter_package_objects=lambda *_: [root],
+            _animation_clips=lambda *_: clips,
+            _hydrate_animation_clip=lambda _package, clip: clip,
+            _restore_bind_pose=lambda *_: steps.append("bind"),
+            _apply_animation_mode_for_clip=layer,
+        ), patch.object(
+            landing_gear, "apply_landing_gear_pose",
+            side_effect=lambda _context, _root, state: steps.append(state) or gear,
+        ):
+            context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+            pose = landing_gear.apply_cruise_pose(context, root)
+        self.assertIs(pose.gear, gear)
+        return steps, pose
+
+    def test_cruise_layers_every_vtol_option_over_the_stowed_gear(self) -> None:
+        clips = [
+            {"name": "gear", "fragments": [{"fragment": "Landing_Gear"}]},
+            {"name": "left", "fragments": [{"fragment": "VTOL", "tags": ["RL"]}]},
+            {"name": "right", "fragments": [{"fragment": "vtol", "tags": ["RR"]}], "binds": 0},
+            {"name": "docked", "owner_entity": "other", "fragments": [{"fragment": "VTOL"}]},
+        ]
+        steps, pose = self._cruise_calls(clips)
+        self.assertEqual(steps, ["stowed", ("left", "snap_first"), ("right", "snap_first")])
+        self.assertEqual((pose.vtol_updated_count, pose.unbound_vtol_clips), (1, ["right"]))
+
+    def test_cruise_without_vtol_fragment_is_the_stowed_pose(self) -> None:
+        steps, pose = self._cruise_calls([{"name": "gear", "fragments": [{"fragment": "Landing_Gear"}]}])
+        self.assertEqual(steps, ["stowed"])
+        self.assertEqual((pose.vtol_updated_count, pose.unbound_vtol_clips), (0, []))
+
+    def test_cruise_starts_from_bind_when_the_gear_does_not_stow(self) -> None:
+        clips = [{"name": "left", "fragments": [{"fragment": "VTOL"}]}]
+        steps, _ = self._cruise_calls(clips, gear_updates=0)
+        self.assertEqual(steps, ["stowed", "bind", ("left", "snap_first")])
+
     # ---- pure decoder ------------------------------------------------
 
     def test_decode_identity_is_passthrough(self) -> None:
