@@ -68,6 +68,9 @@ const DECAL_OFFSET_MODIFIER_NAME: &str = "StarBreaker Decal Offset";
 /// Group weight of a plain `MeshDecal`: half the lift, so it clears the paint
 /// but stays below the decals that already sit at the full offset (WOR-3004).
 const PLAIN_DECAL_OFFSET_WEIGHT: f32 = 0.5;
+/// The smallest lift a scene instance gives its decals (metres): what every
+/// instance of a shared mesh asset has.
+const MIN_DECAL_OFFSET_STRENGTH: f64 = 0.001;
 const DECAL_OFFSET_MIDLEVEL: f32 = 0.0;
 /// Displace strength of the decal-offset modifier on mesh assets (scene
 /// wrappers use the instance's strength).
@@ -317,7 +320,7 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -
 /// 3. Everything else (exterior loadout/accessories) → **0.001**
 fn instance_decal_offset_strength(instance: &LinkedMeshInstance) -> f64 {
     if instance.is_interior {
-        return 0.001;
+        return MIN_DECAL_OFFSET_STRENGTH;
     }
     if let Some(sidecar) = &instance.material_sidecar {
         let lower = sidecar.to_lowercase();
@@ -325,7 +328,7 @@ fn instance_decal_offset_strength(instance: &LinkedMeshInstance) -> f64 {
             return 0.005;
         }
     }
-    0.001
+    MIN_DECAL_OFFSET_STRENGTH
 }
 
 fn has_decal_offset_vertices(vertex_groups: Option<&Vec<VertexGroup>>) -> bool {
@@ -981,6 +984,7 @@ pub fn write_decomposed_export_blend(
     // stable enough for similarly named ship parts.
     let mut mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     let mut child_mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
+    let mut decal_alpha = decal_paint::DecalAlphaCache::new();
     
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn =
@@ -999,11 +1003,13 @@ pub fn write_decomposed_export_blend(
         opts.include_shields,
         paint_drawn.for_materials(input.root_materials.as_ref()),
     );
+    let mut materials = root_material_view.glb_materials.or(root_material_view.sidecar_materials);
+    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials);
     mesh_data_map.insert(
         root_mesh_asset.to_ascii_lowercase(),
         MeshDataEntry::new(
             root_material_view.mesh,
-            root_material_view.glb_materials.or(root_material_view.sidecar_materials),
+            materials,
             root_material_view.glb_nmc,
             AssetSpace::Entity,
         ),
@@ -1021,9 +1027,11 @@ pub fn write_decomposed_export_blend(
             opts.include_shields,
             paint_drawn.for_materials(child.materials.as_ref()),
         );
+        let mut materials = child_material_view.glb_materials.or(child_material_view.sidecar_materials);
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials);
         let entry = MeshDataEntry::new(
             child_material_view.mesh,
-            child_material_view.glb_materials.or(child_material_view.sidecar_materials),
+            materials,
             child_material_view.glb_nmc,
             AssetSpace::Entity,
         );
@@ -1183,9 +1191,11 @@ pub fn write_decomposed_export_blend(
             opts.include_shields,
             paint_drawn.for_materials(loaded.1.as_ref()),
         );
+        let mut materials = material_view.glb_materials.or(material_view.sidecar_materials);
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &material_view.mesh, &mut materials);
         let interior_entry = MeshDataEntry::new(
             material_view.mesh,
-            material_view.glb_materials.or(material_view.sidecar_materials),
+            materials,
             material_view.glb_nmc,
             if crate::pipeline::interior_keeps_rig(opts, &entry.cgf_path) {
                 AssetSpace::InteriorRig
@@ -5088,8 +5098,10 @@ mod mesh_steps;
 mod face_zones;
 pub(crate) mod decal_host;
 mod decal_host_cut_path;
+mod decal_host_lookup;
 mod decal_host_polygon;
 mod decal_host_split;
+pub(crate) mod decal_paint;
 mod polygons;
 mod nearest_triangle;
 #[cfg(test)]

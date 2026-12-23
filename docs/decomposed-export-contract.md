@@ -898,8 +898,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 - **Roles.** A POM decal slot is a MeshDecal with
   `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
   `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
-  MeshDecal, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
-  (NoDraw and unknown families are hosts). An Illum is a host when its pass
+  MeshDecal, GlassPBR, Hologram, HologramCIG, Shield_Holo, UIMesh and NoDraw
+  (unknown families are hosts). A NoDraw surface is never drawn, so a decal
+  bound to it would vanish (WOR-3239). An Illum is a host when its pass
   writes the G-buffer, and not when it blends (a decal, an additive glow, an
   opacity below 1; WOR-3172). An importer that cannot draw a clone of an Illum
   host keeps the decal's own material on that slot.
@@ -922,8 +923,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   an uncut triangle); the cut records the part of each triangle and the writer
   carries it through the node subsets (WOR-2531). The lookup starts at the
   centre of the part's largest triangle: the first hit of a ray down that
-  triangle's normal, up only when the ray down meets nothing, no further than
-  the part's size (the largest distance of a corner from its first corner).
+  triangle's normal, no further than the part's size (the largest distance of a
+  corner from its first corner). A hit up the normal wins when nothing is below,
+  or when it is nearer than the one below and within 1 mm, the smallest decal
+  lift, which draws the decal over it (WOR-3323, as the add-on's WOR-3163).
   A host triangle that faces away from the decal (the back of a surface) is
   not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
   pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
@@ -931,6 +934,17 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   part keeps its slot (WOR-3172). All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
   A degenerate host triangle binds nothing; the part keeps its slot.
+- **Painted markings under a relief face** (WOR-3323). A bound face is drawn as
+  an opaque copy of its host, so it would hide a decal that paints its own
+  colour between the two (`decal_paint.rs`). Such a decal counts where its
+  `TexSlot1` alpha is at least one half, and only when most of its visible
+  texels are nearly opaque (dirt streaks are not); a decal with no `TexSlot1`
+  file, or a `TexMod` on it, does not count. The faces of a relief-only
+  MeshDecal POM that join at a corner position and UV are one stamp. When the
+  stamp covers (by its own `TexSlot1` alpha) such paint of the same mesh object,
+  more than 0.1 mm below it and less than 1 mm under the host surface, on 3 % or
+  more of its covered area, the whole stamp binds nothing: it keeps its slot,
+  and the importer multiplies it over what is below.
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
   material slot, appended after the mesh's own slots in sorted pair order. The
   extra slot repeats the decal slot's material; the bound faces move to it.
@@ -979,14 +993,16 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 3): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 4): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
-  host and the closest host had no distance limit (WOR-3172).
+  host and the closest host had no distance limit (WOR-3172); value 3 a binding
+  without the two rules of WOR-3323 (painted markings under a relief face, a host
+  just above the face).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 3, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 4, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

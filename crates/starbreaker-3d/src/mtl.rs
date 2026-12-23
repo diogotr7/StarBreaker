@@ -153,6 +153,10 @@ pub struct SubMaterial {
     pub authored_child_blocks: Vec<AuthoredBlock>,
     /// What the add-on edits after import (not in the `.mtl` file).
     pub editable: EditableInputs,
+    /// The `TexSlot1` alpha of a decal, read from the archive for the decal
+    /// host split (not in the `.mtl` file; WOR-3323). `None`: not read, so the
+    /// decal counts as painted everywhere.
+    pub decal_alpha: Option<std::sync::Arc<crate::pipeline::DecalAlpha>>,
 }
 
 /// The inputs of a submaterial that the add-on edits after import: the
@@ -1071,6 +1075,7 @@ fn parse_sub_material(
 
     SubMaterial {
         editable: Default::default(),
+        decal_alpha: None,
         name,
         shader,
         diffuse,
@@ -1338,6 +1343,7 @@ mod tests {
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: String::new(),
             shader: shader.to_string(),
             diffuse: [1.0, 1.0, 1.0],
@@ -1652,6 +1658,7 @@ mod tests {
     fn submaterial_metallic_uses_authored_data_not_name() {
         let material = SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: "chrome".to_string(),
             shader: String::new(),
             diffuse: [1.0, 1.0, 1.0],

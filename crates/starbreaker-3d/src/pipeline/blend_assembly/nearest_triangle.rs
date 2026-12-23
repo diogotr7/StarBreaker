@@ -3,7 +3,7 @@
 //! - [`TriangleTree`]: a bounding-volume tree over triangles. [`TriangleTree::nearest`]
 //!   returns the triangle whose surface is closest to a point, as Blender's
 //!   `BVHTree.find_nearest` does for the add-on's host search.
-//!   [`TriangleTree::ray_cast`] returns the first triangle a ray meets within a
+//!   [`TriangleTree::ray_hit`] returns the first triangle (and its distance) a ray meets within a
 //!   reach, either side facing (`BVHTree.ray_cast`), that a filter accepts.
 //!   [`TriangleTree::overlapping`] returns the triangles whose boxes meet a box.
 //! - [`closest_point_on_triangle`]: the closest point of one triangle to a point.
@@ -120,7 +120,8 @@ impl TriangleTree {
     /// `direction` within `reach` for which `accept(index)` holds, as Blender's
     /// `BVHTree.ray_cast` with a distance; the ray goes on through a triangle
     /// `accept` turns down. A tie goes to the lower index.
-    pub fn ray_cast(&self, origin: Vec3, direction: Vec3, reach: f64, accept: impl Fn(usize) -> bool) -> Option<usize> {
+    /// Returns (distance, index).
+    pub fn ray_hit(&self, origin: Vec3, direction: Vec3, reach: f64, accept: impl Fn(usize) -> bool) -> Option<(f64, usize)> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -153,7 +154,7 @@ impl TriangleTree {
                 }
             }
         }
-        best.map(|(_, index)| index)
+        best
     }
 
     /// The triangles whose bounding box meets the box `min..max`, in index order.
@@ -341,10 +342,10 @@ mod tests {
     fn ray_takes_the_first_hit_within_reach() {
         let floor = |z: f64| [[0.0, 0.0, z], [2.0, 0.0, z], [0.0, 2.0, z]];
         let tree = TriangleTree::new(vec![floor(-1.0), floor(0.0), floor(0.5)]);
-        assert_eq!(tree.ray_cast([0.5, 0.5, 0.2], [0.0, 0.0, -1.0], 2.0, |_| true), Some(1));
-        assert_eq!(tree.ray_cast([0.5, 0.5, 0.2], [0.0, 0.0, 1.0], 2.0, |_| true), Some(2));
-        assert_eq!(tree.ray_cast([0.5, 0.5, 0.2], [0.0, 0.0, -1.0], 0.1, |_| true), None);
-        assert_eq!(tree.ray_cast([3.0, 3.0, 0.2], [0.0, 0.0, -1.0], 2.0, |_| true), None);
+        assert_eq!(tree.ray_hit([0.5, 0.5, 0.2], [0.0, 0.0, -1.0], 2.0, |_| true).map(|(_, i)| i), Some(1));
+        assert_eq!(tree.ray_hit([0.5, 0.5, 0.2], [0.0, 0.0, 1.0], 2.0, |_| true).map(|(_, i)| i), Some(2));
+        assert_eq!(tree.ray_hit([0.5, 0.5, 0.2], [0.0, 0.0, -1.0], 0.1, |_| true).map(|(_, i)| i), None);
+        assert_eq!(tree.ray_hit([3.0, 3.0, 0.2], [0.0, 0.0, -1.0], 2.0, |_| true).map(|(_, i)| i), None);
     }
 
     #[test]
@@ -363,7 +364,7 @@ mod tests {
                 .filter_map(|i| ray_triangle(p, [0.0, 0.0, -1.0], &triangles[i]).map(|t| (t, i)))
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
                 .map(|(_, i)| i);
-            assert_eq!(tree.ray_cast(p, [0.0, 0.0, -1.0], 10.0, |_| true), brute, "query {p:?}");
+            assert_eq!(tree.ray_hit(p, [0.0, 0.0, -1.0], 10.0, |_| true).map(|(_, i)| i), brute, "query {p:?}");
         }
     }
 

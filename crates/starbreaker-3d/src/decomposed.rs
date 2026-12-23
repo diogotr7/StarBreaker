@@ -6790,6 +6790,7 @@ mod tests {
     pub(super) fn sample_submaterial() -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: "hull_panel".into(),
             shader: "LayerBlend_V2".into(),
             diffuse: [0.7, 0.7, 0.7],

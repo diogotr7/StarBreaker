@@ -81,6 +81,7 @@ pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
 pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
+pub(crate) use blend_assembly::decal_paint::DecalAlpha;
 pub use self::blend_assembly::write_decomposed_export_blend;
 
 pub fn inspect_socpak_hierarchy(
