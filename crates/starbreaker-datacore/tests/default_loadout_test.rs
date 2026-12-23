@@ -1,5 +1,7 @@
 //! An attached item keeps its class default loadout on each port that the ship
-//! entry does not name; the ship entry wins on the ports that it names.
+//! entry does not name; the ship entry wins on the ports that it names. An entry
+//! that names one item and references another attaches the named one, unless only
+//! the referenced one fits.
 use starbreaker_datacore::Database;
 use starbreaker_datacore::dcb_builder::DcbBuilder;
 use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed};
@@ -8,19 +10,35 @@ use starbreaker_datacore::types::{
 };
 
 /// `(port, class, nested loadout)`; the nested index points into the loadout list.
+/// The class `"Gun|Mount"` has the name `Gun` and a reference to `Mount`.
 type Entry = (&'static str, &'static str, Option<usize>);
 
-/// Entity `i` has loadout `i` as its default; later loadouts are nested ones.
+/// `(attachment type, [(item port, accepted type)])`
+type Item = (&'static str, &'static [(&'static str, &'static str)]);
+
 fn database(entities: &[&str], loadouts: &[&[Entry]]) -> Vec<u8> {
+    database_with_ports(entities, loadouts, &vec![("", &[][..]); entities.len()])
+}
+
+/// Entity `i` has loadout `i` as its default; later loadouts are nested ones.
+/// Entity `i` has the type and the item ports of `items[i]`.
+fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item]) -> Vec<u8> {
     let mut b = DcbBuilder::new();
     let filename = b.add_string1("test.xml");
     // Entity.Components[] -> DefaultLoadoutParams.loadout -> Manual.entries[] -> Entry
+    //                     -> AttachableParams.AttachDef.Type
+    //                     -> PortContainer.Ports[].Types[].Type
     for (name, parent, count, first, size) in [
         ("EntityClassDefinition", -1, 1, 0, 8),
         ("Component", -1, 0, 1, 0),
         ("SEntityComponentDefaultLoadoutParams", 1, 1, 1, 8),
         ("SItemPortLoadoutManualParams", -1, 1, 2, 8),
-        ("SItemPortLoadoutEntryParams", -1, 3, 3, 16),
+        ("SItemPortLoadoutEntryParams", -1, 4, 3, 36),
+        ("SAttachableComponentParams", 1, 1, 7, 4),
+        ("SItemDefinition", -1, 1, 8, 4),
+        ("SItemPortContainerComponentParams", 1, 1, 9, 8),
+        ("SItemPortDef", -1, 2, 10, 12),
+        ("SItemPortDefTypes", -1, 1, 12, 4),
     ] {
         let name_offset = b.add_string2(name);
         b.struct_defs.push(StructDefinition {
@@ -38,6 +56,13 @@ fn database(entities: &[&str], loadouts: &[&[Entry]]) -> Vec<u8> {
         ("itemPortName", 0, 0x0a, 0),
         ("entityClassName", 0, 0x0a, 0),
         ("loadout", 3, 0x110, 0),
+        ("entityClassReference", 0, 0x310, 0),
+        ("AttachDef", 6, 0x10, 0),
+        ("Type", 0, 0x0f, 0),
+        ("Ports", 8, 0x10, 1),
+        ("Name", 0, 0x0a, 0),
+        ("Types", 9, 0x10, 1),
+        ("Type", 0, 0x0f, 0),
     ] {
         let name_offset = b.add_string2(name);
         b.property_defs.push(PropertyDefinition {
@@ -49,7 +74,10 @@ fn database(entities: &[&str], loadouts: &[&[Entry]]) -> Vec<u8> {
         });
     }
     let entry_count: usize = loadouts.iter().map(|entries| entries.len()).sum();
-    for (struct_index, count) in [entities.len(), 0, entities.len(), loadouts.len(), entry_count].into_iter().enumerate() {
+    let port_count: usize = items.iter().map(|(_, ports)| ports.len()).sum();
+    let count = entities.len();
+    let counts = [count, 0, count, loadouts.len(), entry_count, count, 0, count, port_count, port_count];
+    for (struct_index, count) in counts.into_iter().enumerate() {
         b.data_mappings.push(DataMapping { struct_count: count as u32, struct_index: struct_index as i32 });
     }
     let put = |b: &mut DcbBuilder, value: i32| b.instance_data.extend_from_slice(&value.to_le_bytes());
@@ -64,9 +92,11 @@ fn database(entities: &[&str], loadouts: &[&[Entry]]) -> Vec<u8> {
             instance_index: i as u16,
             struct_size: 8,
         });
-        b.strong_values.push(starbreaker_datacore::types::Pointer { struct_index: 2, instance_index: i as _ });
-        put(&mut b, 1);
-        put(&mut b, i as i32);
+        for struct_index in [2, 5, 7] {
+            b.strong_values.push(starbreaker_datacore::types::Pointer { struct_index, instance_index: i as _ });
+        }
+        put(&mut b, 3);
+        put(&mut b, 3 * i as i32);
     }
     for i in 0..entities.len() {
         put(&mut b, 3);
@@ -79,11 +109,37 @@ fn database(entities: &[&str], loadouts: &[&[Entry]]) -> Vec<u8> {
         first += entries.len() as i32;
     }
     for (port, class, nested) in loadouts.iter().copied().flatten() {
+        let (class, reference) = class.split_once('|').unwrap_or((class, ""));
         let (port, class) = (b.add_string1(port), b.add_string1(class));
         put(&mut b, port.0);
         put(&mut b, class.0);
         put(&mut b, if nested.is_some() { 3 } else { -1 });
         put(&mut b, nested.map_or(-1, |index| index as i32));
+        // Record GUIDs are `[index + 1; 16]`; the zero GUID is the null reference.
+        let target = entities.iter().position(|name| *name == reference);
+        put(&mut b, target.map_or(-1, |index| index as i32));
+        b.instance_data.extend_from_slice(&[target.map_or(0, |index| index as u8 + 1); 16]);
+    }
+    for (item_type, _) in items {
+        let item_type = b.add_string1(item_type);
+        put(&mut b, item_type.0);
+    }
+    let mut first = 0;
+    for (_, ports) in items {
+        put(&mut b, ports.len() as i32);
+        put(&mut b, first);
+        first += ports.len() as i32;
+    }
+    let ports = || items.iter().flat_map(|(_, ports)| ports.iter());
+    for (i, (port, _)) in ports().enumerate() {
+        let port = b.add_string1(port);
+        put(&mut b, port.0);
+        put(&mut b, 1);
+        put(&mut b, i as i32);
+    }
+    for (_, accepted) in ports() {
+        let accepted = b.add_string1(accepted);
+        put(&mut b, accepted.0);
     }
     b.build()
 }
@@ -109,6 +165,43 @@ const LOADOUTS: &[&[Entry]] = &[
     // The ship's own entry for the rear turret: another gun, and one empty port.
     &[("Left", "OtherGun", None), ("right", "", None)],
 ];
+
+#[test]
+fn a_reference_to_another_item_wins_only_when_the_named_item_does_not_fit() {
+    let data = database_with_ports(
+        &["Ship", "Gun", "ShipGun", "Mount", "Missile"],
+        &[
+            &[
+                // The nested entry fills a port that only the mount has.
+                ("wing", "Gun|Mount", Some(5)),
+                // Both items fit: the name is the ship's own variant.
+                ("nose", "ShipGun|Gun", None),
+                // The mount's port takes guns only.
+                ("tail", "Mount", Some(6)),
+            ],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[("Class_2", "Gun", None)],
+            &[("class_2", "Missile|Gun", None)],
+        ],
+        &[
+            ("Vehicle", &[]),
+            ("WeaponGun", &[("barrel", "Barrel")]),
+            ("WeaponGun", &[("barrel", "Barrel")]),
+            ("Turret", &[("class_2", "WeaponGun")]),
+            ("Missile", &[]),
+        ],
+    );
+    let db = Database::from_bytes(&data).unwrap();
+    let idx = EntityIndex::new(&db);
+    let ship = resolve_loadout_indexed(&idx, idx.find_record("Ship").unwrap());
+    assert_eq!(
+        tree(&ship.root.children),
+        "wing=Mount(Class_2=Gun) nose=ShipGun tail=Mount(class_2=Gun)"
+    );
+}
 
 #[test]
 fn named_items_keep_their_default_parts_and_the_ship_entry_wins() {
