@@ -481,13 +481,6 @@ fn resolve_ports(
                 );
             }
         }
-        if !idx.loadout_aliases.is_empty()
-            && let Some(alias) = idx.loadout_aliases.get(&child.entity_name.to_lowercase())
-            && alias.record.id == child.record.id
-            && alias.geometry_path.is_some()
-        {
-            continue;
-        }
         let variants = idx.query_sub_geometry(&child.record);
         if variants.is_empty() && child.children.is_empty() {
             continue;
@@ -497,14 +490,24 @@ fn resolve_ports(
             &port_name,
             info.and_then(|info| info.port_flags.as_deref()),
         );
-        selectors[i] = assembly_selector(
+        let assembly = assembly_selector(
             parent_is_vehicle,
             flags.as_deref(),
             inherited_selector,
             &child.port_flags,
         );
-        if !selectors[i].is_empty() && !has_door_component(idx.db, &child.record) {
-            selectors[i].clear();
+        // Only door assemblies pass their selector to nested items.
+        if !assembly.is_empty() && has_door_component(idx.db, &child.record) {
+            selectors[i] = assembly;
+        }
+        // An alias mesh replaces variant selection, but nested ports still need the
+        // selector set above.
+        if !idx.loadout_aliases.is_empty()
+            && let Some(alias) = idx.loadout_aliases.get(&child.entity_name.to_lowercase())
+            && alias.record.id == child.record.id
+            && alias.geometry_path.is_some()
+        {
+            continue;
         }
         if variants.is_empty() {
             continue;
@@ -516,7 +519,7 @@ fn resolve_ports(
             &child.port_tags,
             child.helper_bone_name.as_deref(),
             &child.item_port_name,
-            &selectors[i],
+            variant_fallback(&selectors[i], parent_is_vehicle, flags.as_deref()),
         ) {
             log::debug!("  SubGeometry: {} tag='{}' -> {}", child.entity_name, m.tag, m.geometry_path);
             child.geometry_path = Some(m.geometry_path.clone());
@@ -595,8 +598,7 @@ fn assembly_selector(
     }
 }
 
-// Limit XML-based selection to doors. On other item types the same flags
-// can describe the port without selecting the item's alternate geometry.
+// Only doors can inherit flags across nested attachment ports.
 fn has_door_component(db: &Database, record: &Record) -> bool {
     db.compile_path::<Value>(record.struct_id(), "Components[SCItemDoorParams]")
         .ok()
@@ -619,9 +621,30 @@ fn has_multiple_geometry_variants(variants: &[SubGeometryVariant]) -> bool {
     false
 }
 
+enum VariantFallback<'a> {
+    DoorAssembly(&'a str),
+    VehiclePort(&'a str),
+}
+
+/// Doors use their assembly selector. Other items use only the flags that the
+/// direct parent's vehicle XML authors for the port, never DataCore flags.
+fn variant_fallback<'a>(
+    door_selector: &'a str,
+    parent_is_vehicle: bool,
+    flags: Option<&'a str>,
+) -> VariantFallback<'a> {
+    if !door_selector.is_empty() {
+        VariantFallback::DoorAssembly(door_selector)
+    } else if parent_is_vehicle {
+        VariantFallback::VehiclePort(flags.unwrap_or_default())
+    } else {
+        VariantFallback::VehiclePort("")
+    }
+}
+
 /// Match SubGeometry variants against port tags, helper bone name, or item port name.
 /// Authored flags guard name inference when the base is outside the variant tree.
-/// Try the assembly selector after the existing port tags, helper and port name.
+/// Try the door assembly or the direct vehicle port flags after the existing selectors.
 fn match_sub_geometry_variant<'a>(
     variants: &'a [SubGeometryVariant],
     base_geometry: Option<&str>,
@@ -629,8 +652,12 @@ fn match_sub_geometry_variant<'a>(
     port_tags: &str,
     helper_bone_name: Option<&str>,
     item_port_name: &str,
-    assembly_selector: &str,
+    fallback: VariantFallback<'_>,
 ) -> Option<&'a SubGeometryVariant> {
+    let fallback_match = || match fallback {
+        VariantFallback::DoorAssembly(selector) => best_sub_geometry_variant_match(variants, selector),
+        VariantFallback::VehiclePort(selector) => unique_vehicle_port_variant(variants, selector),
+    };
     // 1. Try match against port_tags
     if !port_tags.is_empty()
         && let Some(variant) = best_sub_geometry_variant_match(variants, port_tags)
@@ -646,7 +673,7 @@ fn match_sub_geometry_variant<'a>(
         if !variants.iter().any(|variant| {
             datacore_path_to_p4k(&variant.geometry_path).eq_ignore_ascii_case(&base)
         }) {
-            return best_sub_geometry_variant_match(variants, assembly_selector);
+            return fallback_match();
         }
     }
 
@@ -661,7 +688,7 @@ fn match_sub_geometry_variant<'a>(
 
     // 3. Try SubGeometry tag as substring of item_port_name
     best_sub_geometry_variant_match(variants, item_port_name)
-        .or_else(|| best_sub_geometry_variant_match(variants, assembly_selector))
+        .or_else(fallback_match)
 }
 
 fn collect_sub_geometry_variants(
@@ -728,31 +755,55 @@ pub fn sub_geometry_tag_key(raw: &str) -> String {
     tokens.join(" ")
 }
 
+fn matching_sub_geometry_variants<'a>(
+    variants: &'a [SubGeometryVariant],
+    selector: &str,
+) -> impl Iterator<Item = (usize, &'a SubGeometryVariant)> + use<'a> {
+    let selector_token_set: HashSet<_> = selector_tokens(selector).into_iter().collect();
+    variants.iter().filter_map(move |variant| {
+        let variant_tokens = selector_tokens(&variant.tag);
+        if variant_tokens.is_empty()
+            || !variant_tokens.iter().all(|token| selector_token_set.contains(token))
+        {
+            return None;
+        }
+        Some((variant_tokens.len(), variant))
+    })
+}
+
 fn best_sub_geometry_variant_match<'a>(
     variants: &'a [SubGeometryVariant],
     selector: &str,
 ) -> Option<&'a SubGeometryVariant> {
-    let selector_token_set: HashSet<String> = selector_tokens(selector).into_iter().collect();
-    if selector_token_set.is_empty() {
+    if selector.is_empty() {
         return None;
     }
+    matching_sub_geometry_variants(variants, selector)
+        .max_by_key(|(count, variant)| (*count, variant.tag.len()))
+        .map(|(_, variant)| variant)
+}
 
-    variants
-        .iter()
-        .filter_map(|variant| {
-            let variant_tokens = selector_tokens(&variant.tag);
-            if variant_tokens.is_empty()
-                || !variant_tokens
-                    .iter()
-                    .all(|token| selector_token_set.contains(token))
-            {
-                return None;
-            }
-
-            Some((variant_tokens.len(), variant.tag.len(), variant))
-        })
-        .max_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)))
-        .map(|(_, _, variant)| variant)
+fn unique_vehicle_port_variant<'a>(
+    variants: &'a [SubGeometryVariant],
+    flags: &str,
+) -> Option<&'a SubGeometryVariant> {
+    if flags.is_empty() {
+        return None;
+    }
+    let matches: Vec<_> = matching_sub_geometry_variants(variants, flags).collect();
+    let best_count = matches.iter().map(|(count, _)| *count).max()?;
+    let mut best_matches = matches.into_iter().filter(|(count, _)| *count == best_count);
+    let (_, best) = best_matches.next()?;
+    let geometry = datacore_path_to_p4k(&best.geometry_path);
+    let material = datacore_path_to_p4k(&best.material_path);
+    if best_matches.any(|(_, variant)| {
+        !datacore_path_to_p4k(&variant.geometry_path).eq_ignore_ascii_case(&geometry)
+            || !datacore_path_to_p4k(&variant.material_path).eq_ignore_ascii_case(&material)
+    }) {
+        log::warn!("  SubGeometry: ambiguous vehicle port flags '{flags}'");
+        return None;
+    }
+    Some(best)
 }
 
 /// Resolve the full loadout tree for an entity, recursively walking
@@ -1124,7 +1175,7 @@ mod tests {
             "",
             None,
             "hardpoint_thruster_vtol_front_right",
-            "",
+            VariantFallback::DoorAssembly(""),
         )
         .expect("front-right hardpoint should match nested right variant");
 
@@ -1159,7 +1210,8 @@ mod tests {
             ("nested", "hatch", "", None),
         ] {
             let selected = match_sub_geometry_variant(
-                &variants, None, Some(local_flags), "", None, port, assembly_selector,
+                &variants, None, Some(local_flags), "", None, port,
+                VariantFallback::DoorAssembly(assembly_selector),
             );
             assert_eq!(selected.map(|variant| variant.tag.as_str()), expected);
         }
@@ -1176,6 +1228,84 @@ mod tests {
         assert_eq!(assembly_selector(true, None, &outer, "hatch"), "");
         assert_eq!(assembly_selector(true, Some("green"), &outer, "hatch"), "green");
         assert_eq!(assembly_selector(false, Some("hatch"), "", "hatch"), "");
+    }
+
+    #[test]
+    fn vehicle_port_flags_are_a_unique_last_resort() {
+        let variants: Vec<_> = ["left", "right", "upperright", "front right"]
+            .into_iter()
+            .map(|tag| SubGeometryVariant {
+                tag: tag.into(),
+                geometry_path: tag.into(),
+                material_path: String::new(),
+                deformer_type: String::new(),
+            })
+            .collect();
+
+        for (tags, helper, port, flags, expected) in [
+            (
+                "", None, "hardpoint_mount", "uneditable upperright", Some("upperright"),
+            ),
+            ("", None, "hardpoint_left", "right", Some("left")),
+            ("", Some("helper_left"), "hardpoint_right", "right", Some("left")),
+            ("left", Some("helper_right"), "hardpoint_right", "right", Some("left")),
+            ("", None, "unmatched", "left right", None),
+            ("", None, "unmatched", "front left right", Some("front right")),
+            ("", None, "unmatched", "maneuver orientation +Y/+Z uneditable", None),
+        ] {
+            let selected = match_sub_geometry_variant(
+                &variants,
+                None,
+                Some(flags),
+                tags,
+                helper,
+                port,
+                VariantFallback::VehiclePort(flags),
+            );
+            assert_eq!(selected.map(|variant| variant.tag.as_str()), expected, "{port}/{flags}");
+        }
+
+        let mut variants = variants;
+        let mut alternate = variants[2].clone();
+        alternate.material_path = "alternative.mtl".into();
+        variants.push(alternate);
+        assert!(match_sub_geometry_variant(
+            &variants, None, Some("upperright"), "", None, "unmatched",
+            VariantFallback::VehiclePort("upperright"),
+        ).is_none());
+    }
+
+    #[test]
+    fn variant_fallback_uses_only_the_direct_vehicle_or_door_selector() {
+        let variants: Vec<_> = ["left", "right"]
+            .into_iter()
+            .map(|tag| SubGeometryVariant {
+                tag: tag.into(),
+                geometry_path: tag.into(),
+                material_path: String::new(),
+                deformer_type: String::new(),
+            })
+            .collect();
+        for (door, parent_is_vehicle, flags, expected) in [
+            ("", true, Some("uneditable right"), Some("right")),
+            // DataCore flags on a non-vehicle parent do not select a variant.
+            ("", false, Some("uneditable right"), None),
+            // A docked vehicle uses its own XML, or nothing when that has no flags.
+            ("", true, None, None),
+            // The guard blocks the port name; the door selector still applies.
+            ("right", false, Some("hatch"), Some("right")),
+        ] {
+            let selected = match_sub_geometry_variant(
+                &variants, Some("Objects/Example/Base.cga"), flags, "", None, "mount",
+                variant_fallback(door, parent_is_vehicle, flags),
+            );
+            assert_eq!(
+                selected.map(|variant| variant.tag.as_str()), expected,
+                "door={door:?}, vehicle={parent_is_vehicle}, flags={flags:?}"
+            );
+        }
+        // A non-door passes no selector on, so its children inherit nothing.
+        assert_eq!(assembly_selector(false, Some("right"), "", "right"), "");
     }
 
     #[test]
@@ -1197,7 +1327,8 @@ mod tests {
             (other_base, Some("uneditable"), "right", true),
         ] {
             let selected = match_sub_geometry_variant(
-                &variants, base, flags, tags, None, "hardpoint_right", "",
+                &variants, base, flags, tags, None, "hardpoint_right",
+                VariantFallback::DoorAssembly(""),
             );
             assert_eq!(
                 selected.map(|variant| variant.material_path.as_str()),
@@ -1230,7 +1361,7 @@ mod tests {
             "",
             None,
             "hardpoint_right",
-            "",
+            VariantFallback::DoorAssembly(""),
         )
         .expect("the base mesh belongs to the variant tree");
         assert_eq!(selected.geometry_path, "Objects/Example/Right.cga");
