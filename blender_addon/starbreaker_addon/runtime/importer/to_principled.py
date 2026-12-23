@@ -78,7 +78,9 @@ from .specular_fresnel import _channel_diffuse, _env_fresnel, _largest_f0
 #: Glossy BSDF with the engine's environment Fresnel, and the coat lobe has no specular (WOR-2441).
 #: Version 11 (each Principled type; skin, eye and hair 12): in Realistic each channel of the diffuse keeps
 #: its own share under a coloured F0, not the share of the largest channel (``_channel_diffuse``, WOR-2518).
+#: Cloth version 12: the sheen tint is the reflectance, not white (``_sheen``, WOR-3326).
 TO_PRINCIPLED_VERSION = 11
+TO_PRINCIPLED_CLOTH_VERSION = 12
 TO_PRINCIPLED_SUBSURFACE_VERSION = 12
 TO_PRINCIPLED_HAIR_VERSION = 12
 TO_PRINCIPLED_UNLIT_VERSION = 8
@@ -89,7 +91,7 @@ _VERSIONS = {
     "hair": TO_PRINCIPLED_HAIR_VERSION,
     "skin": TO_PRINCIPLED_SUBSURFACE_VERSION,
     "eye": TO_PRINCIPLED_SUBSURFACE_VERSION,
-    "cloth": TO_PRINCIPLED_VERSION,
+    "cloth": TO_PRINCIPLED_CLOTH_VERSION,
     "clear_coat": TO_PRINCIPLED_VERSION,
     "glass": TO_PRINCIPLED_GLASS_VERSION,
     "unlit": TO_PRINCIPLED_UNLIT_VERSION,
@@ -247,10 +249,13 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 
     The game's cloth lighting model has its own specular term (an inverted Gaussian
     distribution of the fibres, ``SpecularCloth`` in the shader include ``clothLib``).
-    Blender's sheen is the nearest closure. Its tint and roughness keep Blender's defaults.
+    Blender's sheen is the nearest closure. Its tint is the reflectance: Blender's default
+    tint is white, and it gave dark cloth a pale sheen (WOR-3326). Its roughness keeps
+    Blender's default.
     """
     shader = _principled(nodes, links, value, math)
     links.new(value["cloth"], _input_socket(shader.node, "Sheen Weight"))
+    links.new(value["reflectance"], _input_socket(shader.node, "Sheen Tint"))
     return _added_specular(nodes, links, shader, value, math)
 
 

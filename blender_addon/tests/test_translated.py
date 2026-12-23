@@ -1367,6 +1367,14 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertEqual(item.default_value, 0.0)
         self.assertAlmostEqual(((TO_PRINCIPLED_COAT_IOR - 1) / (TO_PRINCIPLED_COAT_IOR + 1)) ** 2, 0.02)
 
+    def test_the_sheen_tint_is_the_reflectance(self) -> None:
+        # Blender's default tint is white: dark cloth got a pale sheen (WOR-3326).
+        tree = ensure_to_principled_group("cloth")
+        principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+        links = principled.inputs["Sheen Tint"].links
+        self.assertEqual([link.from_socket.name for link in links], [TO_PRINCIPLED_INPUTS["reflectance"]])
+        self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
+
     def test_a_graph_with_no_cloth_amount_has_no_sheen(self) -> None:
         tree = ensure_to_principled_group("cloth")
         item = next(i for i in tree.interface.items_tree if i.name == TO_PRINCIPLED_INPUTS["cloth"])

@@ -510,8 +510,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   random-walk subsurface. Its scale is the hand-made skin shader's: the
   constant scale times `1 + 4 * transmittance` (`transmittance` 0 if the
   graph has none), so thin regions such as ears scatter further. `cloth` adds sheen: its weight is the `cloth`
-  output (0 if the graph has none), its tint and roughness are Blender's
-  defaults. The game's cloth model has its own specular term for the fibres
+  output (0 if the graph has none), its tint is `reflectance`, and its
+  roughness is Blender's default. The game's cloth model has its own specular term for the fibres
   (`SpecularCloth` in the shader include `clothLib`); sheen is the nearest
   Blender closure, a choice of the add-on.
   `unlit` needs `emission`: an Emission shader (strength 1) added to a
