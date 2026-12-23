@@ -12,11 +12,11 @@ use super::MIN_DECAL_OFFSET_STRENGTH;
 use crate::mtl::SubMaterial;
 use crate::shader_graph::relief_decal::mesh_decal_is_relief;
 
-/// True for a `MeshDecal` POM that carries only relief: the add-on's
-/// `_mesh_decal_pom_is_control_only`, the decals with a multiply overlay to
-/// fall back on. An Illum relief decal takes no host clone in the add-on.
+/// True for a `MeshDecal` POM that carries only relief: the decals with a
+/// multiply overlay to fall back on. An Illum relief decal takes no host clone
+/// in the add-on.
 pub(super) fn is_relief_only(sub: &SubMaterial) -> bool {
-    mesh_decal_is_relief(sub, &["TexSlot5", "TexSlot6", "TexSlot7", "TexSlot8"])
+    mesh_decal_is_relief(sub)
 }
 
 /// True for a decal that paints its own colour: any decal without parallax.

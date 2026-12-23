@@ -2,7 +2,8 @@
 //! Slot references join the submaterial's texture_slots array; no texture-name heuristics.
 //! `alpha_config` carries the authored coverage flags; [`cull_back`] decides from the
 //! effect's techniques whether the engine culls back faces (`alpha_config.cull_back`).
-use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
+use crate::mtl::{ShaderFamily, SubMaterial};
+use crate::shader_graph::relief_decal::mesh_decal_is_relief;
 use serde_json::{Value, json};
 
 pub(crate) fn emissive(material: &SubMaterial) -> Value {
@@ -81,30 +82,13 @@ pub(crate) fn decal(material: &SubMaterial) -> Option<Value> {
     let flags = material.decoded_string_gen_mask();
     let slots = material.semantic_texture_slots();
     let has = |slot: &str| slots.iter().any(|s| s.slot.eq_ignore_ascii_case(slot));
-    // Same structural exclusions as Blender's _mesh_decal_pom_payload_is_control_only.
-    let color_signal = flags.has_decal
-        || flags.has_stencil_map
-        || flags.tokens.iter().any(|t| t == "DECAL_OPACITY_MAP")
-        || slots.iter().any(|s| {
-            matches!(
-                s.role,
-                TextureSemanticRole::DecalSheet
-                    | TextureSemanticRole::Opacity
-                    | TextureSemanticRole::Stencil
-                    | TextureSemanticRole::TintPaletteDecal
-                    | TextureSemanticRole::RenderToTexture
-            )
-        })
-        || ["TexSlot5", "TexSlot6", "TexSlot7", "TexSlot8"]
-            .iter()
-            .any(|s| has(s));
     let palette_stencil = flags.has_stencil_map
         && slots
             .iter()
             .any(|s| s.path.eq_ignore_ascii_case("$TintPaletteDecal"));
     let kind = if palette_stencil {
         "stencil_palette"
-    } else if flags.has_parallax_occlusion_mapping && !color_signal {
+    } else if mesh_decal_is_relief(material) {
         "relief_only"
     } else if flags.tokens.iter().any(|t| t == "DIFFUSE_MAP") && has("TexSlot1") {
         "color_sheet"
@@ -390,6 +374,12 @@ mod tests {
                 "%DIFFUSE_MAP%PARALLAX_OCCLUSION_MAPPING",
                 r#"<Texture Map="TexSlot6" File="synthetic.tif"/>"#,
                 "color_sheet",
+            ),
+            // With the relief bit (WOR-3325); the text also closes the mask attribute.
+            (
+                r#"%DIFFUSE_MAP%PARALLAX_OCCLUSION_MAPPING" MtlFlags="536870912"#,
+                r#"<Texture Map="TexSlot6" File="synthetic.tif"/>"#,
+                "relief_only",
             ),
         ] {
             let m = material(&format!(

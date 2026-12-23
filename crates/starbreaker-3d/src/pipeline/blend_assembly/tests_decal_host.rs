@@ -503,6 +503,23 @@ fn a_relief_face_over_a_colour_decal_binds_no_host() {
     assert!(binds([0.0095; 3], PAINT, ("MeshDecal", "%STENCIL_MAP%PARALLAX_OCCLUSION_MAPPING")), "not relief only");
 }
 
+/// WOR-3402: a tint mask in `TexSlot6` is no colour of its own with the relief
+/// bit of `MtlFlags` (WOR-3325), so such a relief decal follows the same rule.
+#[test]
+fn a_tint_masked_relief_face_over_a_colour_decal_binds_no_host() {
+    let binds = |flags: u32| {
+        let (mesh, _) = colour_decal_scene([0.0095; 3], ("MeshDecal", ""), ("MeshDecal", POM));
+        let xml = format!(
+            r#"<Material><SubMaterials><Material Name="host" Shader="HardSurface" Opacity="1"/><Material Name="relief" Shader="MeshDecal" Opacity="1" MtlFlags="{flags}" StringGenMask="{POM}"><Textures><Texture Map="TexSlot1" File="relief.tif"/><Texture Map="TexSlot6" File="tint.tif"/></Textures></Material><Material Name="glass" Shader="GlassPBR" Opacity="1"/><Material Name="paint" Shader="MeshDecal" Opacity="1"/></SubMaterials></Material>"#
+        );
+        let mut materials = Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap());
+        materials.as_mut().unwrap().materials[3].decal_alpha = alpha_map(|_, _| 255);
+        !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty()
+    };
+    assert!(!binds(0x2000_0000), "the relief bit: relief only");
+    assert!(binds(0), "no relief bit: the tint mask is a colour signal");
+}
+
 /// WOR-3323: only paint that the relief covers counts. A vent in the empty
 /// middle of a painted ring keeps its host, and so does one over dirt streaks.
 #[test]

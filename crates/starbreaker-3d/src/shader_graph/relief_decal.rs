@@ -22,19 +22,26 @@ const MTL_FLAG_RELIEF_DECAL: u64 = 0x2000_0000;
 
 /// True if the add-on draws `sub` as a multiply over the surface below.
 pub(super) fn is_relief_multiply(sub: &SubMaterial) -> bool {
-    let flagged = sub.material_flags() & MTL_FLAG_RELIEF_DECAL != 0;
     match sub.shader_family() {
-        ShaderFamily::Illum => flagged && illum_is_relief(sub),
-        // A tint mask in TexSlot6 is no colour of its own with the bit (WOR-3325).
-        ShaderFamily::MeshDecal if flagged => mesh_decal_is_relief(sub, &["TexSlot5", "TexSlot7", "TexSlot8"]),
-        ShaderFamily::MeshDecal => mesh_decal_is_relief(sub, &["TexSlot5", "TexSlot6", "TexSlot7", "TexSlot8"]),
+        ShaderFamily::Illum => has_relief_bit(sub) && illum_is_relief(sub),
+        ShaderFamily::MeshDecal => mesh_decal_is_relief(sub),
         _ => false,
     }
 }
 
-/// True for a `MeshDecal` POM with no decal, stencil or tint signal, and no
-/// texture in one of `colour_slots`.
-pub(crate) fn mesh_decal_is_relief(sub: &SubMaterial, colour_slots: &[&str]) -> bool {
+fn has_relief_bit(sub: &SubMaterial) -> bool {
+    sub.material_flags() & MTL_FLAG_RELIEF_DECAL != 0
+}
+
+/// True for a `MeshDecal` POM with no decal, stencil or tint signal: the
+/// add-on's `mesh_decal_pom_payload_is_control_only`. A tint mask in `TexSlot6`
+/// is no such signal with the relief bit (WOR-3325).
+pub(crate) fn mesh_decal_is_relief(sub: &SubMaterial) -> bool {
+    let colour_slots: &[&str] = if has_relief_bit(sub) {
+        &["TexSlot5", "TexSlot7", "TexSlot8"]
+    } else {
+        &["TexSlot5", "TexSlot6", "TexSlot7", "TexSlot8"]
+    };
     let mask = sub.decoded_string_gen_mask();
     sub.shader_family() == ShaderFamily::MeshDecal
         && mask.has_parallax_occlusion_mapping

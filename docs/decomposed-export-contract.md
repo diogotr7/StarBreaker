@@ -1004,17 +1004,18 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 5): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 6): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
   host and the closest host had no distance limit (WOR-3172); value 3 a binding
   without the two rules of WOR-3323 (painted markings under a relief face, a host
   just above the face); value 4 one where a name from the palette did not count
-  as a painted marking (WOR-3494).
+  as a painted marking (WOR-3494); value 5 a binding that left relief decals with
+  a tint mask out of the first of these rules (WOR-3402).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 5, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 6, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
@@ -1615,7 +1616,8 @@ opaque with alpha 1 (WOR-2133).
   path. POM without structural colour/stencil/tint controls selects relief.
   Otherwise DIFFUSE_MAP with TexSlot1 selects the colour-sheet path; ambiguous
   combinations remain unknown. Classification follows the Blender control-only
-  POM exclusions, including DECAL_OPACITY_MAP and slots 5–8.
+  POM exclusions, including DECAL_OPACITY_MAP and slots 5–8, but a tint mask in
+  `TexSlot6` does not exclude a material with `MtlFlags` bit `0x20000000` (WOR-3402).
 - `slots`: only present inputs, referenced by their original `TexSlotN` names:
   `coverage`, `base_color` (colour sheets), `normal_gloss`, `height`, `breakup`,
   `tint_mask`, `stencil`, and `grime`. Resolve them through `texture_slots` to
