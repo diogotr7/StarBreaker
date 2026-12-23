@@ -1780,6 +1780,16 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
   its container palette first. Records exported solely for these defaults carry
   `"role": "material_default"` and are available by exact ID. Blender excludes
   these records from alias matching, automatic fallback and palette menus.
+- Each package has one record with `"role": "no_palette_default"`: the DataCore
+  record `TintPaletteTree.default`, read at export time. A consumer uses it for a
+  surface that has no palette of its own, from its container, from its material
+  or from the package root. Find it by `role`, not by ID or name. It is not a
+  paint, so keep it out of alias matching and palette menus. A `palette_id` can
+  also name this record; it then resolves by exact ID, and the record is still
+  there only once, with this role (it replaces `material_default`).
+  `palette_id` stays `null` where the game data has no palette. The choice of
+  record is a match to an in-game picture (WOR-3117), not a read of the GPU
+  constants. A package from an older exporter has no record with this role.
 - `Packages/<package name>/liveries.json` groups entity and material usage by shared palette identity so Blender-side tooling can switch palettes centrally.
 
 ## Shader Graphs

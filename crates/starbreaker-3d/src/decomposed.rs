@@ -503,8 +503,16 @@ struct PaletteRecord {
     id: String,
     palette: TintPalette,
     decal_texture_export_path: Option<String>,
-    material_default: bool,
+    /// Why the record is in the manifest when no paint or part brought it.
+    role: Option<&'static str>,
 }
+
+/// Role of a record that only a material's authored `DefaultPalette` names.
+const MATERIAL_DEFAULT_ROLE: &str = "material_default";
+/// Role of [`NO_PALETTE_RECORD`]: what a surface with no palette at all draws.
+const NO_PALETTE_ROLE: &str = "no_palette_default";
+/// Short name of the DataCore `TintPaletteTree` record for "no palette" (WOR-3117).
+const NO_PALETTE_RECORD: &str = "default";
 
 #[derive(Debug, Clone)]
 struct LiveryUsage {
@@ -2317,6 +2325,9 @@ pub(crate) fn write_decomposed_export(
                 |path| crate::pipeline::resolve_tint_palette_path(db, path),
             );
         }
+        register_no_palette_default(&mut palette_records, |name| {
+            crate::pipeline::resolve_tint_palette_path(db, name)
+        });
         finalize_palette_records(
             &mut palette_records,
             &mut files,
@@ -2513,8 +2524,8 @@ fn build_palette_manifest_value(records: &BTreeMap<String, PaletteRecord>) -> se
                 },
                 "finish": palette_finish_json(&record.palette.finish),
             });
-            if record.material_default {
-                value["role"] = "material_default".into();
+            if let Some(role) = record.role {
+                value["role"] = role.into();
             }
             value
         }).collect::<Vec<_>>(),
@@ -4378,7 +4389,7 @@ fn register_palette_with_id(
         id,
         palette: palette.clone(),
         decal_texture_export_path: None,
-        material_default: false,
+        role: None,
     });
 }
 
@@ -4462,8 +4473,24 @@ fn register_material_default_palettes<'a>(
             id,
             palette,
             decal_texture_export_path: None,
-            material_default: true,
+            role: Some(MATERIAL_DEFAULT_ROLE),
         });
+    }
+}
+
+/// Add the game's "no palette" record, or give its role to the record when a
+/// part or a material already brought it: an ID is in the manifest once.
+fn register_no_palette_default(
+    records: &mut BTreeMap<String, PaletteRecord>,
+    resolve_palette: impl Fn(&str) -> Option<TintPalette>,
+) {
+    let Some(palette) = resolve_palette(NO_PALETTE_RECORD) else {
+        log::warn!("the game data has no TintPaletteTree record {NO_PALETTE_RECORD:?}");
+        return;
+    };
+    let id = register_palette(records, &palette);
+    if let Some(record) = records.get_mut(&id) {
+        record.role = Some(NO_PALETTE_ROLE);
     }
 }
 
@@ -8302,6 +8329,47 @@ mod tests {
                 .map(|items| items.len()),
             Some(2)
         );
+    }
+
+    #[test]
+    fn no_palette_default_is_one_record_with_its_own_role() {
+        let game_record = |name: &str| {
+            Some(TintPalette { source_name: Some(name.into()), primary: [0.25; 3], ..Default::default() })
+        };
+        let ship = TintPalette { source_name: Some("test_ship".into()), ..Default::default() };
+        // With and without a part that already uses the same record.
+        for used_by_a_part in [false, true] {
+            let mut records = BTreeMap::new();
+            register_palette(&mut records, &ship);
+            if used_by_a_part {
+                register_palette(&mut records, &game_record("default").unwrap());
+            }
+            register_no_palette_default(&mut records, game_record);
+
+            let value = build_palette_manifest_value(&records);
+            let palettes = value["palettes"].as_array().unwrap();
+            assert_eq!(palettes.len(), 2);
+            assert_eq!(palettes[0]["id"], "palette/default");
+            assert_eq!(palettes[0]["role"], "no_palette_default");
+            assert_eq!(palettes[0]["primary"], serde_json::json!([0.25, 0.25, 0.25]));
+            assert!(palettes[1].get("role").is_none(), "{:#}", palettes[1]);
+        }
+    }
+
+    /// Live data (skips without `Data.p4k`): the name finds the record itself,
+    /// not a `*_default` one. Primary is brighter than secondary, than tertiary.
+    #[test]
+    fn live_no_palette_default_is_read_from_datacore() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = starbreaker_datacore::database::Database::from_bytes(&dcb).unwrap();
+        let mut records = BTreeMap::new();
+        register_no_palette_default(&mut records, |name| {
+            crate::pipeline::resolve_tint_palette_path(&db, name)
+        });
+        let palette = &records["palette/default"].palette;
+        assert!(palette.primary[0] > palette.secondary[0], "{palette:?}");
+        assert!(palette.secondary[0] > palette.tertiary[0], "{palette:?}");
     }
 
     #[test]
