@@ -27,8 +27,6 @@ from .skybox_world import apply_package_world
 from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
     PROP_INSTANCE_GLOW_JSON,
-    DECAL_OFFSET_EXTERNAL_DEFAULT,
-    DECAL_OFFSET_INTERNAL_DEFAULT,
     DECAL_OFFSET_MODIFIER_NAME,
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
@@ -99,6 +97,7 @@ def import_package(
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
+    _DECAL_OFFSET_START.pop(getattr(root, "session_uid", None), None)  # a redraw during the import saw a part
     return root
 
 
@@ -1279,18 +1278,6 @@ def _string_prop(obj: bpy.types.ID, name: str) -> str | None:
     return None
 
 
-def _float_prop_or_default(obj: object, name: str, default: float) -> float:
-    value = getattr(obj, name, None)
-    if isinstance(value, (int, float)):
-        return float(value)
-    get_prop = getattr(obj, "get", None)
-    if callable(get_prop):
-        value = get_prop(name)
-        if isinstance(value, (int, float)):
-            return float(value)
-    return float(default)
-
-
 def _decal_offset_modifier(obj: bpy.types.Object) -> Any:
     for modifier in getattr(obj, "modifiers", ()):
         if (
@@ -1322,37 +1309,60 @@ def decal_offset_control_enabled(package_root: bpy.types.Object) -> bool:
     return any(_decal_offset_modifier(obj) is not None for obj in _iter_package_objects(package_root))
 
 
-def decal_offset_external_strength(package_root: bpy.types.Object) -> float:
-    return _float_prop_or_default(
-        package_root,
-        PROP_DECAL_OFFSET_EXTERNAL,
-        DECAL_OFFSET_EXTERNAL_DEFAULT,
-    )
+# Start value of each decal offset slider by root ``session_uid``: a panel redraw reads
+# it, and a scan of a large ship takes about 0.1 s.
+_DECAL_OFFSET_START: dict[int, dict[str, float]] = {}
 
 
-def decal_offset_internal_strength(package_root: bpy.types.Object) -> float:
-    return _float_prop_or_default(
-        package_root,
-        PROP_DECAL_OFFSET_INTERNAL,
-        DECAL_OFFSET_INTERNAL_DEFAULT,
-    )
+def _decal_offset_modifiers(package_root: bpy.types.Object) -> dict[str, list[Any]]:
+    """The decal offset modifiers each slider moves, by slider property.
 
-
-def apply_decal_offsets_to_package_root(
-    package_root: bpy.types.Object,
-    external_strength: float,
-    internal_strength: float,
-) -> int:
-    updated = 0
-    external_strength = float(external_strength)
-    internal_strength = float(internal_strength)
+    The same split as the exporter: hull material files are exterior, except on what an
+    object container placed; the rest (interior, loadout) is interior."""
+    try:
+        interiors = _load_package_from_root(package_root).scene.interiors
+    except (OSError, RuntimeError, ValueError):
+        interiors = []  # the export is not there: only the material file tells the groups apart
+    contained = container_member_names(package_root, interiors)
+    groups: dict[str, list[Any]] = {PROP_DECAL_OFFSET_EXTERNAL: [], PROP_DECAL_OFFSET_INTERNAL: []}
     for obj in _iter_package_objects(package_root):
         modifier = _decal_offset_modifier(obj)
         if modifier is None:
             continue
-        modifier.strength = external_strength if _is_exterior_decal_object(obj) else internal_strength
-        updated += 1
-    return updated
+        exterior = obj.name not in contained and _is_exterior_decal_object(obj)
+        groups[PROP_DECAL_OFFSET_EXTERNAL if exterior else PROP_DECAL_OFFSET_INTERNAL].append(modifier)
+    return groups
+
+
+def decal_offset_strength(package_root: bpy.types.Object, prop_name: str) -> float | None:
+    """The value of a decal offset slider; ``None`` when its group has no decals.
+
+    Until the slider moves this is the lift in the export. Limited copies
+    (``limit_template_decal_offset``) are lower, so it is the largest of the group."""
+    value = package_root.get(prop_name)
+    if isinstance(value, (int, float)):
+        return float(value)
+    uid = getattr(package_root, "session_uid", None)
+    start = _DECAL_OFFSET_START.get(uid)
+    if start is None:
+        start = {
+            name: max(float(modifier.strength) for modifier in modifiers)
+            for name, modifiers in _decal_offset_modifiers(package_root).items()
+            if modifiers
+        }
+        if uid is not None:
+            _DECAL_OFFSET_START[uid] = start
+    return start.get(prop_name)
+
+
+def set_decal_offset_strength(package_root: bpy.types.Object, prop_name: str, strength: float) -> int:
+    """Move one decal offset slider: only the objects of its own group change."""
+    decal_offset_strength(package_root, prop_name)  # keep the start values before a modifier changes
+    modifiers = _decal_offset_modifiers(package_root)[prop_name]
+    for modifier in modifiers:
+        modifier.strength = float(strength)
+    package_root[prop_name] = float(strength)
+    return len(modifiers)
 
 
 def _triplet_from_any(value: Any) -> tuple[float, float, float] | None:

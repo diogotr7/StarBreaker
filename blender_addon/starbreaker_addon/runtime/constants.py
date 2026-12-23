@@ -104,10 +104,10 @@ SCENE_ENGINE_GLOW_ON_PROP = "starbreaker_engine_glow_on"
 SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"
 SURFACE_SHADER_MODE_PRINCIPLED = "principled_first"
 DECAL_OFFSET_MODIFIER_NAME = "StarBreaker Decal Offset"
-# Ship-facing decal Displace defaults. These mirror the values the Rust .blend
-# writer bakes per instance (exterior hull 0.005, interior/loadout 0.001 — see
-# `instance_decal_offset_strength` in crates/starbreaker-3d) so the addon UI
-# default and the baked modifier agree.
+# What "Reset to Default Value" gives on a decal offset slider, nothing else. The
+# lift itself comes from the export, which picks it per object (hull 5 mm, or 1 mm
+# on a vehicle under 16 m; interior and loadout 1 mm: see "Decal offset in the mesh
+# .blend" in docs/decomposed-export-contract.md) and the sliders start there.
 DECAL_OFFSET_EXTERNAL_DEFAULT = 0.005
 DECAL_OFFSET_INTERNAL_DEFAULT = 0.001
 # Duplicated reusable templates (e.g. control-only MeshDecal POM host overlays on

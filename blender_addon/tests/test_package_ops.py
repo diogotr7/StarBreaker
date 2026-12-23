@@ -7,6 +7,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 
 ADDON_ROOT = Path(__file__).resolve().parent.parent / "starbreaker_addon"
@@ -613,7 +614,7 @@ class PackageOpsTests(unittest.TestCase):
 
         self.assertTrue(self.package_ops.decal_offset_control_enabled(package_root))
 
-    def test_apply_decal_offsets_to_package_root_updates_only_selected_root(self) -> None:
+    def test_decal_offset_sliders_update_only_the_selected_root(self) -> None:
         package_root = FakeObject("StarBreaker RSI Aurora", starbreaker_package_root=True)
         exterior = FakeObject(
             "hull",
@@ -637,14 +638,15 @@ class PackageOpsTests(unittest.TestCase):
         package_root.children.extend([exterior, interior])
         other_root.children.append(other)
 
-        updated = self.package_ops.apply_decal_offsets_to_package_root(package_root, 0.0075, 0.0025)
+        ops = self.package_ops
+        self.assertEqual(ops.set_decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_EXTERNAL, 0.0075), 1)
+        self.assertEqual(ops.set_decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_INTERNAL, 0.0025), 1)
 
-        self.assertEqual(updated, 2)
         self.assertAlmostEqual(exterior.modifiers[0].strength, 0.0075)
         self.assertAlmostEqual(interior.modifiers[0].strength, 0.0025)
         self.assertAlmostEqual(other.modifiers[0].strength, 0.005)
 
-    def test_apply_decal_offsets_uses_instance_sidecar_when_object_prop_missing(self) -> None:
+    def test_decal_offset_slider_uses_instance_sidecar_when_object_prop_missing(self) -> None:
         package_root = FakeObject("StarBreaker RSI Aurora", starbreaker_package_root=True)
         child = FakeObject(
             "weapon",
@@ -658,10 +660,64 @@ class PackageOpsTests(unittest.TestCase):
         child.parent = package_root
         package_root.children.append(child)
 
-        updated = self.package_ops.apply_decal_offsets_to_package_root(package_root, 0.009, 0.003)
+        updated = self.package_ops.set_decal_offset_strength(
+            package_root, self.package_ops.PROP_DECAL_OFFSET_INTERNAL, 0.003
+        )
 
         self.assertEqual(updated, 1)
         self.assertAlmostEqual(child.modifiers[0].strength, 0.003)
+
+    def _small_ship(self) -> tuple[FakeObject, FakeObject, FakeObject]:
+        """A package root with a hull and a cooler, both exported at 1 mm (a hull under 16 m)."""
+        package_root = FakeObject("StarBreaker small", starbreaker_package_root=True)
+        hull = FakeObject("hull", starbreaker_material_sidecar="Data/Objects/Spaceships/Ships/X/ext_TEX0.materials.json")
+        cooler = FakeObject("cooler", starbreaker_material_sidecar="Data/Objects/Spaceships/Coolers/c_TEX0.materials.json")
+        for child in (hull, cooler):
+            child.modifiers = [FakeModifier("StarBreaker Decal Offset", "DISPLACE", 0.001)]
+            child.parent = package_root
+            package_root.children.append(child)
+        return package_root, hull, cooler
+
+    def test_interior_decal_slider_leaves_a_small_hull_at_its_exported_lift(self) -> None:
+        package_root, hull, cooler = self._small_ship()
+        ops = self.package_ops
+
+        self.assertAlmostEqual(ops.decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_EXTERNAL), 0.001)
+        ops.set_decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_INTERNAL, 0.002)
+
+        self.assertAlmostEqual(hull.modifiers[0].strength, 0.001)
+        self.assertAlmostEqual(cooler.modifiers[0].strength, 0.002)
+        self.assertAlmostEqual(ops.decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_EXTERNAL), 0.001)
+        self.assertAlmostEqual(ops.decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_INTERNAL), 0.002)
+
+    def test_exterior_decal_slider_leaves_container_objects_alone(self) -> None:
+        # The exporter gives an object-container brush the interior lift, also with a hull material file.
+        package_root, hull, brush = self._small_ship()
+        anchor = FakeObject("interior_cabin_000")
+        anchor.parent = package_root
+        package_root.children.append(anchor)
+        package_root.children.remove(brush)
+        brush["starbreaker_material_sidecar"] = hull["starbreaker_material_sidecar"]
+        brush.parent = anchor
+        anchor.children.append(brush)
+
+        interior = types.SimpleNamespace(parent_entity_name="", name="cabin")
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(interiors=[interior]))
+        with mock.patch.object(self.package_ops, "_load_package_from_root", return_value=package):
+            self.package_ops.set_decal_offset_strength(
+                package_root, self.package_ops.PROP_DECAL_OFFSET_EXTERNAL, 0.004
+            )
+
+        self.assertAlmostEqual(hull.modifiers[0].strength, 0.004)
+        self.assertAlmostEqual(brush.modifiers[0].strength, 0.001)
+
+    def test_decal_offset_strength_is_none_for_a_group_with_no_decals(self) -> None:
+        package_root, hull, _cooler = self._small_ship()
+        package_root.children.remove(hull)
+
+        self.assertIsNone(
+            self.package_ops.decal_offset_strength(package_root, self.package_ops.PROP_DECAL_OFFSET_EXTERNAL)
+        )
 
     def test_material_refresh_session_splits_orphan_cleanup_across_steps(self) -> None:
         @contextmanager
