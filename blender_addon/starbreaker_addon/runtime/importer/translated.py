@@ -35,7 +35,7 @@ from typing import Any
 
 import bpy
 from .strict_materials import strict_translated
-from .missing_data import MissingDataMixin, hidden_when_untranslated, record_missing_data
+from .missing_data import MISSING_DATA_FIELD, MissingDataMixin, hidden_when_untranslated, record_missing_data
 
 from ...character import face_nodes
 from ...character.choices import (
@@ -240,6 +240,12 @@ class TranslatedMixin(MissingDataMixin):
             "source": MATERIAL_BUILT_HAND_PORT if refused else MATERIAL_BUILT_TRANSLATED,
             "reason": decision.reason if refused else None,
         }
+        missing = submaterial.raw.get(MISSING_DATA_FIELD)
+        if not refused and isinstance(missing, dict):
+            # A screen with a UI and no glow: drawn from its graph, still reported (WOR-3226).
+            state["report"][material_name].update(
+                source=MATERIAL_BUILT_MISSING_DATA, reason=missing.get("cause"), detail=missing.get("reason")
+            )
         return None if refused else decision
 
     def _reads_palette_decal(self, material: bpy.types.Material) -> bool:

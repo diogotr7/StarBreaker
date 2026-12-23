@@ -59,21 +59,33 @@ class MissingDataTests(base.TranslatedCase):
         self.assertEqual(len(groups), 1)
         return groups[0]
 
-    def test_a_screen_with_no_glow_is_missing_data_only_for_an_object_with_a_ui(self):
+    def test_a_screen_with_no_glow_keeps_its_graph_and_is_reported_only_for_an_object_with_a_ui(self):
         # WOR-2761: the graph is right for a render target with no UI (all channels 0).
+        # WOR-3226: an object with a UI keeps the graph too (dark glass, not magenta) and the warning.
         raw = self.record(samples.constants()).raw
         missing = {"cause": "runtime_value", "reason": "no emission with the values of the material: x"}
         raw["shader_graph"][missing_data.UI_MISSING_DATA_FIELD] = missing
         record = SubmaterialRecord.from_value({**raw, "submaterial_name": "screen", "index": 6})
         with_ui = missing_data.submaterial_for_ui_object(record)
         self.assertEqual((with_ui.index, with_ui.raw["missing_data"]), (6, missing))
-        self.assertNotIn("shader_graph", with_ui.raw)
-        self.assertIn("shader_graph", record.raw)  # the record of the other objects is not changed
+        self.assertEqual(with_ui.raw["shader_graph"], record.raw["shader_graph"])
+        self.assertNotIn("missing_data", record.raw)  # the record of the other objects is not changed
+        plain = self.importer()
+        self.assertEqual(self.managed(plain, record.raw)[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
+        self.assertEqual(plain.translation_report()["missing_data"], {})
         importer = self.importer()
-        self.assertEqual(self.managed(importer, record.raw)[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
-        lit = self.managed(importer, with_ui.raw)
-        self.assertEqual(lit[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
-        self.assertIn("runtime_value", self.group_of(lit).label)
+        material = self.managed(importer, with_ui.raw)
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
+        warning = ({"runtime_value": 1}, {"runtime_value": f"surface: {missing['reason']}"})
+        report = importer.translation_report()
+        self.assertEqual((report["missing_data"], report["missing_data_examples"]), warning)
+        # A refresh that keeps the material gives the same warning.
+        again = self.importer()
+        kept = SubmaterialRecord.from_value({**with_ui.raw, "shader_family": "Synthetic",
+                                             "submaterial_name": "surface", "activation_state": "active"})
+        self.assertFalse(again._material_source_is_stale(material, kept, None))
+        report = again.translation_report()
+        self.assertEqual((report["missing_data"], report["missing_data_examples"]), warning)
 
     def test_a_graph_with_no_condition_is_the_same_record_for_each_object(self):
         record = self.record(samples.constants())

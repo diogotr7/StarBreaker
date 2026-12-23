@@ -1,7 +1,8 @@
 """Two objects with one mesh and one screen material, one with a UI and one without (WOR-3140).
 
 The material's ``shader_graph`` record has ``ui_image_missing_data``: the graph is right only
-for an object that no UI draws into (WOR-2761). These tests send both objects through
+for an object that no UI draws into (WOR-2761). Both objects keep the graph, but only the one
+with a UI is reported (WOR-3226), so they must not share a material. These tests send both through
 ``rebuild_object_materials`` and the real material build and reuse. Records are synthetic."""
 
 from __future__ import annotations
@@ -21,18 +22,19 @@ import shader_graph_samples as samples  # noqa: E402
 import test_translated as base  # noqa: E402
 from starbreaker_addon.manifest import MaterialSidecar  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_SOURCE,
+    PROP_SUBMATERIAL_JSON,
 )
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
-from starbreaker_addon.runtime.importer.missing_data import UI_MISSING_DATA_FIELD  # noqa: E402
+from starbreaker_addon.runtime.importer.missing_data import MISSING_DATA_FIELD, UI_MISSING_DATA_FIELD  # noqa: E402
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin  # noqa: E402
 
 SIDECAR = "Data/synthetic/screen_TEX0.materials.json"
 # A UI whose image failed: the image path is None for both objects, so only the binding differs.
 UI_WITH_NO_IMAGE = [{"helper_name": "synthetic_screen", "generated_image_path": None}]
-EXPECTED = {"ui": MATERIAL_BUILT_MISSING_DATA, "no ui": MATERIAL_BUILT_TRANSLATED}
+# How the material was built, and whether its record has the missing data.
+EXPECTED = {"ui": (MATERIAL_BUILT_TRANSLATED, True), "no ui": (MATERIAL_BUILT_TRANSLATED, False)}
 
 
 class _Materials(list):
@@ -93,7 +95,7 @@ class UiImageSlotTests(base.TranslatedCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def sources(self, order: tuple[str, ...], placeholder: str | None) -> dict[str, str]:
+    def sources(self, order: tuple[str, ...], placeholder: str | None) -> dict[str, tuple[str, bool]]:
         """How the slot material of each object was built, with the objects built in ``order``."""
         raw = self.record(samples.constants()).raw
         raw["shader_graph"][UI_MISSING_DATA_FIELD] = {"cause": "runtime_value", "reason": "synthetic reason"}
@@ -112,7 +114,12 @@ class UiImageSlotTests(base.TranslatedCase):
             )
             self.assertEqual(importer.rebuild_object_materials(objects[name], None), 1)
         # Read after both builds: the second object must not change the first one's material.
-        return {name: obj.material_slots[0].material[PROP_MATERIAL_SOURCE] for name, obj in objects.items()}
+        self.assertEqual(importer.translation_report()["missing_data"], {"runtime_value": 1})
+        built = {name: obj.material_slots[0].material for name, obj in objects.items()}
+        return {
+            name: (material[PROP_MATERIAL_SOURCE], MISSING_DATA_FIELD in json.loads(material[PROP_SUBMATERIAL_JSON]))
+            for name, material in built.items()
+        }
 
     def check_both_orders(self, placeholder: str | None) -> None:
         for order in (("ui", "no ui"), ("no ui", "ui")):

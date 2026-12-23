@@ -26,8 +26,8 @@ from ...manifest import SubmaterialRecord
 from ..shader_graph_plan import SIDECAR_FIELD
 
 MISSING_DATA_FIELD = "missing_data"
-# In a `shader_graph` record: the graph is right only for an object that no UI draws into.
-# An object with a UI binding has this missing data in place of the graph (WOR-2761).
+# In a `shader_graph` record: the graph is right only for an object that no UI draws into (WOR-2761).
+# An object with a UI binding keeps the graph and has this missing data beside it (WOR-3226).
 UI_MISSING_DATA_FIELD = "ui_image_missing_data"
 MISSING_DATA_GROUP = "SB_MissingData"
 MISSING_DATA_SIGNATURE = "missing_data_v2"
@@ -69,15 +69,15 @@ def has_missing_data(submaterial: SubmaterialRecord) -> bool:
 def submaterial_for_ui_object(submaterial: SubmaterialRecord) -> SubmaterialRecord:
     """The record of ``submaterial`` for an object with a UI binding (``UI_MISSING_DATA_FIELD``).
 
-    The screen of such an object needs a value the game sets at run time, so the record has
-    ``missing_data`` and no graph. It has its own material identity, so an object with a UI
+    The screen of such an object needs a glow the game sets at run time. The record keeps its
+    graph, so the screen draws as dark glass, and has ``missing_data`` too, so the translation
+    report still counts it (WOR-3226). It has its own material identity, so an object with a UI
     and an object without one never share a material."""
     graph = submaterial.raw.get(SIDECAR_FIELD)
     missing = graph.get(UI_MISSING_DATA_FIELD) if isinstance(graph, dict) else None
     if not isinstance(missing, dict):
         return submaterial
-    raw = {key: value for key, value in submaterial.raw.items() if key != SIDECAR_FIELD}
-    return SubmaterialRecord.from_value({**raw, MISSING_DATA_FIELD: missing})
+    return SubmaterialRecord.from_value({**submaterial.raw, MISSING_DATA_FIELD: missing})
 
 
 # The values of the group: visibly synthetic on purpose, not game data.
