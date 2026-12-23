@@ -382,7 +382,7 @@ Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
 `specular_weight`, `transmission`, `refraction` (optional) and `emission`.
 The picture behind reaches the colour in two ways: the blend share
 (`transmission`, straight through) and the reads of the shader
-(`refraction`, bent).
+(`refraction`).
 
 Lighting type `hair`: the G-buffer values of the game's hair lighting model
 (`LIGHTINGMODEL_HAIR`, `HairPBR` `ZPassPS`), not those of a standard surface.
@@ -523,7 +523,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
   a Transparent BSDF (colour `transmission`: the blend share goes straight
   through), a Refraction BSDF (colour `refraction`, 0 if the graph has none,
-  index of refraction 1.05, the value of the hand-made glass shader, roughness 0)
+  index of refraction 1.0, roughness 0: the engine's pane is a slab, so the view
+  leaves it in the direction it came; WOR-3473)
   and an Emission shader (strength 1).
   The refraction does not read `smoothness`: the engine's picture behind is a
   read of the back buffer at a small offset (`GlassPBR` blurs it by its

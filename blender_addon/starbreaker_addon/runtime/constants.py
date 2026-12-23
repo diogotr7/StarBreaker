@@ -312,10 +312,14 @@ TO_PRINCIPLED_F0_MAX = 0.99
 HAIR_REFLECTANCE_DECODE = 2.0
 HAIR_FRESNEL_F0 = 0.045
 # ``SB To Principled Glass``: the index of refraction of the graph output ``refraction``, the
-# light of the shader's reads of the picture behind. The game moves those reads by a small
-# screen offset; a pane is often one face with no back face. 1.05 is the hand-made glass
-# shader's value. Add-on choice. The blend share (``transmission``) is not bent.
-TO_PRINCIPLED_GLASS_IOR = 1.05
+# light of the shader's reads of the picture behind. From the engine's shader source
+# (``glassLib``, ``CalculateRefraction`` in ``transparentLib``): the pane is a slab. The view is
+# refracted by ``1 / IOR`` at the front and by ``IOR`` at the back, so it leaves in the direction it
+# came, and 1.0 (no bend) is that slab in one face. Left out: the shift by ``Thickness``, and the
+# bend by ``Curvature`` and the normal map. The engine scales the bend by ``RefractionDist / (camera
+# distance + RefractionDist)`` and drops an offset under ``RefractionMinPixels / 1920`` of the
+# screen; it is 0 on the canopies of the Gladius and the Mantis at ship distance (WOR-3473).
+TO_PRINCIPLED_GLASS_IOR = 1.0
 # ``SB To Principled`` coat (lighting type ``clear_coat``). The game's deferred pass
 # (``MergedTiledShading``) mixes in a mirror reflection of the environment (the probe at
 # level 0) with weight ``coat * lerp(0.02, 1, Fresnel)``: a coat with no roughness and a
