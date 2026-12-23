@@ -84,6 +84,7 @@ from .environment_probes import EnvironmentProbesMixin
 from .fog_volumes import FogVolumesMixin
 from .holo_volumes import HoloVolumesMixin
 from .area_lights import AreaLightsMixin
+from .nodraw_faces import hide_nodraw_faces
 from .skin_medium import SkinMediumMixin
 from .slot_ids import (
     authored_slot_ids,
@@ -703,6 +704,13 @@ class OrchestrationMixin:
         return glows
 
     def rebuild_object_materials(self, obj: bpy.types.Object, palette_id: str | None) -> int:
+        """Rebuild the slot materials of ``obj``, then take its NoDraw faces out (WOR-3495)."""
+        applied = self._rebuild_object_slots(obj, palette_id)
+        if applied:
+            hide_nodraw_faces(obj)
+        return applied
+
+    def _rebuild_object_slots(self, obj: bpy.types.Object, palette_id: str | None) -> int:
         self._ensure_runtime_shared_groups()
         if obj.type != "MESH":
             return 0

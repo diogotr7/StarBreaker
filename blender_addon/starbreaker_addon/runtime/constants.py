@@ -390,3 +390,5 @@ SKIN_TRANSMITTANCE_SCALE_GAIN = 4.0
 # this Geometry Nodes modifier and draws the others (runtime/skin_medium.py, WOR-2292).
 SKIN_MEDIUM_MODIFIER = "StarBreaker Skin Medium"
 PROP_SKIN_MEDIUM_HOST = "starbreaker_skin_medium_host"  # on a source: the host's name
+# Deletes the faces of NoDraw slots at evaluation (runtime/importer/nodraw_faces.py, WOR-3495).
+NODRAW_FACES_MODIFIER = "StarBreaker NoDraw Faces"
