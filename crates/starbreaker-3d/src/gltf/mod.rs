@@ -338,6 +338,8 @@ mod tests_anim;
 #[cfg(test)]
 mod tests_interiors;
 #[cfg(test)]
+mod tests_no_rotation;
+#[cfg(test)]
 mod tests_rig;
 
 #[cfg(test)]

@@ -4,6 +4,8 @@
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
 //! An item's SubGeometry variant comes from its port; the tags of the entity it
 //! is attached to can select a variant's paint (`parent_tag_variant`).
+//! An attached item keeps its own class default loadout on each port that the
+//! entry attaching it does not name (`collect_default_entries`).
 //! Subgeometry selectors share [`sub_geometry_tag_key`] with explicit root
 //! geometry and palette selection.
 use crate::database::Database;
@@ -81,6 +83,8 @@ pub struct EntityIndex<'a> {
     /// Lowercase short-name → record index in `db.records()`.
     name_map: HashMap<String, usize>,
     loadout_aliases: HashMap<String, LoadoutClassAlias<'a>>,
+    /// Extra entries per entity record, for hull ports its loadout never names.
+    loadout_additions: HashMap<crate::types::CigGuid, Vec<ManualLoadoutEntry>>,
     pub db: &'a Database<'a>,
     /// Cached compiled paths keyed by struct_index → (geom_path, mtl_path).
     geom_paths: std::cell::RefCell<HashMap<i32, Option<(CompiledPath, CompiledPath)>>>,
@@ -103,6 +107,7 @@ impl<'a> EntityIndex<'a> {
         EntityIndex {
             name_map,
             loadout_aliases: HashMap::new(),
+            loadout_additions: HashMap::new(),
             db,
             geom_paths: std::cell::RefCell::new(HashMap::new()),
         }
@@ -127,6 +132,24 @@ impl<'a> EntityIndex<'a> {
                 true
             }
         }
+    }
+
+    /// Attach `class_name` to a port of `entity` that its loadout does not name.
+    /// False when the class is unknown or the port already has an addition.
+    pub fn insert_loadout_addition(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
+        if self.find_record(class_name).is_none() {
+            return false;
+        }
+        let entries = self.loadout_additions.entry(entity.id).or_default();
+        if entries.iter().any(|entry| entry.item_port_name.eq_ignore_ascii_case(port)) {
+            return false;
+        }
+        entries.push(ManualLoadoutEntry {
+            item_port_name: port.to_owned(),
+            entity_class_name: class_name.to_owned(),
+            ..Default::default()
+        });
+        true
     }
 
     /// Query geometry and material paths, caching the compiled paths per struct_index.
@@ -910,29 +933,17 @@ pub fn resolve_loadout_with_vehicle_port_flags(
     let entity_name = db.resolve_string2(record.name_offset).to_string();
     let (geometry_path, material_path) = idx.query_geometry_paths(record);
 
-    // Query the full loadout component once — the Value includes nested loadout
-    // entries, so we walk the Value tree instead of making recursive queries.
-    let children = if let Ok(compiled) = db.compile_path::<Value>(
-        record.struct_id(),
-        "Components[SEntityComponentDefaultLoadoutParams]",
-    ) {
-        if let Ok(components) = db.query_no_references(&compiled, record) {
-            let mut result = Vec::new();
-            for component in &components {
-                if let Some(loadout) = get_object_field(component, "loadout") {
-                    collect_entries_recursive(idx, loadout, &mut result, 0);
-                }
-            }
-            result
-        } else {
-            Vec::new()
+    let mut children = Vec::new();
+    collect_default_entries(idx, record, &HashSet::new(), &mut children, 0);
+    for entry in idx.loadout_additions.get(&record.id).into_iter().flatten() {
+        if children.iter().any(|child| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name)) {
+            log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
+            continue;
         }
-    } else {
-        Vec::new()
-    };
+        children.extend(manual_loadout_nodes(idx, std::slice::from_ref(entry), 0));
+    }
 
     // Resolve helper bone names from parent item port definitions
-    let mut children = children;
     resolve_ports(idx, record, &mut children, "", &mut authored_port_flags);
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
@@ -1533,13 +1544,48 @@ fn extract_loadout_from_value<'v, 'a>(entity_val: &'v Value<'a>) -> Option<&'v V
     None
 }
 
+/// Lowercased port names that a loadout names, filled or empty.
+fn authored_ports(loadout: &Value) -> HashSet<String> {
+    get_array_field(loadout, "entries")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| get_string_field(entry, "itemPortName"))
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// Collect the class default loadout of `record`, except on `authored` ports:
+/// the entry that attaches the item wins there, also when it leaves the port empty.
+fn collect_default_entries(
+    idx: &EntityIndex,
+    record: &Record,
+    authored: &HashSet<String>,
+    out: &mut Vec<LoadoutNode>,
+    depth: usize,
+) {
+    // The Value includes nested loadout entries, so one query covers the tree.
+    if let Ok(compiled) = idx.db.compile_path::<Value>(
+        record.struct_id(),
+        "Components[SEntityComponentDefaultLoadoutParams]",
+    ) && let Ok(components) = idx.db.query_no_references(&compiled, record)
+    {
+        for component in &components {
+            if let Some(loadout) = get_object_field(component, "loadout") {
+                collect_entries_recursive(idx, loadout, authored, out, depth);
+            }
+        }
+    }
+}
+
 /// Walk a loadout Value tree recursively, collecting LoadoutNodes.
+/// Entries on a port in `skip_ports` (lowercase) are left out.
 /// The `loadout_value` is a SItemPortLoadoutManualParams with an `entries` array.
 /// Each entry may have its own nested `loadout` field, and may reference child
 /// entities via either `entityClassName` (string) or `entityClassReference` (inline record).
 fn collect_entries_recursive(
     idx: &EntityIndex,
     loadout_value: &Value,
+    skip_ports: &HashSet<String>,
     out: &mut Vec<LoadoutNode>,
     depth: usize,
 ) {
@@ -1556,12 +1602,17 @@ fn collect_entries_recursive(
 
     for entry in entries {
         let port_name = get_string_field(entry, "itemPortName").unwrap_or("");
+        if skip_ports.contains(&port_name.to_ascii_lowercase()) {
+            continue;
+        }
         let class_name = get_string_field(entry, "entityClassName").unwrap_or("");
 
         // Recurse into the entry's own nested loadout (from the parent's Value tree)
         let mut grandchildren = Vec::new();
+        let mut authored = HashSet::new();
         if let Some(nested_loadout) = get_object_field(entry, "loadout") {
-            collect_entries_recursive(idx, nested_loadout, &mut grandchildren, depth + 1);
+            authored = authored_ports(nested_loadout);
+            collect_entries_recursive(idx, nested_loadout, &HashSet::new(), &mut grandchildren, depth + 1);
         }
 
         if !class_name.is_empty() {
@@ -1576,6 +1627,7 @@ fn collect_entries_recursive(
                 log::warn!("{indent}loadout: {port_name} -> {class_name} (entity not found in EntityIndex)");
                 continue;
             };
+            collect_default_entries(idx, child_record, &authored, &mut grandchildren, depth + 1);
             let (mut child_geom, child_mtl) = idx.query_geometry_paths(child_record);
             if let Some(alias) = alias {
                 log::info!(
@@ -1615,7 +1667,7 @@ fn collect_entries_recursive(
 
             // Also walk the referenced entity's own loadout for further children
             if let Some(ref_loadout) = extract_loadout_from_value(ref_val) {
-                collect_entries_recursive(idx, ref_loadout, &mut grandchildren, depth + 1);
+                collect_entries_recursive(idx, ref_loadout, &authored, &mut grandchildren, depth + 1);
             }
 
             // Resolve the entity record. Prefer the record_id stamped by the
@@ -1723,19 +1775,7 @@ fn collect_entries_recursive(
                 let short_name = ref_name.rsplit('.').next().unwrap_or(ref_name).to_string();
                 let (ref_geom, ref_mtl) = idx.query_geometry_paths(ref_record);
 
-                // Also resolve the referenced entity's OWN loadout for nested children.
-                // Each child entity's loadout is small, so this Value query is cheap.
-                if let Ok(compiled) = idx.db.compile_path::<Value>(
-                    ref_record.struct_id(),
-                    "Components[SEntityComponentDefaultLoadoutParams]",
-                ) && let Ok(components) = idx.db.query_no_references(&compiled, ref_record)
-                {
-                    for component in &components {
-                        if let Some(loadout) = get_object_field(component, "loadout") {
-                            collect_entries_recursive(idx, loadout, &mut grandchildren, depth + 1);
-                        }
-                    }
-                }
+                collect_default_entries(idx, ref_record, &authored, &mut grandchildren, depth + 1);
 
                 let has_geom = ref_geom.is_some();
                 log::debug!(

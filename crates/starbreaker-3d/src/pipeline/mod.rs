@@ -41,6 +41,7 @@ mod rtt_stage;
 pub(crate) use self::child_payload::*;
 mod holo_volume;
 mod loadout;
+mod port_nodes;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;

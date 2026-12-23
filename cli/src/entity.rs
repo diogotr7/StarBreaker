@@ -400,7 +400,7 @@ pub enum EntityCommand {
         /// Attach a Skybox OC from the archive to the decomposed package.
         #[arg(long, conflicts_with = "dump_hierarchy")]
         world: Option<String>,
-        /// JSON mapping for missing loadout classes, scoped to one archive build and entity.
+        /// JSON mapping for missing loadout classes and unnamed ports, scoped to one archive build and entity.
         #[arg(long, value_name = "JSON")]
         loadout_aliases: Option<PathBuf>,
         #[command(flatten)]
@@ -505,7 +505,19 @@ fn find_candidates<'a>(db: &'a Database, search: &str) -> Result<Vec<&'a Record>
 struct LoadoutAliases {
     archive_build_id: String,
     entity: String,
+    #[serde(default)]
     aliases: Vec<LoadoutAliasEntry>,
+    #[serde(default)]
+    additions: Vec<LoadoutAdditionEntry>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoadoutAdditionEntry {
+    port: String,
+    class: String,
+    /// Why the item belongs on the port: the game data does not say it.
+    evidence: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -519,9 +531,10 @@ struct LoadoutAliasEntry {
 fn export_entity_index<'a>(
     db: &'a Database<'a>,
     p4k: &MappedP4k,
-    entity: &str,
+    record: &Record,
     path: Option<&Path>,
 ) -> Result<EntityIndex<'a>> {
+    let entity = db.resolve_string2(record.name_offset);
     let mut index = EntityIndex::new(db);
     let Some(path) = path else {
         return Ok(index);
@@ -565,6 +578,18 @@ fn export_entity_index<'a>(
             )));
         }
     }
+    for entry in mapping.additions {
+        if entry.port.trim().is_empty() || entry.evidence.trim().is_empty() {
+            return Err(CliError::InvalidInput("a loadout addition needs a port and its evidence".into()));
+        }
+        if !index.insert_loadout_addition(record, &entry.port, &entry.class) {
+            return Err(CliError::InvalidInput(format!(
+                "loadout addition on '{}' names the unknown class '{}' or repeats a port",
+                entry.port, entry.class
+            )));
+        }
+        log::info!("loadout addition: {} -> {} (inferred: {})", entry.port, entry.class, entry.evidence);
+    }
     Ok(index)
 }
 
@@ -605,7 +630,7 @@ fn export(
         eprintln!("Found {} candidates, using shortest match: {rname}", candidates.len());
     }
 
-    let idx = export_entity_index(&db, &p4k, rname, loadout_aliases)?;
+    let idx = export_entity_index(&db, &p4k, record, loadout_aliases)?;
     let export_opts = starbreaker_3d::ExportOptions::from(&opts);
     let output = output.unwrap_or_else(|| {
         match export_opts.kind {
@@ -690,7 +715,7 @@ fn export_decomposed(
         eprintln!("Found {} candidates, using shortest match: {rname}", candidates.len());
     }
 
-    let idx = export_entity_index(&db, &p4k, rname, loadout_aliases)?;
+    let idx = export_entity_index(&db, &p4k, record, loadout_aliases)?;
     let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
     let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
     export_opts.kind = starbreaker_3d::ExportKind::Decomposed;

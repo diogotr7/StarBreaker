@@ -201,8 +201,11 @@ fn flat_4x4_to_rows(flat: [f32; 16]) -> [[f32; 4]; 4] {
     ]
 }
 
+/// `owner_rotation` is the world rotation of the item that owns the port
+/// ([`GlbBuilder::owner_rotation`]): the child keeps it and drops the rest.
 fn resolve_no_rotation_local_matrix(
     parent_world_matrix: [f32; 16],
+    owner_rotation: glam::Quat,
     offset_position: [f32; 3],
     offset_rotation: [f32; 3],
 ) -> [f32; 16] {
@@ -223,7 +226,7 @@ fn resolve_no_rotation_local_matrix(
         desired_translation
     };
     glam::Mat4::from_rotation_translation(
-        parent_rotation.inverse() * desired_rotation,
+        parent_rotation.inverse() * owner_rotation * desired_rotation,
         local_translation,
     )
     .to_cols_array()
@@ -323,23 +326,28 @@ fn docking_entity_attachment_offset(
 /// the scene root). A port whose offset is authored in the parent entity's frame
 /// (`offset_in_owner_frame`) is placed at `owner_world * offset` and expressed
 /// relative to that node, so the helper's own transform is not applied twice.
-fn no_rotation_child_local_matrix(
+pub(crate) fn no_rotation_child_local_matrix(
     builder: &GlbBuilder,
     scene_nodes: &[json::Index<json::Node>],
     child: &crate::types::EntityPayload,
 ) -> [f32; 16] {
     let lookup = |name: &str| builder.node_name_to_idx.get(&name.to_lowercase()).copied();
     let scene_root = scene_nodes.first().map(|node| node.value() as u32);
-    let owner_idx = lookup(&child.parent_entity_name).or(scene_root).unwrap_or(0) as usize;
     let target_idx = lookup(&child.parent_node_name)
         .or(lookup(&child.parent_entity_name))
         .or(scene_root)
         .unwrap_or(0) as usize;
+    let owner_idx = builder
+        .owner_node(target_idx, &child.parent_entity_name)
+        .or(lookup(&child.parent_entity_name).or(scene_root).map(|idx| idx as usize))
+        .unwrap_or(0);
+    let owner_rotation = builder.owner_rotation(target_idx, &child.parent_entity_name);
     let target_world = builder.compute_node_world_matrix(target_idx);
     if let Some(docking_offset) = docking_entity_attachment_offset(builder, target_idx, child) {
         // The docking offset is already local to the target node.
         return resolve_no_rotation_local_matrix(
             target_world,
+            owner_rotation,
             [docking_offset.x, docking_offset.y, docking_offset.z],
             child.offset_rotation,
         );
@@ -352,7 +360,7 @@ fn no_rotation_child_local_matrix(
             * glam::Mat4::from_cols_array(&offset);
         return local.to_cols_array();
     }
-    resolve_no_rotation_local_matrix(target_world, child.offset_position, child.offset_rotation)
+    resolve_no_rotation_local_matrix(target_world, owner_rotation, child.offset_position, child.offset_rotation)
 }
 
 fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChildTransform> {
@@ -9312,7 +9320,7 @@ mod tests {
         let parent_world =
             glam::Mat4::from_translation(glam::Vec3::new(3.0, 0.0, 0.0)).to_cols_array();
         let resolved =
-            resolve_no_rotation_local_matrix(parent_world, [3.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
+            resolve_no_rotation_local_matrix(parent_world, glam::Quat::IDENTITY, [3.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
 
         assert_eq!(resolved[12], 0.0);
         assert_eq!(resolved[13], 0.0);
@@ -9324,7 +9332,7 @@ mod tests {
         let parent_world =
             glam::Mat4::from_translation(glam::Vec3::new(3.0, 0.0, 0.0)).to_cols_array();
         let resolved =
-            resolve_no_rotation_local_matrix(parent_world, [3.0, 0.0, 0.0], [1e-7, 0.0, 0.0]);
+            resolve_no_rotation_local_matrix(parent_world, glam::Quat::IDENTITY, [3.0, 0.0, 0.0], [1e-7, 0.0, 0.0]);
 
         assert_eq!(resolved[12], 0.0);
         assert_eq!(resolved[13], 0.0);

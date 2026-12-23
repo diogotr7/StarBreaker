@@ -59,8 +59,13 @@ for `archive_build_id`. A scope mismatch reports the expected ID.
 Each entry supplies `missing_class` and `surviving_class`
 as short DataCore class names. An optional `geometry_path` gives the full
 archive path of a `.cga`, `.cgf` or `.skin` mesh present in the selected P4K.
-The alias keeps the parent loadout's port and nested entries. Keep the JSON
-with the export command to reproduce the package.
+The alias keeps the parent loadout's port and nested entries.
+
+An optional `additions` array attaches an item to a hull port that the entity's
+loadout does not name. Each entry supplies `port` (the hull node name), `class`
+(a short DataCore class name) and `evidence` (why the item belongs there). An
+addition is inferred, not game data: a port that the loadout fills keeps the
+loadout's item. Keep the JSON with the export command to reproduce the package.
 
 ### Skybox world
 
@@ -1322,6 +1327,9 @@ Every child scene instance carries an exporter-resolved local transform
   the exporter has already baked the helper-suppression rule (and
   duplicate-offset suppression) into `local_transform_sc`; importers should
   consume that matrix directly rather than re-implementing the rule.
+  The rule drops only the rotation of the port helper. The child keeps the
+  rotation of the item that owns the port, so the barrel of a gun mounted
+  sideways or upside down turns with that gun (WOR-3103).
   An entity attachment that names no helper
   (`SItemPortDefAttachmentImplementationEntity`, empty `Helper.Helper.Name`)
   authors its offset in the parent entity's frame, not the frame of the node
