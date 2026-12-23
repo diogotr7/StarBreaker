@@ -38,6 +38,9 @@ in front of `SB To Principled`. Receiver materials are not changed. Composed dec
 `starbreaker_projector_report`, apart from the translation report. Math, refusals and the
 reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
 (rules: `../docs/retirement/projector-composition.md`).
+`apply_raised_sheet_shadows` (`importer/raised_sheets.py`, WOR-3324) runs after an import and each
+material refresh, in both lighting modes: a material slot that lies 0.5 to 12 mm above another opaque
+slot of its mesh (paint stripes built as sheets) draws a copy of its material that casts no shadow.
 `SkinMediumMixin` (`importer/skin_medium.py`, WOR-2292) runs after an import and each material
 refresh: the meshes of one armature whose material scatters by random walk join into the largest
 one (the host) by a last Geometry Nodes modifier, so skin scatters across the head-body cut. Each

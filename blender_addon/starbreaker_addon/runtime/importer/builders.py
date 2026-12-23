@@ -64,6 +64,7 @@ from ...templates import (
     template_plan_for_submaterial,
 )
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
+from .raised_sheets import clear_raised_sheet_shadows
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
 from .relief_pom_kind import MTL_FLAG_RELIEF_DECAL, _mtl_flags, illum_pom_payload_is_relief_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
@@ -1373,6 +1374,11 @@ class BuildersMixin(MaterialBuildMixin):
         """Bind the relief POM decal faces over another object to its host; return the faces
         bound (``relief_pom_host_foreign.py``, WOR-2528). Idempotent."""
         return bind_relief_pom_foreign_hosts(self, package_root)
+
+    def apply_raised_sheet_shadows(self, package_root: bpy.types.Object) -> int:
+        """Opaque sheets a few millimetres above a panel cast no shadow; return the slots
+        cleared (``raised_sheets.py``, WOR-3324). Idempotent."""
+        return clear_raised_sheet_shadows(self, package_root)
 
     def _mesh_pom_host_variant(
         self,

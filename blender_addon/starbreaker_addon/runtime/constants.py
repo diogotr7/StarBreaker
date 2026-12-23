@@ -253,6 +253,13 @@ PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a generated light-link 
 PROP_AREA_EMPTY_RECEIVER = "starbreaker_area_empty_receiver"  # on a receiver collection: its generated Empty
 PROP_AREA_LIGHT_ROOM = "starbreaker_area_light_room"  # on a linked lamp: its room ("" = outside every room)
 PROP_AREA_LIGHT_REPORT = "starbreaker_area_light_report"  # JSON, on a package root
+# Raised opaque sheets (``importer/raised_sheets.py``, WOR-3324).
+PROP_RAISED_SHEET_SOURCE = "starbreaker_raised_sheet_source"  # on a shadowless copy: the material it copies
+RAISED_SHEET_GAP_M = (0.0005, 0.012)  # nearest and farthest height above the surface below (measured on 80 ships, WOR-3312)
+RAISED_SHEET_MIN_COVER = 0.9  # share of the sheet's area that must lie over that surface
+# The limits of that count: a smaller piece shows no line, a more detailed one is a part, not a sheet.
+RAISED_SHEET_MIN_AREA_M2 = 0.005
+RAISED_SHEET_MAX_TRIANGLES = 600
 LAMP_ORIGIN_SHADOW_TOLERANCE_M = 0.02  # Realistic shadow linking (WOR-2642)
 BRUSH_TRANSFORM_ROUNDTRIP_TOLERANCE = 1e-5  # Blender float32 placement matrices
 # On an interior container anchor made by the add-on: its index in ``scene.json``.

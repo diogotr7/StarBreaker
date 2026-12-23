@@ -626,6 +626,8 @@ class OrchestrationMixin:
         self.apply_relief_pom_foreign_hosts(package_root)
         # Projector Empties, and their composition when the scene setting is on.
         self.apply_projected_decals(package_root)
+        # Raised opaque sheets cast no shadow on the panel under them (WOR-3324).
+        self.apply_raised_sheet_shadows(package_root)
         self.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208), before the pilot-view sync
         sync_game_match_flag(self.context)  # the emission gate of the materials (WOR-1973)
         self.apply_environment_probes(package_root)
