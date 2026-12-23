@@ -135,9 +135,10 @@ impl<'a> EntityIndex<'a> {
     }
 
     /// Attach `class_name` to a port of `entity` that its loadout does not name.
-    /// False when the class is unknown or the port already has an addition.
+    /// False when the class is unknown or is `entity` itself (its loadout would
+    /// never end), or when the port already has an addition.
     pub fn insert_loadout_addition(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
-        if self.find_record(class_name).is_none() {
+        if self.find_record(class_name).is_none_or(|class| class.id == entity.id) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();

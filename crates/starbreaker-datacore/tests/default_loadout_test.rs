@@ -232,3 +232,13 @@ fn an_addition_fills_only_a_port_the_loadout_leaves_out() {
         "left=Gun(bar=Barrel) right=Gun(bar=Barrel) top=Gun(bar=Barrel) bottom=Gun(bar=Barrel)"
     );
 }
+
+#[test]
+fn an_addition_cannot_attach_an_entity_to_itself() {
+    let data = database(ENTITIES, LOADOUTS);
+    let db = Database::from_bytes(&data).unwrap();
+    let mut idx = EntityIndex::new(&db);
+    let gun = idx.find_record("Gun").unwrap();
+    assert!(!idx.insert_loadout_addition(gun, "bottom", "gUN"));
+    assert_eq!(tree(&resolve_loadout_indexed(&idx, gun).root.children), "bar=Barrel");
+}

@@ -12,6 +12,8 @@ use crate::nmc::{NmcNode, NodeMeshCombo};
 use crate::skeleton::Bone;
 use crate::types::ResolvedNode;
 
+use super::nmc_bridge::compute_nmc_world_transforms;
+
 /// Add a node to `hull` for each child whose port has no node or bone there.
 pub(super) fn add_missing_port_nodes(
     p4k: &MappedP4k,
@@ -72,7 +74,7 @@ fn copy_node(source: &NodeMeshCombo, name: &str, hull: &mut NodeMeshCombo) -> bo
     ) else {
         return false;
     };
-    let local = matrix(&hull.nodes[root].bone_to_world).inverse() * from_origin(source, index);
+    let local = matrix(&hull.nodes[root].bone_to_world).inverse() * compute_nmc_world_transforms(source)[index];
     hull.nodes.push(NmcNode {
         parent_index: Some(root as u16),
         bone_to_world: rows(local),
@@ -80,16 +82,6 @@ fn copy_node(source: &NodeMeshCombo, name: &str, hull: &mut NodeMeshCombo) -> bo
         ..source.nodes[index].clone()
     });
     true
-}
-
-/// `bone_to_world` is relative to the parent node, so compose up to the root.
-fn from_origin(nmc: &NodeMeshCombo, index: usize) -> Mat4 {
-    let node = &nmc.nodes[index];
-    let local = matrix(&node.bone_to_world);
-    match node.parent_index {
-        Some(parent) => from_origin(nmc, parent as usize) * local,
-        None => local,
-    }
 }
 
 pub(super) fn matrix(rows: &[[f32; 4]; 3]) -> Mat4 {
@@ -134,10 +126,33 @@ mod tests {
             node("Body", Some(0), [0.0, -90.0, 0.0]),
         ]);
         assert!(copy_node(&damaged, "Hardpoint_Pod", &mut hull));
-        let place = from_origin(&hull, 2).w_axis.truncate();
+        let place = compute_nmc_world_transforms(&hull)[2].w_axis.truncate();
         assert_eq!(place.to_array(), [-70.0, 90.0, 1.0]);
         assert!(!copy_node(&damaged, "hardpoint_absent", &mut hull));
         assert_eq!(hull.nodes.len(), 3);
+    }
+
+    /// Copy `port` from a table whose nodes 1 and 2 have these parents.
+    fn copied_x(parents: [u16; 2]) -> f32 {
+        let damaged = combo(vec![
+            node("ship", None, [0.0; 3]),
+            node("Body", Some(parents[0]), [1.0, 0.0, 0.0]),
+            node("port", Some(parents[1]), [10.0, 0.0, 0.0]),
+        ]);
+        let mut hull = combo(vec![node("ship", None, [0.0; 3])]);
+        assert!(copy_node(&damaged, "port", &mut hull));
+        hull.nodes[1].bone_to_world[0][3]
+    }
+
+    #[test]
+    fn a_parent_past_the_end_of_the_node_table_is_no_parent() {
+        assert_eq!(copied_x([0, 9]), 10.0);
+    }
+
+    #[test]
+    fn a_parent_loop_in_the_node_table_ends() {
+        assert_eq!(copied_x([0, 2]), 10.0, "a node that is its own parent");
+        assert_eq!(copied_x([2, 1]), 10.0, "two nodes that are each other's parent");
     }
 
     #[test]

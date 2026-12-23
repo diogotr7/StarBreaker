@@ -63,7 +63,7 @@ The alias keeps the parent loadout's port and nested entries.
 
 An optional `additions` array attaches an item to a hull port that the entity's
 loadout does not name. Each entry supplies `port` (the hull node name), `class`
-(a short DataCore class name) and `evidence` (why the item belongs there). An
+(a short DataCore class name, not the entity itself) and `evidence` (why the item belongs there). An
 addition is inferred, not game data: a port that the loadout fills keeps the
 loadout's item. Keep the JSON with the export command to reproduce the package.
 

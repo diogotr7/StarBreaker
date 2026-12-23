@@ -584,7 +584,7 @@ fn export_entity_index<'a>(
         }
         if !index.insert_loadout_addition(record, &entry.port, &entry.class) {
             return Err(CliError::InvalidInput(format!(
-                "loadout addition on '{}' names the unknown class '{}' or repeats a port",
+                "loadout addition on '{}' names the class '{}': it is unknown, it is the exported entity itself, or the port already has an addition",
                 entry.port, entry.class
             )));
         }

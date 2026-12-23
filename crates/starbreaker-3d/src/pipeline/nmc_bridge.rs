@@ -13,6 +13,10 @@ use super::datacore_path_to_p4k;
 
 
 /// Compute world-space transforms for each NMC node by walking the parent chain.
+///
+/// A node whose parent is itself or past the end of the table is a root. In a
+/// damaged table with a loop of parents, the walk ends when it meets the loop
+/// again, and the last new node counts as the root.
 pub(crate) fn compute_nmc_world_transforms(nmc: &crate::nmc::NodeMeshCombo) -> Vec<glam::Mat4> {
     let local: Vec<glam::Mat4> = nmc
         .nodes
@@ -29,29 +33,26 @@ pub(crate) fn compute_nmc_world_transforms(nmc: &crate::nmc::NodeMeshCombo) -> V
         .collect();
 
     let n = nmc.nodes.len();
-    let mut world = vec![None; n];
-
-    fn resolve(
-        i: usize,
-        nodes: &[crate::nmc::NmcNode],
-        local: &[glam::Mat4],
-        world: &mut [Option<glam::Mat4>],
-    ) -> glam::Mat4 {
-        if let Some(w) = world[i] {
-            return w;
+    let mut world: Vec<Option<glam::Mat4>> = vec![None; n];
+    let mut seen = vec![false; n];
+    for start in 0..n {
+        let mut chain = Vec::new();
+        let mut next = Some(start);
+        while let Some(i) = next.filter(|&i| !seen[i]) {
+            seen[i] = true;
+            chain.push(i);
+            next = nmc.nodes[i].parent_index.map(usize::from).filter(|&parent| parent < n && parent != i);
         }
-        let w = match nodes[i].parent_index {
-            Some(pi) if (pi as usize) < nodes.len() && (pi as usize) != i => {
-                resolve(pi as usize, nodes, local, world) * local[i]
-            }
-            _ => local[i],
-        };
-        world[i] = Some(w);
-        w
-    }
-
-    for i in 0..n {
-        resolve(i, &nmc.nodes, &local, &mut world);
+        // A seen node with no transform yet is on this chain: the parents loop.
+        let mut parent_world = next.and_then(|i| world[i]);
+        if let Some(i) = next.filter(|&i| world[i].is_none()) {
+            log::warn!("node '{}': its parents form a loop", nmc.nodes[i].name);
+        }
+        for i in chain.into_iter().rev() {
+            let own = parent_world.map_or(local[i], |parent| parent * local[i]);
+            world[i] = Some(own);
+            parent_world = Some(own);
+        }
     }
 
     world.into_iter().flatten().collect()
