@@ -132,7 +132,9 @@ pub fn assemble_glb_with_loadout_with_progress(
         super::hull_parts::add_missing_hull_parts(p4k, &geometry_path, root_mtl.as_ref(), &mut root_mesh, nmc);
     }
     if let Some(skeleton) = root_skeleton_source_path.as_deref() {
-        super::deploy_pose::deploy_gun_ports(db, p4k, record, skeleton, root_nmc.as_mut(), &mut root_bones);
+        super::deploy_pose::deploy_gun_ports(
+            db, p4k, record, skeleton, &tree.root.children, root_nmc.as_mut(), &mut root_bones,
+        );
     }
     log::info!(
         "[timing] export_entity_payload: {:.2}s",

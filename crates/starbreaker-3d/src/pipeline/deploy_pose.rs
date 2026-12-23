@@ -4,12 +4,13 @@
 //! A port's `<ItemPort deployAnim="..." deployAnimState="Deploy">` names a Mannequin fragment and
 //! its FragTag. The hull file stores such a gun folded away, or in some hulls already out. Only
 //! ports that take a `Turret` item count: missile and bomb bays keep their stored pose, and so
-//! does a turret whose state is not `Deploy` (a crewed one uses `Enter`).
+//! does a turret whose state is not `Deploy` (a crewed one uses `Enter`). A port with no item
+//! fitted keeps it too: ships that share one vehicle XML do not all use each of its ports.
 use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec3};
 use starbreaker_cryxml::{CryXml, CryXmlNode};
-use starbreaker_datacore::{Database, types::Record};
+use starbreaker_datacore::{Database, loadout::LoadoutNode, types::Record};
 use starbreaker_p4k::MappedP4k;
 
 use super::port_nodes::{matrix, rows};
@@ -20,12 +21,13 @@ use crate::skeleton::Bone;
 const GUN_ITEM_TYPE: &str = "Turret";
 const DEPLOY_STATE: &str = "Deploy";
 
-/// Pose `hull` and its `bones` with every gun port deployed.
+/// Pose `hull` and its `bones` with every gun port that holds one of the `fitted` items deployed.
 pub(super) fn deploy_gun_ports(
     db: &Database,
     p4k: &MappedP4k,
     record: &Record,
     skeleton_path: &str,
+    fitted: &[LoadoutNode],
     hull: Option<&mut NodeMeshCombo>,
     bones: &mut [Bone],
 ) {
@@ -33,10 +35,7 @@ pub(super) fn deploy_gun_ports(
     super::vehicle_xml::visit_vehicle_xml(db, p4k, record, |xml, _| {
         collect_deploy_fragments(xml, xml.root(), &mut ports);
     });
-    // Several ports can share one fragment.
-    let mut fragments: Vec<String> = ports.into_values().flatten().collect();
-    fragments.sort();
-    fragments.dedup();
+    let fragments = fitted_fragments(ports, fitted.iter().map(|item| item.item_port_name.as_str()));
     if fragments.is_empty() {
         return;
     }
@@ -59,6 +58,18 @@ pub(super) fn deploy_gun_ports(
     let nodes = hull.map_or(0, |hull| pose_nodes(hull, &pose));
     let bones = apply_pose_to_skeleton(bones, &pose);
     log::info!("[deploy] {skeleton_path}: {fragments:?} posed {nodes} node(s), {bones} bone(s)");
+}
+
+/// The fragments of the ports in `fitted`, each once: several ports can share one.
+fn fitted_fragments<'a>(
+    mut ports: HashMap<String, Option<String>>,
+    fitted: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut fragments: Vec<String> =
+        fitted.filter_map(|port| ports.remove(&port.to_ascii_lowercase()).flatten()).collect();
+    fragments.sort();
+    fragments.dedup();
+    fragments
 }
 
 /// Port name → the fragment that deploys its gun, `None` for a port without one. A later source
@@ -145,6 +156,18 @@ mod tests {
         let found = ports(&[&hull]);
         assert_eq!(found["gun"].as_deref(), Some("gun_anim"));
         assert_eq!(found.values().flatten().count(), 1);
+    }
+
+    #[test]
+    fn a_port_with_no_item_keeps_the_stored_pose() {
+        let hull = format!(
+            "<V>{}{}</V>",
+            port("hardpoint_Nose", "Turret", "Deploy"),
+            port("hardpoint_Roof", "Turret", "Deploy"),
+        );
+        let fragments = |fitted: &[&str]| fitted_fragments(ports(&[&hull]), fitted.iter().copied());
+        assert_eq!(fragments(&["hardpoint_nose", "hardpoint_seat"]), ["hardpoint_Nose_anim"]);
+        assert!(fragments(&["hardpoint_seat"]).is_empty());
     }
 
     #[test]
