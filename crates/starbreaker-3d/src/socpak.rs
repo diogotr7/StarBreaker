@@ -47,7 +47,11 @@ mod entity_tests;
 #[path = "socpak_geom_link_tests.rs"]
 mod geom_link_tests;
 mod geom_link;
+#[cfg(test)]
+#[path = "socpak_item_port_tests.rs"]
+mod item_port_tests;
 mod room_containment;
+mod spawned_ports;
 pub(crate) mod room_volume;
 pub(crate) mod environment_probe;
 pub(crate) mod fog_volume;
@@ -277,6 +281,7 @@ pub fn load_interior_from_socpak(
     let mut projectors = Vec::new();
     let mut projector_refusals = Vec::new();
     let mut tint_palette_names = Vec::new();
+    let mut spawned_ports = HashSet::new();
 
     for soc_entry in &soc_entries {
         let soc_data = match inner.read(soc_entry) {
@@ -288,7 +293,8 @@ pub fn load_interior_from_socpak(
         };
 
         match parse_soc(&soc_data, &soc_entry.name, container_transform, &room_guids) {
-            Ok((mut payload, palette_names)) => {
+            Ok((mut payload, palette_names, ports)) => {
+                spawned_ports.extend(ports);
                 associate_transit_locations(&mut payload.meshes, &transit_destinations);
                 log::debug!(
                     "  .soc '{}' → {} meshes, {} lights",
@@ -346,6 +352,7 @@ pub fn load_interior_from_socpak(
         &name,
         container_transform,
         root_item_port_reference_candidates,
+        &spawned_ports,
     ));
     if let Some((_, descriptor)) = read_root_container_xml(&inner, &name) {
         light_anchor::assign_item_port_positions(
@@ -800,13 +807,14 @@ pub(crate) fn scene_projectors(
         .collect()
 }
 
-/// Parse a .soc file's CrCh chunks. Returns meshes/lights + tint palette names.
+/// Parse a .soc file's CrCh chunks. Returns meshes/lights, tint palette names and
+/// the item ports its entities are attached to (`spawned_ports`).
 fn parse_soc(
     data: &[u8],
     name: &str,
     container_transform: [[f32; 4]; 4],
     room_guids: &HashSet<String>,
-) -> Result<(InteriorPayload, Vec<String>), Error> {
+) -> Result<(InteriorPayload, Vec<String>, HashSet<String>), Error> {
     let cf =
         ChunkFile::from_bytes(data).map_err(|e| Error::ChunkParse(format!("{name}.soc: {e}")))?;
 
@@ -824,6 +832,7 @@ fn parse_soc(
     let mut projectors = Vec::new();
     let mut projector_refusals = Vec::new();
     let mut palette_names = Vec::new();
+    let mut spawned_ports = HashSet::new();
     let mut included_chunks = 0usize;
 
     for chunk in crch_file.chunks() {
@@ -864,6 +873,7 @@ fn parse_soc(
                     let (entity_meshes, entity_lights) = extract_cryxml_entities(&xml);
                     meshes.extend(entity_meshes);
                     lights.extend(entity_lights);
+                    spawned_ports.extend(spawned_ports::entity_item_ports(&xml));
                     environment_probes.extend(environment_probe::extract(&xml));
                     fog_volumes.extend(fog_volume::extract(&xml));
                     room_volumes.extend(room_volume::extract_room_volumes(&xml, room_guids));
@@ -888,7 +898,7 @@ fn parse_soc(
         projector_refusals,
         container_transform,
         tint_palette_names: Vec::new(), // Set by caller from palette_names
-    }, palette_names))
+    }, palette_names, spawned_ports))
 }
 
 fn transform_non_item_port_mesh(
@@ -966,11 +976,15 @@ fn read_root_container_xml(inner: &P4kArchive, root_name: &str) -> Option<(Strin
     }
 }
 
+/// Meshes of the descriptor's item ports. A port in `spawned_ports` is left out:
+/// its `.soc` entity is already placed, with its own pose and geometry, and the
+/// port row (which has no pose but its position) would draw it a second time.
 fn extract_root_item_port_meshes(
     inner: &P4kArchive,
     root_name: &str,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
+    spawned_ports: &HashSet<String>,
 ) -> Vec<InteriorMesh> {
     let Some((entry_name, data)) = read_root_container_xml(inner, root_name) else {
         return Vec::new();
@@ -987,6 +1001,7 @@ fn extract_root_item_port_meshes(
         &data,
         container_transform,
         root_item_port_reference_transform,
+        spawned_ports,
     );
     let kept = filter_item_port_meshes_to_editor_bounds(meshes, root_bounds);
     if !kept.is_empty() {
@@ -1003,12 +1018,14 @@ fn extract_item_port_meshes_from_container_xml(
     data: &[u8],
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    spawned_ports: &HashSet<String>,
 ) -> Vec<InteriorMesh> {
     if let Ok(xml) = starbreaker_cryxml::from_bytes(data) {
         return extract_item_port_meshes_from_cryxml(
             &xml,
             container_transform,
             root_item_port_reference_transform,
+            spawned_ports,
         );
     }
 
@@ -1019,6 +1036,7 @@ fn extract_item_port_meshes_from_container_xml(
         text,
         container_transform,
         root_item_port_reference_transform,
+        spawned_ports,
     )
 }
 
@@ -1026,12 +1044,14 @@ fn extract_item_port_meshes_from_cryxml(
     xml: &CryXml,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    spawned_ports: &HashSet<String>,
 ) -> Vec<InteriorMesh> {
     fn walk(
         xml: &CryXml,
         node: &starbreaker_cryxml::CryXmlNode,
         container_transform: [[f32; 4]; 4],
         root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+        spawned_ports: &HashSet<String>,
         meshes: &mut Vec<InteriorMesh>,
     ) {
         if xml.node_tag(node) == "ItemPort" {
@@ -1040,6 +1060,7 @@ fn extract_item_port_meshes_from_cryxml(
                 &attrs,
                 container_transform,
                 root_item_port_reference_transform,
+                spawned_ports,
                 meshes,
             );
         }
@@ -1049,6 +1070,7 @@ fn extract_item_port_meshes_from_cryxml(
                 child,
                 container_transform,
                 root_item_port_reference_transform,
+                spawned_ports,
                 meshes,
             );
         }
@@ -1060,6 +1082,7 @@ fn extract_item_port_meshes_from_cryxml(
         xml.root(),
         container_transform,
         root_item_port_reference_transform,
+        spawned_ports,
         &mut meshes,
     );
     inherit_colocated_item_port_rotations(&mut meshes);
@@ -1070,6 +1093,7 @@ fn extract_item_port_meshes_from_text_xml(
     text: &str,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    spawned_ports: &HashSet<String>,
 ) -> Vec<InteriorMesh> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -1094,6 +1118,7 @@ fn extract_item_port_meshes_from_text_xml(
                     &borrowed,
                     container_transform,
                     root_item_port_reference_transform,
+                    spawned_ports,
                     &mut meshes,
                 );
             }
@@ -1194,8 +1219,12 @@ fn push_item_port_mesh(
     attrs: &HashMap<&str, &str>,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    spawned_ports: &HashSet<String>,
     meshes: &mut Vec<InteriorMesh>,
 ) {
+    if attrs.get("name").is_some_and(|name| spawned_ports.contains(*name)) {
+        return;
+    }
     let Some(entity_class_name) = attrs
         .get("name")
         .and_then(|value| normalize_item_port_entity_name(value))
@@ -1280,6 +1309,7 @@ fn infer_root_item_port_reference_transform(
         root_xml_data,
         glam::Mat4::IDENTITY.to_cols_array_2d(),
         None,
+        &HashSet::new(),
     );
     if item_ports.is_empty() {
         return root_item_port_reference_candidates.first().copied();
@@ -1949,10 +1979,7 @@ fn parse_light_group(
         .flat_map(|node| xml.node_attributes(node))
         .find(|(key, value)| *key == "helper" && !value.is_empty())
         .map(|(_, value)| value.to_owned());
-    let item_port = xml.node_children(entity)
-        .find(|node| xml.node_tag(node) == "TileAttachmentParams")
-        .and_then(|node| xml.node_attributes(node).find(|(key, _)| *key == "ItemPortName"))
-        .map(|(_, value)| value.to_owned());
+    let item_port = spawned_ports::entity_item_port(xml, entity).map(str::to_owned);
     let attachment_point = item_port
         .as_deref()
         .and_then(|value| value.rsplit_once('['))
@@ -2386,6 +2413,8 @@ pub fn build_container_transform(pos: [f32; 3], rot_deg: [f32; 3]) -> [[f32; 4];
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use crate::included_objects::{IncludedObject, IncludedObjects};
     use crate::types::InteriorMesh;
     use starbreaker_datacore::query::value::Value;
@@ -2728,6 +2757,7 @@ mod tests {
             xml,
             glam::Mat4::IDENTITY.to_cols_array_2d(),
             None,
+            &HashSet::new(),
         );
         assert_eq!(meshes.len(), 1);
         assert_eq!(
@@ -2760,6 +2790,7 @@ mod tests {
             xml,
             build_container_transform([-3.875, -26.562, 3.625], [0.0, 0.0, 0.0]),
             None,
+            &HashSet::new(),
         );
         assert_eq!(meshes.len(), 1);
         assert!((meshes[0].transform[3][0] - 10.417123).abs() < 1e-6);
@@ -2787,6 +2818,7 @@ mod tests {
             xml,
             build_container_transform([-3.875, -26.562, 3.625], [0.0, 0.0, 0.0]),
             Some(glam::Mat4::IDENTITY.to_cols_array_2d()),
+            &HashSet::new(),
         );
         assert_eq!(meshes.len(), 1);
         assert!((meshes[0].transform[3][0] - 7.625).abs() < 1e-6);
@@ -2817,6 +2849,7 @@ mod tests {
             xml,
             glam::Mat4::IDENTITY.to_cols_array_2d(),
             None,
+            &HashSet::new(),
         );
         assert_eq!(meshes.len(), 2);
 

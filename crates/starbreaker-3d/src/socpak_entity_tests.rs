@@ -71,7 +71,7 @@ fn binary_projector_reaches_scene_payload_with_source_identity() {
     soc.extend(32u32.to_le_bytes());
     soc.extend(included);
     let container = glam::Mat4::from_translation(glam::Vec3::new(23., 34., 45.)).to_cols_array_2d();
-    let (payload, _) = parse_soc(&soc, "synthetic.soc", container, &HashSet::new()).unwrap();
+    let (payload, ..) = parse_soc(&soc, "synthetic.soc", container, &HashSet::new()).unwrap();
     assert!(payload.meshes.is_empty());
     assert_eq!(payload.container_transform, container);
     assert_eq!(payload.projectors.len(), 1);
@@ -106,7 +106,7 @@ fn unsupported_included_layout_preserves_other_soc_chunks() {
             soc.extend(id.to_le_bytes()); soc.extend(len.to_le_bytes()); soc.extend(off.to_le_bytes());
         }
         soc.extend(&xml);
-        let (payload, _) = parse_soc(&soc, "synthetic.soc", glam::Mat4::IDENTITY.to_cols_array_2d(), &HashSet::new()).unwrap();
+        let (payload, ..) = parse_soc(&soc, "synthetic.soc", glam::Mat4::IDENTITY.to_cols_array_2d(), &HashSet::new()).unwrap();
         assert_eq!(payload.meshes.len(), 2);
         assert!(payload.projectors.is_empty());
         assert_eq!(payload.projector_refusals.len(), 1);
