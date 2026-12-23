@@ -60,6 +60,23 @@ class ReliefPomHostMaterialBlenderTests(unittest.TestCase):
         self.assertLit("uncovered", self.report["uncovered"]["host_albedo"], 1.0)
 
 
+class ReliefPomHostEdgeBlenderTests(ReliefPomHostMaterialBlenderTests):
+    """WOR-3420: the host ends half way under the decal. The decal ends there too."""
+
+    PROBE_ARGS = ("edge",)
+
+    def test_nothing_is_drawn_past_the_edge_of_the_host(self) -> None:
+        self.assertAlmostEqual(self.report["past_edge"]["alpha"], 0.0, places=3)
+
+
+class ReliefPomOverlayEdgeBlenderTests(ReliefPomHostEdgeBlenderTests):
+    PROBE_ARGS = ("edge-overlay",)
+
+    def test_covered_face_is_host_times_decal_through_the_decal_normal(self) -> None:
+        covered = self.report["covered"]  # the overlay does not draw the decal's normal
+        self.assertLit("covered", [h * d for h, d in zip(covered["host_albedo"], self.report["decal_albedo"])], 1.0)
+
+
 class ReliefPomHostGameTangentBlenderTests(ReliefPomHostMaterialBlenderTests):
     """The decal frame comes from ``starbreaker_decal_tangent``, not MikkTSpace (WOR-2618).
 

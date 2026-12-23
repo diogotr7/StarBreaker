@@ -693,6 +693,7 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
                         if m is material:
                             mesh_slots[i] = None
 
+        self.cut = []  # the clones cut at the edge of the hull (WOR-3420)
         stale = _Mat(self.NAME)
         other_mesh = [stale]  # another mesh still drawing the stale clone
         meshes.append(other_mesh)
@@ -704,6 +705,7 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
             _decal_host_variant_was_issued = staticmethod(lambda *args: False)
             _set_decal_host_variant_identity = staticmethod(lambda *args: None)
             _issue_decal_host_variant = staticmethod(lambda clone: None)
+            _cut_relief_decal_at_hull_edge = staticmethod(lambda clone: self.cut.append(clone))
 
         saved_bpy, saved_build = binding.bpy, binding.build_relief_pom_host_material
         binding.bpy = types.SimpleNamespace(data=types.SimpleNamespace(materials=_Materials({self.NAME: stale})))
@@ -720,6 +722,7 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
         self.assertEqual(clone.name, self.NAME)
         self.assertTrue(any(m is stale for m in removed))
         self.assertIs(other_mesh[0], clone)
+        self.assertEqual([id(m) for m in self.cut], [id(clone)])
 
     def test_stale_clone_stays_when_no_clone_builds(self) -> None:
         # Its users' own refresh folds their faces back to the decal slot; removing it

@@ -38,6 +38,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 )
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.decals import _is_painted_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_foreign import _relief_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
@@ -481,6 +482,29 @@ class ReliefPomTintTests(base.TranslatedCase):
                     self.assertEqual(drawn.bl_idname, "ShaderNodeMixShader")  # the camera-ray multiply
                 else:
                     self.assertEqual(drawn.node_tree.name, "StarBreaker Runtime Decal Card Edge")
+
+    def test_cycles_draws_the_overlay_of_a_relief_mesh_decal_only_over_a_surface(self) -> None:
+        # WOR-3420: the Cycles output is the same camera-ray multiply, with the edge cut inside it.
+        importer, material = self.relief_material()
+        record = self.record(uv_albedo_graph())
+        record.shader_family = "MeshDecal"
+        record.raw.update(json.loads(CONTROL_JSON))
+        self.assertFalse(_is_painted_decal(record))  # its own surface must not take the Cycles output
+        self.assertTrue(relief_pom_multiply_overlay(material))
+        outputs = lambda: [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+        importer._cut_relief_decal_at_hull_edge(material)
+        self.assertEqual(len(outputs()), 2)  # a Blender with no Raycast node: no cut
+        with mock.patch.object(base.bpy.types, "ShaderNodeRaycast", object, create=True):
+            importer._cut_relief_decal_at_hull_edge(material)
+        active = next(n for n in outputs() if n.is_active_output)
+        cycles = next(n for n in outputs() if getattr(n, "target", "ALL") == "CYCLES")
+        whole, cut = (n.inputs[0].links[0].from_node for n in (active, cycles))
+        self.assertFalse(cycles.is_active_output)
+        for index in (0, 1):  # the same camera-ray test, the same clear side
+            self.assertIs(cut.inputs[index].links[0].from_socket, whole.inputs[index].links[0].from_socket)
+        edge = cut.inputs[2].links[0].from_node
+        self.assertEqual(edge.node_tree.name, "StarBreaker Runtime Decal Card Edge")
+        self.assertIs(edge.inputs["Shader"].links[0].from_socket, whole.inputs[2].links[0].from_socket)
 
     def test_an_emissive_illum_decal_without_parallax_keeps_its_own_surface(self) -> None:
         # WOR-3320: ``GlowLink_INT`` of the Cutlasses is a glow on a dark sheet; a multiply hides it.

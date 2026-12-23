@@ -30,7 +30,7 @@ from ..record_utils import (
     _public_param_triplet,
     _resolved_submaterial_palette_color,
 )
-from .relief_pom_kind import illum_pom_payload_is_relief_only
+from .relief_pom_kind import illum_pom_payload_is_relief_only, mesh_decal_pom_payload_is_control_only
 
 BACKFACE_CULL_GROUP = "StarBreaker Runtime Backface Cull"
 
@@ -48,14 +48,19 @@ def _engine_culls_back_faces(submaterial: SubmaterialRecord | None) -> bool:
     return isinstance(alpha_config, dict) and alpha_config.get("cull_back") is True
 
 
-def _is_painted_decal_card(submaterial: SubmaterialRecord | None) -> bool:
-    """True for an ``Illum`` decal that paints a texture with its own opacity map.
+def _is_painted_decal(submaterial: SubmaterialRecord | None) -> bool:
+    """True for a decal that draws its own surface and can float past the edge of the hull.
 
-    The game may author it as a flat card over a curved skin (WOR-3331). A POM decal and a
-    ``MeshDecal`` are not in the set. A relief decal is not either: it multiplies the paint
-    below it with its own active output, and Cycles would draw the card's output instead.
+    That is each ``MeshDecal`` (WOR-3420) and each ``Illum`` decal with its own opacity map and
+    no POM: the game may author it as a flat card over a curved skin (WOR-3331). A relief decal
+    is not in the set: it multiplies the paint below it with its own active output, and Cycles
+    would draw the decal's own surface instead (``_cut_relief_decal_at_hull_edge``).
     """
-    if submaterial is None or submaterial.shader_family != "Illum":
+    if submaterial is None:
+        return False
+    if submaterial.shader_family == "MeshDecal":
+        return not mesh_decal_pom_payload_is_control_only(submaterial.raw)
+    if submaterial.shader_family != "Illum":
         return False
     flags = submaterial.decoded_feature_flags
     if not flags.has_decal or flags.has_parallax_occlusion_mapping or "DECAL_OPACITY_MAP" not in flags.tokens:
@@ -212,10 +217,8 @@ class DecalsMixin:
         then goes through ``StarBreaker Runtime Backface Cull``: the engine
         draws it with ``CullMode = Back`` (WOR-1379). Otherwise link directly.
 
-        A painted decal card also gets a second output, for Cycles only, that hides the
-        part with no surface behind it (WOR-3353). *output_node* keeps the card whole:
-        EEVEE's ray is in screen space and finds nothing behind any decal, so there
-        the test would hide them all.
+        A painted decal also gets a second output, for Cycles only, that hides the part with
+        no surface behind it (WOR-3353).
         """
         if surface_shader is None:
             return
@@ -233,19 +236,60 @@ class DecalsMixin:
             links.new(surface_shader, wrapper.inputs["Shader"])
             surface_shader = wrapper.outputs["Shader"]
         links.new(surface_shader, output_node.inputs[0])
-        # An older Blender (the add-on allows 4.2) has no Raycast node: the card shows past the edge there.
-        if hasattr(bpy.types, "ShaderNodeRaycast") and _is_painted_decal_card(submaterial):
-            edge = nodes.new("ShaderNodeGroup")
-            edge.node_tree = self._ensure_runtime_decal_card_edge_group()
-            _refresh_group_node_sockets(edge)
-            edge.location = (output_node.location.x, output_node.location.y - 280)
-            edge.label = "StarBreaker Decal Card Edge"
-            cycles_output = nodes.new("ShaderNodeOutputMaterial")
-            cycles_output.target = "CYCLES"
-            cycles_output.is_active_output = False
-            cycles_output.location = (output_node.location.x + 180, output_node.location.y - 280)
-            links.new(surface_shader, edge.inputs["Shader"])
-            links.new(edge.outputs["Shader"], cycles_output.inputs[0])
+        if _is_painted_decal(submaterial):
+            self._add_cycles_edge_output(nodes, links, surface_shader, output_node)
+
+    def _add_cycles_edge_output(
+        self,
+        nodes: bpy.types.Nodes,
+        links: bpy.types.NodeLinks,
+        shader: Any,
+        output_node: bpy.types.Node,
+        camera_mix: bpy.types.Node | None = None,
+    ) -> None:
+        """Add an output for Cycles only that draws *shader* where a surface is behind it.
+
+        *output_node* keeps the decal whole: EEVEE's ray is in screen space and finds nothing
+        behind any decal, so there the test would hide them all. *camera_mix* is the Mix Shader
+        that draws *shader* only for a camera ray on the decal: its copy goes around the test,
+        so Cycles casts no extra ray for the other hits.
+        """
+        if not hasattr(bpy.types, "ShaderNodeRaycast"):
+            return  # an older Blender (the add-on allows 4.2): the decal shows past the edge
+        x, y = output_node.location.x, output_node.location.y - 280
+        edge = nodes.new("ShaderNodeGroup")
+        edge.node_tree = self._ensure_runtime_decal_card_edge_group()
+        _refresh_group_node_sockets(edge)
+        edge.location = (x, y)
+        edge.label = "StarBreaker Decal Card Edge"
+        links.new(shader, edge.inputs["Shader"])
+        drawn = edge.outputs["Shader"]
+        if camera_mix is not None:
+            mix = nodes.new("ShaderNodeMixShader")
+            mix.location = (x + 180, y)
+            mix.label = camera_mix.label
+            for index in (0, 1):
+                links.new(camera_mix.inputs[index].links[0].from_socket, mix.inputs[index])
+            links.new(drawn, mix.inputs[2])
+            drawn = mix.outputs[0]
+        cycles_output = nodes.new("ShaderNodeOutputMaterial")
+        cycles_output.target = "CYCLES"
+        cycles_output.is_active_output = False
+        cycles_output.location = (x + 360, y)
+        links.new(drawn, cycles_output.inputs[0])
+
+    def _cut_relief_decal_at_hull_edge(self, material: bpy.types.Material) -> None:
+        """Cut a relief ``MeshDecal`` at the edge of the hull in Cycles (WOR-3420).
+
+        *material* is the multiply overlay (``relief_pom_overlay.py``) or the host clone
+        (``relief_pom_host_material.py``). In both, the active output draws a Mix Shader:
+        clear, or the decal for a camera ray.
+        """
+        tree = material.node_tree
+        output = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output)
+        camera_mix = output.inputs[0].links[0].from_node
+        shader = camera_mix.inputs[2].links[0].from_socket
+        self._add_cycles_edge_output(tree.nodes, tree.links, shader, output, camera_mix)
 
     @staticmethod
     def _sync_eevee_backface_shadow_culling(material: bpy.types.Material) -> None:

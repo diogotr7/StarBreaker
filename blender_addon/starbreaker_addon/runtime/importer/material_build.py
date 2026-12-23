@@ -92,6 +92,8 @@ class MaterialBuildMixin:
         # A relief-only POM decal multiplies the surface below it (WOR-1378). Its test reads
         # the properties above, so it runs after them.
         if translated and self._relief_pom_multiplies_host(material) and relief_pom_multiply_overlay(material):
+            if submaterial.shader_family == "MeshDecal":
+                self._cut_relief_decal_at_hull_edge(material)
             self._sweep_unreachable_nodes(material)
 
     def _rebuild_for_palette(self, material: bpy.types.Material, palette: PaletteRecord) -> bool:

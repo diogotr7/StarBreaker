@@ -31,12 +31,14 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   face the light sees from behind; EEVEE's shadow pass is told apart by `Ray Depth` 0, WOR-2450). Do not read `two_sided` for this: some techniques draw
   with `CullMode = None` whatever the MTL says (HairPBR cards). Exports without `cull_back`
   keep both sides (WOR-1379).
-- **Painted decal cards** (`Illum` with `DECAL` and `DECAL_OPACITY_MAP`, no POM, not a relief decal of `relief_pom_kind.py`) can float up to 0.1 m
+- **Decals past the hull edge**: painted decals (each `MeshDecal`, and `Illum` with `DECAL` and `DECAL_OPACITY_MAP`, no POM; not a relief decal of `relief_pom_kind.py`) can float up to 0.1 m
   over a curved skin. A second Material Output with target `CYCLES` goes through
   `StarBreaker Runtime Decal Card Edge`: a Raycast node away from the viewer, clear when it hits
   nothing. Keep it off the normal output: EEVEE's ray never hits there and hides every decal (WOR-3353).
   Limit: any surface counts. With another ship part or a floor behind the card, it still shows past the edge.
-  Do not give a relief decal this output: Cycles takes it before the active output, so the multiply overlay is lost.
+  Do not give a relief decal this output on its own surface: Cycles takes it before the active output, so the multiply overlay is lost.
+  A relief `MeshDecal` (overlay and host clone) gets it from `_cut_relief_decal_at_hull_edge`, with the test inside the
+  camera-ray mix, so other rays cast no extra ray (WOR-3420). An `Illum` relief decal has no cut.
 - **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and
   `reflectance` half the lobe weight (the game's hair G-buffer). `to_principled._hair` lights it with
   F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).
