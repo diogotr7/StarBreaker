@@ -65,7 +65,7 @@ from ...templates import (
 )
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
-from .relief_pom_kind import illum_pom_payload_is_relief_only
+from .relief_pom_kind import MTL_FLAG_RELIEF_DECAL, _mtl_flags, illum_pom_payload_is_relief_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -677,6 +677,9 @@ class BuildersMixin(MaterialBuildMixin):
         surface without authoring an additional decal colour. Those control
         layers carry POM plus diffuse/normal/height slots, but lack the
         structural decal/stencil/tint-mask signals used by visible decals.
+        A tint mask in TexSlot6 is no such signal when ``MtlFlags`` has the
+        relief bit (``relief_pom_kind.py``): the gun gimbals' ``Decal_POM``
+        darkens the surface below it (WOR-3325).
         """
 
         if material is None or not hasattr(material, "get"):
@@ -710,6 +713,9 @@ class BuildersMixin(MaterialBuildMixin):
             "tint_palette_decal",
             "render_to_texture",
         }
+        visible_slots = {"texslot5", "texslot6", "texslot7", "texslot8"}
+        if _mtl_flags(payload) & MTL_FLAG_RELIEF_DECAL:
+            visible_slots.remove("texslot6")
         for texture in payload.get("texture_slots", []) or []:
             if not isinstance(texture, dict):
                 continue
@@ -717,7 +723,7 @@ class BuildersMixin(MaterialBuildMixin):
             if role in visible_roles:
                 return False
             slot = str(texture.get("slot", "")).strip().lower()
-            if slot in {"texslot5", "texslot6", "texslot7", "texslot8"}:
+            if slot in visible_slots:
                 return False
         virtual_inputs = {
             str(value).strip().lower()

@@ -105,6 +105,32 @@ def illum_no_parallax_json(*tokens: str, emissive: str = "0,0,0") -> str:
     return json.dumps(record)
 
 
+def tint_mask_pom_json(mtl_flags: int, extra_slot: str | None = None) -> str:
+    """The gun gimbals' ``component_master_01:Decal_POM`` with these ``MtlFlags`` (WOR-3325)."""
+    slots = [
+        {"slot": "TexSlot1", "role": "base_color"},
+        {"slot": "TexSlot2", "role": "unknown"},
+        {"slot": "TexSlot3", "role": "normal_gloss"},
+        {"slot": "TexSlot4", "role": "height"},
+        {"slot": "TexSlot6", "role": "unknown"},
+    ]
+    if extra_slot:
+        slots.append({"slot": extra_slot, "role": "unknown"})
+    return json.dumps(
+        {
+            "shader_family": "MeshDecal",
+            "decoded_feature_flags": {
+                "tokens": ["DIFFUSE_MAP", "VERTDATA", "PARALLAX_OCCLUSION_MAPPING"],
+                "has_decal": False,
+                "has_stencil_map": False,
+                "has_parallax_occlusion_mapping": True,
+            },
+            "texture_slots": slots,
+            "authored_attributes": [{"name": "MtlFlags", "value": str(mtl_flags)}],
+        }
+    )
+
+
 VISIBLE_JSON = json.dumps(
     {
         "shader_family": "MeshDecal",
@@ -362,6 +388,22 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(self.tints(variant), [])
         rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
         self.assertEqual(self.tints(rgb), [])
+
+    def test_a_tint_mask_relief_pom_decal_multiplies_the_host(self) -> None:
+        # WOR-3325: the gimbal bands between gun and mount drew as solid white. The relief bit
+        # says the sheet darkens the surface below, with or without a tint mask in TexSlot6.
+        importer, material = self.relief_material(payload=tint_mask_pom_json(0x20000000))
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_a_tint_mask_pom_decal_without_the_relief_flag_keeps_its_own_surface(self) -> None:
+        # Without the bit the tint mask still means a visible decal; the bit covers TexSlot6 only.
+        for name, payload in (
+            ("no relief bit", tint_mask_pom_json(0x80)),
+            ("breakup map", tint_mask_pom_json(0x20000000, "TexSlot5")),
+        ):
+            with self.subTest(name):
+                importer, material = self.relief_material(payload=payload)
+                self.assertFalse(importer._relief_pom_multiplies_host(material))
 
     def test_an_illum_relief_pom_decal_multiplies_the_host(self) -> None:
         # WOR-2435: the Vulture's Illum POM decals drew their own grey, non-metallic surface
