@@ -116,6 +116,14 @@ def _scoped_clip(package, clip, skeleton):
     return {**clip, "bones": bones}
 
 
+def _with_default_speed(record):
+    """The record with Mannequin's default speed (1.0) written where the ADB sets none.
+
+    A written speed is trusted over the guess from tag and clip name: a hull may give its
+    door-closing clip the name ``landing_gear_extend`` (Vanguard), so that guess is wrong."""
+    return {**record, "animations": [{"speed": 1.0, **animation} for animation in record.get("animations") or ()]}
+
+
 def _hide_stowed_gear(assemblies):
     """Hide each stowed gear the game does not draw when it is up (``alwaysVisible`` false).
 
@@ -198,6 +206,7 @@ def apply_landing_gear_pose(context, root, state: str = "stowed") -> LandingGear
             updated = 0
             for tag, mode in endpoints:
                 for clip, record in rig_scope_options(clips, fragment, tag, scope, skeleton):
+                    record = _with_default_speed(record)
                     scoped = _scoped_clip(package, clip, skeleton)
                     count = ops._apply_animation_mode_for_clip(
                         context, root, package, scoped, mode, fragment=record, targets=targets,

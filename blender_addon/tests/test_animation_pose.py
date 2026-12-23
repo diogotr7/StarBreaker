@@ -309,6 +309,41 @@ class AnimationPoseTests(unittest.TestCase):
                 self.assertEqual(restore.call_count, 1 if hull_updates else 2)
                 self.assertEqual(pose.assemblies[0].problem is None, bool(hull_updates))
 
+    def test_gear_record_without_a_speed_plays_forward_whatever_its_clip_is_called(self) -> None:
+        from sb_anim_test_runtime import landing_gear
+
+        root = _StubObject("ship")
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(
+            root_entity=types.SimpleNamespace(raw={"entity_name": "ship", "landing": {
+                "fragment": "Gear", "deploy_tag": "Deploy", "retract_tag": "Retract",
+                "hull_skeleton_path": "hull.cga",
+            }}),
+        ))
+        context = types.SimpleNamespace(view_layer=types.SimpleNamespace(update=lambda: None))
+
+        for authored, endpoint in (
+            ({}, "transition_end"), ({"speed": 1.0}, "transition_end"), ({"speed": -1.0}, "transition_start"),
+        ):
+            clip = {
+                "name": "landing_gear_extend", "sources": [{"skeleton_path": "hull.cga"}],
+                "fragments": [{
+                    "fragment": "Gear", "frag_tags": ["Retract"],
+                    "scope_defs": [{"name": "Ship", "context": "Ship"}],
+                    "animations": [{"name": "landing_gear_extend", **authored}],
+                }],
+            }
+            with self.subTest(authored=authored), patch.multiple(
+                landing_gear.ops,
+                _load_package_from_root=lambda *_: package,
+                _iter_package_objects=lambda *_: [root],
+                _animation_clips=lambda *_: [clip],
+                _restore_bind_pose=lambda *_: None,
+            ), patch.object(landing_gear, "_scoped_clip", return_value=clip), \
+                 patch.object(landing_gear.ops, "_apply_animation_pose", return_value=1) as pose:
+                landing_gear.apply_landing_gear_pose(context, root)
+                self.assertEqual([call.args[3] for call in pose.call_args_list], [endpoint])
+                self.assertEqual("speed" in clip["fragments"][0]["animations"][0], bool(authored))
+
     def test_only_stowed_gear_that_the_game_does_not_draw_is_hidden(self) -> None:
         from sb_anim_test_runtime import constants, landing_gear
 
