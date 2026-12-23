@@ -41,7 +41,7 @@ The add-on does not change your render settings. Blender's default keeps Cycles 
 
 For final renders of interiors, turn adaptive sampling off (Render Properties > Sampling > Render > Noise Threshold unchecked), or lower the Noise Threshold a lot (for example to 0.001) and raise Min Samples. Leave it on for viewport previews if you want them fast.
 
-Keep denoise on, with the denoiser on the GPU (Render Properties > Sampling > Render > Denoise: OpenImageDenoise, Use GPU). 64 samples is usually enough; do not go past 256. Speckle in a dim interior is sample noise, and the denoiser removes it. More samples do not. If a surface is still noisy at 256 samples with denoise, the cause is in the scene or the light sampling.
+Keep denoise on, with the denoiser on the GPU (Render Properties > Sampling > Render > Denoise: OpenImageDenoise, Use GPU). An exported `scene.blend` already has these two settings. 64 samples is usually enough; do not go past 256. Speckle in a dim interior is sample noise, and the denoiser removes it. More samples do not. If a surface is still noisy at 256 samples with denoise, the cause is in the scene or the light sampling.
 
 ## Material Node Layout
 

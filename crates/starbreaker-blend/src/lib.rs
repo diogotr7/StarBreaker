@@ -732,7 +732,7 @@ pub fn build_motion_blur_shutter_curve_points() -> Vec<u8> {
 pub fn build_cycles_render_settings_system_properties(
     _root_ptr: u64,
     cycles_group_ptr: u64,
-    child_ptrs: &[u64; 8],
+    child_ptrs: &[u64; 9],
 ) -> (Vec<u8>, Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let root = build_idproperty(
         IDP_GROUP, "", 0, 0, 0, cycles_group_ptr, cycles_group_ptr, 0, 0.0, 1, 1,
@@ -757,12 +757,14 @@ pub fn build_cycles_render_settings_system_properties(
         ("use_preview_denoising", 1),
         ("samples", 512),
         ("use_denoising", 1),
-        // Cycles DenoiserType::DENOISER_OPTIX = 2, for both the final-render
-        // (`denoiser`) and viewport (`preview_denoiser`) denoisers. The Cycles
-        // defaults (final OpenImageDenoise, viewport "Automatic" -> OIDN) crash
-        // the interactive viewport render on these large linked scenes; OptiX is
-        // stable on the target NVIDIA/OptiX GPUs.
-        ("denoiser", 2),
+        // Cycles DenoiserType: DENOISER_OPTIX = 2, DENOISER_OPENIMAGEDENOISE = 4.
+        // The final render (F12) uses OpenImageDenoise: OptiX leaves dark dots in
+        // glass (WOR-3422). `denoising_use_gpu` is needed too, or Cycles denoises
+        // on the CPU.
+        ("denoiser", 4),
+        ("denoising_use_gpu", 1),
+        // The viewport only stays on OptiX: OpenImageDenoise (also the "Automatic"
+        // default) crashes the interactive viewport on these large linked scenes.
         ("preview_denoiser", 2),
     ];
     let children = values
