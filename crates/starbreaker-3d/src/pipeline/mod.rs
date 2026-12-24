@@ -50,6 +50,8 @@ pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;
 pub(crate) mod entity_export;
+mod decal_lod_uvs;
+pub use self::decal_lod_uvs::{DecalPart, take_lod1_decal_uvs};
 pub(crate) mod bone_placement;
 mod geometry_variant;
 pub(crate) use self::entity_export::*;

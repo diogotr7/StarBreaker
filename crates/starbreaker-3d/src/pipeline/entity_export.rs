@@ -5,6 +5,8 @@
 //! Geometry loading helpers: `resolve_geometry_files`, `load_geometry_parts`,
 //! `skeleton_source_paths`, `load_skeleton` (the default-pose bake lives in `default_pose`).
 //! Mesh helpers: `load_nmc_and_material`, `load_single_mesh`, `rebase_mesh_submeshes_to_bone_space`.
+//! A LOD0 mesh takes the texture coordinates of its broken decals from LOD1
+//! (`super::decal_lod_uvs`).
 //! CDF exports synthesize a skeleton-backed NMC when merged skin attachments
 //! reference bone indices that the primary CGF's NMC does not cover.
 //! A `CA_BONE` part is placed by its CDF placement attributes
@@ -25,6 +27,7 @@ use crate::nmc;
 use crate::types::MaterialTextures;
 
 use super::bone_placement::BonePlacement;
+use super::decal_lod_uvs::take_lod1_decal_uvs;
 use super::default_pose::apply_default_animation_pose_for_skel;
 use super::{
     ExportFormat, ExportKind, ExportOptions, MaterialMode, PngCache, bone_world_transform,
@@ -705,6 +708,8 @@ pub(crate) fn load_nmc_and_material(
 }
 
 /// Load one geometry file's mesh, materials, textures and node hierarchy.
+/// Broken decal texture coordinates of LOD0 come from LOD1
+/// ([`super::decal_lod_uvs`]).
 /// Coincident copies of opaque surfaces are dropped once the materials are
 /// resolved ([`crate::mesh_dedup`]).
 pub(crate) fn load_single_mesh(
@@ -804,6 +809,20 @@ fn load_mesh_with_binding(
                 );
                 mtl_file = Some(fallback_mtl);
             }
+        }
+    }
+    if opts.lod_level == 0 {
+        let lod1_path = resolve_companion_path(p4k, &p4k_geom_path, 1);
+        let load_lod1 = || {
+            // Without a LOD1 file the path is that of LOD0.
+            let bytes = (lod1_path != companion_path).then(|| crate::socpak::read_geometry_file(p4k, &lod1_path))??;
+            crate::parse_skin_pair_with_node_binding(&bytes, metadata_bytes.as_deref(), use_model_bbox, target_nodes.as_deref())
+                .inspect_err(|error| log::warn!("{lod1_path}: {error}; the LOD0 decals keep their coordinates"))
+                .ok()
+        };
+        let decals = take_lod1_decal_uvs(&mut mesh, mtl_file.as_ref(), load_lod1);
+        if !decals.is_empty() {
+            log::info!("{geometry_path}: broken LOD0 decals take the LOD1 texture coordinates (node, slot): {decals:?}");
         }
     }
     // Every submesh draws with the material the engine resolves for its slot.

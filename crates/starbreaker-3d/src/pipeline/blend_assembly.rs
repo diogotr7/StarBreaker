@@ -5157,12 +5157,12 @@ mod face_zones;
 pub(crate) mod decal_host;
 mod decal_host_cut_path;
 mod decal_host_lookup;
-mod decal_host_polygon;
+pub(crate) mod decal_host_polygon;
 mod decal_host_split;
 pub(crate) mod decal_paint;
 mod decal_sheets;
 mod polygons;
-mod nearest_triangle;
+pub(crate) mod nearest_triangle;
 #[cfg(test)]
 mod tests_decal_host;
 #[cfg(test)]

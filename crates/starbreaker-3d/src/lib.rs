@@ -49,6 +49,7 @@ pub use included_projector_box::{ProjectorBox, ProjectorBoxEvidence, prove_boxes
 pub use pipeline::{
     DecomposedExport, ExportFormat, ExportKind, ExportOptions, TextureContainer, ExportResult, ExportedFile,
     ExportedFileKind, MaterialMode,
+    DecalPart, take_lod1_decal_uvs,
     archive_entity_index, assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
     dump_hierarchy, inspect_socpak_hierarchy, load_invisible_ports, query_animation_controller_source,
     add_built_in_loadout_repairs, find_archive_mesh, resolve_archive_loadout, resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,

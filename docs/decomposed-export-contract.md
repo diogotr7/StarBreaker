@@ -917,6 +917,16 @@ exporter **never emits them**. They are reserved: the addon resolves MeshDecal
 `Host Tint` routing itself (and, for FPS weapons, by local spatial
 host-material matching) when they are absent, which is always today.
 
+### Decal texture coordinates from LOD1 (WOR-3616)
+
+A decal's `UVMap` holds the LOD0 coordinates of the game file, with one
+exception. In a few files a tool unwrapped a whole LOD0 node again, so its
+decals no longer lie on their stamps in the texture. At LOD 0 the exporter
+finds these decals (`pipeline/decal_lod_uvs.rs`) and writes the coordinates and
+game tangents of the LOD1 face under each of their faces. The shape is that of
+LOD0. The vertex count can grow, where LOD1 has a texture seam. No name,
+property or layer changes.
+
 ### Decal host split (WOR-2500)
 
 A relief-only POM decal face shades as the host surface under it. The mesh
