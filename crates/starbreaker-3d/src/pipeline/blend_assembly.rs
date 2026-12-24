@@ -80,7 +80,8 @@ const DECAL_OFFSET_STRENGTH: f32 = 0.005;
 /// the game authors a few millimetres under the paint; it needs a hull big
 /// enough that nobody sees the gap (WOR-3419).
 const LARGE_HULL_DECAL_LIFT: f64 = 0.005;
-const SMALL_HULL_DECAL_LIFT: f64 = 0.001;
+/// Clears the paint over the print of the Razor, up to 1.48 mm (WOR-3691).
+const SMALL_HULL_DECAL_LIFT: f64 = 0.002;
 /// A vehicle shorter than this (metres) gets the small lift: on a bike 5 mm is
 /// up to 21 px of a 4K picture, and its decals float beside the hull.
 const SMALL_HULL_MAX_LENGTH: f32 = 16.0;

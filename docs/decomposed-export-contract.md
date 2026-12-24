@@ -600,8 +600,9 @@ sheets of the Zeus). A sheet is a connected set of faces of one material and
 goes down as a whole. No sheet is raised.
 
 `scene.blend` sets its own strength on each object (also in
-`starbreaker_decal_offset_strength`). The hull gets 5 mm, or 1 mm when the
-longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).
+`starbreaker_decal_offset_strength`). The hull gets 5 mm, or 2 mm when the
+longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
+WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
 ### scene.blend armatures
