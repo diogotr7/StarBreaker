@@ -964,14 +964,16 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   carries it through the node subsets (WOR-2531). The lookup starts at the
   centre of the part's largest triangle: the first hit of a ray down that
   triangle's normal, no further than the part's size (the largest distance of a
-  corner from its first corner). A hit up the normal wins when nothing is below,
-  or when it is nearer than the one below and within 5 mm, the decal lift of a
-  large hull, which draws the decal over it (WOR-3323, as the add-on's WOR-3163).
+  corner from its first corner). A surface above the decal wins when nothing is
+  below, or when it is within 5 mm, the decal lift of a large hull, which draws
+  the decal over it (WOR-3323, as the add-on's WOR-3163). With more than one
+  within 5 mm the top one wins, also when another is nearer: it is the one that
+  shows, and a copy of one below would hide it (WOR-3636).
   Objects with a 1 mm lift share the file; there a surface 1 to 5 mm above hides
-  the decal, so its host does not show. A surface more than 1 mm above can be a
-  narrow part that crosses the decal: it wins only when its material is the
-  surface (by this same rule at each point) of at least as much of the part's
-  area as the host the 1 mm limit gives, else the part takes that host (WOR-3532).
+  the decal, so its host does not show. That top surface can be a narrow part
+  that crosses the decal. It wins only when its material is the surface (by this
+  same rule at each point) of at least as much of the part's area as the
+  nearest surface, below or up to 1 mm above; else the part takes that one (WOR-3532).
   A host more than 5 mm below the centre is not under the decal there (curved
   paint can pass over the centre just out of the lift's reach): the part then takes
   the surface with the largest share of its area, by the same rule at each point,
@@ -1060,7 +1062,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 12): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 13): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1076,10 +1078,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   that kept a host far below the centre of a face when another surface has the
   larger share of the face (WOR-3553); value 10 one where lights, the markings of
   other nodes and markings 0.005 to 0.1 mm under the relief did not count (WOR-3597);
-  value 11 one where the relief counted only from an alpha of one half (WOR-3629).
+  value 11 one where the relief counted only from an alpha of one half (WOR-3629);
+  value 12 one where the nearest surface within the lift was the host, not the top one (WOR-3636).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 12, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 13, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

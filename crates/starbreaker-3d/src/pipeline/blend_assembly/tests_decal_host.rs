@@ -517,7 +517,7 @@ fn a_relief_face_on_a_light_takes_the_light_as_host() {
     assert_eq!(host(0.01, 0.007), Some(3), "the light under the relief");
     assert_eq!(host(0.01, 0.012), Some(3), "just above it, and nearer than the surface below");
     assert_eq!(host(0.01, -0.0005), Some(0), "0.5 mm under the host, which hides it already");
-    assert_eq!(host(0.002, 0.005), None, "the lifted copy of the nearer surface below would hide it");
+    assert_eq!(host(0.002, 0.005), Some(3), "above it, and the surface below is nearer: a copy of that one would hide it");
 }
 
 /// WOR-3597: the relief's own alpha is read when the mesh has a light and no
@@ -791,7 +791,7 @@ fn a_surface_just_above_the_face_is_its_host() {
         plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 4, 4], 5, None).unwrap().split_slots
     };
     assert_eq!(host_of(0.0005, 0.005, None), vec![(1, 0)], "0.5 mm above, nearer than the one below");
-    assert_eq!(host_of(0.0005, 0.0002, None), vec![(1, 4)], "the one below is nearer");
+    assert_eq!(host_of(0.0005, 0.0002, None), vec![(1, 0)], "the one below is nearer, but a copy of it would hide the paint");
     assert_eq!(host_of(0.00125, 0.126, None), vec![(1, 0)], "1.25 mm above, a part of the frame far below");
     assert_eq!(host_of(0.006, 0.126, None), vec![(1, 4)], "farther above than the lift");
     assert_eq!(host_of(0.00125, 0.126, Some(0.0005)), vec![], "the lift draws a marking over that paint too");
@@ -802,8 +802,11 @@ fn a_surface_just_above_the_face_is_its_host() {
 #[test]
 fn a_narrow_surface_above_the_face_is_not_its_host() {
     // A strip `above` the face from x = 0.3 to `right`: over the centre of the face (x = 0.33).
-    let host_of = |above: f32, right: f32| {
+    let host_below = |below: f32, above: f32, right: f32| {
         let mut mesh = scene();
+        for p in &mut mesh.positions[..4] {
+            p[2] = 0.01 - below;
+        }
         let z = 0.01 + above;
         mesh.positions.extend([[0.3, 0.9, z], [right, 0.9, z], [right, 1.5, z], [0.3, 1.5, z]]);
         mesh.indices.extend([10, 11, 12, 10, 12, 13]);
@@ -814,9 +817,39 @@ fn a_narrow_surface_above_the_face_is_not_its_host() {
         let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
         plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap().split_slots
     };
+    let host_of = |above: f32, right: f32| host_below(0.01, above, right);
     assert_eq!(host_of(0.00125, 0.36), vec![(1, 0)], "most of the face lies over the surface below");
     assert_eq!(host_of(0.00125, 0.7), vec![(1, 3)], "most of the face lies under the strip");
     assert_eq!(host_of(0.0005, 0.36), vec![(1, 3)], "within the smallest lift the centre decides");
+    // WOR-3636: also a strip that is farther from the face than the surface below.
+    assert_eq!(host_below(0.0002, 0.0005, 0.36), vec![(1, 0)], "the face lies on the surface below");
+    assert_eq!(host_below(0.0002, 0.0005, 0.7), vec![(1, 3)], "most of it shows the strip");
+}
+
+/// WOR-3636: two surfaces lie over the face within the lift. The decal is drawn
+/// over both, so its host is the top one, which shows without it (the red bars
+/// on the nose of the Valkyrie: paint 0.06 mm and a bar 1.7 mm above the relief).
+#[test]
+fn the_top_surface_within_the_lift_is_the_host() {
+    // The paint `paint` above the face (below it when negative), a bar `bar` above the face.
+    let host_of = |paint: f32, bar: f32| {
+        let mut mesh = scene();
+        for p in &mut mesh.positions[..4] {
+            p[2] = 0.01 + paint;
+        }
+        let z = 0.01 + bar;
+        mesh.positions.extend([[0.0, 0.0, z], [2.0, 0.0, z], [2.0, 2.0, z], [0.0, 2.0, z]]);
+        mesh.indices.extend([10, 11, 12, 10, 12, 13]);
+        mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+        mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+        mesh.colors.as_mut().unwrap().extend([[0; 4]; 4]);
+        mesh.submeshes.push(submesh(3, 4, 2));
+        let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("Illum", "")]);
+        plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap().split_slots
+    };
+    assert_eq!(host_of(0.00006, 0.0017), vec![(1, 3)], "both above the face");
+    assert_eq!(host_of(-0.0002, 0.0017), vec![(1, 3)], "the paint is nearer, below the face");
+    assert_eq!(host_of(0.00006, 0.006), vec![(1, 0)], "the bar is farther above than the lift");
 }
 
 /// WOR-3553: the paint can pass over the centre of a flat decal just out of the

@@ -38,30 +38,28 @@ fn first_front(
     })
 }
 
-/// The host surface a ray from `point` meets, and how far below the point it
-/// is (negative: above). The first one down `normal`; or the one above when it
-/// is nearer and the decal offset draws the decal over it (the add-on's
-/// WOR-3163, WOR-3239); with nothing below, the first one above.
+/// The host surface that shows at `point`, and how far below the point it is
+/// (negative: above). The top one that the decal offset draws the decal over (the
+/// add-on's WOR-3163, WOR-3239): an opaque copy of a surface under that one hides
+/// it (WOR-3636). Else the first one down `normal`; with nothing below, the first
+/// one above.
 ///
 /// "Draws over it" uses the largest lift ([`LARGE_HULL_DECAL_LIFT`], WOR-3532):
 /// scene objects with other lifts share the mesh file. Where an object has a
 /// smaller lift, a surface between the two hides the decal, so its host there
 /// does not show.
 pub(super) fn surface_at(tree: &TriangleTree, triangles: &[[Vec3; 3]], point: Vec3, normal: Vec3, reach: f64) -> Option<(f64, usize)> {
-    surface_within(tree, triangles, point, normal, reach, LARGE_HULL_DECAL_LIFT)
+    let lift = LARGE_HULL_DECAL_LIFT;
+    first_front(tree, triangles, add(point, scale(normal, lift)), normal, scale(normal, -1.0), lift + reach)
+        .map(|(depth, index)| (depth - lift, index))
+        .or_else(|| first_front(tree, triangles, point, normal, normal, reach).map(|(height, index)| (-height, index)))
 }
 
-/// [`surface_at`] with the decal drawn `lift` over its stored place.
-fn surface_within(
-    tree: &TriangleTree,
-    triangles: &[[Vec3; 3]],
-    point: Vec3,
-    normal: Vec3,
-    reach: f64,
-    lift: f64,
-) -> Option<(f64, usize)> {
+/// As [`surface_at`], but the surface nearest `point`, and above it only within
+/// the smallest lift: the one the decal was made for.
+fn nearest_surface(tree: &TriangleTree, triangles: &[[Vec3; 3]], point: Vec3, normal: Vec3, reach: f64) -> Option<(f64, usize)> {
     let below = first_front(tree, triangles, point, normal, scale(normal, -1.0), reach);
-    let reach_above = below.map_or(reach, |(depth, _)| depth.min(lift));
+    let reach_above = below.map_or(reach, |(depth, _)| depth.min(MIN_DECAL_OFFSET_STRENGTH));
     first_front(tree, triangles, point, normal, normal, reach_above)
         .filter(|&(height, _)| below.is_none_or(|(depth, _)| height < depth))
         .map(|(height, index)| (-height, index))
@@ -74,10 +72,10 @@ fn surface_within(
 /// triangle nearest `centre`, no further than `reach` either: a farther one is
 /// another part of the ship (WOR-3172).
 ///
-/// A surface above `centre` by more than the smallest lift can be a narrow part
-/// that crosses the face. It is the host only when its `material` is the surface
-/// of at least as much of the face (the triangles `part`) as that of the host
-/// without it (WOR-3532).
+/// That surface can be a narrow part that crosses the face over the one the decal
+/// was made for ([`nearest_surface`]). It is the host only when its `material` is
+/// the surface of at least as much of the face (the triangles `part`) as that of
+/// the nearest one (WOR-3532).
 ///
 /// A host farther below `centre` than the largest lift is not under the decal
 /// there: the paint can curve away over the centre, or leave a gap. Then the host
@@ -113,8 +111,8 @@ pub(super) fn host_under(
         }
         shares
     };
-    let hit = |lift: f64| surface_within(tree, triangles, centre, normal, reach, lift);
-    let (near, far) = (hit(MIN_DECAL_OFFSET_STRENGTH), hit(LARGE_HULL_DECAL_LIFT));
+    let (near, far) =
+        (nearest_surface(tree, triangles, centre, normal, reach), surface_at(tree, triangles, centre, normal, reach));
     let host = match (near, far) {
         (Some(near), Some(far)) if material(near.1) != material(far.1) => {
             let shares = shares(f64::INFINITY);
