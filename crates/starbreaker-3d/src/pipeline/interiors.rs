@@ -4,7 +4,9 @@
 //! interior containers from socpak payloads (`build_interiors_from_payloads`),
 //! preloads unique CGF meshes in parallel (`preload_interior_meshes`) and their
 //! associated texture sets (`preload_interior_textures`); `interior_keeps_rig`
-//! says which interior assets keep their NMC rig (a decomposed CGA). Also contains
+//! says which interior assets keep their NMC rig (a decomposed CGA).
+//! `InteriorEntries` holds one entry per geometry and material: a baked
+//! placement wears the material it names, not its geometry's. Also contains
 //! `tint_palette_hash` (hash for texture cache keys) and
 //! `expand_loadout_into_placements` (loadout→interior placement expansion).
 //! Placements carry their container entity identity and links, and containers
@@ -765,8 +767,7 @@ pub(crate) fn build_interiors_from_payloads(
         "EntityClassDefinition.Components[SGeometryResourceParams].Geometry.Geometry.Material.path",
     ).ok();
 
-    let mut cgf_cache: HashMap<String, Option<usize>> = HashMap::new();
-    let mut unique_cgfs = Vec::new();
+    let mut entries = InteriorEntries::default();
     let mut container_data = Vec::new();
     // Cache of parent CGF NMC node tables for helper-bone resolution during
     // loadout expansion. Keyed by lowercase CGF path. Value of None means we
@@ -842,91 +843,74 @@ pub(crate) fn build_interiors_from_payloads(
                 continue;
             }
 
-            let mesh_idx = *cgf_cache.entry(cgf_path.clone()).or_insert_with(|| {
-                let idx = unique_cgfs.len();
-                let name = cgf_path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&cgf_path)
-                    .strip_suffix(".cgf")
-                    .unwrap_or(&cgf_path)
-                    .to_string();
-                unique_cgfs.push(InteriorCgfEntry {
-                    animation_controller: super::interior_entities::mesh_animation_controller(db, im),
-                    cgf_path: cgf_path.clone(),
-                    material_path: mtl_path
-                        .clone()
-                        .or_else(|| im.material_path.clone())
-                        .or_else(|| placed_material(p4k, &cgf_path, im.placed_material_path.as_deref())),
-                    name,
-                });
-                Some(idx)
+            let material_path = mtl_path
+                .or_else(|| im.material_path.clone())
+                .or_else(|| entries.placed_material(p4k, &cgf_path, im.placed_material_path.as_deref()));
+            let file_name = cgf_path.rsplit('/').next().unwrap_or(&cgf_path);
+            let name = file_name.strip_suffix(".cgf").unwrap_or(&cgf_path);
+            let idx = entries.index(p4k, &cgf_path, name, material_path, || {
+                super::interior_entities::mesh_animation_controller(db, im)
             });
             // The same geometry may first appear as a raw IncludedObjects
             // placement (no class): the first placement spawned from a class
             // with a controller supplies it.
-            if let Some(entry) = mesh_idx.and_then(|idx| unique_cgfs.get_mut(idx))
-                && entry.animation_controller.is_none()
-                && im.entity_class_guid.is_some()
-            {
+            let entry = &mut entries.unique_cgfs[idx];
+            if entry.animation_controller.is_none() && im.entity_class_guid.is_some() {
                 entry.animation_controller = super::interior_entities::mesh_animation_controller(db, im);
             }
 
-            if let Some(idx) = mesh_idx {
-                let placement_key = (
-                    cgf_path.to_ascii_lowercase(),
-                    transform_bits_key(&im.transform),
-                );
-                if !placement_keys.insert(placement_key) {
-                    continue;
-                }
-                let ui_bindings = interior_ui_bindings_for_mesh(db, im);
-                // The instance's `RenderProxy@Palette`, else its class's own TintPaletteRef.
-                let palette_name = im.tint_palette_name.clone().or_else(|| {
-                    let class_guid = im.entity_class_guid.as_ref()?;
-                    class_palette_paths
-                        .entry(class_guid.to_ascii_lowercase())
-                        .or_insert_with(|| super::interior_entities::class_tint_palette_path(db, im))
-                        .clone()
-                });
-                let palette = palette_name.as_ref().and_then(|name| {
-                    palette_cache
-                        .entry(name.clone())
-                        .or_insert_with(|| resolve_tint_palette_path(db, name))
-                        .clone()
-                });
-                placements.push(InteriorPlacement {
-                    mesh_index: idx,
-                    transform: im.transform,
-                    palette,
-                    ui_bindings,
-                    identity: super::interior_entities::placement_identity(im),
-                });
+            let placement_key = (
+                cgf_path.to_ascii_lowercase(),
+                transform_bits_key(&im.transform),
+            );
+            if !placement_keys.insert(placement_key) {
+                continue;
+            }
+            let ui_bindings = interior_ui_bindings_for_mesh(db, im);
+            // The instance's `RenderProxy@Palette`, else its class's own TintPaletteRef.
+            let palette_name = im.tint_palette_name.clone().or_else(|| {
+                let class_guid = im.entity_class_guid.as_ref()?;
+                class_palette_paths
+                    .entry(class_guid.to_ascii_lowercase())
+                    .or_insert_with(|| super::interior_entities::class_tint_palette_path(db, im))
+                    .clone()
+            });
+            let palette = palette_name.as_ref().and_then(|name| {
+                palette_cache
+                    .entry(name.clone())
+                    .or_insert_with(|| resolve_tint_palette_path(db, name))
+                    .clone()
+            });
+            placements.push(InteriorPlacement {
+                mesh_index: idx,
+                transform: im.transform,
+                palette,
+                ui_bindings,
+                identity: super::interior_entities::placement_identity(im),
+            });
 
-                // Expand entity loadout attachments. Many interior entities
-                // (e.g. fire-extinguisher cabinets, kit lockers) carry their
-                // visible body in a child loadout entry attached at a named
-                // CryNode helper bone on the parent CGF, rather than on their
-                // own SGeometryResourceParams. An entity's own inline loadout
-                // (e.g. a door's control panels) replaces its class loadout.
-                if im.entity_class_guid.is_some() {
-                    let idx_ref = entity_index
-                        .get_or_insert_with(|| starbreaker_datacore::loadout::EntityIndex::new(db));
-                    let children = super::interior_entities::entity_loadout_nodes(idx_ref, db, im);
-                    if !children.is_empty() {
-                        expand_loadout_into_placements(
-                            db,
-                            p4k,
-                            &children,
-                            mat4_from_array(&im.transform),
-                            &cgf_path,
-                            im.entity.entity_id.as_deref(),
-                            &mut nmc_cache,
-                            &mut cgf_cache,
-                            &mut unique_cgfs,
-                            &mut placements,
-                        );
-                    }
+            // Expand entity loadout attachments. Many interior entities
+            // (e.g. fire-extinguisher cabinets, kit lockers) carry their
+            // visible body in a child loadout entry attached at a named
+            // CryNode helper bone on the parent CGF, rather than on their
+            // own SGeometryResourceParams. An entity's own inline loadout
+            // (e.g. a door's control panels) replaces its class loadout.
+            if im.entity_class_guid.is_some() {
+                let idx_ref = entity_index
+                    .get_or_insert_with(|| starbreaker_datacore::loadout::EntityIndex::new(db));
+                let children = super::interior_entities::entity_loadout_nodes(idx_ref, db, im);
+                if !children.is_empty() {
+                    expand_loadout_into_placements(
+                        db,
+                        p4k,
+                        &children,
+                        mat4_from_array(&im.transform),
+                        &cgf_path,
+                        im.entity.entity_id.as_deref(),
+                        &mut nmc_cache,
+                        &mut entries,
+                        &mut placements,
+                    );
                 }
             }
         }
@@ -980,34 +964,106 @@ pub(crate) fn build_interiors_from_payloads(
 
     log::info!(
         "  {} unique CGFs, {} containers",
-        unique_cgfs.len(),
+        entries.unique_cgfs.len(),
         container_data.len()
     );
 
     LoadedInteriors {
-        unique_cgfs,
+        unique_cgfs: entries.unique_cgfs,
         containers: container_data,
     }
 }
 
-/// The material of a baked placement, when the material that the geometry
-/// itself names is not in the archive (WOR-3558: the 600i Touring module names
-/// `ORIG_600i` with no folder, but the file is two folders up).
-fn placed_material(p4k: &MappedP4k, cgf_path: &str, placed: Option<&str>) -> Option<String> {
-    let placed = placed?;
-    let p4k_geom_path = datacore_path_to_p4k(cgf_path);
-    let own = crate::socpak::read_geometry_file(p4k, &p4k_geom_path)
-        .and_then(|bytes| mtl::extract_mtl_name(&bytes))
-        .map(|name| resolve_mtl_p4k_path(&name, &p4k_geom_path));
-    choose_placed_material(own.as_deref(), placed, |path| p4k.entry_case_insensitive(path).is_some())
+/// The interior entries of one export: one per geometry and material file, so
+/// two placements of one geometry can wear different materials (WOR-3561).
+#[derive(Default)]
+pub(crate) struct InteriorEntries {
+    pub unique_cgfs: Vec<InteriorCgfEntry>,
+    by_geometry_and_material: std::collections::HashMap<(String, Option<String>), usize>,
+    /// The material file each geometry names itself, when the archive has it.
+    own_materials: std::collections::HashMap<String, Option<String>>,
 }
 
+impl InteriorEntries {
+    /// The entry of `cgf_path` drawn with `material_path`, or with the geometry's
+    /// own material when that is `None` or not in the archive.
+    fn index(
+        &mut self,
+        p4k: &MappedP4k,
+        cgf_path: &str,
+        name: &str,
+        material_path: Option<String>,
+        animation_controller: impl FnOnce() -> Option<crate::animation::AnimationControllerSource>,
+    ) -> usize {
+        let drawn = material_path
+            .as_deref()
+            .and_then(|path| existing_material(p4k, path))
+            .or_else(|| self.own_material(p4k, cgf_path));
+        self.index_for(cgf_path, name, drawn, material_path, animation_controller)
+    }
+
+    fn index_for(
+        &mut self,
+        cgf_path: &str,
+        name: &str,
+        drawn_material: Option<String>,
+        material_path: Option<String>,
+        animation_controller: impl FnOnce() -> Option<crate::animation::AnimationControllerSource>,
+    ) -> usize {
+        let unique_cgfs = &mut self.unique_cgfs;
+        *self
+            .by_geometry_and_material
+            .entry((cgf_path.to_string(), drawn_material))
+            .or_insert_with(|| {
+                unique_cgfs.push(InteriorCgfEntry {
+                    animation_controller: animation_controller(),
+                    cgf_path: cgf_path.to_string(),
+                    material_path,
+                    name: name.to_string(),
+                });
+                unique_cgfs.len() - 1
+            })
+    }
+
+    /// The material a baked placement names, when it replaces the geometry's own.
+    fn placed_material(&mut self, p4k: &MappedP4k, cgf_path: &str, placed: Option<&str>) -> Option<String> {
+        let placed = placed?;
+        let own = self.own_material(p4k, cgf_path);
+        choose_placed_material(own.as_deref(), placed, |path| existing_material(p4k, path))
+    }
+
+    fn own_material(&mut self, p4k: &MappedP4k, cgf_path: &str) -> Option<String> {
+        self.own_materials
+            .entry(cgf_path.to_string())
+            .or_insert_with(|| {
+                let p4k_geom_path = datacore_path_to_p4k(cgf_path);
+                let name = mtl::extract_mtl_name(&crate::socpak::read_geometry_file(p4k, &p4k_geom_path)?)?;
+                existing_material(p4k, &resolve_mtl_p4k_path(&name, &p4k_geom_path))
+            })
+            .clone()
+    }
+}
+
+/// Lower-case archive path of the material file `path` names, when it is there.
+fn existing_material(p4k: &MappedP4k, path: &str) -> Option<String> {
+    let mut file = datacore_path_to_p4k(path).to_ascii_lowercase();
+    if !file.ends_with(".mtl") {
+        file.push_str(".mtl");
+    }
+    p4k.entry_case_insensitive(&file).map(|_| file)
+}
+
+/// A `.soc` stores the material the engine resolved for each baked placement, so
+/// it wins over the one in the geometry. `None` keeps the geometry's own: the
+/// placement names the same file, or one the archive does not have (`Default` is
+/// the engine's stand-in for a material it could not load).
 fn choose_placed_material(
     own: Option<&str>,
     placed: &str,
-    exists: impl Fn(&str) -> bool,
+    existing: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
-    (!own.is_some_and(exists)).then(|| placed.to_string())
+    let file = existing(placed)?;
+    (own != Some(file.as_str())).then(|| placed.to_string())
 }
 
 fn is_metadata_only_geometry(p4k: &MappedP4k, cgf_path: &str, lod_level: u32) -> bool {
@@ -1406,8 +1462,7 @@ pub(crate) fn expand_loadout_into_placements(
     parent_cgf_path: &str,
     loadout_owner_entity_id: Option<&str>,
     nmc_cache: &mut std::collections::HashMap<String, Option<crate::nmc::NodeMeshCombo>>,
-    cgf_cache: &mut std::collections::HashMap<String, Option<usize>>,
-    unique_cgfs: &mut Vec<InteriorCgfEntry>,
+    entries: &mut InteriorEntries,
     placements: &mut Vec<InteriorPlacement>,
 ) {
     if children.is_empty() {
@@ -1438,8 +1493,7 @@ pub(crate) fn expand_loadout_into_placements(
                     parent_cgf_path,
                     loadout_owner_entity_id,
                     nmc_cache,
-                    cgf_cache,
-                    unique_cgfs,
+                    entries,
                     placements,
                 );
             }
@@ -1461,39 +1515,24 @@ pub(crate) fn expand_loadout_into_placements(
         // palette.
         let child_palette = query_item_palette(db, &child.record, child.geometry_tag.as_deref());
 
-        let geom_owned = child_geom.to_string();
-        let mtl_owned = child.material_path.clone();
-        let child_idx = *cgf_cache.entry(geom_owned.clone()).or_insert_with(|| {
-            let idx = unique_cgfs.len();
-            let name = geom_owned
-                .rsplit('/')
-                .next()
-                .unwrap_or(&geom_owned)
-                .rsplit_once('.')
-                .map(|(stem, _)| stem.to_string())
-                .unwrap_or_else(|| geom_owned.clone());
-            unique_cgfs.push(InteriorCgfEntry {
-                animation_controller: query_animation_controller_source(db, &child.record).filter(|source| !source.animation_database.is_empty()),
-                cgf_path: geom_owned.clone(),
-                material_path: mtl_owned.clone(),
-                name,
-            });
-            Some(idx)
+        let file_name = child_geom.rsplit('/').next().unwrap_or(child_geom);
+        let name = file_name.rsplit_once('.').map_or(child_geom, |(stem, _)| stem);
+        let idx = entries.index(p4k, child_geom, name, child.material_path.clone(), || {
+            query_animation_controller_source(db, &child.record)
+                .filter(|source| !source.animation_database.is_empty())
         });
-        if let Some(idx) = child_idx {
-            placements.push(InteriorPlacement {
-                mesh_index: idx,
-                transform: mat4_to_array(child_world),
-                palette: child_palette,
-                ui_bindings: ui_binding_for_loadout_node(db, child),
-                identity: crate::types::PlacementIdentity {
-                    entity_class_guid: Some(child.record.id.to_string()),
-                    loadout_owner_entity_id: loadout_owner_entity_id.map(str::to_string),
-                    item_port_name: Some(child.item_port_name.clone()).filter(|port| !port.is_empty()),
-                    ..Default::default()
-                },
-            });
-        }
+        placements.push(InteriorPlacement {
+            mesh_index: idx,
+            transform: mat4_to_array(child_world),
+            palette: child_palette,
+            ui_bindings: ui_binding_for_loadout_node(db, child),
+            identity: crate::types::PlacementIdentity {
+                entity_class_guid: Some(child.record.id.to_string()),
+                loadout_owner_entity_id: loadout_owner_entity_id.map(str::to_string),
+                item_port_name: Some(child.item_port_name.clone()).filter(|port| !port.is_empty()),
+                ..Default::default()
+            },
+        });
 
         if !child.children.is_empty() {
             expand_loadout_into_placements(
@@ -1501,11 +1540,10 @@ pub(crate) fn expand_loadout_into_placements(
                 p4k,
                 &child.children,
                 child_world,
-                &geom_owned,
+                child_geom,
                 loadout_owner_entity_id,
                 nmc_cache,
-                cgf_cache,
-                unique_cgfs,
+                entries,
                 placements,
             );
         }
@@ -1717,7 +1755,7 @@ pub(crate) fn preload_interior_textures(
 pub(super) mod tests {
     use super::{
         apply_root_container_parenting, build_interiors_from_payloads, child_interior_parent_target,
-        choose_placed_material, resolve_mtl_p4k_path,
+        choose_placed_material, InteriorEntries,
         compose_helper_relative_container_transform,
         inherit_colocated_ui_rotations,
         prune_colocated_standard_canvas_overlays,
@@ -1732,15 +1770,38 @@ pub(super) mod tests {
     use crate::types::{InteriorPlacement, UiBinding};
 
     #[test]
-    fn placed_material_fills_in_only_for_geometry_without_its_own() {
-        let placed = "objects/ships/test/hull";
-        let archive = |path: &str| path == "Data\\Objects\\ships\\test\\hull.mtl";
-        // A bare name whose file is in a parent folder resolves next to the part, where it is not.
-        let bare = resolve_mtl_p4k_path("hull", "Data\\Objects\\ships\\test\\interior\\wall.cgf");
-        assert_eq!(choose_placed_material(Some(&bare), placed, archive).as_deref(), Some(placed));
+    fn placed_material_wins_when_the_archive_has_it() {
+        let own = "data\\objects\\ships\\test\\idris.mtl";
+        let placed = "objects/ships/test/javelin";
+        let archive = |path: &str| {
+            ["idris", "javelin"]
+                .iter()
+                .find(|name| path.to_ascii_lowercase() == format!("objects/ships/test/{name}"))
+                .map(|name| format!("data\\objects\\ships\\test\\{name}.mtl"))
+        };
+        assert_eq!(choose_placed_material(Some(own), placed, archive).as_deref(), Some(placed));
         assert_eq!(choose_placed_material(None, placed, archive).as_deref(), Some(placed));
-        let own = resolve_mtl_p4k_path("Objects/ships/test/hull", "Data\\x.cgf");
-        assert_eq!(choose_placed_material(Some(&own), placed, archive), None);
+        // The geometry already names this file: no override to write.
+        assert_eq!(choose_placed_material(Some(own), "Objects/ships/test/Idris", archive), None);
+        // `Default` is not a file: the export must not name it.
+        assert_eq!(choose_placed_material(Some(own), "Default", archive), None);
+        assert_eq!(choose_placed_material(None, "Default", archive), None);
+    }
+
+    #[test]
+    fn one_geometry_gets_one_entry_per_material() {
+        let mut entries = InteriorEntries::default();
+        let mut index = |drawn: &str, named: Option<&str>| {
+            entries.index_for("objects/test/wall.cgf", "wall", Some(drawn.into()), named.map(Into::into), || None)
+        };
+        let own = index("data\\idris.mtl", None);
+        let placed = index("data\\javelin.mtl", Some("javelin"));
+        assert_ne!(own, placed);
+        assert_eq!(index("data\\javelin.mtl", Some("Javelin")), placed);
+        assert_eq!(index("data\\idris.mtl", Some("idris")), own);
+        assert_eq!(entries.unique_cgfs.len(), 2);
+        assert_eq!(entries.unique_cgfs[placed].material_path.as_deref(), Some("javelin"));
+        assert_eq!(entries.unique_cgfs[placed].name, "wall");
     }
 
     /// Real-P4K regression: the transit-peripheral inline canvas override must

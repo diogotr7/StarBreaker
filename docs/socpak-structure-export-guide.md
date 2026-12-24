@@ -442,15 +442,15 @@ Each object starts with a `u32` type marker:
 
 | Type | Size | Known fields |
 | --- | --- | --- |
-| `0x0001` (Type 1) | 168 or 184 bytes | `vector1[3]` (3×f64), `vector2[3]` (3×f64), `unknown1` (u64), `cgf_index` (u16), `unknown2` (u16), `transform` (3×4 column-major f64: three rotation columns, then the translation), `unknown3` (u64). If `unknown3==0`, 16 extra trailing bytes; the u16 at object offset +172 in that block is the per-object tint-palette index (`0xFFFF` = no override). |
+| `0x0001` (Type 1) | 168 or 184 bytes | `vector1[3]` (3×f64), `vector2[3]` (3×f64), `unknown1` (u64), `cgf_index` (u16), `unknown2` (u16), `transform` (3×4 column-major f64: three rotation columns, then the translation), `unknown3` (u64). If `unknown3==0`, 16 extra trailing bytes; in that block the u16 at object offset +170 is the per-object material index and the one at +172 the tint-palette index (`0xFFFF` = no override). |
 | `0x0007` (Type 7) | 152 bytes | Currently skipped entirely. Not decoded. |
 | `0x0010` (Type 10) | 136 bytes | Currently skipped entirely. Not decoded. |
 
 ### Per-object tint palette
 
 `IncludedObject::tint_palette_index` is decoded from the u16 at object offset
-+172 (present only in the `unknown3 == 0` trailing block; the u16 at +170 is a
-separate flags field whose values exceed the palette count). It indexes
++172 (present only in the `unknown3 == 0` trailing block; the u16 at +170 is the
+material index, see below). It indexes
 `tint_palette_paths`; `0xFFFF` means the object keeps its CGF materials.
 `socpak.rs` `included_objects_to_meshes` stores the resolved path as the
 mesh's `tint_palette_name`, which the decomposed export emits as the
@@ -458,11 +458,16 @@ placement's `palette_id` override.
 
 ### Material-per-object mapping
 
-IncludedObjects placements carry **no** material override:
-`included_objects_to_meshes` sets `material_path: None`, so each placement
-uses its CGF/CGFM file's own material library (the same path entity geometry
-uses). `IncludedObjects.material_paths` is parsed but not assigned per
-object.
+`IncludedObject::material_index` is the u16 at object offset +170, in the same
+trailing block. It indexes `material_paths`; `0xFFFF` means no override. It is
+the material the engine resolved when the level was built, so it wins over the
+material that the CGF names. `socpak.rs` `included_objects_to_meshes` stores the
+path as the mesh's `placed_material_path`, and `InteriorEntries`
+(`pipeline/interiors.rs`) gives each pair of CGF and material its own entry.
+
+A placement keeps its CGF's material when both name the same file, or when the
+archive does not have the placed one. `Default` is the common case: the engine's
+stand-in for a material it could not load, not a file.
 
 The `IncludedObject` struct's `unknown2` field (`u16` at offset +62 from
 object start) was once a candidate material index into `material_paths`;

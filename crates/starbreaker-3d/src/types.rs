@@ -1244,7 +1244,7 @@ pub struct InteriorMesh {
     /// Material path override authored on the entity, if any.
     pub material_path: Option<String>,
     /// Material that a baked `.soc` placement names (`IncludedObject::material_index`).
-    /// Used only when the geometry's own material is not in the archive.
+    /// It wins over the geometry's own material when the archive has it.
     pub placed_material_path: Option<String>,
     /// 4×4 column-major transform matrix (f32, for glTF).
     pub transform: [[f32; 4]; 4],

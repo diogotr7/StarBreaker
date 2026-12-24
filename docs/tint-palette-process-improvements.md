@@ -22,6 +22,10 @@ so the hangar walls rendered grey instead of their brand blue. The owner caught
 it by eye ("walls should be `gen_grey_darkblue_darkorange`, not grey"); parsing
 the field then proved +170 was flags and **+172 (word2)** was the real index.
 
+**Correction (2026-12-24):** the field at +170 is not flags. It is the index into
+the chunk's material table (all 50,588 ship placements with an index point to a
+real entry). +172 is still the palette index.
+
 **Improvement:** never trust an assumed field offset — PARSE the decoded indices
 for many objects and check they map to plausible, varied palettes (a field that
 yields mostly-out-of-range or all-same values is the wrong field).
