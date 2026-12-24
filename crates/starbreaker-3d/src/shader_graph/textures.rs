@@ -479,7 +479,7 @@ pub(crate) fn layer_slot_source<'r>(record: &'r serde_json::Value, layer: &str, 
 /// missing alpha as 1 (as Direct3D samples it), not as the decoder fills it
 /// (the decoder makes the blue of a two-channel normal map). An sRGB format
 /// reads as linear colour. A `signed` format reads `k / 127`: the decoder
-/// stores it as the byte `floor((k / 127 * 0.5 + 0.5) * 255)`, and the 255
+/// stores it as the byte `round((k / 127 * 0.5 + 0.5) * 255)`, and the 255
 /// values of `k` give 255 different bytes, so the byte gives `k` back.
 pub(crate) fn uniform_texel(rgba: &[u8], channels: usize, srgb: bool, signed: bool) -> Result<[f32; 4], String> {
     let first = rgba.get(..4).ok_or("the image has no texel")?;
@@ -488,7 +488,7 @@ pub(crate) fn uniform_texel(rgba: &[u8], channels: usize, srgb: bool, signed: bo
     }
     let read = |byte: u8| {
         if signed {
-            ((((byte as f32 + 0.5) / 255.0) * 2.0 - 1.0) * 127.0).round() / 127.0
+            (((byte as f32 / 255.0) * 2.0 - 1.0) * 127.0).round() / 127.0
         } else {
             byte as f32 / 255.0
         }

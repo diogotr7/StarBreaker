@@ -116,13 +116,15 @@ fn decode_bc4(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Result<Ve
 
 /// Decode BC5 (two-channel normal map) with Z reconstruction.
 /// Output: RGBA8 where R,G = normal XY in [0..255] (128=zero), B = reconstructed Z, A = 255.
+/// The block decodes to floats, so each value is rounded once: a byte in between
+/// makes a flat map noisy (WOR-3580).
 fn decode_bc5(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<u8> {
     let w = width as usize;
     let h = height as usize;
     let bw = (w + 3) / 4;
     let bh = (h + 3) / 4;
     let mut out = vec![0u8; w * h * 4];
-    let mut block_buf = [0u8; 4 * 4 * 2]; // 4×4 × 2 bytes (RG)
+    let mut block_buf = [0f32; 4 * 4 * 2]; // 4×4 × 2 floats (RG)
     let pitch = 4 * 2;
 
     for by in 0..bh {
@@ -132,7 +134,7 @@ fn decode_bc5(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<u8> {
                 break;
             }
 
-            bcdec_rs::bc5(&data[offset..], &mut block_buf, pitch, is_snorm);
+            bcdec_rs::bc5_float(&data[offset..], &mut block_buf, pitch, is_snorm);
 
             for py in 0..4 {
                 for px in 0..4 {
@@ -143,20 +145,10 @@ fn decode_bc5(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<u8> {
                     }
 
                     let bi = (py * 4 + px) * 2;
-                    let raw_r = block_buf[bi];
-                    let raw_g = block_buf[bi + 1];
+                    let (r, g) = (block_buf[bi], block_buf[bi + 1]);
 
-                    // Convert decoded byte to [-1..1] normal component.
-                    let (nr, ng) = if is_snorm {
-                        let sr = raw_r as i8;
-                        let sg = raw_g as i8;
-                        (sr.max(-127) as f32 / 127.0, sg.max(-127) as f32 / 127.0)
-                    } else {
-                        (
-                            (raw_r as f32 / 255.0) * 2.0 - 1.0,
-                            (raw_g as f32 / 255.0) * 2.0 - 1.0,
-                        )
-                    };
+                    // Signed values are [-1..1] already; unsigned ones are [0..1].
+                    let (nr, ng) = if is_snorm { (r, g) } else { (r * 2.0 - 1.0, g * 2.0 - 1.0) };
 
                     // Reconstruct Z from unit normal constraint
                     let nz_sq = 1.0 - nr * nr - ng * ng;
@@ -164,9 +156,9 @@ fn decode_bc5(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<u8> {
 
                     // Convert to unsigned [0..255] where 128 = zero (game order, not glTF order)
                     let dst = (y * w + x) * 4;
-                    out[dst] = ((nr * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
-                    out[dst + 1] = ((ng * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
-                    out[dst + 2] = ((nz * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
+                    out[dst] = ((nr * 0.5 + 0.5) * 255.0).round() as u8;
+                    out[dst + 1] = ((ng * 0.5 + 0.5) * 255.0).round() as u8;
+                    out[dst + 2] = ((nz * 0.5 + 0.5) * 255.0).round() as u8;
                     out[dst + 3] = 255;
                 }
             }
@@ -296,4 +288,64 @@ pub fn decode_bc6h_to_float_rgb(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 4×4 BC5 block: the same end points and the indices 0..=7 (twice) in
+    /// both channels, so each palette entry shows up.
+    fn bc5_block(end0: u8, end1: u8) -> Vec<u8> {
+        let indices = (0..16u64).fold(0, |bits, i| bits | (i % 8) << (3 * i));
+        let mut channel = vec![end0, end1];
+        channel.extend_from_slice(&indices.to_le_bytes()[..6]);
+        channel.repeat(2)
+    }
+
+    /// The palette of a BC4 channel with `end0 > end1`, on the -1..1 scale.
+    fn palette(end0: f64, end1: f64) -> [f64; 8] {
+        std::array::from_fn(|i| match i {
+            0 => end0,
+            1 => end1,
+            _ => ((8 - i) as f64 * end0 + (i - 1) as f64 * end1) / 7.0,
+        })
+    }
+
+    fn assert_rounded_once(rgba: &[u8], palette: [f64; 8]) {
+        let byte = |v: f64| ((v * 0.5 + 0.5) * 255.0).round() as u8;
+        for (i, px) in rgba.chunks_exact(4).enumerate() {
+            let v = palette[i % 8];
+            let z = (1.0 - 2.0 * v * v).max(0.0).sqrt();
+            assert_eq!(px, [byte(v), byte(v), byte(z), 255], "palette entry {}", i % 8);
+        }
+    }
+
+    #[test]
+    fn a_signed_bc5_block_between_two_steps_is_rounded_once() {
+        // 1/127 and 0: the interpolated values lie between two signed bytes.
+        let rgba = decode_block_compressed(&bc5_block(1, 0), 4, 4, BlockFormat::BC5, true).unwrap();
+        assert_rounded_once(&rgba, palette(1.0 / 127.0, 0.0));
+        // A steep slope, with a negative end point.
+        let rgba = decode_block_compressed(&bc5_block(80, -60i8 as u8), 4, 4, BlockFormat::BC5, true).unwrap();
+        assert_rounded_once(&rgba, palette(80.0 / 127.0, -60.0 / 127.0));
+    }
+
+    #[test]
+    fn an_unsigned_bc5_block_is_rounded_once() {
+        for (end0, end1) in [(129u8, 127u8), (200, 60)] {
+            let rgba = decode_block_compressed(&bc5_block(end0, end1), 4, 4, BlockFormat::BC5, false).unwrap();
+            let signed = |byte: u8| f64::from(byte) / 127.5 - 1.0;
+            assert_rounded_once(&rgba, palette(signed(end0), signed(end1)));
+        }
+    }
+
+    #[test]
+    fn an_unsigned_bc5_end_point_keeps_its_byte() {
+        // Equal end points: index 0 and 1 are the stored byte itself.
+        for byte in 0..=255u8 {
+            let rgba = decode_block_compressed(&bc5_block(byte, byte), 4, 4, BlockFormat::BC5, false).unwrap();
+            assert_eq!(rgba[..2], [byte, byte]);
+        }
+    }
 }
