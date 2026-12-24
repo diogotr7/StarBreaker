@@ -7,8 +7,8 @@
 //! opacity, which the game writes to the normal target.
 //!
 //! - [`is_relief_multiply`]: the decals that the add-on draws as a multiply
-//!   (the two rules of its `relief_pom_kind.py`).
-//! - [`mesh_decal_is_relief`]: the `MeshDecal` rule, also for the decal host split.
+//!   (the two rules of its `relief_pom_kind.py`), also for the decal host split.
+//! - [`mesh_decal_is_relief`]: the `MeshDecal` rule, also for the sidecar's `decal.kind`.
 //! - [`own_opacity`]: the `alpha` of the graph of such a decal.
 
 use starbreaker_shadergraph::graph::NodeId;
@@ -20,8 +20,9 @@ use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
 /// evidence in `relief_pom_kind.py`, WOR-3166).
 const MTL_FLAG_RELIEF_DECAL: u64 = 0x2000_0000;
 
-/// True if the add-on draws `sub` as a multiply over the surface below.
-pub(super) fn is_relief_multiply(sub: &SubMaterial) -> bool {
+/// True if the add-on draws `sub` as a multiply over the surface below: its
+/// `_relief_pom_multiplies_host`.
+pub(crate) fn is_relief_multiply(sub: &SubMaterial) -> bool {
     match sub.shader_family() {
         ShaderFamily::Illum => has_relief_bit(sub) && illum_is_relief(sub),
         ShaderFamily::MeshDecal => mesh_decal_is_relief(sub),

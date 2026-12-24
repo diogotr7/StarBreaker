@@ -10,13 +10,13 @@ use super::decal_host_polygon::{cross, dot, length, scale, sub, Vec3};
 use super::nearest_triangle::{closest_point_on_triangle, TriangleTree};
 use super::MIN_DECAL_OFFSET_STRENGTH;
 use crate::mtl::SubMaterial;
-use crate::shader_graph::relief_decal::mesh_decal_is_relief;
+use crate::shader_graph::relief_decal::is_relief_multiply;
 
-/// True for a `MeshDecal` POM that carries only relief: the decals with a
-/// multiply overlay to fall back on. An Illum relief decal takes no host clone
-/// in the add-on.
+/// True for a `MeshDecal` or Illum POM that carries only relief: the decals with
+/// a multiply overlay to fall back on. One without parallax takes no host at all,
+/// so it is not one of them.
 pub(super) fn is_relief_only(sub: &SubMaterial) -> bool {
-    mesh_decal_is_relief(sub)
+    is_relief_multiply(sub) && sub.decoded_string_gen_mask().has_parallax_occlusion_mapping
 }
 
 /// True for a decal that paints its own colour: any decal without parallax.
