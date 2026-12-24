@@ -419,13 +419,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             "Packing GLB"
         },
     )?;
-    let preloaded_interior_mesh_indices: std::collections::HashMap<String, usize> =
-        loaded_interiors
-            .unique_cgfs
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| (entry.cgf_path.clone(), index))
-            .collect();
+    let preloaded_interior_mesh_indices = preloaded_mesh_indices(&loaded_interiors.unique_cgfs);
 
     // Texture loading callback: root/child entities fall back to the normal JIT
     // path, while bundled interior meshes can consume preloaded texture sets.
@@ -478,7 +472,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         Option<mtl::MtlFile>,
         Option<crate::nmc::NodeMeshCombo>,
     )> {
-        if let Some(&index) = preloaded_interior_mesh_indices.get(&entry.cgf_path) {
+        if let Some(&index) = preloaded_interior_mesh_indices.get(&preloaded_mesh_key(entry)) {
             if let Some(asset) = preloaded_interior_meshes
                 .get_mut(index)
                 .and_then(Option::take)
@@ -634,6 +628,20 @@ pub fn assemble_glb_with_loadout_with_progress(
     })
 }
 
+/// A preloaded mesh carries its material, so its key names both: one geometry can
+/// have an entry per material.
+fn preloaded_mesh_key(entry: &InteriorCgfEntry) -> String {
+    crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref())
+}
+
+fn preloaded_mesh_indices(entries: &[InteriorCgfEntry]) -> HashMap<String, usize> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (preloaded_mesh_key(entry), index))
+        .collect()
+}
+
 fn select_root_nmc(
     loadout_nmc: Option<NodeMeshCombo>,
     exported_nmc: Option<NodeMeshCombo>,
@@ -706,6 +714,20 @@ mod tests {
             .expect("expected an NMC");
 
         assert_eq!(selected.nodes[0].name, "exported_root");
+    }
+
+    #[test]
+    fn preloaded_meshes_of_one_geometry_stay_apart_by_material() {
+        let entries = [None, Some("idris"), Some("javelin")].map(|material| InteriorCgfEntry {
+            animation_controller: None,
+            cgf_path: "objects/test/wall.cgf".to_string(),
+            material_path: material.map(Into::into),
+            name: "wall".to_string(),
+        });
+        let indices = preloaded_mesh_indices(&entries);
+        for (index, entry) in entries.iter().enumerate() {
+            assert_eq!(indices.get(&preloaded_mesh_key(entry)), Some(&index));
+        }
     }
 
     fn nmc(root_name: &str) -> NodeMeshCombo {
