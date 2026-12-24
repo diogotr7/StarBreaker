@@ -107,6 +107,7 @@ class PaletteSwitchDecalTests(base.TranslatedCase):
     def switch(self, palette_id):
         self.importer.repainted.clear()
         root = base.fake_nodes.Material("root")
+        root.children_recursive = []
         self.importer.apply_palette_to_package_root(root, palette_id)
 
     def stencil(self, material):

@@ -1043,6 +1043,7 @@ def iter_apply_paint_to_package_root(
     package_root[PROP_PALETTE_ID] = palette_id
 
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
+    host_slots = importer.drawn_host_slots(package_root)
     applied = 0
     total = len(work_items)
     yield 0.0, f"Painting 0/{total} objects", True
@@ -1055,6 +1056,7 @@ def iter_apply_paint_to_package_root(
         else:
             if target_sidecar is None:
                 package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+        importer.repaint_decal_copies(package_root, host_slots)
     yield 0.95, "Cleaning up...", True
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
@@ -1067,6 +1069,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
 
     package = _load_package_from_root(package_root)
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
+    host_slots = importer.drawn_host_slots(package_root)
     applied = 0
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
         for obj in _iter_package_objects(package_root):
@@ -1098,6 +1101,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
             package.scene.root_entity.palette_id,
         ) or ""
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+        importer.repaint_decal_copies(package_root, host_slots)
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()

@@ -18,7 +18,7 @@ from typing import Any
 
 import bpy
 
-from ..constants import PROP_DECAL_HOST_SLOTS
+from ..constants import PROP_DECAL_HOST_MATERIAL_NAME, PROP_DECAL_HOST_SLOTS
 from .relief_pom_host_material import RELIEF_POM_HOST_MODE, build_relief_pom_host_material
 
 
@@ -61,7 +61,7 @@ def ensure_relief_pom_host_clone(importer: Any, decal: Any, host: Any) -> Any:
     clone.name = name
     clone["starbreaker_decal_host_material_key"] = host_key
     clone["starbreaker_decal_host_base_key"] = base_key
-    clone["starbreaker_decal_host_material_name"] = getattr(host, "name", "")
+    clone[PROP_DECAL_HOST_MATERIAL_NAME] = getattr(host, "name", "")
     clone["starbreaker_mesh_decal_variant_mode"] = RELIEF_POM_HOST_MODE
     importer._set_decal_host_variant_identity(clone, base_key, host_key, RELIEF_POM_HOST_MODE)
     importer._issue_decal_host_variant(clone)

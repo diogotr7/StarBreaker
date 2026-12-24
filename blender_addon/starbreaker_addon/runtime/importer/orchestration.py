@@ -22,7 +22,7 @@ from typing import Any, Callable
 import bpy
 import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
-from ..container_scope import container_only_material_names
+from ..container_scope import container_member_names, container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
@@ -999,6 +999,16 @@ class OrchestrationMixin:
             )
             if has_palette_node:
                 self._apply_palette_to_material(material, palette, palette_group)
+
+        # A refresh takes the palette from the object. The way back to the authored paint
+        # does not: it reads the instance record.
+        members = container_member_names(package_root, self.package.scene.interiors)
+        for obj in package_root.children_recursive:
+            if obj.type != "MESH" or obj.name in members:
+                continue
+            sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
+            if sidecar_path is not None and (allowed_sidecars is None or sidecar_path in allowed_sidecars):
+                obj[PROP_PALETTE_ID] = palette.id
 
         self.context.view_layer.update()
         return 0

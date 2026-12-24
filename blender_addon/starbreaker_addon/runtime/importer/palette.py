@@ -10,6 +10,8 @@ Extracted from ``runtime/_legacy.py``. Owns:
   (``_apply_palette_to_material``, ``_rewire_layer_palette_channels``,
   layer/hard-surface/virtual-tint palette default updaters,
   ``_apply_material_palette_tint``).
+* The palette of the decal copies after a paint switch
+  (``drawn_host_slots``, ``repaint_decal_copies``).
 * The report of a palette finish that a material reads and the package
   does not have (``_report_missing_palette_finish``).
 
@@ -43,14 +45,22 @@ from ...palette import (
     palette_finish_missing,
     palette_finish_specular,
 )
-from ..constants import PROP_PALETTE_FINISH_REPORT, PROP_PALETTE_ID, PROP_SUBMATERIAL_JSON
+from ..constants import (
+    PROP_DECAL_HOST_MATERIAL_NAME,
+    PROP_DECAL_PROJECTOR,
+    PROP_PALETTE_FINISH_REPORT,
+    PROP_PALETTE_ID,
+    PROP_SUBMATERIAL_JSON,
+)
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
+from ..package_ops import _string_prop
 from ..palette_utils import (
     _palette_channel_has_iridescence,
     _palette_decal_or_fallback,
     _palette_group_signature,
     _palette_has_iridescence,
 )
+from .slot_ids import is_decal_host_variant
 from .utils import _palette_group_name, _safe_identifier
 
 
@@ -96,6 +106,51 @@ class PaletteMixin:
         self._update_virtual_tint_palette_decal_nodes(material, palette)
         material[PROP_PALETTE_ID] = palette.id
         self._report_missing_palette_finish(material, palette)
+
+    @staticmethod
+    def drawn_host_slots(package_root: bpy.types.Object) -> dict[str, tuple[bpy.types.Object, int]]:
+        """Material name -> (object, slot index) that draws it, for materials that are not decal copies."""
+        slots: dict[str, tuple[bpy.types.Object, int]] = {}
+        for obj in package_root.children_recursive:
+            if obj.get(PROP_DECAL_PROJECTOR) is not None:
+                continue
+            for index, slot in enumerate(obj.material_slots):
+                if slot.material is not None and not is_decal_host_variant(slot.material):
+                    slots.setdefault(slot.material.name, (obj, index))
+        return slots
+
+    def repaint_decal_copies(
+        self, package_root: bpy.types.Object, slots_before: dict[str, tuple[bpy.types.Object, int]]
+    ) -> None:
+        """Give each decal copy of a material its palette after a paint switch (WOR-3588).
+
+        A decal-host clone and a projected-decal material are copies: a colour-only paint
+        recolours them with the material. The rebuild on the way back does not: it finds a
+        clone by the key of its base, which has no palette, and skips a projected decal.
+
+        A copy that records its host material takes the palette of that host, which can be on
+        another part. Any other copy takes the palette of its object (a projected decal: of its
+        receiver). ``slots_before`` is ``drawn_host_slots`` from before the switch: a slot that
+        draws another material now is still the host, and the copy records the new name."""
+        slots_now = self.drawn_host_slots(package_root)
+        for obj in package_root.children_recursive:
+            projected = obj.get(PROP_DECAL_PROJECTOR) is not None
+            for slot in obj.material_slots:
+                material = slot.material
+                if material is None or not (projected or is_decal_host_variant(material)):
+                    continue
+                source = obj.parent if projected else obj
+                host_name = _string_prop(material, PROP_DECAL_HOST_MATERIAL_NAME)
+                if host_name is not None:
+                    host, index = slots_now.get(host_name) or slots_before.get(host_name) or (None, 0)
+                    source = host.material_slots[index].material if host is not None else None
+                    if source is None:
+                        continue
+                    material[PROP_DECAL_HOST_MATERIAL_NAME] = source.name
+                palette_id = _string_prop(source, PROP_PALETTE_ID)
+                palette = self.package.palettes.get(palette_id) if palette_id is not None else None
+                if palette is not None and material.get(PROP_PALETTE_ID) != palette.id:
+                    self._apply_palette_to_material(material, palette, self._ensure_palette_group(palette))
 
     def _report_missing_palette_finish(
         self,

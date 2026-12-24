@@ -58,6 +58,7 @@ from ..constants import (
     PROP_IMAGE_NO_IMAGE,
     PROP_INSTANCE_GLOW_RGB,
     PROP_MATERIAL_SOURCE,
+    PROP_PALETTE_ID,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_KEY,
     PROP_TRANSLATED_CLASS,
@@ -296,6 +297,10 @@ class TranslatedMixin(MissingDataMixin):
             # As its build (importer/material_build.py): no graph, no report entry. A
             # material whose plan is no longer nodraw is rebuilt by its template key.
             return False
+        if palette is not None and material.get(PROP_PALETTE_ID) != palette.id:
+            # A colour-only paint recoloured it in place: its identity is still the one of
+            # the palette it was built with (WOR-3588).
+            return True
         translation = self._translation_for(material.name, submaterial, palette)
         if hidden_when_untranslated(submaterial, translation is not None):
             # Built as NoDraw, with no report entry (importer/material_build.py).

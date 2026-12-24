@@ -16,6 +16,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   alone does not make a material current (WOR-1005).
 - Returning to the authored paint must restore per-instance palettes and sidecars,
   including after palette-only paint; exterior components can have distinct palettes.
+- After a paint or livery switch, a decal copy that records its host material
+  (`starbreaker_decal_host_material_name`) takes the palette of that host, also when the host
+  is on another part. Any other decal clone takes the palette of its object, and a projected
+  decal that of its receiver (`repaint_decal_copies`, WOR-3588).
 
 - A driver in a shared node group reads scene values with a `CONTEXT_PROP` variable
   (`ACTIVE_SCENE`), not a `SINGLE_PROP` bound to one scene (WOR-1301). A headless probe of a

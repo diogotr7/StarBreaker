@@ -279,6 +279,12 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         def publish_translation_report(self):
             return {}
 
+        def drawn_host_slots(self, package_root) -> dict:
+            return {}
+
+        def repaint_decal_copies(self, package_root, slots_before) -> None:
+            pass
+
         def rebuild_object_materials(self, obj, palette_id):
             importer_stub.events.append(("rebuild", obj.name, palette_id))
             return 1
@@ -1879,6 +1885,12 @@ class PackageOpsTests(unittest.TestCase):
             def publish_translation_report(self):
                 return {}
 
+            def drawn_host_slots(self, package_root) -> dict:
+                return {}
+
+            def repaint_decal_copies(self, package_root, slots_before) -> None:
+                pass
+
             def apply_projected_decals(self, package_root):
                 return []
 
@@ -1972,6 +1984,12 @@ class PackageOpsTests(unittest.TestCase):
             def publish_translation_report(self):
                 return {}
 
+            def drawn_host_slots(self, package_root) -> dict:
+                return {}
+
+            def repaint_decal_copies(self, package_root, slots_before) -> None:
+                pass
+
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         saved = (
             importer_stub.PackageImporter,
@@ -2054,6 +2072,12 @@ class PackageOpsTests(unittest.TestCase):
 
             def publish_translation_report(self):
                 return {}
+
+            def drawn_host_slots(self, package_root) -> dict:
+                return {}
+
+            def repaint_decal_copies(self, package_root, slots_before) -> None:
+                pass
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         saved = (
@@ -2150,6 +2174,12 @@ class PackageOpsTests(unittest.TestCase):
 
             def publish_translation_report(self):
                 return {}
+
+            def drawn_host_slots(self, package_root) -> dict:
+                return {}
+
+            def repaint_decal_copies(self, package_root, slots_before) -> None:
+                pass
 
             def apply_projected_decals(self, package_root):
                 return []

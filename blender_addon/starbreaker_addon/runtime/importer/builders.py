@@ -39,6 +39,7 @@ from ..constants import (
     NON_COLOR_INPUT_KEYWORDS,
     PROP_ASSEMBLY_KIND,
     PROP_DECAL_HOST_CHANNEL,
+    PROP_DECAL_HOST_MATERIAL_NAME,
     PROP_DECAL_HOST_RGB,
     PROP_MATERIAL_IDENTITY,
     PROP_PACKAGE_ROOT,
@@ -2051,7 +2052,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone.name = clone_name
         clone["starbreaker_decal_host_material_key"] = host_key
         clone["starbreaker_decal_host_base_key"] = base_key
-        clone["starbreaker_decal_host_material_name"] = getattr(host_material, "name", "")
+        clone[PROP_DECAL_HOST_MATERIAL_NAME] = getattr(host_material, "name", "")
         clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
         self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
         self._issue_decal_host_variant(clone)
