@@ -940,6 +940,12 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   narrow part that crosses the decal: it wins only when its material is the
   surface (by this same rule at each point) of at least as much of the part's
   area as the host the 1 mm limit gives, else the part takes that host (WOR-3532).
+  A host more than 5 mm below the centre is not under the decal there (curved
+  paint can pass over the centre just out of the lift's reach): the part then takes
+  the surface with the largest share of its area, by the same rule at each point,
+  with the triangle at the point nearest the centre. Only points where that surface
+  is within 5 mm of the part count, so a surface the decal does not lie on, such as
+  a part of the frame, does not replace the host at the centre (WOR-3553).
   A host triangle that faces away from the decal (the back of a surface) is
   not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
   pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
@@ -1010,7 +1016,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 8): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 10): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1021,10 +1027,12 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   a tint mask out of the first of these rules (WOR-3402); value 6 one that left
   Illum relief decals out of it (WOR-3528); value 7 one with a 1 mm limit, not
   5 mm, for the host above a face and the marking under such a host, and so
-  without the area test of a host more than 1 mm above (WOR-3532).
+  without the area test of a host more than 1 mm above (WOR-3532); value 8 one
+  that kept a host far below the centre of a face when another surface has the
+  larger share of the face (WOR-3553); value 9 is that of WOR-3538.
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 8, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 10, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

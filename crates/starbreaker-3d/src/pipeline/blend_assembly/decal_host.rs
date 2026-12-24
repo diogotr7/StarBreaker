@@ -57,7 +57,8 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 8 since the host just above a face, and the marking under such a host, are looked
+/// 10 since a host far below the centre of a face gives way to the surface of the
+/// larger share of the face (WOR-3553); 9 is the value of WOR-3538. Value 8: the host just above a face, and the marking under such a host, are looked
 /// up within the 5 mm lift of a large hull, not 1 mm, and a host more than 1 mm
 /// above must be the surface of the larger share of the face (WOR-3532). Value 7: an
 /// Illum relief decal follows the paint rule of value 4 (WOR-3528). Value 6: a
@@ -68,7 +69,7 @@ pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// an opaque Illum surface is a host and the nearest host has a distance limit
 /// (WOR-3172). Value 2 marked parts bound without both, value 1 cut parts
 /// written as triangles, whose needles can flip under the decal offset (WOR-2582).
-pub(crate) const HOST_CUT_VALUE: i32 = 8;
+pub(crate) const HOST_CUT_VALUE: i32 = 10;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).

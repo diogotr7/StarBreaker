@@ -6,6 +6,8 @@
 //! - [`is_relief_only`], [`is_colour_decal`]: the two decal kinds of WOR-3323
 //!   (`decal_paint`).
 
+use std::collections::BTreeMap;
+
 use super::decal_host_polygon::{add, cross, dot, length, scale, sub, Vec3};
 use super::decal_paint::grid_weights;
 use super::nearest_triangle::{closest_point_on_triangle, TriangleTree};
@@ -82,6 +84,12 @@ fn surface_within(
 /// that crosses the face. It is the host only when its `material` is the surface
 /// of at least as much of the face (the triangles `part`) as that of the host
 /// without it (WOR-3532).
+///
+/// A host farther below `centre` than the largest lift is not under the decal
+/// there: the paint can curve away over the centre, or leave a gap. Then the host
+/// is the surface of the largest share of the face, at the point nearest `centre`.
+/// Only points where that surface is within the lift count: a surface the decal
+/// does not lie on, such as a part of the frame, does not replace it (WOR-3553).
 pub(super) fn host_under(
     tree: &TriangleTree,
     triangles: &[[Vec3; 3]],
@@ -91,24 +99,43 @@ pub(super) fn host_under(
     part: &[[Vec3; 3]],
     material: impl Fn(usize) -> i32,
 ) -> Option<usize> {
-    let area_on = |host: usize| {
-        let on_host = |point: Vec3| {
-            surface_at(tree, triangles, point, normal, reach).is_some_and(|(_, index)| material(index) == material(host))
-        };
-        let area = |[a, b, c]: &[Vec3; 3]| {
-            let hits = grid_weights()
-                .filter(|w| on_host(add(add(scale(*a, w[0]), scale(*b, w[1])), scale(*c, w[2]))))
-                .count();
-            length(cross(sub(*b, *a), sub(*c, *a))) * hits as f64
-        };
-        part.iter().map(area).sum::<f64>()
+    // Per host material: its share of the face, and its triangle at the point nearest
+    // `centre`, from the points where the surface is no more than `limit` from the face.
+    let shares = |limit: f64| {
+        let mut shares: BTreeMap<i32, (f64, f64, usize)> = BTreeMap::new();
+        for &[a, b, c] in part {
+            let area = length(cross(sub(b, a), sub(c, a)));
+            for w in grid_weights() {
+                let point = add(add(scale(a, w[0]), scale(b, w[1])), scale(c, w[2]));
+                let hit = surface_at(tree, triangles, point, normal, reach);
+                let Some((_, index)) = hit.filter(|(depth, _)| depth.abs() <= limit) else { continue };
+                let distance = length(sub(point, centre));
+                let share = shares.entry(material(index)).or_insert((0.0, distance, index));
+                share.0 += area;
+                if distance < share.1 {
+                    (share.1, share.2) = (distance, index);
+                }
+            }
+        }
+        shares
     };
-    let hit = |lift: f64| surface_within(tree, triangles, centre, normal, reach, lift).map(|(_, index)| index);
+    let hit = |lift: f64| surface_within(tree, triangles, centre, normal, reach, lift);
     let (near, far) = (hit(MIN_DECAL_OFFSET_STRENGTH), hit(LARGE_HULL_DECAL_LIFT));
     let host = match (near, far) {
-        (Some(near), Some(far)) if material(near) != material(far) && area_on(near) > area_on(far) => Some(near),
+        (Some(near), Some(far)) if material(near.1) != material(far.1) => {
+            let shares = shares(f64::INFINITY);
+            let area_on = |host: usize| shares.get(&material(host)).map_or(0.0, |share| share.0);
+            Some(if area_on(near.1) > area_on(far.1) { near } else { far })
+        }
         _ => far,
     };
+    let host = host.map(|(depth, index)| {
+        if depth <= LARGE_HULL_DECAL_LIFT {
+            return index;
+        }
+        let own = shares(f64::INFINITY).get(&material(index)).map_or(0.0, |share| share.0);
+        shares(LARGE_HULL_DECAL_LIFT).values().filter(|share| share.0 > own).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(index, |share| share.2)
+    });
     host.or_else(|| {
         tree.nearest(centre).filter(|&index| {
             let [a, b, c] = triangles[index];

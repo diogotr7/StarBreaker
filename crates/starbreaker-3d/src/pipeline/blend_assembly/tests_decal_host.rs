@@ -650,3 +650,37 @@ fn a_narrow_surface_above_the_face_is_not_its_host() {
     assert_eq!(host_of(0.00125, 0.7), vec![(1, 3)], "most of the face lies under the strip");
     assert_eq!(host_of(0.0005, 0.36), vec![(1, 3)], "within the smallest lift the centre decides");
 }
+
+/// WOR-3553: the paint can pass over the centre of a flat decal just out of the
+/// lift's reach. A host far below the centre gives way to the surface of the larger
+/// share of the face; one within the lift is under the decal, and the centre decides.
+#[test]
+fn a_far_surface_below_the_centre_is_no_host_when_paint_carries_the_face() {
+    // Paint 2 mm above the face from its left edge (x = 0.2) to `right`, short of the
+    // centre (x = 0.33), and another surface `below` the whole face.
+    let host_of = |below: f32, right: f32| host_with_patch(below, [0.1, right], 0.012);
+    assert_eq!(host_of(0.126, 0.325), vec![(1, 3)], "the paint has the larger share of the face");
+    assert_eq!(host_of(0.126, 0.25), vec![(1, 0)], "the surface far below has the larger share");
+    assert_eq!(host_of(0.004, 0.325), vec![(1, 0)], "a surface within the lift at the centre");
+    // Paint 20 mm below the centre only (x = 0.3 to 0.36).
+    assert_eq!(host_with_patch(0.126, [0.3, 0.36], -0.01), vec![(1, 3)], "a part behind the paint does not replace it");
+    assert_eq!(host_with_patch(0.126, [0.1, 0.325], -0.01), vec![(1, 0)], "nor does a nearer one the face does not lie on");
+}
+
+/// The split slots of [`scene`] with its surface `below` the decal face, and a
+/// patch (slot 3) at height `z` over `x`.
+fn host_with_patch(below: f32, x: [f32; 2], z: f32) -> Vec<(usize, usize)> {
+    let [left, right] = x;
+    let mut mesh = scene();
+    for p in &mut mesh.positions[..4] {
+        p[2] = 0.01 - below;
+    }
+    mesh.positions.extend([[left, 0.9, z], [right, 0.9, z], [right, 1.5, z], [left, 1.5, z]]);
+    mesh.indices.extend([10, 11, 12, 10, 12, 13]);
+    mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+    mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+    mesh.colors.as_mut().unwrap().extend([[0; 4]; 4]);
+    mesh.submeshes.push(submesh(3, 4, 2));
+    let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
+    plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap().split_slots
+}
