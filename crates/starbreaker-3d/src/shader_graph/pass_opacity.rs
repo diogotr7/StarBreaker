@@ -7,6 +7,8 @@
 //! - [`pass_opacity`]: the material opacity when its pass blends with it,
 //!   else 1.
 //! - [`pass_blends`]: whether that pass blends with what is behind it.
+//! - [`cuts_only_by_alpha_test`]: whether the family's shaders cut pixels
+//!   out only for a material with an alpha test.
 
 use std::sync::OnceLock;
 
@@ -64,6 +66,15 @@ pub(crate) fn pass_blends(sub: &SubMaterial) -> bool {
     };
     let flags = sub.decoded_string_gen_mask().tokens;
     table.pass(&flags, sub.is_additive(), sub.opacity).and_then(|p| p.blend).is_some_and(|b| b != Blend::Opaque)
+}
+
+/// Whether the shaders of `sub`'s family cut pixels out only for a material
+/// with an alpha test: the binding table names the runtime flag that the
+/// game adds for one (`alpha_test_flag`). A family whose table names none
+/// (HairPBR: its cards cut without the attribute), or with no table, may cut
+/// pixels for any material.
+pub(crate) fn cuts_only_by_alpha_test(sub: &SubMaterial) -> bool {
+    binding_tables().iter().any(|t| t.family.eq_ignore_ascii_case(&sub.shader) && t.alpha_test_flag.is_some())
 }
 
 #[cfg(test)]

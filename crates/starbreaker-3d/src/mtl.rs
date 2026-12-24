@@ -616,6 +616,16 @@ impl SubMaterial {
         self.is_decal() || crate::shader_graph::pass_opacity::pass_blends(self)
     }
 
+    /// Whether the surface surely fills each pixel it covers: it does not
+    /// blend and cannot cut pixels out (no alpha test, in a shader family
+    /// that cuts by nothing else;
+    /// [`crate::shader_graph::pass_opacity::cuts_only_by_alpha_test`]).
+    pub fn covers_every_pixel(&self) -> bool {
+        !self.draws_blended()
+            && self.alpha_test <= 0.0
+            && crate::shader_graph::pass_opacity::cuts_only_by_alpha_test(self)
+    }
+
     /// Whether this material uses a glass shader family.
     pub fn is_glass(&self) -> bool {
         self.shader_family() == ShaderFamily::GlassPbr
