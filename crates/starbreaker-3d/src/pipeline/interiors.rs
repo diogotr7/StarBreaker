@@ -11,7 +11,8 @@
 //! their proximity sensors (resolved in `interior_entities.rs`) and lossless
 //! authored projector metadata, separate from renderable placements. A container that
 //! is drawn in the ship's frame, or a light group in it, does not hang on its bone, and item
-//! ports place the lights of a container only when they fit the hull (`container_frame.rs`).
+//! ports place the lights of a container only when they fit the hull (`container_frame.rs`);
+//! lights that miss their hull nodes by one common vector move by it.
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
 use crate::socpak::light_component::LightResolver;
@@ -228,6 +229,14 @@ pub(crate) fn load_interiors(
                         socpak::light_anchor::anchor_group_lights_to_item_ports(
                             &mut root.lights,
                             owner_from_container,
+                        );
+                    } else if let Some(miss) =
+                        container_frame::common_node_miss(&root.lights, hull, owner_from_container)
+                    {
+                        log::info!("the lights of '{}' move by {miss} to their hull nodes", container.file_name);
+                        socpak::light_anchor::shift_lights(
+                            &mut root.lights,
+                            owner_from_container.inverse().transform_vector3(miss),
                         );
                     }
                 }

@@ -14,8 +14,10 @@
 //! - [`assign_item_port_positions`] gives each parsed light its port position.
 //! - [`anchor_group_lights_to_item_ports`] moves each group, as a rigid body,
 //!   so its origin lands on the port.
+//! - [`shift_lights`] moves the lights of a container by one vector, except the
+//!   groups that drive a mesh of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
@@ -131,6 +133,27 @@ pub(crate) fn anchor_group_lights_to_item_ports(
             light.position[axis] += anchor[axis] - group[axis];
         }
         attachment.group_position = Some(anchor);
+    }
+}
+
+/// Move every light, and the origin of its group, by `shift` (container frame).
+/// The meshes of the container do not move, so a light that drives one
+/// (`GeomLink`) stays with it, and so does the rest of its group.
+pub(crate) fn shift_lights(lights: &mut [LightInfo], shift: glam::Vec3) {
+    let shift = shift.to_array().map(f64::from);
+    let group = |light: &LightInfo| light.attachment.as_ref().map(|a| a.group.clone());
+    let driving: HashSet<String> =
+        lights.iter().filter(|l| l.geom_link_brush_key.is_some()).filter_map(group).collect();
+    for light in lights {
+        if light.geom_link_brush_key.is_some() || group(light).is_some_and(|g| driving.contains(&g)) {
+            continue;
+        }
+        let group = light.attachment.as_mut().and_then(|a| a.group_position.as_mut());
+        for position in [Some(&mut light.position), group].into_iter().flatten() {
+            for axis in 0..3 {
+                position[axis] += shift[axis];
+            }
+        }
     }
 }
 
@@ -267,5 +290,38 @@ mod tests {
         let group = moved.attachment.as_ref().unwrap().group_position.unwrap();
         assert!(close(group, delta.transform_point3(glam::vec3(1.5, -2.5, 3.5))));
         assert!(close(moved.position, delta.transform_point3(glam::vec3(1.75, -2.0, 4.25))));
+    }
+    #[test]
+    fn a_group_that_drives_a_brush_does_not_shift() {
+        let light = |group: Option<&str>, drives: bool| -> LightInfo {
+            let mut light: LightInfo = serde_json::from_value(serde_json::json!({
+                "name":"synthetic", "position":[1.0,2.0,3.0],"rotation":[1.0,0.0,0.0,0.0],
+                "direction_sc":[1.0,0.0,0.0],"transform_basis":"cryengine_z_up",
+                "color":[0.5,0.25,0.75],"light_type":"Omni","semantic_light_kind":"point",
+                "intensity_raw":0.5,"intensity_unit":"cryengine_authored_intensity",
+                "intensity_candela_proxy":750.0,"intensity":750.0,"radius":9.0,"radius_m":9.0,
+                "inner_angle":null,"outer_angle":null,"projector_texture":null,
+                "active_state":"","states":{},"light_style":2,
+                "attachment":{"group":group.unwrap_or_default()}
+            }))
+            .unwrap();
+            light.attachment.as_mut().unwrap().group_position = Some([1.0, 0.0, 0.0]);
+            if group.is_none() {
+                light.attachment = None;
+            }
+            light.geom_link_brush_key = drives.then(|| "soc#0".into());
+            light
+        };
+        let mut lights = [
+            light(Some("lamp"), true),
+            light(Some("lamp"), false),
+            light(Some("body"), false),
+            light(None, true),
+            light(None, false),
+        ];
+        shift_lights(&mut lights, glam::Vec3::new(0.0, 0.0, 2.0));
+        assert_eq!(lights.each_ref().map(|l| l.position[2]), [3.0, 3.0, 5.0, 3.0, 5.0]);
+        let group_z = |l: &LightInfo| l.attachment.as_ref().unwrap().group_position.unwrap()[2];
+        assert_eq!((group_z(&lights[0]), group_z(&lights[2])), (0.0, 2.0));
     }
 }

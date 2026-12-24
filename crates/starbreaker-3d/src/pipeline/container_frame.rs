@@ -19,6 +19,8 @@
 //!   two it is.
 //! * [`ports_place_groups`]: the port table of a container
 //!   (`socpak::light_anchor`) counts only when it alone puts a group at its node.
+//! * [`common_node_miss`]: when no frame puts a group at its node, but most nodes
+//!   are missed by one vector, the lights are off by that vector.
 //!
 //! Checked on every LIVE vehicle container that hangs on a bone away from the
 //! origin (WOR-3574, 76 pairs): the groups of 69 stand in the bone's frame, those
@@ -32,6 +34,12 @@
 //! groups at their nodes in 4, the container alone in 35, both in 100. No node
 //! decides the other 335. In 85 of those the table is up to 1.4 km off, often in
 //! the frame of the file the container was built in, so it does not count there.
+//!
+//! Common miss (WOR-3594, 176 pairs with a node): it moves the lights of the
+//! 100i, 890 Jump, M50, Blade, Defender and Constellation Phoenix, 0.1 m to 39 m,
+//! and all six fit their hulls better. Only the lights: the one brush in these
+//! containers (the Phoenix headlights) stands on the hull as authored, and the
+//! light group that drives it stays with it.
 
 use std::collections::HashMap;
 
@@ -45,6 +53,10 @@ use crate::types::{InteriorMesh, InteriorPayload, LightAttachment, LightInfo};
 
 fn point(position: [f64; 3]) -> Vec3 {
     Vec3::from_array(position.map(|v| v as f32))
+}
+
+fn at_same_place(a: Vec3, b: Vec3) -> bool {
+    a.distance(b) <= BONE_AT_ORIGIN_EPSILON
 }
 
 /// Position of node `name` (any case) in the frame of its geometry.
@@ -107,6 +119,53 @@ pub(super) fn ports_place_groups(
             owner_from_container.transform_point3(origin).distance(node) <= BONE_AT_ORIGIN_EPSILON;
     }
     by_port && !by_container
+}
+
+/// Longest miss (m) that still counts as a group at its hull node. The lamps of
+/// the Andromeda (4.4 cm) and the Freelancer MAX (4.2 cm) fit as authored; the
+/// shortest miss of a container in a wrong frame is 12.3 cm (Defender, WOR-3594).
+const NODE_MISS_SLACK: f32 = 5e-2;
+
+/// The one vector, in the owner's frame, by which the light groups of a
+/// container miss their hull nodes: more than half of the nodes, and at least
+/// two, agree on it. `None` when a group stands at its node in the frame of the
+/// container, in the owner's frame or by its item port: then that frame decides.
+pub(super) fn common_node_miss(
+    lights: &[LightInfo],
+    hull: &NodeMeshCombo,
+    owner_from_container: Mat4,
+) -> Option<Vec3> {
+    let mut misses: Vec<(Vec3, Vec3)> = Vec::new();
+    for (attachment, origin, node) in groups_with_nodes(lights, hull) {
+        let placed = owner_from_container.transform_point3(origin);
+        let port = attachment.port_position.map(point);
+        if [Some(placed), Some(origin), port].into_iter().flatten().any(|at| at_same_place(at, node)) {
+            return None;
+        }
+        let miss = (node, node - placed);
+        if !misses.contains(&miss) {
+            misses.push(miss);
+        }
+    }
+    // Two names for one place are one node.
+    let count_nodes = |agrees: &dyn Fn(Vec3) -> bool| {
+        let mut nodes: Vec<Vec3> = Vec::new();
+        for (node, _) in misses.iter().filter(|(_, miss)| agrees(*miss)) {
+            if !nodes.iter().any(|known| at_same_place(*known, *node)) {
+                nodes.push(*node);
+            }
+        }
+        nodes.len()
+    };
+    let all = count_nodes(&|_| true);
+    misses
+        .iter()
+        .map(|(_, miss)| *miss)
+        .find(|miss| {
+            let agreeing = count_nodes(&|other| at_same_place(*miss, other));
+            agreeing >= 2 && agreeing * 2 > all
+        })
+        .filter(|miss| miss.length() > NODE_MISS_SLACK)
 }
 
 /// Whether the light groups of a container on `bone` stand at their helper
@@ -299,6 +358,36 @@ mod tests {
         assert!(!decide(&[ported(far, Some(far))]), "no group is at its node");
         assert!(!decide(&[ported(far, None)]), "no port");
         assert!(!decide(&[]));
+    }
+
+    #[test]
+    fn lights_move_by_the_miss_that_most_nodes_share() {
+        let (left, right) = (Vec3::new(-3.0, 1.0, 0.0), Vec3::new(3.0, 1.0, 0.0));
+        let nose = Vec3::new(0.0, 5.0, 0.0);
+        let mut hull = hull();
+        hull.nodes.push(node("Nose", nose));
+        let miss = |lights: &[LightInfo]| common_node_miss(lights, &hull, Mat4::from_translation(BONE));
+        // A group whose origin is `by` short of `node` on the bone.
+        let short = |helper: &str, node: Vec3, by: Vec3| grouped(helper, helper, node - BONE - by);
+        let by = Vec3::new(0.0, -2.1, -1.8);
+        let (a, b) = (short("lamp_l", left, by), short("lamp_r", right, by));
+        let shared = miss(&[a.clone(), b.clone()]).expect("both nodes agree");
+        assert!(shared.distance(by) < 1e-4, "{shared}");
+        let other = short("nose", nose, Vec3::X);
+        assert!(miss(&[a.clone(), other.clone(), b.clone()]).is_some(), "two of three nodes agree");
+        assert_eq!(miss(&[a.clone(), other]), None, "no majority");
+        assert_eq!(miss(&[a.clone(), a.clone()]), None, "one node is no proof");
+        assert_eq!(miss(&[]), None);
+
+        let slack = Vec3::new(0.0, 0.0, 0.044);
+        assert_eq!(miss(&[short("lamp_l", left, slack), short("lamp_r", right, slack)]), None);
+        let at_node = short("nose", nose, Vec3::ZERO);
+        assert_eq!(miss(&[a.clone(), b.clone(), at_node]), None, "the container's frame decides");
+        let in_owner_frame = grouped("nose", "nose", nose);
+        assert_eq!(miss(&[a.clone(), b.clone(), in_owner_frame]), None, "the owner's frame decides");
+        let mut at_port = short("nose", nose, by);
+        at_port.attachment.as_mut().unwrap().port_position = Some(nose.to_array().map(f64::from));
+        assert_eq!(miss(&[a, b, at_port]), None, "the ports decide");
     }
 
     #[test]
@@ -521,5 +610,35 @@ mod tests {
         let file = r"ObjectContainers\Ships\ANVL\Lightning_F8\base_ext_lg.socpak";
         let Some(moves) = live_ported_light_moves(".ANVL_Lightning_F8", file) else { return };
         assert!(!moves.is_empty() && moves.iter().all(|step| (step - 1.03).abs() < 0.05), "{moves:?}");
+    }
+    fn assert_live_move(class: &str, file: &str, expected: f32) {
+        let Some(moves) = live_ported_light_moves(class, file) else { return };
+        assert!(!moves.is_empty() && moves.iter().all(|step| (step - expected).abs() < 0.01), "{moves:?}");
+    }
+
+    /// Live data (skips without `Data.p4k`): all groups of the 100i lamps miss
+    /// their nodes by one vector, on the bone and by the port table.
+    #[test]
+    fn live_100i_lights_move_to_their_lamps() {
+        assert_live_move(".ORIG_100i", r"ObjectContainers\Ships\ORIG\100i\100i_exteror_lighting.socpak", 2.765);
+    }
+
+    /// Live data (skips without `Data.p4k`): 5 of the 9 nodes of the Phoenix agree.
+    /// Its two headlights stay with the lamp mesh that one of them drives.
+    #[test]
+    fn live_phoenix_lights_move_to_their_lamps() {
+        let file = r"ObjectContainers\Ships\RSI\Constellation_GS\Phoenix\rsi_constellation_gs_phoenix_exterior.socpak";
+        let Some(moves) = live_ported_light_moves(".RSI_Constellation_Phoenix_GS", file) else { return };
+        let (stay, moved): (Vec<f32>, Vec<f32>) = moves.iter().partition(|step| **step == 0.0);
+        assert_eq!(stay.len(), 2, "{moves:?}");
+        assert!(moved.len() > 100 && moved.iter().all(|step| (step - 3.382).abs() < 0.01), "{moves:?}");
+    }
+
+    /// Live data (skips without `Data.p4k`): 7 of the 9 nodes of the Andromeda
+    /// agree on 4.4 cm, but its lights fit the lamps as authored.
+    #[test]
+    fn live_andromeda_lights_stay_with_their_lamps() {
+        let file = r"ObjectContainers\Ships\RSI\Constellation_GS\Andromeda\rsi_constellation_gs_andromeda_exterior.socpak";
+        assert_live_move(".RSI_Constellation_Andromeda_GS", file, 0.0);
     }
 }

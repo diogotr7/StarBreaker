@@ -1053,7 +1053,13 @@ are proven right: they put at least one group within 1.5 cm of the hull node its
 `helper` names, and the `.soc` positions put none there (WOR-3585). Then each
 group with a port moves so that its origin is on the port; its lights keep their
 offsets from that origin and their orientation (the descriptor ports carry no
-usable rotation). This applies to the containers listed directly on an entity's
+usable rotation). When no group is within 1.5 cm of its node, not in the frame of
+the container, not in the frame of the ship and not by its port, but more than
+half of the named nodes, and at least two, are missed by one common vector longer
+than 5 cm, the lights of the container move by that vector (2.8 m on the 100i,
+38.9 m on the 890 Jump, WOR-3594). Its meshes do not move, and a light group that
+drives one of them (`geom_link_brush_key`) stays with it.
+This applies to the containers listed directly on an entity's
 `VehicleComponentParams.objectContainers`; groups in nested child containers
 and in containers of loadout children always keep their `.soc` placement.
 A helper-parented container's `container_transform` is relative to that
