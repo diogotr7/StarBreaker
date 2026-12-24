@@ -27,6 +27,8 @@ Each Principled type adds its specular to the diffuse in Game match, as the engi
 layers it in Realistic (``_added_specular``, WOR-2092). In Game match that specular has the engine's
 environment Fresnel, which stays near F0 at a grazing view (``_env_fresnel``, WOR-2441). In Realistic
 each channel of the diffuse keeps its own share under a coloured F0 (``_channel_diffuse``, WOR-2518).
+A print (a decal whose own F0 is full, ``translated._is_print``) uses the ``... Print`` group of its type:
+the same sockets and content, but where F0 is full its specular is added in both modes (WOR-3546).
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES, set_interface
 from .emission_gate import emission_gate, game_match_flag, view_through_glass
 from .graph_layout import arrange
-from .specular_fresnel import _channel_diffuse, _env_fresnel, _largest_f0
+from .specular_fresnel import _channel_diffuse, _env_fresnel, _full_reflection, _largest_f0
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
 #: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4). Version 3: the
@@ -80,10 +82,12 @@ from .specular_fresnel import _channel_diffuse, _env_fresnel, _largest_f0
 #: Version 11 (each Principled type; skin, eye and hair 12): in Realistic each channel of the diffuse keeps
 #: its own share under a coloured F0, not the share of the largest channel (``_channel_diffuse``, WOR-2518).
 #: Cloth version 12: the sheen tint is the reflectance, not white (``_sheen``, WOR-3326).
-TO_PRINCIPLED_VERSION = 11
-TO_PRINCIPLED_CLOTH_VERSION = 12
-TO_PRINCIPLED_SUBSURFACE_VERSION = 12
-TO_PRINCIPLED_HAIR_VERSION = 12
+#: Version 12 (each Principled type; cloth, skin, eye and hair 13): in Realistic the base colour of a channel with
+#: F0 1 or above is never 0 or less (``_channel_diffuse``, WOR-3546).
+TO_PRINCIPLED_VERSION = 12
+TO_PRINCIPLED_CLOTH_VERSION = 13
+TO_PRINCIPLED_SUBSURFACE_VERSION = 13
+TO_PRINCIPLED_HAIR_VERSION = 13
 TO_PRINCIPLED_UNLIT_VERSION = 8
 TO_PRINCIPLED_GLASS_VERSION = 9
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
@@ -122,6 +126,9 @@ def _added_specular(nodes: Any, links: Any, shader: Any, value: dict[str, Any], 
     black base and no specular gives the coat; both are added with the opacity as their weight.
     This is less physically real (the sum is not energy conserving), so Realistic keeps the layers:
     there the flag gives the added lobes weight 0 and the main BSDF its neutral specular and its coat.
+    The exception is a print (``value["print"]``, WOR-3546): the layer of a full reflection hides all of
+    the diffuse, so the printed colour of a decal was lost. Its group adds the specular there in both
+    modes; a worn pixel of a decal, with the F0 of its metal, keeps the layers.
     In Realistic the base colour is corrected per channel for a coloured F0 (``_channel_diffuse``).
 
     The Glossy colour is the engine's environment Fresnel (``_env_fresnel``, WOR-2441): it stays near
@@ -129,13 +136,15 @@ def _added_specular(nodes: Any, links: Any, shader: Any, value: dict[str, Any], 
     purple diffuse) keeps a green reflection, not a white rim.
     """
     main = shader.node
-    flag = game_match_flag(nodes)
-    realistic = math("SUBTRACT", 1.0, flag, label="Realistic")
-    level = math("MULTIPLY", PRINCIPLED_NEUTRAL_SPECULAR_LEVEL, realistic, label="Layered Specular")
+    adds = game_match_flag(nodes)
+    if value.get("print"):
+        adds = math("MAXIMUM", adds, _full_reflection(nodes, links, value, math), label="Print")
+    layered = math("SUBTRACT", 1.0, adds, label="Layered")
+    level = math("MULTIPLY", PRINCIPLED_NEUTRAL_SPECULAR_LEVEL, layered, label="Layered Specular")
     links.new(level, _input_socket(main, "Specular IOR Level"))
-    _channel_diffuse(nodes, links, main, value, realistic, math)
+    _channel_diffuse(nodes, links, main, value, layered, math)
     coat = _input_socket(main, "Coat Weight").links[0].from_socket
-    links.new(math("MULTIPLY", coat, realistic, label="Layered Coat"), _input_socket(main, "Coat Weight"))
+    links.new(math("MULTIPLY", coat, layered, label="Layered Coat"), _input_socket(main, "Coat Weight"))
     lobe = nodes.new("ShaderNodeBsdfPrincipled")
     lobe.label = "Added Coat"
     _input_socket(lobe, "Base Color").default_value = (0.0, 0.0, 0.0, 1.0)
@@ -155,7 +164,7 @@ def _added_specular(nodes: Any, links: Any, shader: Any, value: dict[str, Any], 
     links.new(glossy.outputs[0], added.inputs[1])
     opacity = _input_socket(main, "Alpha").links[0].from_socket
     weight = nodes.new("ShaderNodeMixShader")  # an unlinked first shader: no closure
-    links.new(math("MULTIPLY", flag, opacity, label="Added Specular Weight"), weight.inputs[0])
+    links.new(math("MULTIPLY", adds, opacity, label="Added Specular Weight"), weight.inputs[0])
     links.new(added.outputs[0], weight.inputs[2])
     both = nodes.new("ShaderNodeAddShader")
     links.new(shader, both.inputs[0])
@@ -399,18 +408,24 @@ _BUILDERS = {
 }
 
 
+#: The types whose reflectance is the F0 of a surface that can carry a print (not hair: its
+#: reflectance is a lobe weight; not skin or eye).
+PRINT_LIGHTING_TYPES = frozenset({"standard", "cloth", "clear_coat"})
+
 #: The name of each ``SB To Principled`` group starts with this.
 TO_PRINCIPLED_PREFIX = "SB To Principled "
 
 
-def to_principled_name(lighting_type: str) -> str:
-    return f"{TO_PRINCIPLED_PREFIX}{lighting_type.title()}"
+def to_principled_name(lighting_type: str, is_print: bool = False) -> str:
+    return f"{TO_PRINCIPLED_PREFIX}{lighting_type.title()}{' Print' if is_print else ''}"
 
 
-def ensure_to_principled_group(lighting_type: str) -> Any:
-    if lighting_type not in _BUILDERS:
-        raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")
-    name = to_principled_name(lighting_type)
+def ensure_to_principled_group(lighting_type: str, is_print: bool = False) -> Any:
+    """The group of ``lighting_type``. ``is_print``: the group of a print (types ``PRINT_LIGHTING_TYPES``),
+    a tree of its own, so the sockets of the normal group stay as saved files have them."""
+    if lighting_type not in _BUILDERS or is_print and lighting_type not in PRINT_LIGHTING_TYPES:
+        raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group (print: {is_print})")
+    name = to_principled_name(lighting_type, is_print)
     tree = bpy.data.node_groups.get(name)
     version = _VERSIONS[lighting_type]
     if tree is not None and tree.get(PROP_EMITTER_VERSION) == version:
@@ -436,6 +451,7 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
     links.new(value["emission"], gated.inputs[0])
     links.new(emission_gate(nodes, links), gated.inputs[3])
     value["emission"] = gated.outputs[0]
+    value["print"] = is_print
 
     def math(operation: str, *operands: Any, label: str = "") -> Any:
         node = nodes.new("ShaderNodeMath")

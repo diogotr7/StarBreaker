@@ -1392,6 +1392,34 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertTrue(built)
                 self.assertEqual(self.surface_link(material).node_tree.name, f"SB To Principled {lighting_type.title()}")
 
+    def test_a_full_reflection_that_no_texture_reaches_is_a_print(self) -> None:
+        # WOR-3546: Specular 1,1,1 with no specular texture. A white specular texture is a metal.
+        inputs = [samples.UV, samples.parameter("Spec", "vector"), samples.parameter("Wear Spec", "vector"),
+                  samples.parameter("Wear"), samples.texture("Specular Map")]
+        ops = [
+            {"id": "s", "op": "sample", "texture": "Specular Map", "args": [{"input": "UV"}]},
+            {"id": "tinted", "op": "vmul", "args": [{"input": "Spec"}, {"op": "s", "output": "color"}]},
+            {"id": "worn", "op": "vmix", "args": [{"input": "Spec"}, {"input": "Wear Spec"}, {"input": "Wear"}]},
+        ]
+        full, metal = [1.0, 1.0, 1.0], [0.97, 0.96, 0.92]
+        for case, lighting_type, reflectance, spec, name in (
+            ("full", "standard", {"input": "Spec"}, full, "Standard Print"),
+            ("metal", "standard", {"input": "Spec"}, metal, "Standard"),
+            ("constant", "standard", full, metal, "Standard Print"),
+            ("zero", "standard", 0.0, full, "Standard"),
+            ("wear-blend", "standard", {"op": "worn"}, full, "Standard Print"),
+            ("worn-metal", "standard", {"op": "worn"}, metal, "Standard"),
+            ("texture", "standard", {"op": "tinted"}, full, "Standard"),
+            ("skin", "skin", {"input": "Spec"}, full, "Skin"),
+        ):
+            with self.subTest(case=case):
+                document = samples.document(f"print-{case}", inputs, ops, {"reflectance": reflectance})
+                document["outputs"]["lighting_type"] = lighting_type
+                record = self.record(document, {"Spec": spec, "Wear Spec": metal, "Wear": 0.0})
+                material, built = self.build(Importer(self.root), record)
+                self.assertTrue(built)
+                self.assertEqual(self.surface_link(material).node_tree.name, f"SB To Principled {name}")
+
     def test_only_the_cloth_group_has_sheen_from_the_cloth_amount(self) -> None:
         for lighting_type in ("standard", "hair", "skin", "eye", "cloth"):
             with self.subTest(lighting_type=lighting_type):

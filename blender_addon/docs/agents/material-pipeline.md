@@ -97,6 +97,11 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   not by texel, so a mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55
   of the mean at 64 spp). It still lights the scene through the rays that hit it. Glows of one
   colour keep `AUTO`. Stub test: `tests/test_emission_sampling.py`.
+- A decal with a full reflection (`Specular` 1,1,1 and no texture read in the graph's reflectance) uses
+  the group `SB To Principled <type> Print` (`translated._is_print`, WOR-3546): where F0 is full in every
+  channel it adds the specular to the print in Realistic too. Layered, the reflection hid the print. A
+  white specular texture is a metal and stays layered. It is a tree of its own, not a new socket: a
+  changed interface unlinks the materials of saved files (WOR-2168).
 - The exporter binds each POM face to the host surface under it (WOR-1377, WOR-2500): it moves
   the faces over each host to a split slot, writes the host slot per slot in the mesh prop
   `starbreaker_decal_host_slots` (-1 for no host) and the host's corner values in

@@ -5,6 +5,8 @@ surface is split from its diffuse.
 - ``_largest_f0``: the largest channel of F0, clamped; the Principled IOR comes from it.
 - ``_channel_diffuse``: in Realistic, each channel of the diffuse keeps its own share under a coloured
   F0, where Cycles' layering dims all channels by the largest one (WOR-2518).
+- ``is_full_reflection``, ``_full_reflection``: whether an F0 leaves no light for the diffuse under it, for
+  a value of the material and for a pixel (WOR-3546).
 """
 
 from __future__ import annotations
@@ -69,7 +71,25 @@ def _largest_f0(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
     return clamp.outputs[0]
 
 
-def _channel_diffuse(nodes: Any, links: Any, main: Any, value: dict[str, Any], realistic: Any, math: Callable[..., Any]) -> None:
+def is_full_reflection(reflectance: Any) -> bool:
+    """Whether a constant F0 (a colour, or one number for all channels) reflects all light in every
+    channel (above ``TO_PRINCIPLED_F0_MAX``).
+
+    No real surface does (silver is 0.97, gold is full in red only). The game's decals do, because
+    their ``Specular`` stays at 1,1,1 with no specular texture (WOR-3546)."""
+    channels = (reflectance,) if isinstance(reflectance, (int, float)) else tuple(reflectance)[:3]
+    return min(channels) > TO_PRINCIPLED_F0_MAX
+
+
+def _full_reflection(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """``is_full_reflection`` of the pixel's reflectance: 1 or 0."""
+    separate = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(value["reflectance"], separate.inputs[0])
+    smallest = math("MINIMUM", math("MINIMUM", separate.outputs[0], separate.outputs[1]), separate.outputs[2])
+    return math("GREATER_THAN", smallest, TO_PRINCIPLED_F0_MAX, label="Full Reflection")
+
+
+def _channel_diffuse(nodes: Any, links: Any, main: Any, value: dict[str, Any], layered: Any, math: Callable[..., Any]) -> None:
     """In Realistic, the base colour of ``main`` times ``(1 - F0_c) / (1 - max F0)``: each channel of the
     diffuse keeps its own share under the specular layer (WOR-2518).
 
@@ -78,18 +98,24 @@ def _channel_diffuse(nodes: Any, links: Any, main: Any, value: dict[str, Any], r
     (1 - F0_c) * s(angle)``, so the light left for channel c is ``(1 - F0_c) * (1 - s)`` and the ratio to
     the largest channel's share is ``(1 - F0_c) / (1 - max F0)`` at every angle. A grey F0 keeps its base
     colour. A coloured F0 (Shimmerscale: green F0 0.58 over a purple diffuse) no longer takes the purple
-    away with its green share. Game match has no specular layer, so its base colour stays as it is.
-    Written as ``albedo + albedo * (max F0 - F0) * realistic / (1 - max F0)``.
+    away with its green share. Where the specular is added (``layered`` 0: Game match, a print
+    group) there is no specular layer, so the base colour stays as it is.
+    Written as ``albedo + albedo * max(max F0 - F0, 0) * layered / (1 - max F0)``. ``max F0`` is clamped,
+    so a channel above the clamp takes the clamp's share: without the ``max`` it is 0 or less (WOR-3546).
     """
     largest = _largest_f0(nodes, links, value, math)
     above = nodes.new("ShaderNodeVectorMath")
     above.operation, above.label = "SUBTRACT", "Largest F0 - F0"
     links.new(largest, above.inputs[0])
     links.new(value["reflectance"], above.inputs[1])
+    kept = nodes.new("ShaderNodeVectorMath")
+    kept.operation, kept.label = "MAXIMUM", "Not Below 0"
+    links.new(above.outputs[0], kept.inputs[0])
+    kept.inputs[1].default_value = (0.0, 0.0, 0.0)
     share = nodes.new("ShaderNodeVectorMath")
     share.operation, share.label = "SCALE", "Diffuse Share Above Largest"
-    links.new(above.outputs[0], share.inputs[0])
-    links.new(math("DIVIDE", realistic, math("SUBTRACT", 1.0, largest), label="Realistic / (1 - Largest F0)"), share.inputs[3])
+    links.new(kept.outputs[0], share.inputs[0])
+    links.new(math("DIVIDE", layered, math("SUBTRACT", 1.0, largest), label="Layered / (1 - Largest F0)"), share.inputs[3])
     base = _input_socket(main, "Base Color")
     albedo = base.links[0].from_socket
     colour = nodes.new("ShaderNodeVectorMath")
