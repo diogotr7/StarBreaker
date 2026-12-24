@@ -15320,7 +15320,7 @@
    ]
   },
   "SB To Principled Glass": {
-   "properties": {"starbreaker_graph_emitter_version": 8},
+   "properties": {"starbreaker_graph_emitter_version": 9},
    "interface": [
     {"identifier": "Socket_19", "name": "Shader", "socket_type": "NodeSocketShader", "description": "", "flag": 2, "attribute_domain": 0, "default_input": 0, "structure_type": 0, "data": null},
     {
@@ -16577,7 +16577,7 @@
      "inputs": [
       {"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueRGBA", "value": [1.0, 1.0, 1.0, 1.0]}},
       {"identifier": "Roughness", "name": "Roughness", "idname": "NodeSocketFloatFactor", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 15, "value": 0.0, "min": 0.0, "max": 1.0}},
-      {"identifier": "IOR", "name": "IOR", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 1.05, "min": 0.0, "max": 1000.0}},
+      {"identifier": "IOR", "name": "IOR", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 1.0, "min": 0.0, "max": 1000.0}},
       {
        "identifier": "Normal",
        "name": "Normal",
@@ -27190,7 +27190,7 @@
    ]
   },
   "StarBreaker Runtime Backface Cull": {
-   "properties": {"starbreaker_runtime_signature": "backface_cull_v2", "starbreaker_runtime_built_signature": "backface_cull_v2"},
+   "properties": {"starbreaker_runtime_signature": "backface_cull_v3", "starbreaker_runtime_built_signature": "backface_cull_v3"},
    "interface": [
     {"identifier": "Socket_1", "name": "Shader", "socket_type": "NodeSocketShader", "description": "", "flag": 2, "attribute_domain": 0, "default_input": 0, "structure_type": 0, "data": null},
     {"identifier": "Socket_0", "name": "Shader", "socket_type": "NodeSocketShader", "description": "", "flag": 1, "attribute_domain": 0, "default_input": 0, "structure_type": 0, "data": null}
@@ -27302,7 +27302,7 @@
        "name": "Is Transmission Ray",
        "idname": "NodeSocketFloat",
        "type": 0,
-       "flag": 64,
+       "flag": 68,
        "limit": 4095,
        "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
       },
@@ -27338,7 +27338,7 @@
        "name": "Diffuse Depth",
        "idname": "NodeSocketFloat",
        "type": 0,
-       "flag": 64,
+       "flag": 68,
        "limit": 4095,
        "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
       },
@@ -27347,7 +27347,7 @@
        "name": "Glossy Depth",
        "idname": "NodeSocketFloat",
        "type": 0,
-       "flag": 64,
+       "flag": 68,
        "limit": 4095,
        "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
       },
@@ -27498,6 +27498,24 @@
      "idname": "ShaderNodeMath",
      "label": "",
      "group": null,
+     "location": [-300.0, -200.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [2, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "MULTIPLY", "use_clamp": false},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+    },
+    "Math.002": {
+     "idname": "ShaderNodeMath",
+     "label": "",
+     "group": null,
      "location": [-200.0, -300.0],
      "width": 140.0,
      "hide": false,
@@ -27512,7 +27530,7 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Math.002": {
+    "Math.003": {
      "idname": "ShaderNodeMath",
      "label": "",
      "group": null,
@@ -27530,7 +27548,25 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Math.003": {
+    "Math.004": {
+     "idname": "ShaderNodeMath",
+     "label": "",
+     "group": null,
+     "location": [-200.0, 50.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [0, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "ADD", "use_clamp": false},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+    },
+    "Math.005": {
      "idname": "ShaderNodeMath",
      "label": "",
      "group": null,
@@ -27548,7 +27584,7 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Math.004": {
+    "Math.006": {
      "idname": "ShaderNodeMath",
      "label": "",
      "group": null,
@@ -27600,18 +27636,81 @@
       {"identifier": "Shader_001", "name": "Shader", "idname": "NodeSocketShader", "type": 3, "flag": 68, "limit": 1, "default": null}
      ],
      "outputs": [{"identifier": "Shader", "name": "Shader", "idname": "NodeSocketShader", "type": 3, "flag": 68, "limit": 4095, "default": null}]
+    },
+    "Math.007": {
+     "idname": "ShaderNodeMath",
+     "label": "",
+     "group": null,
+     "location": [-400.0, 150.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [0, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "ADD", "use_clamp": false},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+    },
+    "Math.008": {
+     "idname": "ShaderNodeMath",
+     "label": "",
+     "group": null,
+     "location": [-400.0, 150.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [15, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "LESS_THAN", "use_clamp": false},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+    },
+    "Math.009": {
+     "idname": "ShaderNodeMath",
+     "label": "View Through Glass",
+     "group": null,
+     "location": [-400.0, 150.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [2, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "MULTIPLY", "use_clamp": false},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     }
    },
    "links": [
     ["Light Path", "Ray Depth", "Math", "Value"],
-    ["Geometry", "Backfacing", "Math.001", "Value"],
-    ["Math", "Value", "Math.001", "Value_001"],
-    ["Math.001", "Value", "Math.002", "Value"],
-    ["Light Path", "Is Camera Ray", "Math.003", "Value"],
-    ["Light Path", "Is Shadow Ray", "Math.003", "Value_001"],
-    ["Math.002", "Value", "Math.004", "Value"],
-    ["Math.003", "Value", "Math.004", "Value_001"],
-    ["Math.004", "Value", "Mix Shader", "Fac"],
+    ["Geometry", "Backfacing", "Math.002", "Value"],
+    ["Math", "Value", "Math.001", "Value"],
+    ["Light Path", "Is Shadow Ray", "Math.001", "Value_001"],
+    ["Math.001", "Value", "Math.002", "Value_001"],
+    ["Math.002", "Value", "Math.003", "Value"],
+    ["Light Path", "Is Camera Ray", "Math.004", "Value"],
+    ["Light Path", "Diffuse Depth", "Math.007", "Value"],
+    ["Light Path", "Glossy Depth", "Math.007", "Value_001"],
+    ["Math.007", "Value", "Math.008", "Value"],
+    ["Light Path", "Is Transmission Ray", "Math.009", "Value"],
+    ["Math.008", "Value", "Math.009", "Value_001"],
+    ["Math.009", "Value", "Math.004", "Value_001"],
+    ["Math.004", "Value", "Math.005", "Value"],
+    ["Light Path", "Is Shadow Ray", "Math.005", "Value_001"],
+    ["Math.003", "Value", "Math.006", "Value"],
+    ["Math.005", "Value", "Math.006", "Value_001"],
+    ["Math.006", "Value", "Mix Shader", "Fac"],
     ["Group Input", "Socket_0", "Mix Shader", "Shader"],
     ["Transparent BSDF", "BSDF", "Mix Shader", "Shader_001"],
     ["Mix Shader", "Shader", "Group Output", "Socket_1"]
