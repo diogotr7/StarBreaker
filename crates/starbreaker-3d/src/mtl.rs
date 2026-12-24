@@ -96,6 +96,20 @@ pub struct MaterialSetAuthoredData {
     pub child_blocks: Vec<AuthoredBlock>,
 }
 
+impl MaterialSetAuthoredData {
+    /// The authored `DefaultPalette` path, if the file names one.
+    pub(crate) fn default_palette_path(&self) -> Option<&str> {
+        let attribute = self.attributes.iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("DefaultPalette"))?;
+        Some(attribute.value.trim()).filter(|path| !default_palette_name(path).is_empty())
+    }
+}
+
+/// Lower-case record name of a `DefaultPalette` path, child and swizzle suffixes included.
+pub(crate) fn default_palette_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).trim().to_lowercase()
+}
+
 #[derive(Debug, Clone)]
 pub struct MtlFile {
     pub materials: Vec<SubMaterial>,

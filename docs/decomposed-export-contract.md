@@ -1775,8 +1775,14 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 - An attached part whose DataCore geometry sets `rootOverridePaint` always carries the
   `palette_id` of the package root when the root has one, also when the part has no
   palette of its own.
-- For packages without a root palette, an instance without its own palette can
-  use the sidecar's authored `DefaultPalette`. An interior placement uses
+- An attached part without that flag and without a palette of its own carries the
+  `palette_id` of the package root when its material and the root's material name the
+  same `DefaultPalette`. If its material names another one, or none, `palette_id` is
+  `null`. It is also `null` on such a part of a docked craft: it does not compare with
+  the ship that carries the craft.
+- An attached part whose `palette_id` is `null` uses the sidecar's authored
+  `DefaultPalette`, also when the package root has a palette. An interior placement
+  does so only in a package without a root palette, and it uses
   its container palette first. Records exported solely for these defaults carry
   `"role": "material_default"` and are available by exact ID. Blender excludes
   these records from alias matching, automatic fallback and palette menus.

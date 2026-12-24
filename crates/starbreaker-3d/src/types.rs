@@ -738,7 +738,7 @@ pub struct ResolvedNode {
     pub port_flags: String,
     /// SubGeometry tag selected by the parent entity (see `LoadoutNode::geometry_tag`).
     pub geometry_tag: Option<String>,
-    /// The ship's palette, on a part that takes it instead of its own (`rootOverridePaint`).
+    /// The ship's palette, on a part that wears it (`pipeline::root_paint`).
     pub root_palette: Option<crate::mtl::TintPalette>,
     /// NMC scene graph (loaded from .cga even if mesh is missing).
     pub nmc: Option<crate::nmc::NodeMeshCombo>,

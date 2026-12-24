@@ -2309,18 +2309,13 @@ pub(crate) fn write_decomposed_export(
     crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
-        if root_palette_id.is_none() {
-            let child_sidecars = child_instances.iter()
-                .filter(|instance| instance.palette_id.is_none())
-                .filter_map(|instance| instance.material_sidecar.as_deref());
-            let interior_sidecars = interior_records.iter()
-                .filter(|container| container.palette_id.is_none())
-                .flat_map(|container| &container.placements)
-                .filter(|placement| placement.palette_id.is_none())
-                .filter_map(|placement| placement.material_sidecar.as_deref());
+        let default_sidecars = material_default_sidecars(
+            root_palette_id.as_deref(), &child_instances, &interior_records,
+        );
+        if !default_sidecars.is_empty() {
             register_material_default_palettes(
                 &mut palette_records, &files.material_sidecar_sources,
-                child_sidecars.chain(interior_sidecars),
+                default_sidecars.into_iter(),
                 |source| load_mtl_cached(p4k, &mut mtl_cache, source),
                 |path| crate::pipeline::resolve_tint_palette_path(db, path),
             );
@@ -4429,6 +4424,27 @@ fn reused_material_sidecar_source(sidecar: &str) -> Option<String> {
     }
 }
 
+/// Sidecars whose authored `DefaultPalette` a placement can draw with.
+///
+/// An attached part without a palette uses its material's default, whatever the
+/// root wears; a part that wears the root's paint (`pipeline::root_paint`)
+/// already carries the root's ID. An interior placement takes the root palette before its material's default.
+fn material_default_sidecars<'a>(
+    root_palette_id: Option<&str>,
+    children: &'a [SceneInstanceRecord],
+    interiors: &'a [InteriorContainerRecord],
+) -> Vec<&'a str> {
+    let parts = children.iter()
+        .filter(|part| part.palette_id.is_none())
+        .filter_map(|part| part.material_sidecar.as_deref());
+    let placements = interiors.iter()
+        .filter(|container| root_palette_id.is_none() && container.palette_id.is_none())
+        .flat_map(|container| &container.placements)
+        .filter(|placement| placement.palette_id.is_none())
+        .filter_map(|placement| placement.material_sidecar.as_deref());
+    parts.chain(placements).collect()
+}
+
 /// Resolve defaults only for sidecars referenced by eligible placements.
 fn register_material_default_palettes<'a>(
     records: &mut BTreeMap<String, PaletteRecord>,
@@ -4449,19 +4465,12 @@ fn register_material_default_palettes<'a>(
         let Some(materials) = load_material(&source) else {
             continue;
         };
-        let Some(attribute) = materials.material_set.attributes.iter()
-            .find(|attribute| attribute.name.eq_ignore_ascii_case("DefaultPalette"))
-        else {
+        let Some(path) = materials.material_set.default_palette_path() else {
             continue;
         };
-        let path = attribute.value.trim();
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).trim();
-        if name.is_empty() {
-            continue;
-        }
         // Match the sidecar request ID used by both the blend writer and Blender.
         // Keep child and swizzle suffixes intact.
-        let id = format!("palette/{}", name.to_lowercase());
+        let id = format!("palette/{}", crate::mtl::default_palette_name(path));
         if records.contains_key(&id) || !attempted.insert(id.clone()) {
             continue;
         }
@@ -7531,6 +7540,63 @@ mod tests {
             assert_eq!(manifest["palettes"][0]["id"], "palette/component_default");
             assert_eq!(manifest["palettes"][0]["role"], "material_default");
         }
+    }
+
+    /// The root's palette does not hide the material default of a part without
+    /// one, but it goes before the default of an interior placement. A part that
+    /// wears the root's paint (`pipeline::root_paint`) carries the root's ID and
+    /// must not bring its material default.
+    #[test]
+    fn a_part_without_a_palette_brings_its_material_default_also_under_a_root_palette() {
+        let part = |sidecar: &str, palette_id: Option<&str>| SceneInstanceRecord {
+            landing_gear_index: None,
+            item_type: None,
+            entity_name: sidecar.into(),
+            geometry_path: String::new(),
+            material_path: String::new(),
+            mesh_asset: String::new(),
+            material_sidecar: Some(sidecar.into()),
+            palette_id: palette_id.map(Into::into),
+            parent_node_name: None,
+            parent_entity_name: None,
+            source_transform_basis: None,
+            local_transform_sc: None,
+            resolved_no_rotation: false,
+            no_rotation: false,
+            offset_position: [0.0; 3],
+            offset_rotation: [0.0; 3],
+            detach_direction: [0.0; 3],
+            port_flags: String::new(),
+            ui_bindings: Vec::new(),
+        };
+        let root = Some("palette/root");
+        let children = [part("plain", None), part("wears_root_paint", root), part("own", Some("palette/own"))];
+        let interiors = [InteriorContainerRecord {
+            name: "interior".into(),
+            parent_entity_name: None,
+            parent_node_name: None,
+            palette_id: None,
+            container_transform: [[0.0; 4]; 4],
+            placements: vec![InteriorPlacementRecord {
+                cgf_path: String::new(),
+                material_path: None,
+                mesh_asset: String::new(),
+                material_sidecar: Some("placement".into()),
+                identity: Default::default(),
+                ui_bindings: Vec::new(),
+                transform: [[0.0; 4]; 4],
+                palette_id: None,
+            }],
+            lights: Vec::new(),
+            environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
+            room_volumes: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
+            proximity_sensors: Vec::new(),
+        }];
+        assert_eq!(material_default_sidecars(root, &children, &interiors), ["plain"]);
+        assert_eq!(material_default_sidecars(None, &children, &interiors), ["plain", "placement"]);
     }
 
     #[test]
