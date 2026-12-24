@@ -3,8 +3,8 @@
 //! corner values), the colour maths, and the layers in a written `.blend`.
 
 use super::decal_host::{
-    interpolate_color, needed_attributes, plan_split, submaterial_role, SlotRole, DECAL_TANGENT_LAYER,
-    HOST_COLOR_LAYER, HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
+    interpolate_color, needed_attributes, plan_node_split, plan_split, submaterial_role, SlotRole,
+    DECAL_TANGENT_LAYER, HOST_COLOR_LAYER, HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
 };
 use super::mesh_steps::has_attributes;
 use super::*;
@@ -498,9 +498,85 @@ fn a_relief_face_over_a_colour_decal_binds_no_host() {
     assert!(!binds([-0.0005; 3], PAINT, RELIEF), "the lift draws it over the host");
     assert!(binds([-0.002; 3], PAINT, RELIEF), "the host covers it");
     assert!(binds([0.0105; 3], PAINT, RELIEF), "it lies over the relief face");
-    assert!(binds([0.00995; 3], PAINT, RELIEF), "coincident");
+    assert!(!binds([0.00998; 3], PAINT, RELIEF), "0.02 mm under the relief face (WOR-3597)");
+    assert!(binds([0.01; 3], PAINT, RELIEF), "in the plane of the relief face (WOR-3597)");
     assert!(binds([0.0095; 3], ("Illum", ""), RELIEF), "not a decal");
     assert!(binds([0.0095; 3], PAINT, ("MeshDecal", "%STENCIL_MAP%PARALLAX_OCCLUSION_MAPPING")), "not relief only");
+}
+
+/// WOR-3597: an opaque light in the mesh of the relief is a host. The relief on
+/// it takes it, and the copy glows; relief that takes another host hides it.
+#[test]
+fn a_relief_face_on_a_light_takes_the_light_as_host() {
+    let host = |relief: f32, light: f32| {
+        let (mut mesh, _) = colour_decal_scene([light; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.indices[6..9].iter().for_each(|&vertex| mesh.positions[vertex as usize][2] = relief);
+        let plan = plan_split(&mesh, &light_mtl(GLOW), &[0, 0, 1, 2, 3], 4, None).unwrap();
+        plan.split_slots.first().map(|&(_, host)| host)
+    };
+    assert_eq!(host(0.01, 0.007), Some(3), "the light under the relief");
+    assert_eq!(host(0.01, 0.012), Some(3), "just above it, and nearer than the surface below");
+    assert_eq!(host(0.01, -0.0005), Some(0), "0.5 mm under the host, which hides it already");
+    assert_eq!(host(0.002, 0.005), None, "the lifted copy of the nearer surface below would hide it");
+}
+
+/// WOR-3597: the relief's own alpha is read when the mesh has a light and no
+/// colour decal, on any node; without both there is nothing to hide.
+#[test]
+fn the_relief_alpha_is_read_for_a_light() {
+    let read = |attributes: &str| {
+        let (mut mesh, _) = colour_decal_scene([0.007; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.submeshes.last_mut().unwrap().node_parent_index = 1;
+        super::decal_paint::alpha_materials(&mesh, &light_mtl(attributes).unwrap())
+    };
+    assert_eq!(read(GLOW), vec![1]);
+    assert_eq!(read(r#"Shader="Illum""#), Vec::<usize>::new(), "no glow");
+}
+
+/// An opaque light for [`light_mtl`].
+const GLOW: &str = r#"Shader="Illum" Glow="0.05""#;
+
+/// WOR-3597: each NMC node is its own object, and the light of one node can lie
+/// under the relief of another: the light is found in the space of the relief.
+/// A surface that does not glow, or a light the host covers, changes nothing.
+#[test]
+fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
+    let node = |parent_index, x| crate::nmc::NmcNode {
+        name: String::new(),
+        parent_index,
+        world_to_bone: crate::NMC_IDENTITY,
+        bone_to_world: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        scale: [1.0; 3],
+        geometry_type: 0,
+        properties: HashMap::new(),
+    };
+    // The light sits 5 m along x in its own node, which stands at `x`.
+    let binds = |attributes: &str, x: f32, z: f32| {
+        let (mut mesh, _) = colour_decal_scene([z; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.submeshes.last_mut().unwrap().node_parent_index = 1;
+        mesh.positions[10..].iter_mut().for_each(|position| position[0] += 5.0);
+        let materials = light_mtl(attributes);
+        let nmc = NodeMeshCombo { nodes: vec![node(None, 2.0), node(Some(0), x)], material_indices: vec![0, 0] };
+        let covers = super::decal_paint::NodeCovers::new(&mesh, &materials, &nmc);
+        let (body, _) = mesh.subset(&[0, 1, 2]);
+        let plan = plan_node_split(&body, &materials, &[0, 0, 1, 2], 3, None, Some((&covers, 0))).unwrap();
+        !plan.split_slots.is_empty()
+    };
+    assert!(!binds(GLOW, -5.0, 0.007), "the light is under the relief");
+    assert!(binds(GLOW, 0.0, 0.007), "the light is beside it");
+    assert!(!binds(r#"Shader="Illum" MtlFlags="32768" Emissive="1,1,1""#, -5.0, 0.007), "a linked glow");
+    assert!(!binds(GLOW, -5.0, 0.012), "above the relief: the lift draws the copy over it");
+    assert!(binds(GLOW, -5.0, 0.017), "above the lifted relief");
+    assert!(binds(r#"Shader="Illum" MtlFlags="32768" Emissive="0,0,0""#, -5.0, 0.007), "no glow");
+    assert!(binds(GLOW, -5.0, -0.0005), "0.5 mm under the host: the offset does not lift a light");
+}
+
+/// The materials of [`colour_decal_scene`] with `attributes` on slot 3.
+fn light_mtl(attributes: &str) -> Option<MtlFile> {
+    let xml = format!(
+        r#"<Material><SubMaterials><Material Name="host" Shader="HardSurface" Opacity="1"/><Material Name="relief" Shader="MeshDecal" Opacity="1" StringGenMask="{POM}"/><Material Name="glass" Shader="GlassPBR" Opacity="1"/><Material Name="light" Opacity="1" {attributes}/></SubMaterials></Material>"#
+    );
+    Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap())
 }
 
 /// WOR-3402: a tint mask in `TexSlot6` is no colour of its own with the relief

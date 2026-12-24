@@ -106,7 +106,7 @@ pub(crate) fn split_decal_faces_at_host_borders(
 }
 
 /// The node of each face (its submesh's `node_parent_index`).
-fn face_nodes(mesh: &Mesh) -> Vec<u16> {
+pub(super) fn face_nodes(mesh: &Mesh) -> Vec<u16> {
     let faces = mesh.indices.len() / 3;
     let mut nodes = vec![0; faces];
     for submesh in &mesh.submeshes {

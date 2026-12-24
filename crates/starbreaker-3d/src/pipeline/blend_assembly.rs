@@ -1990,7 +1990,7 @@ fn mesh_to_blend_flat(
     // repeats the decal material (decal_host, WOR-2500).
     let source_ids = material_slots.iter().map(|slot| slot.source_id).collect::<Vec<_>>();
     let decal_host = decal_host::DecalHostLayers::allocate(
-        &mut ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts,
+        &mut ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts, None,
     );
     let mut mesh_slot_ptrs = material_ptrs.clone();
     if let Some(split) = &decal_host {
@@ -3134,6 +3134,7 @@ fn allocate_mesh_block(
     material_slots: &[BlendMaterialSlot],
     materials: &Option<crate::mtl::MtlFile>,
     parts: Option<&[u32]>,
+    nodes: Option<(&decal_paint::NodeCovers, usize)>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -3239,7 +3240,7 @@ fn allocate_mesh_block(
     // POM decal faces bound to a host move to split slots (decal_host, WOR-2500).
     let source_ids = material_slot_indices.iter().map(|&slot| material_slots[slot].source_id).collect::<Vec<_>>();
     let decal_host = decal_host::DecalHostLayers::allocate(
-        ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts,
+        ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts, nodes,
     );
     if let Some(split) = &decal_host {
         material_indices = split.material_indices().to_vec();
@@ -3538,9 +3539,11 @@ fn mesh_to_blend_hierarchy(
         .collect::<Vec<_>>();
     let nmc_empty_mat_ptrs = (0..nmc.nodes.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
     let nmc_empty_matbits_ptrs = (0..nmc.nodes.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
+    let node_covers = decal_paint::NodeCovers::new(mesh, materials, nmc);
     let mesh_blocks = mesh_objects
         .iter()
-        .map(|object| {
+        .enumerate()
+        .map(|(node_index, object)| {
             object
                 .as_ref()
                 .map(|object| {
@@ -3555,6 +3558,7 @@ fn mesh_to_blend_hierarchy(
                         &material_slots,
                         materials,
                         object.parts.as_deref(),
+                        Some((&node_covers, node_index)),
                     )
                 })
                 .transpose()
@@ -3577,6 +3581,7 @@ fn mesh_to_blend_hierarchy(
             material_slot_indices,
             &material_slots,
             materials,
+            None,
             None,
         )?;
         Some((fallback_object, fallback_block))
