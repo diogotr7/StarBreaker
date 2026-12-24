@@ -37,11 +37,12 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SUBMATERIAL_JSON,
 )
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
-from starbreaker_addon.runtime.importer import builders  # noqa: E402
+from starbreaker_addon.runtime.importer import builders, relief_pom_host_material  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.decals import _is_painted_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_foreign import _relief_decal  # noqa: E402
+from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
     RELIEF_POM_MULTIPLY_MODE,
     relief_pom_multiply_overlay,
@@ -623,6 +624,45 @@ class ReliefPomTintTests(base.TranslatedCase):
                 self.assertIs(variant(), material)
                 self.assertIs(variant(), material)
                 self.assertEqual(removed, [])
+
+
+class ReliefHostCloneReflectionTests(unittest.TestCase):
+    """WOR-3690: the seams on the white band of the Reliant's wings went white. The band is nearly
+    all reflection, and the clone darkened only its albedo."""
+
+    def setUp(self) -> None:
+        fake_nodes.install(self)
+
+    def _surface(self, name: str, **values):
+        material = fake_nodes.Material(name)
+        nodes = material.node_tree.nodes
+        nodes.clear()
+        surface, output = nodes.new("ShaderNodeGroup"), nodes.new("ShaderNodeOutputMaterial")
+        surface.node_tree = ensure_to_principled_group("standard")
+        for socket, value in values.items():
+            surface.inputs[socket].default_value = value
+        material.node_tree.links.new(surface.outputs[0], output.inputs[0])
+        return material, surface
+
+    def test_the_decal_darkens_the_albedo_and_the_reflection_of_its_host(self) -> None:
+        for family in ("MeshDecal", "Illum"):
+            with self.subTest(family):
+                clone, surface = self._surface("host", Albedo=(0.2, 0.2, 0.2), Reflectance=(1.0, 0.8, 0.6))
+                decal, _ = self._surface("decal", Albedo=(0.1, 0.1, 0.1), Alpha=0.5)
+                decal[PROP_SHADER_FAMILY] = family
+                # The host reads no mesh layer, and the stub drops a group's values on a new node_tree.
+                with mock.patch.object(relief_pom_host_material, "_point_at_host_layers"):
+                    self.assertTrue(relief_pom_host_material.build_relief_pom_host_material(clone, decal))
+                factors = []
+                for name, own in (("Albedo", (0.2, 0.2, 0.2)), ("Reflectance", (1.0, 0.8, 0.6))):
+                    self.assertTrue(surface.inputs[name].links, f"{name} is the host's, not darkened")
+                    product = surface.inputs[name].links[0].from_node
+                    self.assertEqual(product.operation, "MULTIPLY")
+                    self.assertEqual(product.inputs[0].default_value, own)
+                    factors.append(product.inputs[1].links[0].from_node)
+                self.assertIs(factors[0], factors[1])
+                self.assertEqual(factors[0].inputs[4].default_value, (1.0, 1.0, 1.0))
+                self.assertEqual(factors[0].inputs[5].default_value, (0.1, 0.1, 0.1))
 
 
 if __name__ == "__main__":

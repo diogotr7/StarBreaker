@@ -97,8 +97,7 @@ class ReliefPomHostGameBitangentBlenderTests(ReliefPomHostMaterialBlenderTests):
 
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class IllumReflectionBlenderTests(unittest.TestCase):
-    """WOR-3529: an Illum decal multiplies the lit surface (``IllumDecalPS``), so its dark texels
-    darken the host's reflection too. A MeshDecal leaves the reflection as it is (WOR-1400)."""
+    """WOR-3529, WOR-3690: the dark texels of a relief decal darken the host's reflection too."""
 
     PROBE_ARGS = ("Illum",)
 
@@ -106,21 +105,15 @@ class IllumReflectionBlenderTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.report = _run_probe(cls.PROBE_ARGS)
 
-    def _want(self) -> list[float]:
-        return self.report["decal_albedo"]
-
     def test_the_reflection_takes_the_decals_diffuse(self) -> None:
         bare, covered = self.report["bare"]["rgb"], self.report["covered"]["rgb"]
         self.assertGreater(min(bare), 0.01)
-        for got, base, share in zip(covered, bare, self._want()):
+        for got, base, share in zip(covered, bare, self.report["decal_albedo"]):
             self.assertAlmostEqual(got / base, share, delta=0.03)
 
 
 class MeshDecalReflectionBlenderTests(IllumReflectionBlenderTests):
     PROBE_ARGS = ("MeshDecal",)
-
-    def _want(self) -> list[float]:
-        return [1.0, 1.0, 1.0]
 
 
 GROUP_PROBE = Path(__file__).resolve().parent / "relief_pom_host_group_blender_probe.py"
