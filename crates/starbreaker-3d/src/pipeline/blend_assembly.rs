@@ -11,7 +11,8 @@
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
 //! Phase 3 (lights and empties) — extraction and creation; an anchor whose `parent_node_name`
-//! names a bone of the root entity's armature (and no node) is parented to that bone (`PARBONE`)
+//! names a bone of the root entity's armature (and no node) is parented to that bone (`PARBONE`);
+//! with no such node or bone it hangs on its parent part (`part_tree`)
 //! - Armatures: one per entity with a skeleton, at its anchor; skins bind to it and NMC
 //!   node objects follow their same-named bone (`scene_rigs`)
 //! Phase 4 (decal vertex groups) — material identification
@@ -4068,6 +4069,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let mut interior_coll_obj_ptrs = Vec::new();
     let mut local_mesh_object_entries = Vec::new();
     let mut instance_anchor_entries = Vec::new();
+    let mut parts = part_tree::PartTree::default();
     // Parallel vec of modifier pointers per local mesh object entry (the
     // armature modifier is set once the rig exists).
     let mut local_mesh_modifier_ptrs: Vec<mesh_modifiers::MeshModifiers> = Vec::new();
@@ -4184,50 +4186,39 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let local_object_mat_ptr = ptrs.alloc();
         let local_object_matbits_ptr = ptrs.alloc();
         let local_object_idprops = allocate_idprop_blocks(&mut ptrs, scene_instance_properties(package_name, instance, hull_decal_lift));
+        parts.place(instance, anchor_ptr);
+        let node_of_part = |id: usize, name: &str| {
+            source_node_ptrs_by_scene_instance
+                .get(&id)
+                .and_then(|nodes| lookup_named_ptr(nodes, name))
+                .or_else(|| {
+                    source_object_ptrs_by_scene_instance
+                        .get(&id)
+                        .and_then(|objects| lookup_named_ptr(objects, name))
+                })
+        };
         let anchor_parent_ptr = instance
             .parent_node_name
             .as_ref()
             .and_then(|name| {
-                instance
-                    .parent_entity_name
-                    .as_ref()
-                    .and_then(|parent_entity_name| {
-                        mesh_instances_input[..idx]
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .find_map(|(parent_idx, candidate)| {
-                                if candidate.entity_name != *parent_entity_name {
-                                    return None;
-                                }
-                                local_source_node_ptrs_by_instance
-                                    .get(parent_idx)
-                                    .and_then(|nodes| lookup_named_ptr(nodes, name))
-                                    .or_else(|| {
-                                        source_node_ptrs_by_scene_instance
-                                            .get(&candidate.scene_instance_id)
-                                            .and_then(|nodes| lookup_named_ptr(nodes, name))
-                                    })
-                                    .or_else(|| {
-                                        candidate
-                                            .source_object_name
-                                            .eq_ignore_ascii_case(name)
-                                            .then_some(preallocated_local_object_ptrs[parent_idx])
-                                    })
-                            })
-                    })
-                    .or_else(|| {
-                        source_node_ptrs_by_scene_instance
-                            .get(&instance.scene_instance_id)
-                            .and_then(|nodes| lookup_named_ptr(nodes, name))
-                            .or_else(|| lookup_named_ptr(&source_node_ptr_by_name, name))
-                            .or_else(|| {
-                                source_object_ptrs_by_scene_instance
-                                    .get(&instance.scene_instance_id)
-                                    .and_then(|objects| lookup_named_ptr(objects, name))
-                            })
-                            .or_else(|| lookup_named_ptr(&source_object_ptr_by_name, name))
-                    })
+                let own_id = instance.scene_instance_id;
+                parts.ancestors(own_id).find_map(|id| node_of_part(id, name)).or_else(|| {
+                    // A child of a known part hangs on that part (below), never on
+                    // a node of an unrelated part that has the same name.
+                    if parts.parent_anchor(own_id).is_some() {
+                        return None;
+                    }
+                    source_node_ptrs_by_scene_instance
+                        .get(&own_id)
+                        .and_then(|nodes| lookup_named_ptr(nodes, name))
+                        .or_else(|| lookup_named_ptr(&source_node_ptr_by_name, name))
+                        .or_else(|| {
+                            source_object_ptrs_by_scene_instance
+                                .get(&own_id)
+                                .and_then(|objects| lookup_named_ptr(objects, name))
+                        })
+                        .or_else(|| lookup_named_ptr(&source_object_ptr_by_name, name))
+                })
             })
             .or_else(|| {
                 instance
@@ -4566,23 +4557,27 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let mut instance_anchor_data = Vec::new();
     for (anchor_ptr, idx, anchor_parent_ptr, anchor_idprops) in &instance_anchor_entries {
         let instance = &mesh_instances_input[*idx];
+        // A child on a bone of the package skeleton (a rigid item on its
+        // port bone) that no node of that name took: parent it to the bone,
+        // so it follows the pose. With no such bone it hangs on its parent part.
+        let no_node = *anchor_parent_ptr == entity_root_ptr;
+        let root_bone = rigs.root().filter(|_| no_node).and_then(|rig| {
+            instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
+        });
+        let parent_ptr = match parts.parent_anchor(instance.scene_instance_id) {
+            Some(part_anchor) if no_node => part_anchor,
+            _ => *anchor_parent_ptr,
+        };
         let mut object_data = build_empty_object_with_properties(
             &scene_anchor_name(&instance.name),
             instance.position,
             instance.rotation,
             instance.scale,
-            *anchor_parent_ptr,
+            parent_ptr,
             anchor_idprops.as_ref().map(|props| props.root_ptr).unwrap_or(0),
         );
-        // A child on a bone of the package skeleton (a rigid item on its
-        // port bone) that no node of that name took: parent it to the bone,
-        // so it follows the pose.
-        if *anchor_parent_ptr == entity_root_ptr {
-            if let Some((rig, (bone, length))) = rigs.root().and_then(|rig| {
-                instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
-            }) {
-                starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
-            }
+        if let Some((rig, (bone, length))) = root_bone {
+            starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
         }
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
@@ -5122,6 +5117,7 @@ mod scene_rigs;
 pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
+mod part_tree;
 mod face_zones;
 pub(crate) mod decal_host;
 mod decal_host_cut_path;
@@ -5142,6 +5138,8 @@ mod tests_custom_normals;
 mod tests_damaged_blend;
 #[cfg(test)]
 mod tests_mesh_steps;
+#[cfg(test)]
+mod tests_part_tree;
 #[cfg(test)]
 mod tests_rig;
 #[cfg(test)]

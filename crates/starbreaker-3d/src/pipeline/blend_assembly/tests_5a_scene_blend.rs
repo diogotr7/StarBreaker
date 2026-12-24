@@ -2152,7 +2152,7 @@ fn test_create_scene_blend_resolves_parent_mesh_object_by_its_source_name() {
             object(0, "Front_Turret", "turret_left", "turret_left"),
             object(1, "Rear_Turret", "turret_left", "turret_left_001"),
             // A later object of the same entity: "the last object" must not be the parent.
-            object(4, "Rear_Turret", "turret_base", "turret_base"),
+            object(1, "Rear_Turret", "turret_base", "turret_base"),
             gimbal,
             glass,
         ],

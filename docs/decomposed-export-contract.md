@@ -550,7 +550,12 @@ Each `children[]` entry (`scene_instance_json`) carries:
 - `thruster_anim_driver`: authored `SCItemThrusterParams.thrusterAnimDriver`, what drives the engine's nozzle animation (`ThrustWithAfterburner`, `Thrust`, `Velocity`, `ForwardOnlyVelocity`, `Nutcracker`), or null when the item has no such component. Older packages do not have the field; do not infer it from a name.
 - the attachment relationship: `parent_node_name`, `parent_entity_name`,
   `offset_position`, `offset_rotation`, `no_rotation`, `detach_direction`
-  (the port's detach direction in port-local source axes), and `port_flags`
+  (the port's detach direction in port-local source axes), and `port_flags`.
+  `parent_node_name` can name a port that has no node: the port attaches to the
+  part itself. An importer then looks for the node on the parts further up,
+  closest first. With no such node the child hangs on its parent part (the last
+  earlier entry named `parent_entity_name`), or on the package root for a child
+  of the ship. `scene.blend` and the add-on both do this (WOR-3512, WOR-3543).
 - the exporter-resolved transform: `source_transform_basis`,
   `local_transform_sc`, `resolved_no_rotation` (see
   [Transform Fields](#transform-fields))
