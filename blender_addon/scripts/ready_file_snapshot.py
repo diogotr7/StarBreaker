@@ -183,6 +183,8 @@ class Snapshot:
             return self.settings(value, depth=depth + 1) if depth < MAX_DEPTH else None
         if hasattr(value, "to_dict"):
             return {k: self.value(v, depth + 1) for k, v in value.items()}
+        if hasattr(value, "to_list"):  # an array in a custom property has no __iter__
+            return value.to_list()
         if hasattr(value, "__iter__"):
             return [self.value(item, depth + 1) for item in value]
         return str(value)

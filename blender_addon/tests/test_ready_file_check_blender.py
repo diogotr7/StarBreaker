@@ -65,6 +65,12 @@ EXPECTED = {
     "wrong_palette": "nodes/STARBREAKER_PALETTE_<palette outside>",
     "modifier_setting": "objects/hull/modifiers/0/strength",
     "modifier_input": "objects/hull/modifiers/1/",
+    # A paint swap (WOR-3618). The old glow copy differs only in a value two groups deep.
+    "old_glow_copy": "<Glow Colour>/nodes/Emission/inputs/Color/4",
+    "paint_hides": "objects/glow/settings/hide_render",
+    "lamp_blockers": "light_linking/blocker",
+    "paint_registry": "custom/starbreaker_paint_registry/1",
+    "paint_row": "custom/starbreaker_paint_slots_1/1",
     "object_name": "objects/hull.001",
 }
 

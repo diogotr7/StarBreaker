@@ -219,4 +219,5 @@ def main(folder: Path) -> None:
     (folder / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
 
 
-main(Path(sys.argv[sys.argv.index("--") + 1]).resolve())
+if __name__ == "__main__":
+    main(Path(sys.argv[sys.argv.index("--") + 1]).resolve())

@@ -50,6 +50,7 @@ from ..constants import (
     PROP_HAS_POM,
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
+from ..paint_table import is_table_material
 from ..record_utils import (
     _authored_attribute_triplet,
     _optional_float_public_param,
@@ -858,9 +859,12 @@ class BuildersMixin(MaterialBuildMixin):
     def _decal_host_variant_was_issued(self, clone: bpy.types.Material | None, *parts: object) -> bool:
         """True when this import already handed out ``clone`` for these identity parts.
         It is current by construction: a rebuild from the same base gives the same
-        result, and removing it would free a material that earlier objects still use."""
+        result, and removing it would free a material that earlier objects still use.
+        A clone in a paint table is the exporter's and also stays (``paint_table.py``)."""
         if clone is None:
             return False
+        if is_table_material(self, clone):
+            return True
         identity = self._decal_host_variant_identity(*parts)
         if clone.get(PROP_MATERIAL_IDENTITY) != identity:
             return False

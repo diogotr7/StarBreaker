@@ -10,6 +10,14 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   A versioned node group that the exporter also writes belongs in `material_handoff._has_old_group`.
   Ask `exporter_material_is_stale` before you reuse a material that you found by its name: the groups of
   a stale one can be current already, because materials share them (`mark_stale_materials`).
+- **Paint table** (`runtime/paint_table.py`, WOR-3618; format in its module doc). A package root with a
+  table changes its paint by setting object slots and hiding helper objects; the builder is not called. A
+  broken table is an error, never a reason to rebuild. Its materials count as finished whatever their mark or
+  version: code that builds, changes or removes a material that it found by name, identity or a loop over
+  `bpy.data.materials` must skip `is_table_material(importer, material)`. Refresh Materials on such a package
+  does only what the load refresh does; Apply Palette and Livery are refused, because they work in place.
+  Apply Palette changes every material in the file that has `starbreaker_submaterial_json`, used or not, and
+  leaves the identity and palette scope of the paint before on it.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.

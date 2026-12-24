@@ -1,0 +1,370 @@
+"""Swap the paints of small table packages in Blender (WOR-3618). A unittest that runs inside Blender:
+
+``blender -b --factory-startup --python-exit-code 1 --python paint_table_blender_probe.py -- <folder>``
+
+The package is the synthetic ship of ``material_handoff_blender_probe.py``; its table comes from
+``scripts/paint_table_from_addon.py``: the authored paint, ``variant`` with its own ``.mtl`` and
+``other``, which changes colours only. Two helper objects are hidden by a paint. The material
+builder fails in every test that swaps a paint.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import bpy
+
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS.parent), str(TESTS), str(TESTS.parent / "scripts")]
+import material_handoff_blender_probe as ship  # noqa: E402
+import paint_table_from_addon as maker  # noqa: E402
+import starbreaker_addon  # noqa: E402
+from starbreaker_addon import ui  # noqa: E402
+from starbreaker_addon.manifest import PackageBundle  # noqa: E402
+from starbreaker_addon.runtime import package_ops, paint_table  # noqa: E402
+from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+
+FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
+TABLE = FOLDER / "export/Packages/ship/table.blend"
+COLOURS = {"authored": [0.2, 0.4, 0.6], "variant": [0.1, 0.8, 0.1], "other": [0.7, 0.3, 0.1]}
+PAINTS, REGISTRY, ACTIVE = "starbreaker_paints", "starbreaker_paint_registry", "starbreaker_active_paint"
+ROW, HIDDEN, USER = "starbreaker_paint_slots_", "starbreaker_paint_hidden", "starbreaker_paint_user_hidden"
+DONE = {"schema": 1, "materials": 1, "passes": {name: 1 for name in ship.PASSES}}
+
+
+def make_table_file() -> None:
+    scene = ship.fixture(FOLDER / "export")
+    bpy.ops.wm.read_homefile(app_template="")
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    PackageImporter(bpy.context, PackageBundle.load(scene)).import_scene()
+    root, _mesh = ship.package()
+    counts = maker.write_table(root, ["variant", "other"])
+    assert counts["paints"] == ["authored", "variant", "other"], counts
+    assert (counts["materials"], counts["objects"], counts["slots"]) == (6, 1, 2), counts
+    # helper_a: a paint hides it. helper_b: only a paint shows it, as the exporter saves it.
+    for name, hidden in (("helper_a", [0, 1, 0]), ("helper_b", [1, 0, 1])):
+        helper = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+        root.users_collection[0].objects.link(helper)
+        helper.parent = root
+        helper[HIDDEN] = hidden
+        helper.hide_viewport = helper.hide_render = bool(hidden[0])
+    header = json.loads(root[PAINTS])
+    header["objects"] += 2
+    root[PAINTS] = json.dumps(header)
+    root[ship.READY] = json.dumps(DONE)
+    bpy.ops.wm.save_as_mainfile(filepath=str(TABLE))
+
+
+def state(root) -> dict:
+    """All that a swap may change, and what it must leave alone."""
+    objects = [root, *root.children_recursive]
+    return {
+        "slots": {o.name: [(s.link, s.material and s.material.name) for s in o.material_slots] for o in objects},
+        "hidden": {o.name: (o.hide_viewport, o.hide_render, o.hide_get(), list(o.get(USER, []))) for o in objects},
+        "root": {key: str(root.get(key)) for key in (ACTIVE, "starbreaker_palette_id", PAINTS)},
+        "materials": {m.name: maker.digest(m) for m in bpy.data.materials},
+    }
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        bpy.ops.wm.open_mainfile(filepath=str(TABLE))
+        self.root, self.mesh = ship.package()
+        self.a, self.b = bpy.data.objects["helper_a"], bpy.data.objects["helper_b"]
+
+    def no_builder(self) -> None:
+        for name in ("__init__", "rebuild_object_materials", "_build_managed_material"):
+            patch = mock.patch.object(PackageImporter, name, side_effect=AssertionError("the builder was called"))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def swap(self, paint: str, root=None) -> int:
+        return package_ops.apply_paint_to_package_root(bpy.context, root or self.root, paint)
+
+    def colours(self, mesh=None) -> list:
+        return [slot["colour"] for slot in ship.slots(mesh or self.mesh)]
+
+
+class SwapTests(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.no_builder()
+
+    def test_each_paint_and_the_way_back(self) -> None:
+        start = state(self.root)
+        materials = start["materials"]
+        self.assertEqual(self.colours(), [COLOURS["authored"]] * 2)
+        for paint in ("variant", "other", "authored"):
+            with self.subTest(paint=paint):
+                self.assertEqual(self.swap(paint), 2)
+                self.assertEqual(self.colours(), [COLOURS[paint]] * 2)
+                self.assertEqual((self.root[ACTIVE], self.root["starbreaker_palette_id"]), (paint, paint))
+                self.assertEqual(state(self.root)["materials"], materials, "a swap changes no material")
+        self.assertEqual(state(self.root), start)
+        self.assertEqual(self.swap("authored"), 0)
+
+    def test_a_swap_needs_no_package_folder(self) -> None:
+        self.root["starbreaker_scene_path"] = "/nowhere/scene.json"
+        self.assertEqual(self.swap("variant"), 2)
+
+    def test_a_paint_shows_and_hides_its_helpers(self) -> None:
+        shown = lambda: [not (o.hide_viewport or o.hide_render) for o in (self.a, self.b)]  # noqa: E731
+        self.assertEqual(shown(), [True, False])
+        self.swap("variant")
+        self.assertEqual(shown(), [False, True])
+        self.swap("other")
+        self.assertEqual(shown(), [True, False])
+
+    def test_a_part_that_the_user_hid_stays_hidden(self) -> None:
+        self.a.hide_render = True
+        self.a.hide_set(True)
+        for paint in ("variant", "other", "authored", "variant", "authored"):
+            self.swap(paint)
+            self.assertTrue(self.a.hide_get(), paint)
+            self.assertTrue(self.a.hide_render, paint)
+            self.assertEqual(self.a.hide_viewport, paint == "variant", paint)
+        self.assertNotIn(USER, self.a)
+
+    def test_the_hide_state_of_the_user_survives_a_saved_file(self) -> None:
+        self.a.hide_viewport = True
+        self.swap("variant")
+        path = FOLDER / "hidden.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(path))
+        bpy.ops.wm.open_mainfile(filepath=str(path))
+        self.root, self.mesh = ship.package()
+        self.swap("other")
+        helper = bpy.data.objects["helper_a"]
+        self.assertEqual((helper.hide_viewport, helper.hide_render), (True, False))
+
+    def test_hidden_paints_survive_clean_up_save_and_open(self) -> None:
+        path = FOLDER / "purged.blend"
+        for _ in range(2):
+            bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+            bpy.ops.wm.save_as_mainfile(filepath=str(path))
+            bpy.ops.wm.open_mainfile(filepath=str(path))
+        self.root, self.mesh = ship.package()
+        for paint, colour in COLOURS.items():
+            self.swap(paint)
+            self.assertEqual(self.colours(), [colour] * 2)
+
+    def test_a_damaged_table_changes_nothing(self) -> None:
+        header = json.loads(self.root[PAINTS])
+
+        def paints(**changes):
+            self.root[PAINTS] = json.dumps({**header, **changes})
+
+        def extra_material():
+            self.root[REGISTRY]["1"] = bpy.data.materials.new("not built")
+            self.root[REGISTRY]["1"].node_tree.nodes.clear()
+
+        def shared_slot():
+            self.mesh.material_slots[0].link = "DATA"
+
+        faults = {
+            "text": lambda: self.root.__setitem__(PAINTS, "{"),
+            "no list": lambda: self.root.pop(PAINTS),
+            "version": lambda: paints(schema=2),
+            "no paint": lambda: paints(paints=[]),
+            "no name": lambda: paints(paints=[{"id": "authored"}]),
+            "same id": lambda: paints(paints=[header["paints"][0]] * 3),
+            "a paint too few": lambda: paints(paints=header["paints"][:2]),
+            "a paint too many": lambda: paints(paints=[*header["paints"], {"id": "x", "name": "x", "authored": False}]),
+            "active": lambda: self.root.__setitem__(ACTIVE, "gone"),
+            "no active": lambda: self.root.pop(ACTIVE),
+            "no registry": lambda: self.root.pop(REGISTRY),
+            "one material missing": lambda: self.root[REGISTRY].pop("3"),
+            "material not built": extra_material,
+            "row missing": lambda: self.mesh.pop(ROW + "2"),
+            "row short": lambda: self.mesh.__setitem__(ROW + "2", [0]),
+            "row number": lambda: self.mesh.__setitem__(ROW + "2", [0, 77]),
+            "row text": lambda: self.mesh.__setitem__(ROW + "2", "0,1"),
+            "all rows of an object": lambda: [self.mesh.pop(ROW + str(n)) for n in range(3)],
+            "slot of the mesh": shared_slot,
+            "hidden short": lambda: self.b.__setitem__(HIDDEN, [0, 1]),
+            "hidden value": lambda: self.b.__setitem__(HIDDEN, [0, 1, 2]),
+            "helper deleted": lambda: bpy.data.objects.remove(self.b),
+        }
+        for name, damage in faults.items():
+            with self.subTest(fault=name):
+                Case.setUp(self)
+                damage()
+                before = state(self.root)
+                with self.assertRaisesRegex(paint_table.PaintTableError, "damaged.*Nothing was changed"):
+                    self.swap("variant")
+                self.assertEqual(state(self.root), before)
+
+    def test_a_paint_that_is_not_in_the_list(self) -> None:
+        before = state(self.root)
+        with self.assertRaisesRegex(RuntimeError, "no paint 'gold'"):
+            self.swap("gold")
+        self.assertEqual(state(self.root), before)
+
+    def test_a_failure_halfway_puts_the_old_paint_back(self) -> None:
+        self.a.hide_render = True
+        before = state(self.root)
+        real, seen = paint_table._Changes._write, []
+
+        def fail_at_the_end(owner, name, value):
+            if name == ACTIVE and not seen:
+                seen.append(state(self.root))
+                raise RuntimeError("synthetic")
+            real(owner, name, value)
+
+        with mock.patch.object(paint_table._Changes, "_write", staticmethod(fail_at_the_end)):
+            with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                self.swap("variant")
+        self.assertNotEqual(seen[0]["slots"], before["slots"], "it failed after the slots were set")
+        self.assertNotEqual(seen[0]["hidden"], before["hidden"])
+        self.assertEqual(state(self.root), before)
+
+    def test_a_duplicate_of_a_part_follows_the_paint(self) -> None:
+        copy = self.mesh.copy()
+        self.mesh.users_collection[0].objects.link(copy)
+        self.assertEqual(self.swap("variant"), 4)
+        self.assertEqual(self.colours(copy), [COLOURS["variant"]] * 2)
+
+    def test_palette_and_livery_are_refused(self) -> None:
+        before = state(self.root)
+        for change in (package_ops.apply_palette_to_package_root, package_ops.apply_livery_to_package_root):
+            with self.assertRaisesRegex(RuntimeError, "Use Apply Paint"):
+                change(bpy.context, self.root, "other")
+        self.assertEqual(state(self.root), before)
+
+
+class OperatorTests(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.no_builder()
+        bpy.context.view_layer.objects.active = self.mesh
+
+    def test_the_list_comes_from_the_table(self) -> None:
+        self.root["starbreaker_scene_path"] = "/nowhere/scene.json"
+        self.assertEqual([item[0] for item in ui._paint_items(None, bpy.context)], ["authored", "other", "variant"])
+        self.root[PAINTS] = "{"
+        self.assertEqual([item[0] for item in ui._paint_items(None, bpy.context)], [""])
+        with self.assertRaisesRegex(RuntimeError, "paint list cannot be read"):
+            bpy.ops.starbreaker.apply_paint("INVOKE_DEFAULT")
+
+    def test_the_operator_swaps_and_reports_a_damaged_table(self) -> None:
+        self.assertEqual(bpy.ops.starbreaker.apply_paint(paint_id="variant"), {"FINISHED"})
+        self.assertEqual(self.colours(), [COLOURS["variant"]] * 2)
+        self.mesh.pop(ROW + "0")
+        with self.assertRaisesRegex(RuntimeError, "damaged"):
+            bpy.ops.starbreaker.apply_paint(paint_id="authored")
+        self.assertEqual(self.colours(), [COLOURS["variant"]] * 2)
+
+    def test_two_copies_of_one_ship_and_undo(self) -> None:
+        bpy.ops.wm.read_homefile(use_empty=True)
+        bpy.context.preferences.edit.use_global_undo = True
+        for _ in range(2):
+            before = set(bpy.data.objects)
+            with bpy.data.libraries.load(str(TABLE), link=False) as (source, target):
+                target.objects = list(source.objects)
+            for obj in set(bpy.data.objects) - before:
+                bpy.context.scene.collection.objects.link(obj)
+        roots = sorted(o.name for o in bpy.data.objects if o.get("starbreaker_package_root"))
+        self.assertEqual(len(roots), 2)
+
+        def look():
+            return [state(bpy.data.objects[name]) for name in roots]
+
+        def meshes(root):
+            return next(o for o in root.children_recursive if o.type == "MESH" and o.get(ship.SIDECAR))
+
+        registries = [set(bpy.data.objects[name][REGISTRY].values()) for name in roots]
+        self.assertFalse(registries[0] & registries[1], "each copy has its own materials")
+        start = look()
+        bpy.context.view_layer.objects.active = bpy.data.objects[roots[0]]
+        bpy.context.view_layer.update()
+        bpy.ops.ed.undo_push(message="start")
+        self.assertEqual(bpy.ops.starbreaker.apply_paint("EXEC_DEFAULT", True, paint_id="variant"), {"FINISHED"})
+        swapped = look()
+        self.assertEqual(self.colours(meshes(bpy.data.objects[roots[0]])), [COLOURS["variant"]] * 2)
+        self.assertEqual(swapped[1], start[1])
+        bpy.ops.ed.undo()
+        self.assertEqual(look(), start, "one undo step puts everything back")
+        bpy.ops.ed.redo()
+        self.assertEqual(look(), swapped)
+
+
+class LoadTests(Case):
+    """The refresh after a file is opened, as the load timer does it."""
+
+    def age(self) -> dict:
+        """An older exporter wrote every paint material, and one closing pass is open."""
+        for material in self.root[REGISTRY].values():
+            material[ship.WRITER] = "exporter:0"
+        ready = json.loads(self.root[ship.READY])
+        del ready["passes"]["transparent_depth"]
+        self.root[ship.READY] = json.dumps(ready)
+        return state(self.root)
+
+    def load(self) -> int:
+        dirty = package_ops.dirty_package_material_objects(self.root)
+        return package_ops.refresh_materials_for_package_root(
+            bpy.context, self.root, only_unloaded=True, target_objects=dirty)
+
+    def test_a_complete_table_file_needs_nothing(self) -> None:
+        self.assertFalse(package_ops.package_root_needs_material_refresh(self.root))
+
+    def test_an_open_pass_runs_and_no_paint_material_is_built(self) -> None:
+        for paint in COLOURS:
+            with self.subTest(paint=paint):
+                Case.setUp(self)
+                self.swap(paint)
+                before = self.age()
+                self.assertTrue(package_ops.package_root_needs_material_refresh(self.root))
+                self.assertEqual(package_ops.dirty_package_material_objects(self.root), [])
+                with mock.patch.object(PackageImporter, "_build_managed_material", side_effect=AssertionError("built")):
+                    self.assertEqual(self.load(), 0)
+                self.assertEqual(state(self.root), before)
+                self.assertIn("transparent_depth", json.loads(self.root[ship.READY])["passes"])
+
+    def test_an_unbuilt_part_beside_the_table_is_built_and_the_table_stays(self) -> None:
+        self.age()
+        part = self.mesh.copy()
+        self.mesh.users_collection[0].objects.link(part)
+        for number in range(3):
+            del part[f"{ROW}{number}"]
+        for index, name in enumerate(("hull", "trim")):
+            part.material_slots[index].material = bpy.data.materials.new(f"ship:{name}")
+            part.material_slots[index].material.node_tree.nodes.clear()
+        kept = {m.name: (maker.digest(m), m.get(ship.WRITER)) for m in self.root[REGISTRY].values()}
+        self.assertEqual(package_ops.dirty_package_material_objects(self.root), [part])
+        self.load()
+        self.assertEqual(self.colours(part), [COLOURS["authored"]] * 2)
+        self.assertEqual({m.name: (maker.digest(m), m.get(ship.WRITER)) for m in self.root[REGISTRY].values()}, kept)
+        self.no_builder()
+        self.assertEqual(self.swap("other"), 2)
+        self.assertEqual(self.colours(), [COLOURS["other"]] * 2)
+
+    def test_refresh_materials_builds_no_paint_material(self) -> None:
+        self.swap("variant")
+        before = state(self.root)
+        with mock.patch.object(PackageImporter, "_build_managed_material", side_effect=AssertionError("built")):
+            package_ops.refresh_materials_for_package_root(bpy.context, self.root, "variant")
+        self.assertEqual(state(self.root), before)
+
+
+class NoTableTests(Case):
+    def test_a_package_with_no_table_goes_the_way_of_today(self) -> None:
+        for prop in (PAINTS, REGISTRY, ACTIVE):
+            del self.root[prop]
+        with mock.patch.object(PackageImporter, "rebuild_object_materials", autospec=True,
+                               side_effect=PackageImporter.rebuild_object_materials) as rebuild:
+            self.swap("variant")
+        self.assertTrue(rebuild.called)
+        self.assertEqual(self.colours(), [COLOURS["variant"]] * 2)
+
+
+if __name__ == "__main__":
+    starbreaker_addon.register()
+    make_table_file()
+    result = unittest.main(argv=["paint_table"], exit=False, verbosity=2).result
+    (FOLDER / "result.json").write_text(json.dumps({"run": result.testsRun, "good": result.wasSuccessful()}))
+    if not result.wasSuccessful():
+        raise SystemExit(1)

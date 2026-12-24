@@ -115,3 +115,4 @@ from .package_ops import (
     solo_animation_instance,
     update_animation_instance_start_frame,
 )
+from .paint_table import active_paint_id, has_paint_table, paint_list

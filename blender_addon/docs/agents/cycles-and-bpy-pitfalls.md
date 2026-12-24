@@ -93,3 +93,5 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   (`runtime/view_exposure.meter_render`, WOR-2602). Each F12 render without
   `render.use_persistent_data` syncs the whole scene again (~3 s on Aurora); with it a repeat
   render is ~0.02 s and still reads a changed scene property through a `VIEW_LAYER` Attribute node.
+- A list of numbers in a custom property reads back as an `IDPropertyArray`: it has `__len__` and `to_list`,
+  but `hasattr(value, "__iter__")` is False. Test for `to_list` (WOR-3618: the ready-file check missed them all).

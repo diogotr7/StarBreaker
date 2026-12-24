@@ -164,6 +164,7 @@ def build(faces=((0, 1, 2, 3), (1, 4, 5, 2))) -> None:
     add_modifiers(hull)
     add_fade_driver(lamp)
     add_package_passes(hull, lamp)
+    add_paints(hull, paint, metal)
 
 
 def add_package_passes(hull, lamp) -> None:
@@ -176,6 +177,47 @@ def add_package_passes(hull, lamp) -> None:
     decal["starbreaker_decal_projector"] = "0.projector"
     decal.parent = hull
     bpy.context.scene.collection.objects.link(decal)
+
+
+def glow_material(colour):
+    """A glow whose colour is two groups deep, as a copy of a hull material has it."""
+    inner = bpy.data.node_groups.new("Glow Colour", "ShaderNodeTree")
+    outer = bpy.data.node_groups.new("Glow Host", "ShaderNodeTree")
+    for tree in (inner, outer):
+        tree.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    shader = inner.nodes.new("ShaderNodeEmission")
+    shader.inputs["Color"].default_value = colour
+    call = outer.nodes.new("ShaderNodeGroup")
+    call.node_tree = inner
+    for tree, node in ((inner, shader), (outer, call)):
+        tree.links.new(node.outputs[0], tree.nodes.new("NodeGroupOutput").inputs[0])
+    block = bpy.data.materials.new("Glow")
+    block.use_nodes = True
+    block.node_tree.nodes.clear()
+    use = block.node_tree.nodes.new("ShaderNodeGroup")
+    use.node_tree = outer
+    block.node_tree.links.new(use.outputs[0], block.node_tree.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+    return block
+
+
+def add_paints(hull, paint, metal) -> None:
+    """A paint table, and a helper with a copied glow material (WOR-3618)."""
+    hull["starbreaker_paint_registry"] = {"0": paint, "1": metal}
+    hull["starbreaker_paint_slots_0"], hull["starbreaker_paint_slots_1"] = [0, 1], [1, 1]
+    mesh = bpy.data.meshes.new("glow")
+    mesh.materials.append(glow_material((0.1, 0.8, 0.1, 1.0)))
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("glow", mesh))
+
+
+def keep_old_glow_copy():
+    """The helper still has the glow of the paint before: only a value two groups deep differs."""
+    new = bpy.data.meshes["glow"].materials[0]
+    trees = [new.node_tree.nodes["Group"].node_tree]
+    trees.append(trees[0].nodes["Group"].node_tree)
+    bpy.data.meshes["glow"].materials[0] = glow_material((0.2, 0.4, 0.6, 1.0))
+    bpy.data.materials.remove(new)
+    for tree in trees:
+        bpy.data.node_groups.remove(tree)
 
 
 def lose_room():  # the mark of a lamp outside every room
@@ -305,6 +347,13 @@ FAULTS = {
     "wrong_palette": wrong_palette,
     "modifier_setting": edit("D.objects['hull'].modifiers['Offset'].strength", 0.1),
     "modifier_input": set_node_input,
+    "old_glow_copy": keep_old_glow_copy,
+    "paint_hides": edit("D.objects['glow'].hide_render", True),
+    "lamp_blockers": lambda: setattr(
+        bpy.data.objects["lamp"].light_linking, "blocker_collection", bpy.data.collections["SB Area room"]),
+    "paint_registry": lambda: bpy.data.objects["hull"]["starbreaker_paint_registry"].update(
+        {"1": bpy.data.materials["Paint"]}),
+    "paint_row": edit("D.objects['hull']['starbreaker_paint_slots_1']", [1, 0]),
     "object_name": edit("D.objects['hull'].name", "hull.001"),
 }
 

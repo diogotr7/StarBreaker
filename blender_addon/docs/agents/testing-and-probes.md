@@ -102,6 +102,10 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   `--require probes,fog` also fails a file that has none of a feature (the report prints the counts).
   Run it through `aqua-slot run blender`. `tests/test_ready_file_check_blender.py` proves that it
   catches each fault; a new kind of saved state needs a fault there and a row in `EXPECTED`.
+- Paint table test file (WOR-3618): `scripts/paint_table_from_addon.py -- <finished.blend> <out.blend>
+  [paint id ...]` writes the table of `runtime/paint_table.py` from the add-on's own materials.
+  `tests/paint_table_blender_probe.py` is a unittest that runs inside Blender. Refresh a source file that an
+  older add-on saved first: the first build changes its shared groups and unlinks every copied material.
 - Test set of the ready-file check (WOR-3339): `scripts/ready_file_test_set.py` makes the reference
   files again and checks them, in one command. Run it after a change to the exporter or the add-on
   (from the repo root; `Me.chf`, a saved character, must be in the folder):

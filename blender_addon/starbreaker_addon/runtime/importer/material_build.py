@@ -19,6 +19,7 @@ from ..constants import (
     PROP_HAS_POM, PROP_MATERIAL_WRITER, SURFACE_SHADER_MODE_PRINCIPLED,
 )
 from ..material_handoff import mark_stale_materials
+from ..paint_table import is_table_material
 from ..package_ops import _string_prop
 from .missing_data import hidden_when_untranslated
 from ..node_utils import _refresh_group_node_sockets, _output_socket
@@ -51,7 +52,7 @@ class MaterialBuildMixin:
         palette_key = palette.id if palette is not None else "none"
         if not getattr(self, "_stale_materials_marked", False):
             # Once, before this importer's first build changes a shared group (material_handoff.py).
-            mark_stale_materials(bpy.data.materials)
+            mark_stale_materials(m for m in bpy.data.materials if not is_table_material(self, m))
             self._stale_materials_marked = True
         material.use_nodes = True
         material.pop(PROP_MATERIAL_WRITER, None)  # no longer the exporter's (material_handoff.py)

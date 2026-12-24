@@ -57,6 +57,7 @@ from ..constants import (
     STORED_VALUES_IMAGE_SUFFIX,
 )
 from ..node_utils import _output_socket
+from ..paint_table import is_table_material
 from ..record_utils import (
     _submaterial_texture_reference,
 )
@@ -185,6 +186,9 @@ class MaterialsMixin:
             self.material_identity_index.pop(cache_key, None)
 
         reusable = self._reusable_material(sidecar_path, sidecar, submaterial, palette, palette_scope, cache_key)
+        if is_table_material(self, reusable):
+            self.material_cache[cache_key] = self.material_identity_index[cache_key] = reusable
+            return reusable
         if reusable is not None:
             reusable, localized_copy = self._local_editable_material(reusable, cache_key)
             existing_identity = reusable.get(PROP_MATERIAL_IDENTITY)

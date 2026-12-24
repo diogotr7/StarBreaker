@@ -298,6 +298,13 @@ PROP_IMAGE_NO_IMAGE = "starbreaker_render_target_no_image"
 # the steps that the exporter finished (``material_handoff.py``, WOR-3217).
 PROP_MATERIAL_WRITER = "starbreaker_material_writer"
 PROP_PACKAGE_READY = "starbreaker_ready"
+# The paint table that the exporter writes; what each one holds: ``paint_table.py`` (WOR-3618).
+PROP_PAINTS = "starbreaker_paints"
+PROP_PAINT_REGISTRY = "starbreaker_paint_registry"
+PROP_ACTIVE_PAINT = "starbreaker_active_paint"
+PROP_PAINT_SLOTS_PREFIX = "starbreaker_paint_slots_"
+PROP_PAINT_HIDDEN = "starbreaker_paint_hidden"
+PROP_PAINT_USER_HIDDEN = "starbreaker_paint_user_hidden"
 # On a package root: JSON report of the last material build (see ``translation_report``).
 PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
 # On a package root: JSON, by material name: the palette finish parts that the material

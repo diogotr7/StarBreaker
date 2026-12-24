@@ -26,6 +26,7 @@ from ..container_scope import container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
 from ..material_handoff import is_finished_material
+from ..paint_table import is_table_material, table_materials
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
 from ..render_rule import match_viewport_denoise
 
@@ -139,6 +140,8 @@ class OrchestrationMixin:
         self.runtime_shared_groups_ready = False
         # The load refresh sets it: keep the slots that the exporter finished (material_handoff.py).
         self.keep_finished_slots = False
+        # Finished whatever their version, in a slot or not: never built, changed or removed.
+        self.table_materials = table_materials(bpy.data.objects)
         self.material_identity_cache: dict[tuple[str, int, str, str], str] = {}
         self.material_identity_index: dict[str, bpy.types.Material] = {}
         self.material_identity_index_ready = False
@@ -767,7 +770,8 @@ class OrchestrationMixin:
         elif callable(getattr(obj, "get", None)):
             clear_pilot_view_mark(obj)
         finished_slots = (
-            {index for index, slot in enumerate(obj.material_slots) if is_finished_material(slot.material)}
+            {index for index, slot in enumerate(obj.material_slots)
+             if is_table_material(self, slot.material) or is_finished_material(slot.material)}
             if getattr(self, "keep_finished_slots", False)
             else set()
         )
@@ -979,7 +983,7 @@ class OrchestrationMixin:
         for material in bpy.data.materials:
             if material.node_tree is None or material.name in container_only:
                 continue
-            if not material.get(PROP_SUBMATERIAL_JSON):
+            if not material.get(PROP_SUBMATERIAL_JSON) or is_table_material(self, material):
                 continue
             if allowed_sidecars is not None:
                 mat_sidecar = _string_prop(material, PROP_MATERIAL_SIDECAR)

@@ -77,6 +77,7 @@ from .material_handoff import (
     set_steps_finished,
     steps_to_run,
 )
+from .paint_table import apply_paint_from_table, has_paint_table, table_materials
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .snap_skin import apply_snap_skin_pose, restore_snap_rig_state
 from .validators import (
@@ -383,13 +384,16 @@ def iter_refresh_materials_for_package_root(
     the package-wide passes still run, so the rebuilt part is consistent.
 
     ``only_unloaded`` is the load refresh: it keeps the slots and skips the closing
-    passes that the exporter finished (``material_handoff.py``, WOR-3217).
+    passes that the exporter finished (``material_handoff.py``, WOR-3217). A package with a
+    paint table is always refreshed that way: its materials are the exporter's (``paint_table.py``).
     """
     from .importer import PackageImporter
 
+    only_unloaded = only_unloaded or has_paint_table(package_root)
     package = _load_package_from_root(package_root)
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     importer.keep_finished_slots = only_unloaded
+    in_table = table_materials([package_root])
     applied = 0
     needs_view_layer_update = False
     sidecar_cache: dict[str, Any] = {}
@@ -409,7 +413,7 @@ def iter_refresh_materials_for_package_root(
         if sidecar_path is None:
             continue
         sidecar = _material_refresh_sidecar(package, sidecar_cache, sidecar_path)
-        dirty = not only_unloaded or _object_needs_material_refresh(obj, sidecar)
+        dirty = not only_unloaded or _object_needs_material_refresh(obj, sidecar, in_table)
         if target_objects is None and not dirty and not visit_all:
             continue
         # An object with no empty slot keeps its palette: only its bindings are done.
@@ -812,6 +816,7 @@ def dirty_package_material_objects(
     limit: int | None = None,
 ) -> list[bpy.types.Object]:
     package: PackageBundle | None = None
+    in_table = table_materials([package_root])
     sidecar_cache: dict[str, Any] = {}
     dirty_objects: list[bpy.types.Object] = []
     for obj in _iter_package_objects(package_root):
@@ -823,7 +828,7 @@ def dirty_package_material_objects(
         if package is None:
             package = _load_package_from_root(package_root)
         sidecar = _material_refresh_sidecar(package, sidecar_cache, sidecar_path)
-        if _object_needs_material_refresh(obj, sidecar):
+        if _object_needs_material_refresh(obj, sidecar, in_table):
             dirty_objects.append(obj)
             if limit is not None and len(dirty_objects) >= limit:
                 break
@@ -848,13 +853,18 @@ def _material_slot_needs_refresh(material: Any) -> bool:
     return False
 
 
-def _object_needs_material_refresh(obj: bpy.types.Object, sidecar: Any) -> bool:
+def _object_needs_material_refresh(
+    obj: bpy.types.Object, sidecar: Any, in_table: frozenset[int] = frozenset()
+) -> bool:
+    """``in_table``: the materials of the paint table, which count as finished (``paint_table.py``)."""
     material_slots = getattr(obj, "material_slots", ())
     if len(material_slots) == 0:
         return _sidecar_has_submaterial_index(sidecar, 0)
     for slot_index, slot in enumerate(material_slots):
         material = getattr(slot, "material", None)
-        if material is None or not _material_slot_needs_refresh(material):
+        if material is None or (in_table and material.as_pointer() in in_table):
+            continue
+        if not _material_slot_needs_refresh(material):
             continue
         if _material_slot_can_refresh(obj, slot_index, material, sidecar):
             return True
@@ -1001,9 +1011,16 @@ def dump_selected_metadata(context: bpy.types.Context) -> list[str]:
     return text_names
 
 
+def _refuse_with_paint_table(package_root: bpy.types.Object, what: str) -> None:
+    """A palette or livery change rewrites materials in place, also the ones of hidden paints."""
+    if has_paint_table(package_root):
+        raise RuntimeError(f"{what} does not work on this package: its paints are in the file. Use Apply Paint")
+
+
 def apply_palette_to_package_root(context: bpy.types.Context, package_root: bpy.types.Object, palette_id: str) -> int:
     from .importer import PackageImporter
 
+    _refuse_with_paint_table(package_root, "Apply Palette")
     package = _load_package_from_root(package_root)
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
@@ -1013,7 +1030,8 @@ def apply_palette_to_package_root(context: bpy.types.Context, package_root: bpy.
 def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.types.Object, palette_id: str) -> int:
     """Switch to the paint variant whose palette_id matches, rebuilding exterior
     materials from the variant's material sidecar when it differs from the
-    current one.
+    current one. A package with a paint table takes the paint from there and
+    builds nothing (``paint_table.py``).
 
     Falls back to a fast palette-only update when no matching paint variant is
     found or when the variant does not carry a different material sidecar.
@@ -1043,6 +1061,8 @@ def iter_apply_paint_to_package_root(
     rebuild. So when ``should_stop`` returns True, applying the paint again
     takes the rebuild path and rebuilds every object not rebuilt yet.
     """
+    if has_paint_table(package_root):
+        return apply_paint_from_table(context, package_root, palette_id)
     from .importer import PackageImporter
 
     package = _load_package_from_root(package_root)
@@ -1120,6 +1140,7 @@ def iter_apply_paint_to_package_root(
 def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.types.Object, livery_id: str) -> int:
     from .importer import PackageImporter
 
+    _refuse_with_paint_table(package_root, "Apply Livery")
     package = _load_package_from_root(package_root)
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     applied = 0

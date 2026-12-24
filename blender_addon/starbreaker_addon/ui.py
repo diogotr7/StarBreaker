@@ -58,7 +58,10 @@ from .runtime import (
     apply_shared_glow_to_package_root,
     apply_light_state,
     apply_livery_to_selected_package,
+    active_paint_id,
     apply_paint_to_selected_package,
+    has_paint_table,
+    paint_list,
     iter_apply_paint_to_package_root,
     apply_palette_to_selected_package,
     available_package_animation_items,
@@ -771,6 +774,14 @@ def _palette_display_name(palette_id: str, source_name: str | None, display_name
 
 def _paint_items(_: bpy.types.Operator, context: bpy.types.Context) -> list[tuple[str, str, str]]:
     global _PAINT_ITEMS_CACHE
+    package_root = _package_root_from_context(context)
+    if package_root is not None and has_paint_table(package_root):
+        try:
+            rows = [(p.id, p.name or p.id, "As exported" if p.authored else p.id) for p in paint_list(package_root)]
+        except RuntimeError as error:
+            rows = [("", "Damaged paint table", str(error))]
+        _PAINT_ITEMS_CACHE = sorted(rows, key=lambda item: item[1])
+        return _PAINT_ITEMS_CACHE
     package = _selected_package(context)
     if package is None:
         _PAINT_ITEMS_CACHE = [("", "No imported package", "Import a StarBreaker package first")]
@@ -916,6 +927,16 @@ class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
         return find_package_root(context.active_object) is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
+        package_root = find_package_root(context.active_object)
+        if package_root is not None and has_paint_table(package_root):
+            # Quick and in one call, so it is one undo step (runtime/paint_table.py).
+            try:
+                slots = apply_paint_to_selected_package(context, self.paint_id)
+            except RuntimeError as error:
+                self.report({"ERROR"}, str(error))
+                return {"CANCELLED"}
+            self.report({"INFO"}, f"Applied paint {self.paint_id} ({slots} material slots)")
+            return {"FINISHED"}
         if not self.paint_id:
             self.report({"ERROR"}, "No paint selected")
             return {"CANCELLED"}
@@ -924,7 +945,6 @@ class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
             apply_paint_to_selected_package(context, self.paint_id)
             self.report({"INFO"}, f"Applied paint {self.paint_id}")
             return {"FINISHED"}
-        package_root = find_package_root(context.active_object)
         if package_root is None:
             self.report({"ERROR"}, "Select an imported StarBreaker object first")
             return {"CANCELLED"}
@@ -947,6 +967,8 @@ class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
         if not self.paint_id:
             package_root = _package_root_from_context(context)
             current_palette_id = package_root.get(PROP_PALETTE_ID, "") if package_root is not None else ""
+            if package_root is not None and has_paint_table(package_root):
+                current_palette_id = active_paint_id(package_root)
             item_ids = _paint_items(self, context)
             valid_ids = {item_id for item_id, _, _ in item_ids if item_id}
             selected_paint_id = ""
@@ -955,6 +977,8 @@ class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
             else:
                 selected_paint_id = _first_valid_item_id(item_ids)
             if not selected_paint_id:
+                if package_root is not None and has_paint_table(package_root):
+                    return self.execute(context)  # says what is wrong with the table
                 self.report({"ERROR"}, "No paint options are available for this package")
                 return {"CANCELLED"}
             self.paint_id = selected_paint_id
