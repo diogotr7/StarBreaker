@@ -78,6 +78,7 @@ from .glow_surfaces import GlowSurfacesMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
 from .missing_data import submaterial_for_ui_object
+from .part_tree import PlacedPart
 from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
@@ -598,14 +599,26 @@ class OrchestrationMixin:
         import_entity_lights(self, self.package.scene.root_entity, root_anchor, root_nodes)
         root_anchor.parent = package_root
         scene_root_parent = self._scene_root_parent(root_nodes) or package_root
+        # The last part of each name: a child follows its own parent in scene.json.
+        parts = {self.package.scene.root_entity.entity_name: PlacedPart(self._index_nodes(root_nodes), None)}
 
         for child in self.package.scene.children:
             self._advance_progress(f"Importing {child.entity_name}")
             parent_node = None
             if child.parent_entity_name:
                 parent_node = self.node_index_by_entity_name.get(child.parent_entity_name, {}).get(child.parent_node_name or "")
-            anchor, child_nodes = self.instantiate_scene_instance(child, parent=scene_root_parent, parent_node=parent_node)
-            self.node_index_by_entity_name.setdefault(child.entity_name, {}).update(self._index_nodes(child_nodes))
+            parent_part = parts.get(child.parent_entity_name)
+            on_part = False
+            if parent_node is None and parent_part is not None:
+                parent_node, on_part = parent_part.fallback_parent(child.parent_node_name or "")
+            anchor, child_nodes = self.instantiate_scene_instance(
+                child, parent=scene_root_parent, parent_node=parent_node, keep_gltf_frame=on_part
+            )
+            child_index = self._index_nodes(child_nodes)
+            self.node_index_by_entity_name.setdefault(child.entity_name, {}).update(child_index)
+            parts[child.entity_name] = PlacedPart(
+                child_index, self._scene_root_parent(child_nodes) or anchor, parent_part
+            )
             import_entity_lights(self, child, anchor, child_nodes)
 
         for interior_index, interior in enumerate(self.package.scene.interiors):
@@ -993,7 +1006,13 @@ class OrchestrationMixin:
         record: SceneInstanceRecord,
         parent: bpy.types.Object,
         parent_node: bpy.types.Object | None = None,
+        keep_gltf_frame: bool = False,
     ) -> tuple[bpy.types.Object, list[bpy.types.Object]]:
+        """Place ``record`` under ``parent_node`` (else ``parent``).
+
+        ``keep_gltf_frame``: ``parent_node`` is the frame of the parent part's own nodes,
+        so the template must not add its axis conversion a second time.
+        """
         # If a previous instantiate_template deferred a view_layer.update(),
         # flush it now — we may be about to read ``parent_node.matrix_world``.
         if parent_node is not None:
@@ -1051,7 +1070,7 @@ class OrchestrationMixin:
         # instances and entities attached to identity-rotation body parts
         # (e.g. ``RSI_Scorpius.001``) keep the original guard so the wrapper
         # composes correctly with offset_rotation-driven anchor placements.
-        force_neutralize = False
+        force_neutralize = keep_gltf_frame
         if parent_node is not None:
             parent_local_quat = parent_node.matrix_basis.to_quaternion()
             # Identity quat (within tolerance) means no extra parent-frame rotation.
