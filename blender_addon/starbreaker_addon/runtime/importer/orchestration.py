@@ -78,7 +78,7 @@ from .glow_surfaces import GlowSurfacesMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
 from .missing_data import submaterial_for_ui_object
-from .part_tree import PlacedPart, find_node
+from .part_tree import PlacedPart, find_node, missile_without_offset
 from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
@@ -616,6 +616,12 @@ class OrchestrationMixin:
             anchor, child_nodes = self.instantiate_scene_instance(
                 child, parent=scene_root_parent, parent_node=parent_node, keep_gltf_frame=on_part
             )
+            if on_part and missile_without_offset(child):
+                self._hide_objects([anchor, *child_nodes])
+                print(
+                    f"StarBreaker: missile {child.entity_name} not shown: rack {child.parent_entity_name} "
+                    f"has no node for port {child.parent_node_name} and the port has no offset"
+                )
             child_index = self._index_nodes(child_nodes)
             self.node_index_by_entity_name.setdefault(child.entity_name, {}).update(child_index)
             parts[child.entity_name] = PlacedPart(
@@ -1626,10 +1632,15 @@ class OrchestrationMixin:
             if record.decal_host_rgb is not None:
                 obj[PROP_DECAL_HOST_RGB] = [float(component) for component in record.decal_host_rgb]
             obj[PROP_INSTANCE_JSON] = serialized
-            if hidden_by_port:
-                obj.hide_viewport = True
-                obj.hide_render = True
-                obj.hide_set(True)
+        if hidden_by_port:
+            self._hide_objects(objects)
+
+    @staticmethod
+    def _hide_objects(objects: list[bpy.types.Object]) -> None:
+        for obj in objects:
+            obj.hide_viewport = True
+            obj.hide_render = True
+            obj.hide_set(True)
 
     def _create_package_root(self, palette_id: str | None = None) -> bpy.types.Object:
         package_root = bpy.data.objects.new(f"{PACKAGE_ROOT_PREFIX} {self.package.package_name}", None)

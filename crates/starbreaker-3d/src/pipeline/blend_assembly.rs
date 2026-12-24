@@ -535,6 +535,7 @@ struct SceneManifestInstance {
     quat: [f32; 4],
     scale: [f32; 3],
     hidden: bool,
+    missile_without_offset: bool,
     /// `starbreaker_instance_glow` JSON of a GeomLink-linked brush (WOR-1381).
     instance_glow: Option<String>,
 }
@@ -750,6 +751,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
             quat,
             scale,
             hidden,
+            missile_without_offset: part_tree::missile_without_offset(value),
             instance_glow: None,
         });
     };
@@ -844,6 +846,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
                         quat,
                         scale,
                         hidden: false,
+                        missile_without_offset: false,
                         instance_glow: placement
                             .get("brush_key")
                             .and_then(|v| v.as_str())
@@ -1608,6 +1611,7 @@ pub fn write_decomposed_export_blend(
                         rotation: [1.0, 0.0, 0.0, 0.0],
                         scale: [1.0, 1.0, 1.0],
                         hidden: false,
+                        missile_without_offset: false,
                         instance_glow: None,
                     });
                 }
@@ -1661,6 +1665,7 @@ pub fn write_decomposed_export_blend(
                         rotation: manifest_instance.quat,
                         scale: manifest_instance.scale,
                         hidden: manifest_instance.hidden,
+                        missile_without_offset: manifest_instance.missile_without_offset,
                         instance_glow: manifest_instance.instance_glow.clone(),
                     });
                 }
@@ -3895,6 +3900,8 @@ pub struct LinkedMeshInstance {
     pub scale: [f32; 3],
     /// Whether this scene instance should be hidden in viewport and render by default.
     pub hidden: bool,
+    /// A missile whose port has no offset: with no node either, it is not shown (`part_tree`).
+    pub missile_without_offset: bool,
     /// `starbreaker_instance_glow` JSON of a GeomLink-linked brush (WOR-1381).
     pub instance_glow: Option<String>,
 }
@@ -3978,6 +3985,7 @@ pub fn create_scene_blend(
                 rotation: [1.0, 0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
                 hidden: false,
+                missile_without_offset: false,
                 instance_glow: None,
             }
         })
@@ -4590,6 +4598,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         .collect::<Vec<_>>();
 
     let mut instance_anchor_data = Vec::new();
+    let mut unplaced_missiles = HashSet::new();
     for (anchor_ptr, idx, anchor_parent_ptr, anchor_idprops) in &instance_anchor_entries {
         let instance = &mesh_instances_input[*idx];
         // A child on a bone of the package skeleton (a rigid item on its
@@ -4599,10 +4608,20 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let root_bone = rigs.root().filter(|_| no_node).and_then(|rig| {
             instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
         });
-        let parent_ptr = match parts.parent_anchor(instance.scene_instance_id) {
-            Some(part_anchor) if no_node => part_anchor,
-            _ => *anchor_parent_ptr,
-        };
+        let part_anchor = parts.parent_anchor(instance.scene_instance_id).filter(|_| no_node);
+        let parent_ptr = part_anchor.unwrap_or(*anchor_parent_ptr);
+        if instance.missile_without_offset
+            && part_anchor.is_some()
+            && root_bone.is_none()
+            && unplaced_missiles.insert(instance.scene_instance_id)
+        {
+            log::warn!(
+                "missile {} not shown: rack {} has no node for port {} and the port has no offset",
+                instance.entity_name,
+                instance.parent_entity_name.as_deref().unwrap_or_default(),
+                instance.parent_node_name.as_deref().unwrap_or_default(),
+            );
+        }
         let mut object_data = build_empty_object_with_properties(
             &scene_anchor_name(&instance.name),
             instance.position,
@@ -4614,11 +4633,15 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         if let Some((rig, (bone, length))) = root_bone {
             starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
         }
-        if instance.hidden {
+        if instance.hidden || unplaced_missiles.contains(&instance.scene_instance_id) {
             hide_object_viewport_and_render(&mut object_data);
         }
         instance_anchor_data.push((*anchor_ptr, object_data));
     }
+
+    let is_hidden = |instance: &LinkedMeshInstance| {
+        instance.hidden || unplaced_missiles.contains(&instance.scene_instance_id)
+    };
 
     let mut source_empty_data = Vec::new();
     for (empty_ptr, idx, node_index, parent_ptr) in &scene_source_node_entries {
@@ -4632,7 +4655,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             *parent_ptr,
         );
         rigs.link_object(&mut object_data, *empty_ptr);
-        if instance.hidden {
+        if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
         source_empty_data.push((*empty_ptr, object_data));
@@ -4648,7 +4671,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             *parent_ptr,
         );
         rigs.link_object(&mut object_data, *empty_ptr);
-        if instance.hidden {
+        if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
         source_empty_data.push((*empty_ptr, object_data));
@@ -4675,7 +4698,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             instance.source_scale,
         );
         rigs.link_object(&mut object_data, *object_ptr);
-        if instance.hidden {
+        if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
         let modifiers = local_mesh_modifier_ptrs[entry_idx];

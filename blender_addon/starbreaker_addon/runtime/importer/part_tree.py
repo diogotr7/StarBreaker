@@ -3,6 +3,10 @@
 A port may attach to the part itself and not to a helper (DataCore: empty helper
 name, ``useEntityAttachment``). ``scene.json`` then still gives the port name as
 ``parent_node_name``, and its transform is relative to the parent part.
+
+A missile is the exception (``missile_without_offset``): its rack is not a place for it,
+only a node or an offset is. Without both the game data do not say where it goes, so it
+stays in the scene, hidden. ``scene.blend`` has the same rules (``part_tree.rs``).
 """
 
 from __future__ import annotations
@@ -23,6 +27,11 @@ def find_node(nodes: dict[str, Any], name: str) -> Any | None:
     folded = name.casefold()
     matches = [node for key, node in nodes.items() if key.casefold() == folded]
     return matches[0] if len(matches) == 1 else None
+
+
+def missile_without_offset(record: Any) -> bool:
+    """Whether a scene child is a missile (DataCore ``AttachDef.Type``) whose port has no offset."""
+    return record.raw.get("item_type") == "Missile" and not any((*record.offset_position, *record.offset_rotation))
 
 
 @dataclass

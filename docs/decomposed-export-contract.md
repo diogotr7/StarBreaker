@@ -556,6 +556,9 @@ Each `children[]` entry (`scene_instance_json`) carries:
   closest first. With no such node the child hangs on its parent part (the last
   earlier entry named `parent_entity_name`), or on the package root for a child
   of the ship. `scene.blend` and the add-on both do this (WOR-3512, WOR-3543).
+  A child of `item_type` `Missile` that would hang on its parent part with zero
+  `offset_position` and `offset_rotation` has no known place: both keep it in the
+  scene, hidden, and log the rack and the port (WOR-3680). The entry stays here.
 - the exporter-resolved transform: `source_transform_basis`,
   `local_transform_sc`, `resolved_no_rotation` (see
   [Transform Fields](#transform-fields))

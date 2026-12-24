@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import contextlib
+import io
 import json
 import sys
 import types
@@ -315,6 +317,7 @@ class ParentPartFallbackTests(unittest.TestCase):
         scene = SceneManifest.from_value({
             "root_entity": {"entity_name": "ship", "nodes": ["hull_port"]}, "children": children, "interiors": []})
         placed: list[tuple[str, object, bool]] = []
+        self.hidden: list[list[str]] = []
 
         class _Importer(module.OrchestrationMixin):
             def __init__(self) -> None:
@@ -338,6 +341,10 @@ class ParentPartFallbackTests(unittest.TestCase):
                     obj.name = f"{record.raw.get('label', record.entity_name)}:{name}"
                 return _FakeObject(record.entity_name, None), objects
 
+            def _hide_objects(self, objects):
+                hidden.append([obj.name for obj in objects])
+
+        hidden = self.hidden
         for step in ("_advance_progress", "_emit_progress", "_start_progress", "_ensure_runtime_shared_groups",
                      "_bake_pom_mesh_bitangent_signs", "_apply_deferred_pom_background_bias",
                      "_flush_pending_view_layer_update", "_flush_pending_orphan_materials"):
@@ -406,6 +413,32 @@ class ParentPartFallbackTests(unittest.TestCase):
         ])
         self.assertEqual([row[1] for row in placed if row[0] == "scraper"],
                          ["left:CryEngine_Z_up", "right:CryEngine_Z_up"])
+
+    def test_missile_with_no_node_and_no_offset_is_hidden(self) -> None:
+        # WOR-3680: the game data do not say where it goes; the log names the rack and the port.
+        def child(name: str, node: str, item_type: str | None = "Missile", **extra) -> dict:
+            return {"entity_name": name, "parent_entity_name": "rack", "parent_node_name": node,
+                    "item_type": item_type, **extra}
+
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            placed = self._import([
+                {"entity_name": "rack", "parent_entity_name": "ship", "parent_node_name": "hull_port",
+                 "nodes": ["missile_01_attach"]},
+                child("on_node", "Missile_01_Attach"),
+                child("on_hull_node", "hull_port"),
+                child("lost", "missile_02_attach"),
+                child("moved", "missile_02_attach", offset_position=[0, 1, 0]),
+                child("turned", "missile_02_attach", offset_rotation=[0, 0, 90]),
+                child("ring", "no_such_node", "TurretBase"),
+                child("old_package", "no_such_node", None),
+            ])
+        self.assertEqual(len(placed), 8)
+        self.assertEqual(self.hidden, [["lost", "lost:CryEngine_Z_up"]])
+        lines = [line for line in log.getvalue().splitlines() if "not shown" in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("rack", lines[0])
+        self.assertIn("missile_02_attach", lines[0])
 
 
 class EntityLightImportTests(unittest.TestCase):
