@@ -9,6 +9,7 @@
 //! from the light (`instData.glow` in `ShadeLib.CalculateEmissive`), which is
 //! the only glow a `*_Linked` material has. Both ends get the key
 //! `<soc>#<N>` ([`brush_key`]); [`resolve`] turns a light's raw id into it.
+//! `SubObjectName`, when present, names the glow node inside the brush's geometry.
 use starbreaker_cryxml::{CryXml, CryXmlNode};
 
 use crate::types::{InteriorMesh, LightInfo};
@@ -18,12 +19,27 @@ pub(crate) fn brush_key(soc: &str, index: usize) -> String {
     format!("{soc}#{index}")
 }
 
-/// `BrushID` of the `GeomLink` child of a baked `Light` node.
-pub(super) fn brush_id(xml: &CryXml, light_node: &CryXmlNode) -> Option<u32> {
+/// One authored `GeomLink`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GeomLink {
+    /// Index of the brush in its `.soc`'s IncludedObjects list.
+    pub brush_id: u32,
+    /// Node of the brush's geometry that glows; `None` for the whole brush.
+    pub sub_object: Option<String>,
+}
+
+/// The `GeomLink` child of a baked `Light` node.
+pub(super) fn parse(xml: &CryXml, light_node: &CryXmlNode) -> Option<GeomLink> {
     let link = xml.node_children(light_node).find(|node| xml.node_tag(node) == "GeomLink")?;
     let (_, value) = xml.node_attributes(link).find(|(key, _)| *key == "BrushID")?;
     match value.parse() {
-        Ok(id) => Some(id),
+        Ok(brush_id) => Some(GeomLink {
+            brush_id,
+            sub_object: xml
+                .node_attributes(link)
+                .find(|(key, value)| *key == "SubObjectName" && !value.is_empty())
+                .map(|(_, value)| value.to_owned()),
+        }),
         Err(_) => {
             log::warn!("GeomLink BrushID '{value}' is not an index; the link is dropped");
             None
@@ -35,7 +51,7 @@ pub(super) fn brush_id(xml: &CryXml, light_node: &CryXmlNode) -> Option<u32> {
 /// A link to no brush of this `.soc` is dropped with a warning.
 pub(super) fn resolve(soc: &str, meshes: &[InteriorMesh], lights: &mut [LightInfo]) {
     for light in lights {
-        let Some(id) = light.geom_link_brush_id else { continue };
+        let Some(id) = light.geom_link.as_ref().map(|link| link.brush_id) else { continue };
         let key = brush_key(soc, id as usize);
         if meshes.iter().any(|mesh| mesh.brush_key.as_deref() == Some(key.as_str())) {
             light.geom_link_brush_key = Some(key);

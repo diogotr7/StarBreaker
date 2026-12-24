@@ -1058,6 +1058,11 @@ helper (`parent_node_name` of `parent_entity_name`); the bundled GLB hangs
 the container node under the helper node, or under the owner entity node
 when the container names no helper, and falls back to the scene root with a
 warning only when neither node exists.
+A container of the root entity that names a bone but is drawn in the ship's
+frame is exported without a parent, so its `container_transform` is in the
+ship's frame. It is one when its light groups stand at their
+`EntityComponentLightGroup@helper` hull nodes without the bone, unless the bone
+is at the origin of the hull part it hangs on (WOR-3576).
 A missing or ambiguous helper leaves the light in its original container and
 emits a diagnostic; the exporter does not substitute the origin. Empty groups
 produce no fallback lights. The catalogue keeps all lights and their resolved

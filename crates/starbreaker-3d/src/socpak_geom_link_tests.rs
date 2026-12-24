@@ -70,7 +70,7 @@ fn a_geom_link_names_the_brush_it_drives() {
         r#"<Entities><Entity Name="synthetic_group" Pos="0,0,0" EntityClass="LightGroup">
              <EntityComponentLightGroup><BakedInLights>{}{}</BakedInLights></EntityComponentLightGroup>
            </Entity></Entities>"#,
-        light("linked", r#"<GeomLink BrushID="1"/>"#),
+        light("linked", r#"<GeomLink BrushID="1" SubObjectName="glow_a"/>"#),
         light("unlinked", ""),
     ));
     let (payload, ..) = parse_soc(
@@ -84,6 +84,8 @@ fn a_geom_link_names_the_brush_it_drives() {
     assert_eq!(keys, [Some("synthetic.soc#0"), Some("synthetic.soc#1")]);
     let links: Vec<_> = payload.lights.iter().map(|l| l.geom_link_brush_key.as_deref()).collect();
     assert_eq!(links, [Some("synthetic.soc#1"), None]);
+    let nodes: Vec<_> = payload.lights.iter().map(|l| l.geom_link.as_ref().and_then(|g| g.sub_object.as_deref())).collect();
+    assert_eq!(nodes, [Some("glow_a"), None]);
 
     // The export rebuilds every component light in `LightResolver::resolve`;
     // the link must survive that rebuild to reach scene.json.

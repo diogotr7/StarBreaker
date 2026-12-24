@@ -31,6 +31,7 @@ pub(crate) use self::textures::{
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
     png_cache_key, take_cached_load_keyed,
 };
+mod container_frame;
 mod interiors;
 pub(crate) use self::interiors::*;
 pub use crate::socpak::SocpakHierarchyNode;

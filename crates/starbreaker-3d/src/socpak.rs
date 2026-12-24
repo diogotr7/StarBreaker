@@ -46,7 +46,7 @@ mod entity_tests;
 #[cfg(test)]
 #[path = "socpak_geom_link_tests.rs"]
 mod geom_link_tests;
-mod geom_link;
+pub(crate) mod geom_link;
 #[cfg(test)]
 #[path = "socpak_item_port_tests.rs"]
 mod item_port_tests;
@@ -1956,7 +1956,7 @@ fn parse_light_group(
                             &light_pos,
                             &light_rot,
                         ) {
-                            light.geom_link_brush_id = geom_link::brush_id(xml, light_node);
+                            light.geom_link = geom_link::parse(xml, light_node);
                             // Kept unless the instance switches the box off; the
                             // resolver decides on the class-merged flag.
                             let group = light_clip_box::GroupFrame {
@@ -2261,7 +2261,7 @@ fn build_light_info_from_fields(
         active_state: active_state_name.to_owned(),
         states,
         geom_link_brush_key: None,
-        geom_link_brush_id: None,
+        geom_link: None,
         clip_box: None,
     }
 }

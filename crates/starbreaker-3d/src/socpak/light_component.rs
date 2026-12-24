@@ -150,7 +150,7 @@ impl<'db, 'data> LightResolver<'db, 'data> {
                 .map_or_else(|| source.clone(), |base| source.inherit(base));
             let attachment = light.attachment.take();
             let geom_link_brush_key = light.geom_link_brush_key.take();
-            let geom_link_brush_id = light.geom_link_brush_id.take();
+            let geom_link = light.geom_link.take();
             let clip_box = light.clip_box.take();
             light = super::build_light_info_from_fields(
                 &merged,
@@ -160,7 +160,7 @@ impl<'db, 'data> LightResolver<'db, 'data> {
             );
             light.attachment = attachment;
             light.geom_link_brush_key = geom_link_brush_key;
-            light.geom_link_brush_id = geom_link_brush_id;
+            light.geom_link = geom_link;
             light.clip_box = clip_box.filter(|_| super::light_clip_box::use_clip_box(&merged) == Some(true));
             light.source_component = None;
         }

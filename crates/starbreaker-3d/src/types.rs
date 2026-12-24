@@ -1156,9 +1156,9 @@ pub struct LightInfo {
     /// drives, as the [`InteriorMesh::brush_key`] of that brush.
     #[serde(default)]
     pub geom_link_brush_key: Option<String>,
-    /// Raw `GeomLink BrushID`, resolved to the key once the `.soc` is known.
+    /// The authored `GeomLink`, resolved to the key once the `.soc` is known.
     #[serde(skip)]
-    pub(crate) geom_link_brush_id: Option<u32>,
+    pub(crate) geom_link: Option<crate::socpak::geom_link::GeomLink>,
     /// The engine's light clip box (`clipBoxParams.useClipBox`): the light is 0
     /// outside it and fades in at its faces. None when the light has no active box.
     #[serde(default)]

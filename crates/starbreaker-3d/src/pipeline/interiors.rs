@@ -9,7 +9,8 @@
 //! `expand_loadout_into_placements` (loadout→interior placement expansion).
 //! Placements carry their container entity identity and links, and containers
 //! their proximity sensors (resolved in `interior_entities.rs`) and lossless
-//! authored projector metadata, separate from renderable placements.
+//! authored projector metadata, separate from renderable placements. A container that
+//! is drawn in the ship's frame does not hang on its bone (`container_frame.rs`).
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
 use crate::socpak::light_component::LightResolver;
@@ -162,28 +163,54 @@ pub(crate) fn load_interiors(
             .get(&container.file_name.to_ascii_lowercase())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        match socpak::load_interior_tree_from_socpak_filtered_with_progress(
-            p4k,
-            &container.file_name,
-            *container_transform,
-            glam::Mat4::IDENTITY.to_cols_array_2d(),
-            reference_candidates,
-            opts.socpak_path_filter.as_ref(),
-            &mut |_| {},
-        ) {
+        let load = |reference_candidates: &[[[f32; 4]; 4]]| {
+            socpak::load_interior_tree_from_socpak_filtered_with_progress(
+                p4k,
+                &container.file_name,
+                *container_transform,
+                glam::Mat4::IDENTITY.to_cols_array_2d(),
+                reference_candidates,
+                opts.socpak_path_filter.as_ref(),
+                &mut |_| {},
+            )
+        };
+        // The bone of a container that is drawn in the ship's frame. Its content is
+        // placed already, so it does not hang on that bone, and its linked item
+        // ports (loaded again for this) are in the ship's frame too.
+        let mut unused_bone = None;
+        let tree = load(reference_candidates).and_then(|tree| {
+            unused_bone = helper_transform.filter(|bone| {
+                bone.w_axis.truncate().length() > BONE_AT_ORIGIN_EPSILON
+                    && tree.first().zip(root_nmc.as_ref()).is_some_and(|(root, hull)| {
+                        let name = container.bone_name.as_deref().unwrap_or_default();
+                        !container_frame::stands_at_part_origin(hull, name)
+                            && container_frame::drawn_in_owner_frame(&root.lights, hull, *bone)
+                    })
+            });
+            if unused_bone.is_some() { load(&[mat4_to_array(glam::Mat4::IDENTITY)]) } else { Ok(tree) }
+        });
+        match tree {
             Ok(mut tree_payloads) => {
+                let hangs_on_bone = unused_bone.is_none();
                 apply_root_container_parenting(
                     &mut tree_payloads,
-                    parent_entity_name.clone(),
-                    parent_node_name.clone(),
+                    parent_entity_name.clone().filter(|_| hangs_on_bone),
+                    parent_node_name.clone().filter(|_| hangs_on_bone),
                     true,
                 );
+                if let (Some(bone), Some(root)) = (unused_bone, tree_payloads.first_mut()) {
+                    log::info!("'{}' is drawn in the ship's frame, not at its bone", container.file_name);
+                    container_frame::seat_linked_brushes(root, bone, |cgf_path, node| {
+                        let nmc = load_nmc_for_cgf(p4k, cgf_path)?;
+                        container_frame::node_position(&nmc, node)
+                    });
+                }
                 // Only the container authored directly on the entity: its item ports are
                 // in that entity's frame. Nested child socpaks keep their `.soc` placement.
                 if let Some(root) = tree_payloads.first_mut() {
                     socpak::light_anchor::anchor_group_lights_to_item_ports(
                         &mut root.lights,
-                        root_container_owner_transform(*helper_transform, root.container_transform),
+                        root_container_owner_transform(helper_transform.filter(|_| hangs_on_bone), root.container_transform),
                     );
                 }
                 retain_requested_containers(&mut tree_payloads, opts.include_interior);
@@ -321,7 +348,7 @@ fn root_container_owner_transform(
 
 /// Largest distance (m) from the origin at which a bone still counts as being
 /// there: the noise of the exported hull nodes.
-const BONE_AT_ORIGIN_EPSILON: f32 = 1.5e-2;
+pub(super) const BONE_AT_ORIGIN_EPSILON: f32 = 1.5e-2;
 
 /// Container transform of an objectContainer row, relative to its bone.
 ///
@@ -1637,7 +1664,7 @@ pub(crate) fn preload_interior_textures(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{
         apply_root_container_parenting, build_interiors_from_payloads, child_interior_parent_target,
         compose_helper_relative_container_transform,
@@ -2264,7 +2291,7 @@ mod tests {
                 active_state: String::new(),
                 states: std::collections::BTreeMap::new(),
                 geom_link_brush_key: None,
-                geom_link_brush_id: None,
+                geom_link: None,
                 clip_box: None,
             }],
             container_transform: crate::socpak::build_container_transform([0.0, -35.0, 0.0], [0.0, 0.0, 0.0]),
@@ -2296,7 +2323,7 @@ mod tests {
         assert_eq!(names(true), ["a", "b"]);
     }
 
-    fn light_only_payload(name: &str, pos: [f32; 3]) -> crate::types::InteriorPayload {
+    pub(in crate::pipeline) fn light_only_payload(name: &str, pos: [f32; 3]) -> crate::types::InteriorPayload {
         crate::types::InteriorPayload {
             name: name.to_string(),
             exterior_evidence: Default::default(),
@@ -2358,7 +2385,7 @@ mod tests {
                 active_state: String::new(),
                 states: std::collections::BTreeMap::new(),
                 geom_link_brush_key: None,
-                geom_link_brush_id: None,
+                geom_link: None,
                 clip_box: None,
             }],
             container_transform: crate::socpak::build_container_transform(pos, [0.0, 0.0, 0.0]),
