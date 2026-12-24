@@ -15,10 +15,17 @@
 //! stays empty and a reader uses that default. So do the parts of a docked craft:
 //! they never compare with the ship that carries it.
 //!
+//! A wheel or tread comes from the vehicle's definition XML and has no item of
+//! its own: its node carries the record of the vehicle. It follows the same
+//! comparison, but it is never left empty, because the vehicle's record would then
+//! give it the vehicle's palette. When its material names another `DefaultPalette`
+//! it takes that one, and when it names none, the game's record for "no palette".
+//!
 //! [`apply_root_paint`] marks the resolved loadout, before its meshes load.
 
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
+use starbreaker_datacore::types::{CigGuid, Record};
 use starbreaker_p4k::MappedP4k;
 
 use super::*;
@@ -32,6 +39,8 @@ struct RootPaint {
     replaced_material: Option<(String, String)>,
     /// Name of the `DefaultPalette` of the ship's material.
     default_palette: Option<String>,
+    /// The ship's own entity record: its wheels and treads carry it too.
+    record_id: CigGuid,
 }
 
 /// What the rule reads of one attached part.
@@ -44,12 +53,16 @@ struct PartFacts {
     /// Name of the `DefaultPalette` of its material, on a part without the flag
     /// and without a palette of its own.
     default_palette: Option<String>,
+    /// On a wheel or tread: what its material draws with away from the ship.
+    vehicle_part_palette: Option<TintPalette>,
 }
 
-/// Give the flagged parts in `children` the paint of the ship they are on.
+/// Give the parts in `children` that wear the paint of their ship that paint, and
+/// the wheels and treads the palette of their material.
 pub(crate) fn apply_root_paint(
     db: &Database,
     p4k: &MappedP4k,
+    root: &Record,
     children: &mut [ResolvedNode],
     root_geometry_path: &str,
     root_material: Option<&MtlFile>,
@@ -60,7 +73,7 @@ pub(crate) fn apply_root_paint(
         .zip(worn)
         .filter(|(named, worn)| !named.eq_ignore_ascii_case(worn));
     let default_palette = root_material.and_then(material_default_palette);
-    let paint = RootPaint { palette: root_palette.cloned(), replaced_material, default_palette };
+    let paint = RootPaint { palette: root_palette.cloned(), replaced_material, default_palette, record_id: root.id };
     mark_parts(children, &paint, &|part| part_facts(db, p4k, part, &paint));
 }
 
@@ -80,12 +93,17 @@ fn mark_parts(children: &mut [ResolvedNode], paint: &RootPaint, facts: &dyn Fn(&
             }
         } else if part.default_palette.is_some() && part.default_palette == paint.default_palette {
             child.root_palette = paint.palette.clone();
+        } else if part.vehicle_part_palette.is_some() {
+            child.root_palette = part.vehicle_part_palette;
         }
         mark_parts(&mut child.children, paint, facts);
     }
 }
 
 fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootPaint) -> PartFacts {
+    if part.record.id == paint.record_id {
+        return vehicle_part_facts(db, p4k, part);
+    }
     let has = |path: &str| {
         db.compile_path::<Value>(part.record.struct_id(), path)
             .and_then(|compiled| db.query::<Value>(&compiled, &part.record))
@@ -116,7 +134,23 @@ fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootP
         (true, Some(path)) => Some(resolve_mtl_p4k_path(path, "")),
         (true, None) => part.geometry_path.as_deref().and_then(|path| mesh_material_path(p4k, path)),
     };
-    PartFacts { root_override_paint, is_vehicle, material, default_palette: None }
+    PartFacts { root_override_paint, is_vehicle, material, ..Default::default() }
+}
+
+/// Facts of a wheel or tread. The record is the vehicle's, so only the material counts.
+fn vehicle_part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode) -> PartFacts {
+    let Some(geometry) = part.geometry_path.as_deref().filter(|_| part.has_geometry) else {
+        return PartFacts::default();
+    };
+    let (_, material) = load_nmc_and_material(p4k, geometry, part.material_path.as_deref().unwrap_or(""));
+    let named = material.as_ref().and_then(|material| material.material_set.default_palette_path());
+    PartFacts {
+        default_palette: named.map(crate::mtl::default_palette_name),
+        vehicle_part_palette: named
+            .and_then(|path| resolve_tint_palette_path(db, path))
+            .or_else(|| resolve_tint_palette_path(db, crate::decomposed::NO_PALETTE_RECORD)),
+        ..Default::default()
+    }
 }
 
 fn material_default_palette(material: &MtlFile) -> Option<String> {
@@ -152,6 +186,10 @@ mod tests {
             is_vehicle: has("craft"),
             material: Some(if has("interior") { INTERIOR } else { BASE }.to_ascii_lowercase()),
             default_palette: ["hull_default", "other_default"].into_iter().find(|name| has(name)).map(Into::into),
+            vehicle_part_palette: has("wheel").then(|| {
+                let name = if has("other_default") { "other_default" } else { "default" };
+                TintPalette { source_name: Some(name.into()), ..Default::default() }
+            }),
         }
     }
 
@@ -161,6 +199,7 @@ mod tests {
             palette: Some(palette),
             replaced_material: Some((BASE.into(), VARIANT.into())),
             default_palette: Some("hull_default".into()),
+            record_id: CigGuid::EMPTY,
         }
     }
 
@@ -210,6 +249,28 @@ mod tests {
         let mut unnamed = parts();
         mark_parts(&mut unnamed, &RootPaint { default_palette: None, ..ship_paint() }, &facts);
         assert!(unnamed.iter().all(|part| part.root_palette.is_none()));
+    }
+
+    #[test]
+    fn a_wheel_takes_the_palette_of_its_material_not_of_the_vehicle() {
+        let mut parts = [
+            part("tread wheel", vec![part("wheel", vec![])]),
+            part("wheel hull_default", vec![]),
+            part("wheel other_default", vec![]),
+        ];
+        let name = |part: &ResolvedNode| part.root_palette.as_ref().and_then(|palette| palette.source_name.clone());
+        mark_parts(&mut parts, &ship_paint(), &facts);
+
+        // Its material names no palette: the game's record for that, never empty.
+        assert_eq!(name(&parts[0]).as_deref(), Some("default"));
+        assert_eq!(name(&parts[0].children[0]).as_deref(), Some("default"));
+        assert_eq!(name(&parts[1]).as_deref(), Some("ship"));
+        assert_eq!(name(&parts[2]).as_deref(), Some("other_default"));
+
+        // Neither material names one: that is no match with the hull.
+        let mut unnamed = [part("wheel", vec![])];
+        mark_parts(&mut unnamed, &RootPaint { default_palette: None, ..ship_paint() }, &facts);
+        assert_eq!(name(&unnamed[0]).as_deref(), Some("default"));
     }
 
     #[test]

@@ -171,7 +171,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     }
 
     super::root_paint::apply_root_paint(
-        db, p4k, &mut resolved.children, &geometry_path, root_mtl.as_ref(), root_palette.as_ref(),
+        db, p4k, record, &mut resolved.children, &geometry_path, root_mtl.as_ref(), root_palette.as_ref(),
     );
 
     // Load landing gear as separate child entities attached to NMC nodes.

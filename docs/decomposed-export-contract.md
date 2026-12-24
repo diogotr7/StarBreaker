@@ -1780,6 +1780,12 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
   same `DefaultPalette`. If its material names another one, or none, `palette_id` is
   `null`. It is also `null` on such a part of a docked craft: it does not compare with
   the ship that carries the craft.
+- A wheel or tread from the vehicle's definition XML has no item of its own. It carries
+  the `palette_id` of the package root only when its material and the root's material
+  name the same `DefaultPalette`. If its material names another one, `palette_id` is
+  that palette. If it names none, `palette_id` is the record with the role
+  `no_palette_default`, also when the root's material names none either. The rule for
+  "none" comes from in-game pictures of one vehicle family (WOR-3507).
 - An attached part whose `palette_id` is `null` uses the sidecar's authored
   `DefaultPalette`, also when the package root has a palette. An interior placement
   does so only in a package without a root palette, and it uses

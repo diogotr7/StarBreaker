@@ -512,7 +512,7 @@ const MATERIAL_DEFAULT_ROLE: &str = "material_default";
 /// Role of [`NO_PALETTE_RECORD`]: what a surface with no palette at all draws.
 const NO_PALETTE_ROLE: &str = "no_palette_default";
 /// Short name of the DataCore `TintPaletteTree` record for "no palette" (WOR-3117).
-const NO_PALETTE_RECORD: &str = "default";
+pub(crate) const NO_PALETTE_RECORD: &str = "default";
 
 #[derive(Debug, Clone)]
 struct LiveryUsage {
