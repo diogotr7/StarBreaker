@@ -26,13 +26,13 @@ fn test_identify_meshes_with_decals_excludes_pom_only_damage_material() {
 }
 
 #[test]
-fn test_identify_meshes_with_decals_keeps_non_meshdecal_stencil_material() {
+fn test_identify_meshes_with_decals_keeps_non_meshdecal_decal_material() {
     let mesh_materials = vec![(
         "marksman".to_string(),
         vec![(
             "graphic_decals_a".to_string(),
             "Illum".to_string(),
-            "%VERTDATA%STENCIL_MAP%USE_DAMAGE_MAP".to_string(),
+            "%NORMAL_MAP%VERTCOLORS%DECAL".to_string(),
             vec![
                 "StencilOpacity".to_string(),
                 "StencilDiffuseColor".to_string(),

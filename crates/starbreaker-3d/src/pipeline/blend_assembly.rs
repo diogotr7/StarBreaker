@@ -6492,12 +6492,6 @@ fn string_gen_mask_tokens(string_gen_mask: &str) -> HashSet<String> {
         .collect()
 }
 
-fn has_decal_stencil_public_param(public_param_names: &[String]) -> bool {
-    public_param_names
-        .iter()
-        .any(|name| name.starts_with("Decal") || name.starts_with("Stencil"))
-}
-
 /// Signals that a `MeshDecal` gets the full offset.
 fn has_mesh_decal_offset_signal(tokens: &HashSet<String>) -> bool {
     tokens.contains("VERTDATA")
@@ -6519,18 +6513,19 @@ fn is_plain_mesh_decal(shader: &str, string_gen_mask: &str) -> bool {
         && !has_mesh_decal_offset_signal(&tokens)
 }
 
-/// Identify whether a material is decal/stencil-style and whether it also uses POM.
+/// Identify whether a material is a decal sheet and whether it also uses POM.
 ///
 /// Checks the actual material data flags for:
-/// - decal/stencil signals (`MeshDecal`, `%DECAL`, `%STENCIL_MAP`, or
-///   authored `Decal*`/`Stencil*` public params)
-/// - `%PARALLAX` / `%POM` only after a decal/stencil signal is present
+/// - a decal sheet: the `MeshDecal` shader, or `%DECAL` with another shader
+/// - `%PARALLAX` / `%POM` only on a decal sheet
+///
+/// The public params say nothing here: hull paint has `Stencil*` params too.
 ///
 /// Returns (is_decal, is_pom).
 pub fn identify_decal_material_flags(
     shader: &str,
     string_gen_mask: &str,
-    public_param_names: &[String],
+    _public_param_names: &[String],
 ) -> (bool, bool) {
     let upper_mask = string_gen_mask.to_ascii_uppercase();
     let tokens = string_gen_mask_tokens(string_gen_mask);
@@ -6544,11 +6539,9 @@ pub fn identify_decal_material_flags(
     } else if is_mesh_decal {
         has_mesh_decal_offset_signal(&tokens) || is_plain_mesh_decal(shader, string_gen_mask)
     } else {
-        tokens.contains("DECAL")
-            || upper_mask.contains("%DECAL")
-            || tokens.contains("STENCIL_MAP")
-            || upper_mask.contains("%STENCIL_MAP")
-            || has_decal_stencil_public_param(public_param_names)
+        // Not `%STENCIL_MAP`: outside `MeshDecal` it is a paint pattern in the
+        // hull's own opaque surface (camo). A lifted hull covers its marks.
+        tokens.contains("DECAL") || upper_mask.contains("%DECAL")
     };
     let has_pom = tokens.contains("PARALLAX")
         || tokens.contains("POM")
