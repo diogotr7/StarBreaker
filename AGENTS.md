@@ -22,6 +22,8 @@ applies:
 - `crates/starbreaker-blend/` — `.blend` library writer used by the decomposed export.
   Shader node trees and shared groups go through `src/node_tree/`; check a change in
   Blender with `tests/data/node_tree_roundtrip.py`.
+  Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
+  Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — Blender material node data for the export. `data/` is written by
   `blender_addon/scripts/dump_node_data.py` with Blender 5.1: never edit it by hand.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
