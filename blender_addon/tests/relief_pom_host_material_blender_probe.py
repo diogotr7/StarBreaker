@@ -18,6 +18,8 @@ A second argument ``tangent`` or ``bitangent`` (WOR-2618) makes the decal albedo
 Tangent node, or a Normal Map node with the colour (0.5, 1, 0.5), on ``UVMap``). The decal
 faces have zero UV area, so MikkTSpace has no tangent there; the clone must read the frame
 from ``starbreaker_decal_tangent`` (the game tangent and its bitangent sign, object space).
+The argument ``edge`` or ``edge-overlay`` (WOR-3420) ends the host at x = -1, half way under
+decal A, and draws the decal as the clone or as the overlay, cut at the edge of the host.
 """
 
 import json
@@ -27,6 +29,8 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from starbreaker_addon.runtime.importer.decals import DecalsMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.groups import GroupsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_material import (  # noqa: E402
     build_relief_pom_host_material,
 )
@@ -49,7 +53,8 @@ for obj in list(bpy.data.objects):
     bpy.data.objects.remove(obj, do_unlink=True)
 scene = bpy.context.scene
 
-quads = [(-2.0, -2.0, 2.0, 2.0, 0.0), (-1.4, -0.4, -0.6, 0.4, 0.001), (0.6, -0.4, 1.4, 0.4, 0.001)]
+EDGE = next((a for a in ARGS[1:] if a.startswith("edge")), None)
+quads = [(-1.0 if EDGE else -2.0, -2.0, 2.0, 2.0, 0.0), (-1.4, -0.4, -0.6, 0.4, 0.001), (0.6, -0.4, 1.4, 0.4, 0.001)]
 verts, faces = [], []
 for x0, y0, x1, y1, z in quads:
     base = len(verts)
@@ -155,7 +160,11 @@ assert mesh.uv_layers.active.name == "UVMap" and mesh.uv_layers.active_render.na
 clone = host.copy()
 assert build_relief_pom_host_material(clone, decal), "host clone not built"
 mesh.materials.append(clone)
-mesh.polygons[1].material_index = mesh.polygons[2].material_index = 2
+if EDGE:
+    importer = type("Importer", (DecalsMixin, GroupsMixin), {})()
+    for material in (decal, clone):
+        importer._cut_relief_decal_at_hull_edge(material)
+mesh.polygons[1].material_index = mesh.polygons[2].material_index = 1 if EDGE == "edge-overlay" else 2
 
 obj = bpy.data.objects.new("probe", mesh)
 scene.collection.objects.link(obj)
@@ -177,6 +186,7 @@ world.use_nodes = True
 world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
 scene.world = world
 
+scene.render.film_transparent = True
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 16
@@ -201,7 +211,7 @@ def at(x, y):
     cx = ((column + 0.5) / width - 0.5) * 4.0
     cy = ((row + 0.5) / height - 0.5) * 4.0
     u, v = host_uv(cx, cy)
-    return {"rgb": pixels[index : index + 3], "host_albedo": [u, v, 0.5]}
+    return {"rgb": pixels[index : index + 3], "alpha": pixels[index + 3], "host_albedo": [u, v, 0.5]}
 
 
 result_path.write_text(
@@ -211,7 +221,8 @@ result_path.write_text(
             if FRAME_AXIS is None
             else [0.5 + 0.5 * a for a in expected_axis()],
             "cos": DECAL_NORMAL[2],
-            "covered": at(-1.0, 0.0),
+            "covered": at(-0.8 if EDGE else -1.0, 0.0),
+            "past_edge": at(-1.2, 0.0),
             "uncovered": at(1.0, 0.0),
             "bare": at(0.0, 1.2),
         }

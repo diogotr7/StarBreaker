@@ -73,7 +73,7 @@ fn a_geom_link_names_the_brush_it_drives() {
         light("linked", r#"<GeomLink BrushID="1"/>"#),
         light("unlinked", ""),
     ));
-    let (payload, _) = parse_soc(
+    let (payload, ..) = parse_soc(
         &soc(&brushes(2), &xml),
         "synthetic.soc",
         glam::Mat4::IDENTITY.to_cols_array_2d(),

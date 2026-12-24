@@ -15,9 +15,11 @@ initialises (``runtime_shared_groups_ready`` etc.).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import bpy
 
+from .emission_gate import view_through_glass
 from ..constants import DECAL_CARD_RAY_LENGTH
 from ..node_utils import (
     _output_socket,
@@ -258,15 +260,18 @@ class GroupsMixin:
 
         The engine draws a material with ``CullMode = Back`` in the camera pass and
         in the shadow pass unless the MTL sets 2SIDED (WOR-1379). A camera ray
-        passes a back face. A shadow ray runs from the point to the light, so it
-        passes a face that it sees from the FRONT: the light sees that face from
-        behind. Bounce rays keep both sides (the engine has no such rays).
+        passes a back face, and so does the view through a refracting glass
+        (``view_through_glass``): the picture behind the pane is the same camera pass, so the
+        inner pane of a canopy, which faces the pilot, is not drawn from outside (WOR-3470).
+        A shadow ray runs from the point to the light, so it passes a face that it sees
+        from the FRONT: the light sees that face from behind. Bounce rays keep both sides (the engine has no such rays).
         EEVEE draws its shadow pass from the light, so there ``Backfacing`` already
         means "the light sees the back". It gives that pass ``Ray Depth`` 0, while a
         Cycles shadow ray has 1 or more (WOR-2450 probe, Blender 5.3.1); a camera ray
-        has 0 in both. Factor: ``|backfacing - (ray_depth > 0)| * (camera + shadow)``.
+        has 0 in both. Factor:
+        ``|backfacing - shadow * (ray_depth > 0)| * (camera + shadow + view_through_glass)``.
         """
-        signature = "backface_cull_v2"
+        signature = "backface_cull_v3"
         name = "StarBreaker Runtime Backface Cull"
         self._invalidate_runtime_group_if_unexpected(
             name,
@@ -276,7 +281,7 @@ class GroupsMixin:
                 "NodeGroupOutput": 1,
                 "ShaderNodeLightPath": 1,
                 "ShaderNodeNewGeometry": 1,
-                "ShaderNodeMath": 5,
+                "ShaderNodeMath": 10,
                 "ShaderNodeBsdfTransparent": 1,
                 "ShaderNodeMixShader": 1,
             },
@@ -303,10 +308,22 @@ class GroupsMixin:
             node.location = location
             return node
 
+        def glass_math(operation: str, first: Any, second: Any, label: str = ""):
+            node = math(operation, (-400, 150))
+            node.label = label
+            for index, operand in enumerate((first, second)):
+                if isinstance(operand, float):
+                    node.inputs[index].default_value = operand
+                else:
+                    links.new(operand, node.inputs[index])
+            return node.outputs[0]
+
         traced = math("GREATER_THAN", (-400, -200))
         traced.inputs[1].default_value = 0.0
+        traced_shadow = math("MULTIPLY", (-300, -200))
         facing = math("SUBTRACT", (-200, -300))
         facing_abs = math("ABSOLUTE", (0, -300))
+        seen_ray = math("ADD", (-200, 50))
         culled_ray = math("ADD", (-200, -50))
         culled = math("MULTIPLY", (200, -200))
         transparent = nodes.new("ShaderNodeBsdfTransparent")
@@ -315,9 +332,13 @@ class GroupsMixin:
         mix_shader.location = (400, 0)
         links.new(_output_socket(light_path, "Ray Depth"), traced.inputs[0])
         links.new(_output_socket(geometry, "Backfacing"), facing.inputs[0])
-        links.new(traced.outputs[0], facing.inputs[1])
+        links.new(traced.outputs[0], traced_shadow.inputs[0])
+        links.new(_output_socket(light_path, "Is Shadow Ray"), traced_shadow.inputs[1])
+        links.new(traced_shadow.outputs[0], facing.inputs[1])
         links.new(facing.outputs[0], facing_abs.inputs[0])
-        links.new(_output_socket(light_path, "Is Camera Ray"), culled_ray.inputs[0])
+        links.new(_output_socket(light_path, "Is Camera Ray"), seen_ray.inputs[0])
+        links.new(view_through_glass(light_path, glass_math), seen_ray.inputs[1])
+        links.new(seen_ray.outputs[0], culled_ray.inputs[0])
         links.new(_output_socket(light_path, "Is Shadow Ray"), culled_ray.inputs[1])
         links.new(facing_abs.outputs[0], culled.inputs[0])
         links.new(culled_ray.outputs[0], culled.inputs[1])

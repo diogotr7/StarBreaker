@@ -34,7 +34,7 @@
 //! material), `textures` (which image each texture reads), `record` (the
 //! values in the sidecar, the index, the report), `hair_lobes` (the two-lobe cut of the
 //! old `Hair` family), `stencil` (the
-//! stencil-only rule). The translation
+//! stencil-only rule), `relief_decal` (relief decals and their opacity). The translation
 //! itself is in the crate `starbreaker-shadergraph`.
 
 pub mod missing_data;
@@ -47,6 +47,7 @@ mod hair_lobes;
 mod passes;
 pub(crate) mod pass_opacity;
 mod per_triangle;
+pub(crate) mod relief_decal;
 pub mod stencil;
 mod texmod;
 pub use texmod::texture_matrix;
@@ -1048,6 +1049,9 @@ impl Shared {
         let (cut, lobes) = (made.and_then(|t| t.lit.clone()), made.and_then(|t| t.hair.clone()));
         let flags = self.flags(source, table, sub);
         let table = &self.tables[table];
+        // Part of the graph's key: a relief decal and another decal can have
+        // the same variant, and only the relief decal's graph has this alpha.
+        let mut relief_alpha = None;
         let (lighting_type, surface, forms) = match (blend, cut, lobes, &table.lit) {
             // The opt-in two-lobe hair prototype: the opacity root is the
             // alpha of the blend (target-one alpha for SRC1_ALPHA).
@@ -1088,7 +1092,10 @@ impl Shared {
                 };
                 // The surface values before the G-buffer encode, where that is proven.
                 let (surface, forms) = if decal_blend {
-                    blended(&mut variant.graph, &targets)?
+                    let (mut surface, forms) = blended(&mut variant.graph, &targets)?;
+                    relief_alpha = relief_decal::own_opacity(sub, &targets);
+                    surface.alpha = relief_alpha.or(surface.alpha);
+                    (surface, forms)
                 } else {
                     standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?
                 };
@@ -1167,8 +1174,11 @@ impl Shared {
             Sources { live: &variant.live, mesh: &mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
         let inputs = bindings(&graph, &roots, &sources).map_err(|e| e.to_string())?;
         let spirv_hash = selected.hash.as_str();
-        let context =
+        let mut context =
             format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {blend:?} {mesh:?} {:?} {table:?}", textures.inputs);
+        if relief_alpha.is_some() {
+            context += " relief alpha";
+        }
         let variant_key = variant.key(&context);
         let path = graph_path(&variant_key);
         let mut written = None;
@@ -1362,8 +1372,9 @@ fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
 pub fn graph_versions() -> String {
     // WOR-3057 invalidates refusals for BC5 images skipped by the normal loader.
     // WOR-2753 invalidates cached refusals and absent-channel bindings;
-    // WOR-2759 the graphs of a layer whose file is not in the archive.
-    const EXPORT_BINDINGS_VERSION: u32 = 3;
+    // WOR-2759 the graphs of a layer whose file is not in the archive;
+    // WOR-3465 the graphs of relief decals with `DecalDiffuseOpacity` below 1.
+    const EXPORT_BINDINGS_VERSION: u32 = 4;
     format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {} {EXPORT_BINDINGS_VERSION}", select::SELECT_VERSION)
 }
 

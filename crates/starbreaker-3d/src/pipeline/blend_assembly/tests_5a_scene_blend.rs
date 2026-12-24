@@ -2098,6 +2098,82 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
     );
 }
 
+/// Two turrets that both have a mesh object `turret_left`: the scene makes the second
+/// name unique (`turret_left_001`), but its children still name `turret_left` (WOR-3414).
+#[test]
+fn test_create_scene_blend_resolves_parent_mesh_object_by_its_source_name() {
+    let object = |id: usize, entity: &str, source_name: &str, scene_name: &str| LinkedMeshInstance {
+        scene_instance_id: id,
+        landing_gear_index: None,
+        entity_name: entity.to_string(),
+        parent_entity_name: None,
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0; 3],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0; 3],
+        is_interior: false,
+        source_object_name: source_name.to_string(),
+        name: scene_name.to_string(),
+        mesh_name: format!("{scene_name}_data"),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: Vec::new(),
+        source_ancestors: Vec::new(),
+        source_loc: [0.0; 3],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0; 3],
+        source_parent_name: None,
+        parent_node_name: None,
+        blend_path: format!("//../../Data/{entity}.blend"),
+        mesh_asset: format!("Data/{entity}.blend"),
+        position: [0.0; 3],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0; 3],
+        hidden: false,
+        instance_glow: None,
+    };
+    let gimbal = LinkedMeshInstance {
+        parent_entity_name: Some("Rear_Turret".to_string()),
+        parent_node_name: Some("turret_left".to_string()),
+        ..object(2, "Gimbal", "gimbal", "gimbal")
+    };
+    let glass = LinkedMeshInstance {
+        parent_empty_name: Some("glass_port".to_string()),
+        parent_empty_parent_entity_name: Some("Rear_Turret".to_string()),
+        parent_empty_parent_node_name: Some("turret_left".to_string()),
+        ..object(3, "Glass", "glass", "glass")
+    };
+
+    let blend_bytes = create_scene_blend_with_instances(
+        "TwoTurrets",
+        &[
+            object(0, "Front_Turret", "turret_left", "turret_left"),
+            object(1, "Rear_Turret", "turret_left", "turret_left_001"),
+            // A later object of the same entity: "the last object" must not be the parent.
+            object(4, "Rear_Turret", "turret_base", "turret_base"),
+            gimbal,
+            glass,
+        ],
+        &[],
+    )
+    .unwrap();
+    let blocks = parse_blend_blocks(&blend_bytes);
+    let rear = object_block_by_name(&blocks, "turret_left_001").old_ptr;
+    let parent = |name: &str| {
+        u64::from_le_bytes(object_block_by_name(&blocks, name).data[496..504].try_into().unwrap())
+    };
+
+    assert_eq!(
+        (parent("gimbal_anchor") == rear, parent("glass_port") == rear),
+        (true, true),
+        "(node parent, empty parent) must be the rear turret's own mesh object"
+    );
+}
+
 #[test]
 fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
     let parent = LinkedMeshInstance {
@@ -2395,6 +2471,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
     }
 }
 
@@ -2508,8 +2585,8 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
     );
 }
 
-#[test]
-fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
+/// The Displace strength scene.blend gives a decal mesh on the hull of a vehicle of this length.
+fn hull_decal_lift_in_scene(vehicle_length: Option<f32>) -> f32 {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
         landing_gear_index: None,
@@ -2560,6 +2637,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         &HashMap::new(),
         &decal_mesh_refs,
         &HashSet::new(),
+        hull_decal_lift(vehicle_length),
         None,
     )
     .unwrap();
@@ -2574,9 +2652,21 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
     assert_eq!(displace.old_ptr, last_modifier_ptr);
     assert_eq!(cstr_at(displace.data, 40, 64), DECAL_OFFSET_MODIFIER_NAME);
     assert_eq!(cstr_at(displace.data, 288, 64), DECAL_OFFSET_GROUP_NAME);
-    assert!(
-        (f32::from_le_bytes(displace.data[280..284].try_into().unwrap()) - 0.005).abs() < 0.000001
-    );
+    f32::from_le_bytes(displace.data[280..284].try_into().unwrap())
+}
+
+#[test]
+fn hull_decals_of_a_small_vehicle_get_the_small_lift() {
+    // MRAI Pulse and DRAK Golem: the smallest and the longest of the ships WOR-3419 names.
+    assert_eq!(hull_decal_lift_in_scene(Some(3.5)), SMALL_HULL_DECAL_LIFT as f32);
+    assert_eq!(hull_decal_lift_in_scene(Some(15.5)), SMALL_HULL_DECAL_LIFT as f32);
+}
+
+#[test]
+fn hull_decals_of_a_large_or_unmeasured_vehicle_keep_the_large_lift() {
+    // AEGS Avenger Titan: a small lift hides a part of its decals.
+    assert_eq!(hull_decal_lift_in_scene(Some(20.0)), 0.005);
+    assert_eq!(hull_decal_lift_in_scene(None), 0.005);
 }
 
 #[test]
@@ -2877,7 +2967,7 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
         hidden: false,
         instance_glow: None,
     };
-    let props = scene_instance_properties("pkg", &instance);
+    let props = scene_instance_properties("pkg", &instance, LARGE_HULL_DECAL_LIFT);
     let entity = props.iter().find(|(key, _)| key == "starbreaker_entity_name").map(|(_, value)| value);
     assert!(matches!(entity, Some(IdPropValue::String(name)) if name == "rifle@back"), "{entity:?}");
 }

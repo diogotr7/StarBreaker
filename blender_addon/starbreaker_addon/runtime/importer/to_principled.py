@@ -74,6 +74,7 @@ from .specular_fresnel import _channel_diffuse, _env_fresnel, _largest_f0
 #: red and do not render green (WOR-2363).
 #: Glass version 8: a view through glass (a ray refracted by a glass in front) sees the glass too, so
 #: glass behind refracting glass keeps its tint (WOR-2420).
+#: Glass version 9: the ``refraction`` leaves the pane in the direction it came (WOR-3473).
 #: Version 10 (each Principled type; skin, eye and hair 11): in Game match the added specular is a
 #: Glossy BSDF with the engine's environment Fresnel, and the coat lobe has no specular (WOR-2441).
 #: Version 11 (each Principled type; skin, eye and hair 12): in Realistic each channel of the diffuse keeps
@@ -84,7 +85,7 @@ TO_PRINCIPLED_CLOTH_VERSION = 12
 TO_PRINCIPLED_SUBSURFACE_VERSION = 12
 TO_PRINCIPLED_HAIR_VERSION = 12
 TO_PRINCIPLED_UNLIT_VERSION = 8
-TO_PRINCIPLED_GLASS_VERSION = 8
+TO_PRINCIPLED_GLASS_VERSION = 9
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
@@ -262,7 +263,7 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
     """Glass: the picture of the game's lit forward pass, ``albedo * diffuse light +
     specular_weight * specular light + emission + transmission * behind + refraction *
-    bent behind``.
+    behind``.
 
     The specular light has the Fresnel of the reflectance (Schlick: the game's lighting has
     it, and the graph leaves out the probe's own Fresnel). ``transmission`` is the blend share
@@ -309,7 +310,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     through = nodes.new("ShaderNodeBsdfTransparent")
     through.label = "Blend Share"
     links.new(value["transmission"], through.inputs["Color"])
-    # The picture behind is a sharp read at a small offset (``TO_PRINCIPLED_GLASS_IOR``), not a lobe of
+    # The picture behind is a sharp read, not bent (``TO_PRINCIPLED_GLASS_IOR``), and not a lobe of
     # the smoothness: the engine reads the back buffer (GlassPBR blurs it by its scattering, which the
     # graph does not carry), and a blended cap (HairPBR ``%HAIR_CAP``, smoothness 0) has no blur at all.
     # A rough refraction there sends the view out to the sky as flat bright patches (WOR-2046).

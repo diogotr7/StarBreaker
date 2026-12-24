@@ -9,28 +9,14 @@
 use super::decal_host_polygon::{cross, dot, length, scale, sub, Vec3};
 use super::nearest_triangle::{closest_point_on_triangle, TriangleTree};
 use super::MIN_DECAL_OFFSET_STRENGTH;
-use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
+use crate::mtl::SubMaterial;
+use crate::shader_graph::relief_decal::mesh_decal_is_relief;
 
 /// True for a `MeshDecal` POM that carries only relief: the add-on's
 /// `_mesh_decal_pom_is_control_only`, the decals with a multiply overlay to
 /// fall back on. An Illum relief decal takes no host clone in the add-on.
 pub(super) fn is_relief_only(sub: &SubMaterial) -> bool {
-    let mask = sub.decoded_string_gen_mask();
-    sub.shader_family() == ShaderFamily::MeshDecal
-        && mask.has_parallax_occlusion_mapping
-        && !mask.has_decal
-        && !mask.has_stencil_map
-        && !mask.tokens.iter().any(|token| token.eq_ignore_ascii_case("DECAL_OPACITY_MAP"))
-        && !sub.semantic_texture_slots().iter().any(|texture| {
-            matches!(
-                texture.role,
-                TextureSemanticRole::DecalSheet
-                    | TextureSemanticRole::Opacity
-                    | TextureSemanticRole::Stencil
-                    | TextureSemanticRole::TintPaletteDecal
-                    | TextureSemanticRole::RenderToTexture
-            ) || ["TexSlot5", "TexSlot6", "TexSlot7", "TexSlot8"].iter().any(|slot| texture.slot.eq_ignore_ascii_case(slot))
-        })
+    mesh_decal_is_relief(sub, &["TexSlot5", "TexSlot6", "TexSlot7", "TexSlot8"])
 }
 
 /// True for a decal that paints its own colour: any decal without parallax.

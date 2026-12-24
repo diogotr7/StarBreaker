@@ -183,8 +183,7 @@ class GlassGroupTests(unittest.TestCase):
                 todo.extend(l.from_node for l in node.inputs[0].links + node.inputs[1].links)
             else:
                 seen.add(node.bl_idname)
-        # The blend share goes straight through (Transparent BSDF); the reads of the picture
-        # behind are bent (Refraction BSDF).
+        # The blend share is a Transparent BSDF; the reads of the picture behind are a Refraction BSDF.
         self.assertEqual(seen, {"ShaderNodeBsdfDiffuse", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfTransparent", "ShaderNodeBsdfRefraction"})
         self.assertEqual(self.one("ShaderNodeEmission").inputs["Strength"].default_value, 1.0)
         self.assertNotIn("ShaderNodeBsdfPrincipled", [n.bl_idname for n in self.tree.nodes])
@@ -208,7 +207,9 @@ class GlassGroupTests(unittest.TestCase):
         # a cap with smoothness 0 (no specular) must not scatter the view (WOR-2046).
         self.assertFalse(refraction.inputs["Roughness"].links)
         self.assertEqual(refraction.inputs["Roughness"].default_value, 0.0)
-        self.assertEqual(refraction.inputs["IOR"].default_value, 1.05)
+        # And it leaves the pane in the direction it came (a flat slab): any other index of
+        # refraction moves the cockpit behind a canopy (WOR-3473).
+        self.assertEqual(refraction.inputs["IOR"].default_value, 1.0)
         # Schlick: F0 + (1 - F0) (1 - |N.V|)^5, N.V = 0.8 in the fake context, times the weight.
         fresnel = 0.04 + 0.96 * 0.2**5
         for normal in ((0.0, 0.0, 1.0), (0.0, 0.0, -1.0)):

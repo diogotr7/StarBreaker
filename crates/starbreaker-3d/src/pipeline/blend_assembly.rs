@@ -75,6 +75,14 @@ const DECAL_OFFSET_MIDLEVEL: f32 = 0.0;
 /// Displace strength of the decal-offset modifier on mesh assets (scene
 /// wrappers use the instance's strength).
 const DECAL_OFFSET_STRENGTH: f32 = 0.005;
+/// Decal lift on the hull of a vehicle (metres). The large one clears decals
+/// the game authors a few millimetres under the paint; it needs a hull big
+/// enough that nobody sees the gap (WOR-3419).
+const LARGE_HULL_DECAL_LIFT: f64 = 0.005;
+const SMALL_HULL_DECAL_LIFT: f64 = 0.001;
+/// A vehicle shorter than this (metres) gets the small lift: on a bike 5 mm is
+/// up to 21 px of a 4K picture, and its decals float beside the hull.
+const SMALL_HULL_MAX_LENGTH: f32 = 16.0;
 
 /// Internal structure to hold mesh data for .blend file generation
 #[derive(Clone)]
@@ -140,6 +148,7 @@ fn allocate_cycles_scene_props(ptrs: &mut PtrAlloc) -> CyclesSceneProps {
     let root_ptr = ptrs.alloc();
     let cycles_group_ptr = ptrs.alloc();
     let child_ptrs = [
+        ptrs.alloc(),
         ptrs.alloc(),
         ptrs.alloc(),
         ptrs.alloc(),
@@ -267,7 +276,7 @@ fn entity_root_properties(package_name: &str, entity_name: &str) -> Vec<(String,
 /// is the package entity it belongs to (scene.json `entity_name`, as the
 /// add-on's own import stamps it), so the add-on finds a package child by name
 /// (a carried rifle: WOR-1447); the mesh object's name is `source_object_name`.
-fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -> Vec<(String, IdPropValue)> {
+fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
     let instance_json = serde_json::json!({
         "entity_name": instance.entity_name,
         "mesh_asset": instance.mesh_asset,
@@ -288,7 +297,7 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -
         ("starbreaker_instance_json".to_string(), IdPropValue::String(instance_json)),
         (
             "starbreaker_decal_offset_strength".to_string(),
-            IdPropValue::Double(instance_decal_offset_strength(instance)),
+            IdPropValue::Double(instance_decal_offset_strength(instance, hull_decal_lift)),
         ),
     ];
     if let Some(material_sidecar) = &instance.material_sidecar {
@@ -315,25 +324,34 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -
 /// Interior instances (and all loadout items parented inside the interior) use a
 /// smaller offset (0.001) because interior geometry is scaled more tightly and a
 /// 0.005 offset causes visible lifting on flat panels.  Exterior hull meshes use
-/// 0.005 to clear the thicker paint/decal stacking that occurs on the outside of
-/// the ship.
+/// `hull_decal_lift` (see [`hull_decal_lift`]) to clear the thicker paint/decal
+/// stacking that occurs on the outside of the ship.
 ///
 /// Decision tree:
 /// 1. `is_interior == true` → **0.001** (interior geometry + interior loadout)
 /// 2. `material_sidecar` path contains `/ships/` and does **not** contain `_int_`
-///    → **0.005** (exterior hull)
+///    → **`hull_decal_lift`** (exterior hull)
 /// 3. Everything else (exterior loadout/accessories) → **0.001**
-fn instance_decal_offset_strength(instance: &LinkedMeshInstance) -> f64 {
+fn instance_decal_offset_strength(instance: &LinkedMeshInstance, hull_decal_lift: f64) -> f64 {
     if instance.is_interior {
         return MIN_DECAL_OFFSET_STRENGTH;
     }
     if let Some(sidecar) = &instance.material_sidecar {
         let lower = sidecar.to_lowercase();
         if lower.contains("/ships/") && !lower.contains("_int_") && !lower.contains("_int_master") {
-            return 0.005;
+            return hull_decal_lift;
         }
     }
     MIN_DECAL_OFFSET_STRENGTH
+}
+
+/// The decal lift for the hull of a vehicle of this length. An unknown length
+/// (no vehicle, or no authored box) keeps the large lift, which hides no decal.
+fn hull_decal_lift(vehicle_length: Option<f32>) -> f64 {
+    match vehicle_length {
+        Some(length) if length < SMALL_HULL_MAX_LENGTH => SMALL_HULL_DECAL_LIFT,
+        _ => LARGE_HULL_DECAL_LIFT,
+    }
 }
 
 fn has_decal_offset_vertices(vertex_groups: Option<&Vec<VertexGroup>>) -> bool {
@@ -1105,6 +1123,7 @@ pub fn write_decomposed_export_blend(
     
     // Extract minimal data needed for scene.blend before passing input to write_decomposed_export
     let scene_entity_name = input.entity_name.clone();
+    let hull_decal_lift = hull_decal_lift(input.vehicle_length);
     // Each entity's skeleton (scene.blend gives each its armature): the
     // root's, and each child's by its mesh asset.
     let scene_root_bones = input.root_bones.clone();
@@ -1668,6 +1687,7 @@ pub fn write_decomposed_export_blend(
         &light_projector_texture_map,
         &decal_mesh_refs,
         &custom_normal_mesh_refs,
+        hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
@@ -3977,6 +3997,7 @@ fn create_scene_blend_package_with_instances(
         light_projector_texture_map,
         &HashSet::new(),
         &HashSet::new(),
+        LARGE_HULL_DECAL_LIFT,
         None,
     )
 }
@@ -3991,6 +4012,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     // (lowercase mesh asset, source object) whose mesh carries `custom_normal`:
     // their wrappers get no Weld / Weighted Normal (see mesh_modifiers).
     custom_normal_mesh_refs: &HashSet<(String, String)>,
+    hull_decal_lift: f64,
     rig: Option<&SceneRig<'_>>,
 ) -> Result<Vec<u8>, Error> {
     let children_count = mesh_instances_input.len();
@@ -4114,7 +4136,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         }
         let anchor_ptr = ptrs.alloc();
         let anchor_coll_obj_ptr = ptrs.alloc();
-        let mut anchor_props = scene_instance_properties(package_name, instance);
+        let mut anchor_props = scene_instance_properties(package_name, instance, hull_decal_lift);
         if let (Some(owner), Some(node)) = (&instance.parent_entity_name, &instance.parent_node_name) {
             anchor_props.push(("starbreaker_attachment_owner".into(), IdPropValue::String(owner.clone())));
             anchor_props.push(("starbreaker_attachment_node".into(), IdPropValue::String(node.clone())));
@@ -4185,7 +4207,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let local_object_ptr = preallocated_local_object_ptrs[idx];
         let local_object_mat_ptr = ptrs.alloc();
         let local_object_matbits_ptr = ptrs.alloc();
-        let mut local_object_props = scene_instance_properties(package_name, instance);
+        let mut local_object_props = scene_instance_properties(package_name, instance, hull_decal_lift);
         local_object_props.extend(slot_ids::object_property(&instance.material_slots));
         let local_object_idprops = allocate_idprop_blocks(&mut ptrs, local_object_props);
         let anchor_parent_ptr = instance
@@ -4214,7 +4236,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                                     })
                                     .or_else(|| {
                                         candidate
-                                            .name
+                                            .source_object_name
                                             .eq_ignore_ascii_case(name)
                                             .then_some(preallocated_local_object_ptrs[parent_idx])
                                     })
@@ -4531,7 +4553,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                     })
                     .or_else(|| {
                         candidate
-                            .name
+                            .source_object_name
                             .eq_ignore_ascii_case(node_name)
                             .then_some(preallocated_local_object_ptrs[parent_idx])
                     })
@@ -4922,7 +4944,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         modifiers.write(
             &mut out,
             rigs.bound_armature(idx).unwrap_or(0),
-            instance_decal_offset_strength(instance) as f32,
+            instance_decal_offset_strength(instance, hull_decal_lift) as f32,
         );
         rigs.write_link(&mut out, *object_ptr);
     }

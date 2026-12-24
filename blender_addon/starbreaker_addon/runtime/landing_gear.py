@@ -12,7 +12,9 @@ from .constants import (
 from .mannequin_scopes import rig_scope_options, skeleton_key
 
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
+_SEAT_FRAGMENT = "seatstate"  # the FragmentID an item plays when its operator sits down (Deploy) or leaves
 _LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
+_TURRET_DOOR_FRAGMENTS = {"turretdoortop", "turretdoorsbottom"}  # the Constellations' turret doors
 
 
 @dataclass
@@ -54,6 +56,8 @@ class FlightPose:
     outrigger_updated_count: int = 0
     ladder_clips: list[str] = field(default_factory=list)
     ladder_updated_count: int = 0
+    turret_door_clips: list[str] = field(default_factory=list)
+    turret_door_updated_count: int = 0
 
 
 def _gear_assemblies(package, objects):
@@ -293,16 +297,31 @@ def _words(name):
 
 
 def _find_arm_extend(clips):
-    """A mining arm whose bind pose is half extended (Prospector). No fragment names its
-    clip, so the first frame is the only authored stowed pose (WOR-3029). A clip that a
-    fragment names, such as the Constellation's item arm, stays with its fragment."""
-    return next((clip for clip in clips
-                 if not clip.get("fragments")
-                 and re.search(r"\barm extend( caf)?$", _words(clip["name"]))), None)
+    """An arm whose bind pose is not stowed; the first frame of its extend clip is.
+
+    Either no fragment names the clip (the Prospector's mining arm, WOR-3029), or it is an
+    item's clip that plays when an operator takes the seat (the SRV's tractor arm, WOR-3468).
+    An arm that another fragment drives, such as the Constellation's docking arm, stays
+    with its fragment."""
+    def extends(clip):
+        name = _words(clip["name"])
+        fragments = clip.get("fragments")
+        if not fragments:
+            return re.search(r"\barm extend( caf)?$", name)
+        return clip.get("owner_entity") and name.split()[-1] == "extend" and any(
+            record.get("fragment", "").casefold() == _SEAT_FRAGMENT
+            and "deploy" in {tag.casefold() for tag in record.get("frag_tags", ())}
+            for record in fragments
+        )
+
+    return next(filter(extends, clips), None)
 
 
 def _find_wing_deploy(clips):
     """``(clip, fragment record or None)`` that spreads the wings, by clip name, else by fragment.
+
+    Of several names the clip that drives the most parts wins: the Zeus also lists one raw
+    clip per wing, and each of those moves that wing only.
 
     A clip the VTOL fragment drives (Talon) is skipped: cruise already holds it, and its
     last frame is VTOL on."""
@@ -311,10 +330,12 @@ def _find_wing_deploy(clips):
         clip for clip in clips
         if not any(record.get("fragment", "").casefold() == _VTOL_FRAGMENT for record in clip.get("fragments", ()))
     ]
-    for clip in clips:
-        name = _words(clip["name"])
-        if wing.search(name) and "deploy" in name.split() and "retract" not in name.split():
-            return clip, None
+    named = [
+        clip for clip in clips
+        if wing.search(name := _words(clip["name"])) and "deploy" in name.split() and "retract" not in name.split()
+    ]
+    if named:
+        return max(named, key=lambda clip: len(clip.get("sources", ()))), None
     for clip in clips:
         if "retract" in _words(clip["name"]).split():
             continue
@@ -332,12 +353,13 @@ def _find_outrigger_retract(clips):
     return next((clip for clip in clips if {"outrigger", "retract"} <= set(_words(clip["name"]).split())), None)
 
 
-def _ladder_closes(clips):
-    """``(clip, record)`` of each fragment that folds a cockpit ladder of the ship itself.
-    Some ships (Mustang) rest with it down. The record says if the clip plays in reverse."""
+def _closes(clips, fragments):
+    """``(clip, record)`` of each ``Close`` record of the ship itself for these FragmentIDs. Some
+    ships rest open: the Mustang's ladder is down, the Constellation's turret doors are apart.
+    The record says if the clip plays in reverse."""
     return [
         (clip, record) for clip in clips if not clip.get("owner_entity") for record in clip.get("fragments", ())
-        if record.get("fragment", "").casefold() in _LADDER_FRAGMENTS
+        if record.get("fragment", "").casefold() in fragments
         and "close" in {tag.casefold() for tag in record.get("frag_tags", ())}
     ]
 
@@ -352,10 +374,12 @@ def _is_fitted(root, clip):
 
 
 def apply_flight_pose(context, root) -> FlightPose:
-    """Pose the whole ship for flight: cruise, mining arm in, wings out, support legs in, ladder folded.
+    """Pose the whole ship for flight: cruise, mining or tractor arm in, wings out, support legs in, ladder folded,
+    turret doors closed.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm, a wing clip, an outrigger clip or a ladder fragment skips that step.
+    without a fitted arm, a wing clip, an outrigger clip, a ladder or a turret door fragment
+    skips that step.
     If any step fails, the ship returns to bind and this raises.
     ``apply_landing_gear_pose(..., "bind")`` resets.
     """
@@ -377,19 +401,25 @@ def apply_flight_pose(context, root) -> FlightPose:
         clips = ops._animation_clips(package)
         arm = _find_arm_extend(clips)
         if arm and _is_fitted(root, ops._hydrate_animation_clip(package, arm)):
-            result.arm_updated_count = layer("mining arm", arm, None, "snap_first")
+            result.arm_updated_count = layer("arm", arm, None, "snap_first")
             result.arm_clip = arm["name"]
         wings, record = _find_wing_deploy(clips)
         if wings:
-            result.wing_updated_count = layer("wings", wings, record, "snap_last")
+            # A wing clip that no fragment plays follows a vehicle variable. The game shows
+            # its start in flight: the Zeus fins tilt out there and are upright at its end (WOR-3468).
+            mode = "snap_last" if wings.get("fragments") else "snap_first"
+            result.wing_updated_count = layer("wings", wings, record, mode)
             result.wing_clip = wings["name"]
         legs = _find_outrigger_retract(clips)
         if legs:
             result.outrigger_updated_count = layer("support legs", legs, None, "snap_last")
             result.outrigger_clip = legs["name"]
-        for ladder, record in _ladder_closes(clips):
+        for ladder, record in _closes(clips, _LADDER_FRAGMENTS):
             result.ladder_updated_count += layer("ladder", ladder, record, "snap_last")
             result.ladder_clips.append(ladder["name"])
+        for doors, record in _closes(clips, _TURRET_DOOR_FRAGMENTS):
+            result.turret_door_updated_count += layer("turret doors", doors, record, "snap_last")
+            result.turret_door_clips.append(doors["name"])
     except Exception:
         ops._restore_bind_pose(root)
         raise

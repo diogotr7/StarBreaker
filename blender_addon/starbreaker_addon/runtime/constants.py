@@ -104,10 +104,10 @@ SCENE_ENGINE_GLOW_ON_PROP = "starbreaker_engine_glow_on"
 SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"
 SURFACE_SHADER_MODE_PRINCIPLED = "principled_first"
 DECAL_OFFSET_MODIFIER_NAME = "StarBreaker Decal Offset"
-# Ship-facing decal Displace defaults. These mirror the values the Rust .blend
-# writer bakes per instance (exterior hull 0.005, interior/loadout 0.001 — see
-# `instance_decal_offset_strength` in crates/starbreaker-3d) so the addon UI
-# default and the baked modifier agree.
+# What "Reset to Default Value" gives on a decal offset slider, nothing else. The
+# lift itself comes from the export, which picks it per object (hull 5 mm, or 1 mm
+# on a vehicle under 16 m; interior and loadout 1 mm: see "Decal offset in the mesh
+# .blend" in docs/decomposed-export-contract.md) and the sliders start there.
 DECAL_OFFSET_EXTERNAL_DEFAULT = 0.005
 DECAL_OFFSET_INTERNAL_DEFAULT = 0.001
 # Duplicated reusable templates (e.g. control-only MeshDecal POM host overlays on
@@ -316,10 +316,14 @@ TO_PRINCIPLED_F0_MAX = 0.99
 HAIR_REFLECTANCE_DECODE = 2.0
 HAIR_FRESNEL_F0 = 0.045
 # ``SB To Principled Glass``: the index of refraction of the graph output ``refraction``, the
-# light of the shader's reads of the picture behind. The game moves those reads by a small
-# screen offset; a pane is often one face with no back face. 1.05 is the hand-made glass
-# shader's value. Add-on choice. The blend share (``transmission``) is not bent.
-TO_PRINCIPLED_GLASS_IOR = 1.05
+# light of the shader's reads of the picture behind. From the engine's shader source
+# (``glassLib``, ``CalculateRefraction`` in ``transparentLib``): the pane is a slab. The view is
+# refracted by ``1 / IOR`` at the front and by ``IOR`` at the back, so it leaves in the direction it
+# came, and 1.0 (no bend) is that slab in one face. Left out: the shift by ``Thickness``, and the
+# bend by ``Curvature`` and the normal map. The engine scales the bend by ``RefractionDist / (camera
+# distance + RefractionDist)`` and drops an offset under ``RefractionMinPixels / 1920`` of the
+# screen; it is 0 on the canopies of the Gladius and the Mantis at ship distance (WOR-3473).
+TO_PRINCIPLED_GLASS_IOR = 1.0
 # ``SB To Principled`` coat (lighting type ``clear_coat``). The game's deferred pass
 # (``MergedTiledShading``) mixes in a mirror reflection of the environment (the probe at
 # level 0) with weight ``coat * lerp(0.02, 1, Fresnel)``: a coat with no roughness and a
@@ -369,10 +373,11 @@ SCENE_AXIS_CONVERSION = Matrix(
 SCENE_AXIS_CONVERSION_INV = SCENE_AXIS_CONVERSION.inverted()
 GLTF_LIGHT_BASIS_CORRECTION = Quaternion((math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0))
 NON_COLOR_INPUT_KEYWORDS = ("normal", "roughness", "gloss", "mask", "height", "specular", "opacity", "id_map")
-#: Not v12 or v13: files hold v12 (keyed) and v13 (hashed) materials from before the two were joined.
-MATERIAL_IDENTITY_SCHEMA = "runtime_material_v14"
+#: Not v14: files hold keyed v14 materials from before fleet release 5 changed the decals.
+MATERIAL_IDENTITY_SCHEMA = "runtime_material_v15"
 #: A record with no `record_key` (an older export): the identity is a hash of the whole record.
-MATERIAL_IDENTITY_SCHEMA_NO_KEY = "runtime_material_v13"
+#: The number is the one of `feature/shaders`, which hashes every record.
+MATERIAL_IDENTITY_SCHEMA_NO_KEY = "runtime_material_v14"
 
 # HumanSkin_V2 → Principled BSDF. CryEngine's LIGHTINGMODEL_SKIN (screen-space
 # skin scattering + thin-region transmittance) has no direct Principled

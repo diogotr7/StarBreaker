@@ -557,6 +557,30 @@ class AnimationPoseTests(unittest.TestCase):
         ])
         self.assertEqual(steps, ["cruise", ("wing_open", "snap_last", "Wings")])
 
+    def test_flight_spreads_all_wings_not_the_first_one(self) -> None:
+        # The Zeus lists one raw clip per wing before the clip that drives all four. No
+        # fragment plays it: the fins rest at its end (landed) and fly at its start.
+        steps, _ = self._flight_steps([
+            {"name": "ship_wing_bottom_left_deploy.caf", "sources": [{}]},
+            {"name": "ship_wing_top_left_deploy.caf", "sources": [{}]},
+            {"name": "wings_deploy", "sources": [{}, {}, {}, {}]},
+        ])
+        self.assertEqual(steps, ["cruise", ("wings_deploy", "snap_first", None)])
+
+    def test_flight_folds_the_arm_that_a_seated_operator_extends(self) -> None:
+        # The SRV's tractor arm rests in its raw model pose; its first frame is folded in.
+        def item(name, fragment):
+            return {"name": name, "owner_entity": "arm", "fragments": [
+                {"fragment": fragment, "frag_tags": ["Deploy"]}, {"fragment": fragment, "frag_tags": ["Retract"]},
+            ]}
+
+        steps, pose = self._flight_steps([item("item_1__tractorbeam_extend", "SeatState")])
+        self.assertEqual(steps, ["cruise", ("item_1__tractorbeam_extend", "snap_first", None)])
+        self.assertEqual(pose.arm_clip, "item_1__tractorbeam_extend")
+        # A docking arm, or a seat clip that does not extend: the ship does not change.
+        for clip in (item("item_1__arm_extend", "CollarState"), item("item_1__seat_deploy", "SeatState")):
+            self.assertEqual(self._flight_steps([clip])[0], ["cruise"])
+
     def test_flight_without_arm_or_wings_is_the_cruise_pose(self) -> None:
         steps, pose = self._flight_steps([{"name": "wing_cannon_fire"}, {"name": "gear_deploy"}])
         self.assertEqual(steps, ["cruise"])
@@ -597,6 +621,28 @@ class AnimationPoseTests(unittest.TestCase):
         ])
         self.assertEqual((steps, pose.ladder_clips), (["cruise"], []))
 
+    def test_flight_closes_the_turret_doors(self) -> None:
+        # The Constellation rests with its top and bottom turret doors open.
+        def door(name, fragment, tag, **extra):
+            return {"name": name, "fragments": [{"fragment": fragment, "frag_tags": [tag]}], **extra}
+
+        steps, pose = self._flight_steps([
+            door("top_deploy", "TurretDoorTop", "Open"), door("top_retract", "TurretDoorTop", "Close"),
+            door("bottom_deploy", "TurretDoorsBottom", "Open"), door("bottom_retract", "TurretDoorsBottom", "Close"),
+        ])
+        self.assertEqual(steps, [
+            "cruise", ("top_retract", "snap_last", "TurretDoorTop"),
+            ("bottom_retract", "snap_last", "TurretDoorsBottom"),
+        ])
+        self.assertEqual(pose.turret_door_clips, ["top_retract", "bottom_retract"])
+        self.assertEqual((pose.turret_door_updated_count, pose.ladder_updated_count), (6, 0))
+        # Another fragment name, or the door of an attached item: the ship does not change.
+        steps, pose = self._flight_steps([
+            {"name": "top_turret_retract"}, door("other_close", "Turret_Door", "Close"),
+            door("item_close", "TurretDoorTop", "Close", owner_entity="item"),
+        ])
+        self.assertEqual((steps, pose.turret_door_clips), (["cruise"], []))
+
     def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
         # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.
         steps, _ = self._flight_steps([{"name": "wings_deploy", "fragments": [{"fragment": "VTOL"}]}])
@@ -605,7 +651,7 @@ class AnimationPoseTests(unittest.TestCase):
     def test_flight_skips_an_arm_that_is_not_fitted(self) -> None:
         # The MPUV lists its arm clip, but the arm is an item its default loadout lacks.
         arm = {"name": "arm_extend", "bones": {_bone_hash("arm_bone"): {"rotation": []}}}
-        wings = {"name": "wings_deploy"}
+        wings = {"name": "wings_deploy", "fragments": [{"fragment": "Wings", "frag_tags": ["Deploy"]}]}
         steps, pose = self._flight_steps([arm, wings], unbound=["arm_extend"], bones=["hull"])
         self.assertEqual(steps, ["cruise", ("wings_deploy", "snap_last", None)])
         self.assertEqual((pose.arm_clip, pose.arm_updated_count), (None, 0))
@@ -623,7 +669,8 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertEqual(steps, ["cruise", "bind"])
 
     def test_flight_failure_raises_and_returns_to_bind(self) -> None:
-        arm, wings = {"name": "arm_extend"}, {"name": "wings_deploy"}
+        arm = {"name": "arm_extend"}
+        wings = {"name": "wings_deploy", "fragments": [{"fragment": "Wings", "frag_tags": ["Deploy"]}]}
         for name, kwargs, last in (
             ("front: no channels", {"gear_problem": "front: no channels"}, "cruise"),
             ("arm_extend", {"unbound": ["arm_extend"]}, ("arm_extend", "snap_first", None)),
@@ -865,6 +912,31 @@ class AnimationPoseTests(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
         self.assertIs(candidates[0][0], child)
         self.assertEqual(candidates[0][1], source_hash)
+
+    def _assert_numbered_child_stays_with_animated_parent(self, wing_name: str) -> None:
+        root = self._make_object("StarBreaker XNAA SanTokYai_LOD0_TEX1", (0.0, 0.0, 0.0))
+        wing = self._make_object(wing_name, (1.0, 0.0, 0.0))
+        wing.parent = root
+        cover = self._make_object(f"{wing_name}_02", (0.0, 0.0, 0.0))
+        cover.parent = wing
+        # The exporter's name for a second copy of a part: not under the first one.
+        copy = self._make_object(f"{wing_name}_001", (2.0, 0.0, 0.0))
+        copy.parent = root
+        root.children_recursive = [wing, cover, copy]
+        for part in root.children_recursive:
+            part[self.package_ops._ANIMATION_BIND_TRS_PROP] = json.dumps(self._bind_data(part.location))
+        key = f"0x{zlib.crc32(wing_name.encode()) & 0xFFFFFFFF:08X}"
+        bones = {key: [{"rotation": [[1.0, 0.0, 0.0, 0.0]]}]}
+
+        candidates, _policy, _decoder = self.package_ops._animation_bone_candidates(root, bones)
+
+        self.assertEqual([candidate[0].name for candidate in candidates], [wing.name, copy.name])
+
+    def test_numbered_cover_does_not_repeat_left_wing_turn(self) -> None:
+        self._assert_numbered_child_stays_with_animated_parent("wing_front_bottom_left")
+
+    def test_numbered_cover_does_not_repeat_right_wing_turn(self) -> None:
+        self._assert_numbered_child_stays_with_animated_parent("wing_front_bottom_right")
 
     def test_channel_variant_selection_uses_parent_hierarchy_provenance(self) -> None:
         rear_parent = self._make_object("door_upper_anim_001_0_drak_clipper_landing_gear_rear", (0, 0, 0))

@@ -382,7 +382,7 @@ Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
 `specular_weight`, `transmission`, `refraction` (optional) and `emission`.
 The picture behind reaches the colour in two ways: the blend share
 (`transmission`, straight through) and the reads of the shader
-(`refraction`, bent).
+(`refraction`).
 
 Lighting type `hair`: the G-buffer values of the game's hair lighting model
 (`LIGHTINGMODEL_HAIR`, `HairPBR` `ZPassPS`), not those of a standard surface.
@@ -523,7 +523,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
   a Transparent BSDF (colour `transmission`: the blend share goes straight
   through), a Refraction BSDF (colour `refraction`, 0 if the graph has none,
-  index of refraction 1.05, the value of the hand-made glass shader, roughness 0)
+  index of refraction 1.0, roughness 0: the engine's pane is a slab, so the view
+  leaves it in the direction it came; WOR-3473)
   and an Emission shader (strength 1).
   The refraction does not read `smoothness`: the engine's picture behind is a
   read of the back buffer at a small offset (`GlassPBR` blurs it by its
@@ -1432,7 +1433,11 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     `DecalDiffuseOpacity`). Blender draws the decal as one surface with one
     alpha. The game blends the normal and the reflectance with the opacity,
     so where `DecalDiffuseOpacity` is below 1 they show less in Blender than
-    in the game. The hand-made shader does the same. If the reflectance has
+    in the game. The hand-made shader does the same. A relief decal that the
+    add-on multiplies over the surface below (`relief_pom_kind.py`; the
+    exporter's `relief_decal.rs` has the same rules) has the opacity of its
+    normal instead, without `DecalDiffuseOpacity`: many hull decals with
+    vents and panel lines have 0 there and showed nothing (WOR-3465). If the reflectance has
     another opacity than the normal, the material has no graph.
   - `reflectance`: the value before the encode, proven on the luma and the
     blue chroma. The engine keeps the red chroma of the surface below; the

@@ -573,6 +573,11 @@ clears a paint face at the same depth and stays below the other decals
 (WOR-3004, the Starfarer `dirt_decals`). A `MeshDecal` with `USE_DAMAGE_MAP`
 and no projection flag is not in the group.
 
+`scene.blend` sets its own strength on each object (also in
+`starbreaker_decal_offset_strength`). The hull gets 5 mm, or 1 mm when the
+longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).
+A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that
@@ -1526,7 +1531,7 @@ The add-on finds a finished material again by its custom property
 `_material_identity`), plain text that a writer of finished materials can make too:
 
 ```text
-runtime_material_v14|<sidecar path>|<index>|<record key>|<palette scope>
+runtime_material_v15|<sidecar path>|<index>|<record key>|<palette scope>
 ```
 
 `|missing_data` follows when the record has that field, also when only the
@@ -1746,6 +1751,9 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 - Shared palettes are emitted once in `Packages/<package name>/palettes.json` and referenced everywhere else by `palette_id`.
 - A palette's `finish.<channel>` has `specular` (linear RGB) and `glossiness` (the `TintEntry.glossiness` byte as a 0 to 1 fraction; 1 changes nothing). `null` means that the game data has no value: `glass` has no finish. An older exporter wrote `null` or the 0 to 255 byte for `glossiness`; the add-on reads neither as a value and reports each material that reads it (`starbreaker_palette_finish_report` on the package root).
 - Material sidecars describe palette routing, but scene instances choose the concrete shared palette.
+- An attached part whose DataCore geometry sets `rootOverridePaint` always carries the
+  `palette_id` of the package root when the root has one, also when the part has no
+  palette of its own.
 - For packages without a root palette, an instance without its own palette can
   use the sidecar's authored `DefaultPalette`. An interior placement uses
   its container palette first. Records exported solely for these defaults carry

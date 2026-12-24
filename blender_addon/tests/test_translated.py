@@ -1308,6 +1308,11 @@ class MaterialSettingsTests(TranslatedCase):
             ("shadow", 3.0, 0.0, 1.0),
             ("shadow", 0.0, 1.0, 1.0),  # EEVEE
             ("shadow", 0.0, 0.0, 0.0),
+            # Behind a refracting pane the picture is on a transmission ray: the same camera pass
+            # (the Mantis's inner canopy pane behind its outer one, WOR-3470).
+            ("transmission", 1.0, 1.0, 1.0),
+            ("transmission", 1.0, 0.0, 0.0),
+            ("transmission", 2.0, 1.0, 1.0),
             ("diffuse", 1.0, 1.0, 0.0),
             ("diffuse", 1.0, 0.0, 0.0),
         ):
@@ -1369,9 +1374,16 @@ class MaterialSettingsTests(TranslatedCase):
             self.assertEqual(normal.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
             self.assertEqual(cycles.node_tree.name, "StarBreaker Runtime Decal Card Edge")
             self.assertIs(cycles.inputs["Shader"].links[0].from_socket.node, normal)
-            for other in ({"family": "MeshDecal"}, {"pom": True}, {"tokens": ("DECAL",)}, {"has_decal": False}):
+            for other in ({"pom": True}, {"tokens": ("DECAL",)}, {"has_decal": False}):
                 with self.subTest(other=other):
                     self.assertIsNone(self.cycles_surface(**other)[1])
+
+    def test_a_mesh_decal_is_cut_at_the_edge_of_the_hull_in_cycles_only(self) -> None:
+        # WOR-3420: the shader family says it is a decal, so no flag or opacity map is asked for.
+        with mock.patch.object(bpy.types, "ShaderNodeRaycast", object, create=True):
+            normal, cycles = self.cycles_surface(family="MeshDecal", tokens=(), has_decal=False)
+            self.assertEqual(normal.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
+            self.assertEqual(cycles.node_tree.name, "StarBreaker Runtime Decal Card Edge")
 
     def test_a_blender_with_no_raycast_node_keeps_the_whole_decal_card(self) -> None:
         self.assertFalse(hasattr(bpy.types, "ShaderNodeRaycast"))

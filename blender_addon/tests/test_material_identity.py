@@ -1,6 +1,6 @@
-"""The material identity v14: plain text with the exporter's record key (WOR-3338).
+"""The material identity v15: plain text with the exporter's record key (WOR-3338).
 
-A record with no ``record_key`` (an older export) keeps the v11 hash of the whole record.
+A record with no ``record_key`` (an older export) keeps the v14 hash of the whole record.
 """
 from __future__ import annotations
 
@@ -46,11 +46,11 @@ class MaterialIdentityTests(unittest.TestCase):
         return importer.material_for_submaterial(SIDECAR_PATH, self.sidecar, submaterial, None)
 
     def test_a_record_with_a_key_has_a_plain_text_identity(self) -> None:
-        self.assertEqual(self.identity(record()), f"runtime_material_v14|{SIDECAR_PATH}|3|{KEY}|scope")
+        self.assertEqual(self.identity(record()), f"runtime_material_v15|{SIDECAR_PATH}|3|{KEY}|scope")
 
-    def test_a_record_with_no_key_gets_the_v13_hash(self) -> None:
-        # The fleet's v13, from before the record key: a file saved with it still finds its materials.
-        self.assertEqual(self.identity(record(None)), "c384fdaff0cc770bb588ac36e5bfc255")
+    def test_a_record_with_no_key_gets_the_v14_hash(self) -> None:
+        # The fleet's v14, from before the record key: a file saved with it still finds its materials.
+        self.assertEqual(self.identity(record(None)), "8f265f297e1a6ca7a04ded4a9f1bd266")
 
     def test_a_ui_copy_of_a_record_has_its_own_material(self) -> None:
         # The copy keeps the record key (WOR-3226: the two objects never share a material).

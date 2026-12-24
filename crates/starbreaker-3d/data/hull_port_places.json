@@ -1,0 +1,27 @@
+{
+  "hulls": [
+    {
+      "hull": "Data/Objects/Spaceships/Ships/MISC/starlancer/exterior/misc_starlancer.cga",
+      "same_shape_in": "Data/Objects/Spaceships/Ships/MISC/starlancer_tac/exterior/misc_starlancer_tac.cga",
+      "evidence": "WOR-3414, WOR-3454: the ship fills both ports, and no hull node, dmg/ node, vehicle file or DataCore item port gives their place. This hull has an empty recess on each side, of the same shape as the launcher recess of same_shape_in, 1.9 m from it and turned by 0.9 degrees. The place is the port of same_shape_in, moved with the recess. Half of the recess points then lie within 1.1 mm of this hull and 90 % within 5 mm; the next best match is 30 mm off.",
+      "ports": [
+        {
+          "name": "hardpoint_countermeasures_left",
+          "place": [
+            [-0.98914, -0.01786, -0.14586, -5.11611],
+            [-0.00599, 0.99666, -0.08140, -34.59922],
+            [0.14683, -0.07964, -0.98595, -3.32508]
+          ]
+        },
+        {
+          "name": "hardpoint_countermeasures_right",
+          "place": [
+            [-0.99027, 0.02819, 0.13629, 5.11590],
+            [0.01700, 0.99644, -0.08262, -34.59922],
+            [-0.13813, -0.07950, -0.98722, -3.32509]
+          ]
+        }
+      ]
+    }
+  ]
+}

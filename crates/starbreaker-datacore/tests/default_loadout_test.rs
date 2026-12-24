@@ -1,7 +1,8 @@
 //! An attached item keeps its class default loadout on each port that the ship
 //! entry does not name; the ship entry wins on the ports that it names. An entry
 //! that names one item and references another attaches the named one, unless only
-//! the referenced one fits.
+//! the referenced one fits. A port that no loadout names holds the item that the
+//! port itself names (`SItemPortDef.defaultItem`).
 use starbreaker_datacore::Database;
 use starbreaker_datacore::dcb_builder::DcbBuilder;
 use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed};
@@ -17,6 +18,7 @@ use starbreaker_datacore::types::{
 type Entry = (&'static str, &'static str, Option<usize>);
 
 /// `(attachment type, [(item port, accepted type)])`
+/// The accepted type `"WeaponGun|Gun"` also gives the port the default item `Gun`.
 type Item = (&'static str, &'static [(&'static str, &'static str)]);
 
 fn database(entities: &[&str], loadouts: &[&[Entry]]) -> Vec<u8> {
@@ -31,6 +33,7 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
     // Entity.Components[] -> DefaultLoadoutParams.loadout -> Manual.entries[] -> Entry
     //                     -> AttachableParams.AttachDef.Type
     //                     -> PortContainer.Ports[].Types[].Type
+    //                                             .defaultItem.entityClass
     for (name, parent, count, first, size) in [
         ("EntityClassDefinition", -1, 1, 0, 8),
         ("Component", -1, 0, 1, 0),
@@ -40,8 +43,9 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
         ("SAttachableComponentParams", 1, 1, 7, 4),
         ("SItemDefinition", -1, 1, 8, 4),
         ("SItemPortContainerComponentParams", 1, 1, 9, 8),
-        ("SItemPortDef", -1, 2, 10, 12),
-        ("SItemPortDefTypes", -1, 1, 12, 4),
+        ("SItemPortDef", -1, 3, 10, 32),
+        ("SItemPortDefTypes", -1, 1, 13, 4),
+        ("SItemPortDefaultItemDef", -1, 1, 14, 20),
     ] {
         let name_offset = b.add_string2(name);
         b.struct_defs.push(StructDefinition {
@@ -65,7 +69,9 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
         ("Ports", 8, 0x10, 1),
         ("Name", 0, 0x0a, 0),
         ("Types", 9, 0x10, 1),
+        ("defaultItem", 10, 0x10, 0),
         ("Type", 0, 0x0f, 0),
+        ("entityClass", 0, 0x310, 0),
     ] {
         let name_offset = b.add_string2(name);
         b.property_defs.push(PropertyDefinition {
@@ -79,11 +85,17 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
     let entry_count: usize = loadouts.iter().map(|entries| entries.len()).sum();
     let port_count: usize = items.iter().map(|(_, ports)| ports.len()).sum();
     let count = entities.len();
-    let counts = [count, 0, count, loadouts.len(), entry_count, count, 0, count, port_count, port_count];
+    let counts = [count, 0, count, loadouts.len(), entry_count, count, 0, count, port_count, port_count, 0];
     for (struct_index, count) in counts.into_iter().enumerate() {
         b.data_mappings.push(DataMapping { struct_count: count as u32, struct_index: struct_index as i32 });
     }
     let put = |b: &mut DcbBuilder, value: i32| b.instance_data.extend_from_slice(&value.to_le_bytes());
+    // Record GUIDs are `[index + 1; 16]`; the zero GUID is the null reference.
+    let put_reference = |b: &mut DcbBuilder, name: &str| {
+        let target = entities.iter().position(|entity| *entity == name);
+        put(b, target.map_or(-1, |index| index as i32));
+        b.instance_data.extend_from_slice(&[target.map_or(0, |index| index as u8 + 1); 16]);
+    };
     for (i, name) in entities.iter().enumerate() {
         let name_offset = b.add_string2(&format!("EntityClassDefinition.{name}"));
         b.records.push(Record {
@@ -118,10 +130,7 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
         put(&mut b, class.0);
         put(&mut b, if nested.is_some() { 3 } else { -1 });
         put(&mut b, nested.map_or(-1, |index| index as i32));
-        // Record GUIDs are `[index + 1; 16]`; the zero GUID is the null reference.
-        let target = entities.iter().position(|name| *name == reference);
-        put(&mut b, target.map_or(-1, |index| index as i32));
-        b.instance_data.extend_from_slice(&[target.map_or(0, |index| index as u8 + 1); 16]);
+        put_reference(&mut b, reference);
     }
     for (item_type, _) in items {
         let item_type = b.add_string1(item_type);
@@ -134,14 +143,15 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
         first += ports.len() as i32;
     }
     let ports = || items.iter().flat_map(|(_, ports)| ports.iter());
-    for (i, (port, _)) in ports().enumerate() {
+    for (i, (port, accepted)) in ports().enumerate() {
         let port = b.add_string1(port);
         put(&mut b, port.0);
         put(&mut b, 1);
         put(&mut b, i as i32);
+        put_reference(&mut b, accepted.split_once('|').map_or("", |(_, default_item)| default_item));
     }
     for (_, accepted) in ports() {
-        let accepted = b.add_string1(accepted);
+        let accepted = b.add_string1(accepted.split('|').next().unwrap());
         put(&mut b, accepted.0);
     }
     b.build()
@@ -217,6 +227,40 @@ fn named_items_keep_their_default_parts_and_the_ship_entry_wins() {
         "front=Turret(left=Gun(bar=Barrel) right=Gun(bar=Barrel) top=Gun(bar=Barrel)) \
          rear=Turret(Left=OtherGun top=Gun(bar=Barrel))"
     );
+}
+
+#[test]
+fn a_port_that_no_loadout_names_holds_its_default_item() {
+    let petals: Item = ("Thruster", &[("Petal_1", "Misc|Petal"), ("petal_2", "Misc|Petal"), ("petal_3", "Misc|Petal"), ("fuel", "Misc")]);
+    let data = database_with_ports(
+        &["Ship", "Engine", "Petal", "OtherPetal"],
+        &[
+            // The ship fills port 2 of the first engine, and leaves port 3 empty.
+            &[("left", "Engine", Some(4)), ("right", "Engine", None)],
+            // The engine's own loadout leaves port 1 empty.
+            &[("petal_1", "", None)],
+            &[],
+            &[],
+            &[("Petal_2", "OtherPetal", None), ("Petal_3", "", None)],
+        ],
+        &[("Vehicle", &[("nose", "Misc|Petal")]), petals, ("Misc", &[]), ("Misc", &[])],
+    );
+    let db = Database::from_bytes(&data).unwrap();
+    let idx = EntityIndex::new(&db);
+    let ship = resolve_loadout_indexed(&idx, idx.find_record("Ship").unwrap());
+    assert_eq!(
+        tree(&ship.root.children),
+        "left=Engine(Petal_2=OtherPetal) right=Engine(petal_2=Petal petal_3=Petal) nose=Petal"
+    );
+}
+
+#[test]
+fn a_default_item_that_holds_itself_ends() {
+    let data = database_with_ports(&["Chain"], &[&[]], &[("Misc", &[("next", "Misc|Chain")])]);
+    let db = Database::from_bytes(&data).unwrap();
+    let idx = EntityIndex::new(&db);
+    let chain = resolve_loadout_indexed(&idx, idx.find_record("Chain").unwrap());
+    assert_eq!(tree(&chain.root.children).matches("next=Chain").count(), 8);
 }
 
 #[test]

@@ -53,7 +53,6 @@ from .runtime import (
     SCENE_WEAR_STRENGTH_PROP,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
-    apply_decal_offsets_to_package_root,
     apply_engine_glow_to_package_root,
     apply_engine_glow_idle,
     apply_shared_glow_to_package_root,
@@ -71,6 +70,8 @@ from .runtime import (
     shared_glow_control_enabled,
     shared_glow_strength,
     decal_offset_control_enabled,
+    decal_offset_strength,
+    set_decal_offset_strength,
     dirty_package_material_objects,
     dump_selected_metadata,
     exterior_palette_ids,
@@ -392,18 +393,19 @@ def _update_shared_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     _tag_view3d_redraws(context)
 
 
-def _update_decal_offset(root: bpy.types.ID, context: bpy.types.Context) -> None:
-    if not bool(getattr(root, "get", lambda _key: False)(PROP_PACKAGE_ROOT)):
-        return
-    try:
-        apply_decal_offsets_to_package_root(
-            root,
-            float(getattr(root, PROP_DECAL_OFFSET_EXTERNAL, DECAL_OFFSET_EXTERNAL_DEFAULT)),
-            float(getattr(root, PROP_DECAL_OFFSET_INTERNAL, DECAL_OFFSET_INTERNAL_DEFAULT)),
-        )
-    except Exception:
-        return
-    _tag_view3d_redraws(context)
+def _decal_offset_accessors(prop_name: str, default: float) -> dict[str, object]:
+    """``get`` / ``set`` of a decal offset slider: it starts at the lift in the export."""
+
+    def _get(root: bpy.types.ID) -> float:
+        value = decal_offset_strength(root, prop_name) if root.get(PROP_PACKAGE_ROOT) else None
+        return default if value is None else value
+
+    def _set(root: bpy.types.ID, value: float) -> None:
+        if root.get(PROP_PACKAGE_ROOT):
+            set_decal_offset_strength(root, prop_name, value)
+            _tag_view3d_redraws(bpy.context)
+
+    return {"get": _get, "set": _set}
 
 
 def _draw_import_progress_overlay() -> None:
@@ -1250,7 +1252,7 @@ class STARBREAKER_OT_apply_flight_pose(Operator):
     state: EnumProperty(  # type: ignore[assignment]
         name="Pose",
         items=(
-            ("flight", "Flight", "Gear up, VTOL off, mining arm in, wings out"),
+            ("flight", "Flight", "Gear up, VTOL off, mining or tractor arm in, wings out"),
             ("bind", "Bind", "Put every part back in its bind pose"),
         ),
     )
@@ -1280,7 +1282,8 @@ class STARBREAKER_OT_apply_flight_pose(Operator):
             self.report({"INFO"}, (
                 f"Flight pose, objects moved: gear {cruise.gear.updated_count}, VTOL {cruise.vtol_updated_count}, "
                 f"arm {pose.arm_updated_count}, wings {pose.wing_updated_count}, "
-                f"support legs {pose.outrigger_updated_count}, ladder {pose.ladder_updated_count}"
+                f"support legs {pose.outrigger_updated_count}, ladder {pose.ladder_updated_count}, "
+                f"turret doors {pose.turret_door_updated_count}"
             ))
         return {"FINISHED"}
 
@@ -1553,8 +1556,9 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         if decal_offset_control_enabled(package_root):
             tuning.label(text="Decal Offset")
-            tuning.prop(package_root, PROP_DECAL_OFFSET_EXTERNAL, text="Exterior")
-            tuning.prop(package_root, PROP_DECAL_OFFSET_INTERNAL, text="Interior")
+            for prop_name, text in ((PROP_DECAL_OFFSET_EXTERNAL, "Exterior"), (PROP_DECAL_OFFSET_INTERNAL, "Interior")):
+                if decal_offset_strength(package_root, prop_name) is not None:
+                    tuning.prop(package_root, prop_name, text=text)
 
         if obj is not None and obj.active_material is not None:
             material = obj.active_material
@@ -2030,7 +2034,7 @@ def register() -> None:
             min=0.0,
             soft_max=0.02,
             precision=4,
-            update=_update_decal_offset,
+            **_decal_offset_accessors(PROP_DECAL_OFFSET_EXTERNAL, DECAL_OFFSET_EXTERNAL_DEFAULT),
         ),
     )
     setattr(
@@ -2046,7 +2050,7 @@ def register() -> None:
             min=0.0,
             soft_max=0.02,
             precision=4,
-            update=_update_decal_offset,
+            **_decal_offset_accessors(PROP_DECAL_OFFSET_INTERNAL, DECAL_OFFSET_INTERNAL_DEFAULT),
         ),
     )
     setattr(

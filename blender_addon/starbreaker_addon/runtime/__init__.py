@@ -72,7 +72,6 @@ from .constants import (
 from .importer import PackageImporter
 from .package_ops import (
     anchor_package_roots_for_save,
-    apply_decal_offsets_to_package_root,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
     apply_engine_glow_to_package_root,
@@ -95,6 +94,8 @@ from .package_ops import (
     shared_glow_control_enabled,
     shared_glow_strength,
     decal_offset_control_enabled,
+    decal_offset_strength,
+    set_decal_offset_strength,
     delete_animation_instance,
     dirty_package_material_objects,
     dump_selected_metadata,

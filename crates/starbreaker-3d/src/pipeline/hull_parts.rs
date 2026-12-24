@@ -98,7 +98,7 @@ pub(super) fn add_missing_hull_parts(
     }
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(super) fn same_path(a: &str, b: &str) -> bool {
     let key = |path: &str| {
         let path = path.replace('\\', "/").to_ascii_lowercase();
         path.strip_prefix("data/").map(str::to_string).unwrap_or(path)

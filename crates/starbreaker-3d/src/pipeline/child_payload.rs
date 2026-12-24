@@ -120,11 +120,11 @@ pub(crate) fn load_child_mesh(
                 bones,
                 skeleton_source_path,
             )| {
-                // `palette` is the item's own; the variant its parent selects wins.
+                // `palette` is the item's own; the ship's, then the variant its parent selects, wins.
                 let resolved_palette = child
-                    .geometry_tag
-                    .as_deref()
-                    .and_then(|tag| query_geometry_variant_palette(db, &child.record, tag))
+                    .root_palette
+                    .clone()
+                    .or_else(|| query_geometry_variant_palette(db, &child.record, child.geometry_tag.as_deref()?))
                     .or(palette)
                     .or_else(|| query_tint_palette(db, &child.record));
                 (
@@ -154,6 +154,8 @@ pub(crate) struct ChildPayloadCacheKey {
     pub(crate) geometry_path: Option<String>,
     pub(crate) material_path: Option<String>,
     pub(crate) geometry_tag: Option<String>,
+    /// The part takes the ship's palette; the same item on a docked craft does not.
+    pub(crate) takes_root_palette: bool,
 }
 
 #[derive(Clone)]
@@ -258,6 +260,7 @@ pub(crate) fn build_child_payload_cache_key(child: &crate::types::ResolvedNode) 
         geometry_path: child.geometry_path.clone(),
         material_path: child.material_path.clone(),
         geometry_tag: child.geometry_tag.clone(),
+        takes_root_palette: child.root_palette.is_some(),
     }
 }
 
@@ -298,7 +301,10 @@ pub(crate) fn load_child_payload_asset(
                             materials,
                             textures: None,
                             nmc,
-                            palette: query_item_palette(db, &child.record, child.geometry_tag.as_deref()),
+                            palette: child
+                                .root_palette
+                                .clone()
+                                .or_else(|| query_item_palette(db, &child.record, child.geometry_tag.as_deref())),
                             bones: Vec::new(),
                             geometry_path: geometry_path.to_string(),
                             material_path: material_path.to_string(),

@@ -235,7 +235,7 @@ fn scene_rig_bytes(
         skins.iter().map(|(a, j)| (a.to_ascii_lowercase(), j.iter().map(|s| s.to_string()).collect())).collect();
     let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, clips: &[] };
     create_scene_blend_package_with_instances_and_decal_offsets(
-        "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), Some(&rig),
+        "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, Some(&rig),
     )
     .unwrap()
 }

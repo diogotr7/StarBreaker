@@ -54,6 +54,7 @@ def ensure_relief_pom_host_clone(importer: Any, decal: Any, host: Any) -> Any:
     if not build_relief_pom_host_material(clone, base):
         _remove(clone)
         return None
+    importer._cut_relief_decal_at_hull_edge(clone)
     if stale is not None:
         stale.user_remap(clone)
         _remove(stale)

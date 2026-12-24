@@ -94,7 +94,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     };
 
     log::info!("[mem-pipeline] resolving loadout meshes...");
-    let resolved = resolve_loadout_meshes(db, p4k, record, tree, &payload_opts)?;
+    let mut resolved = resolve_loadout_meshes(db, p4k, record, tree, &payload_opts)?;
     let animation_sources = if opts.include_animations {
         super::animation_sources::discover_animation_sources(
             db, p4k, record, resolved.geometry_path.as_deref(), &resolved.children, opts,
@@ -132,7 +132,9 @@ pub fn assemble_glb_with_loadout_with_progress(
         super::hull_parts::add_missing_hull_parts(p4k, &geometry_path, root_mtl.as_ref(), &mut root_mesh, nmc);
     }
     if let Some(skeleton) = root_skeleton_source_path.as_deref() {
-        super::deploy_pose::deploy_gun_ports(db, p4k, record, skeleton, root_nmc.as_mut(), &mut root_bones);
+        super::deploy_pose::deploy_gun_ports(
+            db, p4k, record, skeleton, &tree.root.children, root_nmc.as_mut(), &mut root_bones,
+        );
     }
     log::info!(
         "[timing] export_entity_payload: {:.2}s",
@@ -167,6 +169,10 @@ pub fn assemble_glb_with_loadout_with_progress(
     if let Some(palette) = root_palette.as_mut() {
         populate_palette_display_name(palette, &paint_display_names);
     }
+
+    super::root_paint::apply_root_paint(
+        db, p4k, &mut resolved.children, &geometry_path, root_mtl.as_ref(), root_palette.as_ref(),
+    );
 
     // Load landing gear as separate child entities attached to NMC nodes.
     // Landing gear CDF geometry attaches to NMC helper bones (e.g. hardpoint_landing_gear_front).
@@ -532,6 +538,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             animations: Vec::new(),
             physics_grid,
             landing,
+            vehicle_length: crate::pipeline::vehicle::query_vehicle_length(db, record),
         };
 
         let phase_start = Instant::now();

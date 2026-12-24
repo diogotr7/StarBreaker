@@ -1,6 +1,7 @@
 //! Vehicle XML parsing, landing gear queries, and invisible-port extraction.
 //!
 //! `is_hull_gear` recognises authored collision-only landing controllers.
+//! `query_vehicle_length` gives the longest side of the authored bounding box.
 //! `load_invisible_ports` reads the
 //! vehicle XML override to find ports that should be hidden in the scene.
 //! `load_vehicle_xml_parts` parses the vehicle XML into a flat list of `VehicleXmlPart`
@@ -28,6 +29,21 @@ pub(crate) fn is_hull_gear(p4k: &MappedP4k, path: &str) -> bool {
         && materials.is_some_and(|set| {
             !set.materials.is_empty() && set.materials.iter().all(|material| material.is_nodraw)
         })
+}
+
+/// The longest side of the vehicle in metres, from its authored
+/// `maxBoundingBoxSize`. `None` when the record is no vehicle or the box is
+/// unset (all zero).
+pub(crate) fn query_vehicle_length(db: &Database, record: &Record) -> Option<f32> {
+    ["x", "y", "z"]
+        .iter()
+        .filter_map(|axis| {
+            let path = format!("Components[VehicleComponentParams].maxBoundingBoxSize.{axis}");
+            let compiled = db.compile_path::<f32>(record.struct_id(), &path).ok()?;
+            db.query_single::<f32>(&compiled, record).ok().flatten()
+        })
+        .reduce(f32::max)
+        .filter(|&length| length > 0.0)
 }
 
 /// Resolve and parse the .mtl material file for a mesh.
