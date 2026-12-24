@@ -763,9 +763,10 @@ pub fn build_cycles_render_settings_system_properties(
         // on the CPU.
         ("denoiser", 4),
         ("denoising_use_gpu", 1),
-        // The viewport only stays on OptiX: OpenImageDenoise (also the "Automatic"
-        // default) crashes the interactive viewport on these large linked scenes.
-        ("preview_denoiser", 2),
+        // The viewport uses OpenImageDenoise too, on the GPU by Blender's default
+        // (`preview_denoising_use_gpu`). It was OptiX because of a viewport crash
+        // in June 2026; Blender 5.3.1 did not crash on large scenes (WOR-3449).
+        ("preview_denoiser", 4),
     ];
     let children = values
         .iter()
