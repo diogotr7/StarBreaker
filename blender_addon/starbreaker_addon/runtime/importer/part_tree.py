@@ -1,4 +1,4 @@
-"""Where a scene child hangs when its parent part has no node of the authored name.
+"""Which node a scene child hangs on, and where it hangs when its parent part has no such node.
 
 A port may attach to the part itself and not to a helper (DataCore: empty helper
 name, ``useEntityAttachment``). ``scene.json`` then still gives the port name as
@@ -9,6 +9,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+
+
+def find_node(nodes: dict[str, Any], name: str) -> Any | None:
+    """The node called ``name``: the exact name, else the only one that differs in letter case.
+
+    ``scene.json`` and the hull can write one name in two ways (``hardpoint_engine_S5``,
+    ``hardpoint_engine_s5``). A part can also hold two nodes that differ only in case
+    (``Rudder_Left``, ``rudder_left``): those need the exact name.
+    """
+    if name in nodes:
+        return nodes[name]
+    folded = name.casefold()
+    matches = [node for key, node in nodes.items() if key.casefold() == folded]
+    return matches[0] if len(matches) == 1 else None
 
 
 @dataclass
@@ -29,7 +43,7 @@ class PlacedPart:
         """
         part = self.parent
         while part is not None:
-            node = part.nodes.get(node_name)
+            node = find_node(part.nodes, node_name)
             if node is not None:
                 return node, False
             part = part.parent

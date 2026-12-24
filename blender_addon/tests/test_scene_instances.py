@@ -376,6 +376,27 @@ class ParentPartFallbackTests(unittest.TestCase):
         self.assertEqual(placed[3], ("laser", "tread:laser_port", False))
         self.assertEqual(placed[4], ("tip", "laser:CryEngine_Z_up", True))
 
+    def test_node_name_that_differs_only_in_case_is_found(self) -> None:
+        # WOR-3540: the ship itself, a parent part, and a node further up.
+        placed = self._import([
+            {"entity_name": "turret", "parent_entity_name": "ship", "parent_node_name": "Hull_Port", "nodes": ["gun_port"]},
+            {"entity_name": "gun", "parent_entity_name": "turret", "parent_node_name": "Gun_Port"},
+            {"entity_name": "wheel", "parent_entity_name": "turret", "parent_node_name": "HULL_PORT"},
+        ])
+        self.assertEqual(placed, [("turret", "ship:hull_port", False), ("gun", "turret:gun_port", False),
+                                  ("wheel", "ship:hull_port", False)])
+
+    def test_nodes_that_differ_only_in_case_need_the_exact_name(self) -> None:
+        placed = self._import([
+            {"entity_name": "wing", "parent_entity_name": "ship", "parent_node_name": "hull_port",
+             "nodes": ["Rudder_Left", "rudder_left"]},
+            {"entity_name": "upper", "parent_entity_name": "wing", "parent_node_name": "Rudder_Left"},
+            {"entity_name": "lower", "parent_entity_name": "wing", "parent_node_name": "rudder_left"},
+            {"entity_name": "neither", "parent_entity_name": "wing", "parent_node_name": "RUDDER_LEFT"},
+        ])
+        self.assertEqual([row[1] for row in placed[1:]],
+                         ["wing:Rudder_Left", "wing:rudder_left", "wing:CryEngine_Z_up"])
+
     def test_two_parts_with_one_name_each_get_their_own_child(self) -> None:
         placed = self._import([
             {"entity_name": "head", "label": "left", "parent_entity_name": "ship", "parent_node_name": "hull_port"},

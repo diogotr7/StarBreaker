@@ -78,7 +78,7 @@ from .glow_surfaces import GlowSurfacesMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
 from .missing_data import submaterial_for_ui_object
-from .part_tree import PlacedPart
+from .part_tree import PlacedPart, find_node
 from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
@@ -606,7 +606,9 @@ class OrchestrationMixin:
             self._advance_progress(f"Importing {child.entity_name}")
             parent_node = None
             if child.parent_entity_name:
-                parent_node = self.node_index_by_entity_name.get(child.parent_entity_name, {}).get(child.parent_node_name or "")
+                parent_node = find_node(
+                    self.node_index_by_entity_name.get(child.parent_entity_name, {}), child.parent_node_name or ""
+                )
             parent_part = parts.get(child.parent_entity_name)
             on_part = False
             if parent_node is None and parent_part is not None:
