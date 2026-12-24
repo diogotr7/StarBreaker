@@ -82,11 +82,16 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         )
         self.assertClose([x for _name, low, high in faces for x in (low, high)], [0.0, 0.5, 0.5, 1.0])
 
-    def test_a_decal_drawn_over_two_surfaces_takes_the_nearer(self) -> None:
-        # WOR-3163: a switch label lies on its panel, not on the rim of the switch above it.
+    def test_a_decal_drawn_over_two_surfaces_takes_the_top_one(self) -> None:
+        # WOR-3636: an opaque copy of the lower surface would hide the top one.
         triangle, distance = self.report["between_two_hosts"]
-        self.assertEqual(triangle, 0)
-        self.assertAlmostEqual(distance, 1e-3, delta=1e-6)
+        self.assertEqual(triangle, 1)
+        self.assertAlmostEqual(distance, 2.4e-3, delta=1e-6)
+
+    def test_a_narrow_part_that_crosses_the_decal_is_no_host(self) -> None:
+        # WOR-3163: a switch label lies on its panel, not on the rim of the switch above it.
+        self.assertEqual(self.report["narrow_bar"], "panel")
+        self.assertEqual(self.report["wide_bar"], "bar")
 
     def test_a_decal_drawn_under_the_surface_above_it_keeps_the_host_below(self) -> None:
         # The offset draws it only 1 mm up, still under the paint 3 mm above.
@@ -125,6 +130,35 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
     def test_a_replaced_clone_is_handed_to_the_orphan_sweep(self) -> None:
         self.assertIn("relief_decal__host_relief_matte_grey", self.report["removed"])
         self.assertIn("relief_decal__host_relief_matte_grey_p2", self.report["removed"])
+
+    def test_a_stamp_over_a_light_or_a_marking_keeps_the_overlay(self) -> None:
+        # WOR-3529: an opaque clone would hide what lies between the decal and its host. The
+        # whole stamp keeps the decal's own material, also its face beside the light.
+        for case in (
+            "between", "touching", "above_the_stored_face", "bound_by_the_exporter", "glow_decal", "painted_marking",
+            "beside_the_host_of_the_face",  # its own mesh has the light, but the face takes the panel
+            "host_of_another_object",  # its copy glows on the whole face, past the light
+            "soft_rim_on_light", "soft_rim_on_glow_decal", "faint_relief_on_paint",
+            "strong_part_of_a_faint_stamp",  # its wide faint part must not thin out the share
+            "faint_relief",  # the clone draws the host over the light, however faint the relief is
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.report["light"][case], [["relief_decal"] * 2] * 2)
+
+    def test_a_light_on_another_object_counts_far_from_the_origin(self) -> None:
+        # The tail lamps of the C2 lost a corner.
+        self.assertEqual(self.report["light"]["far_host_of_another_object"], [[["relief_decal"] * 2] * 2] * 4)
+
+    def test_a_stamp_that_hides_no_light_takes_the_clone(self) -> None:
+        for case in ("above_the_drawn_face", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
+            with self.subTest(case):
+                self.assertEqual(self.report["light"][case], [["relief_decal__host_relief_matte_grey"] * 2] * 2)
+
+    def test_a_light_that_is_the_host_in_its_own_mesh_is_not_hidden(self) -> None:
+        # The exporter cut the face at the border of the light, and the clone glows too.
+        faces = ["relief_decal__host_relief_light_own_host", "relief_decal__host_relief_matte_grey"]
+        self.assertEqual(self.report["light"]["host_of_its_own_object"], [faces] * 2)
+
 
 if __name__ == "__main__":
     unittest.main()

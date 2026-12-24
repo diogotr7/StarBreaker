@@ -33,13 +33,14 @@ have it too.
 
 ``DECAL_OPACITY_MAP`` says only that the sheet has a coverage alpha (WOR-3126).
 
-The multiply decal uses the multiply overlay (``relief_pom_overlay.py``): the pass multiplies
-the lit frame, so the face shows whatever surface is below it. It takes no host clone
-(``relief_pom_host_binding.py``), as a relief-only MeshDecal POM does (WOR-3166). A clone is
-opaque, so it hides a painted marking between the decal and its host. The exporter leaves a
-MeshDecal over such paint without a host (WOR-3323); it does not test an Illum decal.
+The multiply decal draws a clone of its host with the decal in it
+(``relief_pom_host_binding.py``), as a relief-only MeshDecal POM does (WOR-3529): in-game shots
+of the Valkyrie's hull show the relief of these decals in the paint, which a multiply of the
+albedo cannot give. A clone is opaque, so it would hide a painted marking between the decal and
+its host: the exporter leaves a decal over such paint without a host (WOR-3323, WOR-3528). A
+face with no host keeps the multiply overlay (``relief_pom_overlay.py``).
 
-An opaque Illum surface is a host for a MeshDecal POM (WOR-3172). One that blends with what is
+An opaque Illum surface is a host for a relief decal (WOR-3172). One that blends with what is
 behind it writes no G-buffer and is none: the exporter's ``SubMaterial::draws_blended``.
 
 - ``illum_pom_payload_is_relief_only(payload)`` -> bool, from the submaterial JSON.

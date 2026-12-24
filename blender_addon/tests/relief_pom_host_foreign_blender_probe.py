@@ -14,6 +14,7 @@ are synthetic.
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
 
@@ -137,6 +138,7 @@ class Importer(BuildersMixin):
     """The real slot restore of a palette rebuild; these material tests read the probe's marks."""
 
     removed: list[str] = []
+    package = SimpleNamespace(resolve_path=Path)
 
     def _remove_replaced_slot_material(self, mat):
         if mat is not None:
@@ -147,9 +149,6 @@ class Importer(BuildersMixin):
 
     def _relief_pom_multiplies_host(self, mat):
         return mat is not None and bool(mat.get("relief"))
-
-    def _illum_pom_is_relief_only(self, mat):
-        return False
 
     def _decal_host_variant_base_material(self, mat):  # by name, as the real one (no node tree here)
         return bpy.data.materials.get(self._decal_host_variant_base_name(mat), mat)
@@ -335,7 +334,131 @@ def between_two_hosts():
     return foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.02, 0.005)
 
 
+def under_a_bar(name, width):
+    """A 1 m decal drawn 5 mm up, 1 mm over a blue panel, with a grey bar of another object 2.4 mm
+    above its middle, ``width`` wide on both axes (WOR-3636). The bar meets only the middle sample, so
+    the face is not cut. Returns the material of the decal face."""
+    def quad(label, mat, low, high, z):
+        verts = [(low, low, z), (high, low, z), (high, high, z), (low, high, z)]
+        return make_object(f"{label}_{name}", verts, [(0, 1, 2), (0, 2, 3)] if label == "bar" else [(0, 1, 2, 3)], [mat], (0.0, 0.0, 0.0))
+
+    label = make_object(f"label_{name}", [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [(0, 1, 2)], [decal], (0.0, 0.0, 0.0))
+    modifier = label.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.005, 0.0
+    third = 1.0 / 3.0
+    bar, panel = quad("bar", grey, third - width / 2, third + width / 2, 2.4e-3), quad("panel", blue, -1.0, 2.0, -1e-3)
+    parent = bpy.data.objects.new(f"bar_root_{name}", None)
+    bpy.context.scene.collection.objects.link(parent)
+    for obj in (label, bar, panel):
+        obj.parent = parent
+    bpy.context.view_layer.update()
+    meshes, slots = [label, bar, panel], [{}, {0: grey}, {0: blue}]
+    tree, owners = foreign._world_host_tree(meshes, slots)
+    over = foreign._faces_over_others(tree, owners, label, 0, [0], slots)
+    return {1: "bar", 2: "panel"}[over[0][0]]
+
+
+report["narrow_bar"] = under_a_bar("narrow", 0.1)
+report["wide_bar"] = under_a_bar("wide", 3.0)
 report["between_two_hosts"] = between_two_hosts()
 report["sunk_drawn_over"] = sunk_under_paint(0.005)
 report["sunk_drawn_under"] = sunk_under_paint(0.001)
+
+
+def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0):
+    """The seat button of the Nox (WOR-3529): two decal quads that share an edge (one stamp), 1 mm
+    over the panel of another object, with a light on a third object ``gap`` metres under the
+    decal (negative: above it) that covers x < ``margin`` of the stamp's 0..2. The decal offset
+    draws the decal 5 mm up. ``own``: the exporter had bound the stamp to a clone. ``alpha``: the
+    light is a colour decal with that alpha in its map, and ``glow`` 0 makes it paint or dirt.
+    ``relief_alpha``: the alpha in the map of the relief decal itself, or of its two halves.
+    ``host``: the light is a host too, on its own object ("other") or on the decal's ("own").
+    ``at``: where the ship part lies on each axis (metres).
+    Returns the material of each decal face after the pass, and after a second one."""
+    def alpha_map(label, value):
+        path = result_path.parent / f"{label}.png"
+        image = bpy.data.images.new(label, 8, 8, alpha=True)
+        left, right = value if isinstance(value, tuple) else (value, value)
+        image.pixels.foreach_set(([0.5, 0.5, 0.5, left] * 4 + [0.5, 0.5, 0.5, right] * 4) * 8)
+        image.filepath_raw, image.file_format = str(path), "PNG"
+        image.save()
+        return [{"slot": "TexSlot1", "export_path": str(path)}]
+
+    def plane(label, mat, low, high, z, lo_y=-0.5, hi_y=1.5):
+        verts = [(low, lo_y, z), (high, lo_y, z), (high, hi_y, z), (low, hi_y, z)]
+        return make_object(f"{label}_{name}", verts, [(0, 1, 2, 3)], [mat], (0.0, 0.0, 0.0))
+
+    record = {"shader_family": "Illum", "emissive": {"color": [1.0, 1.0, 1.0], "strength": glow}}
+    record["authored_attributes"] = [{"name": "Opacity", "value": "1"}]
+    if alpha is not None:
+        record["decoded_feature_flags"] = {"tokens": ["DECAL"]}
+        record["texture_slots"] = alpha_map(name, alpha)
+    light = bpy.data.materials.new(f"light_{name}")
+    light[PROP_SUBMATERIAL_JSON] = json.dumps(record)
+    light["host"] = host is not None
+    verts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0), (2.0, 1.0, 0.0)]
+    faces, slots = [(0, 1, 4, 3), (1, 2, 5, 4)], [decal, blue_clone] if own else [decal]
+    if host == "own":  # the exporter bound the first face to the light in its own mesh
+        verts += [(-1.0, -0.5, -gap), (margin, -0.5, -gap), (margin, 1.5, -gap), (-1.0, 1.5, -gap)]
+        faces.append((6, 7, 8, 9))
+        slots = [decal, fake_clone(None, decal, light), light]
+    stamp = make_object(f"stamp_{name}", verts, faces, slots, (0.0, 0.0, 0.0))
+    uvs = stamp.data.uv_layers.new(name="UVMap")
+    for loop in stamp.data.loops:  # one shape of the atlas over both quads
+        uvs.data[loop.index].uv = (0.5 * verts[loop.vertex_index][0], verts[loop.vertex_index][1])
+    for polygon in stamp.data.polygons:
+        polygon.material_index = 1 if own else 0
+    if host == "own":
+        stamp.data.polygons[0].material_index, stamp.data.polygons[2].material_index = 1, 2
+    modifier = stamp.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.005, 0.0
+    card = plane("card", light, -1.0, margin, -gap)
+    card.data.uv_layers.new(name="UVMap")
+    parent = bpy.data.objects.new(f"root_{name}", None)
+    bpy.context.scene.collection.objects.link(parent)
+    card.hide_render = host == "own"
+    for obj in (stamp, card, plane("panel", grey, -1.0, 3.0, -0.001)):
+        obj.parent = parent
+    parent.location = (at, at, at)
+    bpy.context.view_layer.update()
+    own_record = decal[PROP_SUBMATERIAL_JSON]
+    if relief_alpha is not None:
+        decal[PROP_SUBMATERIAL_JSON] = json.dumps({"index": 1, "texture_slots": alpha_map(f"relief_{name}", relief_alpha)})
+    out = []
+    for _ in range(2):
+        foreign.bind_relief_pom_foreign_hosts(importer, parent)
+        out.append([stamp.material_slots[p.material_index].material.name for p in stamp.data.polygons[:2]])
+    decal[PROP_SUBMATERIAL_JSON] = own_record
+    return out
+
+
+report["light"] = {
+    "between": light_under_copy("between", 6e-4, 1.0),
+    "touching": light_under_copy("touching", 2e-5, 1.0),
+    "above_the_stored_face": light_under_copy("above", -3e-3, 1.0),
+    "above_the_drawn_face": light_under_copy("over", -8e-3, 1.0),
+    "under_the_host": light_under_copy("under", 4e-3, 1.0),
+    "bound_by_the_exporter": light_under_copy("own", 6e-4, 1.0, own=True),
+    "host_of_its_own_object": light_under_copy("own_host", 6e-4, 1.0, host="own"),
+    "beside_the_host_of_the_face": light_under_copy("beside", 6e-4, 0.3, host="own"),
+    "host_of_another_object": light_under_copy("other_host", 6e-4, 1.0, host="other"),
+    # Float32 positions are 4 to 8 um apart there: the ray and the plane of one light differ.
+    "far_host_of_another_object": [
+        light_under_copy(f"far_{n}", 6e-4, 1.0, host="other", at=n) for n in (37.3, 52.7, 61.9, 88.1)
+    ],
+    "marking_in_its_plane": light_under_copy("plane", 2e-6, 1.0, alpha=1.0, glow=0.0),
+    "at_the_rim": light_under_copy("rim", 6e-4, 0.03),
+    "off": light_under_copy("off", 6e-4, 1.0, glow=0.0),
+    "glow_decal": light_under_copy("glow_decal", 6e-4, 1.0, alpha=0.6),
+    "painted_marking": light_under_copy("marking", 6e-4, 1.0, alpha=1.0, glow=0.0),
+    "faint_relief": light_under_copy("faint", 6e-4, 1.0, relief_alpha=0.05),
+    "soft_rim_on_paint": light_under_copy("soft", 6e-4, 1.0, alpha=1.0, glow=0.0, relief_alpha=(0.05, 1.0)),
+    "soft_rim_on_light": light_under_copy("soft_light", 6e-4, 1.0, relief_alpha=(0.05, 1.0)),
+    "soft_rim_on_glow_decal": light_under_copy("soft_glow", 6e-4, 1.0, alpha=0.6, relief_alpha=(0.05, 1.0)),
+    # The same strip as "at_the_rim": 2.9 % of the stamp, 5.9 % of its strong half.
+    "strong_part_of_a_faint_stamp": light_under_copy("strong", 6e-4, 0.03, relief_alpha=(1.0, 0.05)),
+    "faint_relief_on_paint": light_under_copy("faint_paint", 6e-4, 1.0, alpha=1.0, glow=0.0, relief_alpha=0.05),
+    "clear_relief": light_under_copy("clear", 6e-4, 1.0, relief_alpha=0.0),
+    "dirt": light_under_copy("dirt", 6e-4, 1.0, alpha=0.6, glow=0.0),
+}
 result_path.write_text(json.dumps(report), encoding="utf-8")

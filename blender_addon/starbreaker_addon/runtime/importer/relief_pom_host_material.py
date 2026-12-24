@@ -9,7 +9,8 @@ as a copy of the host material with the decal graph in it:
 
 - albedo = host albedo * lerp(1, decal albedo, coverage)
 - normal = normalize(lerp(host normal, decal normal, coverage))
-- every other surface value stays the host's;
+- every other surface value stays the host's; for an Illum decal the reflectance takes the
+  same factor as the albedo, because the game multiplies the lit frame (WOR-3529);
 - ``coverage = alpha * (1 - discard)`` of the decal; outside it, and for any ray that is not
   a camera ray, the face is clear (the host face under it renders, and casts the shadow).
 
@@ -20,8 +21,8 @@ corner values in the graph layers, and the ``starbreaker_decal_host_*`` layers h
 the graph layers (WOR-2511). The copied decal nodes build the decal tangent frame (normal map
 and POM UV frame) from the game tangent layer, not MikkTSpace (``relief_pom_game_tangent.py``,
 WOR-2618).
-An Illum relief POM decal (``relief_pom_kind.py``) takes no clone: the game multiplies it over
-the lit surface below, which is the multiply overlay (WOR-3166).
+An Illum relief decal (``relief_pom_kind.py``) with a host takes a clone too (WOR-3529). The
+multiply overlay only darkens the paint, so the light and dark edges of its relief were lost.
 
 ``build_relief_pom_host_material`` fills a fresh copy of the host material. A material whose
 decal or host has no ``SB To Principled`` group is not built (False): the face keeps the
@@ -34,6 +35,7 @@ from typing import Any, Iterable
 
 import bpy
 
+from ..constants import PROP_SHADER_FAMILY
 from ..node_utils import _output_socket
 from .graph_emit import COLOR_ATTRIBUTE, UV_LAYERS
 from .layer_group_copy import layer_group_copy
@@ -251,18 +253,20 @@ def build_relief_pom_host_material(clone: bpy.types.Material, decal: bpy.types.M
     _feed(links, values["Alpha"], coverage.inputs[0])
     links.new(keep.outputs[0], coverage.inputs[1])
 
-    # Albedo: the host's, times the decal's diffuse where the decal covers.
+    # Albedo: the host's, times the decal's diffuse where the decal covers. An Illum decal
+    # multiplies the lit frame (``IllumDecalPS``), so its dark slots darken the reflection too.
     tint = nodes.new("ShaderNodeMix")
     tint.data_type, tint.factor_mode, tint.label = "VECTOR", "UNIFORM", "Decal diffuse"
     links.new(coverage.outputs[0], tint.inputs[0])
     tint.inputs[4].default_value = (1.0, 1.0, 1.0)
     _feed(links, values["Albedo"], tint.inputs[5])
-    albedo_in = surface.inputs["Albedo"]
-    albedo = nodes.new("ShaderNodeVectorMath")
-    albedo.operation, albedo.label = "MULTIPLY", "Host albedo x decal"
-    _feed(links, _source(albedo_in) or tuple(albedo_in.default_value)[:3], albedo.inputs[0])
-    links.new(tint.outputs[1], albedo.inputs[1])
-    links.new(albedo.outputs[0], albedo_in)
+    for name in ("Albedo", "Reflectance") if decal.get(PROP_SHADER_FAMILY) == "Illum" else ("Albedo",):
+        host_in = surface.inputs[name]
+        product = nodes.new("ShaderNodeVectorMath")
+        product.operation, product.label = "MULTIPLY", f"Host {name.lower()} x decal"
+        _feed(links, _source(host_in) or tuple(host_in.default_value)[:3], product.inputs[0])
+        links.new(tint.outputs[1], product.inputs[1])
+        links.new(product.outputs[0], host_in)
 
     # Normal: the decal's over the host's, by coverage.
     _blend_decal_normal(nodes, links, surface.inputs["Normal"], values["Normal"], coverage)

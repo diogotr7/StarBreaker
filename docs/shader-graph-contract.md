@@ -607,12 +607,14 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   runtime flag `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it
   the pass writes `MaterialAttribs_ForwardMultiplyBlend`,
   `rgb = lerp(1, albedo, opacity)`, albedo only, on the lit frame; with no flag
-  it is an alpha-over. So the decal keeps the camera-ray multiply overlay
-  (`relief_pom_overlay.py`) on every surface and takes no host clone
-  (WOR-3166): a clone is opaque and hides a painted marking between the decal
-  and its host, and the exporter tests only a `MeshDecal` for that (WOR-3323).
-  An opaque `Illum` surface is a host for a relief `MeshDecal` (WOR-3172,
-  WOR-3174).
+  it is an alpha-over. In-game shots of the Valkyrie also show the relief of
+  these decals in the paint, so a decal with a host draws a host clone with its
+  normal in it, and its diffuse multiplies the host's albedo and reflectance
+  (WOR-3529). A clone is opaque and hides a painted marking between the decal
+  and its host, so the exporter gives such a decal no host (WOR-3323,
+  WOR-3528); without a host it keeps the camera-ray multiply overlay
+  (`relief_pom_overlay.py`). An opaque `Illum` surface is a host for a relief
+  decal (WOR-3172, WOR-3174).
   The graph also multiplies its albedo by the RGB of the vertex colour. The
   overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
   Storm's studded pad has (1, 0, 1) and is neutral grey in the game, and other

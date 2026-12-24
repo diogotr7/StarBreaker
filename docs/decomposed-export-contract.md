@@ -1059,7 +1059,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   writes the host corner layers of that face by the same rule. Before that, a
   face that lies across another object's host border is cut along it, by the
   border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
-  part binds to the host under it.
+  part binds to the host under it. A stamp whose copy would hide a light or a
+  painted marking, on any object, is not bound and keeps the multiply overlay
+  (`relief_pom_host_foreign_cover.py`, WOR-3529).
 - **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):
   written on every mesh with a POM decal face whose geometry has game vertex
   tangents, whether or not a face binds. Each corner holds its vertex's game

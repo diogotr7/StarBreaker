@@ -42,7 +42,7 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   Limit: any surface counts. With another ship part or a floor behind the card, it still shows past the edge.
   Do not give a relief decal this output on its own surface: Cycles takes it before the active output, so the multiply overlay is lost.
   A relief `MeshDecal` (overlay and host clone) gets it from `_cut_relief_decal_at_hull_edge`, with the test inside the
-  camera-ray mix, so other rays cast no extra ray (WOR-3420). An `Illum` relief decal has no cut.
+  camera-ray mix, so other rays cast no extra ray (WOR-3420). The overlay of an `Illum` relief decal has no cut.
 - **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and
   `reflectance` half the lobe weight (the game's hair G-buffer). `to_principled._hair` lights it with
   F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).
@@ -58,10 +58,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   has bit `0x20000000` and it has no stencil / blend layer / tint signal
   (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). Without parallax an `Emissive` colour makes
   it a glow, not a relief decal. An
-  opacity map does not change that. It always keeps the multiply overlay and never takes a host
-  clone: a clone is opaque and could hide a painted marking under the decal, which the exporter
-  tests only for a MeshDecal (WOR-3323). An opaque Illum surface is a host for a relief MeshDecal
-  (WOR-3174). Without the bit the decal keeps its own surface. The bit was found by comparing
+  opacity map does not change that. It draws a host clone like a relief MeshDecal (WOR-3529). A
+  clone is opaque, so the exporter gives no host to a decal over a painted marking (WOR-3323,
+  WOR-3528): that face keeps the multiply overlay. An opaque Illum surface is a host for a relief
+  decal (WOR-3174). Without the bit the decal keeps its own surface. The bit was found by comparing
   materials; no frame capture confirms it yet (WOR-2438).
   The clone's decal frame (normal map, POM UV frame) reads the game tangent layer
   `starbreaker_decal_tangent`, not MikkTSpace: half-float decal UVs give zero UV area, where
@@ -126,7 +126,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   (E2-Lite can then give it an object-wide variant). So the pass reads a face in any slot that
   draws the decal or a variant of it, puts the new clone in an added slot that holds no wanted
   clone, and empties an added slot with no face: the slot count stays the same. A face half over the other object and half over its own mesh takes
-  one host. Blender test: `tests/test_relief_pom_host_foreign_blender.py`.
+  one host. A stamp whose clone would hide a light or a painted marking on any object takes no
+  clone and keeps the multiply overlay (`relief_pom_host_foreign_cover.py`, WOR-3529).
+  Blender test: `tests/test_relief_pom_host_foreign_blender.py`.
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for

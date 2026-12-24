@@ -37,6 +37,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SUBMATERIAL_JSON,
 )
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
+from starbreaker_addon.runtime.importer import builders  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.decals import _is_painted_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
@@ -525,19 +526,40 @@ class ReliefPomTintTests(base.TranslatedCase):
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON, translated=False)
         self.assertFalse(importer._relief_pom_multiplies_host(material))
 
-    def test_an_illum_relief_pom_decal_keeps_its_overlay_and_takes_no_host_clone(self) -> None:
-        # WOR-3166: the overlay multiplies whatever is under the face. A clone is opaque and
-        # could hide a painted marking there: the exporter tests only a MeshDecal (WOR-3323).
-        importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
-        bound = []
-        importer._bind_split_pom_decal_slots = lambda obj, palette, slots, **kw: bound.append(list(slots)) or set()
-        slot = types.SimpleNamespace(material=material)
-        importer._rebind_mesh_decal_for_host(types.SimpleNamespace(material_slots=[slot]), self.palette)
-        self.assertEqual(bound, [])
-        self.assertIs(slot.material, material)
+    def rebind_split(self, material, importer):
+        """Rebind an object whose slots 1 and 2 are the decal: 1 with no host, 2 over slot 0."""
+        host = types.SimpleNamespace(name="ship:paint", get=lambda key, default=None: default)
+        clone = types.SimpleNamespace(name="clone", get=lambda key, default=None: default)
+        slots = [types.SimpleNamespace(material=m, link="DATA") for m in (host, material, material)]
+        polygons = [types.SimpleNamespace(material_index=i) for i in range(3)]
+        props = {"starbreaker_decal_host_slots": [-1, -1, 0]}
+        obj = types.SimpleNamespace(material_slots=slots, data=types.SimpleNamespace(get=props.get, polygons=polygons))
+        importer._material_is_mesh_decal_host_candidate = lambda m: m is host
+        with mock.patch.object(builders, "ensure_relief_pom_host_clone", lambda imp, decal, h: clone):
+            count = importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="primary")
+        return [slot.material for slot in slots], count, (host, clone)
+
+    def test_an_illum_relief_decal_draws_a_clone_of_its_host(self) -> None:
+        # WOR-3529: the hull lines of the Valkyrie only darkened the paint; the relief was lost.
+        # A slot with no host (a painted marking under it, WOR-3528) keeps the overlay.
+        flat = illum_no_parallax_json("NORMAL_MAP")
+        for name, payload in (("parallax", ILLUM_RELIEF_JSON), ("no parallax", flat)):
+            with self.subTest(name):
+                importer, material = self.relief_material(family="Illum", payload=payload)
+                material[PROP_HAS_POM] = name == "parallax"
+                slots, count, (host, clone) = self.rebind_split(material, importer)
+                self.assertEqual(count, 1)
+                self.assertIs(slots[0], host)
+                self.assertIs(slots[1], material)
+                self.assertIs(slots[2], clone)
+                self.assertIs(_relief_decal(importer, material), material)
+
+    def test_an_illum_decal_without_the_relief_flag_takes_no_host(self) -> None:
+        importer, material = self.relief_material(family="Illum", payload=illum_opacity_map_json(0x80))
+        slots, count, _ = self.rebind_split(material, importer)
+        self.assertEqual(count, 0)
+        self.assertIs(slots[2], material)
         self.assertIsNone(_relief_decal(importer, material))
-        mesh_importer, mesh_decal = self.relief_material()
-        self.assertIs(_relief_decal(mesh_importer, mesh_decal), mesh_decal)
 
     def test_a_missing_data_relief_pom_keeps_its_material_and_removes_none(self) -> None:
         # WOR-1342: the SB_MissingData tree has no host inputs, so a clone of it could

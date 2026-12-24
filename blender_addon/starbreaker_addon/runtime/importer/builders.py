@@ -2447,8 +2447,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone of that material with the decal in it (``relief_pom_host_binding.py``,
         WOR-1388). The decal material itself takes no host input. It replaces the host-tint
         rule (WOR-854). An Illum relief decal (``relief_pom_kind.py``, WOR-2435) is one
-        too: the engine multiplies it over the lit surface below, so it keeps the overlay and
-        takes no clone (WOR-3166)."""
+        too (WOR-3529)."""
         if material is None or material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
             return False
         return self._mesh_decal_pom_is_control_only(material) or self._illum_pom_is_relief_only(material)
@@ -2599,7 +2598,9 @@ class BuildersMixin(MaterialBuildMixin):
                 continue
             if fps_weapon_pom_logic and self._material_is_decal_host_variant(mat):
                 base_material = self._decal_host_variant_base_material(mat)
-                if base_material is not mat and self._mesh_decal_pom_is_control_only(base_material):
+                if base_material is not mat and (
+                    self._mesh_decal_pom_is_control_only(base_material) or self._relief_pom_multiplies_host(base_material)
+                ):
                     slot.material = base_material
                     mat = base_material
                     rebound += 1
@@ -2607,6 +2608,11 @@ class BuildersMixin(MaterialBuildMixin):
                     continue
             shader_family = mat.get("starbreaker_shader_family")
             is_mesh_decal = shader_family == "MeshDecal"
+            if shader_family == "Illum" and self._relief_pom_multiplies_host(mat):
+                # With or without parallax. A slot with no host keeps the multiply overlay: the
+                # object-wide host tint is only for a MeshDecal (WOR-3529).
+                mesh_pom_slots.append((real_slot_index, mat))
+                continue
             has_pom = bool(mat.get(PROP_HAS_POM, False))
             is_illum_pom_decal = (
                 shader_family == "Illum"
@@ -2622,8 +2628,7 @@ class BuildersMixin(MaterialBuildMixin):
                 # ``<host>__decal_*`` materials and heavy node duplication.
                 continue
             if is_illum_pom_decal:
-                # A relief-only one multiplies the lit surface below it with its own
-                # overlay (WOR-2435, WOR-3166). The others are authored overlay materials in the
+                # The relief-only ones went above. The others are authored overlay materials in the
                 # source shader. Rebinding them to host RGB clones flattens
                 # their own texture stack and produces synthetic
                 # ``Poms__host_rgb_*`` materials instead of the game-style
