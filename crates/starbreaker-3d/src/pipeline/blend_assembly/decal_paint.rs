@@ -20,7 +20,7 @@ use super::decal_host::{face_values, plane_barycentric};
 use super::decal_host_lookup::{is_colour_decal, is_relief_only, surface_at};
 use super::decal_host_polygon::{add, cross, dot, face_size, length, newell_normal, scale, sub, Vec3};
 use super::nearest_triangle::TriangleTree;
-use super::MIN_DECAL_OFFSET_STRENGTH;
+use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::{MtlFile, SubMaterial};
 use crate::pipeline::textures::load_rgba_up_to;
 use crate::types::Mesh;
@@ -35,8 +35,15 @@ const MAX_SIDE: u32 = 1024;
 const COINCIDENT_GAP: f64 = 1e-4;
 
 /// Grid steps along each edge of a relief triangle when it is tested for paint
-/// under it: 136 points.
+/// or a host under it: 136 points.
 const SAMPLES_PER_EDGE: usize = 16;
+
+/// The corner weights of the centres of the upright cells of a grid over a triangle.
+pub(super) fn grid_weights() -> impl Iterator<Item = [f64; 3]> {
+    let centre = |cell: usize| (cell as f64 + 1.0 / 3.0) / SAMPLES_PER_EDGE as f64;
+    (0..SAMPLES_PER_EDGE)
+        .flat_map(move |i| (0..SAMPLES_PER_EDGE - i).map(move |j| [1.0 - centre(i) - centre(j), centre(i), centre(j)]))
+}
 
 /// A stamp keeps its host when it would hide paint on less than this share of
 /// the area it covers. Measured in WOR-3323: the Clipper vents touch the
@@ -247,7 +254,11 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// Two shares (0..1) of the `relief` triangle: what it covers, and where it
 /// would also hide paint, because a painted point of `markings` (in `tree`)
 /// lies between it and its host. The host may lie over the marking by less than
-/// the lift, which draws the marking over it.
+/// the lift, which draws the marking over it. For a host above the relief that
+/// is the lift of [`surface_at`], or a marking under both would not count. For
+/// a host below it is the smallest lift, with which [`MIN_HIDDEN_SHARE`] was
+/// measured: the larger one takes long welds from their host for a marking that
+/// crosses 2 to 4 % of them (WOR-3532).
 fn hidden_shares(
     relief: &DecalTriangle,
     tree: &TriangleTree,
@@ -278,20 +289,18 @@ fn hidden_shares(
         tree.ray_hit(point, down, reach, painted).is_some_and(|(gap, _)| {
             gap > COINCIDENT_GAP
                 && surface_at(hosts, host_triangles, point, normal, reach)
-                    .is_none_or(|(depth, _)| gap < depth + MIN_DECAL_OFFSET_STRENGTH)
+                    .is_none_or(|(depth, _)| {
+                        let lift = if depth < 0.0 { LARGE_HULL_DECAL_LIFT } else { MIN_DECAL_OFFSET_STRENGTH };
+                        gap < depth + lift
+                    })
         })
     };
-    // The centres of the upright cells of a grid over the triangle.
-    let centre = |cell: usize| (cell as f64 + 1.0 / 3.0) / SAMPLES_PER_EDGE as f64;
     let (mut samples, mut covered, mut hidden) = (0u32, 0u32, 0u32);
-    for i in 0..SAMPLES_PER_EDGE {
-        for j in 0..SAMPLES_PER_EDGE - i {
-            let weights = [1.0 - centre(i) - centre(j), centre(i), centre(j)];
-            samples += 1;
-            if relief.covers(weights) {
-                covered += 1;
-                hidden += u32::from(any_near && hides(weights));
-            }
+    for weights in grid_weights() {
+        samples += 1;
+        if relief.covers(weights) {
+            covered += 1;
+            hidden += u32::from(any_near && hides(weights));
         }
     }
     let share = |count: u32| f64::from(count) / f64::from(samples);

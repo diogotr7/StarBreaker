@@ -600,16 +600,44 @@ fn a_relief_stamp_is_decided_as_one() {
 }
 
 /// WOR-3323, WOR-3239: the decal offset draws a face stored just under a
-/// surface over it, so that surface is its host and not the one below.
+/// surface over it, so that surface is its host and not the one below. The
+/// limit is the lift of a large hull (WOR-3532).
 #[test]
 fn a_surface_just_above_the_face_is_its_host() {
-    let host_of = |above: f32, below: f32| {
-        let mut mesh = scene();
+    // The paint `above` the face, another surface `below` it, a colour decal `marking` under it.
+    let host_of = |above: f32, below: f32, marking: Option<f32>| {
+        let (mut mesh, _) = colour_decal_scene([0.01 - marking.unwrap_or(-0.1); 3], ("MeshDecal", ""), ("MeshDecal", POM));
         for p in &mut mesh.positions[..4] {
             p[2] = 0.01 + above;
         }
         let z = 0.01 - below;
         mesh.positions.extend([[0.0, 0.0, z], [2.0, 0.0, z], [2.0, 2.0, z], [0.0, 2.0, z]]);
+        mesh.indices.extend([13, 14, 15, 13, 15, 16]);
+        mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+        mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+        mesh.colors.as_mut().unwrap().extend([[0; 4]; 4]);
+        mesh.submeshes.push(submesh(4, 5, 2));
+        let mut materials =
+            mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("MeshDecal", ""), ("HardSurface", "")]);
+        materials.as_mut().unwrap().materials[3].decal_alpha = alpha_map(|_, _| 255);
+        plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 4, 4], 5, None).unwrap().split_slots
+    };
+    assert_eq!(host_of(0.0005, 0.005, None), vec![(1, 0)], "0.5 mm above, nearer than the one below");
+    assert_eq!(host_of(0.0005, 0.0002, None), vec![(1, 4)], "the one below is nearer");
+    assert_eq!(host_of(0.00125, 0.126, None), vec![(1, 0)], "1.25 mm above, a part of the frame far below");
+    assert_eq!(host_of(0.006, 0.126, None), vec![(1, 4)], "farther above than the lift");
+    assert_eq!(host_of(0.00125, 0.126, Some(0.0005)), vec![], "the lift draws a marking over that paint too");
+}
+
+/// WOR-3532: a surface 1 to 5 mm above the face that crosses only a small part
+/// of it is not its host; within 1 mm it is, as before.
+#[test]
+fn a_narrow_surface_above_the_face_is_not_its_host() {
+    // A strip `above` the face from x = 0.3 to `right`: over the centre of the face (x = 0.33).
+    let host_of = |above: f32, right: f32| {
+        let mut mesh = scene();
+        let z = 0.01 + above;
+        mesh.positions.extend([[0.3, 0.9, z], [right, 0.9, z], [right, 1.5, z], [0.3, 1.5, z]]);
         mesh.indices.extend([10, 11, 12, 10, 12, 13]);
         mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
         mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
@@ -618,7 +646,7 @@ fn a_surface_just_above_the_face_is_its_host() {
         let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
         plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap().split_slots
     };
-    assert_eq!(host_of(0.0005, 0.005), vec![(1, 0)], "0.5 mm above, nearer than the one below");
-    assert_eq!(host_of(0.0005, 0.0002), vec![(1, 3)], "the one below is nearer");
-    assert_eq!(host_of(0.002, 0.005), vec![(1, 3)], "farther above than the lift");
+    assert_eq!(host_of(0.00125, 0.36), vec![(1, 0)], "most of the face lies over the surface below");
+    assert_eq!(host_of(0.00125, 0.7), vec![(1, 3)], "most of the face lies under the strip");
+    assert_eq!(host_of(0.0005, 0.36), vec![(1, 3)], "within the smallest lift the centre decides");
 }

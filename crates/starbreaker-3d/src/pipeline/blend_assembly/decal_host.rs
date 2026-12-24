@@ -57,14 +57,18 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 7 since an Illum relief decal follows the paint rule of value 4 (WOR-3528).
-/// Value 6: a relief decal with a tint mask does too (WOR-3402). Value 5: a name from the palette is a painted marking (WOR-3494).
+/// 8 since the host just above a face, and the marking under such a host, are looked
+/// up within the 5 mm lift of a large hull, not 1 mm, and a host more than 1 mm
+/// above must be the surface of the larger share of the face (WOR-3532). Value 7: an
+/// Illum relief decal follows the paint rule of value 4 (WOR-3528). Value 6: a
+/// relief decal with a tint mask does too (WOR-3402). Value 5: a name from the
+/// palette is a painted marking (WOR-3494).
 /// Value 4: a relief stamp over painted markings has no host, a surface just
 /// above a face can be its host and a NoDraw surface cannot (WOR-3323). Value 3:
 /// an opaque Illum surface is a host and the nearest host has a distance limit
 /// (WOR-3172). Value 2 marked parts bound without both, value 1 cut parts
 /// written as triangles, whose needles can flip under the decal offset (WOR-2582).
-pub(crate) const HOST_CUT_VALUE: i32 = 7;
+pub(crate) const HOST_CUT_VALUE: i32 = 8;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -320,10 +324,11 @@ pub(crate) fn plan_split(
         let largest = faces.iter().copied().fold(faces[0], |best, face| if area(face) > area(best) { face } else { best });
         let points = corners(largest).map(position);
         let centre = [0, 1, 2].map(|axis| (points[0][axis] + points[1][axis] + points[2][axis]) / 3.0);
-        let part_points = faces.iter().flat_map(|&face| corners(face).map(position)).collect::<Vec<_>>();
-        let Some(host) =
-            host_under(&tree, &host_triangles, centre, newell_normal(&points), face_size(&part_points))
-                .map(|index| host_faces[index])
+        let part = faces.iter().map(|&face| corners(face).map(position)).collect::<Vec<_>>();
+        let (normal, reach) = (newell_normal(&points), face_size(&part.concat()));
+        let material = |index: usize| material_indices[host_faces[index]];
+        let Some(host) = host_under(&tree, &host_triangles, centre, normal, reach, &part, material)
+            .map(|index| host_faces[index])
         else {
             continue;
         };

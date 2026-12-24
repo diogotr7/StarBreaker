@@ -933,8 +933,13 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   centre of the part's largest triangle: the first hit of a ray down that
   triangle's normal, no further than the part's size (the largest distance of a
   corner from its first corner). A hit up the normal wins when nothing is below,
-  or when it is nearer than the one below and within 1 mm, the smallest decal
-  lift, which draws the decal over it (WOR-3323, as the add-on's WOR-3163).
+  or when it is nearer than the one below and within 5 mm, the decal lift of a
+  large hull, which draws the decal over it (WOR-3323, as the add-on's WOR-3163).
+  Objects with a 1 mm lift share the file; there a surface 1 to 5 mm above hides
+  the decal, so its host does not show. A surface more than 1 mm above can be a
+  narrow part that crosses the decal: it wins only when its material is the
+  surface (by this same rule at each point) of at least as much of the part's
+  area as the host the 1 mm limit gives, else the part takes that host (WOR-3532).
   A host triangle that faces away from the decal (the back of a surface) is
   not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
   pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
@@ -953,7 +958,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   the split does not read the texture of one palette. The faces of a relief-only
   POM decal (MeshDecal, or Illum since WOR-3528) that join at a corner position and UV are one stamp. When the
   stamp covers (by its own `TexSlot1` alpha) such paint of the same mesh object,
-  more than 0.1 mm below it and less than 1 mm under the host surface, on 3 % or
+  more than 0.1 mm below it and less than 1 mm under the host surface (5 mm, the
+  lift above, where the host lies above the relief face; WOR-3532), on 3 % or
   more of its covered area, the whole stamp binds nothing: it keeps its slot,
   and the importer multiplies it over what is below.
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
@@ -1004,7 +1010,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 7): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 8): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1013,10 +1019,12 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   just above the face); value 4 one where a name from the palette did not count
   as a painted marking (WOR-3494); value 5 a binding that left relief decals with
   a tint mask out of the first of these rules (WOR-3402); value 6 one that left
-  Illum relief decals out of it (WOR-3528).
+  Illum relief decals out of it (WOR-3528); value 7 one with a 1 mm limit, not
+  5 mm, for the host above a face and the marking under such a host, and so
+  without the area test of a host more than 1 mm above (WOR-3532).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 7, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 8, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
