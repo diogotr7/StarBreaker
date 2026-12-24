@@ -42,7 +42,7 @@ fn the_registry_is_a_group_of_pointers_to_the_materials() {
             assert_eq!(property.data[field("type")], IDP_ID);
             let target = file.block(ptr_at(property.data, field("data.pointer"))).expect("the target is in the file");
             assert_eq!(&target.id_code(), b"MA");
-            (number.as_str(), target.id_name())
+            (number.as_str(), cstr(target.data, 42, 256)) // ID.name, after the "MA"
         })
         .collect();
     assert_eq!(got, [("0", "SB Mat A"), ("1", "SB Mat B"), ("2", "SB Mat C")]);
