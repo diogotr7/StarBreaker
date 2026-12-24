@@ -2686,6 +2686,15 @@ fn hull_decals_of_a_small_vehicle_get_the_small_lift() {
     assert_eq!(hull_decal_lift_in_scene(Some(15.5)), SMALL_HULL_DECAL_LIFT as f32);
 }
 
+/// WOR-3691: on the MISC Razor the paint lies up to 1.48 mm above the print
+/// (the INTAKE text), so a lower lift cuts letters off.
+#[test]
+fn the_small_lift_clears_the_paint_over_the_print_of_a_small_hull() {
+    let lift = hull_decal_lift_in_scene(Some(15.5));
+    assert!(lift > 0.00148, "the paint hides the print at a lift of {lift} m");
+    assert!(lift < LARGE_HULL_DECAL_LIFT as f32, "decals float beside a small hull at {lift} m");
+}
+
 #[test]
 fn hull_decals_of_a_large_or_unmeasured_vehicle_keep_the_large_lift() {
     // AEGS Avenger Titan: a small lift hides a part of its decals.
