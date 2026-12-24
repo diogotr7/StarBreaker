@@ -95,14 +95,13 @@ impl DecalAlpha {
         self.is_marking
     }
 
-    /// Whether the decal, and not what is under it, gives most of the colour at
-    /// `uv` (the game's UV space, repeated): an alpha of at least one half.
-    pub(crate) fn covers(&self, uv: [f64; 2]) -> bool {
+    /// The alpha at `uv` (the game's UV space, repeated).
+    fn at(&self, uv: [f64; 2]) -> u8 {
         let texel = |coordinate: f64, size: u32| {
             ((coordinate.rem_euclid(1.0) * f64::from(size)) as usize).min(size as usize - 1)
         };
         let (x, y) = (texel(uv[0], self.width), texel(uv[1], self.height));
-        self.alpha[y * self.width as usize + x] >= 128
+        self.alpha[y * self.width as usize + x]
     }
 }
 
@@ -176,11 +175,16 @@ fn is_cover(sub: &SubMaterial) -> bool {
     is_light(sub) || is_colour_decal(sub) && marks()
 }
 
+/// The alpha from which a decal, and not what is under it, gives most of the colour.
+const COVERING_ALPHA: u8 = 128;
+
 /// One triangle of a decal or a light: its corners, and its alpha map with the
-/// corner UVs (`None`: none, or not read, so it covers everywhere).
+/// corner UVs (`None`: none, or not read, so it is opaque).
 #[derive(Clone)]
 struct DecalTriangle<'a> {
     points: [Vec3; 3],
+    /// Whether it is a light ([`is_light`]) and not paint.
+    light: bool,
     /// Whether the decal offset lifts it, as it lifts the relief.
     lifted: bool,
     paint: Option<(&'a DecalAlpha, [[f64; 2]; 3])>,
@@ -192,6 +196,7 @@ impl<'a> DecalTriangle<'a> {
         let corners = [0, 1, 2].map(|k| mesh.indices[face * 3 + k] as usize);
         Self {
             points: corners.map(|vertex| mesh.positions[vertex].map(f64::from)),
+            light: sub.is_some_and(is_light),
             lifted: sub.is_some_and(SubMaterial::is_decal),
             paint: sub
                 .and_then(|sub| sub.decal_alpha.as_deref())
@@ -200,10 +205,10 @@ impl<'a> DecalTriangle<'a> {
         }
     }
 
-    /// Whether the decal covers the point at the barycentric `weights`.
-    fn covers(&self, weights: [f64; 3]) -> bool {
-        self.paint.is_none_or(|(alpha, uvs)| {
-            alpha.covers([0, 1].map(|axis| (0..3).map(|k| weights[k] * uvs[k][axis]).sum()))
+    /// The alpha at the barycentric `weights`.
+    fn alpha(&self, weights: [f64; 3]) -> u8 {
+        self.paint.map_or(u8::MAX, |(alpha, uvs)| {
+            alpha.at([0, 1].map(|axis| (0..3).map(|k| weights[k] * uvs[k][axis]).sum()))
         })
     }
 
@@ -315,15 +320,19 @@ pub(super) fn faces_over_paint(
     };
     let stamps = stamps(&relief, |face| corners(face).map(|vertex| corner_key(face, vertex)), part_of);
     for stamp in stamps {
-        let (mut covered, mut hidden) = (0.0, 0.0);
-        for &face in &stamp {
-            let relief = triangle(face);
-            let area = length(relief.normal());
-            let shares = hidden_shares(&relief, &tree, &markings, hosts, host_triangles);
-            covered += area * shares.0;
-            hidden += area * shares.1;
+        let relief = stamp.iter().map(|&face| triangle(face)).collect::<Vec<_>>();
+        let strongest = relief.iter().flat_map(|face| grid_weights().map(|weights| face.alpha(weights))).max();
+        let shows = COVERING_ALPHA.min(strongest.unwrap_or(0).div_ceil(2));
+        let (mut covered, mut hidden) = ([0.0; 3], [0.0; 3]);
+        for face in &relief {
+            let area = length(face.normal());
+            let shares = hidden_shares(face, shows, &tree, &markings, hosts, host_triangles);
+            for kind in 0..3 {
+                covered[kind] += area * shares.0[kind];
+                hidden[kind] += area * shares.1[kind];
+            }
         }
-        if hidden > 0.0 && hidden >= MIN_HIDDEN_SHARE * covered {
+        if (0..3).any(|kind| hidden[kind] > 0.0 && hidden[kind] >= MIN_HIDDEN_SHARE * covered[kind]) {
             for face in stamp {
                 over_paint[face] = true;
             }
@@ -361,9 +370,17 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
     stamps.into_values().collect()
 }
 
-/// Two shares (0..1) of the `relief` triangle: what it covers, and where it
-/// would also hide paint or a light, because a point of `markings` (in `tree`)
-/// lies between it and its host, below the plane of the relief ([`SAME_PLANE`]).
+/// Two shares (0..1) of the `relief` triangle, each for lights, for paint and
+/// for both: what it covers, and where it would also hide one, because a point
+/// of `markings` (in `tree`) lies between it and its host, below the plane of
+/// the relief ([`SAME_PLANE`]).
+///
+/// The copy is drawn opaque wherever the alpha of the relief is above 0, so over
+/// a light it covers there. Over paint it covers from the alpha `shows`: one
+/// half, or half the strongest alpha of a fainter stamp. The soft rim of a
+/// strong relief touches paint on 3.4 % of the large nose decals of the
+/// Valkyrie, which must keep their lines (WOR-3629). For both it covers from
+/// one half, so a wide faint part cannot thin out what a strong part hides.
 ///
 /// The decal offset does not lift an opaque light, so the light must lie over
 /// the host. A light that is the host itself is not hidden: the copy glows too.
@@ -376,11 +393,12 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// crosses 2 to 4 % of them (WOR-3532).
 fn hidden_shares(
     relief: &DecalTriangle,
+    shows: u8,
     tree: &TriangleTree,
     markings: &[DecalTriangle],
     hosts: &TriangleTree,
     host_triangles: &[[Vec3; 3]],
-) -> (f64, f64) {
+) -> ([f64; 3], [f64; 3]) {
     let points = relief.points;
     let (normal, reach) = (newell_normal(&points), face_size(&points));
     let down = scale(normal, -1.0);
@@ -400,33 +418,44 @@ fn hidden_shares(
             }
             // Where the ray meets the plane of the marking.
             let hit = add(point, scale(down, dot(marking.normal(), sub(point, a)) / facing));
-            plane_barycentric(hit, a, b, c).is_some_and(|weights| marking.covers(weights))
+            plane_barycentric(hit, a, b, c).is_some_and(|weights| marking.alpha(weights) >= COVERING_ALPHA)
         };
         // An opaque light keeps its place, so the lifted relief covers it from the lift down.
         let lifted = add(point, scale(normal, LARGE_HULL_DECAL_LIFT));
         let light = tree
             .ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| !markings[index].lifted && painted(index))
             .map(|(distance, _)| distance - LARGE_HULL_DECAL_LIFT);
-        let decal = tree
-            .ray_hit(point, down, reach, |index| markings[index].lifted && painted(index))
+        let decal = |light: bool| {
+            tree.ray_hit(point, down, reach, |index| {
+                markings[index].lifted && markings[index].light == light && painted(index)
+            })
             .map(|(gap, _)| gap)
-            .filter(|&gap| gap > SAME_PLANE);
-        if light.is_none() && decal.is_none() {
-            return false;
+            .filter(|&gap| gap > SAME_PLANE)
+        };
+        let (glow, paint) = (decal(true), decal(false));
+        if light.is_none() && glow.is_none() && paint.is_none() {
+            return [false; 3];
         }
-        surface_at(hosts, host_triangles, point, normal, reach).is_none_or(|(depth, _)| {
-            let lift = if depth < 0.0 { LARGE_HULL_DECAL_LIFT } else { MIN_DECAL_OFFSET_STRENGTH };
-            light.is_some_and(|gap| gap < depth - SAME_SURFACE) || decal.is_some_and(|gap| gap < depth + lift)
-        })
+        let host = surface_at(hosts, host_triangles, point, normal, reach);
+        let over = |gap: Option<f64>, margin: fn(f64) -> f64| {
+            gap.is_some_and(|gap| host.is_none_or(|(depth, _)| gap < depth + margin(depth)))
+        };
+        let lift = |depth: f64| if depth < 0.0 { LARGE_HULL_DECAL_LIFT } else { MIN_DECAL_OFFSET_STRENGTH };
+        let (light, paint) = (over(light, |_| -SAME_SURFACE) || over(glow, lift), over(paint, lift));
+        [light, paint, light || paint]
     };
-    let (mut samples, mut covered, mut hidden) = (0u32, 0u32, 0u32);
+    let (mut samples, mut covered, mut hidden) = (0u32, [0u32; 3], [0u32; 3]);
     for weights in grid_weights() {
         samples += 1;
-        if relief.covers(weights) {
-            covered += 1;
-            hidden += u32::from(any_near && hides(weights));
+        let alpha = relief.alpha(weights);
+        if alpha > 0 {
+            let hides = if any_near { hides(weights) } else { [false; 3] };
+            for (kind, shown) in [true, alpha >= shows, alpha >= COVERING_ALPHA].into_iter().enumerate() {
+                covered[kind] += u32::from(shown);
+                hidden[kind] += u32::from(shown && hides[kind]);
+            }
         }
     }
-    let share = |count: u32| f64::from(count) / f64::from(samples);
-    (share(covered), share(hidden))
+    let shares = |counts: [u32; 3]| counts.map(|count| f64::from(count) / f64::from(samples));
+    (shares(covered), shares(hidden))
 }

@@ -1006,7 +1006,12 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   above the relief face, because the lift moves the relief over it. One that is
   the host surface itself does not count: the copy glows too. In an
   asset written as one object per node, the paint and lights of the other nodes
-  count too, in the rest pose (WOR-3597).
+  count too, in the rest pose (WOR-3597). The importer draws the copy opaque
+  wherever the relief's alpha is above 0, so over a light the relief covers
+  there. Over paint it covers from an alpha of one half, or from half the
+  strongest alpha of the stamp when that is lower: the soft rim of a strong
+  relief does not count. The 3 % holds for lights and for paint apart, and
+  also for both together where the relief's alpha is at least one half (WOR-3629).
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
   material slot, appended after the mesh's own slots in sorted pair order. The
   extra slot repeats the decal slot's material; the bound faces move to it.
@@ -1055,7 +1060,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 11): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 12): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1070,10 +1075,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   that gave Illum relief decals without parallax no host (WOR-3538); value 9 one
   that kept a host far below the centre of a face when another surface has the
   larger share of the face (WOR-3553); value 10 one where lights, the markings of
-  other nodes and markings 0.005 to 0.1 mm under the relief did not count (WOR-3597).
+  other nodes and markings 0.005 to 0.1 mm under the relief did not count (WOR-3597);
+  value 11 one where the relief counted only from an alpha of one half (WOR-3629).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 11, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 12, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

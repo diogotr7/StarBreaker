@@ -681,6 +681,54 @@ fn a_relief_face_over_no_paint_keeps_its_host() {
     assert!(binds(None, None), "the map was not read");
 }
 
+/// The relief face of [`colour_decal_scene`] with the alpha `relief`, 3 mm over
+/// a light or 0.5 mm over paint in slot 3: whether it binds the host below.
+fn relief_binds(over_light: bool, relief: impl Fn(u32, u32) -> u8, cover: impl Fn(u32, u32) -> u8) -> bool {
+    let z = if over_light { 0.007 } else { 0.0095 };
+    let (mut mesh, mut materials) = colour_decal_scene([z; 3], ("MeshDecal", ""), ("MeshDecal", POM));
+    mesh.uvs.as_mut().unwrap()[10..].copy_from_slice(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    if over_light {
+        materials = light_mtl(r#"Shader="Illum" Glow="0.05" StringGenMask="%DECAL""#);
+    }
+    let subs = &mut materials.as_mut().unwrap().materials;
+    (subs[1].decal_alpha, subs[3].decal_alpha) = (alpha_map(relief), alpha_map(cover));
+    !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty()
+}
+
+/// WOR-3629: the copy of the host is drawn wherever the relief's alpha is above
+/// 0, so over a light any alpha counts (the seat controls of the Valkyrie).
+#[test]
+fn a_faint_relief_face_over_a_light_binds_no_host() {
+    let left = |x: u32, _: u32| if x < 30 { 255 } else { 0 };
+    assert!(!relief_binds(true, |_, _| 10, |_, _| 255), "faint everywhere");
+    assert!(!relief_binds(true, |x, _| if x < 30 { 10 } else { 255 }, left), "the soft rim of a strong relief");
+    assert!(relief_binds(true, |x, _| if x < 30 { 0 } else { 255 }, left), "clear over the light");
+    assert!(relief_binds(true, |_, _| 0, |_, _| 255), "a clear stamp draws nothing");
+}
+
+/// WOR-3629: over paint a faint relief counts from half its strongest alpha (the
+/// red bars on the nose of the Valkyrie). The soft rim of a strong relief does
+/// not count, or its large nose decals would lose their lines.
+#[test]
+fn a_faint_relief_face_over_paint_binds_no_host() {
+    let left = |x: u32, _: u32| if x < 30 { 255 } else { 0 };
+    let rim = |faint: u8, strong: u8| move |x: u32, _: u32| if x < 30 { faint } else { strong };
+    assert!(!relief_binds(false, |_, _| 60, |_, _| 255), "faint everywhere");
+    assert!(!relief_binds(false, rim(30, 60), left), "half the strongest alpha");
+    assert!(relief_binds(false, rim(29, 60), left), "less than half of it: the rim of a faint relief");
+    assert!(relief_binds(false, rim(100, 255), left), "the rim of a strong relief");
+    assert!(relief_binds(false, |_, _| 0, |_, _| 255), "a clear stamp draws nothing");
+}
+
+/// WOR-3629: a wide faint part of the stamp does not thin out what its strong
+/// part hides: 4 of the 31 strong samples, but under 3 % of all 136.
+#[test]
+fn a_faint_part_does_not_thin_out_what_the_strong_part_hides() {
+    let corner = |x: u32, y: u32| if x < 10 && y < 10 { 255 } else { 0 };
+    assert!(!relief_binds(true, |x, _| if x < 10 { 255 } else { 10 }, corner), "over a light");
+    assert!(!relief_binds(false, |x, _| if x < 10 { 200 } else { 110 }, corner), "over paint");
+}
+
 /// WOR-3494: a name that comes from the palette is paint on its whole card,
 /// whichever palette is drawn: paints share the mesh and swap the texture.
 #[test]
