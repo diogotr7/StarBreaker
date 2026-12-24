@@ -491,20 +491,7 @@ fn offset_in_owner_frame(attach_impl: Option<&Value>) -> bool {
 fn build_port_info_map(db: &Database, record: &Record) -> HashMap<String, PortInfo> {
     let mut map = HashMap::new();
 
-    let compiled = match db.compile_path::<Value>(
-        record.struct_id(),
-        "Components[SItemPortContainerComponentParams]",
-    ) {
-        Ok(c) => c,
-        Err(_) => return map,
-    };
-
-    let components = match db.query::<Value>(&compiled, record) {
-        Ok(c) => c,
-        Err(_) => return map,
-    };
-
-    for component in &components {
+    for component in &item_port_containers(db, record) {
         if let Some(ports) = get_array_field(component, "Ports") {
             for port in ports {
                 let port_name = match get_string_field(port, "Name") {
@@ -1677,11 +1664,16 @@ fn authored_ports(loadout: &Value) -> HashSet<String> {
         .collect()
 }
 
-/// The item port container components of `record`.
+/// The item port container components of `record`. References stay GUIDs: a port
+/// can reference items whose whole graph is over the materialization limit, and
+/// the query then fails for every port of the record.
 fn item_port_containers<'a>(db: &'a Database<'a>, record: &Record) -> Vec<Value<'a>> {
     db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams]")
         .and_then(|compiled| db.query_no_references(&compiled, record))
-        .unwrap_or_default()
+        .unwrap_or_else(|error| {
+            log::warn!("item ports of {}: {error}", db.resolve_string2(record.name_offset));
+            Vec::new()
+        })
 }
 
 /// The items that the ports of `record` name themselves
