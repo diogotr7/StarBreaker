@@ -45,6 +45,7 @@ from ..shader_graph_plan import (
 from .graph_emit_mip import ensure_mip_group
 from .graph_emit_pixel import PIXEL_EXPRESSIONS, uv_pixel
 from .graph_layout import arrange
+from .shared_groups import tree_to_rebuild
 
 #: The float ``view`` inputs that are scene settings, to the property that holds each.
 SCENE_VIEW_INPUTS = {
@@ -181,8 +182,8 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
         tree = finished(name, key)
         if tree is not None:
             return tree
-        tree = bpy.data.node_groups.get(name)
         interface = _interface_key(sockets_in, sockets_out)
+        tree = stale_tree(name, interface)
         source = bpy.data.node_groups.get(_INTERFACE_SOURCES.get(interface, ""))
         if tree is None and source is not None and _interface_key_of(source) == interface:
             tree = source.copy()
@@ -639,6 +640,15 @@ def _interface_key_of(tree: Any) -> tuple:
         for in_out in ("INPUT", "OUTPUT")
         for item in _interface(tree, in_out)
     )
+
+
+def stale_tree(name: str, interface: tuple) -> Any | None:
+    """The group ``name`` to fill again, or ``None`` when the caller must make a new one: there is
+    none, or ``set_interface`` would cut the links of a paint table material (WOR-3626)."""
+    tree = bpy.data.node_groups.get(name)
+    if tree is None or _interface_key_of(tree) == tuple(interface):
+        return tree
+    return tree_to_rebuild(tree)
 
 
 def set_interface(tree: Any, interface: tuple) -> None:

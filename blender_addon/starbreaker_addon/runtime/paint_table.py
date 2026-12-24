@@ -29,7 +29,7 @@ go back to the material builder.
 from __future__ import annotations
 
 import json
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Iterable, Iterator, NamedTuple
 
 import bpy
 
@@ -92,12 +92,30 @@ def active_paint_id(package_root: Any) -> str:
 def table_materials(objects: Iterable[Any]) -> frozenset[int]:
     """The addresses of the finished materials in the registry of each package root in ``objects``.
     No refresh builds, changes or removes one of these, whatever its slot or its version."""
-    found = set()
+    return frozenset(m.as_pointer() for m in _finished_materials(objects))
+
+
+def _finished_materials(objects: Iterable[Any]) -> Iterator[Any]:
     for obj in objects:
         registry = obj.get(PROP_PAINT_REGISTRY)
         if hasattr(registry, "values"):
-            found.update(m.as_pointer() for m in registry.values() if _is_finished(m))
-    return frozenset(found)
+            yield from (m for m in registry.values() if _is_finished(m))
+
+
+def table_uses_group(group: Any) -> bool:
+    """True when a table material in the file uses the node group, also inside another group."""
+    seen = set()
+    trees = [material.node_tree for material in _finished_materials(bpy.data.objects)]
+    while trees:
+        for node in trees.pop().nodes:
+            tree = getattr(node, "node_tree", None)
+            if tree is None or tree in seen:
+                continue
+            if tree == group:
+                return True
+            seen.add(tree)
+            trees.append(tree)
+    return False
 
 
 def is_table_material(importer: Any, material: Any) -> bool:

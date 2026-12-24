@@ -20,6 +20,7 @@ from typing import Any
 import bpy
 
 from .emission_gate import view_through_glass
+from .shared_groups import tree_to_rebuild
 from ..constants import DECAL_CARD_RAY_LENGTH
 from ..node_utils import (
     _output_socket,
@@ -65,6 +66,9 @@ class GroupsMixin:
             and group_output is not None
         ):
             return group_tree, group_input, group_output
+        group_tree = tree_to_rebuild(group_tree)
+        if group_tree is None:
+            group_tree = bpy.data.node_groups.new(group_name, "ShaderNodeTree")
         group_tree.use_fake_user = False
         group_tree.nodes.clear()
         for item in list(group_tree.interface.items_tree):

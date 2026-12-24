@@ -33,6 +33,7 @@ import bpy
 
 from .graph_emit import UV_LAYERS
 from .layer_group_copy import layer_group_copy
+from .shared_groups import group_base_name, tree_to_rebuild
 
 #: The exporter's corner layer with the game tangent (xyz) and bitangent sign (w).
 GAME_TANGENT_LAYER = "starbreaker_decal_tangent"
@@ -58,7 +59,7 @@ def reads_frame(node: Any) -> bool:
 
 def _tree_reads_frame(tree: Any, seen: set[str] | None = None) -> bool:
     seen = set() if seen is None else seen
-    if tree.name in seen or tree.name == FRAME_GROUP_NAME:
+    if tree.name in seen or group_base_name(tree.name) == FRAME_GROUP_NAME:
         return False
     seen.add(tree.name)
     for node in tree.nodes:
@@ -134,6 +135,7 @@ def frame_group() -> Any:
     tree = bpy.data.node_groups.get(FRAME_GROUP_NAME)
     if tree is not None and tree.get(_PROP_FRAME_VERSION) == _FRAME_GROUP_VERSION:
         return tree
+    tree = tree_to_rebuild(tree)
     if tree is None:
         tree = bpy.data.node_groups.new(FRAME_GROUP_NAME, "ShaderNodeTree")
     else:

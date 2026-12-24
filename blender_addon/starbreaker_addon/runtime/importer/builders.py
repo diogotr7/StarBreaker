@@ -70,6 +70,7 @@ from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_cl
 from .raised_sheets import clear_raised_sheet_shadows
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
 from .relief_pom_kind import illum_pom_payload_is_relief_only, mesh_decal_pom_payload_is_control_only
+from .shared_groups import group_base_name
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -889,7 +890,7 @@ class BuildersMixin(MaterialBuildMixin):
         """The input of an ``SB To Principled`` group that is the host colour of a decal:
         ``Albedo``. Glass has none, as the hand port's glass (its group ``SB_GlassPBR_v1``
         has no host colour here)."""
-        return None if group_name == to_principled_name("glass") else "Albedo"
+        return None if group_base_name(group_name) == to_principled_name("glass") else "Albedo"
 
     @staticmethod
     def _host_material_color_socket(material: bpy.types.Material | None) -> Any:
@@ -902,7 +903,7 @@ class BuildersMixin(MaterialBuildMixin):
             tree = getattr(node, "node_tree", None)
             if tree is None:
                 continue
-            if tree.name == "StarBreaker Runtime Principled":
+            if group_base_name(tree.name) == "StarBreaker Runtime Principled":
                 target = node.inputs.get("Base Color")
             elif tree.name.startswith("StarBreaker Runtime Illum"):
                 target = node.inputs.get("Primary Color")
@@ -924,7 +925,7 @@ class BuildersMixin(MaterialBuildMixin):
             tree = getattr(node, "node_tree", None)
             if tree is None:
                 continue
-            if tree.name in {
+            if group_base_name(tree.name) in {
                 "StarBreaker Runtime LayerSurface",
                 "StarBreaker Runtime LayeredInputs",
             }:
@@ -1159,7 +1160,7 @@ class BuildersMixin(MaterialBuildMixin):
             tree = getattr(node, "node_tree", None)
             if tree is None:
                 continue
-            if tree.name == "StarBreaker Runtime Principled":
+            if group_base_name(tree.name) == "StarBreaker Runtime Principled":
                 target = node.inputs.get("Base Color")
             elif tree.name.startswith("StarBreaker Runtime Illum"):
                 target = node.inputs.get("Primary Color")
@@ -1191,7 +1192,7 @@ class BuildersMixin(MaterialBuildMixin):
                 continue
             if tree.name.startswith("StarBreaker Runtime Illum") or tree.name.startswith("StarBreaker Runtime HardSurface"):
                 target = node.inputs.get("Primary Normal")
-            elif tree.name == "StarBreaker Runtime Principled":
+            elif group_base_name(tree.name) == "StarBreaker Runtime Principled":
                 target = node.inputs.get("Normal Color")
             else:
                 target = None
@@ -1699,6 +1700,8 @@ class BuildersMixin(MaterialBuildMixin):
         base_material = self._decal_host_variant_base_material(material)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
+        if is_table_material(self, clone):
+            return clone
         if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
             self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
             return clone
@@ -1712,7 +1715,7 @@ class BuildersMixin(MaterialBuildMixin):
             if node.bl_idname != "ShaderNodeGroup":
                 continue
             tree = getattr(node, "node_tree", None)
-            if tree is None or tree.name != "StarBreaker Runtime LayerSurface":
+            if tree is None or group_base_name(tree.name) != "StarBreaker Runtime LayerSurface":
                 continue
             tint_socket = node.inputs.get("Tint Color")
             if tint_socket is not None:
@@ -1745,6 +1748,8 @@ class BuildersMixin(MaterialBuildMixin):
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         composite_mode = "illum_primary_color_v2"
         clone = bpy.data.materials.get(clone_name)
+        if is_table_material(self, clone):
+            return clone
         if (
             clone is not None
             and clone.get("starbreaker_decal_host_rgb_key") == rgb_key
@@ -1861,6 +1866,8 @@ class BuildersMixin(MaterialBuildMixin):
             and self._mesh_decal_pom_material_requires_decal_source_texture(base_material)
         )
         clone = bpy.data.materials.get(clone_name)
+        if is_table_material(self, clone):
+            return clone
         outdated = clone is not None and exporter_material_is_stale(clone)
         if self._decal_host_variant_was_issued(clone, base_key, channel, variant_mode) or (
             clone is not None
@@ -2047,6 +2054,8 @@ class BuildersMixin(MaterialBuildMixin):
         variant_mode = CONTROL_ONLY_POM_HOST_MATERIAL_VARIANT_MODE
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_{host_key}"
         clone = bpy.data.materials.get(clone_name)
+        if is_table_material(self, clone):
+            return clone
         use_host_overlay = bool(self._control_only_pom_relief_sources(base_material))
         if self._decal_host_variant_was_issued(clone, base_key, host_key, variant_mode) or (
             clone is not None
@@ -2325,7 +2334,7 @@ class BuildersMixin(MaterialBuildMixin):
             if node.bl_idname != "ShaderNodeGroup":
                 continue
             group_tree = getattr(node, "node_tree", None)
-            if group_tree is None or group_tree.name != "StarBreaker Runtime Principled":
+            if group_tree is None or group_base_name(group_tree.name) != "StarBreaker Runtime Principled":
                 continue
             if (
                 node.get("starbreaker_mesh_decal_material_mode") == CONTROL_ONLY_POM_RELIEF_MODE
@@ -2812,6 +2821,8 @@ class BuildersMixin(MaterialBuildMixin):
             return base_material  # the host renders through it: no host input (WOR-1378)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
+        if is_table_material(self, clone):
+            return clone
         stale = clone if clone is not None and exporter_material_is_stale(clone) else None
         if stale is None and clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
             self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")

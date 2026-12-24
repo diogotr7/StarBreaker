@@ -22,7 +22,7 @@ from typing import Any
 import bpy
 
 from ..projected_decal_blend import LUMINANCE_WEIGHTS, OVERLAY_APPROX_MID, RECONSTRUCT_EPSILON
-from .graph_emit import PROP_EMITTER_VERSION, set_interface
+from .graph_emit import PROP_EMITTER_VERSION, set_interface, stale_tree
 from .graph_layout import arrange
 
 PROJECTED_DECAL_GROUP = "SB Projected Decal"
@@ -148,14 +148,16 @@ def _group(name: str, version: int, inputs: tuple, outputs: tuple, defaults: dic
     tree = bpy.data.node_groups.get(name)
     if tree is not None and tree.get(PROP_EMITTER_VERSION) == version:
         return tree
+    interface = (
+        *(("INPUT", socket_name, socket_type) for socket_name, socket_type in inputs),
+        *(("OUTPUT", socket_name, socket_type) for socket_name, socket_type in outputs),
+    )
+    tree = stale_tree(name, interface)
     if tree is None:
         tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
     else:  # stale: new content; an unchanged interface keeps its users' links (WOR-2168)
         tree.nodes.clear()
-    set_interface(tree, (
-        *(("INPUT", socket_name, socket_type) for socket_name, socket_type in inputs),
-        *(("OUTPUT", socket_name, socket_type) for socket_name, socket_type in outputs),
-    ))
+    set_interface(tree, interface)
     # A kept input keeps its old default unless it is listed here.
     items = {item.name: item for item in tree.interface.items_tree if getattr(item, "in_out", "") == "INPUT"}
     for socket_name, default in defaults.items():

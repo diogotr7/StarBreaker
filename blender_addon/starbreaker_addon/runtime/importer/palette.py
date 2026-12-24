@@ -51,6 +51,7 @@ from ..palette_utils import (
     _palette_group_signature,
     _palette_has_iridescence,
 )
+from .shared_groups import tree_to_rebuild
 from .utils import _palette_group_name, _safe_identifier
 
 
@@ -355,6 +356,7 @@ class PaletteMixin:
                 and mixes_are_add
             ):
                 return group
+        group = tree_to_rebuild(group)
         if group is None:
             group = bpy.data.node_groups.new(group_name, "ShaderNodeTree")
         for item in list(group.interface.items_tree):
@@ -484,6 +486,11 @@ class PaletteMixin:
             and not _stale_outputs.intersection(existing_outputs)
         ):
             return group
+        # The colours change too: a paint table keeps the ones that its materials were made with.
+        group = tree_to_rebuild(group)
+        if group is None:
+            group = bpy.data.node_groups.new(group_name, "ShaderNodeTree")
+            existing_inputs = existing_outputs = set()
 
         channel_specs = (
             ("Primary", "primary", 240),

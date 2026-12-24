@@ -69,7 +69,7 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
   that uses it (WOR-2168: a version bump left a saved ship black). Rebuild a stale group's nodes only;
-  `graph_emit.set_interface` keeps an unchanged interface.
+  `graph_emit.set_interface` keeps an unchanged interface; `shared_groups.tree_to_rebuild` spares a paint table.
 - Cycles random-walk subsurface scatters only inside the object a walk starts in: where two
   objects meet (head and body), walks end at the cut and a dark line shows (Burley only fades it).
   `importer/skin_medium.py` joins the skin meshes of one armature at render time (WOR-2292).

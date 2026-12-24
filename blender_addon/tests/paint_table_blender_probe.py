@@ -350,6 +350,147 @@ class LoadTests(Case):
         self.assertEqual(state(self.root), before)
 
 
+class SharedGroupTests(Case):
+    """A newer add-on builds a shared group again with other sockets (WOR-3626)."""
+
+    def registry(self) -> list:
+        return list(self.root[REGISTRY].values())
+
+    @staticmethod
+    def look(material) -> tuple:
+        """The links and the values of the material; the names of its groups may change."""
+        tree = material.node_tree
+        links = sorted((k.from_node.name, k.from_socket.identifier, k.to_node.name, k.to_socket.identifier)
+                       for k in tree.links)
+        values = sorted((n.name, s.identifier, repr(maker._value(s.default_value)))
+                        for n in tree.nodes for s in (*n.inputs, *n.outputs) if hasattr(s, "default_value"))
+        return links, values
+
+    @staticmethod
+    def groups(materials) -> set:
+        found, trees = set(), [m.node_tree for m in materials]
+        while trees:
+            new = {n.node_tree for n in trees.pop().nodes if getattr(n, "node_tree", None)} - found
+            found |= new
+            trees += new
+        return found
+
+    @staticmethod
+    def make_old(group) -> None:
+        """As an older add-on wrote it: another version and one socket more."""
+        for stamp in (ship.VERSION, "starbreaker_game_tangent_frame_version"):
+            if stamp in group:
+                group[stamp] -= 1
+        for stamp in ("starbreaker_runtime_signature", "starbreaker_palette_signature"):
+            if stamp in group:
+                group[stamp] = "old"
+        group.interface.new_socket(name="Old Input", in_out="INPUT", socket_type="NodeSocketFloat")
+
+    @staticmethod
+    def is_old(group) -> bool:
+        return "Old Input" in [item.name for item in group.interface.items_tree]
+
+    def test_a_built_part_leaves_the_groups_of_the_table(self) -> None:
+        groups = self.groups(self.registry())
+        for prefix in (ship.SHARED, "StarBreaker Palette "):
+            self.assertTrue(any(g.name.startswith(prefix) for g in groups), (prefix, [g.name for g in groups]))
+        for group in groups:
+            self.make_old(group)
+        for number, material in enumerate(self.registry()):  # else the part takes them and nothing is built
+            material[ship.IDENTITY] = f"exporter identity {number}"
+        part = self.mesh.copy()
+        self.mesh.users_collection[0].objects.link(part)
+        for number in range(3):
+            del part[f"{ROW}{number}"]
+        for index, name in enumerate(("hull", "trim")):
+            part.material_slots[index].material = bpy.data.materials.new(f"ship:{name}")
+            part.material_slots[index].material.node_tree.nodes.clear()
+        before = {m.name: self.look(m) for m in self.registry()}
+        self.assertEqual(package_ops.dirty_package_material_objects(self.root), [part])
+        package_ops.refresh_materials_for_package_root(
+            bpy.context, self.root, only_unloaded=True, target_objects=[part])
+        built = self.groups(slot.material for slot in part.material_slots)
+        self.assertTrue(built)
+        self.assertEqual([g.name for g in built if self.is_old(g)], [], "the new part has new groups")
+        self.assertEqual(self.colours(part), [COLOURS["authored"]] * 2)
+        self.assertEqual({m.name: self.look(m) for m in self.registry()}, before)
+        self.assertEqual(self.groups(self.registry()), groups)
+        self.no_builder()
+        for paint in ("variant", "other", "authored"):
+            self.swap(paint)
+            self.assertEqual(self.colours(), [COLOURS[paint]] * 2)
+            for row in ship.slots(self.mesh):
+                self.assertIn("Surface", row["shader_links"])
+
+    def importer(self):
+        return PackageImporter(bpy.context, package_ops._load_package_from_root(self.root))
+
+    def test_each_kind_of_shared_group(self) -> None:
+        from starbreaker_addon.runtime.importer import layer_group_copy, projected_decal_nodes, relief_pom_game_tangent
+        from starbreaker_addon.runtime.importer import to_principled
+
+        def copied():
+            source = bpy.data.node_groups.get("copy source") or bpy.data.node_groups.new("copy source", "ShaderNodeTree")
+            if not source.interface.items_tree:
+                source.interface.new_socket(name="Value", in_out="INPUT", socket_type="NodeSocketFloat")
+                source["starbreaker_variant_key"], source[ship.VERSION] = "key", 2
+            return layer_group_copy.layer_group_copy(source, " copy", lambda _tree: True, lambda _tree, _node: None)
+
+        def projected():
+            return projected_decal_nodes._group(
+                "projected", 7, (("Value", "NodeSocketFloat"),), (("Out", "NodeSocketFloat"),), {},
+                lambda _body, value: {"Out": value["Value"]})
+
+        kinds = {
+            "layer copy": lambda _i: copied(),
+            "projected decal": lambda _i: projected(),
+            "relief frame": lambda _i: relief_pom_game_tangent.frame_group(),
+            "to principled": lambda _i: to_principled.ensure_to_principled_group("cloth"),
+            "runtime": lambda i: i._ensure_runtime_ddna_roughness_group(),
+            "tint adaptor": lambda i: i._ensure_tint_decal_adaptor_group(),
+        }
+        for kind, ensure in kinds.items():
+            for in_table in (True, False):
+                with self.subTest(kind=kind, in_table=in_table):
+                    Case.setUp(self)
+                    importer = self.importer()
+                    old = ensure(importer)
+                    name = old.name
+                    self.make_old(old)
+                    if kind == "tint adaptor":
+                        old.nodes.clear()
+                    tree = (self.registry()[0] if in_table else bpy.data.materials.new("user")).node_tree
+                    node, value = tree.nodes.new("ShaderNodeGroup"), tree.nodes.new("ShaderNodeValue")
+                    node.node_tree = old
+                    tree.links.new(value.outputs[0], node.inputs[0])
+                    new = ensure(importer)
+                    self.assertEqual(new.name, name)
+                    self.assertFalse(self.is_old(new))
+                    self.assertEqual(node.node_tree != new, in_table)
+                    if in_table:
+                        self.assertTrue(node.inputs[0].is_linked)
+                        self.assertTrue(self.is_old(node.node_tree))
+                    self.assertEqual(ensure(importer), new, "it is made once")
+
+    def test_host_colour_clones_of_the_table_stay(self) -> None:
+        rgb = (0.25, 0.5, 0.75)
+        for function in ("_ensure_illum_pom_host_rgb_variant", "_ensure_illum_decal_host_rgb_variant",
+                         "_ensure_mesh_decal_host_rgb_variant"):
+            for same_key in (True, False):
+                with self.subTest(function=function, same_key=same_key):
+                    Case.setUp(self)
+                    base = bpy.data.materials.new("decal")
+                    base.node_tree.nodes.clear()
+                    key = PackageImporter._rgb_variant_key(rgb)
+                    clone = self.registry()[1].copy()
+                    clone.name = f"decal__host_rgb_{key}"
+                    clone["starbreaker_decal_host_rgb_key"] = key if same_key else "old"
+                    self.root[REGISTRY]["99"] = clone
+                    before = maker.digest(clone), {k: str(v) for k, v in clone.items()}
+                    self.assertEqual(getattr(self.importer(), function)(base, rgb), clone)
+                    self.assertEqual((maker.digest(clone), {k: str(v) for k, v in clone.items()}), before)
+
+
 class NoTableTests(Case):
     def test_a_package_with_no_table_goes_the_way_of_today(self) -> None:
         for prop in (PAINTS, REGISTRY, ACTIVE):

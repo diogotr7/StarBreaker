@@ -50,7 +50,7 @@ from ..constants import (
 )
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
-from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES, set_interface
+from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES, set_interface, stale_tree
 from .emission_gate import emission_gate, game_match_flag, view_through_glass
 from .graph_layout import arrange
 from .specular_fresnel import _channel_diffuse, _env_fresnel, _largest_f0
@@ -421,14 +421,16 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
     version = _VERSIONS[lighting_type]
     if tree is not None and tree.get(PROP_EMITTER_VERSION) == version:
         return tree
+    interface = (
+        *(("INPUT", socket_name, SOCKET_TYPES[SURFACE_OUTPUTS[output]]) for output, socket_name in TO_PRINCIPLED_INPUTS.items()),
+        ("OUTPUT", "Shader", "NodeSocketShader"),
+    )
+    tree = stale_tree(name, interface)
     if tree is None:
         tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
     else:  # stale: same name and users, new content; an unchanged interface keeps their links
         tree.nodes.clear()
-    set_interface(tree, (
-        *(("INPUT", socket_name, SOCKET_TYPES[SURFACE_OUTPUTS[output]]) for output, socket_name in TO_PRINCIPLED_INPUTS.items()),
-        ("OUTPUT", "Shader", "NodeSocketShader"),
-    ))
+    set_interface(tree, interface)
     items = {item.name: item for item in tree.interface.items_tree if getattr(item, "in_out", "") == "INPUT"}
     # A kept input keeps its old default unless it is listed in _NEUTRAL.
     for output, neutral in _NEUTRAL.items():

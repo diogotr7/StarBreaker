@@ -71,6 +71,7 @@ from .projected_decal_nodes import (
     ensure_projected_decal_group,
     ensure_projected_decal_layer_group,
 )
+from .shared_groups import group_base_name
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 from .utils import _scene_matrix_to_blender
 
@@ -308,7 +309,7 @@ class ProjectedDecalsMixin:
                 note = "projector_receiver_linked"
             elif not groups:
                 note = "projector_receiver_hand_port"
-            elif all(n.node_tree.name in FORWARD_LIGHTING for n in groups):
+            elif all(group_base_name(n.node_tree.name) in FORWARD_LIGHTING for n in groups):
                 note = "projector_receiver_forward"
             if note is None:
                 slots.append(index)
@@ -410,7 +411,7 @@ def _decal_material(receiver: Any, projector: _Projector, chain: Any) -> Any:
     material.name = f"{receiver.name} + {projector.empty.name}"
     material[PROP_DECAL_PROJECTOR] = projector.key
     nodes, links = material.node_tree.nodes, material.node_tree.links
-    for target in [n for n in nodes if _to_principled_node(n) and n.node_tree.name not in FORWARD_LIGHTING]:
+    for target in [n for n in nodes if _to_principled_node(n) and group_base_name(n.node_tree.name) not in FORWARD_LIGHTING]:
         group = nodes.new("ShaderNodeGroup")
         group.node_tree = chain
         group[PROP_NODE_PROJECTOR], group[PROP_NODE_ROLE] = projector.key, ROLE_CHAIN

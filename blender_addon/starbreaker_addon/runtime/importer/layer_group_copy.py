@@ -11,7 +11,8 @@ node. ``rewrite`` calls ``layer_group_copy`` again for a nested group.
 
 ``graph_emit`` rebuilds a source group in place (same name) when its variant key or emitter
 version changes; ``tree.copy()`` keeps that stamp, so a copy whose stamp differs from its
-source's (or a source with no stamp) is built again and its users moved to the new copy.
+source's (or a source with no stamp) is built again and its users moved to the new copy. A copy that a paint
+table uses keeps its users and gets another name (``shared_groups.py``).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any, Callable
 import bpy
 
 from .graph_emit import PROP_EMITTER_VERSION, PROP_VARIANT_KEY
+from .shared_groups import tree_to_rebuild
 
 
 def _stamp(tree: Any) -> tuple[Any, Any]:
@@ -43,6 +45,7 @@ def layer_group_copy(
     copy = tree.copy()
     for node in list(copy.nodes):
         rewrite(copy, node)
+    old = tree_to_rebuild(old)
     if old is not None:
         old.user_remap(copy)
         bpy.data.node_groups.remove(old)

@@ -18,6 +18,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   does only what the load refresh does; Apply Palette and Livery are refused, because they work in place.
   Apply Palette changes every material in the file that has `starbreaker_submaterial_json`, used or not, and
   leaves the identity and palette scope of the paint before on it.
+  Its materials keep their node groups too (`importer/shared_groups.py`, WOR-3626): before you clear the
+  sockets of a group that you found by name, call `tree_to_rebuild` (or `graph_emit.stale_tree`). A group
+  that a table uses gets the name `<name>.001` and you make a new one. So compare the name of a group that
+  a material uses with `group_base_name`, never with the bare name.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.
