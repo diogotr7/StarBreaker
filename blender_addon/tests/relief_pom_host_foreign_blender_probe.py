@@ -365,7 +365,9 @@ report["sunk_drawn_over"] = sunk_under_paint(0.005)
 report["sunk_drawn_under"] = sunk_under_paint(0.001)
 
 
-def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0):
+def light_under_copy(
+    name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0, released=False
+):
     """The seat button of the Nox (WOR-3529): two decal quads that share an edge (one stamp), 1 mm
     over the panel of another object, with a light on a third object ``gap`` metres under the
     decal (negative: above it) that covers x < ``margin`` of the stamp's 0..2. The decal offset
@@ -373,7 +375,8 @@ def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, rel
     light is a colour decal with that alpha in its map, and ``glow`` 0 makes it paint or dirt.
     ``relief_alpha``: the alpha in the map of the relief decal itself, or of its two halves.
     ``host``: the light is a host too, on its own object ("other") or on the decal's ("own").
-    ``at``: where the ship part lies on each axis (metres).
+    ``at``: where the ship part lies on each axis (metres). ``released``: the exporter gave the face
+    over the light of its own mesh no host (WOR-3643).
     Returns the material of each decal face after the pass, and after a second one."""
     def alpha_map(label, value):
         path = result_path.parent / f"{label}.png"
@@ -409,7 +412,7 @@ def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, rel
     for polygon in stamp.data.polygons:
         polygon.material_index = 1 if own else 0
     if host == "own":
-        stamp.data.polygons[0].material_index, stamp.data.polygons[2].material_index = 1, 2
+        stamp.data.polygons[0].material_index, stamp.data.polygons[2].material_index = 0 if released else 1, 2
     modifier = stamp.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
     modifier.strength, modifier.mid_level = 0.005, 0.0
     card = plane("card", light, -1.0, margin, -gap)
@@ -440,6 +443,8 @@ report["light"] = {
     "under_the_host": light_under_copy("under", 4e-3, 1.0),
     "bound_by_the_exporter": light_under_copy("own", 6e-4, 1.0, own=True),
     "host_of_its_own_object": light_under_copy("own_host", 6e-4, 1.0, host="own"),
+    "released_over_its_own_light": light_under_copy("released", 6e-4, 1.0, host="own", released=True),
+    "released_over_no_light": light_under_copy("released_off", 6e-4, 1.0, glow=0.0, host="own", released=True),
     "beside_the_host_of_the_face": light_under_copy("beside", 6e-4, 0.3, host="own"),
     "host_of_another_object": light_under_copy("other_host", 6e-4, 1.0, host="other"),
     # Float32 positions are 4 to 8 um apart there: the ray and the plane of one light differ.

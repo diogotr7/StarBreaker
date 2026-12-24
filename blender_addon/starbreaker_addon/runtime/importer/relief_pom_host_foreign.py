@@ -33,7 +33,9 @@ with no face is emptied. Idempotent: the slot count stays the same over palette 
 
 A clone is opaque, so it hides a light or a painted marking between the decal and its host. A
 stamp that would do so takes no clone: its faces go to the slot of the decal itself, which
-draws the multiply overlay (``relief_pom_host_foreign_cover.py``, WOR-3529).
+draws the multiply overlay (``relief_pom_host_foreign_cover.py``, WOR-3529). That overlay would
+darken the glow of a light, so last, each face without a clone that lies over a light goes to a slot that
+draws nothing (``relief_pom_over_light.py``, WOR-3689).
 
 - ``bind_relief_pom_foreign_hosts(importer, package_root)`` -> faces bound to another
   object's host.
@@ -50,7 +52,8 @@ from . import relief_pom_host_binding as binding
 from .graph_emit import COLOR_ATTRIBUTE
 from .relief_pom_host_foreign_cover import Covers, grid_weights
 from .relief_pom_host_foreign_cut import cut_at_foreign_borders
-from .relief_pom_host_material import HOST_LAYER_NAMES
+from .relief_pom_host_material import HOST_LAYER_NAMES, RELIEF_POM_HOST_MODE
+from .relief_pom_over_light import faces_over_light, light_slots
 
 #: How far a corner sample point moves toward the point inside the face, so that it lies
 #: inside the face and not on an edge shared with the host border (WOR-2594).
@@ -355,13 +358,25 @@ def _own_mesh(obj: Any) -> Any:
     return obj.data
 
 
+def _faces_by_mode(obj: Any, mode: str) -> set[int]:
+    """The faces of ``obj`` that draw a generated decal variant of ``mode``."""
+    slots = {
+        index for index, slot in enumerate(obj.material_slots)
+        if slot.material is not None and slot.material.get(binding.PROP_DECAL_VARIANT_MODE) == mode
+    }
+    return {p.index for p in obj.data.polygons if p.material_index in slots} if slots else set()
+
+
 def _free_added_slots(obj: Any, mesh: Any, wanted: list[Any]) -> list[int]:
     """The slots this pass added earlier that hold none of the ``wanted`` clones (after a
-    palette rebuild they hold the clone of the old palette)."""
+    palette rebuild they hold the clone of the old palette). A clear slot with faces is not free."""
+    clear = _faces_by_mode(obj, binding.RELIEF_POM_CLEAR_MODE)
+    in_use = {mesh.polygons[face].material_index for face in clear}
     added = [int(index) for index in mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, [])]
     return [
         index for index in added
         if index < len(obj.material_slots)
+        and index not in in_use
         and not any(obj.material_slots[index].material is clone for clone in wanted)
     ]
 
@@ -466,6 +481,38 @@ def _unbind(importer: Any, obj: Any, faces: set[int], decal_of: dict[int, Any]) 
             mesh.polygons[face].material_index = _slot_for(obj, mesh, decal_of[face], [], [])
 
 
+def _clear_over_lights(
+    importer: Any, obj: Any, decal_of: dict[int, Any], tree: Any, owners: list[tuple[int, int, int]],
+    lights: set[tuple[int, int]],
+) -> None:
+    """Move the relief faces without a host clone that lie over a light to a slot that draws
+    nothing, and the faces of such a slot that lie over none to the slot of their decal."""
+    def light_at(point: Any, normal: Any, reach: float, lift: float) -> bool | None:
+        hit = _top_host(tree, point, normal, reach, lift)
+        return None if hit is None else (owners[hit[0]][0], owners[hit[0]][2]) in lights
+
+    was_clear = _faces_by_mode(obj, binding.RELIEF_POM_CLEAR_MODE)
+    over: set[int] = set()
+    if lights:
+        faces = sorted(set(decal_of) - _faces_by_mode(obj, RELIEF_POM_HOST_MODE))
+        matrix = obj.matrix_world
+        rays = ((face, matrix @ point, *rest) for face, point, *rest in _face_rays(obj, faces))
+        over = faces_over_light(rays, partial(_face_triangles, obj), light_at)
+    _unbind(importer, obj, was_clear - over, decal_of)
+    if not over - was_clear:
+        return
+    mesh = _own_mesh(obj)
+    used = {polygon.material_index for polygon in mesh.polygons}
+    free = [index for index in mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, []) if index not in used]
+    replaced: list[Any] = []
+    for face in sorted(over - was_clear):
+        clear = binding.ensure_relief_pom_clear_variant(importer, decal_of[face])
+        mesh.polygons[face].material_index = _slot_for(obj, mesh, clear, free, replaced)
+    for material in replaced:
+        if material is not None:
+            importer._remove_replaced_slot_material(material)
+
+
 def _relief_faces(importer: Any, meshes: list[Any]) -> list[tuple[int, Any, dict[int, Any]]]:
     """(object number, object, relief face -> its decal) of each object with a relief face."""
     relief = []
@@ -503,7 +550,7 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
     if cuts:  # the tree's triangle numbers of a cut mesh are stale
         relief = _relief_faces(importer, meshes)
         tree, owners = _world_host_tree(meshes, host_slots)
-    bound, covers = 0, None
+    bound, covers, lights = 0, None, light_slots(host_slots)
     for number, obj, decal_of in relief:
         over = _faces_over_others(tree, owners, obj, number, sorted(decal_of), host_slots)
         if over:
@@ -513,4 +560,5 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
             over = {face: host for face, host in over.items() if face not in hidden}
         if over:
             bound += _bind_object(importer, obj, over, decal_of, meshes, host_slots)
+        _clear_over_lights(importer, obj, decal_of, tree, owners, lights)
     return bound

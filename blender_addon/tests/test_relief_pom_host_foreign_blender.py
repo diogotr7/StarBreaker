@@ -137,7 +137,6 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         for case in (
             "between", "touching", "above_the_stored_face", "bound_by_the_exporter", "glow_decal", "painted_marking",
             "beside_the_host_of_the_face",  # its own mesh has the light, but the face takes the panel
-            "host_of_another_object",  # its copy glows on the whole face, past the light
             "soft_rim_on_light", "soft_rim_on_glow_decal", "faint_relief_on_paint",
             "strong_part_of_a_faint_stamp",  # its wide faint part must not thin out the share
             "faint_relief",  # the clone draws the host over the light, however faint the relief is
@@ -147,7 +146,18 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
 
     def test_a_light_on_another_object_counts_far_from_the_origin(self) -> None:
         # The tail lamps of the C2 lost a corner.
-        self.assertEqual(self.report["light"]["far_host_of_another_object"], [[["relief_decal"] * 2] * 2] * 4)
+        self.assertEqual(
+            self.report["light"]["far_host_of_another_object"], [[["relief_decal__host_over_light", "relief_decal"]] * 2] * 4
+        )
+
+    def test_a_relief_without_a_clone_is_clear_over_a_light(self) -> None:
+        # WOR-3689: the multiply overlay made the lamps of the Gladiator black. The face beside the light
+        # keeps its look: the overlay of its stamp, or its own clone. A second pass changes nothing.
+        light = self.report["light"]
+        self.assertEqual(light["host_of_another_object"], [["relief_decal__host_over_light", "relief_decal"]] * 2)
+        released = ["relief_decal__host_over_light", "relief_decal__host_relief_matte_grey"]
+        self.assertEqual(light["released_over_its_own_light"], [released] * 2)
+        self.assertNotIn("relief_decal__host_over_light", sum(light["released_over_no_light"], []))
 
     def test_a_stamp_that_hides_no_light_takes_the_clone(self) -> None:
         for case in ("above_the_drawn_face", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
