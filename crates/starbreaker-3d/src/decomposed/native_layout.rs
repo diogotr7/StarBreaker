@@ -16,6 +16,7 @@ pub(crate) struct MeshAssetNaming<'a> {
     p4k: &'a MappedP4k,
     opts: &'a ExportOptions,
     paint_drawn: &'a crate::paint_drawn::PaintDrawnIds,
+    palette_art: &'a crate::paint_art::PaletteArt,
     pub(super) versioned: bool,
 }
 
@@ -24,12 +25,13 @@ impl<'a> MeshAssetNaming<'a> {
         p4k: &'a MappedP4k,
         opts: &'a ExportOptions,
         paint_drawn: &'a crate::paint_drawn::PaintDrawnIds,
+        palette_art: &'a crate::paint_art::PaletteArt,
         assembly_kind: Option<&str>,
     ) -> Self {
         // The CHF character catalogue predicts outfit paths before it loads a
         // rig or resolves its customized materials.
         let versioned = opts.format == ExportFormat::Blend && assembly_kind != Some("character");
-        Self { p4k, opts, paint_drawn, versioned }
+        Self { p4k, opts, paint_drawn, palette_art, versioned }
     }
 
     pub(crate) fn path(
@@ -59,6 +61,8 @@ impl<'a> MeshAssetNaming<'a> {
             self.opts.include_nodraw,
             self.opts.include_shields,
             self.paint_drawn.for_materials(materials),
+            // An interior placement keeps its whole card as paint (`blend_assembly`).
+            self.palette_art.for_materials(materials).filter(|_| !interior),
             interior,
         );
         asset_path(&base, &suffix)
@@ -71,6 +75,7 @@ fn suffix(
     include_nodraw: bool,
     include_shields: bool,
     paint_drawn: &BTreeSet<u32>,
+    palette_pictures: Option<&BTreeSet<String>>,
     interior: bool,
 ) -> String {
     let layout = materials.map(|materials| {
@@ -90,10 +95,14 @@ fn suffix(
             )
         }).collect::<Vec<_>>()
     });
-    let key = serde_json::to_vec(&(
+    let mut key = serde_json::to_vec(&(
         material_path.to_ascii_lowercase(), include_nodraw, include_shields,
         interior, HOST_CUT_VALUE, layout,
     )).expect("native layout consists of strings, booleans and integers");
+    // The pictures decide which relief decals bind a host (WOR-3692).
+    if let Some(pictures) = palette_pictures {
+        key.extend(serde_json::to_vec(pictures).expect("a set of strings"));
+    }
     let digest = Sha256::digest(key);
     let short_digest = crate::export_stamp::hex(&digest[..crate::NATIVE_LAYOUT_DIGITS / 2]);
     format!("{}{short_digest}", crate::NATIVE_LAYOUT_MARKER)
@@ -102,4 +111,22 @@ fn suffix(
 fn asset_path(base: &str, suffix: &str) -> String {
     let (stem, lod) = base.rsplit_once("_LOD").expect("mesh asset base has an LOD suffix");
     format!("{stem}{suffix}_LOD{lod}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WOR-3692: ships that share a mesh but not the pictures of their paints
+    /// get a mesh asset each, whatever is exported first.
+    #[test]
+    fn the_palette_pictures_are_a_part_of_the_name() {
+        let name = |pictures: Option<&[&str]>| {
+            let pictures = pictures.map(|paths| paths.iter().map(|path| path.to_string()).collect::<BTreeSet<_>>());
+            suffix("data/a.mtl", None, false, false, &BTreeSet::new(), pictures.as_ref(), false)
+        };
+        assert_eq!(name(Some(&["a.tif"])), name(Some(&["a.tif"])));
+        let names = [None, Some(&[][..]), Some(&["a.tif"][..]), Some(&["b.tif"][..])].map(name);
+        assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), 4);
+    }
 }

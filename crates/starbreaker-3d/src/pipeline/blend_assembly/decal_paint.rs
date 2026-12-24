@@ -5,7 +5,8 @@
 //!
 //! - [`DecalAlpha`]: the `TexSlot1` alpha of a decal: where it paints.
 //! - [`load_decal_alpha`]: reads the maps of a mesh that has both a relief-only
-//!   decal and a colour decal or a light, before the mesh entry is made.
+//!   decal and a colour decal or a light, before the mesh entry is made. The map
+//!   of a name or emblem card is made from the palette pictures of the ship.
 //! - [`NodeCovers`]: the markings and lights of all nodes of a mesh asset. Each
 //!   node is written as its own object, but one node's light can lie under
 //!   another node's relief (WOR-3597).
@@ -13,7 +14,7 @@
 //!   decides once for a stamp (one shape of the relief atlas), so one vent does
 //!   not get two looks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -64,7 +65,7 @@ const SAME_PLANE: f64 = 5e-6;
 /// float32 position 10 m from the origin.
 const SAME_SURFACE: f64 = 1e-6;
 
-/// The alpha of a decal's `TexSlot1`: its coverage.
+/// The alpha of a decal's `TexSlot1`, or the paint of a palette card: its coverage.
 pub struct DecalAlpha {
     width: u32,
     height: u32,
@@ -105,13 +106,15 @@ impl DecalAlpha {
     }
 }
 
-/// The alpha maps read so far, by texture path; `None` for one that does not read.
+/// The alpha maps read so far, by texture path, and the maps of palette cards, by
+/// all their pictures; `None` for one that does not read.
 pub(super) type DecalAlphaCache = HashMap<String, Option<Arc<DecalAlpha>>>;
 
 /// True for a decal that paints a name or emblem from the palette (`TexSlot7`).
-/// It counts as paint on its whole card (WOR-3494): ships and paints with
-/// other palettes share the mesh, so no one texture can decide the split.
-fn is_palette_stencil(sub: &SubMaterial) -> bool {
+/// Paints with other palettes share the mesh, so no one picture can decide the
+/// split (WOR-3494): the card is paint where any palette of the ship has some
+/// (WOR-3692), and everywhere when those palettes are not known.
+pub(crate) fn is_palette_stencil(sub: &SubMaterial) -> bool {
     sub.decoded_string_gen_mask().has_stencil_map && sub.has_virtual_input("$TintPaletteDecal")
 }
 
@@ -144,20 +147,74 @@ pub(super) fn alpha_materials(mesh: &Mesh, mtl: &MtlFile) -> Vec<usize> {
     relief.into_iter().chain(colour).collect()
 }
 
-/// Set [`SubMaterial::decal_alpha`] on the [`alpha_materials`] of `mesh`.
-pub(super) fn load_decal_alpha(p4k: &MappedP4k, cache: &mut DecalAlphaCache, mesh: &Mesh, materials: &mut Option<MtlFile>) {
+/// Set [`SubMaterial::decal_alpha`] on the [`alpha_materials`] of `mesh`. `pictures`:
+/// the palette pictures its cards can show ([`crate::paint_art`]), when they are known.
+pub(super) fn load_decal_alpha(
+    p4k: &MappedP4k,
+    cache: &mut DecalAlphaCache,
+    mesh: &Mesh,
+    materials: &mut Option<MtlFile>,
+    pictures: Option<&BTreeSet<String>>,
+) {
+    set_decal_alpha(cache, mesh, materials, pictures, |path| load_rgba_up_to(p4k, path, MAX_SIDE));
+}
+
+/// [`load_decal_alpha`] with `read`, which gives the size and RGBA of a texture.
+pub(super) fn set_decal_alpha(
+    cache: &mut DecalAlphaCache,
+    mesh: &Mesh,
+    materials: &mut Option<MtlFile>,
+    pictures: Option<&BTreeSet<String>>,
+    read: impl Fn(&str) -> Option<(u32, u32, Vec<u8>)>,
+) {
     let Some(mtl) = materials else { return };
     for id in alpha_materials(mesh, mtl) {
         let sub = &mut mtl.materials[id];
-        let Some(path) = alpha_source(sub).map(str::to_ascii_lowercase) else { continue };
-        sub.decal_alpha = cache
-            .entry(path)
-            .or_insert_with_key(|path| {
-                let (width, height, rgba) = load_rgba_up_to(p4k, path, MAX_SIDE)?;
-                Some(Arc::new(DecalAlpha::new(width, height, rgba.chunks_exact(4).map(|pixel| pixel[3]).collect())))
-            })
-            .clone();
+        if let Some(path) = alpha_source(sub).map(str::to_ascii_lowercase) {
+            sub.decal_alpha = cache
+                .entry(path)
+                .or_insert_with_key(|path| {
+                    let (width, height, rgba) = read(path)?;
+                    Some(Arc::new(DecalAlpha::new(width, height, rgba.chunks_exact(4).map(|pixel| pixel[3]).collect())))
+                })
+                .clone();
+        } else if let Some(pictures) = pictures.filter(|_| is_plain_card(sub)) {
+            // No file path has a line break, so the key is not one of the above.
+            let key = pictures.iter().map(|path| format!("{path}\n")).collect();
+            sub.decal_alpha = cache.entry(key).or_insert_with(|| any_paint(pictures, &read).map(Arc::new)).clone();
+        }
     }
+}
+
+/// True for a card that shows the palette's picture once over the UV square.
+/// The map of another one is not read, so it is paint everywhere.
+fn is_plain_card(sub: &SubMaterial) -> bool {
+    is_palette_stencil(sub) && sub.public_param_f32(&["StencilTiling"]).is_none_or(|tiling| tiling == 1.0)
+}
+
+/// Where at least one of `pictures` has paint, in the size of the largest; `None`
+/// when one does not read. Each colour channel is a mask of its own, and the
+/// shader paints where a channel is above one half (`CalcStencilParams`), which
+/// is [`COVERING_ALPHA`]. Without a picture there is no paint.
+fn any_paint(
+    pictures: &BTreeSet<String>,
+    read: impl Fn(&str) -> Option<(u32, u32, Vec<u8>)>,
+) -> Option<DecalAlpha> {
+    let maps = pictures
+        .iter()
+        .map(|path| {
+            let (width, height, rgba) = read(path)?;
+            Some(DecalAlpha::new(width, height, rgba.chunks_exact(4).map(|pixel| pixel[0].max(pixel[1]).max(pixel[2])).collect()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let side = |size: fn(&DecalAlpha) -> u32| maps.iter().map(size).max().unwrap_or(1);
+    let (width, height) = (side(|map| map.width), side(|map| map.height));
+    let centre = |texel: u32, size: u32| (f64::from(texel) + 0.5) / f64::from(size);
+    let paint = (0..height)
+        .flat_map(|y| (0..width).map(move |x| [centre(x, width), centre(y, height)]))
+        .map(|uv| maps.iter().map(|map| map.at(uv)).max().unwrap_or(0))
+        .collect();
+    Some(DecalAlpha::new(width, height, paint))
 }
 
 /// Whether `sub` is a light: an `Illum` that glows and is opaque, or a colour

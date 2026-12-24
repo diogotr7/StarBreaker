@@ -812,8 +812,8 @@ fn a_faint_part_does_not_thin_out_what_the_strong_part_hides() {
     assert!(!relief_binds(false, |x, _| if x < 10 { 200 } else { 110 }, corner), "over paint");
 }
 
-/// WOR-3494: a name that comes from the palette is paint on its whole card,
-/// whichever palette is drawn: paints share the mesh and swap the texture.
+/// WOR-3494: a name that comes from the palette is paint. Where the palettes
+/// are not known, it is paint on its whole card.
 #[test]
 fn a_relief_face_over_a_palette_stencil_binds_no_host() {
     let binds = |mask: &str, slot: &str, path: &str| {
@@ -828,6 +828,45 @@ fn a_relief_face_over_a_palette_stencil_binds_no_host() {
     assert!(!binds("%STENCIL_MAP", "TexSlot7", "$TintPaletteDecal"), "the name of the palette");
     assert!(binds("%STENCIL_MAP", "TexSlot1", "$RenderToTexture"), "another virtual texture");
     assert!(binds("", "TexSlot7", "$TintPaletteDecal"), "the shader reads no stencil");
+}
+
+/// WOR-3692: the card is paint only where the picture of one of the ship's
+/// palettes has some (the bolt on the wing of the F7C Hornet).
+#[test]
+fn a_relief_face_over_an_empty_part_of_a_palette_card_keeps_its_host() {
+    // The card shows the left half of its picture under the relief face.
+    let binds_with = |pictures: Option<&[&str]>, tiling: &str| {
+        let (mut mesh, mut materials) = colour_decal_scene([0.0095; 3], ("MeshDecal", "%STENCIL_MAP"), ("MeshDecal", POM));
+        mesh.uvs.as_mut().unwrap()[10..].copy_from_slice(&[[0.0, 0.0], [0.4, 0.0], [0.0, 1.0]]);
+        let card = &mut materials.as_mut().unwrap().materials[3];
+        card.texture_slots.push(crate::mtl::TextureSlotBinding {
+            slot: "TexSlot7".into(),
+            path: "$TintPaletteDecal".into(),
+            is_virtual: true,
+        });
+        card.public_params.push(crate::mtl::PublicParam { name: "StencilTiling".into(), value: tiling.into() });
+        let pictures = pictures.map(|paths| paths.iter().map(|path| path.to_string()).collect());
+        // Paint in the blue mask of one half; the alpha of a mask says nothing.
+        let read = |path: &str| {
+            let painted = |x: u32| match path {
+                "left" => x < 2,
+                "right" => x >= 2,
+                _ => false,
+            };
+            let pixels = (0..4 * 4).flat_map(|i| [0, 0, if painted(i % 4) { 200 } else { 100 }, 255]).collect();
+            (path != "missing").then_some((4, 4, pixels))
+        };
+        super::decal_paint::set_decal_alpha(&mut Default::default(), &mesh, &mut materials, pictures.as_ref(), read);
+        !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty()
+    };
+    let binds = |pictures: &[&str]| binds_with(Some(pictures), "1");
+    assert!(binds(&["right"]), "the picture is empty under the relief");
+    assert!(binds(&[]), "no palette has a picture");
+    assert!(!binds(&["left"]), "paint under the relief");
+    assert!(!binds(&["left", "right"]), "one of two palettes has paint there");
+    assert!(!binds(&["missing", "right"]), "a picture that does not read");
+    assert!(!binds_with(None, "1"), "the palettes are not known");
+    assert!(!binds_with(Some(&["right"]), "2"), "a repeated picture is not read");
 }
 
 /// WOR-3323: one stamp of the relief atlas gets one look. The second triangle

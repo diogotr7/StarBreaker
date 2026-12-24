@@ -1313,7 +1313,10 @@ pub(crate) fn write_decomposed_export(
     // sidecars of the entity's .mtl family even where that .mtl hides them.
     let paint_drawn =
         crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
-    let mesh_naming = MeshAssetNaming::new(p4k, opts, &paint_drawn, input.assembly_kind.as_deref());
+    let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
+        crate::pipeline::resolve_tint_palette_path(db, path)
+    });
+    let mesh_naming = MeshAssetNaming::new(p4k, opts, &paint_drawn, &palette_art, input.assembly_kind.as_deref());
     let (root_sidecar_materials, root_sidecar_original_indices) = sidecar_material_view(
         input.root_materials.as_ref(),
         opts.include_nodraw,

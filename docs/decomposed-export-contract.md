@@ -1006,9 +1006,14 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   `TexSlot1` alpha is at least one half, and only when most of its visible
   texels are nearly opaque (dirt streaks are not); a decal with no `TexSlot1`
   file, or a `TexMod` on it, does not count. A stencil decal that names
-  `$TintPaletteDecal` (a ship name, an emblem) counts on its whole card
-  (WOR-3494): packages and paints with other palettes share the mesh asset, so
-  the split does not read the texture of one palette. The faces of a relief-only
+  `$TintPaletteDecal` (a ship name, an emblem) counts where the decal texture
+  of at least one palette of the ship has a colour channel of at least one half
+  (WOR-3692): paints with other palettes share the mesh asset, so no single
+  palette decides. The palettes are those of the ship, of its paints and of its
+  parts, and the defaults of its materials (`paint_art.rs`). The decal counts on
+  its whole card (WOR-3494) where they are not known (a part with a material file
+  that is not the ship's own, an interior placement), where a texture does not
+  read, and where `StencilTiling` is not 1. The faces of a relief-only
   POM decal (MeshDecal, or Illum since WOR-3528) that join at a corner position and UV are one stamp. When the
   stamp covers (by its own `TexSlot1` alpha) such paint of the same mesh object,
   more than 0.005 mm below it and less than 1 mm under the host surface (5 mm, the
@@ -1035,7 +1040,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 - **Native library paths.** Decomposed entity libraries put a versioned
   material layout ID before the LOD suffix. The ID covers the full source
   material path, the ordered authored slots, hidden-face policy, and
-  decal and host-cut inputs. A library for an interior placement also has
+  decal and host-cut inputs, with the palette decal textures of the ship where
+  the split reads them (WOR-3692). A library for an interior placement also has
   its own identity because its mesh is written in a different space.
   Consume the exact `mesh_asset` in the scene manifest. CHF character
   outfit paths follow the separate character catalogue contract. Run a

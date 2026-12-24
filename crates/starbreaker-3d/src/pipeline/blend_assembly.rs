@@ -1044,8 +1044,11 @@ pub fn write_decomposed_export_blend(
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn =
         crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
+        crate::pipeline::resolve_tint_palette_path(db, path)
+    });
     let mesh_naming = crate::decomposed::MeshAssetNaming::new(
-        p4k, opts, &paint_drawn, input.assembly_kind.as_deref(),
+        p4k, opts, &paint_drawn, &palette_art, input.assembly_kind.as_deref(),
     );
     let root_mesh_asset = mesh_naming.path(
         &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
@@ -1059,7 +1062,8 @@ pub fn write_decomposed_export_blend(
         paint_drawn.for_materials(input.root_materials.as_ref()),
     );
     let mut materials = root_material_view.glb_materials.or(root_material_view.sidecar_materials);
-    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials);
+    let pictures = palette_art.for_materials(input.root_materials.as_ref());
+    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials, pictures);
     mesh_data_map.insert(
         root_mesh_asset.to_ascii_lowercase(),
         MeshDataEntry::new(
@@ -1083,7 +1087,8 @@ pub fn write_decomposed_export_blend(
             paint_drawn.for_materials(child.materials.as_ref()),
         );
         let mut materials = child_material_view.glb_materials.or(child_material_view.sidecar_materials);
-        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials);
+        let pictures = palette_art.for_materials(child.materials.as_ref());
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials, pictures);
         let entry = MeshDataEntry::new(
             child_material_view.mesh,
             materials,
@@ -1248,7 +1253,7 @@ pub fn write_decomposed_export_blend(
             paint_drawn.for_materials(loaded.1.as_ref()),
         );
         let mut materials = material_view.glb_materials.or(material_view.sidecar_materials);
-        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &material_view.mesh, &mut materials);
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &material_view.mesh, &mut materials, None);
         let interior_entry = MeshDataEntry::new(
             material_view.mesh,
             materials,
