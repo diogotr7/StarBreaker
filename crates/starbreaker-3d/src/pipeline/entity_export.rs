@@ -817,6 +817,10 @@ fn load_mesh_with_binding(
     if dropped > 0 {
         log::debug!("{geometry_path}: dropped {dropped} coincident copy triangles on opaque materials");
     }
+    let turned = crate::decal_normals::turn_backward_decal_normals(&mut mesh, mtl_file.as_ref());
+    if turned > 0 {
+        log::debug!("{geometry_path}: turned the normals of {turned} backward decal faces");
+    }
 
     let textures = if !opts.material_mode.include_textures() {
         None

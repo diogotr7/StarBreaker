@@ -22,6 +22,7 @@ pub mod parity;
 pub mod mtl;
 pub mod material_slots;
 pub mod mesh_dedup;
+pub mod decal_normals;
 mod material_semantics;
 pub mod nmc;
 pub(crate) mod paint_drawn;

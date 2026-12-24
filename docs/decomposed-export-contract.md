@@ -572,6 +572,14 @@ that takes a `Turret` item, names a `deployAnim` and has `deployAnimState`
 pose. The clips are unchanged: the first frame of the deploy clip still gives
 the folded pose (WOR-3201).
 
+### Backward decal normals
+
+Some game meshes store the normals of a mirrored decal against its winding
+(WOR-3557). The loader turns the three normals, and the sign of the tangents,
+of such a decal face (`SubMaterial::is_decal`) when all three point against the
+face and none of its vertices belongs to a face that stays. Vertices are never
+split. No other material changes. (`decal_normals.rs`)
+
 ### Decal offset in the mesh `.blend`
 
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
