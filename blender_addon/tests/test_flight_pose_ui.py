@@ -49,14 +49,16 @@ class FlightPoseOperatorTests(unittest.TestCase):
         self.assertEqual(result, {"CANCELLED"})
         self.assertEqual(reports, [("ERROR", "Could not stow the landing gear: front")])
 
-    def test_unbound_vtol_clip_is_a_warning(self):
+    def test_unbound_vtol_or_nozzle_clip_is_a_warning(self):
         gear = types.SimpleNamespace(updated_count=5)
         cruise = types.SimpleNamespace(gear=gear, vtol_updated_count=2, unbound_vtol_clips=["left"])
-        pose = types.SimpleNamespace(cruise=cruise, arm_updated_count=0, wing_updated_count=4)
+        pose = types.SimpleNamespace(
+            cruise=cruise, arm_updated_count=0, wing_updated_count=4, unbound_nozzle_clips=["flare"],
+        )
         result, calls, reports = self._run("flight", pose)
         self.assertEqual((result, calls), ({"FINISHED"}, [("flight", "ship")]))
         self.assertEqual([level for level, _ in reports], ["WARNING"])
-        self.assertIn("left", reports[0][1])
+        self.assertIn("left, flare", reports[0][1])
 
     def test_without_a_package_nothing_runs(self):
         result, calls, reports = self._run("flight", root=None)

@@ -14,10 +14,12 @@ import json
 import math
 import re
 import time
+import types
 import uuid
+import zlib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import bpy
 
@@ -68,7 +70,7 @@ from .container_scope import container_member_names
 from .light_specular import state_energy
 from .lighting_mode import sync_game_match_flag
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
-from .snap_skin import apply_snap_skin_pose, restore_snap_rig_state
+from .snap_skin import apply_snap_skin_pose, pose_rig_bones, restore_snap_rig_state
 from .validators import (
     _purge_orphaned_file_backed_images,
     _purge_orphaned_managed_materials,
@@ -3272,6 +3274,10 @@ def _apply_animation_mode_for_clip(
     normalized_mode = mode.strip().lower()
     if normalized_mode == "none":
         return _restore_bind_pose(package_root)
+    if normalized_mode == "snap_middle":
+        return _apply_animation_pose(
+            package_root, clip, -1, "interpolate", target_frame=float(clip["frame_count"]) / 2, targets=targets
+        )
     if normalized_mode in {"snap_first", "snap_last"}:
         frame_index = 0 if normalized_mode == "snap_first" else -1
         endpoint_policy = _fragment_endpoint_policy(fragment, normalized_mode) or _snap_endpoint_policy(
@@ -3555,6 +3561,27 @@ def _sample_nearest_time(values: list[Any], times: list[float], item_len: int, t
     if not candidates:
         return None
     return min(candidates, key=lambda item: item[0])[1]
+
+
+def _sample_at_time(values: list[Any], times: list[float], item_len: int, target_frame: float) -> list[Any] | None:
+    """The value at ``target_frame``, blended between the two keys around it (a channel may have
+    only two keys, so the nearest one can be an end of the clip). Rotations are quaternions."""
+    keys = [(time, value) for time, value in zip(times, values) if isinstance(value, list) and len(value) >= item_len]
+    if not keys:
+        return None
+    before = max((key for key in keys if key[0] <= target_frame), key=lambda key: key[0], default=keys[0])
+    after = min((key for key in keys if key[0] >= target_frame), key=lambda key: key[0], default=keys[-1])
+    if after[0] <= before[0]:
+        return before[1]
+    a, b = before[1][:item_len], after[1][:item_len]
+    if item_len == 4:
+        b = _quat_align(a, b)
+    factor = (target_frame - before[0]) / (after[0] - before[0])
+    blended = [x + (y - x) * factor for x, y in zip(a, b)]
+    if item_len == 4:
+        length = math.hypot(*blended)
+        blended = [x / length for x in blended]
+    return blended
 
 
 def _rotation_distance(a: list[Any], b: list[Any]) -> float:
@@ -4377,10 +4404,11 @@ def _apply_best_channel_transform(
         # frame_index=0, last otherwise. Matches engine playback.
         return valid[0] if frame_index == 0 else valid[-1]
 
+    sample_time = _sample_at_time if endpoint_policy == "interpolate" else _sample_nearest_time
     rotation_sample: list[Any] | None = None
     if isinstance(rotations, list) and rotations:
         if target_frame is not None:
-            rotation_sample = _sample_nearest_time(
+            rotation_sample = sample_time(
                 rotations, _channel_times(channel, "rotation_time", len(rotations)), 4, target_frame
             )
         else:
@@ -4389,7 +4417,7 @@ def _apply_best_channel_transform(
     position_sample: list[Any] | None = None
     if isinstance(positions, list) and positions:
         if target_frame is not None:
-            position_sample = _sample_nearest_time(
+            position_sample = sample_time(
                 positions, _channel_times(channel, "position_time", len(positions)), 3, target_frame
             )
         else:
@@ -4542,6 +4570,24 @@ def _apply_animation_pose(
         sampled = {obj: bind for obj, _key, bind, _channel in candidates}
         apply_snap_skin_pose(_iter_package_objects(package_root), sampled, _object_source_name_candidates)
     return updated
+
+
+def _apply_middle_pose_to_rigs(clip: dict[str, Any], objects: Iterable[bpy.types.Object]) -> int:
+    """``snap_middle`` for the armatures among ``objects``: a skinned part has bones and no node
+    objects. Bone rests keep the game's axes, so the samples always decode as ``source``."""
+    channels = _normalized_bone_channels(clip)
+
+    def sample(name: str, bind: dict[str, Any]) -> tuple[Any, Any] | None:
+        variants = channels.get(f"0x{zlib.crc32(name.encode('utf-8')) & 0xFFFFFFFF:08X}")
+        if not variants:
+            return None
+        node = types.SimpleNamespace(rotation_mode="QUATERNION", **bind)
+        _apply_best_channel_transform(
+            node, bind, variants[0], -1, "interpolate", float(clip["frame_count"]) / 2, sample_decoder="source"
+        )
+        return node.location, node.rotation_quaternion
+
+    return pose_rig_bones([obj for obj in objects if obj.type == "ARMATURE"], sample)
 
 
 def _action_fcurves(action: Any) -> list[Any]:

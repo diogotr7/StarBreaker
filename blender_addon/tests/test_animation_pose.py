@@ -496,7 +496,8 @@ class AnimationPoseTests(unittest.TestCase):
         steps, _ = self._cruise_calls(clips, gear_updates=0)
         self.assertEqual(steps, ["stowed", "bind", ("left", "snap_first")])
 
-    def _flight_steps(self, clips, unbound=(), gear_problem=None, bones=("arm_bone",), cruise_error=None):
+    def _flight_steps(self, clips, unbound=(), gear_problem=None, bones=("arm_bone",), cruise_error=None,
+                      children=(), objects=()):
         """Layers ``apply_flight_pose`` puts on top of the cruise pose.
 
         ``bones`` are the package's bones; a clip may name the ones it drives."""
@@ -514,13 +515,14 @@ class AnimationPoseTests(unittest.TestCase):
                 raise cruise_error
             return landing_gear.CruisePose(gear)
 
-        def layer(_context, _root, _package, clip, mode, *, fragment, reverse_playback):
+        def layer(_context, _root, _package, clip, mode, *, fragment, reverse_playback, targets):
             steps.append((clip["name"], mode, fragment and fragment["fragment"]))
             return 0 if clip["name"] in unbound else 3
 
         with patch.multiple(
             landing_gear.ops,
-            _load_package_from_root=lambda *_: None,
+            _load_package_from_root=lambda *_: types.SimpleNamespace(scene=types.SimpleNamespace(children=children)),
+            _iter_package_objects=lambda *_: objects,
             _animation_clips=lambda *_: clips,
             _hydrate_animation_clip=lambda _package, clip: clip,
             _iter_candidate_bone_objects=lambda *_: [_StubObject(name) for name in bones],
@@ -672,6 +674,61 @@ class AnimationPoseTests(unittest.TestCase):
             door("item_close", "TurretDoorTop", "Close", owner_entity="item"),
         ])
         self.assertEqual((steps, pose.turret_door_clips), (["cruise"], []))
+
+    def test_flight_poses_engine_nozzles_per_engine(self) -> None:
+        # The Clipper's right wing engine rests with its petals open; the left one shares its bone
+        # names but closes at another angle, so each clip may move its own engine only. The mount
+        # stays: the clip would turn the Liberator's VTOL engines by 90 degrees.
+        from sb_anim_test_runtime import landing_gear
+
+        def engine(name):
+            anchor, mount, petal = _StubObject(name), _StubObject("mount"), _StubObject("hardpoint_fin_001")
+            anchor[landing_gear.PROP_ENTITY_NAME] = name
+            rig = _StubObject("rig")
+            rig.type = "ARMATURE"
+            mount.parent = rig.parent = anchor
+            petal.parent = mount
+            anchor.children_recursive = [mount, petal, rig]
+            return anchor, petal, rig
+
+        left, right, jaws, old, up = (engine(name) for name in ("left", "right", "jaws", "old", "up"))
+        drivers = {"left": "ThrustWithAfterburner", "right": "Thrust", "jaws": "Nutcracker", "old": None}
+        children = [types.SimpleNamespace(entity_name=name, raw={"thruster_anim_driver": driver})
+                    for name, driver in drivers.items()]
+        children.append(types.SimpleNamespace(entity_name="up", raw={"thruster_anim_driver": "Thrust"}))
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(children=children))
+        clips = [{"name": f"{name}_flare", "owner_entity": name, "fragments": [{"fragment": "Nozzle"}]} for name in drivers]
+        clips.append({"name": "up_pitch", "owner_entity": "up", "fragments": [{"fragment": "pitch"}]})
+        objects = [obj for pair in (left, right, jaws, old, up) for obj in pair]
+        self.assertEqual(
+            [(clip["name"], record["fragment"], targets)
+             for clip, record, targets in landing_gear._engine_nozzles(package, clips, objects)],
+            [("left_flare", "Nozzle", set(left)), ("right_flare", "Nozzle", set(right))],
+        )
+
+    def test_flight_goes_on_when_an_engine_has_no_part_of_its_nozzle_clip(self) -> None:
+        from sb_anim_test_runtime import landing_gear
+
+        engine = _StubObject("skinned engine")
+        engine[landing_gear.PROP_ENTITY_NAME] = "engine"
+        clip = {"name": "flare", "owner_entity": "engine", "frame_count": 20, "fragments": [{"fragment": "Nozzle"}]}
+        child = types.SimpleNamespace(entity_name="engine", raw={"thruster_anim_driver": "Thrust"})
+        steps, pose = self._flight_steps([clip], unbound=("flare",), children=[child], objects=[engine])
+        self.assertEqual(steps, ["cruise", ("flare", "snap_middle", "Nozzle")])
+        self.assertEqual((pose.nozzle_clips, pose.unbound_nozzle_clips), ([], ["flare"]))
+
+    def test_middle_of_a_clip_is_blended_not_the_nearest_key(self) -> None:
+        # A Buccaneer nozzle piston has two position keys: the nearest one is an end of the clip.
+        from sb_anim_test_runtime import package_ops
+
+        self.assertEqual(package_ops._sample_at_time([[0, 0, 0], [2, 0, 4]], [0, 30], 3, 15), [1, 0, 2])
+        # The second key is the same turn with the opposite sign: the blend stays on the short arc.
+        half = math.radians(30)
+        turned = [-math.cos(half), -math.sin(half), 0, 0]
+        got = package_ops._sample_at_time([[1, 0, 0, 0], turned], [0, 20], 4, 10)
+        for value, expected in zip(got, (math.cos(half / 2), math.sin(half / 2), 0, 0)):
+            self.assertAlmostEqual(value, expected)
+        self.assertEqual(package_ops._sample_at_time([[1, 2, 3]], [0], 3, 10), [1, 2, 3])
 
     def test_flight_leaves_wings_that_vtol_drives_in_cruise(self) -> None:
         # The Talon's wings_deploy is its VTOL clip: its last frame is VTOL on.

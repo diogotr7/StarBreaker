@@ -14,6 +14,8 @@ from .mannequin_scopes import rig_scope_options, skeleton_key
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
 _SEAT_FRAGMENT = "seatstate"  # the FragmentID an item plays when its operator sits down (Deploy) or leaves
 _LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
+_NOZZLE_FRAGMENT = "nozzle"  # the FragmentID every engine shares for its exhaust petals
+_THRUST_DRIVERS = {"thrust", "thrustwithafterburner"}  # EThrusterAnimDriver values that follow the thrust
 _TURRET_DOOR_FRAGMENTS = {"turretdoortop", "turretdoorsbottom"}  # the Constellations' turret doors
 
 
@@ -60,6 +62,9 @@ class FlightPose:
     ladder_updated_count: int = 0
     turret_door_clips: list[str] = field(default_factory=list)
     turret_door_updated_count: int = 0
+    nozzle_clips: list[str] = field(default_factory=list)
+    nozzle_updated_count: int = 0
+    unbound_nozzle_clips: list[str] = field(default_factory=list)
 
 
 def _gear_assemblies(package, objects):
@@ -390,6 +395,36 @@ def _closes(clips, fragments):
     ]
 
 
+def _engine_nozzles(package, clips, objects):
+    """``(clip, record, objects of that engine)`` of each nozzle clip that follows the thrust.
+
+    The clip runs from open (first frame) to closed (last frame, engine off). A ship that hovers
+    with its engines on shows the middle of it: Clipper, Gladiator, Buccaneer and Reliant game
+    shots (WOR-3482). The rest pose of a model can be anywhere in the clip. Engines share bone
+    names but not angles, so a clip may move its own engine only. Two engines are closed at the
+    first frame instead: the Redeemer's jaws, which have another driver and keep their rest pose,
+    and the Liberator's small VTOL engine, which follows the thrust and is posed like the others.
+    An engine of an export without the driver keeps its rest pose.
+
+    The outermost node of an engine is its mount and never moves: the clip holds it at no
+    rotation, but the Liberator and the Paladin mount their engines turned by 90 degrees."""
+    drivers = {child.entity_name: child.raw.get("thruster_anim_driver") for child in package.scene.children}
+    for clip in clips:
+        owner = clip.get("owner_entity")
+        if (drivers.get(owner) or "").casefold() not in _THRUST_DRIVERS:
+            continue
+        for record in clip.get("fragments", ()):
+            if record.get("fragment", "").casefold() == _NOZZLE_FRAGMENT:
+                engine = {
+                    part for obj in objects if obj.get(PROP_ENTITY_NAME) == owner
+                    for part in (obj, *obj.children_recursive)
+                }
+                anchors = {part for part in engine if part.parent not in engine}
+                yield clip, record, {
+                    part for part in engine if part.parent not in anchors or part.type == "ARMATURE"
+                }
+
+
 def _is_fitted(root, clip):
     """False when the clip has bones and the package has none of them: its item is not in
     the loadout (the MPUV's arm). A clip without bones is broken data, so it stays an error."""
@@ -401,19 +436,24 @@ def _is_fitted(root, clip):
 
 def apply_flight_pose(context, root) -> FlightPose:
     """Pose the whole ship for flight: cruise, mining or tractor arm in, wings and fins out,
-    cargo tray and cockpit armor in, support legs in, ladder folded, turret doors closed.
+    cargo tray and cockpit armor in, support legs in, ladder folded, turret doors closed, engine
+    nozzles half open.
 
     Each step is a layer: it keeps the pose of every bone its clip does not drive. A ship
-    without a fitted arm, a wing clip, a fin, tray or armor clip, an outrigger clip, a ladder or a turret door fragment
-    skips that step.
+    without a fitted arm, a wing clip, a fin, tray or armor clip, an outrigger clip, a ladder, a turret door fragment
+    or a nozzle clip skips that step. An engine that has neither the objects nor the bones of its
+    nozzle clip keeps its rest pose, and the clip is in ``unbound_nozzle_clips``.
     If any step fails, the ship returns to bind and this raises.
     ``apply_landing_gear_pose(..., "bind")`` resets.
     """
-    def layer(what, clip, record, mode):
-        updated = ops._apply_animation_mode_for_clip(
+    def play(clip, record, mode, targets=None):
+        return ops._apply_animation_mode_for_clip(
             context, root, package, ops._hydrate_animation_clip(package, clip), mode,
-            fragment=record, reverse_playback=ops._effective_fragment_reverse_playback(record),
+            fragment=record, reverse_playback=ops._effective_fragment_reverse_playback(record), targets=targets,
         )
+
+    def layer(what, clip, record, mode):
+        updated = play(clip, record, mode)
         if not updated:
             raise RuntimeError(f"Could not pose the {what}: {clip['name']} moved nothing")
         return updated
@@ -450,6 +490,13 @@ def apply_flight_pose(context, root) -> FlightPose:
         for doors, record in _closes(clips, _TURRET_DOOR_FRAGMENTS):
             result.turret_door_updated_count += layer("turret doors", doors, record, "snap_last")
             result.turret_door_clips.append(doors["name"])
+        for nozzle, record, engine in _engine_nozzles(package, clips, ops._iter_package_objects(root)):
+            # The petals are node objects, or bones of a skinned mesh (Hornet, M50, Hull C).
+            updated = play(nozzle, record, "snap_middle", engine) or ops._apply_middle_pose_to_rigs(
+                ops._hydrate_animation_clip(package, nozzle), engine
+            )
+            result.nozzle_updated_count += updated
+            (result.nozzle_clips if updated else result.unbound_nozzle_clips).append(nozzle["name"])
     except Exception:
         ops._restore_bind_pose(root)
         raise
