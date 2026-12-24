@@ -30,7 +30,9 @@ mod light_tree_cone;
 mod light_tree_point;
 mod ui_prefix;
 
-pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
+pub use idprop::{
+    allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks, MaterialPointer, MaterialPointerError, MaterialPointers,
+};
 pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
 pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
@@ -183,6 +185,7 @@ pub const IDP_STRING: u8 = 0;
 pub const IDP_INT: u8 = 1;
 pub const IDP_ARRAY: u8 = 5;
 pub const IDP_GROUP: u8 = 6;
+pub const IDP_ID: u8 = 7;
 pub const IDP_DOUBLE: u8 = 8;
 /// Byte offset of `ID.properties` (the root `IDProperty` group) in every ID struct.
 pub const ID_PROPERTIES_OFFSET: usize = 344;
@@ -1493,6 +1496,10 @@ pub enum IdPropValue {
     Double(f64),
     /// An `IDP_ARRAY` of `IDP_INT`; its values live in a raw DATA block after the property.
     IntArray(Vec<i32>),
+    /// An `IDP_ID`: a real pointer to a material of the same file ([`MaterialPointers::value`]).
+    Material(MaterialPointer),
+    /// An `IDP_GROUP` inside the group that holds it. [`allocate_idprop_blocks`] writes the members.
+    Group(Vec<(String, IdPropValue)>),
 }
 
 impl IdPropValue {
@@ -1505,7 +1512,7 @@ impl IdPropValue {
 /// Build a single `IDProperty` block (144 bytes).
 ///
 /// ## IDPropertyData union layout (SDNA-verified, Blender 5.1):
-/// - `@88`: `data.pointer` (8 bytes) — string data pointer for `IDP_STRING`
+/// - `@88`: `data.pointer` (8 bytes) — string data for `IDP_STRING`, the ID for `IDP_ID`
 /// - `@96`: `group.first` (8 bytes) — first child, for `IDP_GROUP`
 /// - `@104`: `group.last`  (8 bytes) — last child,  for `IDP_GROUP`
 /// - `@112`: `children_map*` (8 bytes)
@@ -1558,6 +1565,9 @@ pub fn build_idproperty(
 /// - `children`: `Vec<(old_ptr, block_bytes)>` — child IDProperty blocks
 /// - `string_data`: `Vec<(old_ptr, data_bytes)>` — string DATA blocks (in child order)
 ///
+/// One level only: an `IdPropValue::Group` child comes out empty, and
+/// [`allocate_idprop_blocks`] links its members.
+///
 /// **Block ordering rule**: write blocks in this sequence after the parent `OB` block:
 /// 1. `DATA` root group
 /// 2. For each child: `DATA` child IDProperty, then immediately `DATA` string data (if IDP_STRING)
@@ -1596,13 +1606,18 @@ pub fn build_idprop_tree(
                 str_idx += 1;
                 (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
             }
+            IdPropValue::Material(material) => (IDP_ID, material.address(), None, 0i32, 0i32, 0i32, 0f64),
+            IdPropValue::Group(_) => (IDP_GROUP, 0u64, None, 0i32, 0i32, 0i32, 0f64),
         };
 
         let mut block = build_idproperty(
             itype, name, next_ptr, prev_ptr, data_ptr, 0, 0, ival, dval, slen, stotlen,
         );
-        if itype == IDP_ARRAY {
-            block[17] = IDP_INT; // IDProperty.subtype: the element type of the array
+        // IDProperty.subtype: the element type of an array; Blender has none for these two.
+        match itype {
+            IDP_ARRAY => block[17] = IDP_INT,
+            IDP_ID | IDP_GROUP => block[17] = 0,
+            _ => {}
         }
         children.push((child_ptrs[i], block));
 

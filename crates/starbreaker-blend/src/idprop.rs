@@ -1,12 +1,65 @@
 //! Allocation and block-writing helpers for Blender IDProperty trees.
+//!
+//! [`allocate_idprop_blocks`] builds the properties of one ID, groups in groups
+//! included, and [`write_idprop_blocks`] writes them. [`MaterialPointers`] holds the
+//! addresses of the materials a file writes, for properties that point at one.
 
+use rustc_hash::FxHashMap;
+
+use crate::reader::cstr;
 use crate::{build_idprop_tree, write_block, IdPropValue, PtrAlloc, SDNA_IDX_IDPROPERTY};
+
+/// The address of a material block. Only [`MaterialPointers`] makes one, so a
+/// property cannot point at a material the file does not have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialPointer(u64);
+
+impl MaterialPointer {
+    pub(crate) fn address(self) -> u64 {
+        self.0
+    }
+}
+
+/// Why a property cannot point at a material.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum MaterialPointerError {
+    #[error("a custom property points at material {0:?}, which is not in the file")]
+    NotInFile(String),
+    #[error("two materials in the file have the name {0:?}")]
+    Duplicate(String),
+}
+
+/// The materials of one file by name.
+#[derive(Clone, Debug)]
+pub struct MaterialPointers(FxHashMap<String, u64>);
+
+impl MaterialPointers {
+    /// `blocks` are the `MA` blocks the file writes, `(address, bytes)`: the names
+    /// come from the bytes, so they are the names Blender sees.
+    pub fn new(blocks: &[(u64, Vec<u8>)]) -> Result<Self, MaterialPointerError> {
+        let mut by_name = FxHashMap::default();
+        for (address, data) in blocks {
+            let name = cstr(data, 42, 256); // ID.name, after the "MA"
+            if by_name.insert(name.to_owned(), *address).is_some() {
+                return Err(MaterialPointerError::Duplicate(name.to_owned()));
+            }
+        }
+        Ok(Self(by_name))
+    }
+
+    /// The property value that points at the material `name`.
+    pub fn value(&self, name: &str) -> Result<IdPropValue, MaterialPointerError> {
+        let address = self.0.get(name).ok_or_else(|| MaterialPointerError::NotInFile(name.to_owned()))?;
+        Ok(IdPropValue::Material(MaterialPointer(*address)))
+    }
+}
 
 /// Allocated IDProperty blocks ready to write after their owning ID block.
 #[derive(Clone, Debug)]
 pub struct IdPropBlocks {
     pub root_ptr: u64,
     pub root: Vec<u8>,
+    /// Every property below the root, the members of nested groups included.
     pub children: Vec<(u64, Vec<u8>)>,
     /// Raw DATA blocks a child points at: string text and int-array values.
     pub strings: Vec<(u64, Vec<u8>)>,
@@ -27,7 +80,17 @@ pub fn allocate_idprop_blocks(
         .filter(|(_, value)| value.has_data_block())
         .map(|_| ptrs.alloc())
         .collect::<Vec<_>>();
-    let (root, children, strings) = build_idprop_tree(root_ptr, &child_ptrs, &string_ptrs, &props);
+    let (root, mut children, mut strings) = build_idprop_tree(root_ptr, &child_ptrs, &string_ptrs, &props);
+    for (idx, (_, value)) in props.into_iter().enumerate() {
+        let IdPropValue::Group(members) = value else { continue };
+        let Some(group) = allocate_idprop_blocks(ptrs, members) else { continue };
+        // The member list (first, last) and its length; the child keeps its own name and links.
+        for range in [96..112, 128..136] {
+            children[idx].1[range.clone()].copy_from_slice(&group.root[range]);
+        }
+        children.extend(group.children);
+        strings.extend(group.strings);
+    }
     Some(IdPropBlocks {
         root_ptr,
         root,
