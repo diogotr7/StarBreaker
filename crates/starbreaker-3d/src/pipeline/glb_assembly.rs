@@ -4,7 +4,7 @@
 //! loadout, exports the root entity and landing gear, flattens child attachments,
 //! discovers interiors, preloads meshes and textures, then calls the GLB writer
 //! (or decomposed writer) with all assembled inputs. Also contains
-//! `assemble_glb_with_loadout` (thin wrapper) and `path_is_shield_related`.
+//! `assemble_glb_with_loadout` (thin wrapper).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -632,14 +632,6 @@ pub fn assemble_glb_with_loadout_with_progress(
         geometry_path,
         material_path,
     })
-}
-
-///
-/// When `override_attachment` is Some, the first level of children uses that
-/// attachment name instead of their own (reparenting through a no-geometry parent).
-pub(crate) fn path_is_shield_related(path: Option<&str>) -> bool {
-    path.is_some_and(|value| value.to_ascii_lowercase().contains("/shields/"))
-        || path.is_some_and(|value| value.to_ascii_lowercase().contains("\\shields\\"))
 }
 
 fn select_root_nmc(

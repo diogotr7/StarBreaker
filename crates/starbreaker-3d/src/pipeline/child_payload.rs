@@ -700,7 +700,7 @@ fn entity_record_category(db: &Database, record: &starbreaker_datacore::types::R
         .filter(|category| !category.is_empty())
 }
 
-fn entity_record_attach_def_type(
+pub(crate) fn entity_record_attach_def_type(
     db: &Database,
     record: &starbreaker_datacore::types::Record,
 ) -> Option<String> {

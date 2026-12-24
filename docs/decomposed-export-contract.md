@@ -3451,7 +3451,7 @@ head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
   `a_carried_weapon_keeps_its_magazine_and_sight`). Its scene parent
   (`parent_entity_name`) is not always `parent`: the child loader moves the
   parts of a node with no geometry and no NMC onto that node's parent and its
-  attachment helper. A node that the loader skips (a shield) and a node with no
+  attachment helper. A node that the loader skips (a shield generator) and a node with no
   geometry have no package child: their entry has only the fields above.
   An entry with a child also has the child's `mesh_asset`, `material_sidecar`
   and placement (`parent_entity_name`, `parent_node_name`, `local_transform_sc`,

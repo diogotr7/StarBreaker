@@ -79,7 +79,6 @@ pub(crate) mod animation_sources;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
 mod glb_assembly;
-pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
 pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
@@ -171,7 +170,7 @@ pub struct ExportOptions {
     pub include_lights: bool,
     /// Include NoDraw submeshes and sidecar entries in decomposed exports.
     pub include_nodraw: bool,
-    /// Include shield helper meshes and shield attachments.
+    /// Include shield generators and shield controllers (by item type).
     pub include_shields: bool,
     /// LOD level (0 = highest detail, 1+ = lower).
     pub lod_level: u32,

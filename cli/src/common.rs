@@ -87,7 +87,7 @@ pub struct ExportOpts {
     /// Include NoDraw faces and sidecar entries in decomposed exports
     #[arg(long)]
     pub include_nodraw: bool,
-    /// Include shield helper meshes and shield attachments in exports
+    /// Include shield generators and shield controllers in exports
     #[arg(long)]
     pub include_shields: bool,
     /// Write only UI outputs and required sidecars in decomposed exports.

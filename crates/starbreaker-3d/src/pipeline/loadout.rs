@@ -319,15 +319,7 @@ pub(crate) fn resolve_children(
                 .clone()
                 .unwrap_or_else(|| node.item_port_name.clone());
 
-            if !opts.include_shields
-                && is_shield_related_name(&node.entity_name)
-                    || !opts.include_shields
-                        && is_shield_related_name(&attachment_name)
-                    || !opts.include_shields
-                        && path_is_shield_related(node.geometry_path.as_deref())
-                    || !opts.include_shields
-                        && path_is_shield_related(node.material_path.as_deref())
-            {
+            if !opts.include_shields && is_shield_generator(db, &node.record) {
                 log::info!(
                     "  {} -> shield export disabled, skipping geometry and children",
                     node.entity_name
@@ -468,23 +460,19 @@ pub(crate) fn resolve_children(
         .collect()
 }
 
-pub(crate) fn is_shield_related_name(value: &str) -> bool {
-    value
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|segment| !segment.is_empty())
-        .any(|segment| {
-            let lowered = segment.to_ascii_lowercase();
-            lowered == "shield"
-                || lowered == "shld"
-                || lowered == "sheild"
-                || lowered.starts_with("shield")
-                || lowered.starts_with("sheild")
-        })
+/// A shield generator or its controller, by the item type the game gives it.
+/// The name says nothing: armour plates and gun shields are called "shield" too.
+fn is_shield_generator(db: &Database, record: &Record) -> bool {
+    matches!(entity_record_attach_def_type(db, record).as_deref(), Some("Shield" | "ShieldController"))
 }
 
 pub(crate) fn port_flags_mark_invisible(flags: &str) -> bool {
     flags.split_whitespace().any(|flag| flag.eq_ignore_ascii_case("invisible"))
 }
+
+#[cfg(test)]
+#[path = "shield_items_tests.rs"]
+mod shield_items_tests;
 
 #[cfg(test)]
 mod tests {
