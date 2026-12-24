@@ -89,7 +89,7 @@ def sync_game_match_flag(context: Any) -> None:
 
         from .importer.emission_gate import sync_emission_sampling
 
-        sync_emission_sampling(bpy.data.materials, game_match)
+        sync_emission_sampling(bpy.data.materials, game_match, bpy.data.objects)
         sync_pilot_view_ui(bpy.data.objects, game_match)
 
 

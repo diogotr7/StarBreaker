@@ -92,11 +92,13 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   engine. The gate reads the scene flag `starbreaker_game_match` (View Layer Attribute), kept in step
   by `lighting_mode.sync_game_match_flag`, which also turns emission sampling off on the gated
   materials in Game match (a light sample sees the gate at 0, so MIS would cut the reflection).
-  Probe: `tests/test_emission_camera_blender.py`. In Realistic a glow whose colour comes from a
-  texture also gets emission sampling `NONE` (WOR-2459): Cycles picks a mesh-light point by area,
-  not by texel, so a mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55
-  of the mean at 64 spp). It still lights the scene through the rays that hit it. Glows of one
-  colour keep `AUTO`. Stub test: `tests/test_emission_sampling.py`.
+  Probe: `tests/test_emission_camera_blender.py`. In Realistic a textured glow that is
+  lit on less than half of its faces' area samples (`importer/emission_evenness.py`) also gets
+  emission sampling `NONE` (WOR-2459): Cycles picks a mesh-light point by area, not by texel, so a
+  mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55 of the mean at
+  64 spp). It still lights the scene through the rays that hit it. Every other glow keeps `AUTO`: with
+  `NONE`, a lamp on the lit part of its texture put white specks on the paint next to it (Lynx,
+  WOR-3542). Stub tests: `tests/test_emission_sampling.py`, `tests/test_emission_evenness.py`.
 - A decal with a full reflection (`Specular` 1,1,1 and no texture read in the graph's reflectance) uses
   the group `SB To Principled <type> Print` (`translated._is_print`, WOR-3546): where F0 is full in every
   channel it adds the specular to the print in Realistic too. Layered, the reflection hid the print. A

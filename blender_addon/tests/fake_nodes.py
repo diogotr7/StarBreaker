@@ -359,6 +359,8 @@ class NodeGroups:
 
 
 class Material(dict):
+    __hash__, __eq__ = object.__hash__, object.__eq__  # by identity, as a Blender ID
+
     def __init__(self, name: str) -> None:
         super().__init__()
         self.name, self.use_nodes, self.node_tree = name, True, Tree(name)
