@@ -10,7 +10,8 @@
 //! Placements carry their container entity identity and links, and containers
 //! their proximity sensors (resolved in `interior_entities.rs`) and lossless
 //! authored projector metadata, separate from renderable placements. A container that
-//! is drawn in the ship's frame does not hang on its bone (`container_frame.rs`).
+//! is drawn in the ship's frame does not hang on its bone, and item
+//! ports place the lights of a container only when they fit the hull (`container_frame.rs`).
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
 use crate::socpak::light_component::LightResolver;
@@ -206,12 +207,20 @@ pub(crate) fn load_interiors(
                     });
                 }
                 // Only the container authored directly on the entity: its item ports are
-                // in that entity's frame. Nested child socpaks keep their `.soc` placement.
-                if let Some(root) = tree_payloads.first_mut() {
-                    socpak::light_anchor::anchor_group_lights_to_item_ports(
-                        &mut root.lights,
-                        root_container_owner_transform(helper_transform.filter(|_| hangs_on_bone), root.container_transform),
+                // in that entity's frame, and only when they fit its hull nodes. All other
+                // lights keep their `.soc` placement.
+                if let Some((root, hull)) = tree_payloads.first_mut().zip(root_nmc.as_ref()) {
+                    let owner_from_container = root_container_owner_transform(
+                        helper_transform.filter(|_| hangs_on_bone),
+                        root.container_transform,
                     );
+                    if container_frame::ports_place_groups(&root.lights, hull, owner_from_container) {
+                        log::info!("the item ports of '{}' place its lights", container.file_name);
+                        socpak::light_anchor::anchor_group_lights_to_item_ports(
+                            &mut root.lights,
+                            owner_from_container,
+                        );
+                    }
                 }
                 retain_requested_containers(&mut tree_payloads, opts.include_interior);
                 payloads.append(&mut tree_payloads);

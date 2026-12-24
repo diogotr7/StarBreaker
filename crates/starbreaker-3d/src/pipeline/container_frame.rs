@@ -1,5 +1,6 @@
 //! Finds the object containers that are drawn in the ship's frame although
-//! their row names a bone, and places the brushes in them.
+//! their row names a bone, and places the brushes in them. Also says when the item
+//! ports of a container place its light groups.
 //!
 //! No field of the container or of its row says which frame it is drawn in, so
 //! the rules read authored positions that have a known partner:
@@ -13,12 +14,19 @@
 //! * [`seat_linked_brushes`]: a brush in such a container can still be drawn in
 //!   the bone's frame. The lights that drive it (`GeomLink`) show which of the
 //!   two it is.
+//! * [`ports_place_groups`]: the port table of a container
+//!   (`socpak::light_anchor`) counts only when it alone puts a group at its node.
 //!
 //! Checked on every LIVE vehicle container that hangs on a bone away from the
 //! origin (WOR-3574, 76 pairs): the groups of 69 stand in the bone's frame, those
 //! of 7 in the ship's, none is mixed. One of the 7, the MPUV-1T, has its bone at
 //! the origin of a part: 7 of its 8 lamps fit the hull better on the bone
 //! (WOR-3576). How the engine tells the frames apart is not known.
+//!
+//! Port tables (WOR-3585, 474 pairs of hull and container): the table alone puts
+//! groups at their nodes in 4, the container alone in 35, both in 100. No node
+//! decides the other 335. In 85 of those the table is up to 1.4 km off, often in
+//! the frame of the file the container was built in, so it does not count there.
 
 use std::collections::HashMap;
 
@@ -27,7 +35,7 @@ use glam::{Mat4, Vec3};
 use super::interiors::{BONE_AT_ORIGIN_EPSILON, helper_node_name_matches};
 use super::nmc_bridge::{compute_nmc_world_transforms, mat4_from_array, mat4_to_array};
 use crate::nmc::NodeMeshCombo;
-use crate::types::{InteriorMesh, InteriorPayload, LightInfo};
+use crate::types::{InteriorMesh, InteriorPayload, LightAttachment, LightInfo};
 
 fn point(position: [f64; 3]) -> Vec3 {
     Vec3::from_array(position.map(|v| v as f32))
@@ -49,26 +57,51 @@ pub(super) fn stands_at_part_origin(hull: &NodeMeshCombo, name: &str) -> bool {
         .is_some_and(|(bone, part)| bone.w_axis.distance(part.w_axis) <= BONE_AT_ORIGIN_EPSILON)
 }
 
+/// Origin of each light group and position of the hull node it names, for the
+/// lights whose group names a node of `hull`.
+fn groups_with_nodes<'a>(
+    lights: &'a [LightInfo],
+    hull: &NodeMeshCombo,
+) -> impl Iterator<Item = (&'a LightAttachment, Vec3, Vec3)> {
+    let nodes: HashMap<String, Vec3> = hull
+        .nodes
+        .iter()
+        .zip(compute_nmc_world_transforms(hull))
+        .map(|(node, world)| (node.name.to_ascii_lowercase(), world.w_axis.truncate()))
+        .collect();
+    lights.iter().filter_map(move |light| {
+        let attachment = light.attachment.as_ref()?;
+        let node = nodes.get(&attachment.helper.as_ref()?.to_ascii_lowercase())?;
+        Some((attachment, point(attachment.group_position?), *node))
+    })
+}
+
+/// Whether the item ports of a container put a light group at its helper node,
+/// and `owner_from_container`, the frame of the container, puts none there.
+/// `false` when no group stands at its node: then the `.soc` positions stay.
+pub(super) fn ports_place_groups(
+    lights: &[LightInfo],
+    hull: &NodeMeshCombo,
+    owner_from_container: Mat4,
+) -> bool {
+    let (mut by_port, mut by_container) = (false, false);
+    for (attachment, origin, node) in groups_with_nodes(lights, hull) {
+        let Some(port) = attachment.port_position else { continue };
+        by_port |= point(port).distance(node) <= BONE_AT_ORIGIN_EPSILON;
+        by_container |=
+            owner_from_container.transform_point3(origin).distance(node) <= BONE_AT_ORIGIN_EPSILON;
+    }
+    by_port && !by_container
+}
+
 /// Whether the light groups of a container on `bone` stand at their helper
 /// nodes in the frame of the hull, and none of them in the frame of the bone.
 /// `false` when no group stands at its node: then nothing decides.
 pub(super) fn drawn_in_owner_frame(lights: &[LightInfo], hull: &NodeMeshCombo, bone: Mat4) -> bool {
-    let world = compute_nmc_world_transforms(hull);
-    let nodes: HashMap<String, Vec3> = hull
-        .nodes
-        .iter()
-        .zip(world)
-        .map(|(node, world)| (node.name.to_ascii_lowercase(), world.w_axis.truncate()))
-        .collect();
     let (mut in_owner_frame, mut on_bone) = (false, false);
-    for attachment in lights.iter().filter_map(|light| light.attachment.as_ref()) {
-        let (Some(helper), Some(origin)) = (attachment.helper.as_ref(), attachment.group_position) else {
-            continue;
-        };
-        let Some(node) = nodes.get(&helper.to_ascii_lowercase()) else { continue };
-        let origin = point(origin);
-        let as_authored = origin.distance(*node);
-        let under_bone = bone.transform_point3(origin).distance(*node);
+    for (_, origin, node) in groups_with_nodes(lights, hull) {
+        let as_authored = origin.distance(node);
+        let under_bone = bone.transform_point3(origin).distance(node);
         if as_authored.min(under_bone) <= BONE_AT_ORIGIN_EPSILON {
             in_owner_frame |= as_authored < under_bone;
             on_bone |= as_authored >= under_bone;
@@ -130,7 +163,6 @@ mod tests {
     use super::*;
     use crate::pipeline::interiors::tests::light_only_payload;
     use crate::socpak::geom_link::GeomLink;
-    use crate::types::LightAttachment;
 
     // Names and numbers are synthetic, except in the LIVE test.
     const BONE: Vec3 = Vec3::new(0.0, -2.0, 0.5);
@@ -207,6 +239,27 @@ mod tests {
         assert!(!in_owner_frame(&[light(Vec3::ZERO)]));
         assert!(!in_owner_frame(&[grouped("a", "no_such_node", Vec3::new(-3.0, 1.0, 0.0))]));
         assert!(!in_owner_frame(&[grouped("a", "lamp_l", Vec3::ZERO)]));
+    }
+
+    #[test]
+    fn ports_place_the_groups_only_when_they_alone_reach_a_node() {
+        let node = Vec3::new(-3.0, 1.0, 0.0);
+        let ported = |origin: Vec3, port: Option<Vec3>| {
+            let mut light = grouped("a", "lamp_l", origin);
+            light.attachment.as_mut().unwrap().port_position = port.map(|p| p.to_array().map(f64::from));
+            light
+        };
+        let decide =
+            |lights: &[LightInfo]| ports_place_groups(lights, &hull(), Mat4::from_translation(BONE));
+        let far = node + Vec3::X;
+        let by_port = ported(far, Some(node));
+        let by_container = ported(node - BONE, Some(far));
+        assert!(decide(&[by_port.clone(), ported(far, Some(far))]));
+        assert!(!decide(&[by_port, by_container]), "the container reaches a node too");
+        assert!(!decide(&[ported(node - BONE, Some(node))]), "both reach it");
+        assert!(!decide(&[ported(far, Some(far))]), "no group is at its node");
+        assert!(!decide(&[ported(far, None)]), "no port");
+        assert!(!decide(&[]));
     }
 
     #[test]
@@ -328,5 +381,44 @@ mod tests {
         }
         assert_eq!(moved.len(), 1, "{moved:?}");
         assert!(moved[0].contains("lights_body"), "{moved:?}");
+    }
+
+    /// How far the lights with an item port in the container `file` of the entity
+    /// `class` stand from their `.soc` positions, in metres.
+    fn live_ported_light_moves(class: &str, file: &str) -> Option<Vec<f32>> {
+        let p4k = starbreaker_p4k::open_p4k().ok()?;
+        let suffix = file.rsplit('\\').next().unwrap().trim_end_matches(".socpak");
+        let (loaded, index) = live_container(&p4k, class, suffix);
+        let identity = mat4_to_array(Mat4::IDENTITY);
+        let authored = crate::socpak::load_interior_from_socpak(&p4k, file, identity, identity, &[]).unwrap();
+        let placed = &loaded.containers[index].lights;
+        assert_eq!(placed.len(), authored.lights.len());
+        let has_port = |light: &LightInfo| light.attachment.as_ref().is_some_and(|a| a.port_position.is_some());
+        Some(
+            placed
+                .iter()
+                .zip(&authored.lights)
+                .filter(|(_, authored)| has_port(authored))
+                .map(|(placed, authored)| point(placed.position).distance(point(authored.position)))
+                .collect(),
+        )
+    }
+
+    /// Live data (skips without `Data.p4k`): the port table of the MPUV-1T lamps
+    /// is 12 m beside the ship, so the lights stay with the lamps.
+    #[test]
+    fn live_mpuv_1t_lights_stay_with_their_lamps() {
+        let file = r"ObjectContainers\Ships\ARGO\MPUV_1T\base_ext_lg.socpak";
+        let Some(moves) = live_ported_light_moves(".ARGO_MPUV_1T", file) else { return };
+        assert!(!moves.is_empty() && moves.iter().all(|step| *step == 0.0), "{moves:?}");
+    }
+
+    /// Live data (skips without `Data.p4k`): the light groups of the Lightning F8
+    /// stand at their hull nodes only by the port table, 1 m from the `.soc`.
+    #[test]
+    fn live_lightning_f8_lights_stand_at_their_ports() {
+        let file = r"ObjectContainers\Ships\ANVL\Lightning_F8\base_ext_lg.socpak";
+        let Some(moves) = live_ported_light_moves(".ANVL_Lightning_F8", file) else { return };
+        assert!(!moves.is_empty() && moves.iter().all(|step| (step - 1.03).abs() < 0.05), "{moves:?}");
     }
 }

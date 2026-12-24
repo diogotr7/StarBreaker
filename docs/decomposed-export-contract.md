@@ -1043,16 +1043,19 @@ they are not persistent IDs across source builds or export-option changes.
 
 `attachment` is null for single lights, or contains the source `group`, optional
 `helper`, and optional `attachment_point` parsed from SOC `TileAttachmentParams`.
-A group that names an item port (`TileAttachmentParams@ItemPortName`) of the
-container descriptor (`<name>.xml`, `TileItemPortEntries/ItemPort`) is placed
-with its origin on that port's `interactionOffset`, which is authored in the
-frame of the entity that owns the container; the group's lights keep their
-offsets from the group origin and their orientation (the descriptor ports
-carry no usable rotation). The `.soc` position of such a group is in the same
-frame for some containers and container-local for others, so it is not used
-for placement. This applies to the containers listed directly on an entity's
+A light group stands at its `.soc` position in the frame of its container, with
+the lamps of that container. A group can also name an item port
+(`TileAttachmentParams@ItemPortName`) of the container descriptor (`<name>.xml`,
+`TileItemPortEntries/ItemPort`). The `interactionOffset` of these ports is in the
+frame of the owner entity for some containers and in an unrelated frame for
+others (12 m beside the MPUV-1T), so the ports place the groups only when they
+are proven right: they put at least one group within 1.5 cm of the hull node its
+`helper` names, and the `.soc` positions put none there (WOR-3585). Then each
+group with a port moves so that its origin is on the port; its lights keep their
+offsets from that origin and their orientation (the descriptor ports carry no
+usable rotation). This applies to the containers listed directly on an entity's
 `VehicleComponentParams.objectContainers`; groups in nested child containers
-and in containers of loadout children keep their `.soc` placement.
+and in containers of loadout children always keep their `.soc` placement.
 A helper-parented container's `container_transform` is relative to that
 helper (`parent_node_name` of `parent_entity_name`); the bundled GLB hangs
 the container node under the helper node, or under the owner entity node

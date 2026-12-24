@@ -1026,7 +1026,8 @@ pub struct LightAttachment {
     #[serde(skip)]
     pub group_position: Option<[f64; 3]>,
     /// The named port's `interactionOffset`: the group origin in the frame of
-    /// the entity that owns the container (see `socpak::light_anchor`).
+    /// the entity that owns the container, when the port table fits that entity
+    /// (see `socpak::light_anchor`).
     #[serde(skip)]
     pub port_position: Option<[f64; 3]>,
 }

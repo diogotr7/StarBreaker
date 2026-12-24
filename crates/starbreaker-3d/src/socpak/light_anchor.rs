@@ -4,8 +4,10 @@
 //! attached to an item port of the object container's descriptor
 //! (`<container>.xml`, `TileItemPortEntries/ItemPort`). The port's
 //! `interactionOffset` is the group's origin in the frame of the entity that
-//! owns the container; the `.soc` `Pos` only agrees with it when the container
-//! was authored in the frame its DataCore offset implies.
+//! owns the container in some containers only; in others it is in a frame the
+//! ship does not have. So the `.soc` `Pos` is the placement, and the ports replace
+//! it only when they alone put a group at its hull node
+//! (`pipeline::container_frame::ports_place_groups`, WOR-3585).
 //!
 //! - [`parse_item_port_positions`] reads the descriptor's port table (CryXMLB
 //!   or plain-text XML).
