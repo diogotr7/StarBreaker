@@ -16,6 +16,8 @@
 //! - [`cut_runs`]: the [`Run`]s of a 2D chain path across a 2D polygon, each
 //!   one cut, between two [`BoundaryPoint`]s; a run that crosses itself is
 //!   none (WOR-2550).
+//! - [`line_through`]: a line across the polygon through a closed path in it that no
+//!   run cuts (WOR-3643).
 
 use std::collections::{HashMap, HashSet};
 
@@ -205,6 +207,11 @@ pub(super) fn inside(polygon: &[Point], p: Point) -> bool {
     inside
 }
 
+/// How far past the end of an edge (a share of it) a crossing still counts: at a
+/// corner, rounding can put it just past the end of both edges there, and the
+/// crossing was lost (WOR-3643).
+const ROUNDING: f64 = 1e-12;
+
 /// Points where segment p-q crosses the polygon boundary, in order from p, not at p or q.
 fn crossings(polygon: &[Point], p: Point, q: Point, eps: f64) -> Vec<BoundaryPoint> {
     let mut found = Vec::new();
@@ -218,7 +225,8 @@ fn crossings(polygon: &[Point], p: Point, q: Point, eps: f64) -> Vec<BoundaryPoi
         let ap = sub(a, p);
         let s = cross(ap, ab) / denominator;
         let t = cross(ap, pq) / denominator;
-        if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+        if (0.0..=1.0).contains(&s) && (-ROUNDING..=1.0 + ROUNDING).contains(&t) {
+            let t = t.clamp(0.0, 1.0);
             let point = [p[0] + pq[0] * s, p[1] + pq[1] * s];
             if distance(point, p) > eps && distance(point, q) > eps {
                 found.push((s, BoundaryPoint { edge: i, t, point }));
@@ -250,6 +258,27 @@ fn crosses_itself(line: &[Point], eps: f64) -> bool {
             [a, b, c, d].iter().all(|&end| distance(point, end) > eps)
         })
     })
+}
+
+/// The ends of a line across `polygon` that cuts the closed path `inner` in two,
+/// or `None` when a point of the path is outside, or none is inside: the rest may
+/// touch the boundary (within `eps`), which is no run either. The line goes through
+/// the mean of the path's points, so it has points on both sides, and from there to
+/// the nearest boundary point: the cut is short on that side.
+pub(super) fn line_through(polygon: &[Point], inner: &[Point], eps: f64) -> Option<[Point; 2]> {
+    let corners = &inner[..inner.len() - 1];
+    let touches = |p: Point| on_boundary(polygon, p, eps).is_some();
+    if corners.iter().all(|&p| touches(p)) || corners.iter().any(|&p| !touches(p) && !inside(polygon, p)) {
+        return None;
+    }
+    let mean = [0, 1].map(|axis| corners.iter().map(|p| p[axis]).sum::<f64>() / corners.len() as f64);
+    if touches(mean) || !inside(polygon, mean) {
+        return None;
+    }
+    let near = on_boundary(polygon, mean, f64::INFINITY)?.point;
+    let far = 2.0 * polygon.iter().map(|&p| distance(p, mean)).fold(0.0, f64::max) / distance(near, mean);
+    let away = [0, 1].map(|axis| mean[axis] + (mean[axis] - near[axis]) * far);
+    Some([near, crossings(polygon, mean, away, eps).first()?.point])
 }
 
 enum Event {
@@ -468,6 +497,40 @@ mod tests {
         let u = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [3.0, 4.0], [3.0, 1.0], [1.0, 1.0], [1.0, 4.0], [0.0, 4.0]];
         let back_out = [Some([1.0, 2.0]), Some([0.5, 2.5]), Some([2.0, 1.0])];
         assert!(cut_runs(&u, &path(&back_out), EPS).is_empty());
+    }
+
+    #[test]
+    fn a_crossing_at_a_corner_is_found() {
+        // Measured on a light (WOR-3643): its long sides cross the polygon at the
+        // corners 3 and 4, where the cut of the face beside it had put them.
+        let polygon = [
+            [0.0, 0.0],
+            [-0.09637384781540476, 0.0493482908551322],
+            [-0.023512778480136283, -0.023512778480136283],
+            [-0.017750967113908982, -0.017750967113908982],
+            [-0.014255012470475855, -0.014255012470475855],
+        ];
+        let light = [
+            [-0.025548681997455018, -0.009953252230362947],
+            [-0.009953252230362947, -0.025548681997455018],
+            [-0.006457297586929819, -0.022052727354021893],
+            [-0.022052727354021893, -0.006457297586929819],
+            [-0.025548681997455018, -0.009953252230362947],
+        ];
+        let runs = cut_runs(&polygon, &light.map(Some), 1e-5);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].inner, [3, 0]);
+    }
+
+    #[test]
+    fn a_line_cuts_a_loop_that_no_run_reaches() {
+        let line = |points: &[Point]| line_through(&SQUARE, &[points, &points[..1]].concat(), EPS);
+        assert_eq!(line(&[[1.0, 0.25], [2.0, 0.25], [2.0, 0.75], [1.0, 0.75]]), Some([[1.5, 0.0], [1.5, 2.0]]));
+        let touching = [[0.0, 0.0], [1.0, 0.5], [0.5, 1.0]];
+        assert!(line(&touching).is_some(), "one corner on the boundary");
+        assert!(cut_runs(&SQUARE, &path(&[touching[0], touching[1], touching[2], touching[0]].map(Some)), EPS).is_empty());
+        assert!(line(&SQUARE).is_none(), "the face itself");
+        assert!(line(&[[3.0, 1.0], [5.0, 1.0], [3.0, 1.5]]).is_none(), "a run cuts it");
     }
 
     #[test]

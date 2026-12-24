@@ -8,7 +8,8 @@
 //! - [`plan_node_split`]: each part of a POM decal face takes the host triangle
 //!   straight under it or just over it (`decal_host_lookup`); a part with no host
 //!   near it, or a relief stamp over a painted marking or a light, also of another
-//!   node (`decal_paint`), keeps its slot (WOR-3172, WOR-3323, WOR-3597). The faces were first cut along
+//!   node (`decal_paint`), or a part whose copy of a light would not look like it
+//!   (`decal_host_light`), keeps its slot (WOR-3172, WOR-3323, WOR-3597, WOR-3643). The faces were first cut along
 //!   the host borders (`decal_host_split`), so each part lies over one host
 //!   material. A part is the triangles the cut wrote for one polygon (its
 //!   `parts` id, WOR-2531); as in the add-on, it looks up from the centre of
@@ -39,9 +40,10 @@ use starbreaker_blend::{
     ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT_COLOR, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
-use super::decal_host_lookup::host_under;
+use super::decal_host_light::{copy_shows_light, LightTriangle};
+use super::decal_host_lookup::{host_under, surface_at};
 use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
-use super::decal_paint::{faces_over_paint, NodeCovers};
+use super::decal_paint::{faces_over_paint, is_light, NodeCovers};
 use super::nearest_triangle::TriangleTree;
 use super::polygons::Polygons;
 use super::uv_to_blender;
@@ -58,7 +60,9 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 13 since the host is the top surface within the lift (WOR-3636). Value 12:
+/// 14 since a light inside a relief face is cut out of it, and a copy that would
+/// not look like the light has no host (WOR-3643). Value 13: the host is the top
+/// surface within the lift (WOR-3636). Value 12:
 /// faint relief over a light or paint has no host (WOR-3629). Value 11:
 /// relief over a light, over a marking of another node, or over one
 /// less than 0.1 mm under it has no host (WOR-3597). Value 10: a host far below
@@ -75,7 +79,7 @@ pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// an opaque Illum surface is a host and the nearest host has a distance limit
 /// (WOR-3172). Value 2 marked parts bound without both, value 1 cut parts
 /// written as triangles, whose needles can flip under the decal offset (WOR-2582).
-pub(crate) const HOST_CUT_VALUE: i32 = 13;
+pub(crate) const HOST_CUT_VALUE: i32 = 14;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -333,6 +337,8 @@ pub(super) fn plan_node_split(
     for face in (0..roles.len()).filter(|&face| roles[face] == SlotRole::PomDecal) {
         part_faces.entry(part_of(face)).or_default().push(face);
     }
+    let lights = face_values(mesh, materials, false, is_light);
+    let reads_color = face_values(mesh, materials, false, |sub| sub.decoded_string_gen_mask().has_vertex_colors);
     // (decal face, host face, weights of the decal corners in the host triangle).
     let mut bound: Vec<(usize, usize, [[f64; 3]; 3])> = Vec::new();
     for faces in part_faces.values() {
@@ -352,10 +358,28 @@ pub(super) fn plan_node_split(
         let (normal, reach) = (newell_normal(&points), face_size(&part.concat()));
         let material = |index: usize| material_indices[host_faces[index]];
         let Some(host) = host_under(&tree, &host_triangles, centre, normal, reach, &part, material)
-            .map(|index| host_faces[index])
         else {
             continue;
         };
+        if let Some(uvs) = mesh.uvs.as_ref().filter(|_| lights[host_faces[host]]) {
+            let light = |index: usize| {
+                let face = host_faces[index];
+                let colors = mesh.colors.as_ref().filter(|_| reads_color[face]);
+                LightTriangle {
+                    points: host_triangles[index],
+                    uvs: corners(face).map(|vertex| uvs[vertex as usize]),
+                    colors: colors.map(|colors| corners(face).map(|vertex| colors[vertex as usize])),
+                }
+            };
+            let light_at = |point| {
+                let (_, index) = surface_at(&tree, &host_triangles, point, normal, reach)?;
+                (material(index) == material(host)).then(|| light(index))
+            };
+            if !copy_shows_light(&part, &light(host), light_at) {
+                continue;
+            }
+        }
+        let host = host_faces[host];
         let [a, b, c] = corners(host).map(position);
         for &face in faces {
             let weights = corners(face).map(|vertex| plane_barycentric(position(vertex), a, b, c));

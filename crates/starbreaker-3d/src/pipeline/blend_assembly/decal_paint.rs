@@ -163,7 +163,7 @@ pub(super) fn load_decal_alpha(p4k: &MappedP4k, cache: &mut DecalAlphaCache, mes
 /// Whether `sub` is a light: an `Illum` that glows and is opaque, or a colour
 /// decal whose map was read. A `HardSurface` with an emittance map is no light:
 /// most of it is unlit hull.
-fn is_light(sub: &SubMaterial) -> bool {
+pub(super) fn is_light(sub: &SubMaterial) -> bool {
     sub.shader_family() == ShaderFamily::Illum
         && sub.emissive_factor().iter().any(|&channel| channel > 0.0)
         && (!sub.draws_blended() || is_colour_decal(sub) && sub.decal_alpha.is_some())

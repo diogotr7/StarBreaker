@@ -520,6 +520,89 @@ fn a_relief_face_on_a_light_takes_the_light_as_host() {
     assert_eq!(host(0.002, 0.005), Some(3), "above it, and the surface below is nearer: a copy of that one would hide it");
 }
 
+/// WOR-3643: a small light inside a relief face meets no edge of it, so no border
+/// run cuts the face. The face is cut through the light, and the light then gets
+/// parts of its own, which take it as host; the rest keeps the surface beside it.
+#[test]
+fn a_small_light_inside_a_relief_face_gets_its_own_parts() {
+    let light = [[0.25, 1.05], [0.35, 1.05], [0.35, 1.1], [0.25, 1.1]];
+    let split = |attributes: &str| {
+        let (mut mesh, _) = colour_decal_scene([0.0101; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions.truncate(10);
+        mesh.positions.extend(light.map(|[x, y]| [x, y, 0.0101]));
+        mesh.indices.truncate(12);
+        mesh.indices.extend([10, 11, 12, 10, 12, 13]);
+        mesh.submeshes.last_mut().unwrap().num_indices = 6;
+        for uvs in [&mut mesh.uvs, &mut mesh.secondary_uvs] {
+            uvs.as_mut().unwrap().push([0.0; 2]);
+        }
+        mesh.colors.as_mut().unwrap().push([0; 4]);
+        let materials = light_mtl(attributes);
+        let parts = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, false);
+        let again = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh.clone(), &materials, false);
+        assert!(again.is_none(), "a second split cuts nothing");
+        let mut slots = vec![0; mesh.indices.len() / 3];
+        for submesh in &mesh.submeshes {
+            slots[submesh.first_index as usize / 3..][..submesh.num_indices as usize / 3].fill(submesh.material_id as i32);
+        }
+        let plan = plan_split(&mesh, &materials, &slots, 4, parts.as_deref()).unwrap();
+        // The area of the relief on each host, and whether each face on the light lies in it.
+        let mut areas = std::collections::BTreeMap::new();
+        for face in (0..slots.len()).filter(|&face| slots[face] == 1) {
+            let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[mesh.indices[face * 3 + k] as usize]);
+            let host = plan.host_slots[plan.material_indices[face] as usize];
+            *areas.entry(host).or_insert(0.0) += 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+            let on_light = [a, b, c].iter().all(|p| p[0] > 0.2499 && p[0] < 0.3501 && p[1] > 1.0499 && p[1] < 1.1001);
+            assert_eq!(on_light && host != 0, host == 3, "face {face}: {a:?} {b:?} {c:?}");
+        }
+        areas
+    };
+    let areas = split(GLOW);
+    assert!((areas[&3] - 0.005).abs() < 1e-6 && (areas[&0] - 0.075).abs() < 1e-6, "{areas:?}");
+    assert_eq!(split(r#"Shader="Illum""#).len(), 1, "a surface that does not glow does not cut the face");
+}
+
+/// WOR-3643: the UVs and vertex colours of a light can change from triangle to
+/// triangle (a ring that glows along its middle). A copy with those of one triangle
+/// is then dark or too bright, so a part where most of it is wrong has no host.
+#[test]
+fn a_relief_face_that_would_not_look_like_the_light_binds_no_host() {
+    const DARK: [u8; 4] = [0, 0, 0, 255];
+    const BLUE: [u8; 4] = [20, 80, 200, 255];
+    // Three triangles of a light about `P`, just above the relief, fill its
+    // outline `A B C`; the first is under its centre. (Place, UV, colour.)
+    const A: [f32; 2] = [0.2, 1.0];
+    const B: [f32; 2] = [0.6, 1.0];
+    const C: [f32; 2] = [0.2, 1.4];
+    const P: [f32; 2] = [0.33, 1.14];
+    let host = |flags: &str, uv: &dyn Fn(usize, [f32; 2]) -> [f32; 2], color: &dyn Fn([f32; 2]) -> [u8; 4]| {
+        let (mut mesh, _) = colour_decal_scene([0.0101; 3], ("Illum", ""), ("MeshDecal", POM));
+        let light = [A, B, P, B, C, P, C, A, P];
+        mesh.positions.truncate(10);
+        mesh.positions.extend(light.map(|[x, y]| [x, y, 0.0101]));
+        mesh.indices.truncate(12);
+        mesh.indices.extend(10..19);
+        mesh.submeshes.last_mut().unwrap().num_indices = 9;
+        for uvs in [&mut mesh.uvs, &mut mesh.secondary_uvs] {
+            uvs.as_mut().unwrap().truncate(10);
+            uvs.as_mut().unwrap().extend(light.iter().enumerate().map(|(corner, &place)| uv(corner / 3, place)));
+        }
+        mesh.colors.as_mut().unwrap().truncate(10);
+        mesh.colors.as_mut().unwrap().extend(light.map(color));
+        let materials = light_mtl(&format!(r#"{GLOW} StringGenMask="{flags}""#));
+        let plan = plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3, 3], 4, None).unwrap();
+        plan.split_slots.first().map(|&(_, host)| host)
+    };
+    let flat = |_: usize, place: [f32; 2]| place;
+    let all_blue = |_: [f32; 2]| BLUE;
+    let middle_blue = |place: [f32; 2]| if place == P { BLUE } else { DARK };
+    assert_eq!(host("%VERTCOLORS", &flat, &all_blue), Some(3), "one UV map and one colour");
+    assert_eq!(host("", &|triangle, [u, v]| [u + 0.3 * triangle as f32, v], &all_blue), None, "other UVs on two of the three triangles");
+    assert_eq!(host("", &|triangle, [u, v]| [u + triangle as f32, v], &all_blue), Some(3), "whole repeats away: the same texels");
+    assert_eq!(host("%VERTCOLORS", &flat, &middle_blue), None, "the corners of the relief are dark, the light is not");
+    assert_eq!(host("", &flat, &middle_blue), Some(3), "a light that does not read the vertex colour");
+}
+
 /// WOR-3597: the relief's own alpha is read when the mesh has a light and no
 /// colour decal, on any node; without both there is nothing to hide.
 #[test]

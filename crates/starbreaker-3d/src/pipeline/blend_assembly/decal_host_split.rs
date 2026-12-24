@@ -21,6 +21,8 @@
 //!   nodes) is cut as one. Idempotent: a
 //!   border that runs along a face boundary (an earlier cut) does not cut it
 //!   again.
+//!   A light inside one face, which no run crosses, is cut out too: the face is
+//!   first cut in two through the light (WOR-3643).
 //! - [`cut_decal_faces`]: the same on polygon faces (the add-on's `bmesh` port,
 //!   used by the tests with polygon input).
 //!
@@ -52,13 +54,14 @@
 //! the two ends of one edge with no corner between) is refused before any edge
 //! is split, so no stray vertex is left on the face.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::decal_host::{face_roles, plane_barycentric, SlotRole};
-use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, Run};
+use super::decal_host::{face_roles, face_values, plane_barycentric, SlotRole};
+use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, line_through, Run};
 use super::decal_host_polygon::{
     add, blend_vertex, dot, face_diameter, length, newell_normal, plane_basis, scale, sub, triangulate, Vec3,
 };
+use super::decal_paint::is_light;
 use super::nearest_triangle::TriangleTree;
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
@@ -87,6 +90,7 @@ pub(crate) fn split_decal_faces_at_host_borders(
     if decal.is_empty() || host.is_empty() {
         return None;
     }
+    let lights = face_values(mesh, materials, false, is_light);
     let mut face_material = vec![u32::MAX; roles.len()];
     for submesh in &mesh.submeshes {
         let start = (submesh.first_index / 3) as usize;
@@ -100,7 +104,7 @@ pub(crate) fn split_decal_faces_at_host_borders(
     let mut cuts = 0;
     for node in decal.iter().map(|&face| nodes[face]).collect::<BTreeSet<_>>() {
         let of_node = |set: &[usize]| set.iter().copied().filter(|&face| nodes[face] == node).collect::<Vec<_>>();
-        cuts += cut_decal_faces(mesh, &mut faces, &mut parent, &of_node(&decal), &of_node(&host), &face_material);
+        cuts += cut_decal_faces(mesh, &mut faces, &mut parent, &of_node(&decal), &of_node(&host), &face_material, &lights);
     }
     (cuts > 0).then(|| write_triangles(mesh, &faces, &parent))
 }
@@ -118,7 +122,7 @@ pub(super) fn face_nodes(mesh: &Mesh) -> Vec<u16> {
 }
 
 /// Cut the polygon faces `decal` along the borders of the polygon faces `host`
-/// (material `face_material[face]`). A new part is appended to `faces` with its
+/// (material `face_material[face]`; `lights[face]`: it is a light). A new part is appended to `faces` with its
 /// original face in `parent`; new vertices are appended to `mesh` (only its
 /// vertex data is read and grown, not its indices). Returns the number of cuts.
 pub(super) fn cut_decal_faces(
@@ -128,6 +132,7 @@ pub(super) fn cut_decal_faces(
     decal: &[usize],
     host: &[usize],
     face_material: &[u32],
+    lights: &[bool],
 ) -> usize {
     if decal.is_empty() || host.is_empty() {
         return 0;
@@ -152,6 +157,16 @@ pub(super) fn cut_decal_faces(
         .chain(junctions.iter().map(|(_, path)| path))
         .map(|chain| fold_back_tracks(&chain.iter().map(|&v| position(mesh, v)).collect::<Vec<_>>()))
         .collect::<Vec<_>>();
+    // The closed borders of the lights: a face that holds one is cut through it (WOR-3643).
+    let light_corners = host
+        .iter()
+        .filter(|&&face| lights.get(face) == Some(&true))
+        .flat_map(|&face| faces[face].iter().map(|&v| position(mesh, v).map(f64::to_bits)))
+        .collect::<HashSet<_>>();
+    let is_loop = |points: &[Vec3]| {
+        points.len() > 3 && points.first() == points.last() && points.iter().all(|p| light_corners.contains(&p.map(f64::to_bits)))
+    };
+    let light_loops = chain_points.iter().map(|points| is_loop(points)).collect::<Vec<_>>();
 
     let mut decal = decal.to_vec();
     decal.sort_unstable();
@@ -179,6 +194,13 @@ pub(super) fn cut_decal_faces(
             let cut = parts.iter().enumerate().find_map(|(i, &part)| {
                 cutter.cut_once(part, &chain_points[chain]).map(|other| (i, other))
             });
+            let through = |cutter: &mut Cutter| {
+                parts.iter().enumerate().find_map(|(i, &part)| {
+                    let line = cutter.line_through_loop(part, &chain_points[chain])?;
+                    cutter.cut_once(part, &line).map(|other| (i, other))
+                })
+            };
+            let cut = cut.or_else(|| light_loops[chain].then(|| through(&mut cutter)).flatten());
             match cut {
                 Some((i, other)) => {
                     let part = parts.remove(i);
@@ -283,6 +305,27 @@ impl<'a> Cutter<'a> {
         cut_runs(&polygon, &path, eps)
             .iter()
             .find_map(|run| self.cut_along(part, run, chain, normal, origin, eps))
+    }
+
+    /// The ends of a line across face `part` through the closed border `chain`,
+    /// when it lies in the face (`line_through`): no run of the chain cuts the
+    /// face then, but one cuts each of the two parts the line leaves.
+    fn line_through_loop(&self, part: usize, chain: &[Vec3]) -> Option<[Vec3; 2]> {
+        let points = self.faces[part].iter().map(|&v| self.position(v)).collect::<Vec<_>>();
+        let normal = newell_normal(&points);
+        if length(normal) == 0.0 {
+            return None;
+        }
+        let (origin, size) = (points[0], face_diameter(&points));
+        if chain.iter().any(|&p| dot(normal, sub(p, origin)).abs() > size) {
+            return None;
+        }
+        let (u, v) = plane_basis(normal);
+        let flat = |p: Vec3| [dot(sub(p, origin), u), dot(sub(p, origin), v)];
+        let polygon = points.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let path = chain.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let ends = line_through(&polygon, &path, ON_PLANE * size)?;
+        Some(ends.map(|[x, y]| add(origin, add(scale(u, x), scale(v, y)))))
     }
 
     /// The face corner at a boundary point, or `None` when the edge must be split there.

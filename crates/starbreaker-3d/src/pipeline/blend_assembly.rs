@@ -5156,6 +5156,7 @@ mod part_tree;
 mod face_zones;
 pub(crate) mod decal_host;
 mod decal_host_cut_path;
+mod decal_host_light;
 mod decal_host_lookup;
 pub(crate) mod decal_host_polygon;
 mod decal_host_split;

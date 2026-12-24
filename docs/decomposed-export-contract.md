@@ -956,7 +956,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   these triangles. The `.blend` writer joins the triangles of each part back
   into one polygon (`polygons.rs`, WOR-2582), so no needle triangle at a cut
   corner can flip under the decal offset; a part whose outline is not one
-  closed loop stays triangles.
+  closed loop stays triangles. A light (an opaque `Illum` that glows) whose
+  closed border lies inside one face meets no edge of it; that face is first cut
+  in two through the middle of the light, so the border then cuts the light out
+  and a copy of the surface beside it does not hide it (WOR-3643).
 - **Binding.** Per mesh object (per NMC node mesh in a hierarchy asset), each
   POM decal part takes the host triangle straight under it, as the add-on
   does. A part is the triangles the cut wrote for one polygon (a cut part, or
@@ -987,6 +990,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   part keeps its slot (WOR-3172). All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
   A degenerate host triangle binds nothing; the part keeps its slot.
+  So does a part whose host is a light when the copy would not look like the light on
+  more than half of the area over it: a UV more than 0.05 from the light's own (whole
+  repeats apart), or a vertex colour channel more than 0.05 of its range, if the light
+  reads vertex colours. A copy carries the values of one triangle to the corners of the part; a
+  ring that glows only along its middle would then be dark (WOR-3643).
 - **Painted markings under a relief face** (WOR-3323). A bound face is drawn as
   an opaque copy of its host, so it would hide a decal that paints its own
   colour between the two (`decal_paint.rs`). A relief decal is no such decal,
@@ -1062,7 +1070,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 13): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 14): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1079,10 +1087,13 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   larger share of the face (WOR-3553); value 10 one where lights, the markings of
   other nodes and markings 0.005 to 0.1 mm under the relief did not count (WOR-3597);
   value 11 one where the relief counted only from an alpha of one half (WOR-3629);
-  value 12 one where the nearest surface within the lift was the host, not the top one (WOR-3636).
+  value 12 one where the nearest surface within the lift was the host, not the top one (WOR-3636);
+  value 13 one that left a light inside a relief face under a copy of the surface
+  beside it, gave relief on a light a copy that did not look like it, and missed a border that
+  crosses a face just at a corner of it (WOR-3643).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 13, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 14, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
