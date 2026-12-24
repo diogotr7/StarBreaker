@@ -538,6 +538,50 @@ fn an_illum_relief_face_over_a_colour_decal_binds_no_host() {
     assert!(binds(0, 0.0095), "no relief bit: a decal with its own colour");
 }
 
+/// WOR-3538: an Illum relief decal without parallax (a seat stitch: a white
+/// `Diffuse`, all of its shape in the normal map) binds the surface under it. A
+/// decal with its own colour or a glow does not.
+#[test]
+fn an_illum_relief_face_without_parallax_binds_its_host() {
+    let splits = |attributes: &str| {
+        let xml = format!(
+            r#"<Material><SubMaterials><Material Name="host" Shader="HardSurface" Opacity="1"/><Material Name="stitch" Shader="Illum" Opacity="1" StringGenMask="%DECAL" {attributes}/><Material Name="glass" Shader="GlassPBR" Opacity="1"/></SubMaterials></Material>"#
+        );
+        let materials = Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap());
+        plan_split(&scene(), &materials, &[0, 0, 1, 2], 3, None).map(|plan| plan.split_slots)
+    };
+    assert_eq!(splits(r#"MtlFlags="536870912""#), Some(vec![(1, 0)]), "the relief bit");
+    assert_eq!(splits(""), None, "no relief bit: a colour decal");
+    assert_eq!(splits(r#"MtlFlags="536870912" Emissive="0,1,0""#), None, "a glow");
+}
+
+/// WOR-3538: a relief decal without parallax is no painted marking, so relief
+/// over it keeps its host; over a marking it has no host itself.
+#[test]
+fn an_illum_relief_decal_without_parallax_follows_the_painted_markings_rule() {
+    // Slot 1 is the upper decal (z = 0.01), slot 3 the lower one (z = 0.0095).
+    let upper_binds = |upper: &str, lower: &str| {
+        let (mesh, _) = colour_decal_scene([0.0095; 3], ("MeshDecal", ""), ("MeshDecal", POM));
+        let decal = |name: &str, attributes: &str| {
+            format!(r#"<Material Name="{name}" Opacity="1" {attributes}><Textures><Texture Map="TexSlot1" File="{name}.tif"/></Textures></Material>"#)
+        };
+        let xml = format!(
+            r#"<Material><SubMaterials><Material Name="host" Shader="HardSurface" Opacity="1"/>{}<Material Name="glass" Shader="GlassPBR" Opacity="1"/>{}</SubMaterials></Material>"#,
+            decal("upper", upper),
+            decal("lower", lower),
+        );
+        let mut materials = Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap());
+        materials.as_mut().unwrap().materials[3].decal_alpha = alpha_map(|_, _| 255);
+        plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.contains(&(1, 0))
+    };
+    const STITCH: &str = r#"Shader="Illum" MtlFlags="536870912" StringGenMask="%DECAL""#;
+    const PRINT: &str = r#"Shader="Illum" StringGenMask="%DECAL""#;
+    const RELIEF: &str = r#"Shader="MeshDecal" StringGenMask="%PARALLAX_OCCLUSION_MAPPING""#;
+    assert!(!upper_binds(STITCH, PRINT), "a stitch over a marking");
+    assert!(!upper_binds(RELIEF, PRINT), "relief over a marking");
+    assert!(upper_binds(RELIEF, STITCH), "relief over a stitch");
+}
+
 /// WOR-3323: only paint that the relief covers counts. A vent in the empty
 /// middle of a painted ring keeps its host, and so does one over dirt streaks.
 #[test]

@@ -46,6 +46,7 @@ use super::nearest_triangle::TriangleTree;
 use super::polygons::Polygons;
 use super::uv_to_blender;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
+use crate::shader_graph::relief_decal::is_relief_multiply;
 use crate::types::Mesh;
 
 /// The mesh ID property: per mesh slot, the host slot of a split slot, or -1.
@@ -58,12 +59,13 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
 /// 10 since a host far below the centre of a face gives way to the surface of the
-/// larger share of the face (WOR-3553); 9 is the value of WOR-3538. Value 8: the host just above a face, and the marking under such a host, are looked
-/// up within the 5 mm lift of a large hull, not 1 mm, and a host more than 1 mm
-/// above must be the surface of the larger share of the face (WOR-3532). Value 7: an
-/// Illum relief decal follows the paint rule of value 4 (WOR-3528). Value 6: a
-/// relief decal with a tint mask does too (WOR-3402). Value 5: a name from the
-/// palette is a painted marking (WOR-3494).
+/// larger share of the face (WOR-3553). Value 9: an Illum relief decal without
+/// parallax takes a host (WOR-3538). Value 8: the host just above a face, and the
+/// marking under such a host, are looked up within the 5 mm lift of a large hull,
+/// not 1 mm, and a host more than 1 mm above must be the surface of the larger
+/// share of the face (WOR-3532). Value 7: an Illum relief decal follows the paint
+/// rule of value 4 (WOR-3528). Value 6: a relief decal with a tint mask does too
+/// (WOR-3402). Value 5: a name from the palette is a painted marking (WOR-3494).
 /// Value 4: a relief stamp over painted markings has no host, a surface just
 /// above a face can be its host and a NoDraw surface cannot (WOR-3323). Value 3:
 /// an opaque Illum surface is a host and the nearest host has a distance limit
@@ -88,7 +90,7 @@ pub(crate) const DECAL_TANGENT_LAYER: &str = "starbreaker_decal_tangent";
 pub(crate) enum SlotRole {
     /// A surface a deferred decal draws over: it writes the G-buffer.
     Host,
-    /// A relief-only POM decal.
+    /// A POM decal, or an Illum relief decal without parallax (WOR-3538).
     PomDecal,
     /// Neither: another decal, a forward-drawn (transparent) surface that
     /// writes no G-buffer and never takes a deferred decal (WOR-2488), or a
@@ -97,7 +99,9 @@ pub(crate) enum SlotRole {
 }
 
 /// The role of a submaterial. A MeshDecal with POM is a POM decal, and so is
-/// an Illum with both the DECAL and POM tokens (the add-on binds that too).
+/// an Illum with both the DECAL and POM tokens (the add-on binds that too). An
+/// Illum relief decal needs no parallax: its shape can be in the normal map
+/// alone, so only a copy of its host can show it (WOR-3538).
 /// The other decal families and the forward-drawn families (the add-on's
 /// `FORWARD_TRANSPARENT_FAMILIES`) are neither, and so is an Illum that blends
 /// with what is behind it (a decal, a glow card, an opacity below 1); an opaque
@@ -108,6 +112,7 @@ pub(crate) fn submaterial_role(sub: &SubMaterial) -> SlotRole {
     match sub.shader_family() {
         ShaderFamily::MeshDecal if mask.has_parallax_occlusion_mapping => SlotRole::PomDecal,
         ShaderFamily::Illum if mask.has_decal && mask.has_parallax_occlusion_mapping => SlotRole::PomDecal,
+        ShaderFamily::Illum if is_relief_multiply(sub) => SlotRole::PomDecal,
         ShaderFamily::Illum if !sub.draws_blended() => SlotRole::Host,
         ShaderFamily::MeshDecal
         | ShaderFamily::Illum

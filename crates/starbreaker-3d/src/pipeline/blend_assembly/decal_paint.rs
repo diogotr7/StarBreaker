@@ -17,12 +17,13 @@ use std::sync::Arc;
 use starbreaker_p4k::MappedP4k;
 
 use super::decal_host::{face_values, plane_barycentric};
-use super::decal_host_lookup::{is_colour_decal, is_relief_only, surface_at};
+use super::decal_host_lookup::{is_colour_decal, surface_at};
 use super::decal_host_polygon::{add, cross, dot, face_size, length, newell_normal, scale, sub, Vec3};
 use super::nearest_triangle::TriangleTree;
 use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::{MtlFile, SubMaterial};
 use crate::pipeline::textures::load_rgba_up_to;
+use crate::shader_graph::relief_decal::is_relief_multiply;
 use crate::types::Mesh;
 
 /// The largest side of the mip that is read: enough to find a painted stripe
@@ -125,7 +126,7 @@ pub(super) fn load_decal_alpha(p4k: &MappedP4k, cache: &mut DecalAlphaCache, mes
         ids.retain(|&id| mtl.materials.get(id).is_some_and(test));
         ids
     };
-    let (relief, colour) = (drawn(mtl, is_relief_only), drawn(mtl, is_colour_decal));
+    let (relief, colour) = (drawn(mtl, is_relief_multiply), drawn(mtl, is_colour_decal));
     if relief.is_empty() || colour.is_empty() {
         return;
     }
@@ -177,7 +178,7 @@ pub(super) fn faces_over_paint(
     let faces_where = |test: &dyn Fn(&SubMaterial) -> bool| {
         (0..subs.len()).filter(|&face| subs[face].is_some_and(test)).collect::<Vec<_>>()
     };
-    let relief = faces_where(&is_relief_only);
+    let relief = faces_where(&is_relief_multiply);
     let markings = faces_where(&|sub| {
         is_colour_decal(sub)
             && (is_palette_stencil(sub) || sub.decal_alpha.as_ref().is_some_and(|alpha| alpha.is_marking()))

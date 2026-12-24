@@ -905,7 +905,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 
 - **Roles.** A POM decal slot is a MeshDecal with
   `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
-  `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
+  `PARALLAX_OCCLUSION_MAPPING`. An Illum relief decal without parallax counts as
+  one too (WOR-3538): it has `DECAL` and the `MtlFlags` bit 0x20000000, and no
+  colour art and no emissive colour (`shader_graph/relief_decal.rs`). A host slot is any other family except
   MeshDecal, GlassPBR, Hologram, HologramCIG, Shield_Holo, UIMesh and NoDraw
   (unknown families are hosts). A NoDraw surface is never drawn, so a decal
   bound to it would vanish (WOR-3239). An Illum is a host when its pass
@@ -955,7 +957,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   A degenerate host triangle binds nothing; the part keeps its slot.
 - **Painted markings under a relief face** (WOR-3323). A bound face is drawn as
   an opaque copy of its host, so it would hide a decal that paints its own
-  colour between the two (`decal_paint.rs`). Such a decal counts where its
+  colour between the two (`decal_paint.rs`). A relief decal is no such decal,
+  also without parallax (WOR-3538). Such a decal counts where its
   `TexSlot1` alpha is at least one half, and only when most of its visible
   texels are nearly opaque (dirt streaks are not); a decal with no `TexSlot1`
   file, or a `TexMod` on it, does not count. A stencil decal that names
@@ -1028,8 +1031,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   Illum relief decals out of it (WOR-3528); value 7 one with a 1 mm limit, not
   5 mm, for the host above a face and the marking under such a host, and so
   without the area test of a host more than 1 mm above (WOR-3532); value 8 one
+  that gave Illum relief decals without parallax no host (WOR-3538); value 9 one
   that kept a host far below the centre of a face when another surface has the
-  larger share of the face (WOR-3553); value 9 is that of WOR-3538.
+  larger share of the face (WOR-3553).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
   not 10, or (with game tangents) no `starbreaker_decal_tangent`, is written again.

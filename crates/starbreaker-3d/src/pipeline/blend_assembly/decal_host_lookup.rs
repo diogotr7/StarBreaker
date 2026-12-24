@@ -3,8 +3,8 @@
 //!
 //! - [`host_under`]: the host triangle a decal part takes; [`surface_at`]: the
 //!   host surface at one point.
-//! - [`is_relief_only`], [`is_colour_decal`]: the two decal kinds of WOR-3323
-//!   (`decal_paint`).
+//! - [`is_colour_decal`]: the decals that can be painted markings (`decal_paint`,
+//!   WOR-3323); the relief decals over them are those of `is_relief_multiply`.
 
 use std::collections::BTreeMap;
 
@@ -15,16 +15,10 @@ use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::SubMaterial;
 use crate::shader_graph::relief_decal::is_relief_multiply;
 
-/// True for a `MeshDecal` or Illum POM that carries only relief: the decals with
-/// a multiply overlay to fall back on. One without parallax takes no host at all,
-/// so it is not one of them.
-pub(super) fn is_relief_only(sub: &SubMaterial) -> bool {
-    is_relief_multiply(sub) && sub.decoded_string_gen_mask().has_parallax_occlusion_mapping
-}
-
-/// True for a decal that paints its own colour: any decal without parallax.
+/// True for a decal that paints its own colour: any decal without parallax that
+/// is not a relief decal (WOR-3538).
 pub(super) fn is_colour_decal(sub: &SubMaterial) -> bool {
-    sub.is_decal() && !sub.decoded_string_gen_mask().has_parallax_occlusion_mapping
+    sub.is_decal() && !sub.decoded_string_gen_mask().has_parallax_occlusion_mapping && !is_relief_multiply(sub)
 }
 
 /// The first triangle along `direction` within `reach` that faces `normal`,
