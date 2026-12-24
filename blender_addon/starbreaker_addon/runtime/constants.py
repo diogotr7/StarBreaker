@@ -394,3 +394,10 @@ SKIN_MEDIUM_MODIFIER = "StarBreaker Skin Medium"
 PROP_SKIN_MEDIUM_HOST = "starbreaker_skin_medium_host"  # on a source: the host's name
 # Deletes the faces of NoDraw slots at evaluation (runtime/importer/nodraw_faces.py, WOR-3495).
 NODRAW_FACES_MODIFIER = "StarBreaker NoDraw Faces"
+# Moves the panes of culled glass apart at evaluation (runtime/importer/glass_panes.py, WOR-3667).
+GLASS_PANES_MODIFIER = "StarBreaker Glass Panes"
+# Metres along the normal. A renderer limit, not game data: the game draws each pane with
+# CullMode = Back and needs no gap. The outer and the inner pane go opposite ways, so they end up
+# 1 mm apart. Cycles skips a gap under about 0.03 mm at 60 m, and the positions are rounded by
+# about 0.07 mm.
+GLASS_PANE_OFFSET = 0.0005

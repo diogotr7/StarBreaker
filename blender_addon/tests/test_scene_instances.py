@@ -141,6 +141,9 @@ def _load_orchestration() -> types.ModuleType:
     nodraw_faces_stub = types.ModuleType("sb_scene_test_runtime.importer.nodraw_faces")
     nodraw_faces_stub.hide_nodraw_faces = lambda obj: None
     sys.modules["sb_scene_test_runtime.importer.nodraw_faces"] = nodraw_faces_stub
+    glass_panes_stub = types.ModuleType("sb_scene_test_runtime.importer.glass_panes")
+    glass_panes_stub.separate_glass_panes = lambda obj: None
+    sys.modules["sb_scene_test_runtime.importer.glass_panes"] = glass_panes_stub
 
     types_stub = types.ModuleType("sb_scene_test_runtime.importer.types")
     types_stub.ImportedTemplate = type("ImportedTemplate", (), {})
