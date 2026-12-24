@@ -1776,10 +1776,11 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
   `palette_id` of the package root when the root has one, also when the part has no
   palette of its own.
 - An attached part without that flag and without a palette of its own carries the
-  `palette_id` of the package root when its material and the root's material name the
-  same `DefaultPalette`. If its material names another one, or none, `palette_id` is
-  `null`. It is also `null` on such a part of a docked craft: it does not compare with
-  the ship that carries the craft.
+  `palette_id` of the package root when it wears the same material file as the root
+  (full path, case ignored). On any other file `palette_id` is `null`, also when both
+  materials name the same `DefaultPalette`. It is also `null` on such a part of a
+  docked craft: it does not compare with the ship that carries the craft. The rule
+  comes from in-game pictures (WOR-3587), not from a read of the engine.
 - A wheel or tread from the vehicle's definition XML has no item of its own. It carries
   the `palette_id` of the package root only when its material and the root's material
   name the same `DefaultPalette`. If its material names another one, `palette_id` is
