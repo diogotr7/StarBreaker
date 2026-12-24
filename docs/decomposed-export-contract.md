@@ -582,6 +582,12 @@ clears a paint face at the same depth and stays below the other decals
 (WOR-3004, the Starfarer `dirt_decals`). A `MeshDecal` with `USE_DAMAGE_MAP`
 and no projection flag is not in the group.
 
+Two decal sheets of different materials that touch or cross in one plane of the
+same mesh (no gap over 0.08 mm) get different weights: the sheet of the later
+submaterial keeps its weight, the other goes down by 0.1 (WOR-3556, the two name
+sheets of the Zeus). A sheet is a connected set of faces of one material and
+goes down as a whole. No sheet is raised.
+
 `scene.blend` sets its own strength on each object (also in
 `starbreaker_decal_offset_strength`). The hull gets 5 mm, or 1 mm when the
 longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).

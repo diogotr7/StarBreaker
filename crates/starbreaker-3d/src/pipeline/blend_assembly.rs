@@ -105,10 +105,15 @@ impl MeshDataEntry {
     /// node (`mesh_parts_to_blend`, `mesh_to_blend_hierarchy`): each node then
     /// keeps its own space. An `InteriorFlat` mesh is baked to one space.
     fn new(mut mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
-        let node_objects = space != AssetSpace::InteriorFlat && nmc.as_ref().is_some_and(|nmc| !nmc.nodes.is_empty());
+        let node_objects = writes_node_objects(space, nmc.as_ref());
         let parts = decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, node_objects);
         Self { mesh, materials, nmc, space, parts }
     }
+}
+
+/// Whether an asset is written as one object per NMC node, each in its own space.
+fn writes_node_objects(space: AssetSpace, nmc: Option<&NodeMeshCombo>) -> bool {
+    space != AssetSpace::InteriorFlat && nmc.is_some_and(|nmc| !nmc.nodes.is_empty())
 }
 
 /// The space a mesh asset is written in for its scene placement.
@@ -938,27 +943,54 @@ fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -
     decal_face_indices
 }
 
-/// Offset weights for the vertices used only by plain `MeshDecal` faces.
-/// `is_plain` takes a material index of `mesh_with_decals`.
-fn plain_decal_weights(
+/// How the faces of a decal material are lifted.
+#[derive(Clone, Copy)]
+struct DecalLiftKind {
+    /// A plain `MeshDecal`: half the lift.
+    plain: bool,
+    /// A decal surface, which can lie in one plane with another
+    /// (`decal_sheets`); an opaque surface with a stencil is not one.
+    sheet: bool,
+}
+
+/// Offset weights of the decal vertices that do not get the full lift: those of
+/// plain `MeshDecal` faces, and those of a sheet that lies in one plane with a
+/// later one (`decal_sheets`). A vertex of several faces takes the highest.
+/// `kind` takes a material index of `mesh_with_decals`.
+fn decal_lift_weights(
     mesh: &Mesh,
     mesh_with_decals: &MeshWithDecals,
-    is_plain: impl Fn(usize) -> bool,
+    kind: impl Fn(usize) -> DecalLiftKind,
+    node_objects: bool,
 ) -> HashMap<usize, f32> {
-    let vertices_where = |plain: bool| -> HashSet<usize> {
+    let mut faces = Vec::new();
+    for material in &mesh_with_decals.decal_materials {
         let mut selected = mesh_with_decals.clone();
-        selected.decal_materials.retain(|material| is_plain(material.material_index) == plain);
-        decal_face_indices_for_mesh(mesh, &selected)
-            .into_iter()
-            .flat_map(|face| mesh.indices.iter().skip(face * 3).take(3))
-            .map(|&vertex| vertex as usize)
-            .collect()
-    };
-    let full = vertices_where(false);
-    vertices_where(true)
-        .difference(&full)
-        .map(|&vertex| (vertex, PLAIN_DECAL_OFFSET_WEIGHT))
-        .collect()
+        selected.decal_materials.retain(|other| other.material_index == material.material_index);
+        let kind = kind(material.material_index);
+        faces.extend(decal_face_indices_for_mesh(mesh, &selected).into_iter().map(|face| (face, material.material_index, kind)));
+    }
+    // Two submaterials of one name both select the faces of that name.
+    faces.sort_by_key(|&(face, material, _)| (face, material));
+    faces.dedup_by_key(|&mut (face, _, _)| face);
+    let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
+    let sheets = faces
+        .iter()
+        .filter(|(_, _, kind)| kind.sheet)
+        .map(|&(face, material, kind)| decal_sheets::DecalFace { face, material, node: nodes[face], plain: kind.plain })
+        .collect::<Vec<_>>();
+    let steps = decal_sheets::sheet_steps(mesh, &sheets);
+    let mut weights: HashMap<usize, f32> = HashMap::new();
+    for (face, _, kind) in faces {
+        let lift = if kind.plain { PLAIN_DECAL_OFFSET_WEIGHT } else { 1.0 };
+        let weight = lift - steps.get(&face).map_or(0.0, |&steps| steps as f32 * decal_sheets::SHEET_STEP_WEIGHT);
+        for &vertex in &mesh.indices[face * 3..face * 3 + 3] {
+            let highest = weights.entry(vertex as usize).or_insert(weight);
+            *highest = highest.max(weight);
+        }
+    }
+    weights.retain(|_, weight| *weight < 1.0);
+    weights
 }
 
 /// Convert `DecomposedInput` into a decomposed export with individual `.blend` files.
@@ -1313,12 +1345,15 @@ pub fn write_decomposed_export_blend(
                     3, // verts_per_face for triangles
                 ) {
                     if let Some(mtl) = &mesh_entry.materials {
-                        let plain = |index: usize| {
-                            mtl.materials
+                        let kind = |index: usize| DecalLiftKind {
+                            plain: mtl
+                                .materials
                                 .get(index)
-                                .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask))
+                                .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
+                            sheet: mtl.materials.get(index).is_some_and(|sub| sub.is_decal()),
                         };
-                        let weights = plain_decal_weights(&mesh_entry.mesh, &mesh_with_decals, plain);
+                        let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
+                        let weights = decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects);
                         for group in &mut vgroups.vertex_groups {
                             group.weights.clone_from(&weights);
                         }
@@ -5125,12 +5160,15 @@ mod decal_host_lookup;
 mod decal_host_polygon;
 mod decal_host_split;
 pub(crate) mod decal_paint;
+mod decal_sheets;
 mod polygons;
 mod nearest_triangle;
 #[cfg(test)]
 mod tests_decal_host;
 #[cfg(test)]
 mod tests_decal_host_split;
+#[cfg(test)]
+mod tests_decal_sheets;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;
