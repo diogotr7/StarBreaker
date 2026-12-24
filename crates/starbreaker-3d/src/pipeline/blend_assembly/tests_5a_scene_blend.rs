@@ -2117,7 +2117,7 @@ fn test_create_scene_blend_resolves_parent_mesh_object_by_its_source_name() {
         source_object_name: source_name.to_string(),
         name: scene_name.to_string(),
         mesh_name: format!("{scene_name}_data"),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
