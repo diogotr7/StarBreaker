@@ -8,9 +8,12 @@
 //! * [`drawn_in_owner_frame`]: `EntityComponentLightGroup@helper` names the hull
 //!   node a light group belongs to. The frame in which the groups stand at those
 //!   nodes is the frame of the container.
-//! * [`stands_at_part_origin`]: a bone at the origin of the hull part it hangs on
+//! * [`part_with_origin_at`]: a bone at the origin of the hull part it hangs on
 //!   keeps its container, whatever the groups say. The brushes are drawn from
 //!   the origin of that part: in the ship's frame they leave their sockets.
+//! * [`seat_groups_of_other_parts`]: in such a container only the group of that
+//!   part is drawn in the bone's frame. A group at the node of another part
+//!   stands there in the ship's frame, with the brushes its lights drive.
 //! * [`seat_linked_brushes`]: a brush in such a container can still be drawn in
 //!   the bone's frame. The lights that drive it (`GeomLink`) show which of the
 //!   two it is.
@@ -20,8 +23,10 @@
 //! Checked on every LIVE vehicle container that hangs on a bone away from the
 //! origin (WOR-3574, 76 pairs): the groups of 69 stand in the bone's frame, those
 //! of 7 in the ship's, none is mixed. One of the 7, the MPUV-1T, has its bone at
-//! the origin of a part: 7 of its 8 lamps fit the hull better on the bone
-//! (WOR-3576). How the engine tells the frames apart is not known.
+//! the origin of a part: 7 of its 8 lamps and 20 of the 21 lights of that part fit
+//! the hull better on the bone (WOR-3576), its 11 other lights and the eighth lamp
+//! without it (WOR-3595). It is the only container of that kind, and its groups
+//! differ in no other field. How the engine tells the frames apart is not known.
 //!
 //! Port tables (WOR-3585, 474 pairs of hull and container): the table alone puts
 //! groups at their nodes in 4, the container alone in 35, both in 100. No node
@@ -35,6 +40,7 @@ use glam::{Mat4, Vec3};
 use super::interiors::{BONE_AT_ORIGIN_EPSILON, helper_node_name_matches};
 use super::nmc_bridge::{compute_nmc_world_transforms, mat4_from_array, mat4_to_array};
 use crate::nmc::NodeMeshCombo;
+use crate::socpak::transform_non_item_port_light;
 use crate::types::{InteriorMesh, InteriorPayload, LightAttachment, LightInfo};
 
 fn point(position: [f64; 3]) -> Vec3 {
@@ -47,33 +53,42 @@ pub(super) fn node_position(nmc: &NodeMeshCombo, name: &str) -> Option<Vec3> {
     Some(compute_nmc_world_transforms(nmc)[index].w_axis.truncate())
 }
 
-/// Whether the bone `name` stands at the origin of the hull node it hangs on.
-pub(super) fn stands_at_part_origin(hull: &NodeMeshCombo, name: &str) -> bool {
+/// Name of the hull node that the bone `name` hangs on, when the bone stands at
+/// the origin of that node.
+pub(super) fn part_with_origin_at<'a>(hull: &'a NodeMeshCombo, name: &str) -> Option<&'a str> {
     let world = compute_nmc_world_transforms(hull);
-    hull.nodes
-        .iter()
-        .position(|node| helper_node_name_matches(&node.name, name))
-        .and_then(|bone| Some((world[bone], world.get(usize::from(hull.nodes[bone].parent_index?))?)))
-        .is_some_and(|(bone, part)| bone.w_axis.distance(part.w_axis) <= BONE_AT_ORIGIN_EPSILON)
+    let bone = hull.nodes.iter().position(|node| helper_node_name_matches(&node.name, name))?;
+    let part = usize::from(hull.nodes[bone].parent_index?);
+    (world[bone].w_axis.distance(world.get(part)?.w_axis) <= BONE_AT_ORIGIN_EPSILON)
+        .then(|| hull.nodes[part].name.as_str())
 }
 
-/// Origin of each light group and position of the hull node it names, for the
-/// lights whose group names a node of `hull`.
+/// Positions of the nodes of `hull` by lower-case name.
+fn node_positions(hull: &NodeMeshCombo) -> HashMap<String, Vec3> {
+    hull.nodes
+        .iter()
+        .zip(compute_nmc_world_transforms(hull))
+        .map(|(node, world)| (node.name.to_ascii_lowercase(), world.w_axis.truncate()))
+        .collect()
+}
+
+/// Origin of the group of `light` and position of the hull node it names.
+fn group_with_node<'a>(
+    light: &'a LightInfo,
+    nodes: &HashMap<String, Vec3>,
+) -> Option<(&'a LightAttachment, Vec3, Vec3)> {
+    let attachment = light.attachment.as_ref()?;
+    let node = nodes.get(&attachment.helper.as_ref()?.to_ascii_lowercase())?;
+    Some((attachment, point(attachment.group_position?), *node))
+}
+
+/// [`group_with_node`] of the lights whose group names a node of `hull`.
 fn groups_with_nodes<'a>(
     lights: &'a [LightInfo],
     hull: &NodeMeshCombo,
 ) -> impl Iterator<Item = (&'a LightAttachment, Vec3, Vec3)> {
-    let nodes: HashMap<String, Vec3> = hull
-        .nodes
-        .iter()
-        .zip(compute_nmc_world_transforms(hull))
-        .map(|(node, world)| (node.name.to_ascii_lowercase(), world.w_axis.truncate()))
-        .collect();
-    lights.iter().filter_map(move |light| {
-        let attachment = light.attachment.as_ref()?;
-        let node = nodes.get(&attachment.helper.as_ref()?.to_ascii_lowercase())?;
-        Some((attachment, point(attachment.group_position?), *node))
-    })
+    let nodes = node_positions(hull);
+    lights.iter().filter_map(move |light| group_with_node(light, &nodes))
 }
 
 /// Whether the item ports of a container put a light group at its helper node,
@@ -110,14 +125,38 @@ pub(super) fn drawn_in_owner_frame(lights: &[LightInfo], hull: &NodeMeshCombo, b
     in_owner_frame && !on_bone
 }
 
+/// For a container that stays on `bone`, which stands at the origin of `part`:
+/// take each light group that stands at the node of another part in the ship's
+/// frame off the bone, and with it the brushes that its lights drive.
+pub(super) fn seat_groups_of_other_parts(
+    payload: &mut InteriorPayload,
+    hull: &NodeMeshCombo,
+    part: &str,
+    bone: Mat4,
+    glow_node: impl FnMut(&str, &str) -> Option<Vec3>,
+) {
+    let nodes = node_positions(hull);
+    let off_bone = bone.inverse();
+    for light in &mut payload.lights {
+        let leaves = group_with_node(light, &nodes).is_some_and(|(attachment, origin, node)| {
+            origin.distance(node) <= BONE_AT_ORIGIN_EPSILON
+                && !attachment.helper.as_deref().is_some_and(|helper| helper.eq_ignore_ascii_case(part))
+        });
+        if leaves {
+            *light = transform_non_item_port_light(light.clone(), mat4_to_array(off_bone));
+        }
+    }
+    seat_linked_brushes(payload, off_bone, glow_node);
+}
+
 /// Mean distance from the glow nodes of `mesh` to the lights that drive them,
-/// with the brush as authored and with the brush under `bone`. The origin of the
+/// with the brush as authored and with the brush under `step`. The origin of the
 /// brush stands in only when no link names a node that its geometry has. `None`
 /// when no light drives the brush.
 fn link_distances(
     mesh: &InteriorMesh,
     lights: &[LightInfo],
-    bone: Mat4,
+    step: Mat4,
     glow_node: &mut impl FnMut(&str, &str) -> Option<Vec3>,
 ) -> Option<(f32, f32)> {
     let key = mesh.brush_key.as_deref()?;
@@ -131,29 +170,29 @@ fn link_distances(
         .collect();
     let any_node = driven.iter().any(|(_, node)| node.is_some());
     let transform = mat4_from_array(&mesh.transform);
-    let (mut as_authored, mut under_bone, mut count) = (0.0, 0.0, 0.0);
+    let (mut as_authored, mut with_step, mut count) = (0.0, 0.0, 0.0);
     for (light, node) in driven.into_iter().filter(|(_, node)| node.is_some() || !any_node) {
         let glow = transform.transform_point3(node.unwrap_or(Vec3::ZERO));
         as_authored += glow.distance(light);
-        under_bone += bone.transform_point3(glow).distance(light);
+        with_step += step.transform_point3(glow).distance(light);
         count += 1.0;
     }
-    (count > 0.0).then(|| (as_authored / count, under_bone / count))
+    (count > 0.0).then(|| (as_authored / count, with_step / count))
 }
 
-/// Move each brush that is drawn in the frame of `bone` into the frame of the
-/// container, which is the ship's: the frame that puts the glow nodes nearest to
-/// the lights that drive them wins. `glow_node` gives the position of a named
+/// Move each brush by `step`, from the other frame of the container (the bone's
+/// or the ship's) into the one its payload is in, when that puts its glow nodes
+/// nearer to the lights that drive them. `glow_node` gives the position of a named
 /// node in a geometry file. A brush that no light drives stays as authored.
 pub(super) fn seat_linked_brushes(
     payload: &mut InteriorPayload,
-    bone: Mat4,
+    step: Mat4,
     mut glow_node: impl FnMut(&str, &str) -> Option<Vec3>,
 ) {
     for mesh in &mut payload.meshes {
-        let distances = link_distances(mesh, &payload.lights, bone, &mut glow_node);
-        if distances.is_some_and(|(as_authored, under_bone)| under_bone < as_authored) {
-            mesh.transform = mat4_to_array(bone * mat4_from_array(&mesh.transform));
+        let distances = link_distances(mesh, &payload.lights, step, &mut glow_node);
+        if distances.is_some_and(|(as_authored, with_step)| with_step < as_authored) {
+            mesh.transform = mat4_to_array(step * mat4_from_array(&mesh.transform));
         }
     }
 }
@@ -272,14 +311,14 @@ mod tests {
             bone.bone_to_world = node(name, local).bone_to_world;
             hull.nodes.push(bone);
         }
-        assert!(stands_at_part_origin(&hull, "at_part"));
-        assert!(!stands_at_part_origin(&hull, "beside"));
-        assert!(!stands_at_part_origin(&hull, "Body"), "it hangs on no part");
-        assert!(!stands_at_part_origin(&hull, "no_such_node"));
+        assert_eq!(part_with_origin_at(&hull, "at_part"), Some("Body"));
+        assert_eq!(part_with_origin_at(&hull, "beside"), None);
+        assert_eq!(part_with_origin_at(&hull, "Body"), None, "it hangs on no part");
+        assert_eq!(part_with_origin_at(&hull, "no_such_node"), None);
     }
 
-    /// Where the brush `soc#0` ends up when `lights` drive it.
-    fn seated(authored: Vec3, lights: Vec<LightInfo>, glow: Option<Vec3>) -> Vec3 {
+    /// A container with `lights` and the brush `soc#0` at `authored`.
+    fn lamp_payload(authored: Vec3, lights: Vec<LightInfo>) -> InteriorPayload {
         let mut payload = light_only_payload("container", [0.0; 3]);
         payload.lights = lights;
         payload.meshes.push(InteriorMesh {
@@ -294,6 +333,12 @@ mod tests {
             entity: Default::default(),
             brush_key: Some("soc#0".into()),
         });
+        payload
+    }
+
+    /// Where the brush `soc#0` ends up when `lights` drive it.
+    fn seated(authored: Vec3, lights: Vec<LightInfo>, glow: Option<Vec3>) -> Vec3 {
+        let mut payload = lamp_payload(authored, lights);
         seat_linked_brushes(&mut payload, Mat4::from_translation(BONE), |_, _| glow);
         mat4_from_array(&payload.meshes[0].transform).w_axis.truncate()
     }
@@ -314,6 +359,31 @@ mod tests {
         assert_eq!(seated(authored, vec![under_bone], Some(glow)), BONE + authored);
         let as_authored = driving(authored + glow, Some("glow_a"));
         assert_eq!(seated(authored, vec![as_authored], Some(glow)), authored);
+    }
+
+    #[test]
+    fn only_groups_at_the_nodes_of_other_parts_leave_the_bone() {
+        let mut hull = hull();
+        hull.nodes.push(node("Body", BONE));
+        let nose = Vec3::new(-3.0, 1.0, 0.0);
+        let bone = Mat4::from_rotation_translation(glam::Quat::from_rotation_z(0.5), BONE);
+        let seat = |helper: &str, origin: Vec3| {
+            let mut lamp = grouped("a", helper, origin);
+            lamp.geom_link_brush_key = Some("soc#0".into());
+            let brush = origin + Vec3::X;
+            let mut payload = lamp_payload(brush, vec![lamp]);
+            seat_groups_of_other_parts(&mut payload, &hull, "Body", bone, |_, _| None);
+            let mesh = bone * mat4_from_array(&payload.meshes[0].transform);
+            let light = bone.transform_point3(point(payload.lights[0].position));
+            assert!(light.distance(mesh.w_axis.truncate()) < 1e-4, "the lamp goes with its light");
+            (light, bone.transform_point3(brush))
+        };
+        let (light, _) = seat("lamp_l", nose);
+        assert!(light.distance(nose + Vec3::X) < 1e-4, "it stands in the ship's frame: {light}");
+        for (helper, origin) in [("body", BONE), ("lamp_l", nose + Vec3::Y), ("no_such_node", nose)] {
+            let (light, on_bone) = seat(helper, origin);
+            assert!(light.distance(on_bone) < 1e-4, "{helper} stays on the bone: {light}");
+        }
     }
 
     #[test]
@@ -347,14 +417,45 @@ mod tests {
         (loaded, index)
     }
 
-    /// Live data (skips without `Data.p4k`): the light groups of the MPUV-1T stand
-    /// at their nodes in the ship's frame, but its lamps fit the hull on the bone.
+    /// Live data (skips without `Data.p4k`): the container of the MPUV-1T hangs on
+    /// its bone with the lights of the `Body` group and the lamps, but the other
+    /// groups and the lamp of the nose stand at their places in the ship's frame.
     #[test]
-    fn live_mpuv_1t_lamps_stay_on_their_bone() {
+    fn live_mpuv_1t_nose_lights_leave_the_bone_and_body_lights_stay() {
         let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
         let (loaded, index) = live_container(&p4k, ".ARGO_MPUV_1T", "base_ext_lg");
-        let parent = loaded.containers[index].parent_node_name.as_deref();
-        assert_eq!(parent, Some("hardpoint_lights_ext"));
+        let container = &loaded.containers[index];
+        assert_eq!(container.parent_node_name.as_deref(), Some("hardpoint_lights_ext"));
+        let identity = mat4_to_array(Mat4::IDENTITY);
+        assert_eq!(container.container_transform, identity);
+        let path = r"ObjectContainers\Ships\ARGO\MPUV_1T\base_ext_lg.socpak";
+        let authored = crate::socpak::load_interior_from_socpak(&p4k, path, identity, identity, &[]).unwrap();
+        // `hardpoint_lights_ext` stands at the origin of `Body`.
+        let bone = Vec3::new(0.0, 0.32719, 0.77387);
+        let left_bone = |step: Vec3, what: &str| {
+            assert!(step.length() < 1e-4 || (step + bone).length() < 1e-3, "{what}: {step}");
+            step.length() > 0.1
+        };
+        let (mut at_nose, mut on_body) = (0, 0);
+        assert_eq!(container.lights.len(), authored.lights.len());
+        for (placed, authored) in container.lights.iter().zip(&authored.lights) {
+            let helper = authored.attachment.as_ref().and_then(|a| a.helper.as_deref()).unwrap();
+            let left = left_bone(point(placed.position) - point(authored.position), &authored.name);
+            assert_eq!(left, helper != "Body", "{} of {helper}", authored.name);
+            if left { at_nose += 1 } else { on_body += 1 }
+        }
+        assert_eq!((at_nose, on_body), (11, 21));
+        let mut left_lamps = Vec::new();
+        for placement in &container.placements {
+            let Some(key) = placement.identity.brush_key.as_deref() else { continue };
+            let mesh = authored.meshes.iter().find(|mesh| mesh.brush_key.as_deref() == Some(key)).unwrap();
+            let origin = |m: &[[f32; 4]; 4]| mat4_from_array(m).w_axis.truncate();
+            if left_bone(origin(&placement.transform) - origin(&mesh.transform), key) {
+                left_lamps.push(loaded.unique_cgfs[placement.mesh_index].name.to_ascii_lowercase());
+            }
+        }
+        assert_eq!(left_lamps.len(), 1, "{left_lamps:?}");
+        assert!(left_lamps[0].contains("nosebottom"), "{left_lamps:?}");
     }
 
     /// Live data (skips without `Data.p4k`): the L-22 lamp container is drawn in
@@ -405,12 +506,12 @@ mod tests {
     }
 
     /// Live data (skips without `Data.p4k`): the port table of the MPUV-1T lamps
-    /// is 12 m beside the ship, so the lights stay with the lamps.
+    /// is 12 m beside the ship, so it places no light.
     #[test]
-    fn live_mpuv_1t_lights_stay_with_their_lamps() {
+    fn live_mpuv_1t_lights_do_not_go_to_their_ports() {
         let file = r"ObjectContainers\Ships\ARGO\MPUV_1T\base_ext_lg.socpak";
         let Some(moves) = live_ported_light_moves(".ARGO_MPUV_1T", file) else { return };
-        assert!(!moves.is_empty() && moves.iter().all(|step| *step == 0.0), "{moves:?}");
+        assert!(!moves.is_empty() && moves.iter().all(|step| *step < 1.0), "{moves:?}");
     }
 
     /// Live data (skips without `Data.p4k`): the light groups of the Lightning F8

@@ -10,7 +10,7 @@
 //! Placements carry their container entity identity and links, and containers
 //! their proximity sensors (resolved in `interior_entities.rs`) and lossless
 //! authored projector metadata, separate from renderable placements. A container that
-//! is drawn in the ship's frame does not hang on its bone, and item
+//! is drawn in the ship's frame, or a light group in it, does not hang on its bone, and item
 //! ports place the lights of a container only when they fit the hull (`container_frame.rs`).
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
@@ -179,15 +179,20 @@ pub(crate) fn load_interiors(
         // placed already, so it does not hang on that bone, and its linked item
         // ports (loaded again for this) are in the ship's frame too.
         let mut unused_bone = None;
+        // Or the bone at the origin of a hull part, whose container only partly
+        // hangs on it, with the hull and the name of that part.
+        let mut part_bone = None;
         let tree = load(reference_candidates).and_then(|tree| {
-            unused_bone = helper_transform.filter(|bone| {
-                bone.w_axis.truncate().length() > BONE_AT_ORIGIN_EPSILON
-                    && tree.first().zip(root_nmc.as_ref()).is_some_and(|(root, hull)| {
-                        let name = container.bone_name.as_deref().unwrap_or_default();
-                        !container_frame::stands_at_part_origin(hull, name)
-                            && container_frame::drawn_in_owner_frame(&root.lights, hull, *bone)
-                    })
-            });
+            if let (Some(bone), Some(root), Some(hull)) = (*helper_transform, tree.first(), root_nmc.as_ref())
+                && bone.w_axis.truncate().length() > BONE_AT_ORIGIN_EPSILON
+                && container_frame::drawn_in_owner_frame(&root.lights, hull, bone)
+            {
+                let name = container.bone_name.as_deref().unwrap_or_default();
+                match container_frame::part_with_origin_at(hull, name) {
+                    Some(part) => part_bone = Some((bone, hull, part)),
+                    None => unused_bone = Some(bone),
+                }
+            }
             if unused_bone.is_some() { load(&[mat4_to_array(glam::Mat4::IDENTITY)]) } else { Ok(tree) }
         });
         match tree {
@@ -199,12 +204,16 @@ pub(crate) fn load_interiors(
                     parent_node_name.clone().filter(|_| hangs_on_bone),
                     true,
                 );
+                let glow_node = |cgf_path: &str, node: &str| {
+                    container_frame::node_position(&load_nmc_for_cgf(p4k, cgf_path)?, node)
+                };
                 if let (Some(bone), Some(root)) = (unused_bone, tree_payloads.first_mut()) {
                     log::info!("'{}' is drawn in the ship's frame, not at its bone", container.file_name);
-                    container_frame::seat_linked_brushes(root, bone, |cgf_path, node| {
-                        let nmc = load_nmc_for_cgf(p4k, cgf_path)?;
-                        container_frame::node_position(&nmc, node)
-                    });
+                    container_frame::seat_linked_brushes(root, bone, glow_node);
+                }
+                if let (Some((bone, hull, part)), Some(root)) = (part_bone, tree_payloads.first_mut()) {
+                    log::info!("only the lights of '{part}' in '{}' hang on its bone", container.file_name);
+                    container_frame::seat_groups_of_other_parts(root, hull, part, bone, glow_node);
                 }
                 // Only the container authored directly on the entity: its item ports are
                 // in that entity's frame, and only when they fit its hull nodes. All other

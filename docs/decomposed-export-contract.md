@@ -1065,7 +1065,12 @@ A container of the root entity that names a bone but is drawn in the ship's
 frame is exported without a parent, so its `container_transform` is in the
 ship's frame. It is one when its light groups stand at their
 `EntityComponentLightGroup@helper` hull nodes without the bone, unless the bone
-is at the origin of the hull part it hangs on (WOR-3576).
+is at the origin of the hull part it hangs on (WOR-3576). Then the container
+keeps its bone, but each light group that stands at the `helper` node of another
+part is placed there, in the ship's frame, with the lamps its lights drive
+(`GeomLink`): in the MPUV-1T the lights of the nose and the headlights, not those
+of the body (WOR-3595). Their positions in the container are written relative to
+the bone like the others.
 A missing or ambiguous helper leaves the light in its original container and
 emits a diagnostic; the exporter does not substitute the origin. Empty groups
 produce no fallback lights. The catalogue keeps all lights and their resolved
