@@ -117,7 +117,7 @@ class MaterialDefaultPaletteTests(unittest.TestCase):
         self.assertIsNone(default_palette_id(package))
         self.assertEqual(available_palette_ids(package), [])
 
-    def test_authored_default_does_not_change_existing_fallback(self) -> None:
+    def test_authored_default_is_not_the_fallback(self) -> None:
         regular_id = "palette/test_ship"
         default_id = "palette/default"
         package = types.SimpleNamespace(
@@ -127,7 +127,7 @@ class MaterialDefaultPaletteTests(unittest.TestCase):
             },
             scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=None)),
         )
-        self.assertEqual(default_palette_id(package), regular_id)
+        self.assertIsNone(default_palette_id(package))
         self.assertEqual(available_palette_ids(package), [regular_id])
 
     def test_missing_palette_takes_the_ship_paint_with_or_without_palette_default(self) -> None:
@@ -143,6 +143,48 @@ class MaterialDefaultPaletteTests(unittest.TestCase):
                 self.assertEqual(resolved_palette_id(package, "palette/other_hull_default", root_id), root_id)
         # A part that asks for palette/default itself keeps it.
         self.assertEqual(resolved_palette_id(package, "palette/default", root_id), "palette/default")
+
+    def _package(self, *ids: str, root: str | None, role: str | None = "no_palette_default"):
+        """A package with paints ``ids`` and, with ``role``, the exporter's "no palette" record."""
+        palettes = {i: PaletteRecord.from_value({"id": i, "source_name": i.split("/")[1]}) for i in ids}
+        if role is not None:
+            palettes["palette/default"] = PaletteRecord.from_value({"id": "palette/default", "role": role})
+        return types.SimpleNamespace(
+            palettes=palettes,
+            paints={},
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=root)),
+        )
+
+    def test_ship_with_no_palette_takes_the_no_palette_record(self) -> None:
+        """WOR-3118: never the first paint by name (the Nova took Badlands tan)."""
+        package = self._package("palette/nova_badlands_tan", root=None)
+        self.assertEqual(default_palette_id(package), "palette/default")
+        self.assertEqual(resolved_palette_id(package, None), "palette/default")
+        self.assertEqual(resolved_palette_id(package, "paint/nova_ember_storm"), "palette/default")
+
+    def test_paint_with_no_palette_keeps_the_palette_of_its_ship(self) -> None:
+        root_id = "palette/cutlass_black"
+        package = self._package("palette/a_gimbal", root_id, root=root_id)
+        self.assertEqual(default_palette_id(package), root_id)
+        self.assertEqual(resolved_palette_id(package, "paint/cutlass_cypress"), root_id)
+        self.assertEqual(resolved_palette_id(package, None), root_id)
+
+    def test_no_palette_record_is_available_by_exact_id_only(self) -> None:
+        root_id = "palette/test_ship"
+        package = self._package(root_id, root=root_id)
+        self.assertEqual(available_palette_ids(package), [root_id])
+        self.assertEqual(resolved_palette_id(package, "palette/default", root_id), "palette/default")
+        self.assertEqual(resolved_palette_id(package, "palette/other_hull_default", root_id), root_id)
+
+    def test_no_palette_record_is_found_by_role_and_not_by_id(self) -> None:
+        package = self._package("palette/a_paint", root=None, role=None)
+        package.palettes["palette/z"] = PaletteRecord.from_value({"id": "palette/z", "role": "no_palette_default"})
+        self.assertEqual(default_palette_id(package), "palette/z")
+
+    def test_old_package_with_no_such_record_gets_no_guessed_paint(self) -> None:
+        package = self._package("palette/nova_badlands_tan", root=None, role=None)
+        self.assertIsNone(default_palette_id(package))
+        self.assertIsNone(resolved_palette_id(package, "paint/nova_ember_storm"))
 
     def test_one_word_livery_stays_an_alias(self) -> None:
         ids = ("palette/test_ship", "palette/delta")
@@ -169,9 +211,9 @@ class PaletteTests(unittest.TestCase):
         self.assertIn("palette/argo_mole", available_palette_ids(package))
         self.assertIn("palette/default", available_livery_ids(package))
 
-    def test_default_palette_prefers_explicit_default(self) -> None:
+    def test_default_palette_is_the_root_palette(self) -> None:
         package = PackageBundle.load(ARGO_SCENE)
-        self.assertEqual(default_palette_id(package), "palette/default")
+        self.assertEqual(default_palette_id(package), "palette/argo_mole")
 
     def test_livery_matching_uses_entity_and_sidecar_identity(self) -> None:
         package = PackageBundle.load(ARGO_SCENE)

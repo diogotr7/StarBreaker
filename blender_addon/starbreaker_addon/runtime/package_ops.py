@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterable
 import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
-from ..palette import available_palette_ids, palette_id_for_livery_instance, resolved_palette_id
+from ..palette import available_palette_ids, is_no_palette_id, palette_id_for_livery_instance, resolved_palette_id
 from .skybox_world import apply_package_world
 from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
@@ -377,6 +377,9 @@ def iter_refresh_materials_for_package_root(
     from .importer import PackageImporter
 
     package = _load_package_from_root(package_root)
+    if palette_id is not None and is_no_palette_id(package, palette_id):
+        # The ship has no paint to put on every part: each keeps its own (WOR-3118).
+        palette_id = None
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     applied = 0
     needs_view_layer_update = False

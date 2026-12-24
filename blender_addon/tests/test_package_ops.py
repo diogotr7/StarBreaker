@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import sys
@@ -243,6 +243,7 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
     palette_stub = types.ModuleType("sb_pkg_test_addon.palette")
     palette_stub.palette_id_for_livery_instance = lambda *args, **kwargs: None
     palette_stub.available_palette_ids = lambda package: sorted(package.palettes)
+    palette_stub.is_no_palette_id = lambda package, palette_id: palette_id == "palette/no_paint"
     palette_stub.resolved_palette_id = lambda package, requested, inherited: requested or inherited
     sys.modules["sb_pkg_test_addon.palette"] = palette_stub
 
@@ -539,6 +540,33 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(importer_stub.events, [("rebuild", "hull", "palette/test")])
         self.assertEqual(package_root["starbreaker_palette_id"], "palette/test")
         self.assertEqual(mesh["starbreaker_palette_id"], "palette/test")
+
+    def test_refresh_of_a_ship_with_no_paint_keeps_the_palette_of_each_part(self) -> None:
+        """WOR-3118: the Javelin has no palette, its hull material names one."""
+        package_root = FakeObject(
+            "StarBreaker AEGS Javelin",
+            starbreaker_package_root=True,
+            starbreaker_scene_path=str(FAKE_ROOT / "javelin/scene.json"),
+            starbreaker_palette_id="palette/no_paint",
+        )
+        hull = FakeObject(
+            "hull", starbreaker_material_sidecar="hull.materials.json", starbreaker_palette_id="palette/hull"
+        )
+        hull.type = "MESH"
+        hull.data = FakeMeshData(FakeUVLayers(["UVMap"], active_index=-1))
+        hull.parent = package_root
+        package_root.children.append(hull)
+        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
+        importer_stub.events = []
+        with (
+            mock.patch.object(self.package_ops, "_suspend_heavy_viewports", lambda _context: nullcontext()),
+            mock.patch.object(self.package_ops, "_temporary_object_mode", lambda _context: nullcontext()),
+        ):
+            self.package_ops.refresh_materials_for_package_root(
+                types.SimpleNamespace(), package_root, "palette/no_paint"
+            )
+        self.assertEqual(importer_stub.events, [("rebuild", "hull", "palette/hull")])
+        self.assertEqual(hull["starbreaker_palette_id"], "palette/hull")
 
     def test_material_refresh_session_processes_meshes_incrementally(self) -> None:
         @contextmanager
