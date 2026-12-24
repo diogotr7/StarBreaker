@@ -1241,8 +1241,11 @@ pub(crate) fn light_proxy_model() -> String {
 pub struct InteriorMesh {
     /// Path to .cgf file in P4k (e.g., "objects/spaceships/ships/rsi/zeus/interior/...cgf").
     pub cgf_path: String,
-    /// Material path override (if any, from IncludedObjects material list).
+    /// Material path override authored on the entity, if any.
     pub material_path: Option<String>,
+    /// Material that a baked `.soc` placement names (`IncludedObject::material_index`).
+    /// Used only when the geometry's own material is not in the archive.
+    pub placed_material_path: Option<String>,
     /// 4×4 column-major transform matrix (f32, for glTF).
     pub transform: [[f32; 4]; 4],
     /// EntityClassGUID from CryXMLB — used to resolve geometry via DataCore

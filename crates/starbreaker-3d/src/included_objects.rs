@@ -25,6 +25,10 @@ pub struct IncludedObject {
     /// Two f64×3 vectors before the transform (purpose unknown — bone ref? bbox?).
     pub vector1: [f64; 3],
     pub vector2: [f64; 3],
+    /// Per-object index into [`IncludedObjects::material_paths`]: the u16 at object
+    /// offset +170 of the same trailing block. `None` as for the palette index.
+    /// Checked on LIVE by `examples/included_material_census.rs`.
+    pub material_index: Option<u16>,
     /// Per-object tint-palette index into [`IncludedObjects::tint_palette_paths`],
     /// decoded from the u16 at object offset +172 (within the `unknown3 == 0`
     /// trailing block). `None` when the object has no trailing block or the index
@@ -178,17 +182,19 @@ impl IncludedObjects {
                         "IncludedObjects: Type1 at offset {off}, cgf_index={id}, unknown1={unknown1:#x}, unknown2={unknown2:#x}, unknown3={unknown3:#x}{extra}"
                     );
 
-                    // The per-object tint-palette index lives in the trailing
-                    // block that is only present when unknown3 == 0: a u16 at
-                    // object offset +172. (The u16 at +170 is a separate flags
-                    // field whose values exceed the palette count, so it is not
-                    // the index.) 0xFFFF means "no palette override".
-                    let tint_palette_index = if unknown3 == 0 && off + 184 <= data.len() {
-                        let raw = read_u16_at(data, off + 172)?;
-                        (raw != 0xFFFF).then_some(raw)
-                    } else {
-                        None
+                    // The per-object material and tint-palette indices live in
+                    // the trailing block that is only present when
+                    // unknown3 == 0: a u16 at object offset +170 and one at
+                    // +172. 0xFFFF means "no override".
+                    let trailing_index = |at: usize| -> Result<Option<u16>, ParseError> {
+                        if unknown3 != 0 || off + 184 > data.len() {
+                            return Ok(None);
+                        }
+                        let raw = read_u16_at(data, off + at)?;
+                        Ok((raw != 0xFFFF).then_some(raw))
                     };
+                    let material_index = trailing_index(170)?;
+                    let tint_palette_index = trailing_index(172)?;
 
                     objects.push(IncludedObject {
                         cgf_index: id,
@@ -196,6 +202,7 @@ impl IncludedObjects {
                         transform,
                         vector1,
                         vector2,
+                        material_index,
                         tint_palette_index,
                     });
                     off = end;
@@ -418,6 +425,19 @@ mod tests {
         let data = make_test_chunk(0, 4);
         let io = IncludedObjects::from_bytes(&data).unwrap();
         assert_eq!(io.objects[0].tint_palette_index, Some(4));
+    }
+
+    #[test]
+    fn parse_per_object_material_index() {
+        // The per-object material index is the u16 at object offset +170.
+        let mut data = make_test_chunk(0, 4);
+        let object = data.len() - 184;
+        for (raw, expected) in [(3u16, Some(3)), (0xFFFF, None)] {
+            data[object + 170..object + 172].copy_from_slice(&raw.to_le_bytes());
+            let io = IncludedObjects::from_bytes(&data).unwrap();
+            assert_eq!(io.objects[0].material_index, expected);
+            assert_eq!(io.objects[0].tint_palette_index, Some(4));
+        }
     }
 
     #[test]

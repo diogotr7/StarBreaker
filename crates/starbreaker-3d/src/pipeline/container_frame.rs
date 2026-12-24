@@ -413,6 +413,7 @@ mod tests {
         payload.meshes.push(InteriorMesh {
             cgf_path: "objects/synthetic/lamp.cga".into(),
             material_path: None,
+            placed_material_path: None,
             transform: mat4_to_array(Mat4::from_translation(authored)),
             entity_class_guid: None,
             entity_class_name: None,

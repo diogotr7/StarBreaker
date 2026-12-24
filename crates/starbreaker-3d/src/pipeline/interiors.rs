@@ -854,7 +854,10 @@ pub(crate) fn build_interiors_from_payloads(
                 unique_cgfs.push(InteriorCgfEntry {
                     animation_controller: super::interior_entities::mesh_animation_controller(db, im),
                     cgf_path: cgf_path.clone(),
-                    material_path: mtl_path.clone().or_else(|| im.material_path.clone()),
+                    material_path: mtl_path
+                        .clone()
+                        .or_else(|| im.material_path.clone())
+                        .or_else(|| placed_material(p4k, &cgf_path, im.placed_material_path.as_deref())),
                     name,
                 });
                 Some(idx)
@@ -985,6 +988,26 @@ pub(crate) fn build_interiors_from_payloads(
         unique_cgfs,
         containers: container_data,
     }
+}
+
+/// The material of a baked placement, when the material that the geometry
+/// itself names is not in the archive (WOR-3558: the 600i Touring module names
+/// `ORIG_600i` with no folder, but the file is two folders up).
+fn placed_material(p4k: &MappedP4k, cgf_path: &str, placed: Option<&str>) -> Option<String> {
+    let placed = placed?;
+    let p4k_geom_path = datacore_path_to_p4k(cgf_path);
+    let own = crate::socpak::read_geometry_file(p4k, &p4k_geom_path)
+        .and_then(|bytes| mtl::extract_mtl_name(&bytes))
+        .map(|name| resolve_mtl_p4k_path(&name, &p4k_geom_path));
+    choose_placed_material(own.as_deref(), placed, |path| p4k.entry_case_insensitive(path).is_some())
+}
+
+fn choose_placed_material(
+    own: Option<&str>,
+    placed: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
+    (!own.is_some_and(exists)).then(|| placed.to_string())
 }
 
 fn is_metadata_only_geometry(p4k: &MappedP4k, cgf_path: &str, lod_level: u32) -> bool {
@@ -1694,6 +1717,7 @@ pub(crate) fn preload_interior_textures(
 pub(super) mod tests {
     use super::{
         apply_root_container_parenting, build_interiors_from_payloads, child_interior_parent_target,
+        choose_placed_material, resolve_mtl_p4k_path,
         compose_helper_relative_container_transform,
         inherit_colocated_ui_rotations,
         prune_colocated_standard_canvas_overlays,
@@ -1706,6 +1730,18 @@ pub(super) mod tests {
     };
     use crate::pipeline::nmc_bridge::mat4_from_array;
     use crate::types::{InteriorPlacement, UiBinding};
+
+    #[test]
+    fn placed_material_fills_in_only_for_geometry_without_its_own() {
+        let placed = "objects/ships/test/hull";
+        let archive = |path: &str| path == "Data\\Objects\\ships\\test\\hull.mtl";
+        // A bare name whose file is in a parent folder resolves next to the part, where it is not.
+        let bare = resolve_mtl_p4k_path("hull", "Data\\Objects\\ships\\test\\interior\\wall.cgf");
+        assert_eq!(choose_placed_material(Some(&bare), placed, archive).as_deref(), Some(placed));
+        assert_eq!(choose_placed_material(None, placed, archive).as_deref(), Some(placed));
+        let own = resolve_mtl_p4k_path("Objects/ships/test/hull", "Data\\x.cgf");
+        assert_eq!(choose_placed_material(Some(&own), placed, archive), None);
+    }
 
     /// Real-P4K regression: the transit-peripheral inline canvas override must
     /// flow through to an emitted `physical` UI binding. The Carrack in-lift

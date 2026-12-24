@@ -103,6 +103,7 @@ fn a_brush_key_reaches_the_placement_identity() {
     let mesh = InteriorMesh {
         cgf_path: "objects/synthetic/strip.cgf".into(),
         material_path: None,
+        placed_material_path: None,
         transform: glam::Mat4::IDENTITY.to_cols_array_2d(),
         entity_class_guid: None,
         entity_class_name: None,

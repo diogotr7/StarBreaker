@@ -1258,6 +1258,7 @@ fn push_item_port_mesh(
     meshes.push(InteriorMesh {
         cgf_path: String::new(),
         material_path: None,
+        placed_material_path: None,
         transform,
         entity_class_guid: None,
         entity_class_name: Some(entity_class_name),
@@ -1490,6 +1491,9 @@ fn included_objects_to_meshes(io: &IncludedObjects, brush_key_prefix: Option<&st
             Some(InteriorMesh {
                 cgf_path,
                 material_path: None,
+                placed_material_path: obj
+                    .material_index
+                    .and_then(|i| io.material_paths.get(i as usize).cloned()),
                 transform,
                 entity_class_guid: None,
                 entity_class_name: None,
@@ -1666,6 +1670,7 @@ fn process_entity_children(
             meshes.push(InteriorMesh {
                 cgf_path: geom_path,
                 material_path,
+                placed_material_path: None,
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
@@ -1680,6 +1685,7 @@ fn process_entity_children(
             meshes.push(InteriorMesh {
                 cgf_path: String::new(),
                 material_path,
+                placed_material_path: None,
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
@@ -2509,6 +2515,7 @@ mod tests {
         let mesh = |canvas: Option<&str>, x: f32, y: f32, z: f32| InteriorMesh {
             cgf_path: "test.cgf".into(),
             material_path: None,
+            placed_material_path: None,
             transform: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
@@ -2711,6 +2718,7 @@ mod tests {
                 transform: [[0.0; 3]; 4],
                 vector1: [0.0; 3],
                 vector2: [0.0; 3],
+                material_index: Some(0),
                 tint_palette_index: None,
             }],
         };
@@ -2720,6 +2728,8 @@ mod tests {
         assert_eq!(meshes.len(), 1);
         assert_eq!(meshes[0].cgf_path, "objects/props/toolbox.cgf");
         assert_eq!(meshes[0].material_path, None);
+        // The placement's own material is kept apart, for geometry without one.
+        assert_eq!(meshes[0].placed_material_path.as_deref(), Some("materials/container_default"));
     }
 
     #[test]
@@ -2889,6 +2899,7 @@ mod tests {
         let inside = InteriorMesh {
             cgf_path: String::new(),
             material_path: None,
+            placed_material_path: None,
             transform: glam::Mat4::from_translation(glam::Vec3::new(1.0, 2.0, 3.0))
                 .to_cols_array_2d(),
             entity_class_guid: None,
@@ -2902,6 +2913,7 @@ mod tests {
         let outside = InteriorMesh {
             cgf_path: String::new(),
             material_path: None,
+            placed_material_path: None,
             transform: glam::Mat4::from_translation(glam::Vec3::new(1.0, 53.0, 3.0))
                 .to_cols_array_2d(),
             entity_class_guid: None,
