@@ -108,11 +108,18 @@ def append(folder: Path) -> dict:
         box = bpy.data.objects.new("Box", None)
         chain = group("SB Decal Box", {"starbreaker_graph_emitter_version": 1})
         chain.nodes.new("ShaderNodeTexCoord").object = box  # of one package only
+        images = []
+        for name, path in (("SB One Texture", f"/{material_name}/Data/noise.png"), ("SB Other Texture", f"/Data/{material_name}.png")):
+            tree = group(name, {"starbreaker_graph_emitter_version": 7})
+            image = bpy.data.images.new(name, 1, 1)
+            image.source, image.filepath = "FILE", path
+            tree.nodes.new("ShaderNodeTexImage").image = image
+            images.append(tree)
         users = group("User Group", {}, ("ShaderNodeMath",))
         material = bpy.data.materials.new(material_name)
         if material.node_tree is None:
             material.use_nodes = True
-        for tree in (shared, cull, outer, older, chain, users):
+        for tree in (shared, cull, outer, older, chain, *images, users):
             material.node_tree.nodes.new("ShaderNodeGroup").node_tree = tree
         mesh = bpy.data.meshes.new(material_name)
         mesh.materials.append(material)

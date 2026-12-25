@@ -40,8 +40,9 @@ def merge_double_groups() -> int:
     """Move the users of each double of a stamped group to one group, and remove the double.
 
     A double has the same name without the Blender suffix, the same stamp (the custom properties of
-    the builder) and reads the same images, objects and groups. A group with no stamp is not ours,
-    and one of another version waits for its builder. Returns the number of removed groups."""
+    the builder) and reads the same images, objects and groups. An image counts by its file name: two
+    exports hold the same texture in two folders. A group with no stamp is not ours, and one of
+    another version waits for its builder. Returns the number of removed groups."""
     kept: dict[Any, Any] = {}
     doubles = []
     signatures: dict[Any, Any] = {}
@@ -66,7 +67,7 @@ def _signature(tree: Any, known: dict[Any, Any]) -> Any:
             image, target, group = (getattr(node, name, None) for name in ("image", "object", "node_tree"))
             reads.append((
                 node.bl_idname,
-                image and (image.name if image.packed_file else bpy.path.abspath(image.filepath, library=image.library)),
+                image and (bpy.path.basename(image.filepath) or image.name),
                 target and target.as_pointer(),
                 group and _signature(group, known),
             ))
