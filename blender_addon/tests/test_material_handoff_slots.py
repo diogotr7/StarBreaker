@@ -265,6 +265,19 @@ class FinishedSlotTests(base.TranslatedCase):
         importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=2)
         self.assertEqual(polygon.material_index, 0)
 
+    def test_a_finished_decal_clone_is_the_one_that_a_later_bind_uses(self) -> None:
+        # The bind of a relief decal to another object asks for the same clone by name: a new
+        # build would replace the exporter's one in every slot that holds it (WOR-3845).
+        parts = ("decal key", "host key", "relief_pom_host_v2")
+        clone = self.finished()
+        clone.as_pointer = lambda: id(clone)
+        clone["starbreaker_material_identity"] = _Importer._decal_host_variant_identity(*parts)
+        self.assertTrue(self.importer(True)._decal_host_variant_was_issued(clone, *parts))
+        self.assertFalse(self.importer(True)._decal_host_variant_was_issued(clone, "decal key", "new host", parts[2]))
+        self.assertFalse(self.importer(False)._decal_host_variant_was_issued(clone, *parts), "a full rebuild")
+        clone[WRITER] = "exporter:0"
+        self.assertFalse(self.importer(True)._decal_host_variant_was_issued(clone, *parts), "an older writer")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,7 +28,7 @@ from .emission_gate import emission_gate
 from .game_normal import game_normal_color
 
 from ..image_encoding import color_space_for_color_image
-from ..material_handoff import copy_for_addon, exporter_material_is_stale
+from ..material_handoff import copy_for_addon, exporter_material_is_stale, is_finished_material
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_MISSING_DATA,
@@ -852,7 +852,8 @@ class BuildersMixin(MaterialBuildMixin):
         """True when this import already handed out ``clone`` for these identity parts.
         It is current by construction: a rebuild from the same base gives the same
         result, and removing it would free a material that earlier objects still use.
-        A clone in a paint table is the exporter's and also stays (``paint_table.py``)."""
+        A clone in a paint table is the exporter's and also stays (``paint_table.py``), and so
+        does a finished one with this identity while a load keeps finished slots (WOR-3845)."""
         if clone is None:
             return False
         if is_table_material(self, clone):
@@ -860,6 +861,8 @@ class BuildersMixin(MaterialBuildMixin):
         identity = self._decal_host_variant_identity(*parts)
         if clone.get(PROP_MATERIAL_IDENTITY) != identity:
             return False
+        if getattr(self, "keep_finished_slots", False) and is_finished_material(clone):
+            return True
         return (self._id_pointer(clone), identity) in (getattr(self, "_issued_decal_host_variants", None) or ())
 
     @classmethod
