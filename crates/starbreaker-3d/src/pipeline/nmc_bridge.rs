@@ -339,6 +339,10 @@ fn boxes_differ(mesh: &crate::types::Mesh) -> bool {
 /// in its own node space, and only the offsets put the parts together. The
 /// boxes cannot tell these apart: a moved node can stay inside the box of the
 /// whole mesh. Any other file type keeps the box test.
+///
+/// Checked on LIVE against the box that each brush record stores for its placed
+/// mesh (`IncludedObject::vector1`, `vector2`): it fits the mesh without the
+/// offset for one node, and with the offsets for more.
 pub(crate) fn flatten_interior_nodes(
     mesh: crate::types::Mesh,
     nmc: Option<&crate::nmc::NodeMeshCombo>,

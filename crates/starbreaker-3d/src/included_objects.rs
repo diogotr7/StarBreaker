@@ -22,7 +22,8 @@ pub struct IncludedObject {
     /// 3×4 column-major transform matrix (f64, truncate to f32 for glTF).
     /// Layout: `[[r00,r10,r20], [r01,r11,r21], [r02,r12,r22], [tx,ty,tz]]`
     pub transform: [[f64; 3]; 4],
-    /// Two f64×3 vectors before the transform (purpose unknown — bone ref? bbox?).
+    /// Min and max corner of the placed mesh, axis-aligned, in the space of
+    /// `transform`. Some containers store all their boxes with one shared shift.
     pub vector1: [f64; 3],
     pub vector2: [f64; 3],
     /// Per-object index into [`IncludedObjects::material_paths`]: the u16 at object
