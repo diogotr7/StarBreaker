@@ -95,7 +95,7 @@ mod tests {
 
     fn file(path: &str, materials: &str) -> MtlFile {
         let xml = format!("<Material><SubMaterials>{materials}</SubMaterials></Material>");
-        let mut file = crate::mtl::parse_mtl(xml.as_bytes()).unwrap();
+        let mut file = crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap();
         file.source_path = Some(path.into());
         file
     }
