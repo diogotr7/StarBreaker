@@ -29,7 +29,7 @@ class NodeDataBlenderTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=300,
             )
             self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-3000:])
-            for name in ("fixed_groups.json", "node_catalogue.json"):
+            for name in ("fixed_groups.json", "node_catalogue.json", "mesh_objects.json"):
                 with self.subTest(file=name):
                     stored = (DATA / name).read_text(encoding="utf-8").splitlines()
                     now = (Path(directory) / name).read_text(encoding="utf-8").splitlines()

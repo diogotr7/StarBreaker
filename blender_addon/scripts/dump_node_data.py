@@ -1,19 +1,20 @@
-"""Write the add-on's fixed node groups and the node catalogue for the Rust material writer (WOR-3335).
+"""Write the add-on's fixed node groups, the node catalogue and its fixed meshes for the exporter (WOR-3335).
 
 Usage, with Blender 5.1 (the file format that the exporter writes), from the repo root:
 
     <blender 5.1> -b --factory-startup --python-exit-code 1 \
         --python blender_addon/scripts/dump_node_data.py [-- <folder>]
 
-It writes two files to ``crates/starbreaker-nodes/data/`` (or to ``<folder>``):
+It writes three files to ``crates/starbreaker-nodes/data/`` (or to ``<folder>``):
 
 - ``fixed_groups.json``: each node group whose content does not depend on a material, as the
   add-on's own functions make it (``build_fixed_groups``). The version stamps are in ``properties``.
 - ``node_catalogue.json``: a new node of each type that the add-on's code names (``used_node_types``),
   with the ``name`` that Blender gives it. ``emitter_version`` is the version of the graph groups.
+- ``mesh_objects.json``: the meshes of the fog volumes and radar holograms (``mesh_object_data.py``).
 
 The data comes from an uncompressed ``.blend`` that Blender saves (``blend_dna.py``), so the numbers
-are those a written file needs. In both files a node has:
+are those a written file needs. In the first two files a node has:
 
 - ``type``: its legacy number; ``custom``: ``custom1`` to ``custom4``; ``storage``: the struct and its fields, or null;
 - ``inputs`` and ``outputs``: every socket in order, also hidden and unavailable ones, with
@@ -43,6 +44,7 @@ import bpy
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
 from blend_dna import BlendFile, Struct, short_float  # noqa: E402
+from mesh_object_data import mesh_objects  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer import (  # noqa: E402
     graph_emit, missing_data, projected_decal_nodes, relief_pom_game_tangent, to_principled,
@@ -253,12 +255,14 @@ def main() -> None:
 
     folder.mkdir(parents=True, exist_ok=True)
     versions = {"emitter_version": graph_emit.EMITTER_VERSION}
-    for name, key, head, content in (
-        ("fixed_groups", "groups", {}, groups), ("node_catalogue", "nodes", versions, dict(sorted(catalogue.items()))),
+    for name, key, content in (
+        ("fixed_groups", "groups", {"groups": groups}),
+        ("node_catalogue", "nodes", {**versions, "nodes": dict(sorted(catalogue.items()))}),
+        ("mesh_objects", "shapes", mesh_objects()),
     ):
         path = folder / f"{name}.json"
-        path.write_text(to_json({"blender": list(FORMAT), **head, key: content}) + "\n", encoding="utf-8", newline="\n")
-        print(f"{path}: {len(content)} {key}")
+        path.write_text(to_json({"blender": list(FORMAT), **content}) + "\n", encoding="utf-8", newline="\n")
+        print(f"{path}: {len(content[key])} {key}")
 
 
 if __name__ == "__main__":

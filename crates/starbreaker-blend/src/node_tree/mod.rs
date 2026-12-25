@@ -41,6 +41,8 @@ pub const SOCK_UNAVAILABLE: i16 = 8;
 pub const SOCK_HIDE_VALUE: i16 = 128;
 /// `sizeof(bNode.name)`, also of the label and the socket names, without the NUL.
 const NAME_BYTES: usize = 63;
+/// A group's interface keeps the whole name of a socket. No limit in Blender: this one finds an error.
+const INTERFACE_NAME_BYTES: usize = 1023;
 
 /// A socket's type with its default value.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +53,7 @@ pub enum SocketValue {
     Vector([f32; 3]),
     Color([f32; 4]),
     Rotation([f32; 3]),
+    Text(&'static str),
     Shader,
     /// The empty last socket of Group Input and Group Output; [`NodeGroup`] adds it.
     Extension,
@@ -357,6 +360,42 @@ impl NodeTree {
         self.links.push(Link { ptr: ptrs.alloc(), from, to });
     }
 
+    /// Give each link that starts at output `from` the output `to`.
+    pub fn redirect(&mut self, from: SocketRef, to: SocketRef) {
+        self.links.iter_mut().filter(|link| link.from == from).for_each(|link| link.from = to);
+    }
+
+    /// Remove a node with its links and drivers. The nodes after it get the next lower index.
+    pub fn remove(&mut self, node: usize) {
+        let removed = self.nodes.remove(node);
+        self.names.remove(&removed.name);
+        self.links.retain(|link| link.from.0 != node && link.to.0 != node);
+        self.drivers.retain(|driver| driver.socket().0 != node);
+        let ends = self.links.iter_mut().flat_map(|link| [&mut link.from.0, &mut link.to.0]);
+        for index in ends.chain(self.drivers.iter_mut().map(|driver| driver.node_mut())) {
+            *index -= usize::from(*index > node);
+        }
+    }
+
+    /// The same tree for another datablock: each block has an address of its own. The images
+    /// and groups that it uses stay the same.
+    pub fn copied(&self, ptrs: &mut PtrAlloc) -> Self {
+        let mut copy = self.clone();
+        for node in &mut copy.nodes {
+            node.ptr = ptrs.alloc();
+            for socket in node.inputs.iter_mut().chain(&mut node.outputs) {
+                socket.ptr = ptrs.alloc();
+                socket.default_ptr = if socket.default_ptr == 0 { 0 } else { ptrs.alloc() };
+            }
+            if let Some((ptr, _)) = &mut node.storage {
+                *ptr = ptrs.alloc();
+            }
+        }
+        copy.links.iter_mut().for_each(|link| link.ptr = ptrs.alloc());
+        copy.drivers.iter_mut().for_each(|driver| driver.renew(ptrs));
+        copy
+    }
+
     /// Drive the value of output `socket` (of a Value node) by an expression.
     pub fn drive_output(&mut self, ptrs: &mut PtrAlloc, socket: SocketRef, expression: &str, variables: Vec<DriverVariable>) {
         self.drivers.push(Driver::new(ptrs, socket, expression, variables));
@@ -372,7 +411,7 @@ impl NodeTree {
                 let mut seen = FxHashSet::default();
                 for socket in sockets {
                     check_text("socket identifier", &socket.identifier, NAME_BYTES)?;
-                    check_text("socket name", &socket.name, NAME_BYTES)?;
+                    check_text("socket name", &socket.name, INTERFACE_NAME_BYTES)?;
                     if !seen.insert(&socket.identifier) {
                         return Err(NodeTreeError::DuplicateSocket {
                             node: node.name.clone(),
