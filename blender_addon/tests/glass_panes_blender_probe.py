@@ -115,7 +115,7 @@ def state(tag: str) -> None:
             for o in (outer, inner)
         },
         "source_height": [round((v.co.z - 1.0) * 1e4, 1) for v in outer.data.vertices],
-        "outer_pane_share": sum(red > 0.5 for red in image.pixels[0::4]) / 48**2,
+        "outer_pane_share": sum(red > 0.5 for red in image.pixels[:][0::4]) / 48**2,
         "modifiers": {o.name: [m.name for m in o.modifiers] for o in (outer, inner, opaque)},
     }
 

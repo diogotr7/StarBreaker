@@ -284,8 +284,8 @@ def _zone_group(obj: bpy.types.Object, values: list[int]) -> bpy.types.NodeTree:
         equal = nodes.new("FunctionNodeCompare")
         equal.data_type = "INT"
         equal.operation = "EQUAL"
-        links.new(zone.outputs["Attribute"], equal.inputs[0])
-        equal.inputs[1].default_value = value
+        links.new(zone.outputs["Attribute"], equal.inputs["A"])  # by name: `inputs[0]` is the float socket up to 5.1
+        equal.inputs["B"].default_value = value
         if selection is None:
             selection = equal.outputs["Result"]
             continue

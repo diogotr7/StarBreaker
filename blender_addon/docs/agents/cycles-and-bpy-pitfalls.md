@@ -67,6 +67,8 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   `G_FILE_COMPRESS`; the exporter sets it (629 -> 88 MB). `save_as_mainfile()` with no
   `compress` keeps the file's flag; no image is packed (WOR-2491).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
+  So has 5.2. Up to 5.1, `inputs[0]`/`[1]` are the disabled float pair: a link there does nothing and INT compares 0 == 0.
+  Use `inputs["A"]`/`["B"]`, which give the enabled pair in all of them (WOR-3859).
 - `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
   that uses it (WOR-2168: a version bump left a saved ship black). Rebuild a stale group's nodes only;
   `graph_emit.set_interface` keeps an unchanged interface.
