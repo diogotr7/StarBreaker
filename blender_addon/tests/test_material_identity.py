@@ -71,11 +71,13 @@ class MaterialIdentityTests(unittest.TestCase):
         for name in names:
             self.assertRegex(name, r"^hull_mtl_panel#[0-9a-f]{8}$")
 
-    def test_two_screens_of_one_record_keep_one_name_suffix(self) -> None:
-        # Blender numbers them (``.001``), as before the plain text.
+    def test_two_screens_of_one_record_get_two_names(self) -> None:
+        # With one name, Blender numbers them (``.001``) in the order of the build. The name of a decal on a
+        # screen, and the list of its receivers, have that number in them (WOR-3791).
         self.material(record())
         name = lambda image: _material_name(SIDECAR_PATH, self.sidecar, record(), f"{self.identity(record())}|ui:{image}")  # noqa: E731
-        self.assertEqual(name("a.png"), name("b.png"))
+        self.assertNotEqual(name("a.png"), name("b.png"))
+        self.assertEqual(name("a.png"), name("a.png"))
 
     def test_a_later_import_reuses_the_material_until_the_key_changes(self) -> None:
         for key in (KEY, None):  # None: an older export

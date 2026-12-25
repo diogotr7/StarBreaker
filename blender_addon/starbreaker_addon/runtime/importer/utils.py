@@ -81,9 +81,7 @@ def _material_name(
     existing_identity = existing.get(PROP_MATERIAL_IDENTITY)
     if isinstance(existing_identity, str) and existing_identity == material_identity:
         return preferred_name
-    # Screens of one record that show different images share the suffix: Blender numbers them.
-    base_identity = material_identity.partition("|ui:")[0]
-    suffix = hashlib.blake2s(base_identity.encode("utf-8"), digest_size=4).hexdigest()
+    suffix = hashlib.blake2s(material_identity.encode("utf-8"), digest_size=4).hexdigest()
     return f"{preferred_name}#{suffix}"
 
 
