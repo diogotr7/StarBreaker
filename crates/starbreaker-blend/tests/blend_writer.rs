@@ -295,7 +295,7 @@ fn scene_initializes_cycles_safe_motion_blur_curve() {
 fn cycles_render_settings_idprops_match_requested_defaults() {
     let child_ptrs = [0x3000, 0x3010, 0x3020, 0x3030, 0x3040, 0x3050, 0x3060, 0x3070, 0x3080];
     let (root, cycles_group, children) =
-        build_cycles_render_settings_system_properties(0x1000, 0x2000, &child_ptrs);
+        build_cycles_render_settings_system_properties(0x1000, 0x2000, &child_ptrs, &CYCLES_RENDER_SETTINGS);
     let scene = build_scene_with_motion_blur_curve_and_properties(
         "Scene",
         0,

@@ -1,8 +1,9 @@
-//! Tests of what `scene.blend` says about the whole scene: the skybox world (`scene_world`).
+//! Tests of what `scene.blend` says about the whole scene: the skybox world (`scene_world`) and the
+//! transparent depth.
 
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
-use starbreaker_blend::reader::{cstr, f32_at, ptr_at, BlendFile, Block};
+use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
 use super::tests_scene_materials::{file, instance, package_files, record, slot, text_with, write_scene_of, GRAPH};
@@ -28,7 +29,7 @@ fn sky(strength: Value) -> Value {
 
 /// The marks of a file in which the add-on has no pass to do that the exporter can do.
 pub(super) fn every_pass() -> Value {
-    json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1, "world": 1})
+    json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
 }
 
 pub(super) fn passes(bytes: &[u8]) -> Value {
@@ -46,6 +47,23 @@ fn scene_world(bytes: &[u8]) -> String {
     let world = only(&blend, b"WO");
     assert_eq!(ptr_at(only(&blend, b"SC").data, layout("Scene").offset("world")), world.old_ptr);
     world.id_name().to_string()
+}
+
+/// The number property with this name.
+fn number(bytes: &[u8], name: &str) -> Option<i32> {
+    let blend = BlendFile::parse(bytes).unwrap();
+    let properties = blend.blocks().filter(|block| block.sdna == SDNA_IDX_IDPROPERTY);
+    let mut found = properties.filter(|property| cstr(property.data, layout("IDProperty").offset("name"), 64) == name);
+    found.next().map(|property| i32_at(property.data, layout("IDProperty").offset("data.val")))
+}
+
+/// The maximum of Cycles: hair cards stack deeper than its default of 8 (WOR-2059).
+#[test]
+fn a_ray_goes_through_every_transparent_surface() {
+    let bytes = scene_with(None, Vec::new());
+    assert_eq!(number(&bytes, "transparent_max_bounces"), Some(1024));
+    assert_eq!(passes(&bytes)["transparent_depth"], 1);
+    assert_eq!(number(&bytes, "samples"), Some(512), "the settings before it stay");
 }
 
 #[test]

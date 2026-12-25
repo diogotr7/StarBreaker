@@ -35,7 +35,7 @@ use starbreaker_blend::{
     build_file_global, build_layer_collection, build_layer_collection_linked, build_mat_ptr_array,
     build_mat_ptr_array_from_ptrs, build_material_with_node_tree_and_properties,
     build_matbits, build_mesh, build_motion_blur_shutter_curve_points, build_object,
-    build_cycles_render_settings_system_properties, build_scene_with_motion_blur_curve_and_properties,
+    build_cycles_render_settings_system_properties, CYCLES_RENDER_SETTINGS, build_scene_with_motion_blur_curve_and_properties,
     build_tool_settings, write_world_with_sky_shader,
     build_view_layer,
     floats2_data, floats3_data, ints_data, startup_ui_prefix_bytes, write_block, write_block_header, PtrAlloc,
@@ -63,6 +63,10 @@ use crate::pipeline::{
 use crate::types::Mesh;
 use crate::nmc::NodeMeshCombo;
 use crate::mtl::MtlFile;
+
+/// Cycles ends a ray after this many transparent surfaces and draws black. The engine has no such
+/// limit, so a package has the maximum of Cycles (`TRANSPARENT_MAX_BOUNCES` in the add-on).
+const TRANSPARENT_DEPTH: (&str, i32) = ("transparent_max_bounces", 1024);
 
 const DECAL_OFFSET_GROUP_NAME: &str = "starbreaker_decal_offset";
 const DECAL_OFFSET_MODIFIER_NAME: &str = "StarBreaker Decal Offset";
@@ -153,22 +157,14 @@ struct CyclesSceneProps {
     children: Vec<(u64, Vec<u8>)>,
 }
 
-fn allocate_cycles_scene_props(ptrs: &mut PtrAlloc) -> CyclesSceneProps {
+/// `more`: the settings of this scene that a mesh asset does not have.
+fn allocate_cycles_scene_props(ptrs: &mut PtrAlloc, more: &[(&str, i32)]) -> CyclesSceneProps {
     let root_ptr = ptrs.alloc();
     let cycles_group_ptr = ptrs.alloc();
-    let child_ptrs = [
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-        ptrs.alloc(),
-    ];
+    let values = [&CYCLES_RENDER_SETTINGS[..], more].concat();
+    let child_ptrs: Vec<u64> = values.iter().map(|_| ptrs.alloc()).collect();
     let (root, cycles_group, children) =
-        build_cycles_render_settings_system_properties(root_ptr, cycles_group_ptr, &child_ptrs);
+        build_cycles_render_settings_system_properties(root_ptr, cycles_group_ptr, &child_ptrs, &values);
     CyclesSceneProps {
         root_ptr,
         root,
@@ -1956,7 +1952,7 @@ fn mesh_to_blend_flat(
     let view_layer_ptr = ptrs.alloc();
     let tool_settings_ptr = ptrs.alloc();
     let motion_blur_curve_points_ptr = ptrs.alloc();
-    let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs);
+    let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs, &[]);
     let world_ptr = ptrs.alloc();
     let world_node_tree_ptr = ptrs.alloc();
     let base_ptr       = ptrs.alloc();
@@ -3720,7 +3716,7 @@ fn mesh_to_blend_hierarchy(
     let view_layer_ptr = ptrs.alloc();
     let tool_settings_ptr = ptrs.alloc();
     let motion_blur_curve_points_ptr = ptrs.alloc();
-    let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs);
+    let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs, &[]);
     let world_ptr = ptrs.alloc();
     let world_node_tree_ptr = ptrs.alloc();
     let base_ptr = ptrs.alloc();
@@ -4150,7 +4146,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let view_layer_ptr = ptrs.alloc();
     let tool_settings_ptr = ptrs.alloc();
     let motion_blur_curve_points_ptr = ptrs.alloc();
-    let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs);
+    let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs, &[TRANSPARENT_DEPTH]);
     let world_ptr = ptrs.alloc();
     let world_node_tree_ptr = ptrs.alloc();
     let package = package_files.and_then(|files| package_files::Package::read(package_name, files));

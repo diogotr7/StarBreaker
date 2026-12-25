@@ -739,10 +739,33 @@ pub fn build_motion_blur_shutter_curve_points() -> Vec<u8> {
     data
 }
 
+/// The render settings of Cycles that each scene of the exporter has.
+pub const CYCLES_RENDER_SETTINGS: [(&str, i32); 9] = [
+    ("sampling_pattern", 1),
+    ("device", 1),
+    ("preview_samples", 64),
+    ("use_preview_denoising", 1),
+    ("samples", 512),
+    ("use_denoising", 1),
+    // Cycles DenoiserType: DENOISER_OPTIX = 2, DENOISER_OPENIMAGEDENOISE = 4.
+    // The final render (F12) uses OpenImageDenoise: OptiX leaves dark dots in
+    // glass (WOR-3422). `denoising_use_gpu` is needed too, or Cycles denoises
+    // on the CPU.
+    ("denoiser", 4),
+    ("denoising_use_gpu", 1),
+    // The viewport uses OpenImageDenoise too, on the GPU by Blender's default
+    // (`preview_denoising_use_gpu`). It was OptiX because of a viewport crash
+    // in June 2026; Blender 5.3.1 did not crash on large scenes (WOR-3449).
+    ("preview_denoiser", 4),
+];
+
+/// The properties that hold `values`, the render settings of Cycles by name: one address of
+/// `child_ptrs` for each.
 pub fn build_cycles_render_settings_system_properties(
     _root_ptr: u64,
     cycles_group_ptr: u64,
-    child_ptrs: &[u64; 9],
+    child_ptrs: &[u64],
+    values: &[(&str, i32)],
 ) -> (Vec<u8>, Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let root = build_idproperty(
         IDP_GROUP, "", 0, 0, 0, cycles_group_ptr, cycles_group_ptr, 0, 0.0, 1, 1,
@@ -760,24 +783,7 @@ pub fn build_cycles_render_settings_system_properties(
         child_ptrs.len() as i32,
         child_ptrs.len() as i32,
     );
-    let values = [
-        ("sampling_pattern", 1),
-        ("device", 1),
-        ("preview_samples", 64),
-        ("use_preview_denoising", 1),
-        ("samples", 512),
-        ("use_denoising", 1),
-        // Cycles DenoiserType: DENOISER_OPTIX = 2, DENOISER_OPENIMAGEDENOISE = 4.
-        // The final render (F12) uses OpenImageDenoise: OptiX leaves dark dots in
-        // glass (WOR-3422). `denoising_use_gpu` is needed too, or Cycles denoises
-        // on the CPU.
-        ("denoiser", 4),
-        ("denoising_use_gpu", 1),
-        // The viewport uses OpenImageDenoise too, on the GPU by Blender's default
-        // (`preview_denoising_use_gpu`). It was OptiX because of a viewport crash
-        // in June 2026; Blender 5.3.1 did not crash on large scenes (WOR-3449).
-        ("preview_denoiser", 4),
-    ];
+    assert_eq!(child_ptrs.len(), values.len());
     let children = values
         .iter()
         .enumerate()
