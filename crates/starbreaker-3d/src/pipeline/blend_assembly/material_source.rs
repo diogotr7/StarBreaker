@@ -111,7 +111,7 @@ pub(super) struct Translation<'r> {
     package: &'r str,
     palette: Option<&'r Map<String, Value>>,
     /// The decal of the palette: its path and its colour space.
-    decal: Option<(String, &'static str)>,
+    palette_decal: Option<(String, &'static str)>,
 }
 
 impl<'r> Translation<'r> {
@@ -131,12 +131,12 @@ impl<'r> Translation<'r> {
             decal: decal_surface(record),
             package: package.folder_name(),
             palette,
-            decal: palette.and_then(|palette| package.palette_decal(palette)),
+            palette_decal: palette.and_then(|palette| package.palette_decal(palette)),
         })
     }
 
     pub(super) fn palette<'t>(&'t self, scope: &'t str) -> Option<Palette<'t>> {
-        let decal = self.decal.as_ref().map(|(path, color_space)| (&**path, *color_space));
+        let decal = self.palette_decal.as_ref().map(|(path, color_space)| (&**path, *color_space));
         self.palette.map(|record| Palette { package: self.package, scope, record, decal })
     }
 

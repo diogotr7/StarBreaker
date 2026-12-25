@@ -84,7 +84,7 @@ pub(super) struct MaterialUi {
 
 impl MaterialUi {
     pub(super) fn new(record: &Map<String, Value>, ui: ObjectUi) -> Self {
-        let is_screen = template(record).is_ok_and(|template| template.is_some_and(|template| template.is_screen));
+        let is_screen = template(record).is_some_and(|template| template.is_screen);
         let has_missing_data = missing_with_ui(record).is_some();
         match ui {
             ObjectUi::None => Self::default(),

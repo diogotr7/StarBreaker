@@ -135,7 +135,7 @@ pub(super) struct SceneMaterials {
     /// By datablock name.
     pub(super) materials: HashMap<String, SceneMaterial>,
     pub(super) library: Library,
-    bindings: Bindings,
+    pub(super) bindings: Bindings,
     /// Palette ID (`None`: no palette) -> scope.
     scopes: BTreeMap<Option<String>, String>,
 }
