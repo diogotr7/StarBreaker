@@ -610,10 +610,13 @@ the add-on gives a ship with its engines off: `starbreaker_engine_glow_control` 
 
 ### Finished materials in `scene.blend`
 
-The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710): each
-translated surface, layered, relief (POM), glass or cloth, with all graph operations and mesh attributes.
-Not yet: a decal, glow, paint colour, NoDraw, a relief surface with a stencil map (it casts no shadow), a
-record with `missing_data`, a graph that reads mip levels, the picture of a screen, and all characters.
+The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710, WOR-3792):
+each translated surface, layered, relief (POM), glass, cloth or glow, with all graph operations and mesh
+attributes; a surface that the game does not draw (NoDraw); and a record with `missing_data` and no graph.
+Not yet: a decal, a paint colour, a relief surface with a stencil map (it casts no shadow), a graph that reads
+mip levels, the picture of a screen, the `ui_image_missing_data` of an object with a UI, and all characters.
+The add-on sets the emission sampling of a glow on each load, also on a finished material: it follows the
+lighting mode of the scene.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and

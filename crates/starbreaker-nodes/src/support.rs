@@ -2,33 +2,22 @@
 //!
 //! A refused graph is no error. The slot gets no mark, and the add-on builds the material.
 
-use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, Op, OpKind, Ref, ShaderGraph, ValueType};
+use starbreaker_shadergraph::{InputClass, LightingType, Op, OpKind, Ref, ShaderGraph};
 
 use crate::emit::View;
 use crate::plan::plan_graph;
 
 /// `sizeof(bNodeSocket.name)` without the NUL.
 const SOCKET_NAME_BYTES: usize = 63;
-/// The exporter's binding table gives the glow of an object this name. It is one of the object's data.
-const INSTANCE_GLOW: &str = "Instance Glow";
 
 /// Why the tree of this graph cannot be written, or `None`. The add-on builds the material then.
 ///
-/// `palette`, `glow` and `mip images`: not ported yet. The rest is what the add-on also
+/// `palette` and `mip images`: not ported yet. The rest is what the add-on also
 /// refuses (`check_binding` in `shader_graph_plan.py`), and names that Blender cuts.
 pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     let inputs = || graph.inputs.iter();
     if let Some(input) = inputs().find(|input| input.class == InputClass::PaletteEntry) {
         return Some(format!("palette: input `{}`", input.name));
-    }
-    let is_glow = |input: &GraphInput| {
-        input.name == INSTANCE_GLOW && input.class == InputClass::Parameter && input.value_type == Some(ValueType::Vector)
-    };
-    if inputs().any(is_glow) {
-        return Some(format!("glow: input `{INSTANCE_GLOW}`"));
-    }
-    if graph.outputs.emission.is_some() {
-        return Some("glow: output `emission`".into());
     }
     let ops = || graph.regions.iter().flat_map(|region| &region.ops).chain(&graph.ops);
     if let Some(op) = ops().find(|op| op.op == OpKind::SampleLevel) {

@@ -170,10 +170,11 @@ fn a_glow_goes_to_the_lighting_group_and_the_glow_of_an_object_comes_from_the_ob
     let glowing = serde_json::from_value::<ShaderGraph>(value).unwrap();
     assert_eq!(refusal(&glowing), None);
 
-    let (mut values, textures) = (values(), textures());
-    let inputs = |values| MaterialInputs { values, textures: &textures, instance_wear: 0.0, cull_back: false };
-    assert_eq!(inputs(&values).missing(&glowing).as_deref(), Some("input `Instance Glow` has no value"), "the add-on refuses it too");
+    let (without, textures) = (values(), textures());
+    let mut values = without.clone();
     values.insert("Instance Glow".into(), json!([1.0, 1.0, 1.0]));
+    let inputs = |values| MaterialInputs { values, textures: &textures, instance_wear: 0.0, cull_back: false };
+    assert_eq!(inputs(&without).missing(&glowing).as_deref(), Some("input `Instance Glow` has no value"), "the add-on refuses it too");
     assert_eq!(inputs(&values).missing(&glowing), None);
     let tree = Library::default().material_tree(&mut PtrAlloc::new(0x1000), &glowing, inputs(&values));
 
