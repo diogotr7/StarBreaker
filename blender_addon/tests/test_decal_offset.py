@@ -3498,6 +3498,23 @@ class StoredValueImageTests(unittest.TestCase):
         self.assertEqual((shared.alpha_mode, stored.alpha_mode), ("STRAIGHT", "CHANNEL_PACKED"))
         self.assertIs(self.importer._load_shared_image(self.PATH, is_color=True), shared)
 
+    def test_an_image_with_a_relative_path_is_the_image_of_its_file(self) -> None:
+        # The exporter writes `//../../Data/...`: `bpy.path.abspath` keeps the `..` in it.
+        # A paint change loaded each texture of the ship a second time (WOR-3791).
+        exported = "C:/exports/Packages/Ship/../../Data/Textures/decals_diff_TEX0.png"
+        stored = self.images.load(exported)
+        stored["starbreaker_stored_values"] = True
+        hand = self.images.load(exported)
+        self.assertIs(self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True), stored)
+        self.assertIs(self.importer._load_image_for_color_space(self.PATH, is_color=True), hand)
+        self.assertIs(self.importer._load_shared_image(self.PATH, is_color=True), hand)
+        self.images.remove(hand)
+        self.assertIsNot(self.importer._load_shared_image(self.PATH, is_color=True), stored)
+        self.assertEqual(len(self.images), 2)
+
+    def test_an_image_with_no_file_is_the_image_of_no_path(self) -> None:
+        self.assertEqual(self.importer._image_file_path(_FakeImage("")), "")
+
 
 class ColorImageSpaceTests(unittest.TestCase):
     """The hand-made builders read a colour image with the colour space that the exporter

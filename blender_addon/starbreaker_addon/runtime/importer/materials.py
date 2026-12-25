@@ -29,6 +29,7 @@ still living in ``_legacy.py`` are pulled in lazily via ``_legacy_attr``.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -907,7 +908,7 @@ class MaterialsMixin:
                     continue
                 if self._image_has_packed_alpha(image) or self._image_has_stored_values(image):
                     continue
-                if bpy.path.abspath(image.filepath, library=image.library) != resolved_str:
+                if not self._is_image_of_file(image, resolved_str):
                     continue
                 if reuse_any_existing:
                     existing.location = (x, y)
@@ -936,7 +937,7 @@ class MaterialsMixin:
                 continue
             if self._image_has_packed_alpha(image) or self._image_has_stored_values(image):
                 continue
-            if bpy.path.abspath(image.filepath, library=image.library) != resolved_str:
+            if not self._is_image_of_file(image, resolved_str):
                 continue
             if reuse_any_existing:
                 existing.location = (x, y)
@@ -961,10 +962,18 @@ class MaterialsMixin:
 
     @staticmethod
     def _image_file_path(image: Any) -> str:
+        """The absolute path of an image, with no ``..`` in it. The exporter writes
+        ``//../../Data/...`` in ``scene.blend``, and ``bpy.path.abspath`` keeps the ``..``."""
+        path = str(getattr(image, "filepath", "") or "")
         try:
-            return bpy.path.abspath(image.filepath, library=image.library)
+            path = bpy.path.abspath(path, library=image.library)
         except Exception:
-            return str(getattr(image, "filepath", "") or "")
+            pass
+        return os.path.normpath(path) if path else ""
+
+    @classmethod
+    def _is_image_of_file(cls, image: Any, resolved_path: str) -> bool:
+        return cls._image_file_path(image) == os.path.normpath(resolved_path)
 
     @staticmethod
     def _refresh_image_source(image: Any, resolved_path: str) -> None:
@@ -1007,7 +1016,7 @@ class MaterialsMixin:
         ``channel_packed`` keeps character alpha independent too, while retaining
         the colour encoding marked in the exported image."""
         for image in getattr(bpy.data, "images", []) or []:
-            if cls._image_file_path(image) != resolved_path:
+            if not cls._is_image_of_file(image, resolved_path):
                 continue
             if cls._image_has_stored_values(image) != stored_values:
                 continue
@@ -1063,10 +1072,11 @@ class MaterialsMixin:
 
     @classmethod
     def _load_shared_image(cls, resolved_path: str, *, is_color: bool) -> Any:
-        """``bpy.data.images.load(check_existing=True)``, but never a stored-value image.
-
-        Blender gives the first image of that file, whatever its settings."""
-        image = bpy.data.images.load(resolved_path, check_existing=True)
+        """The first image of that file, whatever its settings, but never a stored-value image."""
+        images = getattr(bpy.data, "images", None) or []
+        image = next((image for image in images if cls._is_image_of_file(image, resolved_path)), None)
+        if image is None:
+            image = bpy.data.images.load(resolved_path, check_existing=False)
         if cls._image_has_stored_values(image) or cls._image_has_packed_alpha(image):
             image = cls._load_image_for_color_space(resolved_path, is_color=is_color)
         elif is_color:
