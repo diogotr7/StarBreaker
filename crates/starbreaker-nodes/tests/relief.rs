@@ -138,8 +138,9 @@ fn a_relief_decal_draws_in_a_copy_of_its_host() {
     ];
     assert_eq!(labels, wanted);
     assert_links(&made, &[
-        "Vector Math.0 -> Group.002.1", // Albedo
-        "Vector Math.002.0 -> Group.002.2", // Normal
+        "Vector Math.0 -> Group.002.0", // Albedo
+        "Vector Math.002.0 -> Group.002.1", // Normal
+        "Vector Math.001.0 -> Group.002.3", // Reflectance
         "Group.002.0 -> Mix Shader.2", "Mix Shader.0 -> Material Output.0", "Mix Shader.001.0 -> Material Output.001.0",
     ]);
     assert_eq!(active_outputs(&made), ["Material Output"]);
