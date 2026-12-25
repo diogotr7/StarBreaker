@@ -159,6 +159,13 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         self.assertEqual(light["released_over_its_own_light"], [released] * 2)
         self.assertNotIn("relief_decal__host_over_light", sum(light["released_over_no_light"], []))
 
+    def test_a_large_face_is_cut_at_a_small_light_and_only_that_part_is_clear(self) -> None:
+        small = self.report["small_lamp"]
+        for areas, faces in small["passes"]:
+            self.assertEqual(faces, 4)
+            self.assertAlmostEqual(areas["relief_decal__host_over_light"], small["lamp_area"], places=4)
+            self.assertAlmostEqual(sum(areas.values()), 4.0, places=4)
+
     def test_a_stamp_that_hides_no_light_takes_the_clone(self) -> None:
         for case in ("above_the_drawn_face", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
             with self.subTest(case):

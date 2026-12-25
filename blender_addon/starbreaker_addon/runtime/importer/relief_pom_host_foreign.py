@@ -274,21 +274,30 @@ def _faces_over_others(
 
 
 def _faces_across_others(
-    tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int]
+    tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int],
+    light_tree: Any = None,
 ) -> dict[int, tuple[set[int], float]]:
     """Decal face -> (the other objects with a host under it, its decal-to-host gap in
     ``obj``'s space, from the stored face: the cut works on the stored mesh) for each face
     whose sample points (the point inside it, and each corner moved ``_CORNER_INSET`` of the way to that point) meet more than one host (object and
     material slot), at least one on another object: two host materials of one other object
     have a border too (WOR-2637). A border that no sample point sees (a thin strip of another
-    host across the middle of the face) does not cut it."""
+    host across the middle of the face) does not cut it, unless a light of ``light_tree`` is near:
+    then a grid of points over the face counts too, so a lamp much smaller than the face cuts it
+    (the wing lamps of the Gladiator, WOR-3689)."""
     mesh = obj.data
     matrix = obj.matrix_world
     scale = max(abs(s) for s in matrix.to_scale())
     out: dict[int, tuple[set[int], float]] = {}
     for face, point, normal, reach, lift in _face_rays(obj, decal_faces):
         samples = [point] + [mesh.vertices[v].co.lerp(point, _CORNER_INSET) for v in mesh.polygons[face].vertices]
-        hits = [hit for p in samples if (hit := _first_host(tree, matrix @ p, normal, reach, lift)) is not None]
+        samples = [matrix @ p for p in samples]
+        # The inner point is at most ``reach`` from any point of the face, a light as far again.
+        if light_tree is not None and light_tree.find_nearest(samples[0], 2.0 * reach + lift)[0] is not None:
+            samples += [
+                a * u + b * v + c * w for (a, b, c), _area in _face_triangles(obj, face) for u, v, w in grid_weights()
+            ]
+        hits = [hit for p in samples if (hit := _first_host(tree, p, normal, reach, lift)) is not None]
         hosts = {(owners[index][0], owners[index][2]) for index, _distance in hits}
         objects = {obj_number for obj_number, _slot in hosts}
         if len(hosts) > 1 and objects - {number}:
@@ -542,15 +551,19 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
     tree, owners = _world_host_tree(meshes, host_slots)
     if tree is None:
         return 0
+    lights = light_slots(host_slots)
+    light_tree, _owners = _world_host_tree(
+        meshes, [{slot: m for slot, m in slots.items() if (n, slot) in lights} for n, slots in enumerate(host_slots)]
+    )
     cuts, borders = 0, {}
     for number, obj, decal_of in relief:  # cut first: the cut renumbers the faces it cuts
-        across = _faces_across_others(tree, owners, obj, number, sorted(decal_of))
+        across = _faces_across_others(tree, owners, obj, number, sorted(decal_of), light_tree)
         if across:
             cuts += cut_at_foreign_borders(obj, across, meshes, host_slots, borders)
     if cuts:  # the tree's triangle numbers of a cut mesh are stale
         relief = _relief_faces(importer, meshes)
         tree, owners = _world_host_tree(meshes, host_slots)
-    bound, covers, lights = 0, None, light_slots(host_slots)
+    bound, covers = 0, None
     for number, obj, decal_of in relief:
         over = _faces_over_others(tree, owners, obj, number, sorted(decal_of), host_slots)
         if over:

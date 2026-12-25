@@ -163,7 +163,8 @@ def _crossings(polygon: Sequence[Point], p: Point, q: Point, eps: float) -> list
 def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: float) -> Iterator[Run]:
     """The runs of ``path`` across ``polygon``: between two boundary points, through the
     interior only. A ``None`` path point (too far from the face) breaks the path. A run along
-    the boundary (an earlier cut) is no cut. ``eps``: the boundary tolerance."""
+    the boundary (an earlier cut) is no cut. A closed path (its last point is its first) has no
+    end: a run goes on past that point (WOR-3689). ``eps``: the boundary tolerance."""
     # (kind, value, place on the chain): ("in", index, index) | ("out", None, index) |
     # ("on", BoundaryPoint, index plus the part of the way to the next point)
     events: list[tuple[str, object, float]] = []
@@ -185,6 +186,11 @@ def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: flo
             events += [
                 ("on", crossing, index + s) for s, crossing in _crossings(polygon, path[index], path[index + 1], eps)
             ]
+    if len(path) > 2 and path[0] is not None and path[0] == path[-1]:
+        # Start where the ring is not inside, and go round to that place again.
+        first = next((i for i, event in enumerate(events) if event[0] != "in"), 0)
+        if first:
+            events = events[first:] + events[1:first + 1]
 
     start: Optional[BoundaryPoint] = None
     start_at = 0.0

@@ -12,6 +12,7 @@ are synthetic.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -466,4 +467,45 @@ report["light"] = {
     "clear_relief": light_under_copy("clear", 6e-4, 1.0, relief_alpha=0.0),
     "dirt": light_under_copy("dirt", 6e-4, 1.0, alpha=0.6, glow=0.0),
 }
+
+
+def small_lamp_under_a_large_decal():
+    """The wing lamps of the Gladiator (WOR-3689): a round lamp on another object lies across the edge
+    that two large decal triangles share, away from their centres and corners. Returns, after the
+    pass and after a second one, the area of each decal material and the number of faces."""
+    record = {"shader_family": "Illum", "emissive": {"color": [1.0, 1.0, 1.0], "strength": 1.0}}
+    record["authored_attributes"] = [{"name": "Opacity", "value": "1"}]
+    lamp_material = bpy.data.materials.new("light_small_lamp")
+    lamp_material[PROP_SUBMATERIAL_JSON] = json.dumps(record)
+    lamp_material["host"] = True
+    corners = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 2.0, 0.0), (0.0, 2.0, 0.0)]
+    stamp = make_object("stamp_small_lamp", corners, [(0, 1, 2), (0, 2, 3)], [decal], (0.0, 0.0, 0.0))
+    uvs = stamp.data.uv_layers.new(name="UVMap")
+    for loop in stamp.data.loops:
+        x, y, _z = corners[loop.vertex_index]
+        uvs.data[loop.index].uv = (0.5 * x, 0.5 * y)
+    modifier = stamp.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.005, 0.0
+    turn = [2.0 * math.pi * (k + 0.5) / 8 for k in range(8)]
+    ring = [(0.6 + 0.3 * math.cos(t), 0.6 + 0.3 * math.sin(t), -6e-4) for t in turn]
+    lamp = make_object("lamp_small_lamp", ring, [tuple(range(8))], [lamp_material], (0.0, 0.0, 0.0))
+    plate = [(-1.0, -1.0, -1e-3), (3.0, -1.0, -1e-3), (3.0, 3.0, -1e-3), (-1.0, 3.0, -1e-3)]
+    panel = make_object("panel_small_lamp", plate, [(0, 1, 2, 3)], [grey], (0.0, 0.0, 0.0))
+    parent = bpy.data.objects.new("root_small_lamp", None)
+    bpy.context.scene.collection.objects.link(parent)
+    for obj in (stamp, lamp, panel):
+        obj.parent = parent
+    bpy.context.view_layer.update()
+    out = {"lamp_area": lamp.data.polygons[0].area, "passes": []}
+    for _ in range(2):
+        foreign.bind_relief_pom_foreign_hosts(importer, parent)
+        areas = {}
+        for polygon in stamp.data.polygons:
+            name = stamp.material_slots[polygon.material_index].material.name
+            areas[name] = areas.get(name, 0.0) + polygon.area
+        out["passes"].append([areas, len(stamp.data.polygons)])
+    return out
+
+
+report["small_lamp"] = small_lamp_under_a_large_decal()
 result_path.write_text(json.dumps(report), encoding="utf-8")

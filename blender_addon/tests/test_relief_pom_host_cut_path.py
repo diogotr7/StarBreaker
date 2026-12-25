@@ -79,6 +79,21 @@ class CutRunTests(unittest.TestCase):
         self.assertAlmostEqual(runs[0].start.point[0], 0.0)
         self.assertAlmostEqual(runs[0].end.point[0], 2.0)
 
+    def test_a_ring_over_the_boundary_is_one_run_from_any_first_point(self) -> None:
+        # WOR-3689: the lamp of the Gladiator lies across the edge of two decal triangles. The ring
+        # of its border can start inside the face, and the run past that point was lost.
+        ring = [(1.0, 0.5), (1.5, 1.0), (2.5, 1.0), (3.0, 0.5), (3.0, -0.5), (1.0, -0.5)]
+        for first in range(len(ring)):
+            path = ring[first:] + ring[: first + 1]
+            with self.subTest(first=first):
+                runs = list(cut_runs(SQUARE, path, EPS))
+                self.assertEqual(len(runs), 1)
+                self.assertEqual({path[i] for i in runs[0].inner}, set(ring[:4]))
+                self.assertEqual(sorted((runs[0].start.point[0], runs[0].end.point[0])), [1.0, 3.0])
+
+    def test_a_ring_inside_the_face_is_no_cut(self) -> None:
+        self.assertEqual(list(cut_runs(SQUARE, [(1.0, 0.5), (2.0, 1.5), (3.0, 0.5), (1.0, 0.5)], EPS)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
