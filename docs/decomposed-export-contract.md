@@ -608,6 +608,9 @@ The exporter builds the material of a slot itself when it can write all of it (W
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`. The add-on
 keeps these slots when it opens the file. A slot with no mark has its placeholder, and the add-on builds it.
+A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
+has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`). All slots of one record share one
+finished material. If they need different ones (another palette, a UI), the add-on builds them all.
 A paint change builds all slots in the add-on.
 
 ### scene.blend armatures
