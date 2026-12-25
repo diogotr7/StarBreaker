@@ -8,6 +8,27 @@ from __future__ import annotations
 
 from typing import Any
 
+#: Blender 5.1's defaults, which the exporter writes (its format). A new node of 5.3 has others.
+#: ``tests/test_new_node_defaults.py`` compares them with ``crates/starbreaker-nodes/data/node_catalogue.json``.
+MIX_FACTOR_DEFAULT = 0.5
+SUBSURFACE_SCALE_DEFAULT = 0.05
+
+
+def new_node(nodes: Any, node_type: str) -> Any:
+    """``nodes.new``, with the defaults of Blender 5.1 in each Blender version.
+
+    For the node groups that the exporter also writes: a file of the exporter and one of the add-on
+    then have the same values, also those that nothing reads (a linked factor, a subsurface of
+    weight 0). Blender 5.3 reads ``RANDOM_WALK`` in a 5.1 file as ``RANDOM_WALK_LEGACY``."""
+    node = nodes.new(node_type)
+    if node_type == "ShaderNodeMix":
+        node.inputs[0].default_value = MIX_FACTOR_DEFAULT
+    elif node_type == "ShaderNodeBsdfPrincipled":
+        node.inputs["Subsurface Scale"].default_value = SUBSURFACE_SCALE_DEFAULT
+        if "RANDOM_WALK_LEGACY" in node.bl_rna.properties["subsurface_method"].enum_items:
+            node.subsurface_method = "RANDOM_WALK_LEGACY"
+    return node
+
 
 def _input_socket(node: Any, *names: str) -> Any:
     for name in names:

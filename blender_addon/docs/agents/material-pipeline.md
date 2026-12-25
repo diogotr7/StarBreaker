@@ -15,6 +15,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   properties of a finished material write, change both, raise `MATERIAL_WRITER_VERSION` and the exporter's
   `WRITER_MARK`, and run `python3 tests/test_graph_plan_parity.py --write` for the stage plan. The proof
   is `scripts/ready_file_check.py`: `SAME`, add-on material against exporter material.
+  In a group that the exporter also writes, make a Mix or Principled node with `node_utils.new_node`: a new node
+  has other defaults in Blender 5.3 than in 5.1, whose values the exporter writes. The check finds a node type that
+  is not in `new_node` yet as a difference in 5.3 only.
 - **Paint table** (`runtime/paint_table.py`, WOR-3618; format in its module doc). A package root with a
   table changes its paint by setting object slots and hiding helper objects; the builder is not called. A
   broken table is an error, never a reason to rebuild. Its materials count as finished whatever their mark or

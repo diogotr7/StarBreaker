@@ -36,6 +36,7 @@ from typing import Any, Callable
 
 import bpy
 
+from ..node_utils import new_node
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
 from ..constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP, SCENE_SEASON_PROP
 from ..shader_graph_plan import (
@@ -291,7 +292,7 @@ class _Body:
     # -- small helpers ---------------------------------------------------------
 
     def node(self, node_type: str, label: str | None = None, **properties: Any) -> Any:
-        node = self.nodes.new(node_type)
+        node = new_node(self.nodes, node_type)
         for name, value in properties.items():
             setattr(node, name, value)
         if label:
