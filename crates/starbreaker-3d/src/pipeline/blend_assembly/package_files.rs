@@ -8,6 +8,7 @@ use std::path::Path;
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use starbreaker_common::export_path;
+use starbreaker_nodes::{FaceControls, TextureSlot};
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
 
 use super::scene_library_blend_path;
@@ -61,6 +62,8 @@ pub(super) fn text<'r>(record: &'r Map<String, Value>, field: &str) -> Option<&'
 pub(super) struct Sidecar {
     /// `normalized_export_relative_path`, which the add-on uses as the sidecar's name.
     pub(super) path: String,
+    /// The game's material file.
+    pub(super) material: Option<String>,
     pub(super) records: Vec<Map<String, Value>>,
 }
 
@@ -98,9 +101,10 @@ impl PackageFiles<'_> {
     pub(super) fn sidecar(&self, path: &str) -> Option<Sidecar> {
         let Value::Object(mut root) = self.json(path)? else { return None };
         let canonical = text(&root, "normalized_export_relative_path").filter(|path| !path.is_empty()).unwrap_or(path).to_string();
+        let material = text(&root, "source_material_path").map(str::to_string);
         let Some(Value::Array(records)) = root.remove("submaterials") else { return None };
         let records = records.into_iter().filter_map(|record| if let Value::Object(record) = record { Some(record) } else { None });
-        Some(Sidecar { path: canonical, records: records.collect() })
+        Some(Sidecar { path: canonical, material, records: records.collect() })
     }
 }
 
@@ -113,18 +117,23 @@ pub(super) struct Package<'a> {
     root_palette: Option<String>,
     /// Palette ID -> role, in the order of `palettes.json`.
     palettes: Vec<(String, Option<String>)>,
+    /// The face controls of a character.
+    pub(super) face: Option<FaceControls>,
 }
 
 impl<'a> Package<'a> {
-    /// `None`: the package has no manifest, or is a character. The face controls of a
-    /// character change its materials, so the add-on builds them.
+    /// `None`: the package has no manifest, or is a character with controls that cannot be written.
     pub(super) fn read(name: &'a str, files: &'a PackageFiles<'a>) -> Option<Self> {
         let manifest = |file: &str| files.json(&format!("Packages/{name}/{file}"));
         let scene = manifest("scene.json")?;
         let root = scene.get("root_entity")?;
-        if root.get("character").is_some_and(|character| !character.is_null()) {
-            return None;
-        }
+        let face = match root.get("character").and_then(Value::as_object).map(|character| FaceControls::parse(name, character)) {
+            Some(Err(reason)) => {
+                log::warn!("[blend] the add-on builds the materials of {name}: {reason}");
+                return None;
+            }
+            face => face.and_then(Result::ok),
+        };
         let palettes = manifest("palettes.json")?;
         let palettes = palettes.get("palettes")?.as_array()?.iter();
         let palettes = palettes.filter_map(|palette| {
@@ -132,7 +141,7 @@ impl<'a> Package<'a> {
             Some((field("id")?, field("role")))
         });
         let root_palette = root.get("palette_id").and_then(Value::as_str).map(str::to_string);
-        Some(Self { name, files, scene, root_palette, palettes: palettes.collect() })
+        Some(Self { name, files, scene, root_palette, palettes: palettes.collect(), face })
     }
 
     /// The palette of a surface that asks for `request` (`resolved_palette_id` in the
@@ -159,6 +168,17 @@ impl<'a> Package<'a> {
             Some(reason) => Err(reason),
             None => Ok(graph),
         }
+    }
+
+    /// The texture slot of each texture that the face choices of a character can fill.
+    pub(super) fn texture_slots<'t>(&self, translation: &'t Map<String, Value>) -> FxHashMap<&'t str, TextureSlot<'t>> {
+        let entries = translation.get("slot_defaults").and_then(Value::as_object).into_iter().flatten();
+        let slots = entries.filter_map(|(input, entry)| {
+            let field = |name: &str| entry.get(name).and_then(Value::as_str).filter(|text| !text.is_empty());
+            let default = field("image").filter(|path| self.files.has(path));
+            Some((&**input, TextureSlot { name: field("slot")?, default: default.map(|path| scene_library_blend_path(self.name, path)) }))
+        });
+        slots.collect()
     }
 
     /// The path of each texture, as the images of `scene.blend` name it.

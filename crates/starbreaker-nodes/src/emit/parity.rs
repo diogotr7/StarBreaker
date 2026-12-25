@@ -9,6 +9,7 @@ use starbreaker_shadergraph::parse_graph_value;
 
 use super::stage_groups;
 use crate::builder::{Builder, Setting};
+use crate::controls::FaceControls;
 use crate::library::Library;
 use crate::plan::plan_graph;
 
@@ -54,7 +55,14 @@ fn with_settings(row: &Map<String, Value>) -> Node {
 
 fn check(place: &str, group: &NodeGroup, library: &Library, want: &Map<String, Value>) {
     let sockets = |side: &str, sockets: Vec<_>| -> Vec<Value> {
-        let row = |(name, value)| json!([side, name, if matches!(value, SocketValue::Float(_)) { "NodeSocketFloat" } else { "NodeSocketVector" }]);
+        let row = |(name, value)| {
+            let kind = match value {
+                SocketValue::Float(_) => "NodeSocketFloat",
+                SocketValue::Color(_) => "NodeSocketColor",
+                _ => "NodeSocketVector",
+            };
+            json!([side, name, kind])
+        };
         sockets.into_iter().map(row).collect()
     };
     let mut interface = sockets("INPUT", group.inputs().map(|s| (s.name.to_string(), s.value)).collect());
@@ -139,5 +147,35 @@ fn the_groups_are_the_ones_that_the_add_on_makes() {
             check(&place, &library.groups[index], &library, want);
         }
         library.write(&mut Vec::new()).unwrap_or_else(|error| panic!("{}: {error}", graph.variant_key));
+    }
+}
+
+#[test]
+fn the_controls_group_is_the_one_that_the_add_on_makes() {
+    let want: Map<String, Value> = serde_json::from_str(include_str!("../../tests/fixtures/face_controls.json")).unwrap();
+    let face = FaceControls::parse("Me", want["character"].as_object().unwrap()).unwrap();
+    let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));
+    let index = library.controls_group(&mut ptrs, &face);
+    assert_eq!(index, library.controls_group(&mut ptrs, &face), "one group for the character");
+    let group = &library.groups[index];
+    let expected = want["group"].as_object().unwrap();
+    assert_eq!(group.name(), expected["name"]);
+    check("controls", group, &library, expected);
+    let names: Vec<_> = group.tree.nodes().iter().skip(1).map(Node::name).collect();
+    assert_eq!(json!(names), want["node_names"]);
+
+    let mut out = Vec::new();
+    library.write(&mut out).unwrap();
+    for text in want["texts"].as_array().unwrap() {
+        let text = [text.as_str().unwrap().as_bytes(), &[0]].concat();
+        assert!(out.windows(text.len()).any(|bytes| bytes == text), "{:?} is not in the file", String::from_utf8_lossy(&text));
+    }
+    for row in want["materials"].as_array().unwrap() {
+        let of_material = face.of_material(row["material"].as_str().unwrap(), row["index"].as_u64().unwrap() as u32);
+        for (input, id) in row["controls"].as_object().unwrap() {
+            let controls = of_material.as_ref().unwrap_or_else(|| panic!("no controls for {row}"));
+            assert_eq!(controls.value(input).or(controls.pattern(input).map(|(id, _)| id)), id.as_str(), "{input} of {row}");
+        }
+        assert_eq!(of_material.is_some(), !row["controls"].as_object().unwrap().is_empty(), "{row}");
     }
 }

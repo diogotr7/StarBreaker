@@ -23,7 +23,8 @@ use std::borrow::Cow;
 use rustc_hash::FxHashSet;
 
 use crate::dna::Record;
-use crate::PtrAlloc;
+use crate::idprop::{allocate_idprop_blocks, IdPropBlocks};
+use crate::{IdPropValue, PtrAlloc};
 
 pub use driver::{Driver, DriverVariable};
 pub use group::NodeGroup;
@@ -140,9 +141,15 @@ pub struct Node {
     pub id_ptr: u64,
     pub location: [f32; 2],
     pub width: f32,
+    properties: Option<IdPropBlocks>,
 }
 
 impl Node {
+    /// The custom properties of the node.
+    pub fn set_properties(&mut self, ptrs: &mut PtrAlloc, properties: Vec<(String, IdPropValue)>) {
+        self.properties = allocate_idprop_blocks(ptrs, properties);
+    }
+
     /// The name in the tree; differs from the requested one when that was taken.
     pub fn name(&self) -> &str {
         &self.name
@@ -271,8 +278,16 @@ impl NodeTree {
             id_ptr: 0,
             location,
             width: spec.width,
+            properties: None,
         });
         self.nodes.len() - 1
+    }
+
+    /// Give `node` another name, unique as in [`NodeTree::node`]. Its old name is free again.
+    pub fn rename(&mut self, node: usize, wanted: &str) {
+        let old = std::mem::take(&mut self.nodes[node].name);
+        self.names.remove(&old);
+        self.nodes[node].name = self.unique_name(wanted);
     }
 
     fn unique_name(&mut self, wanted: &str) -> String {

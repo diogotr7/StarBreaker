@@ -26,7 +26,9 @@ fn textures() -> FxHashMap<&'static str, String> {
 
 fn material_tree(library: &mut Library, ptrs: &mut PtrAlloc, cull_back: bool) -> NodeTree {
     let (values, textures) = (values(), textures());
-    library.material_tree(ptrs, &graph(), MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back })
+    library.material_tree(ptrs, &graph(), MaterialInputs {
+        values: &values, textures: &textures, instance_wear: 0.0, cull_back, slots: &FxHashMap::default(), face: None,
+    })
 }
 
 #[test]
@@ -173,7 +175,8 @@ fn a_glow_goes_to_the_lighting_group_and_the_glow_of_an_object_comes_from_the_ob
     let (without, textures) = (values(), textures());
     let mut values = without.clone();
     values.insert("Instance Glow".into(), json!([1.0, 1.0, 1.0]));
-    let inputs = |values| MaterialInputs { values, textures: &textures, instance_wear: 0.0, cull_back: false };
+    let slots = FxHashMap::default();
+    let inputs = |values| MaterialInputs { values, textures: &textures, instance_wear: 0.0, cull_back: false, slots: &slots, face: None };
     assert_eq!(inputs(&without).missing(&glowing).as_deref(), Some("input `Instance Glow` has no value"), "the add-on refuses it too");
     assert_eq!(inputs(&values).missing(&glowing), None);
     let tree = Library::default().material_tree(&mut PtrAlloc::new(0x1000), &glowing, inputs(&values));
@@ -207,7 +210,7 @@ fn a_full_reflectance_takes_the_lighting_group_of_a_print() {
     let lighting_groups = |graph: &ShaderGraph| {
         let (values, textures, mut library) = (values(), textures(), Library::default());
         library.material_tree(
-            &mut PtrAlloc::new(0x1000), graph, MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false },
+            &mut PtrAlloc::new(0x1000), graph, MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false, slots: &FxHashMap::default(), face: None },
         );
         let names = library.groups().map(|group| group.name().to_string());
         names.filter(|name| name.starts_with("SB To Principled")).collect::<Vec<_>>()
@@ -221,7 +224,7 @@ fn a_material_with_no_value_for_an_input_is_not_built() {
     let graph = graph();
     let (mut values, mut textures) = (values(), textures());
     let missing = |values: &Map<String, Value>, textures: &FxHashMap<&str, String>| {
-        MaterialInputs { values, textures, instance_wear: 0.0, cull_back: false }.missing(&graph)
+        MaterialInputs { values, textures, instance_wear: 0.0, cull_back: false, slots: &FxHashMap::default(), face: None }.missing(&graph)
     };
     assert_eq!(missing(&values, &textures), None);
     textures.remove("Bumps");

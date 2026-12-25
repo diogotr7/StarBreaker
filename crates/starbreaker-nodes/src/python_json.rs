@@ -53,21 +53,25 @@ fn write_value(out: &mut String, value: &Value, separators: [&str; 2]) {
     }
 }
 
-/// `repr(float)`: the shortest digits that give the same number, with an exponent when it
-/// is below -4 or above 15. An integer is written as it is.
+/// An integer is written as it is.
 fn write_number(out: &mut String, value: &Number) {
-    let Some(value) = value.as_f64().filter(|_| value.is_f64()) else {
-        _ = write!(out, "{value}");
-        return;
-    };
+    match value.as_f64().filter(|_| value.is_f64()) {
+        Some(value) => out.push_str(&python_float(value)),
+        None => _ = write!(out, "{value}"),
+    }
+}
+
+/// `repr(value)` of a Python `float`: the shortest digits that give the same number, with an
+/// exponent when it is below -4 or above 15.
+pub(crate) fn python_float(value: f64) -> String {
     let shortest = format!("{value:e}");
     let (digits, exponent) = shortest.split_once('e').expect("a number in `e` form");
     let exponent: i32 = exponent.parse().expect("an exponent");
     if value != 0.0 && !(-4..16).contains(&exponent) {
         let sign = if exponent < 0 { '-' } else { '+' };
-        _ = write!(out, "{digits}e{sign}{:02}", exponent.abs());
+        format!("{digits}e{sign}{:02}", exponent.abs())
     } else {
-        _ = write!(out, "{value:?}");
+        format!("{value:?}")
     }
 }
 

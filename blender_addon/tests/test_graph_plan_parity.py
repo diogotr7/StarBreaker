@@ -10,6 +10,7 @@ read ``crates/starbreaker-nodes/tests/fixtures/``, and both must give what the f
   attribute and view input of the contract.
 - ``mips.json``: for some images, the PNG file of level 0 and of each mip level (``mip_chain.mip_pngs``), in hex.
 - ``prints.json``: which materials are prints.
+- ``face_controls.json``: the controls group of a character (``character/face_nodes.py``) and the controls of some materials.
 
 After a change to one of these modules, write the files again with
 ``python3 tests/test_graph_plan_parity.py --write`` and port the change.
@@ -36,6 +37,8 @@ import shader_graph_samples as samples  # noqa: E402
 import test_translated  # noqa: E402,F401  (makes the bpy stubs)
 from test_graph_emit_mip import FakeImage, FakeImages  # noqa: E402
 
+from starbreaker_addon.character import face_nodes  # noqa: E402
+from starbreaker_addon.character.face_controls import controls_for, parse_controls  # noqa: E402
 from starbreaker_addon.runtime.importer import graph_emit, translated  # noqa: E402
 from starbreaker_addon.runtime.mip_chain import mip_pngs, stored_png  # noqa: E402
 from starbreaker_addon.runtime.shader_graph import OPERATIONS, load_graph, parse_graph  # noqa: E402
@@ -48,6 +51,7 @@ GOLDEN = FIXTURES / "two_stages.plan.json"
 EMITTED = FIXTURES / "emitted_groups.json"
 PRINTS = FIXTURES / "prints.json"
 MIPS = FIXTURES / "mips.json"
+FACE = FIXTURES / "face_controls.json"
 
 
 def summary() -> dict[str, Any]:
@@ -219,18 +223,22 @@ def _group(tree: fake_nodes.Tree, assigned: set[int]) -> dict[str, Any]:
     return result
 
 
+def _record_values(assigned: set[int], kept: list) -> Any:
+    """While it is on, ``assigned`` gets the id of each socket whose value is set after its constructor."""
+    def set_attribute(socket: Any, name: str, value: Any) -> None:
+        object.__setattr__(socket, name, value)
+        if name == "default_value" and hasattr(socket, "enabled"):
+            assigned.add(id(socket))
+            kept.append(socket)  # an id is unique only while the object lives
+
+    return mock.patch.object(fake_nodes.Socket, "__setattr__", set_attribute, create=True)
+
+
 def emitted(document: dict[str, Any], test: unittest.TestCase) -> list[dict[str, Any]]:
     """The groups that the add-on makes for the graph, by name."""
     bpy = fake_nodes.install(test)
     assigned: set[int] = set()
-    kept = []
-
-    def set_attribute(socket: Any, name: str, value: Any) -> None:
-        object.__setattr__(socket, name, value)
-        if name == "default_value" and hasattr(socket, "enabled"):  # not from its constructor
-            assigned.add(id(socket))
-            kept.append(socket)  # an id is unique only while the object lives
-
+    kept: list = []
     images: dict[str, FakeImage] = {}
 
     def load_image(source: Any) -> FakeImage:
@@ -238,7 +246,7 @@ def emitted(document: dict[str, Any], test: unittest.TestCase) -> list[dict[str,
         return images.setdefault(source.name, FakeImage(f"{source.name}.png (stored)", 4, 2))
 
     with (mock.patch.object(bpy.data, "images", FakeImages(), create=True),
-          mock.patch.object(fake_nodes.Socket, "__setattr__", set_attribute, create=True)):
+          _record_values(assigned, kept)):
         graph_emit.ensure_graph_groups(plan_graph(parse_graph(document)), load_image)
         for name in (item["name"] for item in document["inputs"] if item["class"] == "texture"):
             if any(op["op"] == "sample_level" and op["texture"] == name for op in document["ops"]):
@@ -296,8 +304,49 @@ def mips() -> list[list[str]]:
     return rows
 
 
+def face() -> dict[str, Any]:
+    """Each kind of control, numbers that Python prints with an exponent, a second control of one input
+    (the first one counts), values of a wrong shape, and a target that is written in another way."""
+    head, body = "Characters/me/head.mtl", "Characters/me/body.mtl"
+
+    def control(name: str, kind: str, value: Any, *targets: tuple[str, list[int]], span: Any = None, **more: Any) -> dict[str, Any]:
+        row = {"id": name, "input": name.rsplit("/")[-1], "type": kind, "value": value,
+               "targets": [{"material": path, "submaterials": numbers} for path, numbers in targets], **more}
+        return row if span is None else {**row, "range": span}
+
+    character = {"controls": [
+        control("Skin/Tone", "colour", [0.6172066330909729, 1e-05, 1], (head, [0]), (body, [0, 1])),
+        control("Skin/Slot5", "pattern", True, (head, [0])),
+        control("Skin/Freckles", "float", 0.5092329978942871, (head, [0]), span=[0.0, 1.0]),
+        control("Skin/Slot9", "pattern", False, (head, [0])),
+        control("Skin/Gloss", "float", 2, (head, [0]), span=[-1, 1e+16]),
+        control("Other/Tone", "colour", [0.0, 0.0, 0.0], (head, [0])),
+        control("Bad/Colour", "colour", [0.0, 0.0], (head, [0])),
+        control("Bad/Kind", "switch", 1.0, (head, [0])),
+    ]}
+    test = unittest.TestCase()
+    try:
+        fake_nodes.install(test)
+        assigned: set[int] = set()
+        kept: list = []
+        controls = parse_controls({"root_entity": {"character": character}})
+        with _record_values(assigned, kept):
+            tree = face_nodes.ensure_group("Me", controls)
+        return {
+            "character": character, "group": _group(tree, assigned), "node_names": [node.name for node in tree.nodes][1:],
+            "texts": [tree[face_nodes.PROP_SIGNATURE], face_nodes.PROP_PATTERN + "Skin/Slot5"],
+            "materials": [
+                {"material": path, "index": index,
+                 "controls": {name: item.id for name, item in controls_for(controls, path, index).items()}}
+                for path, index in ((head, 0), ("Data\\characters\\Me\\Head.mtl", 0), (head, 1), (body, 1), ("Data/other.mtl", 0))
+            ],
+        }
+    finally:
+        test.doCleanups()
+
+
 #: File -> what it must hold.
-FILES = {GOLDEN: summary, EMITTED: emitted_groups, PRINTS: prints, MIPS: mips}
+FILES = {GOLDEN: summary, EMITTED: emitted_groups, PRINTS: prints, MIPS: mips, FACE: face}
 
 
 def _text(path: Path, value: Any) -> str:

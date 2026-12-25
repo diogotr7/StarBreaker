@@ -118,6 +118,33 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     );
 }
 
+/// The sliders and switches of a character's face write one node group.
+#[test]
+fn the_materials_of_a_character_have_its_face_controls() {
+    let mut head = record("head", 1);
+    head["shader_graph"]["slot_defaults"] = json!({"Mask": {"slot": "TexSlot5", "image": "Data/Table.png"}});
+    let mut files = package_files(vec![head, record("teeth", 2)]);
+    let target = json!([{"material": "Objects/Seat.mtl", "submaterials": [1]}]);
+    let controls = json!([
+        {"id": "Skin/Tone", "input": "Tint", "type": "colour", "value": [0.5, 0.25, 0.125], "targets": target},
+        {"id": "Skin/Mask", "input": "TexSlot5", "type": "pattern", "value": true, "targets": target},
+    ]);
+    files[0] = file("Packages/Seat/scene.json", json!({"root_entity": {"palette_id": null, "character": {"controls": controls}}}).to_string());
+    let mut sidecar: Value = serde_json::from_slice(&files[2].bytes).unwrap();
+    sidecar["source_material_path"] = json!("Data\\objects\\seat.mtl");
+    files[2] = file(SIDECAR, sidecar.to_string());
+
+    let bytes = write_scene(&files, &[instance(vec![slot("head", 1), slot("teeth", 2)])], None);
+    assert_eq!(finished(&bytes), ["seat:head", "seat:teeth"]);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let groups = blend.ids(b"NT").filter(|block| block.id_name() == "SB Character Controls Seat").count();
+    assert_eq!(groups, 1);
+    assert_eq!(text_with(&bytes, "Skin/Tone:").as_deref(), Some("Skin/Tone:colour:(0.5, 0.25, 0.125):None|Skin/Mask:pattern:True:None"));
+    // The mark of the slot is a text of its own, not only a part of the record.
+    let marks = blend.blocks().filter(|block| block.data == b"TexSlot5\0").count();
+    assert_eq!(marks, 1, "one Image Texture node reads the slot");
+}
+
 /// The add-on adds the materials that it builds to these counts (`with_exporter_report`).
 #[test]
 fn the_package_root_counts_the_finished_materials() {
@@ -152,6 +179,7 @@ fn scene_with(changes: &[(&str, Value)]) -> Vec<u8> {
 fn a_slot_that_needs_a_later_step_is_not_finished() {
     let change = |path: &str, value: Value| finished(&scene_with(&[(path, value)]));
     assert_eq!(change("/index", json!(1)), ["seat:leather"]);
+    assert_eq!(change("/shader_graph/slot_defaults", json!({})), ["seat:leather"], "a character with no texture slot");
     for (path, value) in [
         ("/index", json!(2)),
         ("/blender_material_name", json!("")),
@@ -161,7 +189,6 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
         ("/shader_graph", Value::Null),
         ("/decoded_feature_flags/has_stencil_map", json!(true)),
         ("/shader_graph/variant_key", json!("another")),
-        ("/shader_graph/slot_defaults", json!({})),
         ("/shader_graph/values/Tiling", json!([1.0, 2.0, 3.0])),
         ("/shader_graph/textures/Mask", json!("$RenderToTexture")),
         ("/shader_graph/textures/Mask", json!("$TintPaletteDecal")),

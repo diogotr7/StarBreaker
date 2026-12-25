@@ -8,10 +8,11 @@
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use starbreaker_blend::node_tree::{NodeTree, SocketRef, NODE_DO_OUTPUT};
-use starbreaker_blend::PtrAlloc;
-use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, ShaderGraph, ValueType};
+use starbreaker_blend::{IdPropValue, PtrAlloc};
+use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, OpKind, ShaderGraph, ValueType};
 
 use crate::builder::{group_node_name, Builder, Constant, Setting};
+use crate::controls::{MaterialControls, NODE_NAME as CONTROLS_NODE};
 use crate::emit::{label, sample_node, stage_groups, uv_layer};
 use crate::layout::arrange;
 use crate::library::Library;
@@ -27,6 +28,12 @@ const INSTANCE_GLOW_PROPERTY: &str = "starbreaker_instance_glow_rgb";
 /// The label of the lighting node of a [`compatibility_class`].
 const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
 const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
+/// On an Image Texture node: its texture slot, and the control, the group and the two images of a pattern.
+const PROP_TEXTURE_SLOT: &str = "starbreaker_texture_slot";
+const PROP_PATTERN_CONTROL: &str = "starbreaker_pattern_control";
+const PROP_PATTERN_GROUP: &str = "starbreaker_pattern_group";
+const PROP_PATTERN_ON: &str = "starbreaker_pattern_on";
+const PROP_PATTERN_OFF: &str = "starbreaker_pattern_off";
 const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
 
 /// What one material gives to the graph of its variant.
@@ -40,6 +47,18 @@ pub struct MaterialInputs<'a> {
     pub instance_wear: f64,
     /// The engine does not draw the back faces.
     pub cull_back: bool,
+    /// The texture slot of each texture input that the character's face choices can fill.
+    pub slots: &'a FxHashMap<&'a str, TextureSlot<'a>>,
+    /// The face controls that reach the material.
+    pub face: Option<&'a MaterialControls<'a>>,
+}
+
+/// A texture slot of a character's material (`slot_defaults` of its record).
+#[derive(Debug, Clone)]
+pub struct TextureSlot<'a> {
+    pub name: &'a str,
+    /// The file of its engine default, as in [`MaterialInputs::textures`].
+    pub default: Option<String>,
 }
 
 /// Why a graph of this type is no translation of the game's shader (`COMPAT_LIGHTING_TYPES` in
@@ -118,10 +137,12 @@ impl Library {
         let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));
         let cull_back = material.cull_back.then(|| self.fixed(ptrs, BACKFACE_CULL_GROUP));
 
+        let controls = material.face.map(|face| self.controls_group(ptrs, face.all));
+
         let mut tree = NodeTree::default();
         let builder = Builder { ptrs, tree: &mut tree };
         let inputs = graph.inputs.iter().map(|input| (&*input.name, input)).collect();
-        let mut body = MaterialBody { builder, material, inputs, stages: Vec::new(), samples: FxHashMap::default(), uv_maps: Vec::new(), glow: None };
+        let mut body = MaterialBody { builder, material, inputs, controls: controls.map(|group| (group, None)), stages: Vec::new(), samples: FxHashMap::default(), uv_maps: Vec::new(), glow: None };
         for group in groups {
             let node = body.group_node(self, group);
             body.stages.push(node);
@@ -131,17 +152,21 @@ impl Library {
             let node = sample_node(&mut body.builder, self, sample.op, texture, &material.textures[&*texture.name]);
             body.builder.tree.node_mut(node).label = label(sample.op.label.as_ref().unwrap_or(&texture.name));
             body.samples.insert(&sample.op.id, node);
+            // The mip group of an image has no mark: another image would not make its levels again.
+            if sample.op.op == OpKind::Sample {
+                body.mark_texture_slot(self, node, texture);
+            }
         }
         for (number, stage) in plan.stages.iter().enumerate() {
             for (index, input) in stage.inputs.iter().enumerate() {
-                body.connect(input.source, (body.stages[number], index));
+                body.connect(self, input.source, (body.stages[number], index));
             }
         }
         for sample in &plan.samples {
             let node = body.samples[&*sample.op.id];
-            body.connect(sample.uv, (node, 0));
+            body.connect(self, sample.uv, (node, 0));
             if let Some(level) = sample.level {
-                body.connect(level, (node, 1));
+                body.connect(self, level, (node, 1));
             }
         }
         let lighting = body.group_node(self, lighting);
@@ -152,7 +177,7 @@ impl Library {
             // The group has one input for each surface value: `hair_tangent` is `Hair Tangent`.
             let is_input = |socket: &str| socket.to_lowercase().replace(' ', "_") == *name;
             let index = body.builder.tree.node_ref(lighting).inputs().position(|socket| is_input(&socket.name));
-            body.connect(*source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
+            body.connect(self, *source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
         }
         let output = body.builder.add("ShaderNodeOutputMaterial");
         body.builder.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
@@ -174,6 +199,8 @@ struct MaterialBody<'a, 'g> {
     builder: Builder<'a>,
     material: MaterialInputs<'a>,
     inputs: FxHashMap<&'g str, &'g GraphInput>,
+    /// The controls group of the character, and its node when an input has used it.
+    controls: Option<(usize, Option<usize>)>,
     /// The group node of each stage.
     stages: Vec<usize>,
     /// Texture read -> its Image Texture node.
@@ -197,9 +224,52 @@ impl MaterialBody<'_, '_> {
         node
     }
 
-    fn connect(&mut self, source: Source, socket: SocketRef) {
+    /// The control that gives the value of the input.
+    fn control(&self, name: &str) -> Option<&str> {
+        let input = self.inputs[name];
+        self.material.face.filter(|_| input.class == InputClass::Parameter && !is_instance_wear(input))?.value(name)
+    }
+
+    fn control_socket(&mut self, library: &Library, input: &str) -> SocketRef {
+        let (group, node) = self.controls.expect("a material with controls has their group");
+        let node = node.unwrap_or_else(|| {
+            let node = self.group_node(library, group);
+            self.builder.tree.rename(node, CONTROLS_NODE);
+            self.builder.tree.node_mut(node).label = CONTROLS_NODE.into();
+            self.controls = Some((group, Some(node)));
+            node
+        });
+        let id = self.control(input).expect("the caller has asked");
+        let output = library.groups[group].outputs().position(|socket| socket.name == id);
+        (node, output.expect("the group has an output for each value"))
+    }
+
+    /// Mark the Image Texture node of a texture slot. With a pattern control it also has the two
+    /// images that the control switches, and shows the one of its state.
+    fn mark_texture_slot(&mut self, library: &mut Library, node: usize, texture: &GraphInput) {
+        let Some(slot) = self.material.slots.get(&*texture.name) else { return };
+        let mut properties = vec![(PROP_TEXTURE_SLOT, slot.name.to_string())];
+        if let (Some(face), Some(default)) = (self.material.face, &slot.default)
+            && let Some((control, on)) = face.pattern(slot.name)
+        {
+            let image_on = self.builder.tree.node_ref(node).id_ptr;
+            let image_off = library.image(self.builder.ptrs, default, texture);
+            properties.extend([
+                (PROP_PATTERN_CONTROL, control.to_string()),
+                (PROP_PATTERN_GROUP, face.all.group_name()),
+                (PROP_PATTERN_ON, library.keep_image(image_on)),
+                (PROP_PATTERN_OFF, library.keep_image(image_off)),
+            ]);
+            self.builder.tree.node_mut(node).id_ptr = if on { image_on } else { image_off };
+        }
+        let properties = properties.into_iter().map(|(name, value)| (name.to_string(), IdPropValue::String(value))).collect();
+        self.builder.tree.node_mut(node).set_properties(self.builder.ptrs, properties);
+    }
+
+    fn connect(&mut self, library: &Library, source: Source, socket: SocketRef) {
         let from = match source {
             Source::Const(value) => return self.builder.set_input(socket, value),
+            Source::Data(name) if self.control(name).is_some() => self.control_socket(library, name),
             Source::Data(name) if is_instance_glow(self.inputs[name]) => {
                 let node = self.glow.unwrap_or_else(|| self.glow_node());
                 self.glow = Some(node);

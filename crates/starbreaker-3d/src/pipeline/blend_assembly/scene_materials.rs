@@ -11,9 +11,9 @@
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
 //! (missing data) get their fixed group. The other materials are their shader graph ([`Surface`]).
 //!
-//! Not yet: decals, palette colours, the shadowless wrapper, the picture of a screen,
-//! characters. The emission sampling of a glow is the add-on's: it follows the
-//! lighting mode of the scene and the faces in it (`sync_emission_sampling`).
+//! Not yet: decals, palette colours, the shadowless wrapper, the picture of a screen. The
+//! emission sampling of a glow is the add-on's: it follows the lighting mode of the scene and
+//! the faces in it (`sync_emission_sampling`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -26,7 +26,8 @@ use starbreaker_blend::{
     allocate_idprop_blocks, build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc,
 };
 use starbreaker_nodes::{
-    card_refusal, compatibility_class, refusal, to_python_json, uses_instance_wear, Canvas, Library, MaterialInputs,
+    card_refusal, compatibility_class, refusal, to_python_json, uses_instance_wear, Canvas, Library, MaterialControls, MaterialInputs,
+    TextureSlot,
 };
 use starbreaker_shadergraph::ShaderGraph;
 
@@ -254,7 +255,8 @@ impl SceneMaterials {
                 Surface::MissingData { template, cause }
             }
             (Some(template), None) => {
-                let translation = Translation::read(package, record)?;
+                let mut translation = Translation::read(package, record)?;
+                translation.face = sidecar.material.as_deref().and_then(|material| package.face.as_ref()?.of_material(material, source.source_id));
                 let variant = translation.variant;
                 let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant, refusal)).as_ref().map_err(String::clone)?;
                 if let Some(reason) = translation.inputs().missing(graph) {
@@ -388,25 +390,30 @@ struct Translation<'r> {
     variant: &'r str,
     values: Map<String, Value>,
     textures: FxHashMap<&'r str, String>,
+    slots: FxHashMap<&'r str, TextureSlot<'r>>,
+    /// The face controls of a character that move its values.
+    face: Option<MaterialControls<'r>>,
     cull_back: bool,
 }
 
 impl<'r> Translation<'r> {
     fn read(package: &Package, record: &'r Map<String, Value>) -> Result<Self, String> {
         let translation = record.get("shader_graph").and_then(Value::as_object).ok_or("the record has no graph")?;
-        if translation.contains_key("slot_defaults") {
-            return Err("face controls: the graph has `slot_defaults`".into());
-        }
         Ok(Self {
             variant: text(translation, "variant_key").ok_or("the graph has no variant key")?,
             values: translation.get("values").and_then(Value::as_object).cloned().unwrap_or_default(),
             textures: package.textures(translation)?,
+            slots: package.texture_slots(translation),
+            face: None,
             cull_back: record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true)),
         })
     }
 
     fn inputs(&self) -> MaterialInputs<'_> {
-        MaterialInputs { values: &self.values, textures: &self.textures, instance_wear: DEFAULT_WEAR, cull_back: self.cull_back }
+        MaterialInputs {
+            values: &self.values, textures: &self.textures, instance_wear: DEFAULT_WEAR, cull_back: self.cull_back, slots: &self.slots,
+            face: self.face.as_ref(),
+        }
     }
 
     /// The custom properties that only a translated material has.

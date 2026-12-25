@@ -16,6 +16,8 @@ use crate::fixed;
 const ALPHA_STRAIGHT: i8 = 0;
 /// `IMA_ALPHA_CHANNEL_PACKED`: colour and alpha are the stored values.
 const ALPHA_CHANNEL_PACKED: i8 = 2;
+/// `ID_FLAG_FAKEUSER`.
+const ID_FAKE_USER: i16 = 1 << 9;
 /// The tile number of an image with one tile.
 const FIRST_TILE: i32 = 1001;
 const PROP_STORED_VALUES: &str = "starbreaker_stored_values";
@@ -33,6 +35,8 @@ pub struct Image {
     pub color_space: &'static str,
     /// The graphs read the values of the file as they are (`_translated_image` in `importer/translated.py`).
     pub stored_values: bool,
+    /// Blender keeps the image also when no node uses it.
+    pub fake_user: bool,
     packed: Option<PackedFile>,
 }
 
@@ -52,7 +56,7 @@ pub struct Library {
     pub(crate) variants: FxHashMap<String, Vec<usize>>,
     pub(crate) images: Vec<Image>,
     /// The addresses of the groups and images that the materials use.
-    used: FxHashSet<u64>,
+    pub(crate) used: FxHashSet<u64>,
     /// Image -> the index of its mip group.
     pub(crate) mip_groups: FxHashMap<u64, usize>,
 }
@@ -67,9 +71,9 @@ impl Library {
         self.groups.iter().filter(|group| self.used.contains(&group.ptr()))
     }
 
-    /// The images that a material uses.
+    /// The images that a material uses, and those that Blender keeps without a user.
     pub fn images(&self) -> impl Iterator<Item = &Image> {
-        self.images.iter().filter(|image| self.used.contains(&image.ptr))
+        self.images.iter().filter(|image| image.fake_user || self.used.contains(&image.ptr))
     }
 
     /// Write what `tree` uses: it is the finished tree of a material.
@@ -142,7 +146,7 @@ impl Library {
         let name = free_name(&wanted, |name| self.images.iter().any(|image| image.name == name));
         let mark = stored_values.then(|| (PROP_STORED_VALUES.to_string(), IdPropValue::Bool(true)));
         let properties = allocate_idprop_blocks(ptrs, mark.into_iter().collect());
-        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: path.to_string(), color_space, stored_values, packed: None })
+        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: path.to_string(), color_space, stored_values, fake_user: false, packed: None })
     }
 
     fn find_image_file(&self, path: &str, color_space: &str, stored_values: bool) -> Option<u64> {
@@ -155,6 +159,13 @@ impl Library {
         self.find_image_file(path, color_space(input), true)
     }
 
+    /// Keep the image at `ptr` also when no node uses it. Gives its name.
+    pub(crate) fn keep_image(&mut self, ptr: u64) -> String {
+        let image = self.images.iter_mut().find(|image| image.ptr == ptr).expect("the image is in the library");
+        image.fake_user = true;
+        image.name.clone()
+    }
+
     /// Add an image whose file is in the `.blend` file, with the colour space of `input`.
     pub(crate) fn packed_image(
         &mut self, ptrs: &mut PtrAlloc, name: String, file: Vec<u8>, input: &GraphInput, properties: Vec<(String, IdPropValue)>,
@@ -162,7 +173,7 @@ impl Library {
         let packed = Some(PackedFile { ptrs: std::array::from_fn(|_| ptrs.alloc()), bytes: file });
         let properties = allocate_idprop_blocks(ptrs, properties);
         let color_space = color_space(input);
-        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, stored_values: true, packed })
+        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, stored_values: true, fake_user: false, packed })
     }
 
     /// Give the image its addresses.
@@ -192,12 +203,20 @@ fn color_space(input: &GraphInput) -> &'static str {
 }
 
 impl Image {
+    /// The address of the datablock.
+    pub fn ptr(&self) -> u64 {
+        self.ptr
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         let image = build_image_with_tile(&self.name, &self.path, self.tile_ptr, self.color_space);
         let mut image = Record::from_bytes("Image", image);
         image
             .i8("alpha_mode", if self.stored_values { ALPHA_CHANNEL_PACKED } else { ALPHA_STRAIGHT })
             .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr));
+        if self.fake_user {
+            image.i16("id.flag", ID_FAKE_USER);
+        }
         if let Some(packed) = &self.packed {
             image.list("packedfiles", &packed.ptrs[..1]);
         }

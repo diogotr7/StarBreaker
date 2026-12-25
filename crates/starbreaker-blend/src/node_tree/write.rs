@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketSpec, SocketValue, NAME_BYTES, NODE_WIDTH};
 use crate::dna::Record;
+use crate::idprop::write_idprop_blocks;
 use crate::write_block;
 
 /// `ID_FLAG_EMBEDDED_DATA`.
@@ -138,6 +139,9 @@ impl NodeTree {
             if let Some((ptr, storage)) = &node.storage {
                 storage.write(out, b"DATA", *ptr);
             }
+            if let Some(properties) = &node.properties {
+                write_idprop_blocks(out, properties);
+            }
         }
 
         for (i, link) in self.links.iter().enumerate() {
@@ -174,6 +178,7 @@ fn write_node(out: &mut Vec<u8>, node: &Node, index: usize, (prev, next): (u64, 
         .f32("custom3", node.custom3)
         .f32("custom4", node.custom4)
         .ptr("id", node.id_ptr)
+        .ptr("prop", node.properties.as_ref().map_or(0, |p| p.root_ptr))
         .ptr("storage", node.storage.as_ref().map_or(0, |(ptr, _)| *ptr))
         .floats("location", &node.location)
         .f32("width", node.width)
