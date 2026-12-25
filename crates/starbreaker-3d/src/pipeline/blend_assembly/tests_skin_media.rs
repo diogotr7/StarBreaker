@@ -8,7 +8,8 @@ use starbreaker_blend::reader::{cstr, i16_at, ptr_at, Block, BlendFile};
 
 use super::package_files::PackageFiles;
 use super::tests_rig::bones;
-use super::tests_scene_materials::{instance, package_files, record, slot, text_with, GRAPH};
+use super::tests_scene_materials::{instance, package_files, record, slot, GRAPH};
+use super::tests_scene_state::passes;
 use super::*;
 
 const GROUP: &str = "StarBreaker Skin Medium body";
@@ -106,7 +107,7 @@ fn the_largest_skin_mesh_renders_the_skin_of_its_skeleton() {
     }
     assert!(blend.blocks().any(|block| block.data == b"visible_volume_scatter\0"));
     assert_eq!(blend.blocks().filter(|block| block.data == b"body\0").count(), 2, "each source names its host");
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1}, "schema": 1}"#));
+    assert_eq!(passes(&bytes)["skin_media"], 1);
 }
 
 fn has_medium(blend: &BlendFile) -> bool {
@@ -121,7 +122,7 @@ fn a_skeleton_whose_medium_needs_a_material_of_the_add_on_has_none() {
         let blend = BlendFile::parse(&bytes).unwrap();
         assert!(!has_medium(&blend));
         assert!(!is_driven(&blend, "teeth"));
-        assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1}, "schema": 1}"#));
+        assert_eq!(passes(&bytes).get("skin_media"), None);
     }
 }
 
@@ -132,7 +133,7 @@ fn a_plain_material_of_the_add_on_is_no_reason_to_leave_the_medium() {
     let blend = BlendFile::parse(&bytes).unwrap();
     assert!(!blend.ids(b"MA").any(|material| material.id_name() == "seat:cloth"), "the add-on makes it");
     assert!(has_medium(&blend));
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1}, "schema": 1}"#));
+    assert_eq!(passes(&bytes)["skin_media"], 1);
 }
 
 #[test]

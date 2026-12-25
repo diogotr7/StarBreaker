@@ -126,12 +126,21 @@ pub(super) fn neighbours(ptrs: &[u64], i: usize) -> (u64, u64) {
 }
 
 impl NodeTree {
-    /// Write the tree at `tree_ptr` as part of the lamp, world or material
-    /// `owner_ptr`. Call it right after that ID's block.
+    /// Write the tree at `tree_ptr` as part of the lamp or material `owner_ptr`.
+    /// Call it right after that ID's block.
     pub fn write_embedded(&self, out: &mut Vec<u8>, owner_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
+        self.write_part(out, "NTShader Nodetree", owner_ptr, tree_ptr)
+    }
+
+    /// [`NodeTree::write_embedded`] for a world: Blender gives its tree another name.
+    pub fn write_world(&self, out: &mut Vec<u8>, world_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
+        self.write_part(out, "NTWorld Nodetree", world_ptr, tree_ptr)
+    }
+
+    fn write_part(&self, out: &mut Vec<u8>, name: &str, owner_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
         self.check()?;
         let mut tree = Record::new("bNodeTree");
-        tree.text("id.name", "NTShader Nodetree").i16("id.flag", ID_EMBEDDED).ptr("owner_id", owner_ptr);
+        tree.text("id.name", name).i16("id.flag", ID_EMBEDDED).ptr("owner_id", owner_ptr);
         TreeKind::Shader.set(&mut tree);
         self.write_blocks(out, tree, b"DATA", tree_ptr);
         Ok(())

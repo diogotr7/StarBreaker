@@ -4554,8 +4554,11 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
     }
+    let world = package.as_ref().map(|package| scene_world::SceneWorld::plan(&mut ptrs, package));
     let mut root_properties = package_root_properties(package_name);
-    root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media));
+    if let Some(world) = &world {
+        root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world));
+    }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
 
@@ -5073,8 +5076,10 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     write_block(&mut out, b"DATA", SDNA_IDX_COLLECTION_CHILD, default_coll_child_ptr, 1, &default_coll_child_data);
     write_block(&mut out, b"DATA", SDNA_IDX_COLLECTION_CHILD, package_coll_child_ptr, 1, &package_coll_child_data);
     // End of SC DATA sequence — sub-collection GR blocks follow with their own DATA sub-blocks:
-    write_world_with_sky_shader(&mut out, "World", world_ptr, world_node_tree_ptr, &mut ptrs);
-
+    match world.as_ref().and_then(|world| world.skybox()) {
+        Some(skybox) => skybox.write(&mut out, world_ptr, world_node_tree_ptr)?,
+        None => write_world_with_sky_shader(&mut out, "World", world_ptr, world_node_tree_ptr, &mut ptrs),
+    }
 
     write_block(&mut out, b"GR\0\0", SDNA_IDX_COLLECTION, default_collection_ptr, 1, &default_collection_data);
     write_block(&mut out, b"GR\0\0", SDNA_IDX_COLLECTION, package_collection_ptr, 1, &package_collection_data);
@@ -5397,6 +5402,7 @@ mod relief_hosts;
 mod scene_materials;
 mod scene_palettes;
 mod scene_ui;
+mod scene_world;
 mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;
@@ -5405,6 +5411,8 @@ mod tests_relief_hosts;
 mod object_frame;
 mod fog_volumes;
 mod holo_volumes;
+#[cfg(test)]
+mod tests_scene_state;
 #[cfg(test)]
 mod tests_scene_volumes;
 mod handoff;

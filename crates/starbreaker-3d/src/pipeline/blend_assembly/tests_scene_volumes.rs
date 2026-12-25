@@ -7,6 +7,7 @@ use starbreaker_blend::reader::{f32_at, i16_at, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
+use super::tests_scene_state::every_pass;
 use super::tests_scene_materials::{file, finished, record, slot, text_with, GRAPH, SIDECAR, TEXTURES, VARIANT};
 use super::*;
 
@@ -178,7 +179,7 @@ fn a_fog_volume_is_a_finished_object_under_its_interior() {
         assert_eq!(starbreaker_blend::reader::i32_at(mesh.data, layout("Mesh").offset("totpoly")), faces);
     }
     assert!(text_with(&bytes, "0:id of Mist").is_some(), "the add-on finds the volume by its mark");
-    assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1})));
+    assert_eq!(passes(&bytes), Some(every_pass()));
 
     let report: Value = serde_json::from_str(&text_with(&bytes, "\"lighting_mode\"").unwrap()).unwrap();
     assert_eq!((&report["built"], &report["lighting_mode"], &report["skipped"]), (&json!(2), &json!("realistic"), &json!({})));
@@ -233,7 +234,7 @@ fn a_radar_is_a_finished_card_at_its_helper() {
 
     assert_eq!(text_with(&bytes, "|holo:"), Some(format!("{CARD_SIDECAR}|holo:Radar_Helper")));
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1})));
+    assert_eq!(passes(&bytes), Some(every_pass()));
     assert!(text_with(&bytes, "\"translated\": 1}").is_some(), "the card is in the count of the materials");
     for mark in ["starbreaker_holo_volume_id", "starbreaker_ui_default_state_is_off", "starbreaker_ui_pilot_view_only"] {
         assert!(bytes.windows(mark.len()).any(|part| part == mark.as_bytes()), "{mark}");
@@ -267,7 +268,9 @@ fn a_card_that_cannot_be_written_leaves_the_pass_open() {
     ] {
         let bytes = scene.write();
         assert!(objects(&bytes, "holo_").is_empty(), "{what}");
-        assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "skin_media": 1})), "{what}");
+        let mut others = every_pass();
+        others.as_object_mut().unwrap().remove("holo_volumes");
+        assert_eq!(passes(&bytes), Some(others), "{what}");
         assert_eq!(BlendFile::parse(&bytes).unwrap().ids(b"NT").count(), 0, "{what}: no group with no user");
     }
 }
@@ -294,14 +297,16 @@ fn a_binding_that_is_no_hologram_gives_no_card() {
     ] {
         let bytes = scene.write();
         assert!(objects(&bytes, "holo_").is_empty());
-        assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1})), "nothing is left for the add-on");
+        assert_eq!(passes(&bytes), Some(every_pass()), "nothing is left for the add-on");
     }
 }
 
-/// The add-on opens a file with no mark as an old one, so a file with no finished work has none.
+/// The passes that need no material are finished also in a scene with none.
 #[test]
-fn a_scene_with_nothing_finished_has_no_mark() {
-    assert_eq!(passes(&Scene::default().write()), None);
+fn a_scene_with_no_finished_material_has_its_passes() {
+    let bytes = Scene::default().write();
+    assert_eq!(passes(&bytes), Some(every_pass()));
+    assert_eq!(text_with(&bytes, "\"translated\""), None, "no material to report");
     let bytes = Scene { instances: vec![upholstered()], ..Scene::default() }.write();
-    assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1})), "a finished slot and no pass to do");
+    assert_eq!(passes(&bytes), Some(every_pass()), "a finished slot and no pass to do");
 }

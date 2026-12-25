@@ -5,6 +5,7 @@
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`fog_tree`]: the material of a fog volume.
+//! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
@@ -45,6 +46,7 @@ mod print;
 mod python_json;
 mod relief;
 mod skin_medium;
+mod skybox;
 mod support;
 
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
@@ -58,5 +60,6 @@ pub use palette::Palette;
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use python_json::{to_compact_python_json, to_python_json};
+pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
 pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};

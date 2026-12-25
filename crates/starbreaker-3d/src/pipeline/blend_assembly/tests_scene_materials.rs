@@ -9,6 +9,7 @@ use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 use super::package_files::{Package, PackageFiles};
 use super::scene_materials::SceneMaterials;
 use super::tests_custom_normals::scene_instance;
+use super::tests_scene_state::every_pass;
 use super::*;
 
 pub(super) const GRAPH: &str = include_str!("../../../../starbreaker-nodes/tests/fixtures/two_stages.json");
@@ -63,7 +64,7 @@ fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_
     write_scene_of(&PackageFiles::new(files, None, None, export_root), instances)
 }
 
-fn write_scene_of(files: &PackageFiles, instances: &[LinkedMeshInstance]) -> Vec<u8> {
+pub(super) fn write_scene_of(files: &PackageFiles, instances: &[LinkedMeshInstance]) -> Vec<u8> {
     create_scene_blend_package_with_instances_and_decal_offsets(
         "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
         Some(files),
@@ -120,8 +121,8 @@ fn a_surface_is_finished_and_one_with_no_graph_stays_for_the_add_on() {
     assert!(text_with(&bytes, "//../../Data/Mask.png").is_none(), "a path is in the image");
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    let passes = r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1}, "schema": 1}"#;
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(passes));
+    let ready: Value = serde_json::from_str(&text_with(&bytes, "\"passes\"").unwrap()).unwrap();
+    assert_eq!(ready, json!({"passes": every_pass(), "schema": 1}));
     assert_eq!(
         text_with(&bytes, "\"translated\":").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)
@@ -173,12 +174,13 @@ fn the_package_root_counts_the_finished_materials() {
 }
 
 #[test]
-fn a_file_with_no_finished_material_has_no_mark() {
+fn a_file_with_no_finished_material_reports_none() {
     let mut left = record("leather", 1);
     left["shader_graph"] = Value::Null;
     let bytes = scene_blend(vec![left], &[instance(vec![slot("leather", 1)])]);
     assert!(finished(&bytes).is_empty());
-    assert_eq!(text_with(&bytes, "\"passes\""), None);
+    assert_eq!(text_with(&bytes, "\"translated\""), None);
+    assert_eq!(text_with(&bytes, "exporter:"), None);
 }
 
 /// The record `leather` with these values, in a scene of its own.
