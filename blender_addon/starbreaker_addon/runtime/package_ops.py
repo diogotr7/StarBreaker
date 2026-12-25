@@ -392,7 +392,9 @@ def iter_refresh_materials_for_package_root(
     paint table is always refreshed that way: its materials are the exporter's (``paint_table.py``).
     """
     from .importer import PackageImporter
+    from .importer.shared_groups import merge_double_groups
 
+    merge_double_groups()  # of an appended package
     only_unloaded = only_unloaded or has_paint_table(package_root)
     package = _load_package_from_root(package_root)
     if palette_id is not None and is_no_palette_id(package, palette_id):
@@ -1757,43 +1759,14 @@ def shared_glow_strength(package_root: bpy.types.Object) -> float:
 
 
 _SHARED_GLOW_OVERRIDE_PROP = "starbreaker_shared_glow_override_material"
-_SHARED_GLOW_OVERRIDE_SIDECAR_PROP = "starbreaker_shared_glow_override_sidecar"
-_SHARED_GLOW_OVERRIDE_INDEX_PROP = "starbreaker_shared_glow_override_source_index"
+_SHARED_GLOW_SUFFIX = "__shared_glow"
 
 
-def _shared_glow_override_matches(material: bpy.types.Material, key: tuple[str, int], base_name: str) -> bool:
-    if not bool(material.get(_SHARED_GLOW_OVERRIDE_PROP)):
-        return False
-    stored_sidecar = material.get(_SHARED_GLOW_OVERRIDE_SIDECAR_PROP)
-    stored_index = material.get(_SHARED_GLOW_OVERRIDE_INDEX_PROP)
-    if isinstance(stored_sidecar, str) and stored_sidecar == key[0]:
-        try:
-            if int(stored_index) == key[1]:
-                return True
-        except (TypeError, ValueError):
-            pass
-    return material.name.startswith(f"{base_name}__shared_glow")
-
-
-def _shared_glow_override_sort_key(material: bpy.types.Material, base_name: str) -> tuple[int, str]:
-    exact_name = f"{base_name}__shared_glow"
-    return (0 if material.name == exact_name else 1, material.name)
-
-
-def _find_shared_glow_override_material(key: tuple[str, int], base_name: str) -> bpy.types.Material | None:
+def _find_shared_glow_override_material(material: bpy.types.Material) -> bpy.types.Material | None:
+    """The glow copy of ``material``. Not a copy that a later pass made of a glow copy: it has more in its name."""
+    name = f"{material.name}{_SHARED_GLOW_SUFFIX}"
     materials = getattr(getattr(bpy, "data", None), "materials", ())
-    candidates = [
-        material
-        for material in materials
-        if _shared_glow_override_matches(material, key, base_name)
-    ]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda material: _shared_glow_override_sort_key(material, base_name))
-    material = candidates[0]
-    material[_SHARED_GLOW_OVERRIDE_SIDECAR_PROP] = key[0]
-    material[_SHARED_GLOW_OVERRIDE_INDEX_PROP] = int(key[1])
-    return material
+    return next((m for m in materials if m.name == name and m.get(_SHARED_GLOW_OVERRIDE_PROP)), None)
 
 
 def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material) -> bool:
@@ -1815,52 +1788,40 @@ def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material)
 
 def _material_for_shared_glow_slot(
     material: bpy.types.Material,
-    sidecar_key: str,
-    source_index: int,
-    override_cache: dict[tuple[str, int], bpy.types.Material],
+    override_cache: dict[str, bpy.types.Material],
 ) -> bpy.types.Material:
-    key = (sidecar_key, source_index)
-    existing = override_cache.get(key)
-    if existing is not None:
-        return existing
-    base_name = material.name.split("__shared_glow", 1)[0]
-    existing = _find_shared_glow_override_material(key, base_name)
-    if existing is not None and _same_material_build(existing, material):
-        override_cache[key] = existing
-        return existing
-    if existing is not None:
-        # A copy of an earlier build: a new copy takes its name. The purge removes it.
-        existing.name = f"{existing.name}__earlier"
-    if bool(material.get(_SHARED_GLOW_OVERRIDE_PROP)):
-        material[_SHARED_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
-        material[_SHARED_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
-        override_cache[key] = material
+    """The glow copy of ``material``, or ``material`` when it is one. Each material has its own copy:
+    two objects can draw one submaterial with other colours, or one of them with a projected decal."""
+    if material.get(_SHARED_GLOW_OVERRIDE_PROP):
         return material
+    if material.name in override_cache:
+        return override_cache[material.name]
+    existing = _find_shared_glow_override_material(material)
+    if (
+        existing is not None
+        and existing.get(PROP_MATERIAL_IDENTITY) == material.get(PROP_MATERIAL_IDENTITY)
+        and _same_material_build(existing, material)
+    ):
+        override_cache[material.name] = existing
+        return existing
+    if existing is not None:
+        # A copy of an earlier build: a new copy takes its name.
+        existing.name = f"{existing.name}__earlier"
     copy = copy_for_addon(material)
-    copy.name = f"{material.name}__shared_glow"
+    copy.name = f"{material.name}{_SHARED_GLOW_SUFFIX}"
     copy[_SHARED_GLOW_OVERRIDE_PROP] = True
-    copy[_SHARED_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
-    copy[_SHARED_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
-    override_cache[key] = copy
+    override_cache[material.name] = copy
     return copy
 
 
-def _purge_duplicate_shared_glow_overrides(override_cache: dict[tuple[str, int], bpy.types.Material]) -> None:
+def _purge_unused_shared_glow_overrides() -> None:
     materials = getattr(getattr(bpy, "data", None), "materials", None)
-    if materials is None:
+    remove = getattr(materials, "remove", None)
+    if not callable(remove):
         return
-    for key, canonical in override_cache.items():
-        base_name = canonical.name.split("__shared_glow", 1)[0]
-        for material in list(materials):
-            if material is canonical:
-                continue
-            if not _shared_glow_override_matches(material, key, base_name):
-                continue
-            if getattr(material, "users", 0) != 0:
-                continue
-            remove = getattr(materials, "remove", None)
-            if callable(remove):
-                remove(material)
+    for material in list(materials):
+        if material.get(_SHARED_GLOW_OVERRIDE_PROP) and getattr(material, "users", 0) == 0:
+            remove(material)
 
 
 def _source_submaterial_for_slot(obj: bpy.types.Object, slot_index: int, material: Any, sidecar: Any) -> Any | None:
@@ -1888,6 +1849,10 @@ def _source_submaterial_for_slot(obj: bpy.types.Object, slot_index: int, materia
 
 
 def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: float) -> int:
+    """Add ``strength`` to the glow of each target, in a copy of its material.
+
+    At 0 no copy is made: the material has its own glow. A copy left from a higher ``strength``
+    gets that glow back."""
     targets_by_sidecar = _shared_glow_targets(package_root)
     if not targets_by_sidecar:
         return 0
@@ -1898,8 +1863,8 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
 
     strength = float(strength)
     updated = 0
-    seen_materials: set[int] = set()
-    override_cache: dict[tuple[str, int], bpy.types.Material] = {}
+    seen_materials: set[str] = set()
+    override_cache: dict[str, bpy.types.Material] = {}
     sidecar_cache: dict[str, Any] = {}
     for obj in _iter_package_objects(package_root):
         slots = list(getattr(obj, "material_slots", []))
@@ -1917,7 +1882,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             continue
         for slot_index, slot in enumerate(slots):
             material = getattr(slot, "material", None)
-            if material is None:
+            if material is None or strength == 0.0 and not material.get(_SHARED_GLOW_OVERRIDE_PROP):
                 continue
             submaterial = _source_submaterial_for_slot(obj, slot_index, material, sidecar)
             if submaterial is None:
@@ -1925,12 +1890,11 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             source_index = int(getattr(submaterial, "index", -1))
             if source_index not in target_indices:
                 continue
-            material = _material_for_shared_glow_slot(material, sidecar_key, source_index, override_cache)
+            material = _material_for_shared_glow_slot(material, override_cache)
             slot.material = material
-            material_id = id(material)
-            if material_id in seen_materials:
+            if material.name in seen_materials:
                 continue
-            seen_materials.add(material_id)
+            seen_materials.add(material.name)
             node_tree = getattr(material, "node_tree", None)
             if node_tree is None:
                 continue
@@ -1950,7 +1914,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             if material_changed:
                 updated += 1
     package_root[PROP_SHARED_GLOW_STRENGTH] = float(strength)
-    _purge_duplicate_shared_glow_overrides(override_cache)
+    _purge_unused_shared_glow_overrides()
     return updated
 
 
