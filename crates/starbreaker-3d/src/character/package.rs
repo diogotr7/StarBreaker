@@ -264,6 +264,8 @@ fn export_package(
     let source_mtl: Vec<Option<String>> =
         rig.parts.iter().map(|p| p.source.materials.as_ref().and_then(|m| m.source_path.clone())).collect();
     customize_rig(p4k, name, &mut rig, assets.head_skin_path(), &items, &ports, &mut customization, &data, &mut controls)?;
+    // Before the export: the finished materials of `scene.blend` have the control nodes.
+    let mut controls_json = controls.scene_block(&control_defs, &localization);
     let mut root_mesh = rig.head_mesh()?;
     let (mut root_mtl, mut root_nmc) = (rig.head_materials(), rig.head_source.nmc.clone().filter(|_| !rig.head_hidden));
     let port_geometry: Vec<(String, String)> =
@@ -319,6 +321,7 @@ fn export_package(
         physics_grid: None,
         landing: None,
         vehicle_length: None,
+        character_controls: Some(controls_json.clone()),
     };
     let mut export = if glb {
         crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None,
@@ -368,7 +371,6 @@ fn export_package(
         }
         Some(path)
     };
-    let mut controls_json = controls.scene_block(&control_defs, &localization);
     let mut choices_json = choices_block(&choice_defs, choices, choice_slots, &controls, &controls_json, &customization, &mut image);
     stamp_order(&mut controls_json, &choice_defs);
     stamp_order(&mut choices_json["slots"], &choice_defs);

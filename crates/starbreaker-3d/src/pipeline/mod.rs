@@ -712,6 +712,7 @@ where
         physics_grid: None,
         landing: None,
         vehicle_length: None,
+        character_controls: None,
     };
 
     write_decomposed_export_blend(

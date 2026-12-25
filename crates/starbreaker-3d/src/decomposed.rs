@@ -56,6 +56,9 @@ pub(crate) struct DecomposedInput {
     pub landing: Option<serde_json::Value>,
     /// Longest side of the vehicle in metres (see `pipeline::vehicle::query_vehicle_length`); vehicles only.
     pub vehicle_length: Option<f32>,
+    /// `root_entity.character.controls`; characters only. The writer of `scene.blend` reads it, and
+    /// `character::package` adds the rest of `character` to the finished export.
+    pub character_controls: Option<serde_json::Value>,
 }
 
 /// The files already in the export folder that this export may reuse:
@@ -2332,6 +2335,9 @@ pub(crate) fn write_decomposed_export(
     }
     if let Some(landing) = &input.landing {
         scene_manifest["root_entity"]["landing"] = landing.clone();
+    }
+    if let Some(controls) = &input.character_controls {
+        scene_manifest["root_entity"]["character"] = serde_json::json!({ "controls": controls });
     }
     for child in scene_manifest["children"].as_array_mut().expect("children array") {
         let name = child["entity_name"].as_str().expect("child name").to_owned();

@@ -51,6 +51,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
         physics_grid: None,
         landing: None,
         vehicle_length: None,
+        character_controls: None,
     };
     let opts = ExportOptions {
         kind: crate::ExportKind::Decomposed,
@@ -252,6 +253,7 @@ fn variant_material_layout_identity() {
         physics_grid: None,
         landing: None,
         vehicle_length: None,
+        character_controls: None,
     };
     let make_child = |name: &str, path: &str, mtl: &MtlFile| EntityPayload {
         mesh: make_mesh(),
