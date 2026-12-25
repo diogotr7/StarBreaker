@@ -16,7 +16,7 @@
 use crate::error::Error;
 use crate::ivo::physics::{PhysicsEntry, PhysicsGeometry, read_physics};
 use crate::nmc::{NmcNode, NodeMeshCombo};
-use crate::pipeline::{bone_placement::BonePlacement, bone_world_transform};
+use crate::pipeline::{bone_placement::BonePlacement, bone_world_transform, nmc_parents};
 use crate::skeleton::Bone;
 use serde_json::{Value, json};
 use starbreaker_p4k::MappedP4k;
@@ -231,11 +231,12 @@ fn add_records(
 ) -> Result<(), Error> {
     let geometry_nodes: Vec<usize> = (0..source.len()).filter(|&i| source[i].geometry_type == 0).collect();
     let object_node = (geometry_nodes.len() == 1).then(|| geometry_nodes[0]);
+    let parents = nmc_parents(source);
     let mut records: Vec<(Option<usize>, Value)> = Vec::new();
     for e in entries {
         let source_node = e.node.map(usize::from).or(object_node);
         let target = match source_node {
-            Some(n) if n < source.len() => Some(gltf_node(root, source, aligned, n, anchor)?),
+            Some(n) if n < source.len() => Some(gltf_node(root, source, &parents, aligned, n, anchor)?),
             Some(n) => return Err(Error::Other(format!("physics: node {n} outside the NMC ({} nodes)", source.len()))),
             None => None,
         };
@@ -279,15 +280,27 @@ fn finish_glb(mut root: Value, mut bin: Vec<u8>) -> Result<Vec<u8>, Error> {
 }
 
 /// The glTF node of source NMC node `i`, recreating a dropped node (and dropped ancestors) as transform-only.
-fn gltf_node(root: &mut Value, source: &[NmcNode], aligned: &mut [Option<usize>], i: usize, anchor: Anchor) -> Result<usize, Error> {
-    if let Some(index) = aligned[i] { return Ok(index); }
-    let node = &source[i];
+/// `parents` is [`nmc_parents`] of `source`.
+fn gltf_node(root: &mut Value, source: &[NmcNode], parents: &[Option<usize>], aligned: &mut [Option<usize>], i: usize, anchor: Anchor) -> Result<usize, Error> {
+    let mut dropped = Vec::new();
+    let mut next = Some(i);
+    while let Some(n) = next.filter(|&n| aligned[n].is_none()) {
+        dropped.push(n);
+        next = parents[n];
+    }
+    let mut kept = next.and_then(|n| aligned[n]);
+    for n in dropped.into_iter().rev() {
+        let index = push_transform_node(root, &source[n], kept, anchor)?;
+        aligned[n] = Some(index);
+        kept = Some(index);
+    }
+    kept.ok_or_else(|| Error::Other(format!("physics: no glTF node for NMC node {i}")))
+}
+
+/// Add `node` as a transform-only child of the glTF node `parent`, or of the anchor when it is an NMC root.
+fn push_transform_node(root: &mut Value, node: &NmcNode, parent: Option<usize>, anchor: Anchor) -> Result<usize, Error> {
     let local: Option<Vec<f64>> = (!crate::gltf::is_identity_or_zero(&node.bone_to_world))
         .then(|| crate::gltf::mat3x4_to_gltf(&node.bone_to_world).iter().map(|&v| f64::from(v)).collect());
-    let parent = match node.parent_index.map(usize::from).filter(|&p| p < source.len() && p != i) {
-        Some(p) => Some(gltf_node(root, source, aligned, p, anchor)?),
-        None => None,
-    };
     let (parent, matrix) = match (parent, anchor) {
         (Some(p), _) => (p, local),
         (None, Anchor::Node(p)) => (p, local),
@@ -307,9 +320,7 @@ fn gltf_node(root: &mut Value, source: &[NmcNode], aligned: &mut [Option<usize>]
     };
     let mut json_node = json!({"name": node.name});
     if let Some(m) = matrix { json_node["matrix"] = json!(m); }
-    let index = push_child_node(root, parent, json_node);
-    aligned[i] = Some(index);
-    Ok(index)
+    Ok(push_child_node(root, parent, json_node))
 }
 
 fn content_root(root: &Value) -> Result<usize, Error> {
