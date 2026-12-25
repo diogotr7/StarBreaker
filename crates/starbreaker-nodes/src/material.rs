@@ -7,7 +7,7 @@
 
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
-use starbreaker_blend::node_tree::{NodeTree, SocketRef, NODE_DO_OUTPUT};
+use starbreaker_blend::node_tree::{NodeGroup, NodeTree, SocketRef, NODE_DO_OUTPUT};
 use starbreaker_blend::PtrAlloc;
 use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, ShaderGraph, ValueType};
 
@@ -15,6 +15,7 @@ use crate::builder::{group_node_name, Builder, Constant, Setting};
 use crate::emit::{label, stage_groups, uv_layer};
 use crate::layout::arrange;
 use crate::library::Library;
+use crate::palette::{palette_node, palette_output, Palette};
 use crate::plan::{plan_graph, Source};
 use crate::print::is_print;
 
@@ -36,6 +37,7 @@ pub struct MaterialInputs<'a> {
     pub instance_wear: f64,
     /// The engine does not draw the back faces.
     pub cull_back: bool,
+    pub palette: Option<Palette<'a>>,
 }
 
 /// Why a graph of this type is no translation of the game's shader (`COMPAT_LIGHTING_TYPES` in
@@ -89,7 +91,13 @@ impl MaterialInputs<'_> {
             InputClass::Texture | InputClass::EngineTexture => !self.textures.contains_key(&*input.name),
             _ => false,
         });
-        missing.map(|input| format!("input `{}` has no value", input.name))
+        missing.map(|input| format!("input `{}` has no value", input.name)).or_else(|| {
+            let mut entries = graph.inputs.iter().filter(|input| input.class == InputClass::PaletteEntry);
+            match self.palette {
+                Some(palette) => entries.find_map(|input| palette.missing(input)),
+                None => entries.next().map(|input| format!("palette: input `{}`, and the material has no palette", input.name)),
+            }
+        })
     }
 }
 
@@ -102,10 +110,25 @@ impl Library {
         let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));
         let cull_back = material.cull_back.then(|| self.fixed(ptrs, BACKFACE_CULL_GROUP));
 
+        let mut inputs: FxHashMap<&str, &GraphInput> = FxHashMap::default();
+        inputs.extend(graph.inputs.iter().map(|input| (&*input.name, input)));
+        let is_palette = |source: Source| matches!(source, Source::Data(name) if inputs[name].class == InputClass::PaletteEntry);
+        let sources = plan.stages.iter().flat_map(|stage| &stage.inputs).map(|input| input.source);
+        let reads_palette = sources.chain(plan.samples.iter().map(|s| s.uv)).chain(plan.outputs.iter().map(|(_, s)| *s)).any(is_palette);
+        let palette = material.palette.filter(|_| reads_palette).map(|palette| self.palette(ptrs, &palette));
+
         let mut tree = NodeTree::default();
         let builder = Builder { ptrs, tree: &mut tree };
-        let inputs = graph.inputs.iter().map(|input| (&*input.name, input)).collect();
-        let mut body = MaterialBody { builder, material, inputs, stages: Vec::new(), samples: FxHashMap::default(), uv_maps: Vec::new() };
+        let mut body = MaterialBody {
+            builder,
+            material,
+            inputs,
+            stages: Vec::new(),
+            samples: FxHashMap::default(),
+            uv_maps: Vec::new(),
+            palette_group: palette.map(|group| self.groups[group].clone()),
+            palette_node: None,
+        };
         for group in groups {
             let node = body.group_node(self, group);
             body.stages.push(node);
@@ -163,6 +186,9 @@ struct MaterialBody<'a, 'g> {
     samples: FxHashMap<&'g str, usize>,
     /// UV layer -> its UV Map node.
     uv_maps: Vec<(&'static str, usize)>,
+    /// The group of the palette, when the tree reads it, and its node after the first read.
+    palette_group: Option<NodeGroup>,
+    palette_node: Option<usize>,
 }
 
 impl MaterialBody<'_, '_> {
@@ -173,6 +199,14 @@ impl MaterialBody<'_, '_> {
     fn connect(&mut self, source: Source, socket: SocketRef) {
         let from = match source {
             Source::Const(value) => return self.builder.set_input(socket, value),
+            Source::Data(name) if self.inputs[name].class == InputClass::PaletteEntry => {
+                let node = self.palette_node.unwrap_or_else(|| {
+                    let (group, palette) = self.palette_group.as_ref().zip(self.material.palette).expect("`missing` asks for the palette");
+                    palette_node(&mut self.builder, group, &palette)
+                });
+                self.palette_node = Some(node);
+                (node, palette_output(self.builder.tree, node, self.inputs[name]))
+            }
             Source::Data(name) => {
                 let value = self.material.constant(self.inputs[name]).unwrap_or_else(|| panic!("the material has no value for `{name}`"));
                 return self.builder.set_input(socket, value);

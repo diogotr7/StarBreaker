@@ -7,7 +7,7 @@
 //!
 //! The add-on's side is `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py`
 //! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
-//! ([`material`], [`print`]). Both sides give the same groups, node names, settings and links, so the
+//! ([`material`], [`print`]) and `importer/palette.py` ([`palette`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
 //! compares the two.
 //!
@@ -23,6 +23,7 @@ mod layout;
 mod library;
 mod material;
 mod names;
+mod palette;
 pub mod plan;
 mod print;
 mod python_json;
@@ -31,6 +32,7 @@ mod support;
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs};
+pub use palette::Palette;
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use python_json::to_python_json;
 pub use support::refusal;

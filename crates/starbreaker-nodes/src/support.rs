@@ -14,13 +14,10 @@ const INSTANCE_GLOW: &str = "Instance Glow";
 
 /// Why the tree of this graph cannot be written, or `None`. The add-on builds the material then.
 ///
-/// `palette`, `glow` and `mip images`: not ported yet. The rest is what the add-on also
+/// `glow` and `mip images`: not ported yet. The rest is what the add-on also
 /// refuses (`check_binding` in `shader_graph_plan.py`), and names that Blender cuts.
 pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     let inputs = || graph.inputs.iter();
-    if let Some(input) = inputs().find(|input| input.class == InputClass::PaletteEntry) {
-        return Some(format!("palette: input `{}`", input.name));
-    }
     let is_glow = |input: &GraphInput| {
         input.name == INSTANCE_GLOW && input.class == InputClass::Parameter && input.value_type == Some(ValueType::Vector)
     };

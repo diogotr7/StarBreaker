@@ -54,7 +54,12 @@ fn storage_field<'n>(idname: &str, setting: &'n str) -> &'n str {
 
 impl Builder<'_> {
     pub fn add(&mut self, idname: &str) -> usize {
-        let index = self.tree.add(self.ptrs, new_spec(idname), [0.0; 2]);
+        self.add_as(idname, &entry(idname).1.name)
+    }
+
+    /// Add a node with a name of its own.
+    pub fn add_as(&mut self, idname: &str, name: &'static str) -> usize {
+        let index = self.tree.add(self.ptrs, NodeSpec { name: name.into(), ..new_spec(idname) }, [0.0; 2]);
         let (custom1, custom2, custom3, custom4) = entry(idname).1.node.custom;
         let node = self.tree.node_mut(index);
         (node.custom1, node.custom2, node.custom3, node.custom4) = (custom1, custom2, custom3, custom4);

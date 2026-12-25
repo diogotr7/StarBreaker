@@ -26,7 +26,7 @@ fn textures() -> FxHashMap<&'static str, String> {
 
 fn material_tree(library: &mut Library, ptrs: &mut PtrAlloc, cull_back: bool) -> NodeTree {
     let (values, textures) = (values(), textures());
-    library.material_tree(ptrs, &graph(), MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back })
+    library.material_tree(ptrs, &graph(), MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back, palette: None })
 }
 
 #[test]
@@ -113,14 +113,14 @@ fn the_tree_of_a_material_is_the_one_that_the_add_on_builds() {
     assert_eq!(value(0, "Tiling"), SocketValue::Float(4.0));
     assert_eq!(value(1, "Tint"), SocketValue::Vector([0.25, 0.5, 1.0]));
 
-    let images: Vec<_> = library.images().iter().map(|image| (&*image.name, &*image.path, image.srgb)).collect();
+    let images: Vec<_> = library.images().iter().map(|image| (&*image.name, &*image.path, image.color_space)).collect();
     assert_eq!(
         images,
         [
-            ("Table.png (stored)", "//../../Data/Table.png", false),
-            ("Mask.png (stored)", "//../../Data/Mask.png", false),
-            ("Colour.png (stored)", "//../../Data/Colour.png", true),
-            ("Bumps.png (stored)", "//../../Data/Bumps.png", false),
+            ("Table.png (stored)", "//../../Data/Table.png", "Non-Color"),
+            ("Mask.png (stored)", "//../../Data/Mask.png", "Non-Color"),
+            ("Colour.png (stored)", "//../../Data/Colour.png", "sRGB"),
+            ("Bumps.png (stored)", "//../../Data/Bumps.png", "Non-Color"),
         ]
     );
     tree.write_embedded(&mut Vec::new(), 1, 2).expect("the tree has no error");
@@ -147,9 +147,7 @@ fn a_graph_that_needs_a_later_step_is_refused() {
         serde_json::from_value::<ShaderGraph>(value).unwrap()
     };
     let refused = |change: &dyn Fn(&mut Value)| refusal(&changed(change)).expect("the graph is refused");
-    let palette = json!({"name": "Primary", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
     let add = |graph: &mut Value, input: &Value| graph["inputs"].as_array_mut().unwrap().push(input.clone());
-    assert_eq!(refused(&|graph| add(graph, &palette)), "palette: input `Primary`");
     let glow = json!({"name": "Instance Glow", "class": "parameter", "type": "vector"});
     assert_eq!(refused(&|graph| add(graph, &glow)), "glow: input `Instance Glow`");
     assert_eq!(refused(&|graph| graph["outputs"]["emission"] = json!([1.0, 1.0, 1.0])), "glow: output `emission`");
@@ -170,7 +168,7 @@ fn a_full_reflectance_takes_the_lighting_group_of_a_print() {
     let lighting_groups = |graph: &ShaderGraph| {
         let (values, textures, mut library) = (values(), textures(), Library::default());
         library.material_tree(
-            &mut PtrAlloc::new(0x1000), graph, MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false },
+            &mut PtrAlloc::new(0x1000), graph, MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false, palette: None },
         );
         let names = library.groups().iter().map(|group| group.name().to_string());
         names.filter(|name| name.starts_with("SB To Principled")).collect::<Vec<_>>()
@@ -184,7 +182,7 @@ fn a_material_with_no_value_for_an_input_is_not_built() {
     let graph = graph();
     let (mut values, mut textures) = (values(), textures());
     let missing = |values: &Map<String, Value>, textures: &FxHashMap<&str, String>| {
-        MaterialInputs { values, textures, instance_wear: 0.0, cull_back: false }.missing(&graph)
+        MaterialInputs { values, textures, instance_wear: 0.0, cull_back: false, palette: None }.missing(&graph)
     };
     assert_eq!(missing(&values, &textures), None);
     textures.remove("Bumps");
