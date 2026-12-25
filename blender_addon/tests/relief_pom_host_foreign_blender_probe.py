@@ -359,6 +359,32 @@ def under_a_bar(name, width):
     return {1: "bar", 2: "panel"}[over[0][0]]
 
 
+def own_metal_above(name, height, depth):
+    """A 1 m decal drawn 1 mm up, with metal of its own mesh ``height`` above it and a panel of
+    another object ``depth`` under it (the side racks of the Mule, WOR-3764). Returns whether the
+    pass gives the face the panel."""
+    def quad(z):
+        return [(-1.0, -1.0, z), (2.0, -1.0, z), (2.0, 2.0, z), (-1.0, 2.0, z)]
+
+    rack = make_object(
+        f"rack_{name}", [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), *quad(height)],
+        [(0, 1, 2), (3, 4, 5, 6)], [decal, blue], (0.0, 0.0, 0.0),
+    )
+    rack.data.polygons[1].material_index = 1
+    modifier = rack.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.001, 0.0
+    skirting = make_object(f"skirting_{name}", quad(-depth), [(0, 1, 2, 3)], [grey], (0.0, 0.0, 0.0))
+    bpy.context.view_layer.update()
+    meshes, slots = [rack, skirting], [{1: blue}, {0: grey}]
+    tree, owners = foreign._world_host_tree(meshes, slots)
+    return 0 in foreign._faces_over_others(tree, owners, rack, 0, [0], slots)
+
+
+report["own_metal_above"] = {
+    "far_part_below": own_metal_above("far", 2.7e-3, 0.04),
+    "part_just_below": own_metal_above("near", 2.7e-3, 3e-3),
+    "own_metal_too_high": own_metal_above("high", 7e-3, 0.04),
+}
 report["narrow_bar"] = under_a_bar("narrow", 0.1)
 report["wide_bar"] = under_a_bar("wide", 3.0)
 report["between_two_hosts"] = between_two_hosts()

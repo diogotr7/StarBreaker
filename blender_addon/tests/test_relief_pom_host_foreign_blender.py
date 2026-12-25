@@ -93,6 +93,13 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         self.assertEqual(self.report["narrow_bar"], "panel")
         self.assertEqual(self.report["wide_bar"], "bar")
 
+    def test_a_far_part_does_not_replace_the_own_metal_just_above_the_decal(self) -> None:
+        # WOR-3764: a bar of the Mule's rack starts 2.7 mm above the decal, the skirting is 40 mm below.
+        self.assertEqual(
+            self.report["own_metal_above"],
+            {"far_part_below": False, "part_just_below": True, "own_metal_too_high": True},
+        )
+
     def test_a_decal_drawn_under_the_surface_above_it_keeps_the_host_below(self) -> None:
         # The offset draws it only 1 mm up, still under the paint 3 mm above.
         self.assertEqual([name for name, *_x in self.report["sunk_drawn_under"]], ["relief_decal__host_relief_hidden_red"])
