@@ -494,17 +494,7 @@ pub fn socpaks_to_glb(
             false,
         ) {
             Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
-                let needs_bake = mesh
-                    .scaling_min
-                    .iter()
-                    .zip(&mesh.model_min)
-                    .chain(mesh.scaling_max.iter().zip(&mesh.model_max))
-                    .any(|(s, m)| (s - m).abs() > 0.01);
-                let mesh = if needs_bake {
-                    bake_nmc_into_mesh(mesh, nmc.as_ref(), false)
-                } else {
-                    mesh
-                };
+                let mesh = flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path);
                 Some((mesh, mtl, nmc))
             }
             Err(e) => {

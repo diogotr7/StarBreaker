@@ -1600,16 +1600,10 @@ pub(crate) fn load_interior_mesh_asset(
         Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
             // A decomposed asset writes the NMC rig of a CGA, so baking it here
             // would apply those transforms twice.
-            let needs_bake = !interior_keeps_rig(opts, &entry.cgf_path) && mesh
-                .scaling_min
-                .iter()
-                .zip(&mesh.model_min)
-                .chain(mesh.scaling_max.iter().zip(&mesh.model_max))
-                .any(|(s, m)| (s - m).abs() > 0.01);
-            let mesh = if needs_bake {
-                bake_nmc_into_mesh(mesh, nmc.as_ref(), false)
-            } else {
+            let mesh = if interior_keeps_rig(opts, &entry.cgf_path) {
                 mesh
+            } else {
+                flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path)
             };
             Some((mesh, mtl, nmc))
         }
