@@ -60,7 +60,8 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 15 since a light that blends counts as a light (WOR-3725). Value 14: a light
+/// 15 since a light that blends counts as a light, and is lifted with the relief
+/// under it (WOR-3725). Value 14: a light
 /// inside a relief face is cut out of it, and a copy that would
 /// not look like the light has no host (WOR-3643). Value 13: the host is the top
 /// surface within the lift (WOR-3636). Value 12:

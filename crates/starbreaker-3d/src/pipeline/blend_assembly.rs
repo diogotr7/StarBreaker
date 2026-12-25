@@ -960,12 +960,14 @@ struct DecalLiftKind {
 /// Offset weights of the decal vertices that do not get the full lift: those of
 /// plain `MeshDecal` faces, and those of a sheet that lies in one plane with a
 /// later one (`decal_sheets`). A vertex of several faces takes the highest.
-/// `kind` takes a material index of `mesh_with_decals`.
+/// `kind` takes a material index of `mesh_with_decals`. `lamps`: the faces of
+/// the `lamp_lift::lifted_lamps`, which go over every decal of their plane.
 fn decal_lift_weights(
     mesh: &Mesh,
     mesh_with_decals: &MeshWithDecals,
     kind: impl Fn(usize) -> DecalLiftKind,
     node_objects: bool,
+    lamps: &[usize],
 ) -> HashMap<usize, f32> {
     let mut faces = Vec::new();
     for material in &mesh_with_decals.decal_materials {
@@ -974,6 +976,10 @@ fn decal_lift_weights(
         let kind = kind(material.material_index);
         faces.extend(decal_face_indices_for_mesh(mesh, &selected).into_iter().map(|face| (face, material.material_index, kind)));
     }
+    // A lamp with a stencil is also in the list of decal materials.
+    let is_lamp = lamps.iter().copied().collect::<HashSet<_>>();
+    faces.retain(|(face, ..)| !is_lamp.contains(face));
+    faces.extend(lamps.iter().map(|&face| (face, lamp_lift::LAMP_SHEET, DecalLiftKind { plain: false, sheet: true })));
     // Two submaterials of one name both select the faces of that name.
     faces.sort_by_key(|&(face, material, _)| (face, material));
     faces.dedup_by_key(|&mut (face, _, _)| face);
@@ -1345,7 +1351,16 @@ pub fn write_decomposed_export_blend(
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
         for mesh_with_decals in meshes_with_decals {
             if let Some(mesh_entry) = mesh_data_map.get(&mesh_with_decals.mesh_path) {
-                let decal_face_indices = decal_face_indices_for_mesh(&mesh_entry.mesh, &mesh_with_decals);
+                let mut decal_face_indices = decal_face_indices_for_mesh(&mesh_entry.mesh, &mesh_with_decals);
+                let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
+                let nodes = if node_objects {
+                    decal_host_split::face_nodes(&mesh_entry.mesh)
+                } else {
+                    vec![0; mesh_entry.mesh.indices.len() / 3]
+                };
+                let lamps = lamp_lift::lifted_lamps(&mesh_entry.mesh, &mesh_entry.materials, &nodes);
+                let lamps = (0..lamps.len()).filter(|&face| lamps[face]).collect::<Vec<_>>();
+                decal_face_indices.extend(&lamps);
 
                 if let Ok(mut vgroups) = collect_decal_vertices(
                     &mesh_with_decals,
@@ -1361,8 +1376,8 @@ pub fn write_decomposed_export_blend(
                                 .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
                             sheet: mtl.materials.get(index).is_some_and(|sub| sub.is_decal()),
                         };
-                        let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
-                        let weights = decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects);
+                        let weights =
+                            decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects, &lamps);
                         for group in &mut vgroups.vertex_groups {
                             group.weights.clone_from(&weights);
                         }
@@ -5191,6 +5206,7 @@ pub(crate) mod decal_host_polygon;
 mod decal_host_split;
 pub(crate) mod decal_paint;
 mod decal_sheets;
+mod lamp_lift;
 mod polygons;
 pub(crate) mod nearest_triangle;
 #[cfg(test)]

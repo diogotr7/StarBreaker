@@ -368,7 +368,7 @@ report["sunk_drawn_under"] = sunk_under_paint(0.001)
 
 def light_under_copy(
     name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0, released=False,
-    opacity="1",
+    opacity="1", lifted=False,
 ):
     """The seat button of the Nox (WOR-3529): two decal quads that share an edge (one stamp), 1 mm
     over the panel of another object, with a light on a third object ``gap`` metres under the
@@ -379,6 +379,7 @@ def light_under_copy(
     ``host``: the light is a host too, on its own object ("other") or on the decal's ("own").
     ``at``: where the ship part lies on each axis (metres). ``released``: the exporter gave the face
     over the light of its own mesh no host (WOR-3643). ``opacity``: of the light; below 1 it blends (WOR-3725).
+    ``lifted``: the exporter put it in the group of the decals.
     Returns the material of each decal face after the pass, and after a second one."""
     def alpha_map(label, value):
         path = result_path.parent / f"{label}.png"
@@ -419,6 +420,10 @@ def light_under_copy(
     modifier.strength, modifier.mid_level = 0.005, 0.0
     card = plane("card", light, -1.0, margin, -gap)
     card.data.uv_layers.new(name="UVMap")
+    if lifted:
+        card.vertex_groups.new(name="starbreaker_decal_offset").add(range(4), 1.0, "REPLACE")
+        offset = card.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+        offset.strength, offset.mid_level, offset.vertex_group = 0.005, 0.0, "starbreaker_decal_offset"
     parent = bpy.data.objects.new(f"root_{name}", None)
     bpy.context.scene.collection.objects.link(parent)
     card.hide_render = host == "own"
@@ -457,6 +462,9 @@ report["light"] = {
     "blended_over": light_under_copy("blended_over", -3e-4, 1.0, opacity="0.19"),
     "blended_over_the_drawn_face": light_under_copy("blended_high", -8e-3, 1.0, opacity="0.19"),
     "blended_under_the_host": light_under_copy("blended_low", 4e-3, 1.0, opacity="0.19"),
+    "lifted_over": light_under_copy("lifted_over", -3e-4, 1.0, opacity="0.19", lifted=True),
+    "lifted_level": light_under_copy("lifted_level", 0.0, 1.0, opacity="0.19", lifted=True),
+    "lifted_under": light_under_copy("lifted_under", 4e-4, 1.0, opacity="0.19", lifted=True),
     "marking_in_its_plane": light_under_copy("plane", 2e-6, 1.0, alpha=1.0, glow=0.0),
     "at_the_rim": light_under_copy("rim", 6e-4, 0.03),
     "off": light_under_copy("off", 6e-4, 1.0, glow=0.0),

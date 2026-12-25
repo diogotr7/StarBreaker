@@ -570,7 +570,8 @@ fn a_small_light_inside_a_relief_face_gets_its_own_parts() {
 }
 
 /// WOR-3725: a glow card blends (additive, or an opacity below 1), so it is no
-/// host. A copy of the surface below hides it as it hides an opaque light.
+/// host. A copy of the surface below hides one that lies under the relief. One
+/// over the relief is lifted with it, so the relief keeps its copy.
 #[test]
 fn a_relief_face_over_a_light_that_blends_binds_no_host() {
     let host = |attributes: &str, opacity: f32, light: f32| {
@@ -583,8 +584,9 @@ fn a_relief_face_over_a_light_that_blends_binds_no_host() {
     };
     const ADDITIVE: &str = r#"Shader="Illum" Glow="0.05" MtlFlags="4""#;
     assert_eq!(host(GLOW, 0.98, 0.0096), None, "0.4 mm under the relief");
-    assert_eq!(host(GLOW, 0.19, 0.0103), None, "0.3 mm over it: the lift draws the copy over the light");
-    assert_eq!(host(ADDITIVE, 1.0, 0.0115), None, "additive");
+    assert_eq!(host(GLOW, 0.19, 0.0103), Some(0), "0.3 mm over it: the lift takes the light along");
+    assert_eq!(host(ADDITIVE, 1.0, 0.0115), Some(0), "additive");
+    assert_eq!(host(ADDITIVE, 1.0, 0.0096), None, "additive, under the relief");
     assert_eq!(host(GLOW, 0.19, 0.017), Some(0), "above the lifted relief");
     assert_eq!(host(GLOW, 0.19, -0.0005), Some(0), "under the host");
     assert_eq!(host(r#"Shader="Illum""#, 0.19, 0.0103), Some(0), "no glow");
@@ -1061,4 +1063,30 @@ fn host_with_patch(below: f32, x: [f32; 2], z: f32) -> Vec<(usize, usize)> {
     mesh.submeshes.push(submesh(3, 4, 2));
     let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
     plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap().split_slots
+}
+
+/// WOR-3725: a glow card goes up with the relief under it, but not where it would
+/// come out through a surface over it.
+#[test]
+fn a_light_that_blends_is_lifted_with_the_relief_under_it() {
+    // The relief lies at 0.01. `glass`: the height of the glass triangle.
+    let lifted = |light: [f32; 3], glass: f32, opacity: f32, attributes: &str, nodes: [u16; 5]| {
+        let (mut mesh, _) = colour_decal_scene(light, ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[7..10].iter_mut().for_each(|position| position[2] = glass);
+        let mut materials = light_mtl(attributes);
+        materials.as_mut().unwrap().materials[3].opacity = opacity;
+        let lamps = super::lamp_lift::lifted_lamps(&mesh, &materials, &nodes);
+        assert_eq!(lamps[..4], [false; 4], "only the light");
+        lamps[4]
+    };
+    let at = |z: f32| lifted([z; 3], 0.005, 0.19, GLOW, [0; 5]);
+    assert!(at(0.0103) && at(0.014), "relief under it, within the lift");
+    assert!(at(0.01), "in one plane");
+    assert!(!at(0.0096), "relief over it");
+    assert!(!at(0.017), "further than the lift");
+    assert!(!lifted([0.0103; 3], 0.013, 0.19, GLOW, [0; 5]), "glass over it, within the lift");
+    assert!(lifted([0.0103; 3], 0.017, 0.19, GLOW, [0; 5]), "glass above the lifted light");
+    assert!(!lifted([0.0103; 3], 0.005, 1.0, GLOW, [0; 5]), "an opaque light");
+    assert!(!lifted([0.0103; 3], 0.005, 0.19, r#"Shader="Illum""#, [0; 5]), "no glow");
+    assert!(!lifted([0.0103; 3], 0.005, 0.19, GLOW, [0, 0, 0, 0, 1]), "relief of another object");
 }

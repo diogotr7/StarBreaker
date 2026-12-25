@@ -585,6 +585,12 @@ split. No other material changes. (`decal_normals.rs`)
 
 ### Decal offset in the mesh `.blend`
 
+**Lamps that blend** (WOR-3725): the game draws a glow card (an `Illum` that glows, is no
+decal, and is additive or has an opacity below 1) after the decals. Where relief of the
+same object lies under it within 5 mm, and no other surface lies over it within 5 mm, the
+whole connected card is in the decal group below with weight 1, and a decal in its plane
+goes one step down. The relief then stays under it, as authored.
+
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
 `StarBreaker Decal Offset` Displace modifier lifts them off the surface (5 mm
 at weight 1). A `MeshDecal` with no projection flag (`VERTDATA`, `DECAL`,
@@ -1024,7 +1030,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   more of its covered area, the whole stamp binds nothing: it keeps its slot,
   and the importer multiplies it over what is below. A light (an `Illum` that
   glows: opaque, blended (WOR-3725) or a colour decal) counts as such paint. One
-  that is no decal is not lifted: it counts only where it lies over the host surface, and up to 5 mm
+  that is no decal is not lifted (but see "Lamps that blend"): it counts only where it lies over the host surface, and up to 5 mm
   above the relief face, because the lift moves the relief over it. One that is
   the host surface itself does not count: the copy glows too. In an
   asset written as one object per node, the paint and lights of the other nodes
@@ -1108,7 +1114,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   value 13 one that left a light inside a relief face under a copy of the surface
   beside it, gave relief on a light a copy that did not look like it, and missed a border that
   crosses a face just at a corner of it (WOR-3643); value 14 one where a light that
-  blends did not count (WOR-3725).
+  blends did not count, and was not lifted with the relief under it (WOR-3725).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
   not 15, or (with game tangents) no `starbreaker_decal_tangent`, is written again.

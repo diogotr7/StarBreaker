@@ -25,7 +25,7 @@ pub(super) const SHEET_STEP_WEIGHT: f32 = 0.1;
 const MAX_PLANE_GAP: f64 = 8e-5;
 /// Sheets nearer than this touch (metres); an authored gap above it already
 /// parts them, and their order stays as authored.
-const TOUCH_GAP: f64 = 1e-5;
+pub(super) const TOUCH_GAP: f64 = 1e-5;
 /// The smallest cosine between the normals of two faces of one plane.
 const MIN_FACING: f64 = 0.99;
 /// Faces overlap when they share more than this part of the smaller face:
@@ -83,14 +83,14 @@ pub(super) fn sheet_steps(mesh: &Mesh, faces: &[DecalFace]) -> HashMap<usize, u3
     faces.iter().zip(&sheets).filter_map(|(face, sheet)| Some((face.face, *steps.get(sheet)?))).collect()
 }
 
-fn corners(mesh: &Mesh, face: usize) -> [Vec3; 3] {
+pub(super) fn corners(mesh: &Mesh, face: usize) -> [Vec3; 3] {
     [0, 1, 2].map(|corner| mesh.positions[mesh.indices[face * 3 + corner] as usize].map(f64::from))
 }
 
 /// The sheet of each face, named by one of its faces. Faces of one material and
 /// node join where they share a corner position (a UV seam splits the vertex,
 /// not the sheet).
-fn sheets(faces: &[DecalFace], triangles: &[[Vec3; 3]]) -> Vec<usize> {
+pub(super) fn sheets(faces: &[DecalFace], triangles: &[[Vec3; 3]]) -> Vec<usize> {
     fn root(parent: &mut [usize], mut face: usize) -> usize {
         while parent[face] != face {
             parent[face] = parent[parent[face]];
@@ -115,7 +115,7 @@ fn sheets(faces: &[DecalFace], triangles: &[[Vec3; 3]]) -> Vec<usize> {
 /// The smallest and largest height of `upper` over `lower`, along the normal of
 /// `lower`, where the two triangles overlap. `None` when they do not overlap or
 /// do not face the same way.
-fn gap_range(lower: &[Vec3; 3], upper: &[Vec3; 3]) -> Option<(f64, f64)> {
+pub(super) fn gap_range(lower: &[Vec3; 3], upper: &[Vec3; 3]) -> Option<(f64, f64)> {
     let normal = newell_normal(lower);
     if dot(normal, newell_normal(upper)) < MIN_FACING {
         return None;

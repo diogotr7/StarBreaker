@@ -25,6 +25,7 @@ use super::decal_host::{face_values, plane_barycentric};
 use super::decal_host_lookup::{is_colour_decal, surface_at};
 use super::decal_host_split::face_nodes;
 use super::decal_host_polygon::{add, cross, dot, face_size, length, newell_normal, scale, sub, Vec3};
+use super::lamp_lift::lifted_lamps;
 use super::nearest_triangle::TriangleTree;
 use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
@@ -248,13 +249,14 @@ struct DecalTriangle<'a> {
 }
 
 impl<'a> DecalTriangle<'a> {
-    /// The triangle `face` of `mesh`, drawn with `sub`.
-    fn new(mesh: &Mesh, sub: Option<&'a SubMaterial>, face: usize) -> Self {
+    /// The triangle `face` of `mesh`, drawn with `sub`. `lamps`: the
+    /// [`lifted_lamps`] of the mesh.
+    fn new(mesh: &Mesh, sub: Option<&'a SubMaterial>, face: usize, lamps: &[bool]) -> Self {
         let corners = [0, 1, 2].map(|k| mesh.indices[face * 3 + k] as usize);
         Self {
             points: corners.map(|vertex| mesh.positions[vertex].map(f64::from)),
             light: sub.is_some_and(is_light),
-            lifted: sub.is_some_and(SubMaterial::is_decal),
+            lifted: lamps[face] || sub.is_some_and(SubMaterial::is_decal),
             paint: sub
                 .and_then(|sub| sub.decal_alpha.as_deref())
                 .zip(mesh.uvs.as_ref())
@@ -286,9 +288,10 @@ impl<'a> NodeCovers<'a> {
     pub fn new(mesh: &Mesh, materials: &'a Option<MtlFile>, nmc: &NodeMeshCombo) -> Self {
         let subs = face_values(mesh, materials, None, Some);
         let nodes = face_nodes(mesh);
+        let lamps = lifted_lamps(mesh, materials, &nodes);
         let covers = (0..subs.len())
             .filter(|&face| subs[face].is_some_and(is_cover))
-            .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face)))
+            .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face, &lamps)))
             .collect();
         let place = |rows: [[f32; 4]; 3]| {
             let rows = rows.map(|row| row.map(f64::from));
@@ -349,7 +352,9 @@ pub(super) fn faces_over_paint(
     if relief.is_empty() {
         return over_paint;
     }
-    let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face);
+    // `mesh` is one object.
+    let lamps = lifted_lamps(mesh, materials, &vec![0; subs.len()]);
+    let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face, &lamps);
     let mut markings = faces_where(&is_cover).into_iter().map(triangle).collect::<Vec<_>>();
     if let Some((covers, node)) = nodes {
         let (mut min, mut max, mut reach) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], 0.0f64);
@@ -440,7 +445,9 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// one half, so a wide faint part cannot thin out what a strong part hides.
 ///
 /// The decal offset does not lift a light that is no decal, so it must lie over
-/// the host. A light that is the host itself is not hidden: the copy glows too.
+/// the host; a glow card with relief under it is lifted as a decal is
+/// ([`lifted_lamps`]). A light that is the host itself is not hidden: the copy
+/// glows too.
 ///
 /// The host may lie over a marking by less than
 /// the lift, which draws the marking over it. For a host above the relief that
@@ -477,7 +484,7 @@ fn hidden_shares(
             let hit = add(point, scale(down, dot(marking.normal(), sub(point, a)) / facing));
             plane_barycentric(hit, a, b, c).is_some_and(|weights| marking.alpha(weights) >= COVERING_ALPHA)
         };
-        // A light that is no decal keeps its place, so the lifted relief covers it from the lift down.
+        // A light that is not lifted keeps its place, so the lifted relief covers it from the lift down.
         let lifted = add(point, scale(normal, LARGE_HULL_DECAL_LIFT));
         let light = tree
             .ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| !markings[index].lifted && painted(index))

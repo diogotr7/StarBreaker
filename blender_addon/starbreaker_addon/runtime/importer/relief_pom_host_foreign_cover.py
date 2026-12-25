@@ -13,6 +13,7 @@ all objects. A decal without a clone keeps the multiply overlay, which hides not
   stencil). Dirt is none: its map is mostly half clear.
 - A cover is hidden where it lies between the drawn decal and the host. The decal offset lifts
   the relief but not a light that is no decal, so a light up to that lift above the stored decal counts.
+  A glow card with relief under it is lifted too, and counts where it is drawn (``light_lifts``, WOR-3725).
 - A light that is the host itself, on the decal's own object, is not hidden: the exporter cut the
   decal at its border and the clone glows too. It counts under a face that takes the host of
   another object (the tail lamp of the C2 lost its tip). A light on another object always counts:
@@ -208,6 +209,18 @@ def _lift(obj: Any) -> float:
     return 0.0 if modifier is None else modifier.strength * max(abs(s) for s in obj.matrix_world.to_scale())
 
 
+def light_lifts(obj: Any, vertices: Iterable[int]) -> list[float]:
+    """How far (metres) the decal offset modifier lifts each of these ``vertices`` of a light: the
+    exporter puts a glow card that lies over relief in the group of the decals, so the two keep their
+    order (WOR-3725). 0 for a light that is not in the group."""
+    vertices, lift = list(vertices), _lift(obj)
+    group = obj.vertex_groups.get(obj.modifiers[DECAL_OFFSET_MODIFIER_NAME].vertex_group) if lift else None
+    if group is None:
+        return [0.0] * len(vertices)
+    corners = obj.data.vertices
+    return [lift * sum(g.weight for g in corners[v].groups if g.group == group.index) for v in vertices]
+
+
 class Covers:
     """The lights and markings of ``meshes``. ``make_tree(meshes, slots)`` is the pass's
     ``_world_host_tree``: a ray tree, and (object number, loop triangle, slot) of its triangles."""
@@ -279,6 +292,14 @@ class Covers:
                 self._material_of[rows[owners[rows, 2] == slot]] = numbers[material.name]
         self._lights = np.array([self._kind(material) == "light" for material in self._materials], bool)
         self._glow_decals = np.array([self._is_glow_decal(material) for material in self._materials], bool)
+        # How far each light is lifted; a decal is lifted with the relief, so its stored place counts.
+        self._lifts = np.zeros(count)
+        rows = np.flatnonzero(self._lights[self._material_of])
+        for number in np.unique(owners[rows, 0]).tolist():
+            of_object = rows[owners[rows, 0] == number]
+            mesh = self._meshes[number].data
+            first = [mesh.loop_triangles[t].vertices[0] for t in owners[of_object, 1].tolist()]
+            self._lifts[of_object] = light_lifts(self._meshes[number], first)
 
     def _near(self, corners: Any, centre: Any, radius: float, normal: Any, reach: float, lift: float) -> Any:
         """The tree triangles that face a relief triangle and meet the prism from ``lift`` above
@@ -330,10 +351,11 @@ class Covers:
         offset = points[:, None] - a[None]  # sample x triangle
         gap = (offset * plane).sum(axis=2) / (plane @ normal)
         hit = offset - gap[..., None] * normal
+        gap = gap - self._lifts[rows]  # where it is drawn
         second = (np.cross(hit, (c - a)[None]) * plane).sum(axis=2) / area
         third = (np.cross((b - a)[None], hit) * plane).sum(axis=2) / area
         weights = np.stack([1.0 - second - third, second, third], axis=2)
-        seen = (weights >= -1e-9).all(axis=2) & (gap >= -lift if light else gap > SAME_PLANE) & (gap <= reach)
+        seen = (weights >= -1e-9).all(axis=2) & (gap > SAME_PLANE - lift if light else gap > SAME_PLANE) & (gap <= reach)
         if alpha is not None and seen.any():
             seen &= alpha.at((weights[..., None] * self._uvs[rows][None]).sum(axis=2)) >= _COVERING_ALPHA
         return np.where(seen, gap, np.inf).min(axis=1)

@@ -40,6 +40,10 @@ fn quads(quads: &[(u32, Quad)]) -> Mesh {
 /// The weight of the first corner of each quad. Submaterials 0 to 2 are stencil
 /// decals, 3 is a plain decal, 4 is a `HardSurface` with a stencil.
 fn weights(mesh: &Mesh, node_objects: bool) -> Vec<f32> {
+    weights_with_lamps(mesh, node_objects, &[])
+}
+
+fn weights_with_lamps(mesh: &Mesh, node_objects: bool, lamps: &[usize]) -> Vec<f32> {
     let stencil = ("MeshDecal", "%STENCIL_MAP%USE_DAMAGE_MAP");
     let materials = [stencil, stencil, stencil, ("MeshDecal", "%DIFFUSE_MAP"), ("HardSurface", "%STENCIL_MAP")];
     let sources = materials.iter().enumerate();
@@ -49,7 +53,7 @@ fn weights(mesh: &Mesh, node_objects: bool) -> Vec<f32> {
         plain: is_plain_mesh_decal(materials[i].0, materials[i].1),
         sheet: materials[i].0 == "MeshDecal",
     };
-    let weights = decal_lift_weights(mesh, &decals, kind, node_objects);
+    let weights = decal_lift_weights(mesh, &decals, kind, node_objects, lamps);
     (0..mesh.positions.len()).step_by(4).map(|vertex| weights.get(&vertex).copied().unwrap_or(1.0)).collect()
 }
 
@@ -108,4 +112,13 @@ fn sheets_of_two_nodes_are_compared_only_in_one_space() {
     mesh.submeshes[1].node_parent_index = 1;
     assert_eq!(weights(&mesh, true), [1.0, 1.0]);
     assert_eq!(weights(&mesh, false), [0.9, 1.0]);
+}
+
+/// WOR-3725: the game draws a glow card after the decals, so in one plane with
+/// one it stays on top, whatever its submaterial.
+#[test]
+fn a_lifted_lamp_lies_over_the_decals_of_its_plane() {
+    let level = square(0.0, 0.0, 0.0);
+    let mesh = quads(&[(4, level), (2, level)]);
+    assert_eq!(weights_with_lamps(&mesh, true, &[0, 1]), [1.0, 0.9]);
 }

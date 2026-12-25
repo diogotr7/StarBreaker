@@ -9,7 +9,8 @@ over a light the relief draws clear: the glow is nearly all that shows there. Th
 the light keep the overlay; the exporter and the foreign host pass cut a face at the border of a light.
 
 A light that blends (a glow card) is no host of a decal, so no ray at the hosts finds it. The pass
-looks for those lights apart: one that lies over the host shows there (WOR-3725).
+looks for those lights apart: one drawn between the relief and the host shows there. One that the
+exporter lifts over the relief under it changes nothing: the relief beside the glow stays (WOR-3725).
 
 - ``light_slots(host_slots)`` -> the (object number, slot) of each host that is a light.
 - ``blended_light_slots(slots)`` -> the slots of each object that draw a light that blends.

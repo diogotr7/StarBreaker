@@ -52,7 +52,7 @@ from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOT
 from ..relief_pom_host import host_corner_values
 from . import relief_pom_host_binding as binding
 from .graph_emit import COLOR_ATTRIBUTE
-from .relief_pom_host_foreign_cover import Covers, grid_weights
+from .relief_pom_host_foreign_cover import SAME_PLANE, Covers, grid_weights, light_lifts
 from .relief_pom_host_foreign_cut import cut_at_foreign_borders
 from .relief_pom_host_material import HOST_LAYER_NAMES, RELIEF_POM_HOST_MODE
 from .relief_pom_over_light import blended_light_slots, faces_over_light, light_slots
@@ -100,11 +100,13 @@ def _relief_decal(importer: Any, material: Any) -> Any:
     return material if importer._relief_pom_multiplies_host(material) else None
 
 
-def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tuple[Any, list[tuple[int, int, int]]]:
+def _world_host_tree(
+    meshes: list[Any], host_slots: list[dict[int, Any]], lifted: bool = False
+) -> tuple[Any, list[tuple[int, int, int]]]:
     """One world-space ray tree over the host triangles of every object of ``meshes``, and
     (object number, loop triangle index, material slot) of each tree triangle. Array reads: a ship has
     millions of triangles. Tree triangle normals face the side the game draws, also on an object
-    placed with a mirror."""
+    placed with a mirror. ``lifted``: the slots are lights, each where the decal offset draws it."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
 
@@ -130,7 +132,12 @@ def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tup
         mesh.vertices.foreach_get("co", co)
         matrix = np.array(obj.matrix_world)
         used, local = np.unique(corners, return_inverse=True)
-        points.append(co.reshape(-1, 3)[used] @ matrix[:3, :3].T + matrix[:3, 3])
+        places = co.reshape(-1, 3)[used] @ matrix[:3, :3].T + matrix[:3, 3]
+        lifts = np.array(light_lifts(obj, used.tolist())) if lifted else np.zeros(len(used))
+        if lifts.any():
+            normals = np.array([mesh.vertices[v].normal for v in used.tolist()]) @ np.linalg.inv(matrix[:3, :3])
+            places += normals / np.linalg.norm(normals, axis=1)[:, None] * lifts[:, None]
+        points.append(places)
         local = local.reshape(-1, 3)
         if np.linalg.det(matrix[:3, :3]) < 0.0:
             # A mirror turns the winding round; keep tree normals on the side the game draws.
@@ -520,11 +527,13 @@ def _clear_over_lights(
 ) -> None:
     """Move the relief faces without a host clone that lie over a light to a slot that draws
     nothing, and the faces of such a slot that lie over none to the slot of their decal. ``blended``:
-    the ray tree of the lights that blend, or None."""
+    the ray tree of the lights that blend, where they are drawn, or None."""
     def light_at(point: Any, normal: Any, reach: float, lift: float) -> bool | None:
         hit = _top_host(tree, point, normal, reach, lift)
-        card = None if blended is None else _first_front(blended, point + normal * lift, normal, -normal, lift + reach)
-        if card is not None and (hit is None or card[1] - lift < hit[1]):
+        # A card in the plane of the drawn decal is lifted with it, and lies over it.
+        top = lift - 2.0 * SAME_PLANE
+        card = None if blended is None else _first_front(blended, point + normal * top, normal, -normal, top + reach)
+        if card is not None and (hit is None or card[1] - top < hit[1]):
             return True  # it lies between the drawn decal and the host
         return None if hit is None else (owners[hit[0]][0], owners[hit[0]][2]) in lights
 
@@ -599,7 +608,7 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         relief = _relief_faces(importer, meshes)
         tree, owners = _world_host_tree(meshes, host_slots)
     bound, covers = 0, None
-    blended, _owners = _world_host_tree(meshes, blended_slots)
+    blended, _owners = _world_host_tree(meshes, blended_slots, lifted=True)
     for number, obj, decal_of in relief:
         over = _faces_over_others(tree, owners, obj, number, sorted(decal_of), host_slots)
         if over:
