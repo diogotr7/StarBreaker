@@ -47,9 +47,10 @@ fn subpart_anchor_offset(
         let name = node.name.to_ascii_lowercase();
         name == target || name.ends_with(&format!("_{target}"))
     })?;
+    let parents = nmc_parents(&nmc.nodes);
     let mut root_index = node_index;
-    while let Some(parent) = nmc.nodes[root_index].parent_index {
-        root_index = parent as usize;
+    while let Some(parent) = parents[root_index] {
+        root_index = parent;
     }
     let world = compute_nmc_world_transforms(nmc);
     let (_, rotation, translation) = world[node_index].to_scale_rotation_translation();
@@ -486,24 +487,25 @@ mod tests {
         assert!(!port_flags_mark_invisible("not_invisible"));
     }
 
+    fn node(name: &str, parent_index: Option<u16>, x_deg: f32, position: [f32; 3]) -> crate::nmc::NmcNode {
+        let (sin, cos) = x_deg.to_radians().sin_cos();
+        crate::nmc::NmcNode {
+            name: name.to_string(),
+            parent_index,
+            world_to_bone: [[0.0; 4]; 3],
+            bone_to_world: [
+                [1.0, 0.0, 0.0, position[0]],
+                [0.0, cos, -sin, position[1]],
+                [0.0, sin, cos, position[2]],
+            ],
+            scale: [1.0; 3],
+            geometry_type: 0,
+            properties: HashMap::new(),
+        }
+    }
+
     #[test]
     fn subpart_anchor_offset_cancels_a_turn_the_hull_bone_also_carries() {
-        let node = |name: &str, parent_index, x_deg: f32, position: [f32; 3]| {
-            let (sin, cos) = x_deg.to_radians().sin_cos();
-            crate::nmc::NmcNode {
-                name: name.to_string(),
-                parent_index,
-                world_to_bone: [[0.0; 4]; 3],
-                bone_to_world: [
-                    [1.0, 0.0, 0.0, position[0]],
-                    [0.0, cos, -sin, position[1]],
-                    [0.0, sin, cos, position[2]],
-                ],
-                scale: [1.0; 3],
-                geometry_type: 0,
-                properties: HashMap::new(),
-            }
-        };
         let nmc = crate::nmc::NodeMeshCombo {
             nodes: vec![
                 node("root", None, 0.0, [0.1, 0.2, 0.3]),
@@ -523,5 +525,35 @@ mod tests {
         let (position, rotation) = subpart_anchor_offset(&nmc, "Spindle_Mesh", bone(0.0)).unwrap();
         assert_eq!(rotation, [0.0; 3], "a turn the bone does not carry stays");
         assert_eq!(position, (-node_world.w_axis.truncate()).to_array());
+    }
+
+    /// Offset of a wheel node whose file gives the root and the wheel these parents.
+    fn damaged_offset(root_parent: Option<u16>, wheel_parent: u16) -> AnchorOffset {
+        let nmc = crate::nmc::NodeMeshCombo {
+            nodes: vec![
+                node("root", root_parent, 0.0, [0.1, 0.2, 0.3]),
+                node("wheel", Some(wheel_parent), 0.0, [1.0, -2.0, 0.5]),
+            ],
+            material_indices: Vec::new(),
+        };
+        subpart_anchor_offset(&nmc, "wheel", None).unwrap()
+    }
+
+    /// The wheel counts as its own root, so only its own position is cancelled.
+    const WHEEL_IS_ROOT: AnchorOffset = ([-1.0, 2.0, -0.5], [0.0; 3]);
+
+    #[test]
+    fn subpart_anchor_offset_ignores_a_parent_past_the_end_of_the_node_table() {
+        assert_eq!(damaged_offset(None, 9), WHEEL_IS_ROOT);
+    }
+
+    #[test]
+    fn subpart_anchor_offset_ends_at_a_node_that_is_its_own_parent() {
+        assert_eq!(damaged_offset(None, 1), WHEEL_IS_ROOT);
+    }
+
+    #[test]
+    fn subpart_anchor_offset_ends_when_two_nodes_are_each_others_parent() {
+        assert_eq!(damaged_offset(Some(1), 0), WHEEL_IS_ROOT);
     }
 }
