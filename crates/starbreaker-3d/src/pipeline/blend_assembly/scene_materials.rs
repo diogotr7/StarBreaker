@@ -184,7 +184,7 @@ impl SceneMaterials {
         let textures = package.textures(translation)?;
         let no_values = Map::new();
         let values = translation.get("values").and_then(Value::as_object).unwrap_or(&no_values);
-        let cull_back = record.pointer("/alpha_config/cull_back") == Some(&Value::Bool(true));
+        let cull_back = record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true));
         let inputs = MaterialInputs { values, textures: &textures, instance_wear: DEFAULT_WEAR, cull_back };
         if let Some(reason) = inputs.missing(graph) {
             return Err(reason);
