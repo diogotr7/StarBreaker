@@ -634,11 +634,10 @@ the add-on gives a ship with its engines off: `starbreaker_engine_glow_control` 
 ### Finished materials in `scene.blend`
 
 The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710, WOR-3711,
-WOR-3791, WOR-3792): each translated surface, layered, relief (POM), glass, cloth or glow, with all graph
-operations, mesh attributes, paint colours and the picture of a screen, also of a character; a surface that the
-game does not draw (NoDraw); and a record with `missing_data` and no graph.
-Not yet: a decal, a relief surface with a stencil map (it casts no shadow), and a screen whose UI only another
-object with the same mesh has.
+WOR-3791, WOR-3792, WOR-3845): each translated surface, layered, relief (POM), glass, cloth or glow, with all
+graph operations, mesh attributes, paint colours and the picture of a screen, also of a character; a decal; a
+surface that the game does not draw (NoDraw); and a record with `missing_data` and no graph.
+Not yet: a screen whose UI only another object with the same mesh has.
 The add-on sets the emission sampling of a glow on each load, also on a finished material: it follows the
 lighting mode of the scene.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
@@ -673,6 +672,17 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
   material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
   sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the
   add-on makes them all.
+
+What a relief decal adds (WOR-3845). A relief decal (`_mesh_decal_pom_is_control_only` in the add-on) has no
+colour of its own:
+
+- **On its own object:** a split slot (`starbreaker_decal_host_slots`) whose host is a finished, solid surface has
+  a copy of the host's material with the relief in it, `<decal>__host_relief_<key>`: one material for each pair
+  of decal and host. Its host nodes read the `starbreaker_decal_host_*` layers.
+- **With no host, or on glass:** the slot has the decal's own material, a multiply over what is under it.
+- **Left to the add-on:** the copy when the host is not finished; the copy of a decal that takes the colour of
+  its host (`__host_<channel>`, `__host_rgb_<key>`); and each decal over another object. The slot has the
+  finished decal until the add-on binds it.
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included. A file with no finished slot, fog volume or card has no mark at all.

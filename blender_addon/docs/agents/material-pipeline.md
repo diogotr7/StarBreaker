@@ -23,6 +23,11 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   Also made twice, for characters (WOR-3711): the mip images (`runtime/mip_chain.py`, `mip_chain.rs`), the face
   controls and texture slots of a material (`controls.rs`), and the skin medium (`importer/skin_medium.py`,
   `skin_medium.rs`; `python3 tests/test_skin_medium_blender.py --write` writes the group for the Rust test).
+  And the decals (WOR-3845): the wrapper with a white vertex colour, the multiply of a relief decal
+  (`relief_pom_overlay.py`), its copy of the host (`relief_pom_host_material.py`) and the hull edge are also in
+  `crates/starbreaker-nodes/src/relief.rs`, the choice between them in `blend_assembly/decal_rules.rs` and
+  `relief_hosts.rs`. A load keeps a finished copy, also when a later pass asks for the same decal and host
+  (`_decal_host_variant_was_issued`).
   In a group that the exporter also writes, make a Mix or Principled node with `node_utils.new_node`: a new node
   has other defaults in Blender 5.3 than in 5.1, whose values the exporter writes. The check finds a node type that
   is not in `new_node` yet as a difference in 5.3 only.
