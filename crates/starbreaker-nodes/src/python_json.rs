@@ -1,4 +1,5 @@
-//! JSON as Python's `json.dumps(value, sort_keys=True)` writes it: [`to_python_json`].
+//! JSON as Python's `json.dumps(value, sort_keys=True)` writes it: [`to_python_json`], and
+//! with no spaces (`separators=(",", ":")`): [`to_compact_python_json`].
 //!
 //! The add-on makes names from the hash of such a text and stores such a text on a
 //! material, so the exporter must write the same bytes.
@@ -10,11 +11,20 @@ use serde_json::{Number, Value};
 /// `json.dumps(value, sort_keys=True)`.
 pub fn to_python_json(value: &Value) -> String {
     let mut out = String::new();
-    write_value(&mut out, value);
+    write_value(&mut out, value, [", ", ": "]);
     out
 }
 
-fn write_value(out: &mut String, value: &Value) {
+/// `json.dumps(value, separators=(",", ":"), sort_keys=True)`.
+pub fn to_compact_python_json(value: &Value) -> String {
+    let mut out = String::new();
+    write_value(&mut out, value, [",", ":"]);
+    out
+}
+
+/// `separators`: between items, and between a key and its value.
+fn write_value(out: &mut String, value: &Value, separators: [&str; 2]) {
+    let [item_separator, key_separator] = separators;
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
@@ -23,8 +33,8 @@ fn write_value(out: &mut String, value: &Value) {
         Value::Array(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
-                out.push_str(if i > 0 { ", " } else { "" });
-                write_value(out, item);
+                out.push_str(if i > 0 { item_separator } else { "" });
+                write_value(out, item, separators);
             }
             out.push(']');
         }
@@ -33,10 +43,10 @@ fn write_value(out: &mut String, value: &Value) {
             fields.sort_by_key(|(name, _)| *name);
             out.push('{');
             for (i, (name, item)) in fields.into_iter().enumerate() {
-                out.push_str(if i > 0 { ", " } else { "" });
+                out.push_str(if i > 0 { item_separator } else { "" });
                 write_text(out, name);
-                out.push_str(": ");
-                write_value(out, item);
+                out.push_str(key_separator);
+                write_value(out, item, separators);
             }
             out.push('}');
         }
@@ -108,5 +118,6 @@ mod tests {
             to_python_json(&value),
             r#"{"B": {}, "a": "q\"\\\n\t/", "b": "caf\u00e9 \ud83d\ude00\u007f", "c": []}"#
         );
+        assert_eq!(to_compact_python_json(&json!({"b": [1.0, {"c": null}], "a": ", : "})), r#"{"a":", : ","b":[1.0,{"c":null}]}"#);
     }
 }

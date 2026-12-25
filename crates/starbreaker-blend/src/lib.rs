@@ -1499,6 +1499,8 @@ pub enum IdPropValue {
     Double(f64),
     /// An `IDP_ARRAY` of `IDP_INT`; its values live in a raw DATA block after the property.
     IntArray(Vec<i32>),
+    /// An `IDP_ARRAY` of `IDP_DOUBLE`, as Python stores a list of floats.
+    DoubleArray(Vec<f64>),
     /// An `IDP_ID`: a real pointer to a material of the same file ([`MaterialPointers::value`]).
     Material(MaterialPointer),
     /// An `IDP_GROUP` inside the group that holds it. [`allocate_idprop_blocks`] writes the members.
@@ -1508,7 +1510,7 @@ pub enum IdPropValue {
 impl IdPropValue {
     /// The raw DATA block this value points at (`IDP_STRING` text, `IDP_ARRAY` values).
     pub fn has_data_block(&self) -> bool {
-        matches!(self, IdPropValue::String(_) | IdPropValue::IntArray(_))
+        matches!(self, IdPropValue::String(_) | IdPropValue::IntArray(_) | IdPropValue::DoubleArray(_))
     }
 }
 
@@ -1610,6 +1612,13 @@ pub fn build_idprop_tree(
                 str_idx += 1;
                 (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
             }
+            IdPropValue::DoubleArray(values) => {
+                let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+                let len = values.len() as i32;
+                let sdptr = str_data_ptrs[str_idx];
+                str_idx += 1;
+                (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
+            }
             IdPropValue::Material(material) => (IDP_ID, material.address(), None, 0i32, 0i32, 0i32, 0f64),
             IdPropValue::Group(_) => (IDP_GROUP, 0u64, None, 0i32, 0i32, 0i32, 0f64),
         };
@@ -1619,7 +1628,7 @@ pub fn build_idprop_tree(
         );
         // IDProperty.subtype: the element type of an array; Blender has none for these two.
         match itype {
-            IDP_ARRAY => block[17] = IDP_INT,
+            IDP_ARRAY => block[17] = if matches!(val, IdPropValue::DoubleArray(_)) { IDP_DOUBLE } else { IDP_INT },
             IDP_ID | IDP_GROUP => block[17] = 0,
             _ => {}
         }

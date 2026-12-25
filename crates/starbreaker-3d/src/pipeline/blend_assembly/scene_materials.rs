@@ -8,12 +8,16 @@
 //! the add-on builds it as before. [`SceneMaterials::plan`] logs each material with its
 //! variant, its slots and the reason.
 //!
+//! A surface that the game does not draw (NoDraw) and one whose data the game does not have
+//! (missing data) get their fixed group. The other materials are their shader graph ([`Surface`]).
+//!
 //! [`MaterialKey`] says which slots share a material. Its palette comes from the object and
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
 //! object (`scene_ui.rs`).
 //!
-//! Not yet: decals, glow, NoDraw, the shadowless wrapper, records with missing data on each
-//! object, mip images, characters.
+//! Not yet: decals, the shadowless wrapper, mip images, characters. The emission sampling of a
+//! glow is the add-on's: it follows the lighting mode of the scene and the faces in it
+//! (`sync_emission_sampling`).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -31,7 +35,7 @@ use starbreaker_common::export_path;
 use starbreaker_nodes::{compatibility_class, refusal, to_python_json, uses_instance_wear, Library, MaterialInputs, Palette};
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
 
-use super::material_template::{has_feature, is_active, template};
+use super::material_template::{has_feature, is_active, template, Template};
 use super::scene_palettes::Palettes;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::{scene_library_blend_path, LinkedMeshInstance};
@@ -91,10 +95,20 @@ impl<'a> PackageFiles<'a> {
     }
 }
 
-/// How the package root counts a finished material.
+/// What a finished material is made from.
+enum Surface<'a> {
+    /// The game does not draw it (`_build_nodraw_material`).
+    NoDraw,
+    /// The game does not have its data, with the cause (`_build_missing_data_material`).
+    MissingData { template: &'static str, cause: &'a str },
+    Translated { template: Template, variant: &'a str, graph: &'a ShaderGraph, inputs: MaterialInputs<'a> },
+}
+
+/// How the package root counts a finished material. It does not count NoDraw.
 enum Counted {
+    No,
     Translated,
-    /// It has its graph, but the export does not have all of its data. The cause and an example.
+    /// The cause and an example.
     MissingData(String, Option<String>),
 }
 
@@ -264,6 +278,7 @@ impl SceneMaterials {
         let mut examples: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
         for (name, material) in &self.materials {
             match &material.counted {
+                Counted::No => {}
                 Counted::Translated => translated += 1,
                 Counted::MissingData(cause, example) => {
                     *missing_data.entry(cause).or_default() += 1;
@@ -302,58 +317,73 @@ impl SceneMaterials {
         let record = sidecar.record(key.source_id).ok_or("the sidecar has no record for the slot")?;
         let name = text(record, "blender_material_name").filter(|name| !name.is_empty()).ok_or("the record has no material name")?.to_string();
         let template = template(record)?;
-        if record.contains_key(missing_data::SIDECAR_FIELD) {
-            return Err("missing data: the record".into());
-        }
         let record_key = text(record, "record_key").filter(|key| !key.is_empty()).ok_or("the record has no key")?;
         let palette = key.palette.as_deref();
 
-        let translation = record.get("shader_graph").and_then(Value::as_object).ok_or("the record has no graph")?;
-        if translation.contains_key("slot_defaults") {
-            return Err("face controls: the graph has `slot_defaults`".into());
-        }
         if key.ui.is_of_same_mesh {
             return Err("screen: only another object with this mesh has a UI".into());
         }
-        let variant = text(translation, "variant_key").ok_or("the graph has no variant key")?;
-        let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant)).as_ref().map_err(String::clone)?;
-        let no_values = Map::new();
-        let values = translation.get("values").and_then(Value::as_object).unwrap_or(&no_values);
-        let cull_back = record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true));
+        let translation = record.get("shader_graph").and_then(Value::as_object);
         let scope = palette_scope(package.name, palette);
         let palette_record = palette.and_then(|id| package.palettes.get(id));
-        let textures = package.textures(translation, palette_record, is_active(record), key.ui.picture.as_deref())?;
         let decal = palette_record.and_then(|record| package.palette_decal(record));
-        let inputs = MaterialInputs {
-            values,
-            textures: &textures,
-            instance_wear: DEFAULT_WEAR,
-            cull_back,
-            palette: palette_record.map(|record| Palette {
-                package: package.name,
-                scope: &scope,
-                record,
-                decal: decal.as_ref().map(|(path, color_space)| (&**path, *color_space)),
-            }),
+        let (textures, no_values);
+        let surface = match (template, record.get(missing_data::SIDECAR_FIELD), translation) {
+            (None, ..) => Surface::NoDraw,
+            (Some(template), Some(missing), None) => {
+                let cause = missing.get("cause").and_then(Value::as_str).ok_or("missing data: the record has no cause")?;
+                Surface::MissingData { template: template.key, cause }
+            }
+            (Some(_), Some(_), Some(_)) => return Err("missing data: the record has a graph too".into()),
+            (Some(_), None, None) => return Err("the record has no graph".into()),
+            (Some(template), None, Some(translation)) => {
+                if translation.contains_key("slot_defaults") {
+                    return Err("face controls: the graph has `slot_defaults`".into());
+                }
+                let variant = text(translation, "variant_key").ok_or("the graph has no variant key")?;
+                let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant)).as_ref().map_err(String::clone)?;
+                textures = package.textures(translation, palette_record, is_active(record), key.ui.picture.as_deref())?;
+                no_values = Map::new();
+                let values = translation.get("values").and_then(Value::as_object).unwrap_or(&no_values);
+                let cull_back = record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true));
+                let inputs = MaterialInputs {
+                    values,
+                    textures: &textures,
+                    instance_wear: DEFAULT_WEAR,
+                    cull_back,
+                    palette: palette_record.map(|record| Palette {
+                        package: package.name,
+                        scope: &scope,
+                        record,
+                        decal: decal.as_ref().map(|(path, color_space)| (&**path, *color_space)),
+                    }),
+                };
+                if let Some(reason) = inputs.missing(graph) {
+                    return Err(reason);
+                }
+                Surface::Translated { template, variant, graph, inputs }
+            }
         };
-        if let Some(reason) = inputs.missing(graph) {
-            return Err(reason);
-        }
         // As `submaterial_for_ui_object`: the record of an object with a UI has the missing data too.
-        let mut record = record.clone();
-        let mut counted = Counted::Translated;
-        if let Some(missing) = missing_with_ui(&record).filter(|_| key.ui.has_missing_data).cloned() {
+        let mut stored = record.clone();
+        let mut missing_on_screen = None;
+        if let Some(missing) = missing_with_ui(record).filter(|_| key.ui.has_missing_data) {
             let cause = missing.get("cause").and_then(Value::as_str).ok_or("missing data: the record has no cause")?;
             let example = missing.get("reason").and_then(Value::as_str).filter(|reason| !reason.is_empty());
-            let example = example.map(|reason| format!("{}: {reason}", text(&record, "submaterial_name").unwrap_or_default()));
-            counted = Counted::MissingData(cause.to_string(), example);
-            record.insert(missing_data::SIDECAR_FIELD.to_string(), missing);
+            let example = example.map(|reason| format!("{}: {reason}", text(record, "submaterial_name").unwrap_or_default()));
+            missing_on_screen = Some(Counted::MissingData(cause.to_string(), example));
+            stored.insert(missing_data::SIDECAR_FIELD.to_string(), missing.clone());
         }
         self.scopes.insert(palette.map(str::to_string), scope.clone());
 
-        let tree = self.library.material_tree(ptrs, graph, inputs);
+        let (built_as, template_key) = match &surface {
+            Surface::NoDraw => ("hand_port", "nodraw"),
+            Surface::MissingData { template, .. } => ("missing_data", *template),
+            Surface::Translated { template, .. } => ("translated", template.key),
+        };
         let mut identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
-        if key.ui.has_missing_data {
+        // The add-on keeps the copy of a record with missing data apart (`_material_identity`).
+        if stored.contains_key(missing_data::SIDECAR_FIELD) {
             identity += "|missing_data";
         }
         if let Some(picture) = &key.ui.picture {
@@ -362,27 +392,36 @@ impl SceneMaterials {
         let text_property = |value: &str| IdPropValue::String(value.to_string());
         let mut properties = vec![
             ("starbreaker_material_writer", text_property(WRITER_MARK)),
-            ("starbreaker_material_source", text_property("translated")),
-            ("starbreaker_translated_variant", text_property(variant)),
-            ("starbreaker_shader_family", text_property(text(&record, "shader_family").unwrap_or_default())),
-            ("starbreaker_template_key", text_property(template.key)),
+            ("starbreaker_material_source", text_property(built_as)),
+            ("starbreaker_shader_family", text_property(text(record, "shader_family").unwrap_or_default())),
+            ("starbreaker_template_key", text_property(template_key)),
             ("starbreaker_palette_id", text_property(palette.unwrap_or("none"))),
             ("starbreaker_palette_scope", text_property(&scope)),
             ("starbreaker_material_sidecar", text_property(&sidecar.path)),
             ("starbreaker_material_identity", text_property(&identity)),
-            ("starbreaker_submaterial_json", IdPropValue::String(to_python_json(&Value::Object(record.clone())))),
+            ("starbreaker_submaterial_json", IdPropValue::String(to_python_json(&Value::Object(stored)))),
             ("starbreaker_surface_shader_mode", text_property("principled_first")),
-            ("starbreaker_has_pom", IdPropValue::Bool(has_feature(&record, "has_parallax_occlusion_mapping"))),
+            ("starbreaker_has_pom", IdPropValue::Bool(has_feature(record, "has_parallax_occlusion_mapping"))),
         ];
-        if let Some(class) = compatibility_class(graph) {
-            properties.push(("starbreaker_translated_class", text_property(class)));
-        }
-        if uses_instance_wear(graph) {
-            properties.push(("starbreaker_translated_wear", IdPropValue::Double(DEFAULT_WEAR)));
-        }
+        let (counted, tree, cull_back, blended) = match surface {
+            Surface::NoDraw => (Counted::No, self.library.nodraw_tree(ptrs), false, false),
+            Surface::MissingData { cause, .. } => {
+                (Counted::MissingData(cause.to_string(), None), self.library.missing_data_tree(ptrs, cause), false, false)
+            }
+            Surface::Translated { template, variant, graph, inputs } => {
+                properties.push(("starbreaker_translated_variant", text_property(variant)));
+                if let Some(class) = compatibility_class(graph) {
+                    properties.push(("starbreaker_translated_class", text_property(class)));
+                }
+                if uses_instance_wear(graph) {
+                    properties.push(("starbreaker_translated_wear", IdPropValue::Double(DEFAULT_WEAR)));
+                }
+                (missing_on_screen.unwrap_or(Counted::Translated), self.library.material_tree(ptrs, graph, inputs), inputs.cull_back, template.blended)
+            }
+        };
         let properties = properties.into_iter().map(|(key, value)| (key.to_string(), value)).collect();
         let (tree_ptr, properties) = (ptrs.alloc(), allocate_idprop_blocks(ptrs, properties));
-        Ok((name, identity, SceneMaterial { counted, tree_ptr, tree, cull_back, blended: template.blended, properties }))
+        Ok((name, identity, SceneMaterial { counted, tree_ptr, tree, cull_back, blended, properties }))
     }
 }
 
@@ -434,7 +473,7 @@ impl Sidecar {
 }
 
 impl PackageFiles<'_> {
-    fn json(&self, path: &str) -> Option<Value> {
+    pub(super) fn json(&self, path: &str) -> Option<Value> {
         serde_json::from_slice(&self.bytes(path)?).ok()
     }
 
