@@ -332,13 +332,26 @@ fn boxes_differ(mesh: &crate::types::Mesh) -> bool {
 }
 
 /// Flatten the node tree of an interior mesh into its vertices.
+///
+/// A `.cgf` with one geometry node is one static object: its vertices are
+/// already in the space of the placement, and the node offset is only where the
+/// part sat in the source scene. With more geometry nodes each part is stored
+/// in its own node space, and only the offsets put the parts together. The
+/// boxes cannot tell these apart: a moved node can stay inside the box of the
+/// whole mesh. Any other file type keeps the box test.
 pub(crate) fn flatten_interior_nodes(
     mesh: crate::types::Mesh,
     nmc: Option<&crate::nmc::NodeMeshCombo>,
     cgf_path: &str,
 ) -> crate::types::Mesh {
-    let _ = cgf_path;
-    if boxes_differ(&mesh) {
+    let apply_offsets = if cgf_path.to_ascii_lowercase().ends_with(".cgf") {
+        nmc.is_some_and(|nmc| {
+            nmc.nodes.iter().filter(|node| node.geometry_type == 0).count() > 1
+        })
+    } else {
+        boxes_differ(&mesh)
+    };
+    if apply_offsets {
         bake_nmc_into_mesh(mesh, nmc, false)
     } else {
         mesh
