@@ -679,7 +679,8 @@ class AnimationPoseTests(unittest.TestCase):
     def test_flight_poses_engine_nozzles_per_engine(self) -> None:
         # The Clipper's right wing engine rests with its petals open; the left one shares its bone
         # names but closes at another angle, so each clip may move its own engine only. The mount
-        # stays: the clip would turn the Liberator's VTOL engines by 90 degrees.
+        # stays: the clip would turn an engine mounted sideways by 90 degrees.
+        # A hover engine (ManneuverThruster) is off in cruise, so its flaps keep their closed rest pose.
         from sb_anim_test_runtime import landing_gear
 
         def engine(name):
@@ -692,15 +693,17 @@ class AnimationPoseTests(unittest.TestCase):
             anchor.children_recursive = [mount, petal, rig]
             return anchor, petal, rig
 
-        left, right, jaws, old, up = (engine(name) for name in ("left", "right", "jaws", "old", "up"))
-        drivers = {"left": "ThrustWithAfterburner", "right": "Thrust", "jaws": "Nutcracker", "old": None}
-        children = [types.SimpleNamespace(entity_name=name, raw={"thruster_anim_driver": driver})
-                    for name, driver in drivers.items()]
-        children.append(types.SimpleNamespace(entity_name="up", raw={"thruster_anim_driver": "Thrust"}))
+        left, right, jaws, old, hover, up = (
+            engine(name) for name in ("left", "right", "jaws", "old", "hover", "up"))
+        drivers = {"left": "ThrustWithAfterburner", "right": "Thrust", "jaws": "Nutcracker", "old": None, "hover": "Thrust"}
+        children = [types.SimpleNamespace(entity_name=name, raw={
+            "thruster_anim_driver": driver,
+            "item_type": "ManneuverThruster" if name == "hover" else "MainThruster",
+        }) for name, driver in (*drivers.items(), ("up", "Thrust"))]
         package = types.SimpleNamespace(scene=types.SimpleNamespace(children=children))
         clips = [{"name": f"{name}_flare", "owner_entity": name, "fragments": [{"fragment": "Nozzle"}]} for name in drivers]
         clips.append({"name": "up_pitch", "owner_entity": "up", "fragments": [{"fragment": "pitch"}]})
-        objects = [obj for pair in (left, right, jaws, old, up) for obj in pair]
+        objects = [obj for pair in (left, right, jaws, old, hover, up) for obj in pair]
         self.assertEqual(
             [(clip["name"], record["fragment"], targets)
              for clip, record, targets in landing_gear._engine_nozzles(package, clips, objects)],
@@ -713,7 +716,7 @@ class AnimationPoseTests(unittest.TestCase):
         engine = _StubObject("skinned engine")
         engine[landing_gear.PROP_ENTITY_NAME] = "engine"
         clip = {"name": "flare", "owner_entity": "engine", "frame_count": 20, "fragments": [{"fragment": "Nozzle"}]}
-        child = types.SimpleNamespace(entity_name="engine", raw={"thruster_anim_driver": "Thrust"})
+        child = types.SimpleNamespace(entity_name="engine", raw={"thruster_anim_driver": "Thrust", "item_type": "MainThruster"})
         steps, pose = self._flight_steps([clip], unbound=("flare",), children=[child], objects=[engine])
         self.assertEqual(steps, ["cruise", ("flare", "snap_middle", "Nozzle")])
         self.assertEqual((pose.nozzle_clips, pose.unbound_nozzle_clips), ([], ["flare"]))
