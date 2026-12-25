@@ -20,6 +20,8 @@ import bpy
 
 from ..paint_table import table_uses_group
 
+#: The palette tint of a decal. Its builder knows it by its name and nodes: it has no stamp.
+TINT_DECAL_ADAPTOR_GROUP = "SB_Tint_Decal_Adaptor"
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
 
 
@@ -48,7 +50,8 @@ def merge_double_groups() -> int:
     signatures: dict[Any, Any] = {}
     # The exact name before .001: it is the name that the builders look for.
     for tree in sorted((t for t in bpy.data.node_groups if t.library is None), key=lambda t: (len(t.name), t.name)):
-        if not any(key.startswith("starbreaker_") for key in tree.keys()):
+        stamped = any(key.startswith("starbreaker_") for key in tree.keys())
+        if not stamped and group_base_name(tree.name) != TINT_DECAL_ADAPTOR_GROUP:
             continue
         first = kept.setdefault(_signature(tree, signatures), tree)
         if first != tree:

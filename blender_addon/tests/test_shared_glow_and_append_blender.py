@@ -54,12 +54,12 @@ class SharedGlowAndAppendBlenderTests(unittest.TestCase):
         shared, cull = "SB To Principled Standard", "StarBreaker Runtime Backface Cull"
         self.assertIn(f"{shared}.001", append["before"]["groups"])
         self.assertFalse(append["before"]["backface"], "the test looks for the exact name")
-        self.assertEqual((append["removed"], append["again"]), (4, 0))
+        self.assertEqual((append["removed"], append["again"]), (5, 0))
         # Kept: another version, a group that reads an object of its package or another texture, and a group
         # of the user. "SB One Texture" reads one texture from two export folders.
         self.assertEqual(append["appended_uses"], [
             shared, cull, "SB Outer", "SB Other Version.001", "SB Decal Box.001",
-            "SB One Texture", "SB Other Texture.001", "User Group.001"])
+            "SB One Texture", "SB Other Texture.001", "SB_Tint_Decal_Adaptor", "User Group.001"])
         self.assertNotIn(f"{shared}.001", append["groups"])
         self.assertTrue(append["backface"])
 
