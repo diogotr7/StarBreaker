@@ -277,6 +277,18 @@ impl<'a> DecalTriangle<'a> {
     }
 }
 
+/// The place of each node in the asset, in the rest pose.
+pub(super) fn node_places(nmc: &NodeMeshCombo) -> Vec<Option<DAffine3>> {
+    let place = |rows: [[f32; 4]; 3]| {
+        let rows = rows.map(|row| row.map(f64::from));
+        DAffine3::from_mat3_translation(
+            DMat3::from_cols_array_2d(&[0, 1, 2].map(|column| rows.map(|row| row[column]))),
+            DVec3::from_array(rows.map(|row| row[3])),
+        )
+    };
+    crate::nmc_world_matrices(&nmc.nodes).into_iter().map(|rows| rows.map(place)).collect()
+}
+
 /// The markings and lights ([`is_cover`]) of a mesh asset by NMC node, each in
 /// the space of its node, and the place of each node in the asset.
 pub(super) struct NodeCovers<'a> {
@@ -293,15 +305,7 @@ impl<'a> NodeCovers<'a> {
             .filter(|&face| subs[face].is_some_and(is_cover))
             .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face, &lamps)))
             .collect();
-        let place = |rows: [[f32; 4]; 3]| {
-            let rows = rows.map(|row| row.map(f64::from));
-            DAffine3::from_mat3_translation(
-                DMat3::from_cols_array_2d(&[0, 1, 2].map(|column| rows.map(|row| row[column]))),
-                DVec3::from_array(rows.map(|row| row[3])),
-            )
-        };
-        let places = crate::nmc_world_matrices(&nmc.nodes).into_iter().map(|rows| rows.map(place)).collect();
-        Self { covers, places }
+        Self { covers, places: node_places(nmc) }
     }
 
     /// The covers of the other nodes that meet the box `min..max` of `node`, in its space.

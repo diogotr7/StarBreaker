@@ -99,7 +99,8 @@ struct MeshDataEntry {
 }
 
 impl MeshDataEntry {
-    /// The entry of a mesh asset; its POM decal faces are cut along the host
+    /// The entry of a mesh asset; its glow cards go up over the relief above them
+    /// (`lamp_raise`, WOR-3768) before all else. Its POM decal faces are cut along the host
     /// borders under them first (`decal_host_split`, WOR-2527), so each part
     /// binds to its own host, as one, when the asset is written (WOR-2531).
     /// The cut is per NMC node when the asset is written as one object per
@@ -107,6 +108,7 @@ impl MeshDataEntry {
     /// keeps its own space. An `InteriorFlat` mesh is baked to one space.
     fn new(mut mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
         let node_objects = writes_node_objects(space, nmc.as_ref());
+        lamp_raise::raise_lamps(&mut mesh, &materials, nmc.as_ref().filter(|_| node_objects));
         let parts = decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, node_objects);
         Self { mesh, materials, nmc, space, parts }
     }
@@ -5207,6 +5209,7 @@ mod decal_host_split;
 pub(crate) mod decal_paint;
 mod decal_sheets;
 mod lamp_lift;
+mod lamp_raise;
 mod polygons;
 pub(crate) mod nearest_triangle;
 #[cfg(test)]

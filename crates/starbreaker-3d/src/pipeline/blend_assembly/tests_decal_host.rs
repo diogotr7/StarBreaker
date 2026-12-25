@@ -676,12 +676,9 @@ fn the_relief_alpha_is_read_for_a_light() {
 /// An opaque light for [`light_mtl`].
 const GLOW: &str = r#"Shader="Illum" Glow="0.05""#;
 
-/// WOR-3597: each NMC node is its own object, and the light of one node can lie
-/// under the relief of another: the light is found in the space of the relief.
-/// A surface that does not glow, or a light the host covers, changes nothing.
-#[test]
-fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
-    let node = |parent_index, x| crate::nmc::NmcNode {
+/// An NMC node that stands at `x` in its parent.
+fn node(parent_index: Option<u16>, x: f32) -> crate::nmc::NmcNode {
+    crate::nmc::NmcNode {
         name: String::new(),
         parent_index,
         world_to_bone: crate::NMC_IDENTITY,
@@ -689,7 +686,14 @@ fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
         scale: [1.0; 3],
         geometry_type: 0,
         properties: HashMap::new(),
-    };
+    }
+}
+
+/// WOR-3597: each NMC node is its own object, and the light of one node can lie
+/// under the relief of another: the light is found in the space of the relief.
+/// A surface that does not glow, or a light the host covers, changes nothing.
+#[test]
+fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
     // The light sits 5 m along x in its own node, which stands at `x`.
     let binds = |attributes: &str, x: f32, z: f32| {
         let (mut mesh, _) = colour_decal_scene([z; 3], ("Illum", ""), ("MeshDecal", POM));
@@ -1089,4 +1093,43 @@ fn a_light_that_blends_is_lifted_with_the_relief_under_it() {
     assert!(!lifted([0.0103; 3], 0.005, 1.0, GLOW, [0; 5]), "an opaque light");
     assert!(!lifted([0.0103; 3], 0.005, 0.19, r#"Shader="Illum""#, [0; 5]), "no glow");
     assert!(!lifted([0.0103; 3], 0.005, 0.19, GLOW, [0, 0, 0, 0, 1]), "relief of another object");
+}
+
+/// WOR-3768: the game draws a glow card over relief that crosses it or lies over
+/// it, so the card goes up over that relief, and the relief keeps its host.
+#[test]
+fn a_light_that_blends_is_raised_over_the_relief_above_it() {
+    // The relief lies at 0.01, the hull at -0.02. `glass`: the height of the glass triangle, in a node
+    // of its own when `apart`. Gives the heights of the light, and whether the relief binds.
+    let raised = |light: [f32; 3], glass: f32, opacity: f32, apart: bool| {
+        let (mut mesh, _) = colour_decal_scene(light, ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[..4].iter_mut().for_each(|position| position[2] = -0.02);
+        mesh.positions[7..10].iter_mut().for_each(|position| position[2] = glass);
+        let mut materials = light_mtl(GLOW);
+        materials.as_mut().unwrap().materials[3].opacity = opacity;
+        if apart {
+            mesh.submeshes[2].node_parent_index = 1;
+            mesh.positions[7..10].iter_mut().for_each(|position| position[0] += 5.0);
+        }
+        let nmc = NodeMeshCombo { nodes: vec![node(None, 2.0), node(Some(0), -5.0)], material_indices: vec![0, 0] };
+        let before = mesh.positions.clone();
+        super::lamp_raise::raise_lamps(&mut mesh, &materials, Some(&nmc));
+        assert_eq!(mesh.positions[..10], before[..10], "only the light moves");
+        let binds = !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty();
+        ([10, 11, 12].map(|vertex| mesh.positions[vertex][2]), binds)
+    };
+    let moves = |light: [f32; 3], glass, opacity, apart| raised(light, glass, opacity, apart).0 != light;
+    let (crossing, binds) = raised([0.009, 0.011, 0.009], 0.005, 0.19, false);
+    assert!(crossing.iter().all(|&z| z > 0.01) && binds, "it crosses the relief: {crossing:?}");
+    assert!(crossing.iter().all(|&z| z < 0.0125), "no higher than it must: {crossing:?}");
+    let (under, binds) = raised([0.001; 3], -0.01, 0.19, false);
+    assert!(under.iter().all(|&z| (z - 0.0101).abs() < 1e-5) && binds, "9 mm under the relief: {under:?}");
+    assert!(!moves([0.0103; 3], 0.005, 0.19, false), "over the relief");
+    assert!(moves([-0.004; 3], -0.01, 0.19, false), "14 mm under the relief");
+    assert!(!moves([-0.006; 3], -0.01, 0.19, false), "further than it may move");
+    assert!(!moves([0.001; 3], 0.005, 0.19, false), "glass between the light and the relief");
+    assert!(!moves([0.009; 3], 0.0145, 0.19, false), "glass over it, within the lift");
+    assert!(!moves([0.009; 3], 0.0145, 0.19, true), "glass of another object");
+    assert!(moves([0.009; 3], 0.0165, 0.19, true), "glass above the lifted light");
+    assert!(!moves([0.009; 3], 0.005, 1.0, false), "an opaque light");
 }

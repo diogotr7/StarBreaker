@@ -591,6 +591,12 @@ same object lies under it within 5 mm, and no other surface lies over it within 
 whole connected card is in the decal group below with weight 1, and a decal in its plane
 goes one step down. The relief then stays under it, as authored.
 
+**Lamps under relief** (WOR-3768): the game draws such a card also over relief that crosses
+it or lies above it. The exported card is therefore moved along its normals, as a whole, to
+0.1 mm over the highest relief of the same object above it. Its position then differs from the
+game file by up to 15 mm. A card that needs more keeps its place, as does one with a surface of
+any object in the way or within 5 mm over its new place.
+
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
 `StarBreaker Decal Offset` Displace modifier lifts them off the surface (5 mm
 at weight 1). A `MeshDecal` with no projection flag (`VERTDATA`, `DECAL`,
@@ -1093,7 +1099,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 15): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 16): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1114,10 +1120,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   value 13 one that left a light inside a relief face under a copy of the surface
   beside it, gave relief on a light a copy that did not look like it, and missed a border that
   crosses a face just at a corner of it (WOR-3643); value 14 one where a light that
-  blends did not count, and was not lifted with the relief under it (WOR-3725).
+  blends did not count, and was not lifted with the relief under it (WOR-3725);
+  value 15 one where such a light was not moved over the relief above it (WOR-3768).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 15, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 16, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

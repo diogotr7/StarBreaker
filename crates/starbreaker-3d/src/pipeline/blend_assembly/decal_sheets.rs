@@ -27,7 +27,7 @@ const MAX_PLANE_GAP: f64 = 8e-5;
 /// parts them, and their order stays as authored.
 pub(super) const TOUCH_GAP: f64 = 1e-5;
 /// The smallest cosine between the normals of two faces of one plane.
-const MIN_FACING: f64 = 0.99;
+pub(super) const MIN_FACING: f64 = 0.99;
 /// Faces overlap when they share more than this part of the smaller face:
 /// neighbours that only meet at an edge do not.
 const MIN_OVERLAP: f64 = 0.01;
@@ -60,7 +60,7 @@ pub(super) fn sheet_steps(mesh: &Mesh, faces: &[DecalFace]) -> HashMap<usize, u3
             if lower.material >= upper.material || lower.node != upper.node || lower.plain != upper.plain {
                 continue;
             }
-            if let Some((low, high)) = gap_range(triangle, &triangles[b]).filter(|gap| gap.0 >= -MAX_PLANE_GAP && gap.1 <= MAX_PLANE_GAP) {
+            if let Some((low, high)) = gap_range(triangle, &triangles[b], MIN_FACING).filter(|gap| gap.0 >= -MAX_PLANE_GAP && gap.1 <= MAX_PLANE_GAP) {
                 let gap = gaps.entry((sheets[a], sheets[b])).or_insert((low, high));
                 *gap = (gap.0.min(low), gap.1.max(high));
             }
@@ -114,10 +114,10 @@ pub(super) fn sheets(faces: &[DecalFace], triangles: &[[Vec3; 3]]) -> Vec<usize>
 
 /// The smallest and largest height of `upper` over `lower`, along the normal of
 /// `lower`, where the two triangles overlap. `None` when they do not overlap or
-/// do not face the same way.
-pub(super) fn gap_range(lower: &[Vec3; 3], upper: &[Vec3; 3]) -> Option<(f64, f64)> {
+/// the cosine between their normals is not over `min_facing`.
+pub(super) fn gap_range(lower: &[Vec3; 3], upper: &[Vec3; 3], min_facing: f64) -> Option<(f64, f64)> {
     let normal = newell_normal(lower);
-    if dot(normal, newell_normal(upper)) < MIN_FACING {
+    if dot(normal, newell_normal(upper)) <= min_facing {
         return None;
     }
     let (u, v) = plane_basis(normal);

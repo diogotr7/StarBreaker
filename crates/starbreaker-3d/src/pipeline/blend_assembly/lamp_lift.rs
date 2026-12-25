@@ -9,14 +9,15 @@
 //! - [`lifted_lamps`]: the faces of those cards. A card (a connected sheet) goes
 //!   up as a whole, and only where it must: relief of its own object lies under
 //!   it, within the lift. One with a solid surface or glass over it within the
-//!   lift keeps its place, or it would come out through that surface; there, and
-//!   where the relief lies over the card, a relief takes no host (`decal_paint`).
+//!   lift keeps its place, or it would come out through that surface; there a
+//!   relief takes no host (`decal_paint`). A card with relief above it was moved
+//!   over that relief before (`lamp_raise`), where there is room.
 
 use std::collections::HashSet;
 
 use super::decal_host::face_values;
 use super::decal_paint::is_light;
-use super::decal_sheets::{corners, gap_range, sheets, DecalFace, TOUCH_GAP};
+use super::decal_sheets::{corners, gap_range, sheets, DecalFace, MIN_FACING, TOUCH_GAP};
 use super::nearest_triangle::TriangleTree;
 use super::LARGE_HULL_DECAL_LIFT;
 use crate::mtl::{MtlFile, SubMaterial};
@@ -28,7 +29,7 @@ use crate::types::Mesh;
 pub(super) const LAMP_SHEET: usize = usize::MAX;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Layer {
+pub(super) enum Layer {
     Lamp,
     Relief,
     /// Any other surface that is drawn and is no decal.
@@ -36,7 +37,7 @@ enum Layer {
     Other,
 }
 
-fn layer(sub: &SubMaterial) -> Layer {
+pub(super) fn layer(sub: &SubMaterial) -> Layer {
     if is_relief_multiply(sub) {
         Layer::Relief
     } else if sub.is_decal() || sub.should_hide() {
@@ -78,7 +79,7 @@ pub(super) fn lifted_lamps(mesh: &Mesh, materials: &Option<MtlFile>, nodes: &[u1
                 continue;
             }
             // The heights of the other surface over the lamp.
-            let Some((low, high)) = gap_range(triangle, &other_triangles[index]) else {
+            let Some((low, high)) = gap_range(triangle, &other_triangles[index], MIN_FACING) else {
                 continue;
             };
             if layers[face] == Layer::Relief {
