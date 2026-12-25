@@ -201,13 +201,14 @@ impl<'g> Body<'_, 'g> {
                     self.results.insert((op, Some(output)), value);
                 }
                 Key::Op(op, output) => _ = self.results.insert((op, output), socket),
-                Key::Uv(op) => unreachable!("the coordinate of {op} is only an output"),
+                Key::Uv(op) | Key::Level(op) => unreachable!("the operands of {op} are only outputs"),
             }
         }
         stage.ops.iter().for_each(|op| self.operation(op));
         for (index, output) in stage.outputs.iter().enumerate() {
             let value = match output.key {
                 Key::Uv(op) => self.blender_uv(&ops[op].args[0]),
+                Key::Level(op) => self.socket(&ops[op].args[1]),
                 Key::Input(name) | Key::Data(name) => self.input(name),
                 Key::Sample(op, output) => self.results[&(op, Some(output))],
                 Key::Op(op, output) => self.results[&(op, output)],
@@ -400,7 +401,7 @@ impl<'g> Body<'_, 'g> {
         let text = op.label.as_deref().unwrap_or_default();
         match op.op {
             OpKind::Call => return self.call(op, text),
-            OpKind::Sample => return self.sample(op, text),
+            OpKind::Sample | OpKind::SampleLevel => return self.sample(op, text),
             // The time is a Value node, not a part of a vector.
             OpKind::Separate if self.reads_time_buffer(&op.args[0]) => {
                 let time = self.view(View::Time);
@@ -471,16 +472,32 @@ impl<'g> Body<'_, 'g> {
     }
 
     fn sample(&mut self, op: &'g Op, text: &str) {
-        let node = self.node("ShaderNodeTexImage", text);
         let texture = self.texture(op);
-        let image = self.library.image(self.builder.ptrs, self.textures[&*texture.name].as_deref(), texture);
-        self.builder.tree.node_mut(node).id_ptr = image;
+        let node = sample_node(&mut self.builder, self.library, op, texture, self.textures[&*texture.name].as_deref());
+        self.builder.tree.node_mut(node).label = label(text);
         let uv = self.blender_uv(&op.args[0]);
         self.builder.link(uv, (node, 0));
+        if let Some(level) = op.args.get(1) {
+            let level = self.operand(level);
+            self.connect(level, (node, 1));
+        }
         let color = if texture.encoding == Some(Encoding::Signed) { self.signed((node, 0)) } else { (node, 0) };
         self.results.insert((&op.id, Some("color")), color);
         self.results.insert((&op.id, Some("alpha")), (node, 1));
     }
+}
+
+/// The node of a texture read: an Image Texture node, or the mip group of the image for a
+/// `sample_level`. `path` as in [`Library::image`]. Output 0 is the colour and output 1 the alpha of both.
+pub fn sample_node(builder: &mut Builder, library: &mut Library, op: &Op, texture: &GraphInput, path: Option<&str>) -> usize {
+    if op.op == OpKind::SampleLevel {
+        let path = path.expect("`add_mips` refuses a read of no image");
+        let group = &library.groups[library.mip_group(path, texture)];
+        return builder.tree.group_node(builder.ptrs, group_node_name(), group, [0.0; 2]);
+    }
+    let node = builder.add("ShaderNodeTexImage");
+    builder.tree.node_mut(node).id_ptr = library.image(builder.ptrs, path, texture);
+    node
 }
 
 #[cfg(test)]

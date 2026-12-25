@@ -44,6 +44,8 @@ pub(crate) use self::child_payload::*;
 mod holo_volume;
 mod loadout;
 mod root_paint;
+mod ship_paints;
+pub use self::ship_paints::{paint_display_names, ship_paint_report};
 mod port_nodes;
 mod deploy_pose;
 mod hull_parts;
@@ -710,6 +712,7 @@ where
         physics_grid: None,
         landing: None,
         vehicle_length: None,
+        character_controls: None,
     };
 
     write_decomposed_export_blend(
@@ -1022,6 +1025,7 @@ mod tests {
             port_flags: String::new(),
             geometry_tag: None,
             root_palette: None,
+            unpainted: None,
             nmc: with_nmc.then_some(crate::nmc::NodeMeshCombo {
                 nodes: Vec::new(),
                 material_indices: Vec::new(),

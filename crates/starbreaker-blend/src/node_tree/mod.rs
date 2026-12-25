@@ -1,10 +1,11 @@
-//! Shader node trees: the one writer for lamps, materials and shared groups.
+//! Node trees: the one writer for lamps, materials and shared groups, and for the geometry
+//! nodes of a modifier ([`TreeKind`]).
 //!
 //! Build a [`NodeTree`] with [`NodeTree::node`], [`NodeTree::link`] and
-//! [`NodeTree::drive_output`], then write it with [`NodeTree::write_embedded`]
+//! [`NodeTree::drive_output`] or [`NodeTree::drive_input`], then write it with [`NodeTree::write_embedded`]
 //! (inside a lamp or material) or as a [`NodeGroup`] (`group.rs`), which any tree
 //! uses through [`NodeTree::group_node`]. `write.rs` turns a tree into blocks,
-//! `driver.rs` holds the drivers.
+//! `driver.rs` holds the drivers, also those of an object.
 //!
 //! A node of a built-in type with all its parts (limits, hidden sockets, settings)
 //! is a [`NodeSpec`] for [`NodeTree::add`]; `starbreaker-nodes` makes these.
@@ -23,10 +24,11 @@ use std::borrow::Cow;
 use rustc_hash::FxHashSet;
 
 use crate::dna::Record;
-use crate::PtrAlloc;
+use crate::idprop::{allocate_idprop_blocks, IdPropBlocks};
+use crate::{IdPropValue, PtrAlloc};
 
-pub use driver::{Driver, DriverVariable};
-pub use group::NodeGroup;
+pub use driver::{Driven, Driver, DriverVariable, ObjectDrivers};
+pub use group::{NodeGroup, TreeKind};
 
 /// `NODE_OPTIONS | NODE_INIT`: without `NODE_INIT` Blender resets the node on load.
 const NODE_FLAG_DEFAULT: u32 = 0x0001_0002;
@@ -39,6 +41,8 @@ pub const NODE_DO_OUTPUT: u32 = 0x40;
 pub const SOCK_HIDDEN: i16 = 2;
 pub const SOCK_UNAVAILABLE: i16 = 8;
 pub const SOCK_HIDE_VALUE: i16 = 128;
+/// `SOCK_MULTI_INPUT`: the input takes more than one link, in the order in which they are made.
+pub const SOCK_MULTI_INPUT: i16 = 2048;
 /// `sizeof(bNode.name)`, also of the label and the socket names, without the NUL.
 const NAME_BYTES: usize = 63;
 /// A group's interface keeps the whole name of a socket. No limit in Blender: this one finds an error.
@@ -54,6 +58,14 @@ pub enum SocketValue {
     Color([f32; 4]),
     Rotation([f32; 3]),
     Text(&'static str),
+    /// The number of the menu item.
+    Menu(i32),
+    /// The address of the object, 0 for none.
+    Object(u64),
+    /// The address of the material, 0 for none.
+    Material(u64),
+    Matrix,
+    Geometry,
     Shader,
     /// The empty last socket of Group Input and Group Output; [`NodeGroup`] adds it.
     Extension,
@@ -119,6 +131,13 @@ impl std::ops::Deref for Socket {
     }
 }
 
+impl Socket {
+    fn retype(&mut self, value: SocketValue) {
+        assert!(self.default_ptr != 0 || value.default_record().is_none(), "{}: no address for a value", self.spec.name);
+        (self.spec.value, self.spec.idname, self.spec.range) = (value, None, None);
+    }
+}
+
 /// One node. Set the public fields through [`NodeTree::node_mut`].
 #[derive(Debug, Clone)]
 pub struct Node {
@@ -140,9 +159,15 @@ pub struct Node {
     pub id_ptr: u64,
     pub location: [f32; 2],
     pub width: f32,
+    properties: Option<IdPropBlocks>,
 }
 
 impl Node {
+    /// The custom properties of the node.
+    pub fn set_properties(&mut self, ptrs: &mut PtrAlloc, properties: Vec<(String, IdPropValue)>) {
+        self.properties = allocate_idprop_blocks(ptrs, properties);
+    }
+
     /// The name in the tree; differs from the requested one when that was taken.
     pub fn name(&self) -> &str {
         &self.name
@@ -164,6 +189,16 @@ impl Node {
         self.outputs.iter().map(|s| &s.spec)
     }
 
+    /// Give input `index` the type that the settings of the node need, with no unit or limits.
+    pub fn retype_input(&mut self, index: usize, value: SocketValue) {
+        self.inputs[index].retype(value);
+    }
+
+    /// [`Node::retype_input`] for an output.
+    pub fn retype_output(&mut self, index: usize, value: SocketValue) {
+        self.outputs[index].retype(value);
+    }
+
     /// Change the `SOCK_*` bits of each socket by its index.
     pub fn flag_sockets(&mut self, inputs: impl Fn(usize) -> i16, outputs: impl Fn(usize) -> i16) {
         self.inputs.iter_mut().enumerate().for_each(|(i, s)| s.spec.flag = inputs(i));
@@ -178,7 +213,7 @@ struct Link {
     to: SocketRef,
 }
 
-/// Nodes, links and drivers of one shader node tree.
+/// Nodes, links and drivers of one node tree.
 #[derive(Debug, Clone, Default)]
 pub struct NodeTree {
     nodes: Vec<Node>,
@@ -271,8 +306,16 @@ impl NodeTree {
             id_ptr: 0,
             location,
             width: spec.width,
+            properties: None,
         });
         self.nodes.len() - 1
+    }
+
+    /// Give `node` another name, unique as in [`NodeTree::node`]. Its old name is free again.
+    pub fn rename(&mut self, node: usize, wanted: &str) {
+        let old = std::mem::take(&mut self.nodes[node].name);
+        self.names.remove(&old);
+        self.nodes[node].name = self.unique_name(wanted);
     }
 
     fn unique_name(&mut self, wanted: &str) -> String {
@@ -370,19 +413,20 @@ impl NodeTree {
         let removed = self.nodes.remove(node);
         self.names.remove(&removed.name);
         self.links.retain(|link| link.from.0 != node && link.to.0 != node);
-        self.drivers.retain(|driver| driver.socket().0 != node);
+        self.drivers.retain(|driver| driver.node() != Some(node));
         let ends = self.links.iter_mut().flat_map(|link| [&mut link.from.0, &mut link.to.0]);
-        for index in ends.chain(self.drivers.iter_mut().map(|driver| driver.node_mut())) {
+        for index in ends.chain(self.drivers.iter_mut().filter_map(|driver| driver.node_mut())) {
             *index -= usize::from(*index > node);
         }
     }
 
     /// The same tree for another datablock: each block has an address of its own. The images
-    /// and groups that it uses stay the same.
+    /// and groups that it uses stay the same. Its nodes have no custom properties.
     pub fn copied(&self, ptrs: &mut PtrAlloc) -> Self {
         let mut copy = self.clone();
         for node in &mut copy.nodes {
             node.ptr = ptrs.alloc();
+            node.properties = None;
             for socket in node.inputs.iter_mut().chain(&mut node.outputs) {
                 socket.ptr = ptrs.alloc();
                 socket.default_ptr = if socket.default_ptr == 0 { 0 } else { ptrs.alloc() };
@@ -398,7 +442,12 @@ impl NodeTree {
 
     /// Drive the value of output `socket` (of a Value node) by an expression.
     pub fn drive_output(&mut self, ptrs: &mut PtrAlloc, socket: SocketRef, expression: &str, variables: Vec<DriverVariable>) {
-        self.drivers.push(Driver::new(ptrs, socket, expression, variables));
+        self.drivers.push(Driver::new(ptrs, Driven::Output(socket), expression, variables));
+    }
+
+    /// Drive the value of input `socket` by an expression.
+    pub fn drive_input(&mut self, ptrs: &mut PtrAlloc, socket: SocketRef, expression: &str, variables: Vec<DriverVariable>) {
+        self.drivers.push(Driver::new(ptrs, Driven::Input(socket), expression, variables));
     }
 
     /// Everything Blender would drop, cut or change without a word.
@@ -426,7 +475,7 @@ impl NodeTree {
         for link in &self.links {
             self.socket(link.from, "output")?;
             let to = self.socket(link.to, "input")?;
-            if !linked.insert(link.to) {
+            if !linked.insert(link.to) && to.flag & SOCK_MULTI_INPUT == 0 {
                 return Err(NodeTreeError::InputLinkedTwice {
                     node: self.nodes[link.to.0].name.clone(),
                     socket: to.identifier.to_string(),

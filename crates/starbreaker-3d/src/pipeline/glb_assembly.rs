@@ -151,10 +151,23 @@ pub fn assemble_glb_with_loadout_with_progress(
         root_mesh.positions.len()
     );
 
-    // Check for equipped paint item and resolve its SubGeometry palette/material override.
+    // Paint the ship and its parts in the equipped paint.
     let phase_start = Instant::now();
-    let (mut root_palette, mut root_mtl) =
-        resolve_paint_override(db, p4k, record, &tree.root, root_palette, root_mtl);
+    let unpainted = super::ship_paints::without_paint(&resolved.children);
+    let painter = super::ship_paints::ShipPainter::new(db, p4k, record, &geometry_path, root_palette, root_mtl);
+    let equipped = super::ship_paints::equipped_paint_tag(db, &tree.root.children);
+    let hull = painter.wear(
+        equipped.as_ref().map(|(item, tag)| (tag.as_str(), item.as_str())),
+        &mut resolved.children,
+    );
+    if let (Some((item, tag)), None) = (&equipped, &hull.entry) {
+        log::warn!("  paint '{item}': tag '{tag}' not found in SubGeometry or materialVariants");
+    }
+    let hull_file_is_paint = hull.entry.as_ref().is_some_and(|entry| entry.material_path.is_some());
+    let (mut root_palette, mut root_mtl) = (hull.palette, hull.materials);
+    if let (Some(mtl), Some(entry)) = (root_mtl.as_mut(), hull.entry) {
+        mtl.paint_override = Some(entry);
+    }
     // The paint's material set serves the mesh's slots the engine's way too.
     if let Some(mtl) = root_mtl.as_mut() {
         crate::material_slots::resolve_material_slots(&mut root_mesh, mtl, || {
@@ -162,17 +175,13 @@ pub fn assemble_glb_with_loadout_with_progress(
         })?;
     }
     log::info!(
-        "[timing] resolve_paint_override: {:.2}s",
+        "[timing] equipped paint: {:.2}s",
         phase_start.elapsed().as_secs_f32()
     );
 
     if let Some(palette) = root_palette.as_mut() {
         populate_palette_display_name(palette, &paint_display_names);
     }
-
-    super::root_paint::apply_root_paint(
-        db, p4k, record, &mut resolved.children, &geometry_path, root_mtl.as_ref(), root_palette.as_ref(),
-    );
 
     // Load landing gear as separate child entities attached to NMC nodes.
     // Landing gear CDF geometry attaches to NMC helper bones (e.g. hardpoint_landing_gear_front).
@@ -199,6 +208,8 @@ pub fn assemble_glb_with_loadout_with_progress(
         }
     }
     let mut child_payloads: Vec<EntityPayload> = Vec::new();
+    let mut gears = 0;
+    let mut part_payloads = HashMap::new();
     report_progress(progress, FLATTEN_STAGE_START, "Flattening attachments")?;
     let phase_start = Instant::now();
     if opts.include_attachments {
@@ -295,7 +306,8 @@ pub fn assemble_glb_with_loadout_with_progress(
             gear_parts.len(),
             gear_cache.len(),
         );
-        flatten_resolved_tree(
+        gears = child_payloads.len();
+        part_payloads = flatten_resolved_tree(
             &resolved.children,
             &resolved.entity_name,
             None,
@@ -490,8 +502,17 @@ pub fn assemble_glb_with_loadout_with_progress(
         for palette in &mut available_palettes {
             populate_palette_display_name(palette, &paint_display_names);
         }
-        let paint_variants =
-            enumerate_paint_variants_for_entity(db, p4k, record, &paint_display_names);
+        let phase_start = Instant::now();
+        let scene = super::ship_paints::PaintedScene {
+            parts: &resolved.children,
+            unpainted: &unpainted,
+            payloads: part_payloads,
+            gears,
+            equipped: equipped.as_ref().map(|(_, tag)| tag.as_str()),
+            hull_file_is_paint,
+        };
+        let paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names);
+        log::info!("[timing] paint list: {:.2}s", phase_start.elapsed().as_secs_f32());
         let decomposed_progress =
             progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
 
@@ -535,6 +556,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             physics_grid,
             landing,
             vehicle_length: crate::pipeline::vehicle::query_vehicle_length(db, record),
+            character_controls: None,
         };
 
         let phase_start = Instant::now();

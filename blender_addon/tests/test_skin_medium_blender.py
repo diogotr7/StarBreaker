@@ -5,6 +5,11 @@ installed; ``BLENDER_BIN`` names the program). Cycles random-walk subsurface sca
 inside the object it starts in, so the open edge where a character's head meets its body
 drew a dark line. The fix renders every random-walk skin mesh of a skeleton inside the
 largest one; each keeps its own object, materials and visibility.
+
+The exporter makes the same node group (``crates/starbreaker-nodes/src/skin_medium.rs``). Both
+sides must give ``tests/fixtures/skin_medium.json`` of that crate. After a change to
+``skin_medium.py`` write it again with ``python3 tests/test_skin_medium_blender.py --write`` and
+port the change.
 """
 
 from __future__ import annotations
@@ -13,31 +18,38 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 PROBE = Path(__file__).resolve().parent / "skin_medium_blender_probe.py"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
+GROUP = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-nodes" / "tests" / "fixtures" / "skin_medium.json"
 
 BODY = [("torso", 0.0, 0.0), ("bra", 0.1, 0.0), ("torso", 0.2, 0.0), ("bra", 0.3, 0.0), ("torso", 0.4, 0.0), ("bra", 0.5, 0.0)]
 HEAD = [("head", 0.6, 0.5), ("head", 0.7, 0.5)]
 TEETH = [("teeth", 0.9, 0.0)]
 
 
+def probe() -> dict:
+    """What the probe reports."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as directory:
+        result = Path(directory) / "result.json"
+        run = subprocess.run(
+            [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--", str(result)],
+            capture_output=True, text=True, timeout=600,
+        )
+        if not result.is_file():
+            raise AssertionError(run.stdout[-3000:] + run.stderr[-3000:])
+        return json.loads(result.read_text(encoding="utf-8"))
+
+
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class SkinMediumBlenderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as directory:
-            result = Path(directory) / "result.json"
-            run = subprocess.run(
-                [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--", str(result)],
-                capture_output=True, text=True, timeout=600,
-            )
-            if not result.is_file():
-                raise AssertionError(run.stdout[-3000:] + run.stderr[-3000:])
-            cls.report = json.loads(result.read_text(encoding="utf-8"))
+        cls.report = probe()
 
     def faces(self, tag: str) -> list[tuple]:
         return [tuple(f) for f in self.report[tag]["body_faces"]]
@@ -68,6 +80,12 @@ class SkinMediumBlenderTests(unittest.TestCase):
         teeth = [("head", 0.9, 0.0)]
         self.assertEqual(self.faces("rematerialled"), sorted(BODY + HEAD + teeth, key=lambda r: (r[1], r[2], r[0])))
 
+    def test_the_group_is_the_one_that_the_exporter_makes(self) -> None:
+        self.assertEqual(self.report["group"], json.loads(GROUP.read_text(encoding="utf-8")))
+
 
 if __name__ == "__main__":
-    unittest.main()
+    if "--write" in sys.argv:
+        GROUP.write_text(json.dumps(probe()["group"], indent=1) + "\n", encoding="utf-8", newline="\n")
+    else:
+        unittest.main()

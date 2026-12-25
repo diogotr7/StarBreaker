@@ -9,6 +9,7 @@ use std::path::Path;
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use starbreaker_common::export_path;
+use starbreaker_nodes::{refusal, type_scatters, FaceControls, TextureSlot};
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
 
 use super::holo_volumes::PngImage;
@@ -60,12 +61,14 @@ pub(super) fn text<'r>(record: &'r Map<String, Value>, field: &str) -> Option<&'
     record.get(field).and_then(Value::as_str)
 }
 
+/// Variant -> its graph, with the reason if no material of it can be written; or why it has none.
+type Graphs = HashMap<String, Result<(ShaderGraph, Option<String>), String>>;
+
 /// The files that the materials share, each read one time.
 #[derive(Default)]
 pub(super) struct ReadFiles {
     pub(super) sidecars: HashMap<String, Option<Sidecar>>,
-    /// Variant -> its graph, or why no material of it can be written.
-    pub(super) graphs: HashMap<String, Result<ShaderGraph, String>>,
+    pub(super) graphs: Graphs,
 }
 
 impl ReadFiles {
@@ -75,12 +78,31 @@ impl ReadFiles {
         }
         sidecars[path].as_ref()
     }
+
+    pub(super) fn graph<'s>(graphs: &'s mut Graphs, package: &Package, variant: &str) -> &'s Result<(ShaderGraph, Option<String>), String> {
+        graphs.entry(variant.to_string()).or_insert_with(|| {
+            let graph = package.graph(variant)?;
+            let reason = refusal(&graph);
+            Ok((graph, reason))
+        })
+    }
+
+    /// The material that the add-on builds from this record scatters light by random walk. `None`:
+    /// it does not build it from a graph.
+    pub(super) fn scatters(&mut self, package: &Package, path: &str, source_id: u32) -> Option<bool> {
+        let record = Self::sidecar(&mut self.sidecars, package.files, path)?.record(source_id)?;
+        let translation = record.get("shader_graph").filter(|_| !record.contains_key("missing_data"))?.as_object()?;
+        let (graph, _) = Self::graph(&mut self.graphs, package, text(translation, "variant_key")?).as_ref().ok()?;
+        Some(type_scatters(graph.outputs.lighting_type))
+    }
 }
 
 /// One material sidecar.
 pub(super) struct Sidecar {
     /// `normalized_export_relative_path`, which the add-on uses as the sidecar's name.
     pub(super) path: String,
+    /// The game's material file.
+    pub(super) material: Option<String>,
     pub(super) records: Vec<Map<String, Value>>,
 }
 
@@ -118,9 +140,10 @@ impl PackageFiles<'_> {
     pub(super) fn sidecar(&self, path: &str) -> Option<Sidecar> {
         let Value::Object(mut root) = self.json(path)? else { return None };
         let canonical = text(&root, "normalized_export_relative_path").filter(|path| !path.is_empty()).unwrap_or(path).to_string();
+        let material = text(&root, "source_material_path").map(str::to_string);
         let Some(Value::Array(records)) = root.remove("submaterials") else { return None };
         let records = records.into_iter().filter_map(|record| if let Value::Object(record) = record { Some(record) } else { None });
-        Some(Sidecar { path: canonical, records: records.collect() })
+        Some(Sidecar { path: canonical, material, records: records.collect() })
     }
 }
 
@@ -132,20 +155,27 @@ pub(super) struct Package<'a> {
     /// `scene.json`.
     pub(super) scene: Value,
     pub(super) palettes: Palettes,
+    /// The face controls of a character.
+    pub(super) face: Option<FaceControls>,
 }
 
 impl<'a> Package<'a> {
-    /// `None`: the package has no manifest, or is a character. The face controls of a
-    /// character change its materials, so the add-on builds them.
+    /// `None`: the package has no manifest, or is a character with controls that cannot be written.
     pub(super) fn read(name: &'a str, files: &'a PackageFiles<'a>) -> Option<Self> {
         let manifest = |file: &str| files.json(&format!("Packages/{name}/{file}"));
         let scene = manifest("scene.json")?;
         let root = scene.get("root_entity")?;
-        if root.get("character").is_some_and(|character| !character.is_null()) {
-            return None;
-        }
+        // The add-on names the group of the controls after the folder.
+        let folder = name.rsplit('/').next().unwrap_or(name);
+        let face = match root.get("character").and_then(Value::as_object).map(|character| FaceControls::parse(folder, character)) {
+            Some(Err(reason)) => {
+                log::warn!("[blend] the add-on builds the materials of {name}: {reason}");
+                return None;
+            }
+            face => face.and_then(Result::ok),
+        };
         let palettes = Palettes::read(&manifest("palettes.json")?, root.get("palette_id").and_then(Value::as_str))?;
-        Some(Self { name, files, scene, palettes })
+        Some(Self { name, files, scene, palettes, face })
     }
 
     /// The name of the package in the add-on (`PackageBundle.package_name`).
@@ -164,18 +194,26 @@ impl<'a> Package<'a> {
         Some((scene_library_blend_path(self.name, path), image.map_or("sRGB", |image| image.color_space)))
     }
 
-    /// The graph of the variant, if `refusal` has nothing against it.
-    pub(super) fn graph(&self, variant: &str, refusal: fn(&ShaderGraph) -> Option<String>) -> Result<ShaderGraph, String> {
+    /// The graph of the variant.
+    pub(super) fn graph(&self, variant: &str) -> Result<ShaderGraph, String> {
         let path = graph_path(variant);
         let graph = self.files.json(&path).ok_or_else(|| format!("{path} is not in the export"))?;
         let graph = parse_graph_value(graph).map_err(|error| format!("{path}: {error}"))?;
         if graph.variant_key != variant {
             return Err(format!("{path} is for another variant"));
         }
-        match refusal(&graph) {
-            Some(reason) => Err(reason),
-            None => Ok(graph),
-        }
+        Ok(graph)
+    }
+
+    /// The texture slot of each texture that the face choices of a character can fill.
+    pub(super) fn texture_slots<'t>(&self, translation: &'t Map<String, Value>) -> FxHashMap<&'t str, TextureSlot<'t>> {
+        let entries = translation.get("slot_defaults").and_then(Value::as_object).into_iter().flatten();
+        let slots = entries.filter_map(|(input, entry)| {
+            let field = |name: &str| entry.get(name).and_then(Value::as_str).filter(|text| !text.is_empty());
+            let default = field("image").filter(|path| self.files.has(path));
+            Some((&**input, TextureSlot { name: field("slot")?, default: default.map(|path| scene_library_blend_path(self.name, path)) }))
+        });
+        slots.collect()
     }
 
     /// The path of each texture, as the images of `scene.blend` name it. `None`: an image with

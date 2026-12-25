@@ -34,6 +34,8 @@ pub(crate) struct SceneRig<'a> {
     pub bones_by_asset: &'a HashMap<String, Vec<Bone>>,
     /// Joint names of each skinned mesh asset.
     pub skin_joints: &'a HashMap<String, Vec<String>>,
+    /// The number of vertices of each mesh, by its lowercase mesh asset path and object name.
+    pub vertex_counts: &'a HashMap<(String, String), usize>,
     /// Clips whose bone tracks animate the root entity's armature.
     pub clips: &'a [crate::clip::Clip],
 }

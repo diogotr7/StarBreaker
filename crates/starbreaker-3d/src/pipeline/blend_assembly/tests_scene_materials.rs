@@ -46,7 +46,7 @@ fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8>
     write_scene(&package_files(GRAPH, records), instances, None)
 }
 
-fn package_files(graph: &str, records: Vec<Value>) -> Vec<ExportedFile> {
+pub(super) fn package_files(graph: &str, records: Vec<Value>) -> Vec<ExportedFile> {
     let mut files = vec![
         file("Packages/Seat/scene.json", json!({"root_entity": {"palette_id": null}}).to_string()),
         file("Packages/Seat/palettes.json", json!({"palettes": [
@@ -71,7 +71,7 @@ fn write_scene_of(files: &PackageFiles, instances: &[LinkedMeshInstance]) -> Vec
     .unwrap()
 }
 
-fn instance(slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
+pub(super) fn instance(slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
     LinkedMeshInstance { material_slots: slots, material_sidecar: Some(SIDECAR.to_string()), ..scene_instance() }
 }
 
@@ -120,7 +120,8 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     assert!(text_with(&bytes, "//../../Data/Mask.png").is_none(), "a path is in the image");
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1}, "schema": 1}"#));
+    let passes = r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1}, "schema": 1}"#;
+    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(passes));
     assert_eq!(
         text_with(&bytes, "\"translated\":").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)
@@ -131,6 +132,33 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
         text_with(&bytes, "runtime_material_"),
         Some(format!("runtime_material_v15|{SIDECAR}|1|key leather|{scope}"))
     );
+}
+
+/// The sliders and switches of a character's face write one node group.
+#[test]
+fn the_materials_of_a_character_have_its_face_controls() {
+    let mut head = record("head", 1);
+    head["shader_graph"]["slot_defaults"] = json!({"Mask": {"slot": "TexSlot5", "image": "Data/Table.png"}});
+    let mut files = package_files(GRAPH, vec![head, record("teeth", 2)]);
+    let target = json!([{"material": "Objects/Seat.mtl", "submaterials": [1]}]);
+    let controls = json!([
+        {"id": "Skin/Tone", "input": "Tint", "type": "colour", "value": [0.5, 0.25, 0.125], "targets": target},
+        {"id": "Skin/Mask", "input": "TexSlot5", "type": "pattern", "value": true, "targets": target},
+    ]);
+    files[0] = file("Packages/Seat/scene.json", json!({"root_entity": {"palette_id": null, "character": {"controls": controls}}}).to_string());
+    let mut sidecar: Value = serde_json::from_slice(&files[2].bytes).unwrap();
+    sidecar["source_material_path"] = json!("Data\\objects\\seat.mtl");
+    files[2] = file(SIDECAR, sidecar.to_string());
+
+    let bytes = write_scene(&files, &[instance(vec![slot("head", 1), slot("teeth", 2)])], None);
+    assert_eq!(finished(&bytes), ["seat:head", "seat:teeth"]);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let groups = blend.ids(b"NT").filter(|block| block.id_name() == "SB Character Controls Seat").count();
+    assert_eq!(groups, 1);
+    assert_eq!(text_with(&bytes, "Skin/Tone:").as_deref(), Some("Skin/Tone:colour:(0.5, 0.25, 0.125):None|Skin/Mask:pattern:True:None"));
+    // The mark of the slot is a text of its own, not only a part of the record.
+    let marks = blend.blocks().filter(|block| block.data == b"TexSlot5\0").count();
+    assert_eq!(marks, 1, "one Image Texture node reads the slot");
 }
 
 /// The add-on adds the materials that it builds to these counts (`with_exporter_report`).
@@ -167,6 +195,7 @@ fn scene_with(changes: &[(&str, Value)]) -> Vec<u8> {
 fn a_slot_that_needs_a_later_step_is_not_finished() {
     let change = |path: &str, value: Value| finished(&scene_with(&[(path, value)]));
     assert_eq!(change("/index", json!(1)), ["seat:leather"]);
+    assert_eq!(change("/shader_graph/slot_defaults", json!({})), ["seat:leather"], "a character with no texture slot");
     for (path, value) in [
         ("/index", json!(2)),
         ("/blender_material_name", json!("")),
@@ -176,7 +205,6 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
         ("/shader_graph", Value::Null),
         ("/decoded_feature_flags/has_stencil_map", json!(true)),
         ("/shader_graph/variant_key", json!("another")),
-        ("/shader_graph/slot_defaults", json!({})),
         ("/shader_graph/values/Tiling", json!([1.0, 2.0, 3.0])),
         ("/shader_graph/textures/Mask", json!("$TintPaletteDecal")),
     ] {

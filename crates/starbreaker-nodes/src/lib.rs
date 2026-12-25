@@ -7,10 +7,14 @@
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
+//!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads.
 //!
 //! The add-on's side is `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py`
 //! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
-//! ([`material`], [`print`]) and `importer/palette.py` ([`palette`]). Both sides give the same groups, node names, settings and links, so the
+//! ([`material`], [`print`]), `importer/palette.py` ([`palette`]), `importer/graph_emit_mip.py` with
+//! `mip_chain.py` ([`mip`], [`mip_chain`]).
+//! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
+//! and `importer/skin_medium.py` ([`skin_medium`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
 //! compares the two.
 //!
@@ -20,6 +24,7 @@
 
 mod builder;
 mod card;
+mod controls;
 mod data;
 mod emit;
 mod fixed;
@@ -29,20 +34,25 @@ mod layout;
 mod library;
 mod material;
 mod mesh_object;
+mod mip;
+mod mip_chain;
 mod names;
 mod palette;
 pub mod plan;
 mod print;
 mod python_json;
+mod skin_medium;
 mod support;
 
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
+pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use library::{Image, Library};
-pub use material::{compatibility_class, uses_instance_wear, MaterialInputs};
+pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use palette::Palette;
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use python_json::{to_compact_python_json, to_python_json};
+pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};

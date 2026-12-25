@@ -15,9 +15,8 @@
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
 //! object (`scene_ui.rs`). The files of the export come from `package_files.rs`.
 //!
-//! Not yet: decals, the shadowless wrapper, mip images, characters. The emission sampling of a
-//! glow is the add-on's: it follows the lighting mode of the scene and the faces in it
-//! (`sync_emission_sampling`).
+//! Not yet: decals, the shadowless wrapper. The emission sampling of a glow is the add-on's: it
+//! follows the lighting mode of the scene and the faces in it (`sync_emission_sampling`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -30,7 +29,8 @@ use starbreaker_blend::{
     allocate_idprop_blocks, build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc,
 };
 use starbreaker_nodes::{
-    card_refusal, compatibility_class, refusal, to_python_json, uses_instance_wear, Canvas, Library, MaterialInputs, Palette,
+    card_refusal, compatibility_class, to_python_json, uses_instance_wear, Canvas, Library, MaterialControls, MaterialInputs, Palette,
+    TextureSlot,
 };
 use starbreaker_shadergraph::ShaderGraph;
 
@@ -127,8 +127,7 @@ impl SceneMaterial {
 /// The finished materials of one `scene.blend`, with their groups and images.
 #[derive(Default)]
 pub(super) struct SceneMaterials {
-    /// (Instance, slot) -> the name of its finished material.
-    names: HashMap<(usize, usize), String>,
+    slots: PaintedSlots,
     /// What became of each key, in all paints: a surface that a paint does not change is made once.
     planned: HashMap<MaterialKey, Planned>,
     /// By datablock name.
@@ -136,6 +135,15 @@ pub(super) struct SceneMaterials {
     library: Library,
     /// Palette ID (`None`: no palette) -> scope.
     scopes: BTreeMap<Option<String>, String>,
+}
+
+/// The slots of the ship in one paint, each as (instance, slot).
+#[derive(Default)]
+struct PaintedSlots {
+    /// The name of the finished material.
+    names: HashMap<(usize, usize), String>,
+    /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
+    plain: HashSet<(usize, usize)>,
 }
 
 /// Everything that decides how a slot looks. Slots with one key share one finished material, and
@@ -155,12 +163,14 @@ struct Planned {
     about: String,
     /// The name of the material, or why the add-on builds it.
     made: Result<String, String>,
+    /// The add-on builds it from a graph whose light does not scatter in the skin.
+    is_plain: bool,
     slots: usize,
 }
 
 impl Planned {
     fn log_line(&self) -> String {
-        let Self { about, made, slots } = self;
+        let Self { about, made, slots, .. } = self;
         match made {
             Ok(_) => format!("the exporter finishes material {about}, {slots} slots)"),
             Err(reason) => format!("the add-on builds material {about}, {slots} slots): {reason}"),
@@ -173,7 +183,7 @@ impl SceneMaterials {
     /// has in the export.
     pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> Self {
         let mut made = Self::default();
-        made.names = made.paint(ptrs, package, &mut ReadFiles::default(), package.palettes.equipped(), instances);
+        made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), package.palettes.equipped(), instances);
         let mut lines: Vec<_> = made.planned.values().map(Planned::log_line).collect();
         lines.sort();
         lines.iter().for_each(|line| log::debug!("[blend] {line}"));
@@ -181,14 +191,14 @@ impl SceneMaterials {
         made
     }
 
-    /// The finished materials of the slots in one paint of the ship: (instance, slot) -> name.
+    /// The finished materials of the slots in one paint of the ship.
     /// `paint` is its palette. `instances` are the objects in that paint: a paint change of the add-on
     /// gives an exterior object another sidecar and palette, so the caller changes them first.
     fn paint(
         &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, paint: Option<&str>, instances: &[LinkedMeshInstance],
-    ) -> HashMap<(usize, usize), String> {
+    ) -> PaintedSlots {
         let placeholders: HashSet<&str> = instances.iter().flat_map(|i| &i.material_slots).map(|slot| &*slot.name).collect();
-        let mut names = HashMap::new();
+        let mut slots = PaintedSlots::default();
         let uis = ObjectUis::new(instances);
         for (instance_index, instance) in instances.iter().enumerate() {
             let palette = package.palettes.resolve(instance.palette_id.as_deref(), paint);
@@ -212,16 +222,23 @@ impl SceneMaterials {
                         self.materials.insert(name.clone(), material);
                         name
                     });
-                    self.planned.insert(key.clone(), Planned { about, made, slots: 0 });
+                    let is_plain = made.is_err() && read.scatters(package, path, source_id) == Some(false);
+                    self.planned.insert(key.clone(), Planned { about, made, is_plain, slots: 0 });
                 }
                 let planned = self.planned.get_mut(&key).expect("the key is in the map");
                 planned.slots += 1;
-                if let Ok(name) = &planned.made {
-                    names.insert((instance_index, slot_index), name.clone());
+                match &planned.made {
+                    Ok(name) => {
+                        slots.names.insert((instance_index, slot_index), name.clone());
+                    }
+                    Err(_) if planned.is_plain => {
+                        slots.plain.insert((instance_index, slot_index));
+                    }
+                    Err(_) => {}
                 }
             }
         }
-        names
+        slots
     }
 
     /// The slots of one more paint, for the tests.
@@ -229,7 +246,7 @@ impl SceneMaterials {
     pub(super) fn paint_again(
         &mut self, ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance], paint: &str,
     ) -> HashMap<(usize, usize), String> {
-        self.paint(ptrs, package, &mut ReadFiles::default(), Some(paint), instances)
+        self.paint(ptrs, package, &mut ReadFiles::default(), Some(paint), instances).names
     }
 
     /// As the add-on's `_material_name`: the first material of a record has the name in the
@@ -248,7 +265,7 @@ impl SceneMaterials {
 
     /// The name of the finished material of a slot. `None`: the slot keeps its placeholder.
     pub(super) fn datablock_name(&self, instance: usize, slot: usize) -> Option<&str> {
-        self.names.get(&(instance, slot)).map(String::as_str)
+        self.slots.names.get(&(instance, slot)).map(String::as_str)
     }
 
     /// The datablock of this name: the finished material, or a placeholder.
@@ -263,6 +280,22 @@ impl SceneMaterials {
     /// The node groups and images of the materials.
     pub(super) fn write_library(&self, out: &mut Vec<u8>) -> Result<(), Error> {
         self.library.write(out).map_err(|error| Error::Other(format!("node groups of scene.blend: {error}")))
+    }
+
+    /// An instance with this number of slots is part of a skin medium: one of its materials scatters
+    /// light by random walk. `None`: only the add-on knows, or the medium needs a material that it builds.
+    pub(super) fn is_skin(&self, instance: usize, slots: usize) -> Option<bool> {
+        let (mut scatters, mut is_finished) = (false, true);
+        for slot in (0..slots).map(|slot| (instance, slot)) {
+            if let Some(material) = self.slots.names.get(&slot).and_then(|name| self.materials.get(name)) {
+                scatters |= self.library.scatters(&material.tree);
+            } else if self.slots.plain.contains(&slot) {
+                is_finished = false;
+            } else {
+                return None;
+            }
+        }
+        (is_finished || !scatters).then_some(scatters)
     }
 
     /// No slot material is finished.
@@ -330,9 +363,13 @@ impl SceneMaterials {
                 Surface::MissingData { template, cause }
             }
             (Some(template), None) => {
-                let translation = Translation::read(package, record, palette_record, key.ui.picture.as_deref())?;
+                let mut translation = Translation::read(package, record, palette_record, key.ui.picture.as_deref())?;
+                translation.face = sidecar.material.as_deref().and_then(|material| package.face.as_ref()?.of_material(material, key.source_id));
                 let variant = translation.variant;
-                let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant, refusal)).as_ref().map_err(String::clone)?;
+                let (graph, refused) = ReadFiles::graph(graphs, package, variant).as_ref().map_err(String::clone)?;
+                if let Some(reason) = refused {
+                    return Err(reason.clone());
+                }
                 // The scope does not matter here: it is only in the name of the group.
                 if let Some(reason) = translation.inputs(translation.palette("")).missing(graph) {
                     return Err(reason);
@@ -350,7 +387,11 @@ impl SceneMaterials {
             missing_on_screen = Some(Counted::MissingData(cause.to_string(), example));
             stored.insert(missing_data::SIDECAR_FIELD.to_string(), missing.clone());
         }
-
+        if let Surface::Translated { translation, graph, .. } = &surface {
+            let files = record.get("shader_graph").and_then(|graph| graph.get("textures")).and_then(Value::as_object);
+            let file = |input: &str| Some(package.files.bytes(text(files?, input)?)?.into_owned());
+            self.library.add_mips(ptrs, graph, &translation.textures, file)?;
+        }
         let scope = self.scope(package, palette);
         let mut identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
         // The add-on keeps the copy of a record with missing data apart (`_material_identity`).
@@ -414,11 +455,11 @@ impl CardSource {
             return Err("missing data: the record of the card".into());
         }
         let translation = Translation::read(package, record, None, None)?;
-        let graph = package.graph(translation.variant, card_refusal)?;
+        let graph = package.graph(translation.variant)?;
         if translation.textures.values().any(Option::is_none) {
             return Err("screen: a texture of the card is the UI of the object".into());
         }
-        match translation.inputs(None).missing(&graph) {
+        match card_refusal(&graph).or_else(|| translation.inputs(None).missing(&graph)) {
             Some(reason) => Err(reason),
             None => Ok(Self { sidecar, template, graph }),
         }
@@ -472,6 +513,9 @@ struct Translation<'r> {
     variant: &'r str,
     values: Map<String, Value>,
     textures: FxHashMap<&'r str, Option<String>>,
+    slots: FxHashMap<&'r str, TextureSlot<'r>>,
+    /// The face controls of a character that move its values.
+    face: Option<MaterialControls<'r>>,
     cull_back: bool,
     /// The name of the package in the add-on.
     package: &'r str,
@@ -486,13 +530,12 @@ impl<'r> Translation<'r> {
         package: &'r Package, record: &'r Map<String, Value>, palette: Option<&'r Map<String, Value>>, picture: Option<&str>,
     ) -> Result<Self, String> {
         let translation = record.get("shader_graph").and_then(Value::as_object).ok_or("the record has no graph")?;
-        if translation.contains_key("slot_defaults") {
-            return Err("face controls: the graph has `slot_defaults`".into());
-        }
         Ok(Self {
             variant: text(translation, "variant_key").ok_or("the graph has no variant key")?,
             values: translation.get("values").and_then(Value::as_object).cloned().unwrap_or_default(),
             textures: package.textures(translation, palette, is_active(record), picture)?,
+            slots: package.texture_slots(translation),
+            face: None,
             cull_back: record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true)),
             package: package.folder_name(),
             palette,
@@ -506,7 +549,10 @@ impl<'r> Translation<'r> {
     }
 
     fn inputs<'t>(&'t self, palette: Option<Palette<'t>>) -> MaterialInputs<'t> {
-        MaterialInputs { values: &self.values, textures: &self.textures, instance_wear: DEFAULT_WEAR, cull_back: self.cull_back, palette }
+        MaterialInputs {
+            values: &self.values, textures: &self.textures, instance_wear: DEFAULT_WEAR, cull_back: self.cull_back, palette,
+            slots: &self.slots, face: self.face.as_ref(),
+        }
     }
 
     /// The custom properties that only a translated material has.

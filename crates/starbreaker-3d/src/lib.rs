@@ -56,7 +56,7 @@ pub use pipeline::{
     add_built_in_loadout_repairs, find_archive_mesh, resolve_archive_loadout, resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_reusing_assets, socpaks_to_decomposed_blend_with_progress,
     socpaks_to_glb, SocpakExportProgress,
-    SocpakHierarchyNode,
+    SocpakHierarchyNode, paint_display_names, ship_paint_report,
     EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
 pub use types::Mesh;

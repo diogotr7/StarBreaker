@@ -103,7 +103,10 @@ pub(crate) fn loadout_payloads(
     rename(&top, &mut resolved, &mut parts.iter());
     let mut specs = Vec::new();
     crate::pipeline::collect_child_payload_specs(&resolved, object, None, &mut specs);
-    let mut payloads = crate::pipeline::load_child_payloads(specs, db, p4k, opts, opts.material_mode, None);
+    let mut payloads: Vec<_> = crate::pipeline::load_child_payloads(specs, db, p4k, opts, opts.material_mode, None)
+        .into_iter()
+        .map(|(_, payload)| payload)
+        .collect();
     if crate::pipeline::classify_entity_kind(db, record) == crate::pipeline::EntityAssemblyKind::FpsWeapon {
         // The parts on the weapon itself take its anchor rule; a part's own
         // parts keep their port helpers on that part.

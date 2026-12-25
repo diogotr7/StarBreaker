@@ -20,7 +20,9 @@ fn parsed(graph: Value) -> ShaderGraph {
 fn inputs(run: impl FnOnce(MaterialInputs)) {
     let Value::Object(values) = json!({LONG: 0.75}) else { unreachable!() };
     let textures = FxHashMap::default();
-    run(MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false, palette: None });
+    run(MaterialInputs {
+        values: &values, textures: &textures, instance_wear: 0.0, cull_back: false, palette: None, slots: &FxHashMap::default(), face: None,
+    });
 }
 
 fn card(library: &mut Library, ptrs: &mut PtrAlloc, card_id: &str) -> NodeTree {

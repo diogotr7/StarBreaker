@@ -5,7 +5,8 @@
 //! For each CHF slot entry the test finds the exported part whose material
 //! the entry's `applies_to` names, reads that part's material sidecar, and
 //! checks that the shader graph values of each edited submaterial are the
-//! CHF values (colours sRGB to linear). Gated on `Data.p4k`
+//! CHF values (colours sRGB to linear). The finished materials of the same
+//! `scene.blend` must read the face controls. Gated on `Data.p4k`
 //! (`SC_DATA_P4K`); skips when absent.
 
 use std::path::PathBuf;
@@ -45,6 +46,16 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-4
 }
 
+/// The finished materials of `scene.blend` share the node group of the face
+/// controls. The exporter makes the group only for a material that reads it.
+fn check_controls_group(export: &starbreaker_3d::DecomposedExport) {
+    let scene = export.files.iter().find(|f| f.relative_path.ends_with("/scene.blend")).expect("scene.blend");
+    let bytes = starbreaker_blend::decompress_blend_bytes_if_needed(&scene.bytes).unwrap();
+    let blend = starbreaker_blend::reader::BlendFile::parse(&bytes).unwrap();
+    let groups = blend.ids(b"NT").filter(|block| block.id_name().starts_with("SB Character Controls ")).count();
+    assert_eq!(groups, 1, "node groups of the face controls in scene.blend");
+}
+
 /// Every CHF slot entry of `chf` except the head (its own tests) is bound
 /// to an exported part, and the shader graph of each submaterial it edits
 /// has the CHF values. Returns the names of the checked entries.
@@ -58,6 +69,7 @@ fn check_entries(p4k: &MappedP4k, db: &Database, chf: &str) -> Vec<String> {
     let scene: serde_json::Value = serde_json::from_slice(&scene.bytes).unwrap();
     let customization = scene["root_entity"]["character"]["customization"].as_array().unwrap();
     let children = scene["children"].as_array().unwrap();
+    check_controls_group(&export);
     let mut checked = Vec::new();
     for entry in customization {
         let name = entry["name"].as_str().unwrap();

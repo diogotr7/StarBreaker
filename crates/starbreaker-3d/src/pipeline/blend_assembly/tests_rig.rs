@@ -30,7 +30,7 @@ fn bone(name: &str, parent: Option<u16>, at: [f32; 3]) -> Bone {
     }
 }
 
-fn bones() -> Vec<Bone> {
+pub(super) fn bones() -> Vec<Bone> {
     vec![bone("root", None, [0.0; 3]), bone("jaw", Some(0), [0.0, 0.0, 1.0])]
 }
 
@@ -225,6 +225,11 @@ fn clips_become_assigned_actions() {
     assert_eq!(i32::from_le_bytes(scene.data[1040..1044].try_into().unwrap()), 49, "2 s at 24 fps from frame 1");
 }
 
+/// Each mesh object with three vertices.
+fn vertex_counts(instances: &[LinkedMeshInstance]) -> HashMap<(String, String), usize> {
+    instances.iter().map(|instance| ((instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone()), 3)).collect()
+}
+
 fn scene_rig_bytes(
     instances: &[LinkedMeshInstance],
     root_bones: Vec<Bone>,
@@ -234,7 +239,7 @@ fn scene_rig_bytes(
     let bones_by_asset: HashMap<String, Vec<Bone>> = child_bones.iter().map(|(a, b)| (a.to_ascii_lowercase(), b.clone())).collect();
     let skin_joints: HashMap<String, Vec<String>> =
         skins.iter().map(|(a, j)| (a.to_ascii_lowercase(), j.iter().map(|s| s.to_string()).collect())).collect();
-    let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, clips: &[] };
+    let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts(instances), clips: &[] };
     create_scene_blend_package_with_instances_and_decal_offsets(
         "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, Some(&rig), None,
     )

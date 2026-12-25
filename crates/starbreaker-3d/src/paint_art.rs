@@ -115,6 +115,7 @@ mod tests {
             display_name: None,
             material_path: None,
             materials: None,
+            parts: Vec::new(),
         };
         let (own, part, foreign) = (palette(""), palette("part.tif"), palette("foreign.tif"));
         let parts = [(Some(&ship), Some(&part)), (Some(&other), Some(&foreign)), (Some(&ship), None)];

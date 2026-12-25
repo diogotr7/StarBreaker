@@ -133,7 +133,7 @@ impl Body<'_, '_> {
 
     fn time(&mut self) -> SocketRef {
         let node = self.node("ShaderNodeValue", "Time");
-        let variables = TIME_VARIABLES.map(|(name, path)| DriverVariable { name: name.into(), data_path: path.into(), fallback: None });
+        let variables = TIME_VARIABLES.map(|(name, path)| DriverVariable { name: name.into(), object: None, data_path: path.into(), fallback: None });
         self.builder.tree.drive_output(self.builder.ptrs, (node, 0), TIME_EXPRESSION, variables.into());
         (node, 0)
     }

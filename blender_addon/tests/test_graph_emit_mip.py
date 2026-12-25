@@ -9,14 +9,16 @@ levels of the footprint level of the graph, as trilinear filtering does.
 from __future__ import annotations
 
 import math
+import struct
 import types
 import unittest
+import zlib
 
 import numpy as np
 
 import fake_nodes
 fake_nodes.install()
-from starbreaker_addon.runtime.mip_chain import box_mips, footprint_to_image_level, mip_count  # noqa: E402
+from starbreaker_addon.runtime.mip_chain import box_mips, footprint_to_image_level, mip_count, mip_pngs, stored_png  # noqa: E402
 
 
 class MipChainTests(unittest.TestCase):
@@ -36,6 +38,37 @@ class MipChainTests(unittest.TestCase):
         self.assertEqual(footprint_to_image_level(-10.0, 4096), 2.0)
         self.assertEqual(footprint_to_image_level(-10.0, 1024), 0.0)
 
+    def test_the_levels_of_a_byte_image_are_rounded_to_the_nearest_byte(self) -> None:
+        # The means are exact: 1.5 is 2, and the last level is the mean of 0, 3, 0, 4 (1.75), not of rounded levels.
+        level = np.array([[0, 3, 0, 4]], dtype=np.float32).reshape(1, 4, 1) / 255.0
+        pngs = mip_pngs(np.repeat(level, 4, axis=2))
+        self.assertEqual([read_png(png)[..., 0].tolist() for png in pngs], [[[2, 2]], [[2]]])
+
+    def test_the_file_of_a_level_has_its_first_row_at_the_top(self) -> None:
+        # Blender's pixels start at the bottom row, a PNG file at the top row.
+        texels = np.arange(3 * 2 * 4, dtype=np.uint8).reshape(3, 2, 4)
+        np.testing.assert_array_equal(read_png(stored_png(texels)), texels[::-1])
+
+    def test_a_long_file_is_cut_into_blocks_that_zlib_reads(self) -> None:
+        texels = (np.arange(200 * 200 * 4) % 251).astype(np.uint8).reshape(200, 200, 4)
+        np.testing.assert_array_equal(read_png(stored_png(texels)), texels[::-1])
+
+
+def read_png(data: bytes) -> np.ndarray:
+    """The texels of a PNG file with four byte channels and no row filter, top row first."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    at, chunks = 8, {}
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        assert struct.unpack(">I", data[at + 8 + size:at + 12 + size]) == (zlib.crc32(kind + body),)
+        chunks[kind], at = body, at + 12 + size
+    width, height, *form = struct.unpack(">IIBBBBB", chunks[b"IHDR"])
+    assert form == [8, 6, 0, 0, 0] and chunks[b"IEND"] == b""
+    rows = np.frombuffer(zlib.decompress(chunks[b"IDAT"]), dtype=np.uint8).reshape(height, 1 + 4 * width)
+    assert not rows[:, 0].any()
+    return rows[:, 1:].reshape(height, width, 4)
+
 
 class FakeImage:
     """A ``bpy.types.Image`` with what the mip group reads and writes."""
@@ -43,7 +76,7 @@ class FakeImage:
     def __init__(self, name: str, width: int, height: int, alpha: bool = True, float_buffer: bool = False) -> None:
         self.name, self.size, self.channels, self.is_float = name, (width, height), 4, float_buffer
         self.colorspace_settings = types.SimpleNamespace(name="Non-Color")
-        self.alpha_mode, self.packed = "STRAIGHT", False
+        self.alpha_mode, self.packed, self.source = "STRAIGHT", False, "GENERATED"
         self.store = np.zeros(width * height * 4, dtype=np.float32)
         self.pixels = types.SimpleNamespace(foreach_get=self._get, foreach_set=self._set)
         self.props: dict = {}
@@ -54,8 +87,11 @@ class FakeImage:
     def _set(self, values: np.ndarray) -> None:
         self.store[:] = values
 
-    def pack(self) -> None:
+    def pack(self, data: bytes | None = None, data_len: int = 0) -> None:
         self.packed = True
+        if data is not None:
+            texels = read_png(data[:data_len])[::-1]
+            self.size, self.store = (texels.shape[1], texels.shape[0]), texels.ravel().astype(np.float32) / 255.0
 
     def get(self, key, default=None):
         return self.props.get(key, default)
@@ -110,16 +146,16 @@ class MipGroupTests(unittest.TestCase):
         for footprint, red in ((-2.0, 1.0), (-1.0, 0.25), (0.0, 0.25), (-1.5, 0.625), (-5.0, 1.0), (3.0, 0.25)):
             with self.subTest(footprint=footprint):
                 color, _ = self.sample(tree, uv, footprint)
-                self.assertAlmostEqual(color[0], red, places=6)
+                self.assertAlmostEqual(color[0], red, delta=1 / 255)  # a level has bytes
         _, alpha = self.sample(tree, (0.9, 0.1, 0.0), 0.0)
-        self.assertAlmostEqual(alpha, 0.5, places=6)  # the mean of the four columns
+        self.assertAlmostEqual(alpha, 0.5, delta=1 / 255)  # the mean of the four columns
 
     def test_the_mip_images_are_packed_copies_with_the_colour_settings_of_the_image(self) -> None:
         self.ensure(self.image)
         mips = list(self.bpy.data.images)
         self.assertEqual([(m.name, m.size) for m in mips], [("map mip1", (2, 2)), ("map mip2", (1, 1))])
         for mip in mips:
-            self.assertTrue(mip.packed)
+            self.assertEqual((mip.packed, mip.source), (True, "FILE"))
             self.assertEqual((mip.colorspace_settings.name, mip.alpha_mode), ("Non-Color", "STRAIGHT"))
 
     def test_one_group_for_each_image_made_once(self) -> None:

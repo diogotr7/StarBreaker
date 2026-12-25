@@ -118,7 +118,7 @@ impl Body<'_, '_> {
             let node = self.node("ShaderNodeValue", &format!("Pixel Size ({mode}, {})", AXES[axis]));
             let own = [("vp", 2 * axis), ("vo", 2 * axis + 1)].map(|(name, index)| (name, format!("{VIEWPORT_PIXEL}[{index}]"), 0.0));
             let variables = PIXEL_VARIABLES.map(|(name, path, fallback)| (name, path.to_string(), fallback)).into_iter().chain(own);
-            let variables = variables.map(|(name, data_path, fallback)| DriverVariable { name: name.into(), data_path, fallback: Some(fallback) });
+            let variables = variables.map(|(name, data_path, fallback)| DriverVariable { name: name.into(), object: None, data_path, fallback: Some(fallback) });
             let expression = format!("{viewport} if vp or vo else ({expression})");
             self.builder.tree.drive_output(self.builder.ptrs, (node, 0), &expression, variables.collect());
             (node, 0)

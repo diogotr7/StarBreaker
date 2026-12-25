@@ -7,7 +7,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError};
-use starbreaker_blend::{allocate_idprop_blocks, build_image_tile, build_image_with_tile, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc};
+use starbreaker_blend::{allocate_idprop_blocks, build_image_tile, build_image_with_tile, write_block, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc};
 use starbreaker_shadergraph::{Encoding, GraphInput};
 
 use crate::fixed;
@@ -18,6 +18,10 @@ const GENERATED: (i16, i16) = (4, 2);
 const ALPHA_CHANNEL_PACKED: i8 = 2;
 /// `IMA_ALPHA_STRAIGHT`: Blender's own choice for a PNG.
 const ALPHA_STRAIGHT: i8 = 0;
+/// `ID_FLAG_FAKEUSER`.
+const ID_FAKE_USER: i16 = 1 << 9;
+/// The tile number of an image with one tile.
+const FIRST_TILE: i32 = 1001;
 const PROP_STORED_VALUES: &str = "starbreaker_stored_values";
 const PROP_SOURCE_TIME: &str = "starbreaker_source_mtime_ns";
 /// The add-on finds the one image of [`ImageKind::Empty`] by this mark (`PROP_IMAGE_NO_IMAGE`).
@@ -44,11 +48,21 @@ pub struct Image {
     tile_ptr: u64,
     properties: Option<IdPropBlocks>,
     pub name: String,
-    /// Relative to the `.blend` file (`//...`). Empty for the image that is no file.
+    /// Relative to the `.blend` file (`//...`). Empty: the file is in the `.blend` file, or the image is no file.
     pub path: String,
     /// Blender's name of the colour space.
     pub color_space: &'static str,
     kind: ImageKind,
+    /// Blender keeps the image also when no node uses it.
+    pub fake_user: bool,
+    packed: Option<PackedFile>,
+}
+
+/// A file inside the `.blend` file, with the addresses of its `ImagePackedFile`, `PackedFile` and bytes.
+#[derive(Debug, Clone)]
+struct PackedFile {
+    ptrs: [u64; 3],
+    bytes: Vec<u8>,
 }
 
 #[derive(Debug, Default)]
@@ -58,9 +72,11 @@ pub struct Library {
     names: FxHashMap<String, (usize, Option<String>)>,
     /// Variant -> its stage groups.
     pub(crate) variants: FxHashMap<String, Vec<usize>>,
-    images: Vec<Image>,
+    pub(crate) images: Vec<Image>,
     /// The addresses of the groups and images that the materials use.
-    used: FxHashSet<u64>,
+    pub(crate) used: FxHashSet<u64>,
+    /// Image -> the index of its mip group.
+    pub(crate) mip_groups: FxHashMap<u64, usize>,
 }
 
 impl Library {
@@ -73,9 +89,9 @@ impl Library {
         self.groups.iter().filter(|group| self.used.contains(&group.ptr()))
     }
 
-    /// The images that a material uses.
+    /// The images that a material uses, and those that Blender keeps without a user.
     pub fn images(&self) -> impl Iterator<Item = &Image> {
-        self.images.iter().filter(|image| self.used.contains(&image.ptr))
+        self.images.iter().filter(|image| image.fake_user || self.used.contains(&image.ptr))
     }
 
     /// Write what `tree` uses: it is the finished tree of a material.
@@ -135,18 +151,16 @@ impl Library {
 
     /// The datablock address of the image that `input` reads from the file `path`. `None`: no image.
     pub(crate) fn image(&mut self, ptrs: &mut PtrAlloc, path: Option<&str>, input: &GraphInput) -> u64 {
-        let color_space = if input.encoding == Some(Encoding::Srgb) { "sRGB" } else { "Non-Color" };
         match path {
-            Some(path) => self.image_file(ptrs, path, color_space, ImageKind::Stored),
+            Some(path) => self.image_file(ptrs, path, color_space(input), ImageKind::Stored),
             None => self.image_file(ptrs, "", "Non-Color", ImageKind::Empty),
         }
     }
 
     /// The datablock address of the image of the file `path` with these settings.
     pub(crate) fn image_file(&mut self, ptrs: &mut PtrAlloc, path: &str, color_space: &'static str, kind: ImageKind) -> u64 {
-        let same = |image: &&Image| image.path == path && image.color_space == color_space && image.kind == kind;
-        if let Some(image) = self.images.iter().find(same) {
-            return image.ptr;
+        if let Some(image) = self.find_image_file(path, color_space, kind) {
+            return image;
         }
         let file = path.rsplit('/').next().unwrap_or(path);
         let wanted = match kind {
@@ -162,17 +176,42 @@ impl Library {
             ImageKind::Canvas => None,
             ImageKind::Empty => Some((PROP_NO_IMAGE, IdPropValue::Bool(true))),
         };
-        let image = Image {
-            ptr: ptrs.alloc(),
-            tile_ptr: ptrs.alloc(),
-            properties: allocate_idprop_blocks(ptrs, mark.into_iter().map(|(name, value)| (name.to_string(), value)).collect()),
-            name,
-            path: path.to_string(),
-            color_space,
-            kind,
-        };
-        self.images.push(image);
-        self.images[self.images.len() - 1].ptr
+        let properties = allocate_idprop_blocks(ptrs, mark.into_iter().map(|(name, value)| (name.to_string(), value)).collect());
+        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: path.to_string(), color_space, kind, fake_user: false, packed: None })
+    }
+
+    fn find_image_file(&self, path: &str, color_space: &str, kind: ImageKind) -> Option<u64> {
+        let same = |image: &&Image| image.packed.is_none() && image.path == path && image.color_space == color_space && image.kind == kind;
+        self.images.iter().find(same).map(|image| image.ptr)
+    }
+
+    /// The image that `input` reads from the file `path`, if a material has asked for it before.
+    pub(crate) fn find_image(&self, path: &str, input: &GraphInput) -> Option<u64> {
+        self.find_image_file(path, color_space(input), ImageKind::Stored)
+    }
+
+    /// Keep the image at `ptr` also when no node uses it. Gives its name.
+    pub(crate) fn keep_image(&mut self, ptr: u64) -> String {
+        let image = self.images.iter_mut().find(|image| image.ptr == ptr).expect("the image is in the library");
+        image.fake_user = true;
+        image.name.clone()
+    }
+
+    /// Add an image whose file is in the `.blend` file, with the colour space of `input`.
+    pub(crate) fn packed_image(
+        &mut self, ptrs: &mut PtrAlloc, name: String, file: Vec<u8>, input: &GraphInput, properties: Vec<(String, IdPropValue)>,
+    ) -> u64 {
+        let packed = Some(PackedFile { ptrs: std::array::from_fn(|_| ptrs.alloc()), bytes: file });
+        let properties = allocate_idprop_blocks(ptrs, properties);
+        let (color_space, kind) = (color_space(input), ImageKind::Stored);
+        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, kind, fake_user: false, packed })
+    }
+
+    /// Give the image its addresses.
+    fn push_image(&mut self, ptrs: &mut PtrAlloc, image: Image) -> u64 {
+        let ptr = ptrs.alloc();
+        self.images.push(Image { ptr, tile_ptr: ptrs.alloc(), ..image });
+        ptr
     }
 
     /// Write each used group and image as a datablock of its own. Do not call it between
@@ -189,7 +228,17 @@ fn free_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
     std::iter::once(wanted.to_string()).chain(numbered).find(|name| !taken(name)).expect("the numbers have no end")
 }
 
+/// Blender's name of the colour space of an input.
+fn color_space(input: &GraphInput) -> &'static str {
+    if input.encoding == Some(Encoding::Srgb) { "sRGB" } else { "Non-Color" }
+}
+
 impl Image {
+    /// The address of the datablock.
+    pub fn ptr(&self) -> u64 {
+        self.ptr
+    }
+
     /// The graphs read the values of the file as they are.
     pub fn stored_values(&self) -> bool {
         self.kind == ImageKind::Stored
@@ -207,10 +256,21 @@ impl Image {
             // 0 of `gen_type`: one colour, `gen_color`, which stays 0.
             tile.i32("gen_x", 1).i32("gen_y", 1).i8("gen_type", 0).i16("gen_depth", 32);
         }
+        if self.fake_user {
+            image.i16("id.flag", ID_FAKE_USER);
+        }
+        if let Some(packed) = &self.packed {
+            image.list("packedfiles", &packed.ptrs[..1]);
+        }
         image.write(out, b"IM\0\0", self.ptr);
         if let Some(properties) = &self.properties {
             write_idprop_blocks(out, properties);
         }
         tile.write(out, b"DATA", self.tile_ptr);
+        if let Some(PackedFile { ptrs: [item, file, data], bytes }) = &self.packed {
+            Record::new("ImagePackedFile").ptr("packedfile", *file).i32("tile_number", FIRST_TILE).write(out, b"DATA", *item);
+            Record::new("PackedFile").i32("size", bytes.len() as i32).ptr("data", *data).write(out, b"DATA", *file);
+            write_block(out, b"DATA", 0, *data, 1, bytes);
+        }
     }
 }

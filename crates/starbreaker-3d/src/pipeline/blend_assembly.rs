@@ -1113,8 +1113,7 @@ pub fn write_decomposed_export_blend(
     let mut decal_alpha = decal_paint::DecalAlphaCache::new();
     
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
-    let paint_drawn =
-        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let paint_drawn = crate::paint_drawn::PaintDrawnIds::of_input(&input);
     let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
         crate::pipeline::resolve_tint_palette_path(db, path)
     });
@@ -1746,6 +1745,10 @@ pub fn write_decomposed_export_blend(
         .iter()
         .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset.clone(), skin.joint_names.clone())))
         .collect();
+    let vertex_counts: HashMap<(String, String), usize> = refs_by_asset
+        .iter()
+        .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
+        .collect();
     let scene_blend_bytes = create_scene_blend_package_with_instances_and_decal_offsets(
         &scene_package_name,
         &scene_entity_name,
@@ -1755,7 +1758,7 @@ pub fn write_decomposed_export_blend(
         &decal_mesh_refs,
         &custom_normal_mesh_refs,
         hull_decal_lift,
-        Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
+        Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips: &scene_clips }),
         Some(&package_files::PackageFiles::new(
             manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
@@ -2527,6 +2530,7 @@ struct LinkedMeshRef {
     /// The mesh carries authored normals (`custom_normal`), so the scene
     /// wrapper must not add Weld / Weighted Normal (see mesh_modifiers).
     has_custom_normals: bool,
+    vertex_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2561,6 +2565,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
     #[derive(Debug, Clone)]
     struct MeshInfo {
         name: String,
+        vertex_count: usize,
         mat_ptr: u64,
         mat_slots: usize,
         attrs_ptr: u64,
@@ -2593,6 +2598,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                     old_ptr,
                     MeshInfo {
                         name: String::from_utf8_lossy(&raw[..end]).to_string(),
+                        vertex_count: i32::from_le_bytes(data[432..436].try_into().unwrap()).max(0) as usize, // Mesh.totvert
                         mat_ptr: u64::from_le_bytes(data[424..432].try_into().unwrap()),
                         mat_slots: i16::from_le_bytes(data[1618..1620].try_into().unwrap()).max(0) as usize,
                         attrs_ptr: u64::from_le_bytes(data[456..464].try_into().unwrap()),
@@ -2742,6 +2748,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 ancestors,
                 has_decal_offset_modifier,
                 has_custom_normals,
+                vertex_count: mesh_info.map_or(0, |mesh| mesh.vertex_count),
             })
         })
         .collect();
@@ -2823,6 +2830,7 @@ fn reusable_native_blend_asset(
             ancestors: Vec::new(),
             has_decal_offset_modifier: false,
             has_custom_normals: false,
+            vertex_count: 0,
         });
     }
     Ok(Some(BuiltBlendAsset {
@@ -2913,6 +2921,7 @@ fn build_native_blend_asset(
             ancestors: Vec::new(),
             has_decal_offset_modifier: has_decal_offset_vertices(vgroups.as_ref()),
             has_custom_normals: !mesh_modifiers::writes_normal_modifiers(&mesh_entry.mesh),
+            vertex_count: 0, // the file has no mesh object
         });
     }
     // Compress for storage (matching Blender 5.x standard zstd format)
@@ -3971,6 +3980,13 @@ pub struct LinkedMeshInstance {
     pub instance_glow: Option<String>,
 }
 
+/// The custom properties of a local mesh object.
+fn local_mesh_properties(package_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
+    let mut properties = scene_instance_properties(package_name, instance, hull_decal_lift);
+    properties.extend(slot_ids::object_property(&instance.material_slots));
+    properties
+}
+
 fn hide_object_viewport_and_render(object_data: &mut [u8]) {
     write_i16(object_data, 1082, 0x0005);
 }
@@ -4299,9 +4315,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let local_object_ptr = preallocated_local_object_ptrs[idx];
         let local_object_mat_ptr = ptrs.alloc();
         let local_object_matbits_ptr = ptrs.alloc();
-        let mut local_object_props = scene_instance_properties(package_name, instance, hull_decal_lift);
-        local_object_props.extend(slot_ids::object_property(&instance.material_slots));
-        let local_object_idprops = allocate_idprop_blocks(&mut ptrs, local_object_props);
+        let local_object_idprops = allocate_idprop_blocks(&mut ptrs, local_mesh_properties(package_name, instance, hull_decal_lift));
         parts.place(instance, anchor_ptr);
         let node_of_part = |id: usize, name: &str| {
             source_node_ptrs_by_scene_instance
@@ -4448,7 +4462,39 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             modifiers.armature = ptrs.alloc();
         }
     }
-    
+    let skin_media = {
+        let mut meshes = Vec::new();
+        for (entry, (object, _, _, idx, _, _, materials)) in local_mesh_object_entries.iter().enumerate() {
+            let Some((scene_rig, armature)) = rig.zip(rigs.bound_armature(entry)) else { continue };
+            let instance = &mesh_instances_input[*idx];
+            let mesh = (instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone());
+            let Some(&vertices) = scene_rig.vertex_counts.get(&mesh) else {
+                return Err(Error::Other(format!("skinned mesh {}: {} has no object {}", instance.name, mesh.0, mesh.1)));
+            };
+            meshes.push(skin_media::SkinnedMesh {
+                entry,
+                object: *object,
+                name: &instance.name,
+                armature,
+                vertices,
+                hidden: instance.hidden,
+                materials,
+                is_skin: scene_materials.is_skin(*idx, instance.material_slots.len()),
+            });
+        }
+        skin_media::SkinMedia::plan(&mut ptrs, &meshes)
+    };
+    for (entry, modifiers) in local_mesh_modifier_ptrs.iter_mut().enumerate() {
+        modifiers.skin_medium = skin_media.modifier(entry);
+        if let Some(host) = skin_media.host_of(entry) {
+            let (_, _, _, idx, idprops, _, _) = &mut local_mesh_object_entries[entry];
+            let instance = &mesh_instances_input[*idx];
+            let mut props = local_mesh_properties(package_name, instance, hull_decal_lift);
+            props.push((skin_media::HOST_PROPERTY.to_string(), IdPropValue::String(host.to_string())));
+            *idprops = allocate_idprop_blocks(&mut ptrs, props);
+        }
+    }
+
     for light in lights {
         if let Some(parent_empty_name) = &light.parent_empty_name {
             if !parent_empty_ptr_by_name.contains_key(parent_empty_name) {
@@ -4500,7 +4546,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         entries.push((ptrs.alloc(), object_ptr));
     }
     let mut root_properties = package_root_properties(package_name);
-    root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref()));
+    root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media));
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
 
@@ -4804,6 +4850,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
+        skin_media.drive_object(&mut object_data, entry_idx);
         let modifiers = local_mesh_modifier_ptrs[entry_idx];
         set_object_modifiers_listbase(&mut object_data, modifiers.first(), modifiers.last());
         local_mesh_object_data.push((
@@ -5077,6 +5124,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             instance_decal_offset_strength(instance, hull_decal_lift) as f32,
         );
         rigs.write_link(&mut out, *object_ptr);
+        skin_media.write_drivers(&mut out, idx);
     }
 
     for rig_object in rigs.objects() {
@@ -5091,6 +5139,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         out.extend_from_slice(&holo_volumes.blocks);
     }
     scene_materials.write_library(&mut out)?;
+    skin_media.write_groups(&mut out)?;
     
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
@@ -5336,6 +5385,7 @@ mod package_files;
 mod scene_materials;
 mod scene_palettes;
 mod scene_ui;
+mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;
 mod object_frame;
@@ -5344,6 +5394,8 @@ mod holo_volumes;
 #[cfg(test)]
 mod tests_scene_volumes;
 mod handoff;
+#[cfg(test)]
+mod tests_skin_media;
 #[cfg(test)]
 mod tests_instance_glow;
 #[cfg(test)]

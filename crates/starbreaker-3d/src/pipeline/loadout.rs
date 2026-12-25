@@ -77,6 +77,8 @@ fn hull_bone_rotation(nmc: Option<&crate::nmc::NodeMeshCombo>, name: &str) -> Op
     Some(compute_nmc_world_transforms(nmc)[index].to_scale_rotation_translation().1)
 }
 
+/// Load the parts of a tree into `out`. Returns the index in `out` of each part that
+/// has a payload, by its depth-first index.
 pub(crate) fn flatten_resolved_tree(
     children: &[crate::types::ResolvedNode],
     parent_entity_name: &str,
@@ -87,17 +89,17 @@ pub(crate) fn flatten_resolved_tree(
     final_material_mode: MaterialMode,
     existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
     out: &mut Vec<crate::types::EntityPayload>,
-) {
+) -> HashMap<usize, usize> {
     let mut specs = Vec::new();
     collect_child_payload_specs(children, parent_entity_name, override_attachment, &mut specs);
-    out.extend(load_child_payloads(
-        specs,
-        db,
-        p4k,
-        mesh_opts,
-        final_material_mode,
-        existing_asset_paths,
-    ));
+    let mut indices = HashMap::new();
+    for (part, payload) in
+        load_child_payloads(specs, db, p4k, mesh_opts, final_material_mode, existing_asset_paths)
+    {
+        indices.insert(part, out.len());
+        out.push(payload);
+    }
+    indices
 }
 
 // ── Shared loadout resolution ────────────────────────────────────────────────
@@ -230,6 +232,7 @@ pub fn resolve_loadout_meshes(
                         port_flags: String::new(),
                         geometry_tag: None,
                         root_palette: None,
+                        unpainted: None,
                         nmc: None,
                         bones: Vec::new(),
                         has_geometry: wheel_has_geom,
@@ -257,6 +260,7 @@ pub fn resolve_loadout_meshes(
                 port_flags: String::new(),
                 geometry_tag: None,
                 root_palette: None,
+                unpainted: None,
                 nmc: None,
                 bones: Vec::new(),
                 has_geometry: part_has_geom,
@@ -284,6 +288,7 @@ pub fn resolve_loadout_meshes(
         port_flags: String::new(),
         geometry_tag: None,
         root_palette: None,
+        unpainted: None,
         nmc,
         bones,
         has_geometry,
@@ -335,6 +340,7 @@ pub(crate) fn resolve_children(
                     port_flags: node.port_flags.clone(),
                     geometry_tag: node.geometry_tag.clone(),
                     root_palette: None,
+                    unpainted: node.unpainted.clone(),
                     nmc: None,
                     bones: Vec::new(),
                     has_geometry: false,
@@ -362,6 +368,7 @@ pub(crate) fn resolve_children(
                     port_flags: node.port_flags.clone(),
                     geometry_tag: node.geometry_tag.clone(),
                     root_palette: None,
+                    unpainted: node.unpainted.clone(),
                     nmc: None,
                     bones: Vec::new(),
                     has_geometry: false,
@@ -387,6 +394,7 @@ pub(crate) fn resolve_children(
                     port_flags: node.port_flags.clone(),
                     geometry_tag: node.geometry_tag.clone(),
                     root_palette: None,
+                    unpainted: node.unpainted.clone(),
                     nmc: None,
                     bones: Vec::new(),
                     has_geometry: false,
@@ -447,6 +455,7 @@ pub(crate) fn resolve_children(
                 port_flags: node.port_flags.clone(),
                 geometry_tag: node.geometry_tag.clone(),
                 root_palette: None,
+                unpainted: node.unpainted.clone(),
                 nmc,
                 bones: Vec::new(),
                 has_geometry,

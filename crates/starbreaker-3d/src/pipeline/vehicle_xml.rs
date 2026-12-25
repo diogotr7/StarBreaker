@@ -52,6 +52,26 @@ fn collect_port_flags(xml: &CryXml, node: &CryXmlNode, flags: &mut HashMap<Strin
     }
 }
 
+/// The ports under `node` that take a paint item: lower-case port name -> its authored
+/// `requiredTags`. A later XML replaces the port of an earlier one.
+pub(super) fn collect_paint_ports(xml: &CryXml, node: &CryXmlNode, ports: &mut HashMap<String, String>) {
+    let attribute = |node, name: &str| xml.node_attributes(node).find(|(key, _)| *key == name).map(|(_, value)| value);
+    if xml.node_tag(node) == "Part"
+        && let Some(name) = attribute(node, "name")
+        && let Some(port) = xml.node_children(node).find(|child| xml.node_tag(child) == "ItemPort")
+        && xml
+            .node_children(port)
+            .filter(|child| xml.node_tag(child) == "Types")
+            .flat_map(|types| xml.node_children(types))
+            .any(|accepted| attribute(accepted, "type") == Some("Paints"))
+    {
+        ports.insert(name.to_ascii_lowercase(), attribute(port, "requiredTags").unwrap_or("").to_owned());
+    }
+    for child in xml.node_children(node) {
+        collect_paint_ports(xml, child, ports);
+    }
+}
+
 /// Visit base then modification XML. Missing optional vehicle data must not
 /// prevent geometry or light export; each failed source is diagnosed separately.
 /// Returns true when the record declares a vehicle definition.

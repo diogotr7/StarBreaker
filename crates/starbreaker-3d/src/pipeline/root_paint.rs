@@ -31,7 +31,8 @@
 //!
 //! [`apply_root_paint`] marks the resolved loadout, before its meshes load.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
@@ -71,6 +72,46 @@ struct PartFacts {
     wears_sister_paint: bool,
 }
 
+/// What the rules read from the archive and the records, kept for all paints of a ship.
+#[derive(Default)]
+pub(crate) struct PartFiles {
+    hull_paints: OnceCell<HashSet<String>>,
+    /// Geometry path -> [`mesh_material_path`].
+    named: RefCell<HashMap<String, Option<String>>>,
+    /// Geometry and material path -> source path and `DefaultPalette` of the file in use.
+    worn: RefCell<HashMap<(String, String), WornFile>>,
+    /// Geometry path, the part's file and the ship's file -> [`part_fits`].
+    fits: RefCell<HashMap<(Option<String>, String, Option<String>), bool>>,
+}
+
+#[derive(Clone, Default)]
+struct WornFile {
+    source_path: Option<String>,
+    default_palette_path: Option<String>,
+}
+
+impl PartFiles {
+    fn named(&self, p4k: &MappedP4k, geometry: &str) -> Option<String> {
+        self.named.borrow_mut().entry(geometry.into()).or_insert_with(|| mesh_material_path(p4k, geometry)).clone()
+    }
+
+    fn worn(&self, p4k: &MappedP4k, geometry: &str, material: &str) -> WornFile {
+        let load = || {
+            let (_, material) = load_nmc_and_material(p4k, geometry, material);
+            material.map_or_else(WornFile::default, |material| WornFile {
+                default_palette_path: material.material_set.default_palette_path().map(str::to_owned),
+                source_path: material.source_path,
+            })
+        };
+        self.worn.borrow_mut().entry((geometry.into(), material.into())).or_insert_with(load).clone()
+    }
+
+    fn fits(&self, p4k: &MappedP4k, part: &ResolvedNode, own: &str, ship: &MtlFile) -> bool {
+        let key = (part.geometry_path.clone(), own.to_owned(), ship.source_path.clone());
+        *self.fits.borrow_mut().entry(key).or_insert_with(|| part_fits(p4k, part, own, ship))
+    }
+}
+
 /// Give the parts in `children` that wear the paint of their ship that paint, and
 /// the wheels and treads the palette of their material.
 pub(crate) fn apply_root_paint(
@@ -81,23 +122,23 @@ pub(crate) fn apply_root_paint(
     root_geometry_path: &str,
     root_material: Option<&MtlFile>,
     root_palette: Option<&TintPalette>,
+    files: &PartFiles,
 ) {
     let worn = root_material.and_then(|material| material.source_path.clone());
-    let named = mesh_material_path(p4k, root_geometry_path);
+    let named = files.named(p4k, root_geometry_path);
     let own_hull = named.as_ref().zip(worn.as_ref()).is_some_and(|(named, worn)| named.eq_ignore_ascii_case(worn));
     let replaced = named.filter(|_| worn.is_some() && !own_hull);
     let default_palette = root_material.and_then(material_default_palette);
     let paint = RootPaint { palette: root_palette.cloned(), worn, replaced, default_palette, record_id: root.id };
-    let paints = OnceCell::new();
     mark_parts(children, &paint, &|part| {
-        let mut facts = part_facts(db, p4k, part, &paint);
+        let mut facts = part_facts(db, p4k, part, &paint, files);
         if own_hull
             && facts.root_override_paint
             && let (Some(own), Some(ship)) = (&facts.material, root_material)
         {
             facts.wears_sister_paint = !paint.worn.as_ref().is_some_and(|worn| worn.eq_ignore_ascii_case(own))
-                && paints.get_or_init(|| hull_paints(db)).contains(&own.to_ascii_lowercase())
-                && part_fits(p4k, part, own, ship);
+                && files.hull_paints.get_or_init(|| hull_paints(db)).contains(&own.to_ascii_lowercase())
+                && files.fits(p4k, part, own, ship);
         }
         facts
     });
@@ -128,9 +169,9 @@ fn mark_parts(children: &mut [ResolvedNode], paint: &RootPaint, facts: &dyn Fn(&
     }
 }
 
-fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootPaint) -> PartFacts {
+fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootPaint, files: &PartFiles) -> PartFacts {
     if part.record.id == paint.record_id {
-        return vehicle_part_facts(db, p4k, part);
+        return vehicle_part_facts(db, p4k, part, files);
     }
     let has = |path: &str| {
         db.compile_path::<Value>(part.record.struct_id(), path)
@@ -151,8 +192,7 @@ fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootP
             && part.has_geometry
             && query_item_palette(db, &part.record, part.geometry_tag.as_deref()).is_none();
         let material = part.geometry_path.as_deref().filter(|_| can_match).and_then(|geometry| {
-            let (_, material) = load_nmc_and_material(p4k, geometry, part.material_path.as_deref().unwrap_or(""));
-            material?.source_path
+            files.worn(p4k, geometry, part.material_path.as_deref().unwrap_or("")).source_path
         });
         return PartFacts { material, ..Default::default() };
     }
@@ -160,18 +200,18 @@ fn part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, paint: &RootP
     let material = match (paint.worn.is_some(), authored) {
         (false, _) => None,
         (true, Some(path)) => Some(resolve_mtl_p4k_path(path, "")),
-        (true, None) => part.geometry_path.as_deref().and_then(|path| mesh_material_path(p4k, path)),
+        (true, None) => part.geometry_path.as_deref().and_then(|path| files.named(p4k, path)),
     };
     PartFacts { root_override_paint, is_vehicle, material, ..Default::default() }
 }
 
 /// Facts of a wheel or tread. The record is the vehicle's, so only the material counts.
-fn vehicle_part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode) -> PartFacts {
+fn vehicle_part_facts(db: &Database, p4k: &MappedP4k, part: &ResolvedNode, files: &PartFiles) -> PartFacts {
     let Some(geometry) = part.geometry_path.as_deref().filter(|_| part.has_geometry) else {
         return PartFacts::default();
     };
-    let (_, material) = load_nmc_and_material(p4k, geometry, part.material_path.as_deref().unwrap_or(""));
-    let named = material.as_ref().and_then(|material| material.material_set.default_palette_path());
+    let material = files.worn(p4k, geometry, part.material_path.as_deref().unwrap_or(""));
+    let named = material.default_palette_path.as_deref();
     PartFacts {
         default_palette: named.map(crate::mtl::default_palette_name),
         vehicle_part_palette: named

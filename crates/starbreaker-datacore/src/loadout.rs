@@ -55,8 +55,19 @@ pub struct LoadoutNode {
     pub geometry_path: Option<String>,
     /// Material file path from SGeometryResourceParams, if present.
     pub material_path: Option<String>,
+    /// The part's look without the ship's paint; `None` when that paint changes nothing.
+    pub unpainted: Option<PartLook>,
     /// Child loadout entries (one level for now).
     pub children: Vec<LoadoutNode>,
+}
+
+/// What a paint can change on an attached part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartLook {
+    /// As [`LoadoutNode::material_path`].
+    pub material_path: Option<String>,
+    /// As [`LoadoutNode::geometry_tag`].
+    pub geometry_tag: Option<String>,
 }
 
 /// A fully resolved loadout tree rooted at a ship/entity.
@@ -324,21 +335,38 @@ fn inherits_model_tag(components: &[Value]) -> bool {
     components.iter().any(|c| get_bool_field(c, "inheritModelTagFromHost") == Some(true))
 }
 
-/// Repaint the attached parts that inherit the host's model tag. A part that does
-/// not inherit it has no tag to give to its own parts.
+/// What the paint `paint_tag` of the host makes of a part that looks like `own`.
+/// `None` when the part does not inherit the host's model tag: no paint of the host
+/// changes it, and it has no tag to give to its own parts.
+pub fn host_painted_look(db: &Database, record: &Record, own: &PartLook, paint_tag: &str) -> Option<PartLook> {
+    let components = geometry_components(db, record);
+    if !inherits_model_tag(&components) {
+        return None;
+    }
+    Some(match host_paint_variant(&components, paint_tag) {
+        Some(variant) => PartLook {
+            material_path: variant.material_path.or_else(|| own.material_path.clone()),
+            geometry_tag: Some(variant.tag),
+        },
+        None => own.clone(),
+    })
+}
+
+/// Repaint the attached parts that inherit the host's model tag.
 fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], paint_tag: &str) {
     for child in children {
-        let components = geometry_components(db, &child.record);
-        if !inherits_model_tag(&components) {
+        let own = PartLook { material_path: child.material_path.clone(), geometry_tag: child.geometry_tag.clone() };
+        let Some(look) = host_painted_look(db, &child.record, &own, paint_tag) else {
             continue;
-        }
-        if let Some(variant) = host_paint_variant(&components, paint_tag) {
+        };
+        if look != own {
             log::info!(
                 "  host paint '{paint_tag}': {} material {:?} -> {:?}",
-                child.entity_name, child.material_path, variant.material_path
+                child.entity_name, own.material_path, look.material_path
             );
-            child.material_path = variant.material_path.or(child.material_path.take());
-            child.geometry_tag = Some(variant.tag);
+            child.material_path = look.material_path;
+            child.geometry_tag = look.geometry_tag;
+            child.unpainted = Some(own);
         }
         apply_host_paint(db, &mut child.children, paint_tag);
     }
@@ -1055,6 +1083,7 @@ pub fn resolve_loadout_with_vehicle_port_flags(
             geometry_tag: None,
             geometry_path,
             material_path,
+            unpainted: None,
             children,
         },
     }
@@ -1142,6 +1171,7 @@ fn manual_loadout_nodes(
             geometry_tag: None,
             geometry_path,
             material_path,
+            unpainted: None,
             children,
         });
     }
@@ -1880,6 +1910,7 @@ fn collect_entries_recursive(
                 geometry_tag: None,
                 geometry_path: child_geom,
                 material_path: child_mtl,
+                unpainted: None,
                 children: grandchildren,
             });
         } else if let Some(ref_val) = get_object_field(entry, "entityClassReference") {
@@ -1963,6 +1994,7 @@ fn collect_entries_recursive(
                     geometry_tag: None,
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
+                    unpainted: None,
                     children: grandchildren,
                 });
             } else if has_geom {
@@ -1987,6 +2019,7 @@ fn collect_entries_recursive(
                     geometry_tag: None,
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
+                    unpainted: None,
                     children: grandchildren,
                 });
             }
@@ -2024,6 +2057,7 @@ fn collect_entries_recursive(
             geometry_tag: None,
                     geometry_path: ref_geom,
                     material_path: ref_mtl,
+                    unpainted: None,
                     children: grandchildren,
                 });
             }

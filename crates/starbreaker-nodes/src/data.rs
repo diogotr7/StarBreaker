@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use starbreaker_blend::dna::Record;
-use starbreaker_blend::node_tree::{NodeSpec, SocketRange, SocketSpec, SocketValue, SOCK_HIDDEN, SOCK_HIDE_VALUE, SOCK_UNAVAILABLE};
+use starbreaker_blend::node_tree::{NodeSpec, SocketRange, SocketSpec, SocketValue, SOCK_HIDDEN, SOCK_HIDE_VALUE, SOCK_MULTI_INPUT, SOCK_UNAVAILABLE};
 
 /// The add-on's fixed node groups: nodes, settings, sockets, links, version stamps.
 pub const FIXED_GROUPS_JSON: &str = include_str!("../data/fixed_groups.json");
@@ -143,11 +143,13 @@ fn socket(stored: &'static StoredSocket) -> SocketSpec {
         Some(default) => socket_value(default),
         None if stored.idname == "NodeSocketVirtual" => SocketValue::Extension,
         None if stored.idname == "NodeSocketShader" => SocketValue::Shader,
+        None if stored.idname == "NodeSocketGeometry" => SocketValue::Geometry,
+        None if stored.idname == "NodeSocketMatrix" => SocketValue::Matrix,
         None => panic!("the writer has no {}", stored.idname),
     };
     SocketSpec {
         // The writer sets the other bits (linked, collapsed) itself.
-        flag: stored.flag & (SOCK_HIDDEN | SOCK_UNAVAILABLE | SOCK_HIDE_VALUE),
+        flag: stored.flag & (SOCK_HIDDEN | SOCK_UNAVAILABLE | SOCK_HIDE_VALUE | SOCK_MULTI_INPUT),
         ..socket_spec(&stored.identifier, &stored.name, &stored.idname, value, stored.default.as_ref())
     }
 }
@@ -172,8 +174,11 @@ fn socket_spec(
 }
 
 fn socket_value(default: &'static StoredDefault) -> SocketValue {
-    if let ("bNodeSocketValueString", Value::String(text)) = (&*default.name, &default.value) {
-        return SocketValue::Text(text);
+    match (&*default.name, &default.value) {
+        ("bNodeSocketValueString", Value::String(text)) => return SocketValue::Text(text),
+        ("bNodeSocketValueObject", Value::Null) => return SocketValue::Object(0),
+        ("bNodeSocketValueMaterial", Value::Null) => return SocketValue::Material(0),
+        _ => {}
     }
     let numbers: Vec<f32> = match &default.value {
         Value::Array(items) => items.iter().filter_map(Value::as_f64).map(|v| v as f32).collect(),
@@ -183,6 +188,7 @@ fn socket_value(default: &'static StoredDefault) -> SocketValue {
     match (&*default.name, &*numbers) {
         ("bNodeSocketValueFloat", &[v]) => SocketValue::Float(v),
         ("bNodeSocketValueInt", &[v]) => SocketValue::Int(v as i32),
+        ("bNodeSocketValueMenu", &[v]) => SocketValue::Menu(v as i32),
         ("bNodeSocketValueBoolean", &[v]) => SocketValue::Bool(v != 0.0),
         ("bNodeSocketValueVector", &[x, y, z, ..]) => SocketValue::Vector([x, y, z]),
         ("bNodeSocketValueRGBA", &[r, g, b, a]) => SocketValue::Color([r, g, b, a]),
