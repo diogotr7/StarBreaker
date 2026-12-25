@@ -33,6 +33,7 @@ mod ui_prefix;
 
 pub use idprop::{
     allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks, MaterialPointer, MaterialPointerError, MaterialPointers,
+    Properties,
 };
 pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
 pub use light_tree_clip::LampClipBox;

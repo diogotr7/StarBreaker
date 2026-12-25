@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::node_tree::{DriverVariable, NodeGroup, NodeSpec, NodeTree, NodeTreeError, ObjectDrivers, SocketSpec, SocketValue::*, TreeKind, SOCK_MULTI_INPUT};
-use starbreaker_blend::{reader::*, PtrAlloc};
+use starbreaker_blend::{reader::*, IdPropValue, PtrAlloc};
 
 fn of<'a>(file: &'a BlendFile, name: &str) -> Vec<Block<'a>> {
     file.blocks().filter(|b| b.sdna == layout(name).sdna_index && b.data.len() == layout(name).size).collect()
@@ -282,4 +282,45 @@ fn an_object_property_is_driven_by_another_object() {
     let target = |name: &str| layout("DriverVar").offset("targets") + layout("DriverTarget").offset(name);
     assert_eq!((ptr_at(variable.data, target("id")), text(&file, ptr_at(variable.data, target("rna_path"))).as_str()), (0x77, "hide_render"));
     assert_eq!(variable.data[layout("DriverVar").offset("type")], 0, "a property of the object");
+}
+
+/// A copy has the text of a property in a block of its own.
+#[test]
+fn a_copy_keeps_its_custom_properties() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let mut group = NodeGroup::new(&mut ptrs, "G", &[], &[("Out", Float(0.0))]);
+    let node = value_node(&mut group.tree, &mut ptrs, "slot");
+    let text = |text: &str| vec![("mark".to_string(), IdPropValue::String(text.into()))];
+    group.tree.node_mut(node).set_properties(&mut ptrs, text("of the node"));
+    group.set_properties(&mut ptrs, text("of the group"));
+    let copy = group.copied(&mut ptrs, "G copy");
+    let mut out = starbreaker_blend::BLEND_MAGIC.to_vec();
+    group.write(&mut out).unwrap();
+    copy.write(&mut out).unwrap();
+    let file = BlendFile::parse(&out).unwrap();
+    for text in [&b"of the node\0"[..], b"of the group\0"] {
+        assert_eq!(file.blocks().filter(|block| block.data == text).count(), 2);
+    }
+    let addresses: HashSet<_> = file.blocks().map(|block| block.old_ptr).collect();
+    assert_eq!(addresses.len(), file.blocks().count());
+}
+
+/// A node of another tree comes with its settings and values, but with no links and no properties.
+#[test]
+fn a_node_is_copied_to_another_tree() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let (mut from, mut to) = (NodeTree::default(), NodeTree::default());
+    let node = value_node(&mut from, &mut ptrs, "Value.007");
+    from.node_mut(node).label = "size".into();
+    from.node_mut(node).set_properties(&mut ptrs, vec![("mark".to_string(), IdPropValue::Bool(true))]);
+    let first = value_node(&mut to, &mut ptrs, "Value");
+    let copy = to.add_copy(&mut ptrs, from.node_ref(node), "Value");
+    assert_eq!((to.node_ref(copy).name(), &*to.node_ref(copy).label), ("Value.001", "size"));
+    to.link(&mut ptrs, (first, 0), (copy, 0));
+    to.relink(&mut ptrs, (copy, 0), (copy, 0));
+    assert_eq!(to.source((copy, 0)), Some((copy, 0)));
+    assert_eq!(to.links().count(), 1, "the new link is in place of the old one");
+    let mut out = starbreaker_blend::BLEND_MAGIC.to_vec();
+    to.write_embedded(&mut out, 1, 2).unwrap();
+    assert!(of(&BlendFile::parse(&out).unwrap(), "IDProperty").is_empty());
 }

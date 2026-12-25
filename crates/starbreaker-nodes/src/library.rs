@@ -2,7 +2,7 @@
 //!
 //! Materials share both, so each is made one time, at its first use. [`Library::write`]
 //! writes them after the materials are known, without those that no material uses: the
-//! tree of a hologram card has copies of its groups (`card.rs`).
+//! tree of a hologram card has copies of its groups (`card.rs`), and so has a relief decal (`group_copy.rs`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::dna::Record;
@@ -11,6 +11,7 @@ use starbreaker_blend::{allocate_idprop_blocks, build_image_tile, build_image_wi
 use starbreaker_shadergraph::{Encoding, GraphInput};
 
 use crate::fixed;
+use crate::group_copy::GroupCopy;
 
 /// `Image.source` `IMA_SRC_GENERATED` with `Image.type` `IMA_TYPE_UV_TEST`: Blender makes the pixels.
 const GENERATED: (i16, i16) = (4, 2);
@@ -77,6 +78,8 @@ pub struct Library {
     pub(crate) used: FxHashSet<u64>,
     /// Image -> the index of its mip group.
     pub(crate) mip_groups: FxHashMap<u64, usize>,
+    /// Group -> its shared copy of this kind, or itself when it needs none.
+    pub(crate) copies: FxHashMap<(u64, GroupCopy), u64>,
 }
 
 impl Library {

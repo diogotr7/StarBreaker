@@ -19,6 +19,7 @@ use crate::library::Library;
 use crate::palette::{palette_node, palette_output, Palette};
 use crate::plan::{plan_graph, Source};
 use crate::print::is_print;
+use crate::relief::DecalSurface;
 
 /// The input that the scene's wear slider sets, by its name in the exporter's binding table.
 pub const INSTANCE_WEAR: &str = "Instance Wear";
@@ -28,6 +29,8 @@ const INSTANCE_GLOW: &str = "Instance Glow";
 const INSTANCE_GLOW_PROPERTY: &str = "starbreaker_instance_glow_rgb";
 /// The label of the lighting node of a [`compatibility_class`].
 const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
+const SHADOWLESS_GROUP: &str = "StarBreaker Runtime Shadowless Wrapper";
+const SHADOWLESS_LABEL: &str = "StarBreaker Shadowless";
 const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
 /// On an Image Texture node: its texture slot, and the control, the group and the two images of a pattern.
 const PROP_TEXTURE_SLOT: &str = "starbreaker_texture_slot";
@@ -47,8 +50,12 @@ pub struct MaterialInputs<'a> {
     pub textures: &'a FxHashMap<&'a str, Option<String>>,
     /// The value of the scene's wear slider.
     pub instance_wear: f64,
+    /// A thin sheet over another surface: it casts no shadow.
+    pub casts_no_shadow: bool,
     /// The engine does not draw the back faces.
     pub cull_back: bool,
+    /// `None`: no decal, or one that draws as any other surface.
+    pub decal: Option<DecalSurface>,
     pub palette: Option<Palette<'a>>,
     /// The texture slot of each texture input that the character's face choices can fill.
     pub slots: &'a FxHashMap<&'a str, TextureSlot<'a>>,
@@ -134,7 +141,12 @@ impl Library {
     /// The node tree of one material. The caller has asked [`refusal`](crate::refusal) and
     /// [`MaterialInputs::missing`], and has called [`Library::add_mips`].
     pub fn material_tree(&mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: MaterialInputs) -> NodeTree {
-        let tree = self.graph_tree(ptrs, graph, material);
+        let mut tree = self.graph_tree(ptrs, graph, material);
+        match material.decal {
+            Some(DecalSurface::Painted) => self.painted_decal(ptrs, &mut tree),
+            Some(DecalSurface::Relief { is_illum }) => self.relief_overlay(ptrs, &mut tree, is_illum),
+            None => {}
+        }
         self.mark_used(&tree);
         tree
     }
@@ -144,7 +156,10 @@ impl Library {
         let plan = plan_graph(graph);
         let groups = stage_groups(self, ptrs, graph, &plan, material.textures);
         let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));
-        let cull_back = material.cull_back.then(|| self.fixed(ptrs, BACKFACE_CULL_GROUP));
+        let wrappers = [
+            (material.casts_no_shadow, SHADOWLESS_GROUP, SHADOWLESS_LABEL), (material.cull_back, BACKFACE_CULL_GROUP, BACKFACE_CULL_LABEL),
+        ];
+        let wrappers = wrappers.map(|(is_used, group, label)| is_used.then(|| (self.fixed(ptrs, group), label)));
 
         let mut inputs: FxHashMap<&str, &GraphInput> = FxHashMap::default();
         inputs.extend(graph.inputs.iter().map(|input| (&*input.name, input)));
@@ -208,9 +223,9 @@ impl Library {
         let output = body.builder.add("ShaderNodeOutputMaterial");
         body.builder.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
         let mut surface = lighting;
-        if let Some(group) = cull_back {
+        for (group, label) in wrappers.into_iter().flatten() {
             let wrapper = body.group_node(self, group);
-            body.builder.tree.node_mut(wrapper).label = BACKFACE_CULL_LABEL.into();
+            body.builder.tree.node_mut(wrapper).label = label.into();
             body.builder.link((surface, 0), (wrapper, 0));
             surface = wrapper;
         }

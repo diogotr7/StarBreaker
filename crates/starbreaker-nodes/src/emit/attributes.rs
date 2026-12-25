@@ -10,7 +10,7 @@ use super::{number, uv_layer, Body, Setting, CAMERA, GEOMETRY, V_FLIP};
 use crate::builder::Constant;
 
 /// The exporter writes the mesh colour with this name.
-const COLOR_ATTRIBUTE: &str = "Color";
+pub const COLOR_ATTRIBUTE: &str = "Color";
 pub const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
 
 impl Body<'_, '_> {

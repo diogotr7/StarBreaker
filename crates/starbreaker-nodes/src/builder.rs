@@ -7,10 +7,11 @@
 use std::sync::{LazyLock, OnceLock};
 
 use rustc_hash::FxHashMap;
-use starbreaker_blend::node_tree::{NodeSpec, NodeTree, SocketRef, SocketValue, SOCK_HIDE_VALUE, SOCK_UNAVAILABLE};
+use starbreaker_blend::node_tree::{Node, NodeSpec, NodeTree, SocketRef, SocketValue, SOCK_HIDE_VALUE, SOCK_UNAVAILABLE};
 use starbreaker_blend::PtrAlloc;
 
 use crate::data::{catalogue, spec, CatalogueNode};
+use crate::emit::label;
 
 /// A tree under construction.
 pub struct Builder<'a> {
@@ -41,6 +42,28 @@ fn new_spec(idname: &str) -> NodeSpec {
 /// The name that Blender gives a new group node.
 pub fn group_node_name() -> &'static str {
     &entry("ShaderNodeGroup").1.name
+}
+
+/// The name that Blender gives a new node of this type.
+pub fn default_name(idname: &str) -> &'static str {
+    &entry(idname).1.name
+}
+
+/// The text setting `name` of `node`. `None`: its type has no such setting.
+pub fn text_setting<'n>(node: &'n Node, name: &str) -> Option<&'n str> {
+    let (idname, entry) = catalogue().nodes.get_key_value(node.idname())?;
+    entry.settings.get(name).filter(|setting| setting.values.is_empty())?;
+    Some(node.storage()?.text_value(storage_field(idname, name)))
+}
+
+/// True when the enum setting `name` of `node` has this value. [`Builder::set`] says where it is.
+pub fn is_set_to(node: &Node, name: &str, value: &str) -> bool {
+    let Some((idname, entry)) = catalogue().nodes.get_key_value(node.idname()) else { return false };
+    let Some(number) = entry.settings.get(name).and_then(|setting| setting.values.get(value)) else { return false };
+    let field = storage_field(idname, name);
+    let is_stored = entry.node.storage.as_ref().is_some_and(|fields| fields.contains_key(field));
+    let stored = node.storage().filter(|_| is_stored).map(|storage| storage.whole_number(field));
+    stored.unwrap_or(node.custom1.into()) == i64::from(*number)
 }
 
 /// The storage field of a setting, where Blender names the two differently.
@@ -87,6 +110,21 @@ impl Builder<'_> {
             (None, Setting::Bool(_)) => node.custom2 = number as i16,
             (None, Setting::Text(_)) => node.custom1 = number as i16,
         }
+    }
+
+    /// A Math node that uses its first `operands` inputs.
+    pub fn math(&mut self, operation: &str, operands: usize, text: &str) -> usize {
+        let node = self.labelled("ShaderNodeMath", text);
+        self.set(node, "operation", Setting::Text(operation));
+        self.use_sockets(node, &[0, 1, 2][..operands], &[0]);
+        node
+    }
+
+    /// A node with a label.
+    pub fn labelled(&mut self, idname: &str, text: &str) -> usize {
+        let node = self.add(idname);
+        self.tree.node_mut(node).label = label(text);
+        node
     }
 
     /// The sockets that the settings of `node` use, by index. Blender marks the others as unavailable.

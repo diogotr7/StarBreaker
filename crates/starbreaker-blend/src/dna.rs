@@ -164,6 +164,28 @@ impl Record {
         self.put(path, &["char"], &[value.as_bytes(), &[0]].concat())
     }
 
+    /// The text of a `char` array.
+    pub fn text_value(&self, path: &str) -> &str {
+        let field = self.layout.field(path);
+        assert_eq!(field.kind, "char", "{}.{path} is no text", self.layout.name);
+        let bytes = &self.data[field.offset..field.offset + field.size];
+        let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
+        std::str::from_utf8(&bytes[..end]).expect("only `text` writes a text")
+    }
+
+    /// A whole number, in the type that the DNA gives the field.
+    pub fn whole_number(&self, path: &str) -> i64 {
+        let field = self.layout.field(path);
+        let bytes = &self.data[field.offset..];
+        match field.kind {
+            "int" => i64::from(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+            "short" => i64::from(i16::from_le_bytes([bytes[0], bytes[1]])),
+            "char" | "int8_t" => i64::from(bytes[0] as i8),
+            "uchar" => i64::from(bytes[0]),
+            kind => panic!("{}.{path} is {kind}, no whole number", self.layout.name),
+        }
+    }
+
     /// The first element of an array of structs.
     pub fn first_element(&mut self, path: &str, element: &Record) -> &mut Self {
         self.put(path, &[element.layout.name], &element.data)

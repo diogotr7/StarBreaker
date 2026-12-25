@@ -9,7 +9,7 @@
 use super::write::write_text;
 use super::{check_text, Node, NodeSpec, NodeTree, NodeTreeError, SocketSpec, SocketValue, NODE_DO_OUTPUT, NODE_WIDTH};
 use crate::dna::Record;
-use crate::idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
+use crate::idprop::{write_idprop_blocks, Properties};
 use crate::{write_block, IdPropValue, PtrAlloc};
 
 const NODE_GROUP: i16 = 2;
@@ -55,7 +55,7 @@ pub struct NodeGroup {
     name: String,
     inputs: Vec<InterfaceSocket>,
     outputs: Vec<InterfaceSocket>,
-    properties: Option<IdPropBlocks>,
+    properties: Properties,
     /// A shader tree, if the caller does not change it.
     pub kind: TreeKind,
     /// The nodes inside the group.
@@ -87,7 +87,7 @@ impl NodeGroup {
             specs.into_iter().map(|spec| InterfaceSocket { spec, ptrs: std::array::from_fn(|_| ptrs.alloc()) }).collect()
         };
         let (inputs, outputs) = (sockets(inputs), sockets(outputs));
-        Self { ptr, items_ptr, name: name.to_string(), inputs, outputs, properties: None, kind: TreeKind::Shader, tree: NodeTree::default() }
+        Self { ptr, items_ptr, name: name.to_string(), inputs, outputs, properties: Properties::default(), kind: TreeKind::Shader, tree: NodeTree::default() }
     }
 
     pub fn name(&self) -> &str {
@@ -99,7 +99,7 @@ impl NodeGroup {
         self.ptr
     }
 
-    /// The same group as another datablock, with no custom properties.
+    /// The same group as another datablock.
     pub fn copied(&self, ptrs: &mut PtrAlloc, name: &str) -> Self {
         let sockets = |sockets: &[InterfaceSocket], ptrs: &mut PtrAlloc| -> Vec<InterfaceSocket> {
             sockets.iter().map(|s| InterfaceSocket { spec: s.spec.clone(), ptrs: std::array::from_fn(|_| ptrs.alloc()) }).collect()
@@ -110,7 +110,7 @@ impl NodeGroup {
             name: name.to_string(),
             inputs: sockets(&self.inputs, ptrs),
             outputs: sockets(&self.outputs, ptrs),
-            properties: None,
+            properties: self.properties.renewed(ptrs),
             kind: self.kind,
             tree: self.tree.copied(ptrs),
         }
@@ -126,7 +126,7 @@ impl NodeGroup {
 
     /// The custom properties of the group's datablock.
     pub fn set_properties(&mut self, ptrs: &mut PtrAlloc, properties: Vec<(String, IdPropValue)>) {
-        self.properties = allocate_idprop_blocks(ptrs, properties);
+        self.properties = Properties::new(ptrs, properties);
     }
 
     /// Add a Group Input node to the group; its outputs are the group's inputs.
@@ -161,10 +161,10 @@ impl NodeGroup {
             .ptr("tree_interface.root_panel.items_array", if item_ptrs.is_empty() { 0 } else { self.items_ptr })
             .i32("tree_interface.root_panel.items_num", item_ptrs.len() as i32)
             .i32("tree_interface.next_uid", next_uid)
-            .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr));
+            .ptr("id.properties", self.properties.root_ptr());
         self.kind.set(&mut tree);
         self.tree.write_blocks(out, tree, b"NT\0\0", self.ptr);
-        if let Some(properties) = &self.properties {
+        if let Some(properties) = self.properties.blocks() {
             write_idprop_blocks(out, properties);
         }
 

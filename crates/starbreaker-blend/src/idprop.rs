@@ -1,7 +1,8 @@
 //! Allocation and block-writing helpers for Blender IDProperty trees.
 //!
 //! [`allocate_idprop_blocks`] builds the properties of one ID, groups in groups
-//! included, and [`write_idprop_blocks`] writes them. [`MaterialPointers`] holds the
+//! included, and [`write_idprop_blocks`] writes them. [`Properties`] also keeps their values,
+//! so a copy of a datablock can have the same ones. [`MaterialPointers`] holds the
 //! addresses of the materials a file writes, for properties that point at one.
 
 use rustc_hash::FxHashMap;
@@ -63,6 +64,45 @@ pub struct IdPropBlocks {
     pub children: Vec<(u64, Vec<u8>)>,
     /// Raw DATA blocks a child points at: string text and array values.
     pub strings: Vec<(u64, Vec<u8>)>,
+}
+
+/// The custom properties of one datablock or node, with their blocks. Empty by default.
+#[derive(Clone, Debug, Default)]
+pub struct Properties {
+    values: Vec<(String, IdPropValue)>,
+    blocks: Option<IdPropBlocks>,
+}
+
+impl Properties {
+    pub fn new(ptrs: &mut PtrAlloc, values: Vec<(String, IdPropValue)>) -> Self {
+        Self { blocks: allocate_idprop_blocks(ptrs, values.clone()), values }
+    }
+
+    /// The same properties for a copy of their owner: each block has an address of its own.
+    pub fn renewed(&self, ptrs: &mut PtrAlloc) -> Self {
+        Self::new(ptrs, self.values.clone())
+    }
+
+    pub fn values(&self) -> &[(String, IdPropValue)] {
+        &self.values
+    }
+
+    /// The text of the property `name`.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.values.iter().find_map(|(key, value)| match value {
+            IdPropValue::String(text) if key == name => Some(&**text),
+            _ => None,
+        })
+    }
+
+    pub fn blocks(&self) -> Option<&IdPropBlocks> {
+        self.blocks.as_ref()
+    }
+
+    /// The address for `ID.properties` or `bNode.prop`: 0 when there are none.
+    pub fn root_ptr(&self) -> u64 {
+        self.blocks.as_ref().map_or(0, |blocks| blocks.root_ptr)
+    }
 }
 
 /// Allocate and build IDProperty blocks using Blender's required block order.

@@ -3,6 +3,7 @@
 //!
 //! - [`refusal`]: why a graph cannot be written yet. Its material stays for the add-on.
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
+//! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
@@ -12,7 +13,7 @@
 //! The add-on's side is `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py`
 //! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
 //! ([`material`], [`print`]), `importer/palette.py` ([`palette`]), `importer/graph_emit_mip.py` with
-//! `mip_chain.py` ([`mip`], [`mip_chain`]).
+//! `mip_chain.py` ([`mip`], [`mip_chain`]). The decals are in [`relief`] and [`group_copy`].
 //! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
 //! and `importer/skin_medium.py` ([`skin_medium`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
@@ -30,6 +31,7 @@ mod emit;
 mod fixed;
 mod fixed_material;
 mod fog;
+mod group_copy;
 mod layout;
 mod library;
 mod material;
@@ -41,6 +43,7 @@ mod palette;
 pub mod plan;
 mod print;
 mod python_json;
+mod relief;
 mod skin_medium;
 mod support;
 
@@ -50,6 +53,7 @@ pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
+pub use relief::DecalSurface;
 pub use palette::Palette;
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};

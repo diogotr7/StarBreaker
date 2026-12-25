@@ -16,7 +16,7 @@ mod pixel;
 mod steps;
 mod view;
 
-pub use attributes::VERTEX_COLOR;
+pub use attributes::{COLOR_ATTRIBUTE, VERTEX_COLOR};
 pub use view::View;
 
 use operations::{math_operation, vector_operation};
@@ -274,9 +274,7 @@ impl<'g> Body<'_, 'g> {
     // -- nodes ---------------------------------------------------------------------
 
     fn node(&mut self, idname: &str, text: &str) -> usize {
-        let node = self.builder.add(idname);
-        self.builder.tree.node_mut(node).label = label(text);
-        node
+        self.builder.labelled(idname, text)
     }
 
     /// The one node of this type in the group.
@@ -290,10 +288,7 @@ impl<'g> Body<'_, 'g> {
     }
 
     fn math_node(&mut self, operation: &str, operands: usize, text: &str) -> usize {
-        let node = self.node("ShaderNodeMath", text);
-        self.builder.set(node, "operation", Setting::Text(operation));
-        self.builder.use_sockets(node, &[0, 1, 2][..operands], &[0]);
-        node
+        self.builder.math(operation, operands, text)
     }
 
     fn math(&mut self, operation: &str, operands: &[Operand], text: &str) -> SocketRef {

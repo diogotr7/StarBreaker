@@ -24,7 +24,7 @@ use std::borrow::Cow;
 use rustc_hash::FxHashSet;
 
 use crate::dna::Record;
-use crate::idprop::{allocate_idprop_blocks, IdPropBlocks};
+use crate::idprop::Properties;
 use crate::{IdPropValue, PtrAlloc};
 
 pub use driver::{Driven, Driver, DriverVariable, ObjectDrivers};
@@ -159,13 +159,26 @@ pub struct Node {
     pub id_ptr: u64,
     pub location: [f32; 2],
     pub width: f32,
-    properties: Option<IdPropBlocks>,
+    properties: Properties,
 }
 
 impl Node {
     /// The custom properties of the node.
     pub fn set_properties(&mut self, ptrs: &mut PtrAlloc, properties: Vec<(String, IdPropValue)>) {
-        self.properties = allocate_idprop_blocks(ptrs, properties);
+        self.properties = Properties::new(ptrs, properties);
+    }
+
+    /// Give each block of the node an address of its own: it is a copy.
+    fn renew(&mut self, ptrs: &mut PtrAlloc) {
+        self.ptr = ptrs.alloc();
+        self.properties = self.properties.renewed(ptrs);
+        for socket in self.inputs.iter_mut().chain(&mut self.outputs) {
+            socket.ptr = ptrs.alloc();
+            socket.default_ptr = if socket.default_ptr == 0 { 0 } else { ptrs.alloc() };
+        }
+        if let Some((ptr, _)) = &mut self.storage {
+            *ptr = ptrs.alloc();
+        }
     }
 
     /// The name in the tree; differs from the requested one when that was taken.
@@ -175,6 +188,10 @@ impl Node {
 
     pub fn idname(&self) -> &str {
         &self.idname
+    }
+
+    pub fn storage(&self) -> Option<&Record> {
+        self.storage.as_ref().map(|(_, record)| record)
     }
 
     pub fn storage_mut(&mut self) -> Option<&mut Record> {
@@ -306,8 +323,17 @@ impl NodeTree {
             id_ptr: 0,
             location,
             width: spec.width,
-            properties: None,
+            properties: Properties::default(),
         });
+        self.nodes.len() - 1
+    }
+
+    /// Add a copy of `node`, which can be of another tree, with its settings, label and values,
+    /// but no links and no custom properties. The name as in [`NodeTree::node`]; returns the index.
+    pub fn add_copy(&mut self, ptrs: &mut PtrAlloc, node: &Node, name: &str) -> usize {
+        let mut copy = Node { name: self.unique_name(name), properties: Properties::default(), ..node.clone() };
+        copy.renew(ptrs);
+        self.nodes.push(copy);
         self.nodes.len() - 1
     }
 
@@ -403,6 +429,17 @@ impl NodeTree {
         self.links.push(Link { ptr: ptrs.alloc(), from, to });
     }
 
+    /// [`NodeTree::link`] in place of each link that input `to` has.
+    pub fn relink(&mut self, ptrs: &mut PtrAlloc, from: SocketRef, to: SocketRef) {
+        self.links.retain(|link| link.to != to);
+        self.link(ptrs, from, to);
+    }
+
+    /// The output that input `to` is linked to.
+    pub fn source(&self, to: SocketRef) -> Option<SocketRef> {
+        self.links.iter().find(|link| link.to == to).map(|link| link.from)
+    }
+
     /// Give each link that starts at output `from` the output `to`.
     pub fn redirect(&mut self, from: SocketRef, to: SocketRef) {
         self.links.iter_mut().filter(|link| link.from == from).for_each(|link| link.from = to);
@@ -421,20 +458,10 @@ impl NodeTree {
     }
 
     /// The same tree for another datablock: each block has an address of its own. The images
-    /// and groups that it uses stay the same. Its nodes have no custom properties.
+    /// and groups that it uses stay the same.
     pub fn copied(&self, ptrs: &mut PtrAlloc) -> Self {
         let mut copy = self.clone();
-        for node in &mut copy.nodes {
-            node.ptr = ptrs.alloc();
-            node.properties = None;
-            for socket in node.inputs.iter_mut().chain(&mut node.outputs) {
-                socket.ptr = ptrs.alloc();
-                socket.default_ptr = if socket.default_ptr == 0 { 0 } else { ptrs.alloc() };
-            }
-            if let Some((ptr, _)) = &mut node.storage {
-                *ptr = ptrs.alloc();
-            }
-        }
+        copy.nodes.iter_mut().for_each(|node| node.renew(ptrs));
         copy.links.iter_mut().for_each(|link| link.ptr = ptrs.alloc());
         copy.drivers.iter_mut().for_each(|driver| driver.renew(ptrs));
         copy
