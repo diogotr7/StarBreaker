@@ -29,13 +29,18 @@ pub(super) fn has_feature(record: &Map<String, Value>, flag: &str) -> bool {
     record.get("decoded_feature_flags").and_then(|flags| flags.get(flag)) == Some(&Value::Bool(true))
 }
 
+/// True when the material draws in the state that the exporter gives it.
+pub(super) fn is_active(record: &Map<String, Value>) -> bool {
+    let state = record.get("activation_state").and_then(|state| state.get("state")).and_then(Value::as_str);
+    state.is_none_or(|state| state == "active")
+}
+
 /// The template of the record. An error names what the exporter cannot write yet.
 pub(super) fn template(record: &Map<String, Value>) -> Result<Template, String> {
     let family = record.get("shader_family").and_then(Value::as_str).unwrap_or_default();
     let has_stencil = has_feature(record, "has_stencil_map");
     let is_decal = family == "MeshDecal" || has_feature(record, "has_decal") || (has_stencil && family != "HardSurface");
-    let state = record.get("activation_state").and_then(|state| state.get("state")).and_then(Value::as_str);
-    let is_active = state.is_none_or(|state| state == "active");
+    let is_active = is_active(record);
 
     if family == "NoDraw" {
         return Err("NoDraw: the shader family".into());

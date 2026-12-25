@@ -9,10 +9,11 @@
 //! variant, its slots and the reason.
 //!
 //! [`MaterialKey`] says which slots share a material. Its palette comes from the object and
-//! the paint of the ship (`scene_palettes.rs`).
+//! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
+//! object (`scene_ui.rs`).
 //!
-//! Not yet: decals, glow, NoDraw, the shadowless wrapper, missing data, mip images, the picture
-//! of a screen, characters.
+//! Not yet: decals, glow, NoDraw, the shadowless wrapper, records with missing data on each
+//! object, mip images, characters.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,14 +31,15 @@ use starbreaker_common::export_path;
 use starbreaker_nodes::{compatibility_class, refusal, to_python_json, uses_instance_wear, Library, MaterialInputs, Palette};
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
 
-use super::material_template::{has_feature, template};
+use super::material_template::{has_feature, is_active, template};
 use super::scene_palettes::Palettes;
+use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::{scene_library_blend_path, LinkedMeshInstance};
 use crate::decomposed::ExistingAssetPaths;
 use crate::error::Error;
 use crate::pipeline::ExportedFile;
 use crate::shader_graph::textures::{PALETTE_DECAL_TEXTURE, RENDER_TO_TEXTURE};
-use crate::shader_graph::{graph_path, missing_data::UI_SIDECAR_FIELD};
+use crate::shader_graph::{graph_path, missing_data};
 
 /// The version of this writer. The add-on builds a material of an older version again
 /// (`MATERIAL_WRITER_VERSION` in `runtime/material_handoff.py`).
@@ -85,8 +87,16 @@ impl<'a> PackageFiles<'a> {
     }
 }
 
+/// How the package root counts a finished material.
+enum Counted {
+    Translated,
+    /// It has its graph, but the export does not have all of its data. The cause and an example.
+    MissingData(String, Option<String>),
+}
+
 /// One finished material.
 struct SceneMaterial {
+    counted: Counted,
     tree_ptr: u64,
     tree: NodeTree,
     cull_back: bool,
@@ -114,8 +124,7 @@ struct MaterialKey {
     sidecar: String,
     source_id: u32,
     palette: Option<String>,
-    /// The object has a UI, and the record looks different on such an object ([`depends_on_ui`]).
-    has_ui: bool,
+    ui: MaterialUi,
 }
 
 /// What became of the slots of one [`MaterialKey`].
@@ -156,6 +165,7 @@ impl SceneMaterials {
         let placeholders: HashSet<&str> = instances.iter().flat_map(|i| &i.material_slots).map(|slot| &*slot.name).collect();
         let mut materials: HashMap<MaterialKey, Planned> = HashMap::new();
         let mut names = HashMap::new();
+        let uis = ObjectUis::new(instances);
         for (instance_index, instance) in instances.iter().enumerate() {
             let palette = package.palettes.resolve(instance.palette_id.as_deref(), paint);
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
@@ -169,7 +179,7 @@ impl SceneMaterials {
                     sidecar: sidecar.map(|sidecar| sidecar.path.clone()).unwrap_or_default(),
                     source_id,
                     palette: palette.map(str::to_string),
-                    has_ui: !instance.ui_bindings.is_empty() && record.is_some_and(depends_on_ui),
+                    ui: record.map(|record| MaterialUi::new(record, uis.of(instance))).unwrap_or_default(),
                 };
                 let about = || format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
                 let about = if materials.contains_key(&key) { String::new() } else { about() };
@@ -245,7 +255,23 @@ impl SceneMaterials {
             return Vec::new();
         }
         // The add-on adds the materials that it builds to these counts (`with_exporter_report`).
-        let report = json!({"translated": self.materials.len(), "fallbacks": [], "missing_data": {}, "missing_data_examples": {}});
+        let (mut translated, mut missing_data) = (0, BTreeMap::<&str, u32>::new());
+        // Cause -> the material with the first name, and its example.
+        let mut examples: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+        for (name, material) in &self.materials {
+            match &material.counted {
+                Counted::Translated => translated += 1,
+                Counted::MissingData(cause, example) => {
+                    *missing_data.entry(cause).or_default() += 1;
+                    if let Some(example) = example {
+                        let first = examples.entry(cause).or_insert((name, example));
+                        *first = (*first).min((name, example));
+                    }
+                }
+            }
+        }
+        let examples: Map<String, Value> = examples.into_iter().map(|(cause, (_, example))| (cause.to_string(), json!(example))).collect();
+        let report = json!({"translated": translated, "fallbacks": [], "missing_data": missing_data, "missing_data_examples": examples});
         let mut properties = vec![
             ("starbreaker_ready".to_string(), IdPropValue::String(READY.to_string())),
             ("starbreaker_translation_report".to_string(), IdPropValue::String(to_python_json(&report))),
@@ -270,9 +296,9 @@ impl SceneMaterials {
         let ReadFiles { sidecars, graphs } = read;
         let sidecar = ReadFiles::sidecar(sidecars, package.files, path).ok_or("the sidecar is not in the export")?;
         let record = sidecar.record(key.source_id).ok_or("the sidecar has no record for the slot")?;
-        let name = text(record, "blender_material_name").filter(|name| !name.is_empty()).ok_or("the record has no material name")?;
+        let name = text(record, "blender_material_name").filter(|name| !name.is_empty()).ok_or("the record has no material name")?.to_string();
         let template = template(record)?;
-        if record.contains_key("missing_data") {
+        if record.contains_key(missing_data::SIDECAR_FIELD) {
             return Err("missing data: the record".into());
         }
         let record_key = text(record, "record_key").filter(|key| !key.is_empty()).ok_or("the record has no key")?;
@@ -282,20 +308,17 @@ impl SceneMaterials {
         if translation.contains_key("slot_defaults") {
             return Err("face controls: the graph has `slot_defaults`".into());
         }
-        if key.has_ui && template.is_screen {
-            return Err("screen: its picture is the UI of the object".into());
-        }
-        if key.has_ui {
-            return Err("missing data: the record of an object with a UI".into());
+        if key.ui.is_of_same_mesh {
+            return Err("screen: only another object with this mesh has a UI".into());
         }
         let variant = text(translation, "variant_key").ok_or("the graph has no variant key")?;
         let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant)).as_ref().map_err(String::clone)?;
-        let textures = package.textures(translation)?;
         let no_values = Map::new();
         let values = translation.get("values").and_then(Value::as_object).unwrap_or(&no_values);
         let cull_back = record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true));
         let scope = palette_scope(package.name, palette);
         let palette_record = palette.and_then(|id| package.palettes.get(id));
+        let textures = package.textures(translation, palette_record, is_active(record), key.ui.picture.as_deref())?;
         let decal = palette_record.and_then(|record| package.palette_decal(record));
         let inputs = MaterialInputs {
             values,
@@ -312,16 +335,32 @@ impl SceneMaterials {
         if let Some(reason) = inputs.missing(graph) {
             return Err(reason);
         }
+        // As `submaterial_for_ui_object`: the record of an object with a UI has the missing data too.
+        let mut record = record.clone();
+        let mut counted = Counted::Translated;
+        if let Some(missing) = missing_with_ui(&record).filter(|_| key.ui.has_missing_data).cloned() {
+            let cause = missing.get("cause").and_then(Value::as_str).ok_or("missing data: the record has no cause")?;
+            let example = missing.get("reason").and_then(Value::as_str).filter(|reason| !reason.is_empty());
+            let example = example.map(|reason| format!("{}: {reason}", text(&record, "submaterial_name").unwrap_or_default()));
+            counted = Counted::MissingData(cause.to_string(), example);
+            record.insert(missing_data::SIDECAR_FIELD.to_string(), missing);
+        }
         self.scopes.insert(palette.map(str::to_string), scope.clone());
 
         let tree = self.library.material_tree(ptrs, graph, inputs);
-        let identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
+        let mut identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
+        if key.ui.has_missing_data {
+            identity += "|missing_data";
+        }
+        if let Some(picture) = &key.ui.picture {
+            identity += &format!("|ui:{picture}");
+        }
         let text_property = |value: &str| IdPropValue::String(value.to_string());
         let mut properties = vec![
             ("starbreaker_material_writer", text_property(WRITER_MARK)),
             ("starbreaker_material_source", text_property("translated")),
             ("starbreaker_translated_variant", text_property(variant)),
-            ("starbreaker_shader_family", text_property(text(record, "shader_family").unwrap_or_default())),
+            ("starbreaker_shader_family", text_property(text(&record, "shader_family").unwrap_or_default())),
             ("starbreaker_template_key", text_property(template.key)),
             ("starbreaker_palette_id", text_property(palette.unwrap_or("none"))),
             ("starbreaker_palette_scope", text_property(&scope)),
@@ -329,7 +368,7 @@ impl SceneMaterials {
             ("starbreaker_material_identity", text_property(&identity)),
             ("starbreaker_submaterial_json", IdPropValue::String(to_python_json(&Value::Object(record.clone())))),
             ("starbreaker_surface_shader_mode", text_property("principled_first")),
-            ("starbreaker_has_pom", IdPropValue::Bool(has_feature(record, "has_parallax_occlusion_mapping"))),
+            ("starbreaker_has_pom", IdPropValue::Bool(has_feature(&record, "has_parallax_occlusion_mapping"))),
         ];
         if let Some(class) = compatibility_class(graph) {
             properties.push(("starbreaker_translated_class", text_property(class)));
@@ -339,7 +378,7 @@ impl SceneMaterials {
         }
         let properties = properties.into_iter().map(|(key, value)| (key.to_string(), value)).collect();
         let (tree_ptr, properties) = (ptrs.alloc(), allocate_idprop_blocks(ptrs, properties));
-        Ok((name.to_string(), identity, SceneMaterial { tree_ptr, tree, cull_back, blended: template.blended, properties }))
+        Ok((name, identity, SceneMaterial { counted, tree_ptr, tree, cull_back, blended: template.blended, properties }))
     }
 }
 
@@ -347,13 +386,6 @@ impl SceneMaterials {
 fn palette_scope(package_name: &str, palette: Option<&str>) -> String {
     let digest = Sha256::digest(format!("{package_name}\n{}", palette.unwrap_or_default()));
     digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// True when the record looks different on an object that has a UI: the UI is its picture, or its
-/// graph has no value for something in that UI.
-fn depends_on_ui(record: &Map<String, Value>) -> bool {
-    let translation = record.get("shader_graph").and_then(Value::as_object);
-    template(record).is_ok_and(|template| template.is_screen) || translation.is_some_and(|graph| graph.contains_key(UI_SIDECAR_FIELD))
 }
 
 /// The family and the variant of a record, for the log.
@@ -452,8 +484,7 @@ impl<'a> Package<'a> {
     /// The decal texture of a palette, as the images of `scene.blend` name it, with its colour
     /// space. `None`: the export has no file of it.
     fn palette_decal(&self, palette: &Map<String, Value>) -> Option<(String, &'static str)> {
-        let decal = palette.get("decal")?;
-        let path = ["export_path", "source_path"].into_iter().filter_map(|field| decal.get(field)?.as_str()).find(|path| !path.is_empty())?;
+        let path = decal_texture(palette)?;
         if !self.files.has(path) {
             return None;
         }
@@ -475,22 +506,44 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// The path of each texture, as the images of `scene.blend` name it.
-    fn textures<'t>(&self, translation: &'t Map<String, Value>) -> Result<FxHashMap<&'t str, String>, String> {
+    /// The path of each texture, as the images of `scene.blend` name it. `None`: an image with
+    /// all channels 0. `picture`: the UI on the object.
+    fn textures<'t>(
+        &self, translation: &'t Map<String, Value>, palette: Option<&Map<String, Value>>, is_active: bool, picture: Option<&str>,
+    ) -> Result<FxHashMap<&'t str, Option<String>>, String> {
         let textures = translation.get("textures").and_then(Value::as_object).into_iter().flatten();
         textures
             .map(|(input, path)| {
                 let path = path.as_str().unwrap_or_default();
-                match path {
-                    PALETTE_DECAL_TEXTURE => return Err(format!("palette: texture `{input}` is its decal")),
-                    RENDER_TO_TEXTURE => return Err(format!("screen: texture `{input}` is the UI of the object")),
-                    _ if !self.files.has(path) => return Err(format!("texture `{input}`: no file {path}")),
-                    _ => {}
+                let file = match path {
+                    // An object that no UI draws into has an empty render target.
+                    RENDER_TO_TEXTURE => picture.filter(|path| self.files.has(path)),
+                    PALETTE_DECAL_TEXTURE => match palette.and_then(decal_texture) {
+                        None if is_active && palette.is_some_and(has_no_decal) => None,
+                        None => return Err(format!("palette: texture `{input}` is its decal, and it has none")),
+                        file => file,
+                    },
+                    _ => Some(path),
+                };
+                if let Some(path) = file.filter(|path| !self.files.has(path)) {
+                    return Err(format!("texture `{input}`: no file {path}"));
                 }
-                Ok((&**input, scene_library_blend_path(self.name, path)))
+                Ok((&**input, file.map(|path| scene_library_blend_path(self.name, path))))
             })
             .collect()
     }
+}
+
+/// The decal texture of a palette (`decal_texture` of the add-on's `PaletteRecord`).
+fn decal_texture(palette: &Map<String, Value>) -> Option<&str> {
+    let decal = palette.get("decal")?;
+    ["export_path", "source_path"].into_iter().filter_map(|field| decal.get(field)?.as_str()).find(|path| !path.is_empty())
+}
+
+/// The game's palette names no decal texture (`palette_authors_no_decal`). A record that does not
+/// say so has missing data.
+fn has_no_decal(palette: &Map<String, Value>) -> bool {
+    palette.get("decal").is_some_and(|decal| decal.get("source_path").is_some()) && decal_texture(palette).is_none()
 }
 
 /// The mark that the exporter puts in a PNG of linear colours, a `gAMA` chunk of 1.0

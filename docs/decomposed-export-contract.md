@@ -605,9 +605,10 @@ A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
 The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710,
 WOR-3791): each translated surface, layered, relief (POM), glass or cloth, with all graph operations,
-mesh attributes and paint colours.
+mesh attributes, paint colours and the picture of a screen.
 Not yet: a decal, glow, NoDraw, a relief surface with a stencil map (it casts no shadow), a
-record with `missing_data`, a graph that reads mip levels, the picture of a screen, and all characters.
+record with `missing_data`, a graph that reads mip levels, a screen whose UI only another object with the
+same mesh has, and all characters.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
@@ -616,7 +617,9 @@ keeps these slots when it opens the file. A slot with no mark has its placeholde
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
 has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`).
 
-Slots share a finished material when they have the same sidecar, the same record and the same palette. The first
+Slots share a finished material when they have the same sidecar, the same record, the same palette and, for a
+screen, the same picture. A record with `ui_image_missing_data` has one more material, for the objects with a UI.
+The first
 material of a record has the name of the record; each other one has `#` and the first 8 hex digits of the SHA-256
 of its `starbreaker_material_identity` after it. The palette of a slot is, in this order: the one with the ID that
 the object asks for (`palette_id`), the one with the most similar name, the same two steps for the root palette,

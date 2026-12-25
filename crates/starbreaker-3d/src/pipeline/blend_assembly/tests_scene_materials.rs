@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::layout;
-use starbreaker_blend::reader::{ptr_at, BlendFile};
+use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 
 use super::scene_materials::PackageFiles;
 use super::tests_custom_normals::scene_instance;
@@ -170,7 +170,6 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
         ("/shader_graph/variant_key", json!("another")),
         ("/shader_graph/slot_defaults", json!({})),
         ("/shader_graph/values/Tiling", json!([1.0, 2.0, 3.0])),
-        ("/shader_graph/textures/Mask", json!("$RenderToTexture")),
         ("/shader_graph/textures/Mask", json!("$TintPaletteDecal")),
     ] {
         assert!(change(path, value.clone()).is_empty(), "{path} = {value}");
@@ -263,19 +262,98 @@ fn objects_with_different_palettes_get_different_materials() {
     assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:leather"], [&*second]]);
 }
 
-/// The image of its UI is only for a screen, and for a record that is another one with a UI.
+/// The add-on reads the picture from `|ui:` in the identity, and the slots of one picture share a material.
 #[test]
-fn an_object_with_a_ui_has_finished_materials_too() {
-    let with_ui = LinkedMeshInstance { ui_bindings: vec![json!({})], ..instance(vec![slot("leather", 1)]) };
-    assert_eq!(finished(&scene_blend(vec![record("leather", 1)], &[with_ui.clone()])), ["seat:leather"]);
+fn a_screen_shows_the_ui_of_its_object() {
+    let picture = |name: &str| format!("Data/UI/{name}.png");
     let mut screen = record("leather", 1);
     screen["shader_family"] = json!("DisplayScreen");
-    assert!(finished(&scene_blend(vec![screen.clone()], &[with_ui.clone()])).is_empty());
-    assert_eq!(finished(&scene_blend(vec![screen], &[instance(vec![slot("leather", 1)])])), ["seat:leather"]);
+    screen["shader_graph"]["textures"]["Colour"] = json!("$RenderToTexture");
+    let object = |name: &str, bindings: Vec<Value>| LinkedMeshInstance {
+        name: name.into(), mesh_asset: format!("Data/{name}.blend"), ui_bindings: bindings, ..instance(vec![slot("leather", 1)])
+    };
+    let shows = |name: &str| vec![json!({"generated_image_path": picture(name)})];
+    let mut files = package_files(GRAPH, vec![screen]);
+    files.extend(["map", "radar"].map(|name| file(&picture(name), Vec::new())));
+    let objects = [object("A", shows("map")), object("B", shows("radar")), object("C", shows("map")), object("D", Vec::new())];
+    let bytes = write_scene(&files, &objects, None);
+
+    let slots = slot_materials(&bytes);
+    assert_eq!(finished(&bytes).len(), 3, "{slots:?}");
+    assert_eq!(slots[0], slots[2]);
+    assert!(slots[0] != slots[1] && slots[1] != slots[3] && slots[0] != slots[3], "{slots:?}");
+    for name in ["map", "radar"] {
+        assert!(text_with(&bytes, &format!("|ui:{}", picture(name))).is_some_and(|text| text.starts_with("runtime_material_")), "{name}");
+    }
+
+    // The object with no UI: one pixel of 0 that Blender makes.
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let mut images: Vec<_> = blend.ids(b"IM").map(|block| block.id_name().to_string()).collect();
+    images.sort();
+    let wanted = ["Bumps.png (stored)", "Mask.png (stored)", "SB Render Target No Image", "Table.png (stored)", "map.png (stored)", "radar.png (stored)"];
+    assert_eq!(images, wanted);
+    let none = blend.ids(b"IM").find(|block| block.id_name() == "SB Render Target No Image").unwrap();
+    let (image, tile) = (layout("Image"), layout("ImageTile"));
+    assert_eq!([i16_at(none.data, image.offset("source")), i16_at(none.data, image.offset("type"))], [4, 2]);
+    let made = blend.block(ptr_at(none.data, image.offset("tiles"))).unwrap().data;
+    assert_eq!([i32_at(made, tile.offset("gen_x")), i32_at(made, tile.offset("gen_y"))], [1, 1]);
+    assert_eq!((made[tile.offset("gen_type")], i16_at(made, tile.offset("gen_depth"))), (0, 32));
+    assert_eq!(made[tile.offset("gen_color")..][..16], [0; 16]);
+}
+
+/// A UI changes no other surface: its objects share the material with the ones that have no UI.
+#[test]
+fn a_ui_changes_no_plain_surface() {
+    let with_ui = LinkedMeshInstance { name: "Screen".into(), ui_bindings: vec![json!({"generated_image_path": "Data/x.png"})], ..instance(vec![slot("leather", 1)]) };
+    let bytes = scene_blend(vec![record("leather", 1)], &[instance(vec![slot("leather", 1)]), with_ui]);
+    assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:leather"]]);
+}
+
+/// The record of a screen whose glow the game sets: on an object with a UI it is another material,
+/// and the package root counts it as missing data (`submaterial_for_ui_object`).
+#[test]
+fn a_ui_object_with_missing_data_has_a_material_of_its_own() {
     let mut no_glow = record("leather", 1);
-    no_glow["shader_graph"]["ui_image_missing_data"] = json!({"cause": "no glow"});
-    assert!(finished(&scene_blend(vec![no_glow.clone()], &[with_ui])).is_empty());
-    assert_eq!(finished(&scene_blend(vec![no_glow], &[instance(vec![slot("leather", 1)])])), ["seat:leather"]);
+    no_glow["shader_graph"]["ui_image_missing_data"] = json!({"cause": "runtime_value", "reason": "no glow"});
+    let with_ui = LinkedMeshInstance {
+        name: "Screen".into(), mesh_asset: "Data/screen.blend".into(), ui_bindings: vec![json!({})], ..instance(vec![slot("leather", 1)])
+    };
+    let bytes = scene_blend(vec![no_glow.clone()], &[instance(vec![slot("leather", 1)]), with_ui.clone()]);
+    let slots = slot_materials(&bytes);
+    assert_eq!(finished(&bytes).len(), 2);
+    assert_ne!(slots[0], slots[1]);
+    assert!(text_with(&bytes, "|missing_data").is_some_and(|text| text.starts_with("runtime_material_")));
+    let report = r#"{"fallbacks": [], "missing_data": {"runtime_value": 1}, "missing_data_examples": {"runtime_value": "leather: no glow"}, "translated": 1}"#;
+    assert_eq!(text_with(&bytes, "\"translated\"").as_deref(), Some(report));
+
+    // The add-on finds the UI for an object whose mesh another one shows a UI on.
+    let same_mesh = LinkedMeshInstance { name: "Second".into(), ui_bindings: Vec::new(), ..with_ui.clone() };
+    let bytes = scene_blend(vec![no_glow], &[with_ui, same_mesh]);
+    assert_eq!(finished(&bytes), ["seat:leather"]);
+    assert_ne!(slot_materials(&bytes)[0], slot_materials(&bytes)[1]);
+}
+
+/// The stencil of a paint: its decal texture, or an image of 0 for a paint that has none.
+#[test]
+fn a_surface_reads_the_decal_of_its_paint() {
+    let images = |decal: Value| {
+        let mut stencil = record("leather", 1);
+        stencil["shader_graph"]["textures"]["Mask"] = json!("$TintPaletteDecal");
+        let mut files = package_files(GRAPH, vec![stencil]);
+        files.retain(|file| !file.relative_path.ends_with("palettes.json"));
+        let palettes = json!({"palettes": [{"id": "palette/blue", "decal": decal}]});
+        files.extend([file("Packages/Seat/palettes.json", palettes.to_string()), file("Data/stripe.png", Vec::new())]);
+        let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..instance(vec![slot("leather", 1)]) };
+        let bytes = write_scene(&files, &[painted], None);
+        let blend = BlendFile::parse(&bytes).unwrap();
+        let names: Vec<_> = blend.ids(b"IM").map(|block| block.id_name().to_string()).collect();
+        names
+    };
+    assert!(images(json!({"export_path": "Data/stripe.png"})).contains(&"stripe.png (stored)".to_string()));
+    assert!(images(json!({"source_path": ""})).contains(&"SB Render Target No Image".to_string()));
+    for left in [json!({}), json!({"source_path": "Data/lost.png"})] {
+        assert!(images(left.clone()).is_empty(), "{left}");
+    }
 }
 
 /// Two ships share the graphs and textures of one export root: the second export does not

@@ -5245,6 +5245,7 @@ mod instance_glow;
 mod material_template;
 mod scene_materials;
 mod scene_palettes;
+mod scene_ui;
 #[cfg(test)]
 mod tests_scene_materials;
 #[cfg(test)]
