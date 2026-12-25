@@ -22,6 +22,9 @@ fn a_linked_mesh_gives_the_id_of_each_slot() {
     let bytes = mesh_to_blend("ids", &mesh, &pom, None, None, &[], &[]).unwrap();
     assert_eq!(ids(&mesh_object_refs_from_blend_bytes(&bytes)[0].material_slots), [Some(4), Some(9), Some(12), Some(9)]);
 
+    let hosts: Vec<_> = mesh_object_refs_from_blend_bytes(&bytes)[0].material_slots.iter().map(|slot| slot.host_slot).collect();
+    assert_eq!(hosts, [None, None, None, Some(0)], "the split slot has the host under it");
+
     // One slot with no authored ID does not take that of another slot.
     let mut partial = scene_with_authored_slots();
     partial.submeshes[1].source_material_id = None;
@@ -79,7 +82,7 @@ fn object_slot_ids(slots: Vec<BlendMaterialSlot>) -> Option<Vec<i32>> {
 
 #[test]
 fn the_scene_object_holds_the_id_of_each_slot() {
-    let slot = |name: &str, source_id| BlendMaterialSlot { name: name.to_string(), source_id };
+    let slot = |name: &str, source_id| BlendMaterialSlot { name: name.to_string(), source_id, host_slot: None };
     // Two slots share a name (and so a placeholder) but not an ID.
     let slots = vec![slot("hull_mtl_trim_01", Some(4)), slot("hull_mtl_trim_01", Some(9)), slot("glass", None)];
     assert_eq!(object_slot_ids(slots), Some(vec![4, 9, -1]));

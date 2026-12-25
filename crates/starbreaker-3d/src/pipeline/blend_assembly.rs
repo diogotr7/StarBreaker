@@ -201,6 +201,8 @@ pub struct BlendMaterialSlot {
     /// The slot's index in the material sidecar (`starbreaker_source_material_id`);
     /// `None` when the submesh, or an older mesh file, has none.
     pub source_id: Option<u32>,
+    /// The slot of the surface that a split decal slot is on (`decal_host`), as the file has it.
+    pub host_slot: Option<usize>,
 }
 
 fn material_custom_properties(slot: &BlendMaterialSlot, materials: &Option<MtlFile>) -> Vec<(String, IdPropValue)> {
@@ -1821,7 +1823,7 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
 
     if mesh.submeshes.is_empty() {
         return (
-            vec![BlendMaterialSlot { name: format!("{source_stem}_mtl_material_0_00"), source_id: None }],
+            vec![BlendMaterialSlot { name: format!("{source_stem}_mtl_material_0_00"), source_id: None, host_slot: None }],
             Vec::new(),
         );
     }
@@ -1850,6 +1852,7 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
         material_slots.push(BlendMaterialSlot {
             name: material_slot_name(source_stem, &base_name, submesh.material_id),
             source_id: submesh.source_material_id,
+            host_slot: None,
         });
         slot_by_material_id.insert(submesh.material_id, slot);
         submesh_slots.push(slot);
@@ -2572,6 +2575,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
         mat_slots: usize,
         attrs_ptr: u64,
         attrs_count: usize,
+        properties_ptr: u64,
     }
 
     let mut object_order = Vec::new();
@@ -2605,6 +2609,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                         mat_slots: i16::from_le_bytes(data[1618..1620].try_into().unwrap()).max(0) as usize,
                         attrs_ptr: u64::from_le_bytes(data[456..464].try_into().unwrap()),
                         attrs_count: i32::from_le_bytes(data[464..468].try_into().unwrap()).max(0) as usize,
+                        properties_ptr: u64::from_le_bytes(data[ID_PROPERTIES_OFFSET..ID_PROPERTIES_OFFSET + 8].try_into().unwrap()),
                     },
                 );
             }
@@ -2678,6 +2683,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
             let material_slots = mesh_info
                 .and_then(|mesh| data_by_ptr.get(&mesh.mat_ptr).map(|data| (mesh, data)))
                 .map(|(mesh, data)| {
+                    let host_slots = slot_ids::host_slots(mesh.properties_ptr, &data_by_ptr);
                     (0..mesh.mat_slots)
                         .filter_map(|slot| {
                             let start = slot * 8;
@@ -2687,6 +2693,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                                 .map(|(name, properties_ptr)| BlendMaterialSlot {
                                     name: name.clone(),
                                     source_id: slot_ids::source_id(*properties_ptr, &data_by_ptr),
+                                    host_slot: host_slots.get(slot).copied().flatten(),
                                 })
                         })
                         .collect::<Vec<_>>()
@@ -5382,14 +5389,19 @@ mod tests_light_power;
 mod slot_ids;
 mod instance_glow;
 mod engine_glow_root;
+mod decal_rules;
+mod material_source;
 mod material_template;
 mod package_files;
+mod relief_hosts;
 mod scene_materials;
 mod scene_palettes;
 mod scene_ui;
 mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;
+#[cfg(test)]
+mod tests_relief_hosts;
 mod object_frame;
 mod fog_volumes;
 mod holo_volumes;

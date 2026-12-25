@@ -6,48 +6,45 @@
 //! (`starbreaker_material_writer`): the add-on keeps the slot
 //! (`runtime/material_handoff.py`). Each other slot keeps its placeholder with no mark, and
 //! the add-on builds it as before. [`SceneMaterials::plan`] logs each material with its
-//! variant, its slots and the reason.
+//! variant, its slots and the reason. A relief decal then gets a copy of its host (`relief_hosts.rs`).
 //!
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
 //! (missing data) get their fixed group. The other materials are their shader graph ([`Surface`]).
 //!
 //! [`MaterialKey`] says which slots share a material. Its palette comes from the object and
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
-//! object (`scene_ui.rs`). The files of the export come from `package_files.rs`.
+//! object (`scene_ui.rs`). The files of the export come from `package_files.rs`, and what a
+//! record gives from `material_source.rs`.
 //!
-//! Not yet: decals, the shadowless wrapper. The emission sampling of a glow is the add-on's: it
+//! The emission sampling of a glow is the add-on's: it
 //! follows the lighting mode of the scene and the faces in it (`sync_emission_sampling`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
-use starbreaker_blend::{
-    allocate_idprop_blocks, build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc,
-};
-use starbreaker_nodes::{
-    card_refusal, compatibility_class, to_python_json, uses_instance_wear, Canvas, Library, MaterialControls, MaterialInputs, Palette,
-    TextureSlot,
-};
+use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
+use starbreaker_nodes::{to_python_json, Canvas, Library};
 use starbreaker_shadergraph::ShaderGraph;
 
-use super::material_template::{has_feature, is_active, template, Template};
-use super::package_files::{text, Package, ReadFiles, Sidecar};
+use super::decal_rules::Role;
+use super::material_source::{shader, About, CardSource, Translation};
+use super::material_template::{is_active, template, Template};
+use super::package_files::{lacks_palette_decal, text, Package, ReadFiles};
+use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::LinkedMeshInstance;
 use crate::error::Error;
 use crate::shader_graph::missing_data;
 
-/// The version of this writer. The add-on builds a material of an older version again
-/// (`MATERIAL_WRITER_VERSION` in `runtime/material_handoff.py`).
-const WRITER_MARK: &str = "exporter:1";
 /// The add-on's schema of `starbreaker_material_identity` (`MATERIAL_IDENTITY_SCHEMA`).
 const IDENTITY_SCHEMA: &str = "runtime_material_v15";
-/// The scene's wear slider when the add-on opens the file.
-const DEFAULT_WEAR: f64 = 0.0;
+/// How a relief decal draws (`PROP_MESH_DECAL_MATERIAL_MODE`), and its value without a host
+/// (`RELIEF_POM_MULTIPLY_MODE`).
+pub(super) const MATERIAL_MODE: &str = "starbreaker_mesh_decal_material_mode";
+const MULTIPLY_MODE: &str = "relief_pom_multiply_v1";
 /// `MA_BL_CULL_BACKFACE_SHADOW` and `MA_BL_TRANSPARENT_SHADOW` in `Material.blend_flag`.
 const CULL_BACKFACE_SHADOW: i8 = 1 << 5;
 const TRANSPARENT_SHADOW: i8 = 1 << 6;
@@ -58,15 +55,15 @@ const BLENDED: (i8, i8) = (1, 5);
 
 /// What a finished material is made from.
 enum Surface<'a> {
-    /// The game does not draw it (`_build_nodraw_material`).
-    NoDraw,
+    /// The game does not draw it (`_build_nodraw_material`): the key of its template.
+    NoDraw(&'static str),
     /// The game does not have its data, with the cause (`_build_missing_data_material`).
     MissingData { template: Template, cause: &'a str },
     Translated { template: Template, translation: Translation<'a>, graph: &'a ShaderGraph },
 }
 
 /// How the package root counts a finished material. It does not count NoDraw.
-enum Counted {
+pub(super) enum Counted {
     No,
     Translated,
     /// The cause and an example.
@@ -85,29 +82,34 @@ pub(super) struct Counts {
 
 /// One finished material.
 pub(super) struct SceneMaterial {
-    tree_ptr: u64,
-    tree: NodeTree,
-    cull_back: bool,
-    blended: bool,
-    properties: Option<IdPropBlocks>,
-    counted: Counted,
+    pub(super) tree_ptr: u64,
+    pub(super) tree: NodeTree,
+    pub(super) cull_back: bool,
+    pub(super) blended: bool,
+    pub(super) properties: Properties,
+    pub(super) role: Role,
+    pub(super) counted: Counted,
 }
 
 impl SceneMaterial {
     /// A material with no custom property.
     pub(super) fn plain(ptrs: &mut PtrAlloc, tree: NodeTree) -> Self {
-        Self { tree_ptr: ptrs.alloc(), tree, cull_back: false, blended: false, properties: None, counted: Counted::No }
+        Self { tree_ptr: ptrs.alloc(), tree, cull_back: false, blended: false, properties: Properties::default(), role: Role::Other, counted: Counted::No }
     }
 
     fn translated(ptrs: &mut PtrAlloc, tree: NodeTree, translation: &Translation, graph: &ShaderGraph, template: Template, about: About) -> Self {
+        let role = Role::of(about.record);
         let mut properties = about.properties("translated", template.key);
         properties.extend(translation.properties(graph));
-        let properties = allocate_idprop_blocks(ptrs, properties);
-        Self { properties, cull_back: translation.cull_back, blended: template.blended, ..Self::plain(ptrs, tree) }
+        if role == Role::Relief {
+            properties.push((MATERIAL_MODE.to_string(), IdPropValue::String(MULTIPLY_MODE.to_string())));
+        }
+        let properties = Properties::new(ptrs, properties);
+        Self { properties, role, cull_back: translation.cull_back, blended: template.blended, ..Self::plain(ptrs, tree) }
     }
 
     pub(super) fn write(&self, out: &mut Vec<u8>, name: &str, ptr: u64) -> Result<(), Error> {
-        let properties_ptr = self.properties.as_ref().map_or(0, |p| p.root_ptr);
+        let properties_ptr = self.properties.root_ptr();
         let block = build_material_with_node_tree_and_properties(name, self.tree_ptr, properties_ptr);
         let shadow = if self.cull_back { CULL_BACKFACE_SHADOW } else { 0 };
         let (render_method, blend_method) = if self.blended { BLENDED } else { DITHERED };
@@ -116,7 +118,7 @@ impl SceneMaterial {
             .i8("surface_render_method", render_method)
             .i8("blend_method", blend_method)
             .write(out, b"MA\0\0", ptr);
-        if let Some(properties) = &self.properties {
+        if let Some(properties) = self.properties.blocks() {
             write_idprop_blocks(out, properties);
         }
         let written = self.tree.write_embedded(out, ptr, self.tree_ptr);
@@ -131,17 +133,18 @@ pub(super) struct SceneMaterials {
     /// What became of each key, in all paints: a surface that a paint does not change is made once.
     planned: HashMap<MaterialKey, Planned>,
     /// By datablock name.
-    materials: HashMap<String, SceneMaterial>,
-    library: Library,
+    pub(super) materials: HashMap<String, SceneMaterial>,
+    pub(super) library: Library,
+    bindings: Bindings,
     /// Palette ID (`None`: no palette) -> scope.
     scopes: BTreeMap<Option<String>, String>,
 }
 
 /// The slots of the ship in one paint, each as (instance, slot).
 #[derive(Default)]
-struct PaintedSlots {
+pub(super) struct PaintedSlots {
     /// The name of the finished material.
-    names: HashMap<(usize, usize), String>,
+    pub(super) names: HashMap<(usize, usize), String>,
     /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
     plain: HashSet<(usize, usize)>,
 }
@@ -184,7 +187,7 @@ impl SceneMaterials {
     pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> Self {
         let mut made = Self::default();
         made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), package.palettes.equipped(), instances);
-        let mut lines: Vec<_> = made.planned.values().map(Planned::log_line).collect();
+        let mut lines: Vec<_> = made.planned.values().map(Planned::log_line).chain(made.bindings.log_lines()).collect();
         lines.sort();
         lines.iter().for_each(|line| log::debug!("[blend] {line}"));
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());
@@ -238,6 +241,7 @@ impl SceneMaterials {
                 }
             }
         }
+        self.bind_relief_hosts(ptrs, instances, &mut slots);
         slots
     }
 
@@ -346,7 +350,7 @@ impl SceneMaterials {
         let sidecar = ReadFiles::sidecar(sidecars, package.files, path).ok_or("the sidecar is not in the export")?;
         let record = sidecar.record(key.source_id).ok_or("the sidecar has no record for the slot")?;
         let name = text(record, "blender_material_name").filter(|name| !name.is_empty()).ok_or("the record has no material name")?.to_string();
-        let template = template(record)?;
+        let template = template(record);
         let record_key = text(record, "record_key").filter(|key| !key.is_empty()).ok_or("the record has no key")?;
         let palette = key.palette.as_deref();
         if key.ui.is_of_same_mesh {
@@ -354,7 +358,9 @@ impl SceneMaterials {
         }
         let palette_record = palette.and_then(|id| package.palettes.get(id));
         let surface = match (template, record.get(missing_data::SIDECAR_FIELD)) {
-            (None, _) => Surface::NoDraw,
+            (None, _) => Surface::NoDraw("nodraw"),
+            // Only a decal gets here inactive (`hidden_when_untranslated`): with no source it draws nothing.
+            (Some(template), _) if !is_active(record) && !has_source(record, palette_record) => Surface::NoDraw(template.key),
             (Some(_), Some(_)) if record.get("shader_graph").is_some_and(Value::is_object) => {
                 return Err("missing data: the record has a graph too".into());
             }
@@ -403,13 +409,13 @@ impl SceneMaterials {
         }
         let about = About { record: &stored, sidecar: &sidecar.path, palette, scope: &scope, identity: identity.clone() };
         let material = match surface {
-            Surface::NoDraw => {
+            Surface::NoDraw(template_key) => {
                 let tree = self.library.nodraw_tree(ptrs);
-                SceneMaterial { properties: allocate_idprop_blocks(ptrs, about.properties("hand_port", "nodraw")), ..SceneMaterial::plain(ptrs, tree) }
+                SceneMaterial { properties: Properties::new(ptrs, about.properties("hand_port", template_key)), ..SceneMaterial::plain(ptrs, tree) }
             }
             Surface::MissingData { template, cause } => {
                 let tree = self.library.missing_data_tree(ptrs, cause);
-                let properties = allocate_idprop_blocks(ptrs, about.properties("missing_data", template.key));
+                let properties = Properties::new(ptrs, about.properties("missing_data", template.key));
                 SceneMaterial { counted: Counted::MissingData(cause.to_string(), None), properties, ..SceneMaterial::plain(ptrs, tree) }
             }
             Surface::Translated { template, translation, graph } => {
@@ -439,144 +445,14 @@ impl SceneMaterials {
     }
 }
 
-/// The sidecar and the graph of a card material that the exporter can write.
-pub(super) struct CardSource {
-    sidecar: Sidecar,
-    template: Template,
-    graph: ShaderGraph,
-}
-
-impl CardSource {
-    pub(super) fn read(package: &Package, path: &str) -> Result<Self, String> {
-        let sidecar = package.files.sidecar(path).ok_or("the sidecar of the card is not in the export")?;
-        let record = one_record(&sidecar)?;
-        let template = template(record)?.ok_or("NoDraw: the material of the card")?;
-        if record.contains_key("missing_data") {
-            return Err("missing data: the record of the card".into());
-        }
-        let translation = Translation::read(package, record, None, None)?;
-        let graph = package.graph(translation.variant)?;
-        if translation.textures.values().any(Option::is_none) {
-            return Err("screen: a texture of the card is the UI of the object".into());
-        }
-        match card_refusal(&graph).or_else(|| translation.inputs(None).missing(&graph)) {
-            Some(reason) => Err(reason),
-            None => Ok(Self { sidecar, template, graph }),
-        }
-    }
-
-    fn record(&self) -> Result<&Map<String, Value>, String> {
-        one_record(&self.sidecar)
-    }
-}
-
-/// The card is one surface: a material set gives no rule to pick one.
-fn one_record(sidecar: &Sidecar) -> Result<&Map<String, Value>, String> {
-    match &*sidecar.records {
-        [record] => Ok(record),
-        records => Err(format!("the sidecar of the card has {} materials", records.len())),
-    }
-}
-
-/// What each finished material says of its source.
-struct About<'a> {
-    record: &'a Map<String, Value>,
-    sidecar: &'a str,
-    palette: Option<&'a str>,
-    scope: &'a str,
-    identity: String,
-}
-
-impl About<'_> {
-    /// The custom properties that the add-on gives each material, and the writer's mark.
-    fn properties(self, built_as: &str, template_key: &str) -> Vec<(String, IdPropValue)> {
-        let text_property = |value: &str| IdPropValue::String(value.to_string());
-        let properties = [
-            ("starbreaker_material_writer", text_property(WRITER_MARK)),
-            ("starbreaker_material_source", text_property(built_as)),
-            ("starbreaker_shader_family", text_property(text(self.record, "shader_family").unwrap_or_default())),
-            ("starbreaker_template_key", text_property(template_key)),
-            ("starbreaker_palette_id", text_property(self.palette.unwrap_or("none"))),
-            ("starbreaker_palette_scope", text_property(self.scope)),
-            ("starbreaker_material_sidecar", text_property(self.sidecar)),
-            ("starbreaker_material_identity", IdPropValue::String(self.identity)),
-            ("starbreaker_submaterial_json", IdPropValue::String(to_python_json(&Value::Object(self.record.clone())))),
-            ("starbreaker_surface_shader_mode", text_property("principled_first")),
-            ("starbreaker_has_pom", IdPropValue::Bool(has_feature(self.record, "has_parallax_occlusion_mapping"))),
-        ];
-        properties.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
-    }
-}
-
-/// What a record gives to the graph of its variant.
-struct Translation<'r> {
-    variant: &'r str,
-    values: Map<String, Value>,
-    textures: FxHashMap<&'r str, Option<String>>,
-    slots: FxHashMap<&'r str, TextureSlot<'r>>,
-    /// The face controls of a character that move its values.
-    face: Option<MaterialControls<'r>>,
-    cull_back: bool,
-    /// The name of the package in the add-on.
-    package: &'r str,
-    palette: Option<&'r Map<String, Value>>,
-    /// The decal of the palette: its path and its colour space.
-    decal: Option<(String, &'static str)>,
-}
-
-impl<'r> Translation<'r> {
-    /// `picture`: the UI on the object.
-    fn read(
-        package: &'r Package, record: &'r Map<String, Value>, palette: Option<&'r Map<String, Value>>, picture: Option<&str>,
-    ) -> Result<Self, String> {
-        let translation = record.get("shader_graph").and_then(Value::as_object).ok_or("the record has no graph")?;
-        Ok(Self {
-            variant: text(translation, "variant_key").ok_or("the graph has no variant key")?,
-            values: translation.get("values").and_then(Value::as_object).cloned().unwrap_or_default(),
-            textures: package.textures(translation, palette, is_active(record), picture)?,
-            slots: package.texture_slots(translation),
-            face: None,
-            cull_back: record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true)),
-            package: package.folder_name(),
-            palette,
-            decal: palette.and_then(|palette| package.palette_decal(palette)),
-        })
-    }
-
-    fn palette<'t>(&'t self, scope: &'t str) -> Option<Palette<'t>> {
-        let decal = self.decal.as_ref().map(|(path, color_space)| (&**path, *color_space));
-        self.palette.map(|record| Palette { package: self.package, scope, record, decal })
-    }
-
-    fn inputs<'t>(&'t self, palette: Option<Palette<'t>>) -> MaterialInputs<'t> {
-        MaterialInputs {
-            values: &self.values, textures: &self.textures, instance_wear: DEFAULT_WEAR, cull_back: self.cull_back, palette,
-            slots: &self.slots, face: self.face.as_ref(),
-        }
-    }
-
-    /// The custom properties that only a translated material has.
-    fn properties(&self, graph: &ShaderGraph) -> Vec<(String, IdPropValue)> {
-        let mut properties = vec![("starbreaker_translated_variant".to_string(), IdPropValue::String(self.variant.to_string()))];
-        if let Some(class) = compatibility_class(graph) {
-            properties.push(("starbreaker_translated_class".to_string(), IdPropValue::String(class.to_string())));
-        }
-        if uses_instance_wear(graph) {
-            properties.push(("starbreaker_translated_wear".to_string(), IdPropValue::Double(DEFAULT_WEAR)));
-        }
-        properties
-    }
+/// The record has a graph, and each texture that the palette gives it.
+fn has_source(record: &Map<String, Value>, palette: Option<&Map<String, Value>>) -> bool {
+    let graph = record.get("shader_graph").and_then(Value::as_object);
+    graph.is_some_and(|graph| !lacks_palette_decal(graph, palette))
 }
 
 /// The scope that all materials of one palette share, the same in each export.
 fn palette_scope(package_name: &str, palette: Option<&str>) -> String {
     let digest = Sha256::digest(format!("{package_name}\n{}", palette.unwrap_or_default()));
     digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// The family and the variant of a record, for the log.
-fn shader(record: Option<&Map<String, Value>>) -> String {
-    let family = record.and_then(|record| text(record, "shader_family")).unwrap_or("no family");
-    let graph = record.and_then(|record| record.get("shader_graph")).and_then(Value::as_object);
-    format!("{family}, {}", graph.and_then(|graph| text(graph, "variant_key")).unwrap_or("no variant"))
 }

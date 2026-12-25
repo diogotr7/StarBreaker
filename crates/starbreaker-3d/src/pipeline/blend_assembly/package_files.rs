@@ -244,6 +244,12 @@ impl<'a> Package<'a> {
     }
 }
 
+/// The graph reads the decal of the palette, and the palette names none.
+pub(super) fn lacks_palette_decal(translation: &Map<String, Value>, palette: Option<&Map<String, Value>>) -> bool {
+    let mut textures = translation.get("textures").and_then(Value::as_object).into_iter().flatten();
+    textures.any(|(_, path)| path == PALETTE_DECAL_TEXTURE) && palette.and_then(decal_texture).is_none()
+}
+
 /// The decal texture of a palette (`decal_texture` of the add-on's `PaletteRecord`).
 fn decal_texture(palette: &Map<String, Value>) -> Option<&str> {
     let decal = palette.get("decal")?;

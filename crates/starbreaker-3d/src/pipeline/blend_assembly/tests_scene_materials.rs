@@ -34,7 +34,7 @@ pub(super) fn slot(name: &str, id: u32) -> BlendMaterialSlot {
 }
 
 fn slot_at(name: &str, id: u32, place: u32) -> BlendMaterialSlot {
-    BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id) }
+    BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id), host_slot: None }
 }
 
 pub(super) fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
@@ -42,7 +42,7 @@ pub(super) fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
 }
 
 /// The scene file of a package with these records and objects.
-fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8> {
+pub(super) fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8> {
     write_scene(&package_files(GRAPH, records), instances, None)
 }
 
@@ -85,7 +85,7 @@ pub(super) fn finished(bytes: &[u8]) -> Vec<String> {
 }
 
 /// The names of the materials in the slots of each mesh object, in the order of the file.
-fn slot_materials(bytes: &[u8]) -> Vec<Vec<String>> {
+pub(super) fn slot_materials(bytes: &[u8]) -> Vec<Vec<String>> {
     let blend = BlendFile::parse(bytes).unwrap();
     let names: HashMap<u64, String> = blend.ids(b"MA").map(|block| (block.old_ptr, block.id_name().to_string())).collect();
     let slots = layout("Object").offset("mat");
@@ -104,14 +104,14 @@ pub(super) fn text_with(bytes: &[u8], part: &str) -> Option<String> {
 }
 
 #[test]
-fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
-    let mut decal = record("decal", 3);
-    decal["decoded_feature_flags"]["has_decal"] = json!(true);
-    let bytes = scene_blend(vec![record("leather", 1), decal], &[instance(vec![slot("leather", 1), slot("decal", 3)])]);
+fn a_surface_is_finished_and_one_with_no_graph_stays_for_the_add_on() {
+    let mut left = record("left", 3);
+    left["shader_graph"] = Value::Null;
+    let bytes = scene_blend(vec![record("leather", 1), left], &[instance(vec![slot("leather", 1), slot("left", 3)])]);
     assert_eq!(finished(&bytes), ["seat:leather"]);
 
     let blend = BlendFile::parse(&bytes).unwrap();
-    assert_eq!(blend.ids(b"MA").count(), 2, "the decal keeps its placeholder");
+    assert_eq!(blend.ids(b"MA").count(), 2, "the other slot keeps its placeholder");
     let groups: Vec<_> = blend.ids(b"NT").map(|block| block.id_name().to_string()).collect();
     for group in ["SB Test 01234567 [1/2]", "SB Test 01234567 [2/2]", "SB To Principled Standard", "StarBreaker Runtime Backface Cull"] {
         assert!(groups.iter().any(|name| name == group), "{group} is not in {groups:?}");
@@ -174,9 +174,9 @@ fn the_package_root_counts_the_finished_materials() {
 
 #[test]
 fn a_file_with_no_finished_material_has_no_mark() {
-    let mut decal = record("leather", 1);
-    decal["shader_family"] = json!("MeshDecal");
-    let bytes = scene_blend(vec![decal], &[instance(vec![slot("leather", 1)])]);
+    let mut left = record("leather", 1);
+    left["shader_graph"] = Value::Null;
+    let bytes = scene_blend(vec![left], &[instance(vec![slot("leather", 1)])]);
     assert!(finished(&bytes).is_empty());
     assert_eq!(text_with(&bytes, "\"passes\""), None);
 }
@@ -200,24 +200,18 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
         ("/index", json!(2)),
         ("/blender_material_name", json!("")),
         ("/record_key", json!("")),
-        ("/shader_family", json!("MeshDecal")),
         ("/missing_data", json!({"cause": "retired"})), // beside its graph
         ("/shader_graph", Value::Null),
-        ("/decoded_feature_flags/has_stencil_map", json!(true)),
         ("/shader_graph/variant_key", json!("another")),
         ("/shader_graph/values/Tiling", json!([1.0, 2.0, 3.0])),
         ("/shader_graph/textures/Mask", json!("$TintPaletteDecal")),
     ] {
         assert!(change(path, value.clone()).is_empty(), "{path} = {value}");
     }
-    // The add-on puts the shadowless wrapper around it.
-    let stencil = json!({"has_decal": false, "has_stencil_map": true, "has_parallax_occlusion_mapping": true});
-    let relief = [("/shader_family", json!("HardSurface")), ("/decoded_feature_flags", stencil)];
-    assert!(finished(&scene_with(&relief)).is_empty());
 }
 
 /// The names of the node groups that are not of a graph.
-fn fixed_groups(bytes: &[u8]) -> Vec<String> {
+pub(super) fn fixed_groups(bytes: &[u8]) -> Vec<String> {
     let blend = BlendFile::parse(bytes).unwrap();
     let mut names: Vec<_> = blend.ids(b"NT").map(|block| block.id_name().to_string()).filter(|name| !name.starts_with("SB Test")).collect();
     names.sort();
@@ -262,12 +256,9 @@ fn a_record_with_missing_data_gets_the_shared_group_and_is_counted_apart() {
         text_with(&bytes, "\"translated\"").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {"texture_file": 1}, "missing_data_examples": {}, "translated": 1}"#)
     );
-    // With no cause the add-on finds one, and a decal has rules of its own.
-    for (field, value) in [("missing_data", json!({})), ("shader_family", json!("MeshDecal"))] {
-        let mut record = missing.clone();
-        record[field] = value;
-        assert!(finished(&scene_blend(vec![record], &[instance(vec![slot("cloth", 2)])])).is_empty(), "{field}");
-    }
+    // With no cause the add-on finds one.
+    missing["missing_data"] = json!({});
+    assert!(finished(&scene_blend(vec![missing], &[instance(vec![slot("cloth", 2)])])).is_empty());
 }
 
 /// What the add-on's template gives: the key, `surface_render_method`, `blend_method`.
@@ -290,6 +281,8 @@ fn a_material_has_the_blend_mode_of_its_template() {
         (vec![family("Layer")], "layered_wear", opaque),
         (vec![family("LayerBlend_V2"), flags(true, true)], "layered_wear", opaque),
         (vec![flags(false, true)], "parallax_pom", blended),
+        (vec![flags(true, false)], "decal_stencil", opaque),
+        (vec![family("MeshDecal"), flags(false, true)], "decal_stencil", opaque),
         (vec![family("Organic")], "biological", opaque),
         (vec![family("HairPBR")], "hair", opaque),
         (vec![family("UIMesh")], "effects", blended),

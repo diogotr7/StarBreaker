@@ -19,7 +19,8 @@ use starbreaker_nodes::{Canvas, MeshObject, Shape, HIDE_SHADOW, PROP_HOLO_VOLUME
 use super::object_frame::ObjectFrame;
 use super::package_files::Package;
 use super::scene_library_blend_path;
-use super::scene_materials::{CardSource, SceneMaterials};
+use super::material_source::CardSource;
+use super::scene_materials::SceneMaterials;
 use crate::error::Error;
 
 const SPHERE3D: &str = "Sphere3D";
