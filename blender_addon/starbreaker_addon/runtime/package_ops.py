@@ -77,6 +77,7 @@ from .material_handoff import (
     finished_steps,
     has_unfinished_steps,
     set_steps_finished,
+    stamp_exporter_images,
     steps_to_run,
 )
 from .paint_table import apply_paint_from_table, has_paint_table, table_materials
@@ -473,6 +474,8 @@ def iter_refresh_materials_for_package_root(
     if callable(flush_orphans):
         flush_orphans()
     yield 0.95, "Cleaning up...", True
+    if finished is not None:
+        stamp_exporter_images(bpy.data.images, importer)
     _purge_orphaned_managed_materials()
     if not only_unloaded or finished is None:
         importer.publish_translation_report()

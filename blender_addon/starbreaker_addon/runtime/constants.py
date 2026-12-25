@@ -291,6 +291,8 @@ PROP_TRANSLATED_CLASS = "starbreaker_translated_class"
 # On an image: it belongs to the translated shaders, which read the stored values
 # (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
 PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"
+#: The modification time of the file of an image, as text. Only the add-on's images have it.
+PROP_IMAGE_SOURCE_MTIME = "starbreaker_source_mtime_ns"
 PROP_IMAGE_PACKED_ALPHA = "starbreaker_image_packed_alpha"
 STORED_VALUES_IMAGE_SUFFIX = " (stored)"
 # On an image: the render target of an object with no UI image, all four channels 0
