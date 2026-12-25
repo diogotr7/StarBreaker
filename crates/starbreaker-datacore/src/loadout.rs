@@ -142,8 +142,8 @@ impl<'a> EntityIndex<'a> {
     /// Attach `class_name` to a port of `entity` that its loadout does not name,
     /// turned on the port by `rotation` (as [`LoadoutNode::offset_rotation`]). An
     /// item port definition of `entity` for that port replaces the rotation.
-    /// False when the class is unknown or is `entity` itself (its loadout would
-    /// never end), or when the port already has an addition.
+    /// False when the class is unknown, when its additions lead back to `entity`
+    /// ([`Self::addition_loops`]), or when the port already has an addition.
     pub fn insert_loadout_addition(
         &mut self,
         entity: &Record,
@@ -151,7 +151,7 @@ impl<'a> EntityIndex<'a> {
         class_name: &str,
         rotation: [f32; 3],
     ) -> bool {
-        if self.find_record(class_name).is_none_or(|class| class.id == entity.id) {
+        if self.find_record(class_name).is_none_or(|class| self.addition_loops(entity, class)) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();
@@ -165,6 +165,20 @@ impl<'a> EntityIndex<'a> {
         };
         entries.push((entry, rotation));
         true
+    }
+
+    /// Whether `class` is `entity`, or the additions of `class` lead to it: attached
+    /// to `entity`, its loadout would never end. No addition that is already here
+    /// loops, so this search ends.
+    pub(crate) fn addition_loops(&self, entity: &Record, class: &Record) -> bool {
+        class.id == entity.id
+            || self
+                .loadout_additions
+                .get(&class.id)
+                .into_iter()
+                .flatten()
+                .filter_map(|(entry, _)| self.find_record(&entry.entity_class_name))
+                .any(|next| self.addition_loops(entity, next))
     }
 
     /// Query geometry and material paths, caching the compiled paths per struct_index.

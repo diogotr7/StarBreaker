@@ -7,7 +7,7 @@ use starbreaker_datacore::Database;
 use starbreaker_datacore::dcb_builder::DcbBuilder;
 use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed};
 use starbreaker_datacore::loadout_repairs::{
-    LoadoutAdditionEntry, LoadoutAliasEntry, LoadoutRepairs, insert_alias,
+    LoadoutAdditionEntry, LoadoutAliasEntry, LoadoutRepairs, insert_addition, insert_alias,
 };
 use starbreaker_datacore::types::{
     CigGuid, DataMapping, PropertyDefinition, Record, StringId2, StructDefinition,
@@ -326,6 +326,25 @@ fn an_addition_cannot_attach_an_entity_to_itself() {
     let gun = idx.find_record("Gun").unwrap();
     assert!(!idx.insert_loadout_addition(gun, "bottom", "gUN", [0.0; 3]));
     assert_eq!(tree(&resolve_loadout_indexed(&idx, gun).root.children), "bar=Barrel");
+}
+
+#[test]
+fn additions_cannot_attach_an_entity_to_itself_through_other_items() {
+    let data = database(&["Ship", "Pod", "Gun"], &[&[], &[], &[]]);
+    let db = Database::from_bytes(&data).unwrap();
+    let mut idx = EntityIndex::new(&db);
+    let [ship, pod, gun] = ["Ship", "Pod", "Gun"].map(|name| idx.find_record(name).unwrap());
+    assert!(idx.insert_loadout_addition(ship, "side", "Pod", [0.0; 3]));
+    let two = idx.insert_loadout_addition(pod, "back", "Ship", [0.0; 3]);
+    assert_eq!(tree(&resolve_loadout_indexed(&idx, ship).root.children), "side=Pod");
+    assert!(!two, "the ship and the pod add each other");
+
+    assert!(idx.insert_loadout_addition(pod, "top", "Gun", [0.0; 3]), "a chain that ends is fine");
+    let three = idx.insert_loadout_addition(gun, "bar", "ship", [0.0; 3]);
+    assert_eq!(tree(&resolve_loadout_indexed(&idx, ship).root.children), "side=Pod(top=Gun)");
+    assert!(!three, "ship, pod, gun, ship");
+    let reason = insert_addition(&mut idx, gun, "bar", "Ship", [0.0; 3]).unwrap_err();
+    assert!(reason.contains("itself"), "{reason}");
 }
 
 #[test]

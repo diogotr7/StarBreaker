@@ -129,8 +129,9 @@ pub fn insert_alias(
 }
 
 /// Attach `class` to a hull port, turned by `rotation`. `Ok(false)` when the port already has an
-/// addition; an error when the class does not exist. The resolver ignores the
-/// addition if the loadout of `entity` fills the port.
+/// addition; an error when the class does not exist, or when it is `entity` or its
+/// additions lead back to `entity`. The resolver ignores the addition if the
+/// loadout of `entity` fills the port.
 pub fn insert_addition(
     index: &mut EntityIndex,
     entity: &Record,
@@ -138,8 +139,11 @@ pub fn insert_addition(
     class: &str,
     rotation: [f32; 3],
 ) -> Result<bool, String> {
-    if index.find_record(class).is_none() {
+    let Some(record) = index.find_record(class) else {
         return Err(format!("loadout addition on '{port}' names the unknown class '{class}'"));
+    };
+    if index.addition_loops(entity, record) {
+        return Err(format!("loadout addition of '{class}' on '{port}' would attach the entity to itself"));
     }
     Ok(index.insert_loadout_addition(entity, port, class, rotation))
 }

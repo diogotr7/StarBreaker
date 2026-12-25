@@ -72,7 +72,8 @@ An optional `additions` array attaches an item to a hull port that the entity's
 loadout does not name. Each entry supplies `port` (the hull node name), `class`
 (a short DataCore class name, not the entity itself) and `evidence` (why the item belongs there). An
 addition is inferred, not game data: a port that the loadout fills keeps the
-loadout's item. Keep the JSON with the export command to reproduce the package.
+loadout's item. A built-in addition that would close a loop with these entries is
+left out with a warning. Keep the JSON with the export command to reproduce the package.
 
 ### Skybox world
 
