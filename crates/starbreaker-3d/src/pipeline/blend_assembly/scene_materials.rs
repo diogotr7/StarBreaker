@@ -9,7 +9,7 @@
 //!
 //! Not yet: decals, glow, palette colours, screens, NoDraw, POM, characters.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
@@ -76,21 +76,26 @@ struct SceneMaterial {
     properties: Option<IdPropBlocks>,
 }
 
-/// The finished materials of one `scene.blend`, by slot name, with their groups and images.
+/// The finished materials of one `scene.blend`, with their groups and images.
 #[derive(Default)]
 pub(super) struct SceneMaterials {
+    /// Slot name -> the name of its finished material.
+    names: HashMap<String, String>,
+    /// By name: `blender_material_name` of the record, as the add-on names it.
     materials: HashMap<String, SceneMaterial>,
     library: Library,
     /// Palette ID (`None`: no palette) -> scope.
     scopes: BTreeMap<Option<String>, String>,
 }
 
-/// The slots that share a name share one datablock.
-#[derive(Clone, PartialEq)]
+/// What decides the material of a slot. The slots of one record share one datablock, so they
+/// must be equal here.
+#[derive(PartialEq)]
 struct SlotSource<'a> {
     sidecar: &'a str,
     source_id: u32,
     palette_request: Option<&'a str>,
+    has_ui: bool,
 }
 
 impl SceneMaterials {
@@ -98,23 +103,40 @@ impl SceneMaterials {
     pub(super) fn plan(ptrs: &mut PtrAlloc, package_name: &str, instances: &[LinkedMeshInstance], files: &PackageFiles) -> Self {
         let mut made = Self::default();
         let Some(package) = Package::read(package_name, files) else { return made };
-        let mut slots: BTreeMap<&str, Vec<Result<SlotSource, &str>>> = BTreeMap::new();
+        let mut read = ReadFiles::default();
+        // Slot name -> the records that its slots want (`None`: a slot with no record).
+        let mut records: BTreeMap<&str, BTreeSet<Option<String>>> = BTreeMap::new();
+        let mut wanted: BTreeMap<String, Vec<(&str, SlotSource)>> = BTreeMap::new();
         for instance in instances {
             for slot in &instance.material_slots {
-                let source = match (&instance.material_sidecar, slot.source_id) {
-                    _ if !instance.ui_bindings.is_empty() => Err("the object has a UI"),
-                    (Some(sidecar), Some(source_id)) => {
-                        Ok(SlotSource { sidecar, source_id, palette_request: instance.palette_id.as_deref() })
-                    }
-                    _ => Err("the slot has no record"),
-                };
-                slots.entry(&slot.name).or_default().push(source);
+                let source = instance.material_sidecar.as_deref().zip(slot.source_id).map(|(sidecar, source_id)| SlotSource {
+                    sidecar,
+                    source_id,
+                    palette_request: instance.palette_id.as_deref(),
+                    has_ui: !instance.ui_bindings.is_empty(),
+                });
+                let name = source.as_ref().and_then(|source| read.material_name(files, source));
+                if let (Some(source), Some(name)) = (source, &name) {
+                    wanted.entry(name.clone()).or_default().push((&slot.name, source));
+                }
+                records.entry(&slot.name).or_default().insert(name);
             }
         }
-        let mut read = ReadFiles::default();
-        for (name, sources) in slots {
-            match made.material(ptrs, &package, &mut read, name, &sources) {
-                Ok(material) => _ = made.materials.insert(name.to_string(), material),
+        for (slot, _) in records.iter().filter(|(_, names)| names.contains(&None)) {
+            log::debug!("[blend] the add-on builds slot {slot}: no record");
+        }
+        for (name, slots) in wanted {
+            // The slots of one name share a placeholder, so they get the same material or none.
+            let material = if slots.iter().any(|(slot, _)| records[slot].len() > 1) {
+                Err("slots with one name have different records".into())
+            } else {
+                made.material(ptrs, &package, &mut read, &slots)
+            };
+            match material {
+                Ok(material) => {
+                    made.names.extend(slots.iter().map(|(slot, _)| (slot.to_string(), name.clone())));
+                    made.materials.insert(name, material);
+                }
                 Err(reason) => log::debug!("[blend] the add-on builds material {name}: {reason}"),
             }
         }
@@ -122,7 +144,12 @@ impl SceneMaterials {
         made
     }
 
-    /// The datablock of the slot name: the finished material, or a placeholder.
+    /// The name of the datablock that a slot of this name uses.
+    pub(super) fn datablock_name<'n>(&'n self, slot_name: &'n str) -> &'n str {
+        self.names.get(slot_name).map_or(slot_name, String::as_str)
+    }
+
+    /// The datablock of this name: the finished material, or a placeholder.
     pub(super) fn write(&self, out: &mut Vec<u8>, name: &str, ptr: u64) -> Result<(), Error> {
         let Some(material) = self.materials.get(name) else {
             Record::from_bytes("Material", build_material_with_node_tree_and_properties(name, 0, 0)).write(out, b"MA\0\0", ptr);
@@ -163,16 +190,19 @@ impl SceneMaterials {
     }
 
     fn material(
-        &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, name: &str, sources: &[Result<SlotSource, &str>],
+        &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, slots: &[(&str, SlotSource)],
     ) -> Result<SceneMaterial, String> {
-        let source = sources.first().ok_or("no slot")?.clone()?;
-        if sources.iter().any(|other| other.as_ref() != Ok(&source)) {
-            return Err("slots with this name have different records".into());
+        let (_, source) = slots.first().ok_or("no slot")?;
+        if slots.iter().any(|(_, other)| other != source) {
+            return Err("its slots have different records, palettes or UI".into());
         }
-        let sidecar = read.sidecars.entry(source.sidecar.to_string()).or_insert_with(|| package.files.sidecar(source.sidecar));
-        let sidecar = sidecar.as_ref().ok_or("the sidecar is not in the export")?;
+        if source.has_ui {
+            return Err("the object has a UI".into());
+        }
+        let ReadFiles { sidecars, graphs } = read;
+        let sidecar = ReadFiles::sidecar(sidecars, package.files, source.sidecar).ok_or("the sidecar is not in the export")?;
         let record = sidecar.record(source.source_id).ok_or("the sidecar has no record for the slot")?;
-        let record_key = plain_surface_key(record, name)?;
+        let record_key = plain_surface_key(record)?;
         let palette = package.palette(source.palette_request)?;
 
         let translation = record.get("shader_graph").and_then(Value::as_object).ok_or("the record has no graph")?;
@@ -180,7 +210,7 @@ impl SceneMaterials {
             return Err(format!("the graph has `{field}`"));
         }
         let variant = text(translation, "variant_key").ok_or("the graph has no variant key")?;
-        let graph = read.graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant)).as_ref().map_err(String::clone)?;
+        let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant)).as_ref().map_err(String::clone)?;
         let textures = package.textures(translation)?;
         let no_values = Map::new();
         let values = translation.get("values").and_then(Value::as_object).unwrap_or(&no_values);
@@ -219,10 +249,7 @@ impl SceneMaterials {
 }
 
 /// The record key of a material that needs no decal, screen, glass or POM rule and draws something.
-fn plain_surface_key<'r>(record: &'r Map<String, Value>, name: &str) -> Result<&'r str, String> {
-    if text(record, "blender_material_name") != Some(name) {
-        return Err("the record has another material name".into());
-    }
+fn plain_surface_key(record: &Map<String, Value>) -> Result<&str, String> {
     let state = record.get("activation_state").and_then(|state| state.get("state")).and_then(Value::as_str);
     if state != Some("active") {
         return Err("the material is not active".into());
@@ -259,6 +286,21 @@ struct ReadFiles {
     sidecars: HashMap<String, Option<Sidecar>>,
     /// Variant -> its graph, or why no material of it can be written.
     graphs: HashMap<String, Result<ShaderGraph, String>>,
+}
+
+impl ReadFiles {
+    fn sidecar<'s>(sidecars: &'s mut HashMap<String, Option<Sidecar>>, files: &PackageFiles, path: &str) -> Option<&'s Sidecar> {
+        if !sidecars.contains_key(path) {
+            sidecars.insert(path.to_string(), files.sidecar(path));
+        }
+        sidecars[path].as_ref()
+    }
+
+    /// The name that the add-on gives the material of the slot.
+    fn material_name(&mut self, files: &PackageFiles, slot: &SlotSource) -> Option<String> {
+        let record = Self::sidecar(&mut self.sidecars, files, slot.sidecar)?.record(slot.source_id)?;
+        text(record, "blender_material_name").filter(|name| !name.is_empty()).map(str::to_string)
+    }
 }
 
 /// One material sidecar.

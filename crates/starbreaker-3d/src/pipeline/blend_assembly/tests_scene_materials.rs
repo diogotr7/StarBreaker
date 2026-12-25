@@ -25,8 +25,13 @@ fn record(name: &str, index: u32) -> Value {
     })
 }
 
+/// A slot as `blend_material_slots` names it, at place `id` of its mesh.
 fn slot(name: &str, id: u32) -> BlendMaterialSlot {
-    BlendMaterialSlot { name: format!("seat:{name}"), source_id: Some(id) }
+    slot_at(name, id, id)
+}
+
+fn slot_at(name: &str, id: u32, place: u32) -> BlendMaterialSlot {
+    BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id) }
 }
 
 fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
@@ -119,7 +124,7 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
     assert_eq!(change("/index", json!(1)), ["seat:leather"]);
     for (path, value) in [
         ("/index", json!(2)),
-        ("/blender_material_name", json!("other")),
+        ("/blender_material_name", json!("")),
         ("/record_key", json!("")),
         ("/shader_family", json!("GlassPBR")),
         ("/decoded_feature_flags/has_stencil_map", json!(true)),
@@ -131,7 +136,25 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
     }
 }
 
-/// Slots of one name share a datablock, so they must want the same material.
+/// The place of a material in its mesh is a part of the slot name, so two meshes can name the
+/// slots of one record differently. The add-on makes one material of them.
+#[test]
+fn slots_of_one_record_share_one_material() {
+    let second = LinkedMeshInstance { name: "Second".into(), ..instance(vec![slot_at("leather", 1, 5)]) };
+    let bytes = scene_blend(vec![record("leather", 1)], &[instance(vec![slot("leather", 1)]), second]);
+    assert_eq!(finished(&bytes), ["seat:leather"]);
+    assert_eq!(BlendFile::parse(&bytes).unwrap().ids(b"MA").count(), 1);
+}
+
+/// One placeholder cannot become two materials.
+#[test]
+fn a_slot_name_with_two_records_stays_for_the_add_on() {
+    let second = LinkedMeshInstance { name: "Second".into(), ..instance(vec![slot_at("leather", 2, 1)]) };
+    let records = vec![record("leather", 1), record("cloth", 2)];
+    assert!(finished(&scene_blend(records, &[instance(vec![slot("leather", 1)]), second])).is_empty());
+}
+
+/// Slots of one record share a datablock, so they must want the same material.
 #[test]
 fn objects_that_want_different_materials_leave_the_name_to_the_add_on() {
     let records = || vec![record("leather", 1)];
