@@ -105,6 +105,17 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     );
 }
 
+/// The add-on adds the materials that it builds to these counts (`with_exporter_report`).
+#[test]
+fn the_package_root_counts_the_finished_materials() {
+    let records = vec![record("leather", 1), record("steel", 2)];
+    let bytes = scene_blend(records, &[instance(vec![slot("leather", 1), slot("steel", 2)])]);
+    assert_eq!(
+        text_with(&bytes, "\"translated\"").as_deref(),
+        Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 2}"#)
+    );
+}
+
 #[test]
 fn a_file_with_no_finished_material_has_no_mark() {
     let mut inactive = record("leather", 1);
