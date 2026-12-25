@@ -47,6 +47,7 @@ fn part(id: usize, entity: &str, name: &str, parent: Option<(&str, &str)>, nodes
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0; 3],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     }
 }
@@ -144,4 +145,58 @@ fn two_parts_with_one_name_each_get_their_own_child() {
         part(4, "valve", "valve_b", Some(("bottle", "no_such_node")), &[]),
     ];
     assert_eq!(parents(&scene, &["valve_a", "valve_b"]), ["bottle_a_anchor", "bottle_b_anchor"]);
+}
+
+/// Whether the anchor and the mesh object of each named part are hidden in viewport and render.
+fn hidden(instances: &[LinkedMeshInstance], of: &[&str]) -> Vec<bool> {
+    let bytes = create_scene_blend_with_instances("ship", instances, &[]).unwrap();
+    let blocks = parse_blend_blocks(&bytes);
+    let flag = |name: &str| {
+        let object = object_block_by_name(&blocks, name);
+        i16::from_le_bytes(object.data[1082..1084].try_into().unwrap()) == 5
+    };
+    of.iter()
+        .map(|name| {
+            let anchor = flag(&format!("{name}_anchor"));
+            assert_eq!(anchor, flag(name), "{name}: anchor and mesh differ");
+            anchor
+        })
+        .collect()
+}
+
+#[test]
+fn missile_with_no_node_and_no_offset_is_hidden() {
+    let missile = |id, name, node| LinkedMeshInstance {
+        missile_without_offset: true,
+        ..part(id, "missile", name, Some(("rack", node)), &[])
+    };
+    let scene = [
+        part(0, "ship", "hull", None, &["hull_port"]),
+        part(1, "rack", "rack", Some(("ship", "hull_port")), &["missile_01_attach"]),
+        missile(2, "on_node", "Missile_01_Attach"),
+        missile(3, "on_hull_node", "hull_port"),
+        missile(4, "lost", "missile_02_attach"),
+        // A second mesh object of the same missile.
+        missile(4, "lost_fin", "missile_02_attach"),
+        // A turret ring, or a missile whose port has an offset.
+        part(5, "ring", "ring", Some(("rack", "no_such_node")), &[]),
+    ];
+    assert_eq!(
+        hidden(&scene, &["rack", "on_node", "on_hull_node", "lost", "lost_fin", "ring"]),
+        [false, false, false, true, true, false]
+    );
+}
+
+#[test]
+fn only_a_missile_with_a_zero_offset_has_no_offset() {
+    let child = |item_type: &str, position: [f32; 3], rotation: [f32; 3]| {
+        part_tree::missile_without_offset(&serde_json::json!({
+            "item_type": item_type, "offset_position": position, "offset_rotation": rotation,
+        }))
+    };
+    assert!(child("Missile", [0.0; 3], [0.0; 3]));
+    assert!(!child("Missile", [0.0, 0.5, 0.0], [0.0; 3]));
+    assert!(!child("Missile", [0.0; 3], [0.0, 0.0, 90.0]));
+    assert!(!child("TurretBase", [0.0; 3], [0.0; 3]));
+    assert!(!part_tree::missile_without_offset(&serde_json::json!({})), "a package with no item_type");
 }

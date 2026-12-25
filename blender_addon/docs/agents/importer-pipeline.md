@@ -49,6 +49,9 @@ outfit) leaves the join, and a hidden host gives the sources back their own visi
 `hide_nodraw_faces` (`importer/nodraw_faces.py`, WOR-3495) runs in `rebuild_object_materials`, so after
 an import, a refresh and a paint switch: faces of a NoDraw slot leave the evaluated mesh by a first
 Geometry Nodes modifier. See-through is not enough: Cycles skips an opaque face that lies exactly on them.
+`separate_glass_panes` (`importer/glass_panes.py`, WOR-3667) runs right after it: faces of a `GlassPBR` slot
+with `cull_back` move 0.5 mm along their normal, also by a Geometry Nodes modifier. The game models the outer
+and the inner pane of a canopy at the same place; Cycles then hits one and skips the other.
 Tests that stub mixin modules by name
 (`test_scene_instances.py`) must list every mixin module.
 

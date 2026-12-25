@@ -16,6 +16,7 @@ _SEAT_FRAGMENT = "seatstate"  # the FragmentID an item plays when its operator s
 _LADDER_FRAGMENTS = {"ladder", "left_ladder", "right_ladder"}  # the FragmentIDs ships share for cockpit ladders
 _NOZZLE_FRAGMENT = "nozzle"  # the FragmentID every engine shares for its exhaust petals
 _THRUST_DRIVERS = {"thrust", "thrustwithafterburner"}  # EThrusterAnimDriver values that follow the thrust
+_MAIN_ENGINE_TYPE = "MainThruster"  # the item type of the engines that push the ship forward
 _TURRET_DOOR_FRAGMENTS = {"turretdoortop", "turretdoorsbottom"}  # the Constellations' turret doors
 
 
@@ -401,14 +402,17 @@ def _engine_nozzles(package, clips, objects):
     The clip runs from open (first frame) to closed (last frame, engine off). A ship that hovers
     with its engines on shows the middle of it: Clipper, Gladiator, Buccaneer and Reliant game
     shots (WOR-3482). The rest pose of a model can be anywhere in the clip. Engines share bone
-    names but not angles, so a clip may move its own engine only. Two engines are closed at the
-    first frame instead: the Redeemer's jaws, which have another driver and keep their rest pose,
-    and the Liberator's small VTOL engine, which follows the thrust and is posed like the others.
-    An engine of an export without the driver keeps its rest pose.
+    names but not angles, so a clip may move its own engine only. Only main engines are posed: a
+    maneuver thruster with nozzle flaps is a hover engine, off in cruise, and keeps its rest pose
+    (the Liberator's, closed at the first frame, WOR-3715). The Redeemer's jaws have another driver
+    and also keep their rest pose, as does an engine of an export without the driver.
 
     The outermost node of an engine is its mount and never moves: the clip holds it at no
-    rotation, but the Liberator and the Paladin mount their engines turned by 90 degrees."""
-    drivers = {child.entity_name: child.raw.get("thruster_anim_driver") for child in package.scene.children}
+    rotation, but the Paladin mounts its engines turned by 90 degrees."""
+    drivers = {
+        child.entity_name: child.raw.get("thruster_anim_driver") for child in package.scene.children
+        if child.raw.get("item_type") == _MAIN_ENGINE_TYPE
+    }
     for clip in clips:
         owner = clip.get("owner_entity")
         if (drivers.get(owner) or "").casefold() not in _THRUST_DRIVERS:

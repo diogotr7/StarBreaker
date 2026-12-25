@@ -37,11 +37,12 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SUBMATERIAL_JSON,
 )
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
-from starbreaker_addon.runtime.importer import builders  # noqa: E402
+from starbreaker_addon.runtime.importer import builders, relief_pom_host_material  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.decals import _is_painted_decal  # noqa: E402
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_foreign import _relief_decal  # noqa: E402
+from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
     RELIEF_POM_MULTIPLY_MODE,
     relief_pom_multiply_overlay,
@@ -164,6 +165,19 @@ class Importer(base.Importer, BuildersMixin):
         return node
 
     def _report_missing_palette_finish(self, material, palette) -> None:
+        pass
+
+
+class ManagedImporter(Importer):
+    """The importer with the real build of a managed material."""
+
+    def _build_translated_material(self, material, *args) -> bool:
+        built = super()._build_translated_material(material, *args)
+        for node in material.node_tree.nodes:  # Blender's location is a vector with x and y
+            node.location = fake_nodes._Location(tuple(node.location))
+        return built
+
+    def _sweep_unreachable_nodes(self, material) -> None:
         pass
 
 
@@ -536,6 +550,28 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(edge.node_tree.name, "StarBreaker Runtime Decal Card Edge")
         self.assertIs(edge.inputs["Shader"].links[0].from_socket, whole.inputs[2].links[0].from_socket)
 
+    def test_the_build_cuts_the_overlay_of_each_relief_decal_at_the_edge_of_the_hull(self) -> None:
+        # WOR-3745: the marks of the Pulse are Illum with no host. They floated beside the hull.
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="hull.materials.json", source_material_path=None)
+        for family, payload in (("MeshDecal", CONTROL_JSON), ("Illum", ILLUM_RELIEF_JSON)):
+            with self.subTest(family), mock.patch.object(base.bpy.types, "ShaderNodeRaycast", object, create=True):
+                graph = self.record(uv_albedo_graph()).raw
+                record = SubmaterialRecord.from_value(
+                    {**json.loads(payload), **graph, "submaterial_name": "pom", "activation_state": "active"}
+                )
+                material = fake_nodes.Material("pom")
+                ManagedImporter(self.root)._build_managed_material(
+                    material, "", sidecar, record, self.palette, "synthetic identity"
+                )
+                cycles = [
+                    n for n in material.node_tree.nodes
+                    if n.bl_idname == "ShaderNodeOutputMaterial" and getattr(n, "target", "ALL") == "CYCLES"
+                ]
+                self.assertEqual(len(cycles), 1)
+                cut = cycles[0].inputs[0].links[0].from_node  # the camera-ray multiply
+                edge = cut.inputs[2].links[0].from_node
+                self.assertEqual(edge.node_tree.name, "StarBreaker Runtime Decal Card Edge")
+
     def test_an_emissive_illum_decal_without_parallax_keeps_its_own_surface(self) -> None:
         # WOR-3320: ``GlowLink_INT`` of the Cutlasses is a glow on a dark sheet; a multiply hides it.
         importer, material = self.relief_material(
@@ -617,6 +653,45 @@ class ReliefPomTintTests(base.TranslatedCase):
                 self.assertIs(variant(), material)
                 self.assertIs(variant(), material)
                 self.assertEqual(removed, [])
+
+
+class ReliefHostCloneReflectionTests(unittest.TestCase):
+    """WOR-3690: the seams on the white band of the Reliant's wings went white. The band is nearly
+    all reflection, and the clone darkened only its albedo."""
+
+    def setUp(self) -> None:
+        fake_nodes.install(self)
+
+    def _surface(self, name: str, **values):
+        material = fake_nodes.Material(name)
+        nodes = material.node_tree.nodes
+        nodes.clear()
+        surface, output = nodes.new("ShaderNodeGroup"), nodes.new("ShaderNodeOutputMaterial")
+        surface.node_tree = ensure_to_principled_group("standard")
+        for socket, value in values.items():
+            surface.inputs[socket].default_value = value
+        material.node_tree.links.new(surface.outputs[0], output.inputs[0])
+        return material, surface
+
+    def test_the_decal_darkens_the_albedo_and_the_reflection_of_its_host(self) -> None:
+        for family in ("MeshDecal", "Illum"):
+            with self.subTest(family):
+                clone, surface = self._surface("host", Albedo=(0.2, 0.2, 0.2), Reflectance=(1.0, 0.8, 0.6))
+                decal, _ = self._surface("decal", Albedo=(0.1, 0.1, 0.1), Alpha=0.5)
+                decal[PROP_SHADER_FAMILY] = family
+                # The host reads no mesh layer, and the stub drops a group's values on a new node_tree.
+                with mock.patch.object(relief_pom_host_material, "_point_at_host_layers"):
+                    self.assertTrue(relief_pom_host_material.build_relief_pom_host_material(clone, decal))
+                factors = []
+                for name, own in (("Albedo", (0.2, 0.2, 0.2)), ("Reflectance", (1.0, 0.8, 0.6))):
+                    self.assertTrue(surface.inputs[name].links, f"{name} is the host's, not darkened")
+                    product = surface.inputs[name].links[0].from_node
+                    self.assertEqual(product.operation, "MULTIPLY")
+                    self.assertEqual(product.inputs[0].default_value, own)
+                    factors.append(product.inputs[1].links[0].from_node)
+                self.assertIs(factors[0], factors[1])
+                self.assertEqual(factors[0].inputs[4].default_value, (1.0, 1.0, 1.0))
+                self.assertEqual(factors[0].inputs[5].default_value, (0.1, 0.1, 0.1))
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 """Host corner values under a relief-only POM decal face (WOR-1388). bpy-free.
 
-In the game a relief-only POM decal writes its normal and diffuse over the G-buffer of the
-host surface below it (``MeshDecalZPassPS`` -> ``SetGBufferBlending``); the host keeps its
-own texture, reflectance and gloss. Cycles has no G-buffer, so the decal face shades as the
+In the game a relief-only POM decal writes its normal, diffuse and reflectance over the
+G-buffer of the host surface below it (``MeshDecalZPassPS`` -> ``SetGBufferBlending``); the
+host keeps its own texture and gloss. Cycles has no G-buffer, so the decal face shades as the
 host material itself, and the host's corner values (UV sets, vertex colour) must exist on
 the decal face's corners. The mesh step picks one host triangle per decal face; this module
 gives each decal corner the host value at its position.

@@ -22,7 +22,9 @@
 //!   border that runs along a face boundary (an earlier cut) does not cut it
 //!   again.
 //!   A light inside one face, which no run crosses, is cut out too: the face is
-//!   first cut in two through the light (WOR-3643).
+//!   first cut in two through the light (WOR-3643). A light that blends (a glow
+//!   card) is no host, but its border cuts too: the add-on draws the part of a
+//!   relief over a light clear, and keeps the relief beside it (WOR-3725).
 //! - [`cut_decal_faces`]: the same on polygon faces (the add-on's `bmesh` port,
 //!   used by the tests with polygon input).
 //!
@@ -86,11 +88,13 @@ pub(crate) fn split_decal_faces_at_host_borders(
 ) -> Option<Vec<u32>> {
     let roles = face_roles(mesh, materials);
     let with_role = |role| (0..roles.len()).filter(|&face| roles[face] == role).collect::<Vec<_>>();
-    let (decal, host) = (with_role(SlotRole::PomDecal), with_role(SlotRole::Host));
+    // The surfaces whose borders cut: the hosts, and the lights that blend.
+    let lights = face_values(mesh, materials, false, |sub| is_light(sub) && !sub.is_decal());
+    let decal = with_role(SlotRole::PomDecal);
+    let host = (0..roles.len()).filter(|&face| roles[face] == SlotRole::Host || lights[face]).collect::<Vec<_>>();
     if decal.is_empty() || host.is_empty() {
         return None;
     }
-    let lights = face_values(mesh, materials, false, is_light);
     let mut face_material = vec![u32::MAX; roles.len()];
     for submesh in &mesh.submeshes {
         let start = (submesh.first_index / 3) as usize;

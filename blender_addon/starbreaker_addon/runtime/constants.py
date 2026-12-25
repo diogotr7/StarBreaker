@@ -107,7 +107,7 @@ SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"
 SURFACE_SHADER_MODE_PRINCIPLED = "principled_first"
 DECAL_OFFSET_MODIFIER_NAME = "StarBreaker Decal Offset"
 # What "Reset to Default Value" gives on a decal offset slider, nothing else. The
-# lift itself comes from the export, which picks it per object (hull 5 mm, or 1 mm
+# lift itself comes from the export, which picks it per object (hull 5 mm, or 2 mm
 # on a vehicle under 16 m; interior and loadout 1 mm: see "Decal offset in the mesh
 # .blend" in docs/decomposed-export-contract.md) and the sliders start there.
 DECAL_OFFSET_EXTERNAL_DEFAULT = 0.005
@@ -409,3 +409,10 @@ SKIN_MEDIUM_MODIFIER = "StarBreaker Skin Medium"
 PROP_SKIN_MEDIUM_HOST = "starbreaker_skin_medium_host"  # on a source: the host's name
 # Deletes the faces of NoDraw slots at evaluation (runtime/importer/nodraw_faces.py, WOR-3495).
 NODRAW_FACES_MODIFIER = "StarBreaker NoDraw Faces"
+# Moves the panes of culled glass apart at evaluation (runtime/importer/glass_panes.py, WOR-3667).
+GLASS_PANES_MODIFIER = "StarBreaker Glass Panes"
+# Metres along the normal. A renderer limit, not game data: the game draws each pane with
+# CullMode = Back and needs no gap. The outer and the inner pane go opposite ways, so they end up
+# 1 mm apart. Cycles skips a gap under about 0.03 mm at 60 m, and the positions are rounded by
+# about 0.07 mm.
+GLASS_PANE_OFFSET = 0.0005

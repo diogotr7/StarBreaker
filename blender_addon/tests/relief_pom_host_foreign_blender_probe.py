@@ -12,6 +12,7 @@ are synthetic.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from types import SimpleNamespace
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from starbreaker_addon.runtime.constants import DECAL_OFFSET_MODIFIER_NAME, PROP_SUBMATERIAL_JSON  # noqa: E402
+from starbreaker_addon.runtime.constants import DECAL_OFFSET_MODIFIER_NAME, PROP_ATTACHMENT_INSTANCE, PROP_SUBMATERIAL_JSON  # noqa: E402
 from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding  # noqa: E402
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.slot_ids import slot_mtl_ids  # noqa: E402
@@ -358,6 +359,32 @@ def under_a_bar(name, width):
     return {1: "bar", 2: "panel"}[over[0][0]]
 
 
+def own_metal_above(name, height, depth):
+    """A 1 m decal drawn 1 mm up, with metal of its own mesh ``height`` above it and a panel of
+    another object ``depth`` under it (the side racks of the Mule, WOR-3764). Returns whether the
+    pass gives the face the panel."""
+    def quad(z):
+        return [(-1.0, -1.0, z), (2.0, -1.0, z), (2.0, 2.0, z), (-1.0, 2.0, z)]
+
+    rack = make_object(
+        f"rack_{name}", [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), *quad(height)],
+        [(0, 1, 2), (3, 4, 5, 6)], [decal, blue], (0.0, 0.0, 0.0),
+    )
+    rack.data.polygons[1].material_index = 1
+    modifier = rack.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.001, 0.0
+    skirting = make_object(f"skirting_{name}", quad(-depth), [(0, 1, 2, 3)], [grey], (0.0, 0.0, 0.0))
+    bpy.context.view_layer.update()
+    meshes, slots = [rack, skirting], [{1: blue}, {0: grey}]
+    tree, owners = foreign._world_host_tree(meshes, slots)
+    return 0 in foreign._faces_over_others(tree, owners, rack, 0, [0], slots)
+
+
+report["own_metal_above"] = {
+    "far_part_below": own_metal_above("far", 2.7e-3, 0.04),
+    "part_just_below": own_metal_above("near", 2.7e-3, 3e-3),
+    "own_metal_too_high": own_metal_above("high", 7e-3, 0.04),
+}
 report["narrow_bar"] = under_a_bar("narrow", 0.1)
 report["wide_bar"] = under_a_bar("wide", 3.0)
 report["between_two_hosts"] = between_two_hosts()
@@ -365,7 +392,10 @@ report["sunk_drawn_over"] = sunk_under_paint(0.005)
 report["sunk_drawn_under"] = sunk_under_paint(0.001)
 
 
-def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0):
+def light_under_copy(
+    name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0, released=False,
+    opacity="1", lifted=False,
+):
     """The seat button of the Nox (WOR-3529): two decal quads that share an edge (one stamp), 1 mm
     over the panel of another object, with a light on a third object ``gap`` metres under the
     decal (negative: above it) that covers x < ``margin`` of the stamp's 0..2. The decal offset
@@ -373,7 +403,9 @@ def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, rel
     light is a colour decal with that alpha in its map, and ``glow`` 0 makes it paint or dirt.
     ``relief_alpha``: the alpha in the map of the relief decal itself, or of its two halves.
     ``host``: the light is a host too, on its own object ("other") or on the decal's ("own").
-    ``at``: where the ship part lies on each axis (metres).
+    ``at``: where the ship part lies on each axis (metres). ``released``: the exporter gave the face
+    over the light of its own mesh no host (WOR-3643). ``opacity``: of the light; below 1 it blends (WOR-3725).
+    ``lifted``: the exporter put it in the group of the decals.
     Returns the material of each decal face after the pass, and after a second one."""
     def alpha_map(label, value):
         path = result_path.parent / f"{label}.png"
@@ -389,7 +421,7 @@ def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, rel
         return make_object(f"{label}_{name}", verts, [(0, 1, 2, 3)], [mat], (0.0, 0.0, 0.0))
 
     record = {"shader_family": "Illum", "emissive": {"color": [1.0, 1.0, 1.0], "strength": glow}}
-    record["authored_attributes"] = [{"name": "Opacity", "value": "1"}]
+    record["authored_attributes"] = [{"name": "Opacity", "value": opacity}]
     if alpha is not None:
         record["decoded_feature_flags"] = {"tokens": ["DECAL"]}
         record["texture_slots"] = alpha_map(name, alpha)
@@ -409,11 +441,15 @@ def light_under_copy(name, gap, margin=0.0, own=False, alpha=None, glow=1.0, rel
     for polygon in stamp.data.polygons:
         polygon.material_index = 1 if own else 0
     if host == "own":
-        stamp.data.polygons[0].material_index, stamp.data.polygons[2].material_index = 1, 2
+        stamp.data.polygons[0].material_index, stamp.data.polygons[2].material_index = 0 if released else 1, 2
     modifier = stamp.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
     modifier.strength, modifier.mid_level = 0.005, 0.0
     card = plane("card", light, -1.0, margin, -gap)
     card.data.uv_layers.new(name="UVMap")
+    if lifted:
+        card.vertex_groups.new(name="starbreaker_decal_offset").add(range(4), 1.0, "REPLACE")
+        offset = card.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+        offset.strength, offset.mid_level, offset.vertex_group = 0.005, 0.0, "starbreaker_decal_offset"
     parent = bpy.data.objects.new(f"root_{name}", None)
     bpy.context.scene.collection.objects.link(parent)
     card.hide_render = host == "own"
@@ -440,12 +476,21 @@ report["light"] = {
     "under_the_host": light_under_copy("under", 4e-3, 1.0),
     "bound_by_the_exporter": light_under_copy("own", 6e-4, 1.0, own=True),
     "host_of_its_own_object": light_under_copy("own_host", 6e-4, 1.0, host="own"),
+    "released_over_its_own_light": light_under_copy("released", 6e-4, 1.0, host="own", released=True),
+    "released_over_no_light": light_under_copy("released_off", 6e-4, 1.0, glow=0.0, host="own", released=True),
     "beside_the_host_of_the_face": light_under_copy("beside", 6e-4, 0.3, host="own"),
     "host_of_another_object": light_under_copy("other_host", 6e-4, 1.0, host="other"),
     # Float32 positions are 4 to 8 um apart there: the ray and the plane of one light differ.
     "far_host_of_another_object": [
         light_under_copy(f"far_{n}", 6e-4, 1.0, host="other", at=n) for n in (37.3, 52.7, 61.9, 88.1)
     ],
+    "blended_under": light_under_copy("blended_under", 4e-4, 1.0, opacity="0.98"),
+    "blended_over": light_under_copy("blended_over", -3e-4, 1.0, opacity="0.19"),
+    "blended_over_the_drawn_face": light_under_copy("blended_high", -8e-3, 1.0, opacity="0.19"),
+    "blended_under_the_host": light_under_copy("blended_low", 4e-3, 1.0, opacity="0.19"),
+    "lifted_over": light_under_copy("lifted_over", -3e-4, 1.0, opacity="0.19", lifted=True),
+    "lifted_level": light_under_copy("lifted_level", 0.0, 1.0, opacity="0.19", lifted=True),
+    "lifted_under": light_under_copy("lifted_under", 4e-4, 1.0, opacity="0.19", lifted=True),
     "marking_in_its_plane": light_under_copy("plane", 2e-6, 1.0, alpha=1.0, glow=0.0),
     "at_the_rim": light_under_copy("rim", 6e-4, 0.03),
     "off": light_under_copy("off", 6e-4, 1.0, glow=0.0),
@@ -460,5 +505,123 @@ report["light"] = {
     "faint_relief_on_paint": light_under_copy("faint_paint", 6e-4, 1.0, alpha=1.0, glow=0.0, relief_alpha=0.05),
     "clear_relief": light_under_copy("clear", 6e-4, 1.0, relief_alpha=0.0),
     "dirt": light_under_copy("dirt", 6e-4, 1.0, alpha=0.6, glow=0.0),
+}
+
+
+def small_lamp_under_a_large_decal():
+    """The wing lamps of the Gladiator (WOR-3689): a round lamp on another object lies across the edge
+    that two large decal triangles share, away from their centres and corners. Returns, after the
+    pass and after a second one, the area of each decal material and the number of faces."""
+    record = {"shader_family": "Illum", "emissive": {"color": [1.0, 1.0, 1.0], "strength": 1.0}}
+    record["authored_attributes"] = [{"name": "Opacity", "value": "1"}]
+    lamp_material = bpy.data.materials.new("light_small_lamp")
+    lamp_material[PROP_SUBMATERIAL_JSON] = json.dumps(record)
+    lamp_material["host"] = True
+    corners = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 2.0, 0.0), (0.0, 2.0, 0.0)]
+    stamp = make_object("stamp_small_lamp", corners, [(0, 1, 2), (0, 2, 3)], [decal], (0.0, 0.0, 0.0))
+    uvs = stamp.data.uv_layers.new(name="UVMap")
+    for loop in stamp.data.loops:
+        x, y, _z = corners[loop.vertex_index]
+        uvs.data[loop.index].uv = (0.5 * x, 0.5 * y)
+    modifier = stamp.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.005, 0.0
+    turn = [2.0 * math.pi * (k + 0.5) / 8 for k in range(8)]
+    ring = [(0.6 + 0.3 * math.cos(t), 0.6 + 0.3 * math.sin(t), -6e-4) for t in turn]
+    lamp = make_object("lamp_small_lamp", ring, [tuple(range(8))], [lamp_material], (0.0, 0.0, 0.0))
+    plate = [(-1.0, -1.0, -1e-3), (3.0, -1.0, -1e-3), (3.0, 3.0, -1e-3), (-1.0, 3.0, -1e-3)]
+    panel = make_object("panel_small_lamp", plate, [(0, 1, 2, 3)], [grey], (0.0, 0.0, 0.0))
+    parent = bpy.data.objects.new("root_small_lamp", None)
+    bpy.context.scene.collection.objects.link(parent)
+    for obj in (stamp, lamp, panel):
+        obj.parent = parent
+    bpy.context.view_layer.update()
+    out = {"lamp_area": lamp.data.polygons[0].area, "passes": []}
+    for _ in range(2):
+        foreign.bind_relief_pom_foreign_hosts(importer, parent)
+        areas = {}
+        for polygon in stamp.data.polygons:
+            name = stamp.material_slots[polygon.material_index].material.name
+            areas[name] = areas.get(name, 0.0) + polygon.area
+        out["passes"].append([areas, len(stamp.data.polygons)])
+    return out
+
+
+report["small_lamp"] = small_lamp_under_a_large_decal()
+
+
+def sheet_over_a_hole(name, low, high, depth, near=0.001, relief_alpha=None, flat_corner=False, floats=False,
+                      trim=None, item=True):
+    """A relief sheet of two quads that share an edge (one stamp, x 0..2, y 0..1), drawn 1 mm up,
+    ``near`` metres over the paint of its own object. The paint has a hole at x ``low``..``high``
+    over the whole width, with a part of another object ``depth`` metres under the sheet
+    (WOR-3766, the thruster of the Shiv). ``relief_alpha``: the alpha of the two halves of the
+    relief map. ``flat_corner``: the first quad has two more corners at one place on its edge over the hole,
+    so the part over the hole has a triangle without area. ``floats``: no hole and no own paint, but one closed
+    surface of the other object, ``near`` under the sheet up to x ``low`` and then down to ``depth`` at x 3. ``trim``: paint of its own object 1 mm under the sheet from this x on. ``item``: the other object
+    is an item mounted on the ship, not a part of the ship itself. Returns the materials the sheet draws
+    after the pass, and after a second one."""
+    verts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0), (2.0, 1.0, 0.0)]
+    faces = [(0, 1, 4, 3), (1, 2, 5, 4)]
+    if flat_corner:
+        verts += [(0.5, 1.0, 0.0)] * 2
+        faces[0] = (0, 1, 4, 6, 7, 3)
+    paint = [] if floats else [(-1.0, low, -near), (high, 3.0, -near)]
+    for left, right, z in paint + ([] if trim is None else [(trim, 3.0, -0.001)]):
+        first = len(verts)
+        verts += [(left, -0.5, z), (right, -0.5, z), (right, 1.5, z), (left, 1.5, z)]
+        faces.append((first, first + 1, first + 2, first + 3))
+    sheet = make_object(f"sheet_{name}", verts, faces, [decal, blue_clone, blue], (0.0, 0.0, 0.0))
+    uvs = sheet.data.uv_layers.new(name="UVMap")
+    for loop in sheet.data.loops:
+        x, y, _z = verts[loop.vertex_index]
+        uvs.data[loop.index].uv = (0.5 * x, y)
+    for polygon in sheet.data.polygons:
+        polygon.material_index = 1 if polygon.index < 2 else 2
+    modifier = sheet.modifiers.new(DECAL_OFFSET_MODIFIER_NAME, "DISPLACE")
+    modifier.strength, modifier.mid_level = 0.001, 0.0
+    ends = [(low - 0.1, -0.5, -depth), (high + 0.1, -0.5, -depth), (high + 0.1, 1.5, -depth), (low - 0.1, 1.5, -depth)]
+    quads = [(0, 1, 2, 3)]
+    if floats:
+        ends = [(x, y, -z) for x, z in ((-1.0, near), (low, near), (3.0, depth)) for y in (-0.5, 1.5)]
+        quads = [(0, 2, 3, 1), (2, 4, 5, 3)]
+    part = make_object(f"part_{name}", ends, quads, [grey], (0.0, 0.0, 0.0))
+    parent = bpy.data.objects.new(f"root_{name}", None)
+    bpy.context.scene.collection.objects.link(parent)
+    sheet.parent = part.parent = parent
+    if item:
+        anchor = bpy.data.objects.new(f"anchor_{name}", None)
+        bpy.context.scene.collection.objects.link(anchor)
+        anchor[PROP_ATTACHMENT_INSTANCE] = "7"
+        anchor.parent, part.parent = parent, anchor
+    bpy.context.view_layer.update()
+    own_record = decal[PROP_SUBMATERIAL_JSON]
+    if relief_alpha is not None:
+        path = result_path.parent / f"{name}.png"
+        image = bpy.data.images.new(name, 8, 8, alpha=True)
+        image.pixels.foreach_set(([0.5, 0.5, 0.5, relief_alpha[0]] * 4 + [0.5, 0.5, 0.5, relief_alpha[1]] * 4) * 8)
+        image.filepath_raw, image.file_format = str(path), "PNG"
+        image.save()
+        slots = [{"slot": "TexSlot1", "export_path": str(path)}]
+        decal[PROP_SUBMATERIAL_JSON] = json.dumps({"index": 1, "texture_slots": slots})
+    out = []
+    for _ in range(2):
+        foreign.bind_relief_pom_foreign_hosts(importer, parent)
+        names = {sheet.material_slots[p.material_index].material.name for p in sheet.data.polygons}
+        out.append(sorted(names - {blue.name}))
+    decal[PROP_SUBMATERIAL_JSON] = own_record
+    return out
+
+
+report["hole"] = {
+    "deep": sheet_over_a_hole("deep", 0.3, 0.7, 0.019),
+    "deep_part_of_the_ship": sheet_over_a_hole("own_deep", 0.3, 0.7, 0.019, item=False),
+    "level": sheet_over_a_hole("level", 0.3, 0.7, 0.0012),
+    "inside_the_largest_lift": sheet_over_a_hole("inside_lift", 0.3, 0.7, 0.0045),
+    "narrow": sheet_over_a_hole("narrow", 0.65, 0.685, 0.019),
+    "clear_relief_over_it": sheet_over_a_hole("clear_hole", 0.3, 0.7, 0.019, relief_alpha=(0.0, 1.0)),
+    "face_without_area": sheet_over_a_hole("no_area", 0.3, 0.7, 0.019, relief_alpha=(1.0, 1.0), flat_corner=True),
+    "floats_over_one_part": sheet_over_a_hole("floats", 0.3, 0.7, 0.03, floats=True),
+    "floats_beside_a_trim": sheet_over_a_hole("trim", 0.3, 0.7, 0.014, near=0.012, floats=True, trim=1.9),
+    "all_deep": sheet_over_a_hole("all_deep", 0.3, 0.7, 0.019, near=0.018),
 }
 result_path.write_text(json.dumps(report), encoding="utf-8")

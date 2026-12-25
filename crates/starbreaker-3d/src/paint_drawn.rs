@@ -62,7 +62,8 @@ pub(crate) fn hidden(materials: &MtlFile, index: usize, keep: &BTreeSet<u32>) ->
     materials.materials[index].should_hide() && !keep.contains(&(index as u32))
 }
 
-fn normalise(path: &str) -> String {
+/// A material source path as a key: lower case, `/`, without `Data/`.
+pub(crate) fn normalise(path: &str) -> String {
     let path = path.replace('\\', "/").to_ascii_lowercase();
     path.strip_prefix("data/").map(str::to_string).unwrap_or(path)
 }

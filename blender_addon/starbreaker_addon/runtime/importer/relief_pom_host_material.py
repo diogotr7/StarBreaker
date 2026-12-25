@@ -1,16 +1,17 @@
 """A translated relief-only POM decal drawn as its host's material (WOR-1388).
 
 In the game a relief-only MeshDecal POM (``_mesh_decal_pom_is_control_only``) writes its
-normal and diffuse over the G-buffer of the host under it (``MeshDecalZPassPS`` ->
-``SetGBufferBlending``, an alpha-over on each target, WOR-1400). The host keeps its own
-texture, reflectance and gloss; lighting then runs on the blended normal, so the slopes of a
-recess turn away from the light and go dark. Cycles has no G-buffer, so the decal face shades
-as a copy of the host material with the decal graph in it:
+normal, diffuse and reflectance over the G-buffer of the host under it (``MeshDecalZPassPS``
+-> ``SetGBufferBlending``, an alpha-over on each target, WOR-1400). The host keeps its own
+texture and gloss; lighting then runs on the blended normal, so the slopes of a recess turn
+away from the light and go dark. Cycles has no G-buffer, so the decal face shades as a copy of
+the host material with the decal graph in it:
 
-- albedo = host albedo * lerp(1, decal albedo, coverage)
+- albedo = host albedo * lerp(1, decal albedo, coverage), and the reflectance takes the same
+  factor: without it a dark seam on a hull that is nearly all reflection stays white
+  (WOR-3690). For an Illum decal the game multiplies the lit frame (WOR-3529);
 - normal = normalize(lerp(host normal, decal normal, coverage))
-- every other surface value stays the host's; for an Illum decal the reflectance takes the
-  same factor as the albedo, because the game multiplies the lit frame (WOR-3529);
+- every other surface value stays the host's;
 - ``coverage = alpha * (1 - discard)`` of the decal; outside it, and for any ray that is not
   a camera ray, the face is clear (the host face under it renders, and casts the shadow).
 
@@ -35,7 +36,6 @@ from typing import Any, Iterable
 
 import bpy
 
-from ..constants import PROP_SHADER_FAMILY
 from ..node_utils import _output_socket
 from .graph_emit import COLOR_ATTRIBUTE, UV_LAYERS
 from .layer_group_copy import layer_group_copy
@@ -253,14 +253,14 @@ def build_relief_pom_host_material(clone: bpy.types.Material, decal: bpy.types.M
     _feed(links, values["Alpha"], coverage.inputs[0])
     links.new(keep.outputs[0], coverage.inputs[1])
 
-    # Albedo: the host's, times the decal's diffuse where the decal covers. An Illum decal
-    # multiplies the lit frame (``IllumDecalPS``), so its dark slots darken the reflection too.
+    # Albedo and reflectance: the host's, times the decal's diffuse where the decal covers, so
+    # its dark slots stay dark on a host that is nearly all reflection (WOR-3690).
     tint = nodes.new("ShaderNodeMix")
     tint.data_type, tint.factor_mode, tint.label = "VECTOR", "UNIFORM", "Decal diffuse"
     links.new(coverage.outputs[0], tint.inputs[0])
     tint.inputs[4].default_value = (1.0, 1.0, 1.0)
     _feed(links, values["Albedo"], tint.inputs[5])
-    for name in ("Albedo", "Reflectance") if decal.get(PROP_SHADER_FAMILY) == "Illum" else ("Albedo",):
+    for name in ("Albedo", "Reflectance"):
         host_in = surface.inputs[name]
         product = nodes.new("ShaderNodeVectorMath")
         product.operation, product.label = "MULTIPLY", f"Host {name.lower()} x decal"

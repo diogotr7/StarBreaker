@@ -80,7 +80,8 @@ const DECAL_OFFSET_STRENGTH: f32 = 0.005;
 /// the game authors a few millimetres under the paint; it needs a hull big
 /// enough that nobody sees the gap (WOR-3419).
 const LARGE_HULL_DECAL_LIFT: f64 = 0.005;
-const SMALL_HULL_DECAL_LIFT: f64 = 0.001;
+/// Clears the paint over the print of the Razor, up to 1.48 mm (WOR-3691).
+const SMALL_HULL_DECAL_LIFT: f64 = 0.002;
 /// A vehicle shorter than this (metres) gets the small lift: on a bike 5 mm is
 /// up to 21 px of a 4K picture, and its decals float beside the hull.
 const SMALL_HULL_MAX_LENGTH: f32 = 16.0;
@@ -98,7 +99,8 @@ struct MeshDataEntry {
 }
 
 impl MeshDataEntry {
-    /// The entry of a mesh asset; its POM decal faces are cut along the host
+    /// The entry of a mesh asset; its glow cards go up over the relief above them
+    /// (`lamp_raise`, WOR-3768) before all else. Its POM decal faces are cut along the host
     /// borders under them first (`decal_host_split`, WOR-2527), so each part
     /// binds to its own host, as one, when the asset is written (WOR-2531).
     /// The cut is per NMC node when the asset is written as one object per
@@ -106,6 +108,7 @@ impl MeshDataEntry {
     /// keeps its own space. An `InteriorFlat` mesh is baked to one space.
     fn new(mut mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
         let node_objects = writes_node_objects(space, nmc.as_ref());
+        lamp_raise::raise_lamps(&mut mesh, &materials, nmc.as_ref().filter(|_| node_objects));
         let parts = decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, node_objects);
         Self { mesh, materials, nmc, space, parts }
     }
@@ -540,6 +543,7 @@ struct SceneManifestInstance {
     quat: [f32; 4],
     scale: [f32; 3],
     hidden: bool,
+    missile_without_offset: bool,
     /// `starbreaker_instance_glow` JSON of a GeomLink-linked brush (WOR-1381).
     instance_glow: Option<String>,
 }
@@ -757,6 +761,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile], other_files: &[Expo
             quat,
             scale,
             hidden,
+            missile_without_offset: part_tree::missile_without_offset(value),
             instance_glow: None,
         });
     };
@@ -851,6 +856,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile], other_files: &[Expo
                         quat,
                         scale,
                         hidden: false,
+                        missile_without_offset: false,
                         instance_glow: placement
                             .get("brush_key")
                             .and_then(|v| v.as_str())
@@ -1016,12 +1022,14 @@ struct DecalLiftKind {
 /// Offset weights of the decal vertices that do not get the full lift: those of
 /// plain `MeshDecal` faces, and those of a sheet that lies in one plane with a
 /// later one (`decal_sheets`). A vertex of several faces takes the highest.
-/// `kind` takes a material index of `mesh_with_decals`.
+/// `kind` takes a material index of `mesh_with_decals`. `lamps`: the faces of
+/// the `lamp_lift::lifted_lamps`, which go over every decal of their plane.
 fn decal_lift_weights(
     mesh: &Mesh,
     mesh_with_decals: &MeshWithDecals,
     kind: impl Fn(usize) -> DecalLiftKind,
     node_objects: bool,
+    lamps: &[usize],
 ) -> HashMap<usize, f32> {
     let mut faces = Vec::new();
     for material in &mesh_with_decals.decal_materials {
@@ -1030,6 +1038,10 @@ fn decal_lift_weights(
         let kind = kind(material.material_index);
         faces.extend(decal_face_indices_for_mesh(mesh, &selected).into_iter().map(|face| (face, material.material_index, kind)));
     }
+    // A lamp with a stencil is also in the list of decal materials.
+    let is_lamp = lamps.iter().copied().collect::<HashSet<_>>();
+    faces.retain(|(face, ..)| !is_lamp.contains(face));
+    faces.extend(lamps.iter().map(|&face| (face, lamp_lift::LAMP_SHEET, DecalLiftKind { plain: false, sheet: true })));
     // Two submaterials of one name both select the faces of that name.
     faces.sort_by_key(|&(face, material, _)| (face, material));
     faces.dedup_by_key(|&mut (face, _, _)| face);
@@ -1100,8 +1112,11 @@ pub fn write_decomposed_export_blend(
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn =
         crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
+        crate::pipeline::resolve_tint_palette_path(db, path)
+    });
     let mesh_naming = crate::decomposed::MeshAssetNaming::new(
-        p4k, opts, &paint_drawn, input.assembly_kind.as_deref(),
+        p4k, opts, &paint_drawn, &palette_art, input.assembly_kind.as_deref(),
     );
     let root_mesh_asset = mesh_naming.path(
         &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
@@ -1115,7 +1130,8 @@ pub fn write_decomposed_export_blend(
         paint_drawn.for_materials(input.root_materials.as_ref()),
     );
     let mut materials = root_material_view.glb_materials.or(root_material_view.sidecar_materials);
-    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials);
+    let pictures = palette_art.for_materials(input.root_materials.as_ref());
+    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials, pictures);
     mesh_data_map.insert(
         root_mesh_asset.to_ascii_lowercase(),
         MeshDataEntry::new(
@@ -1139,7 +1155,8 @@ pub fn write_decomposed_export_blend(
             paint_drawn.for_materials(child.materials.as_ref()),
         );
         let mut materials = child_material_view.glb_materials.or(child_material_view.sidecar_materials);
-        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials);
+        let pictures = palette_art.for_materials(child.materials.as_ref());
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials, pictures);
         let entry = MeshDataEntry::new(
             child_material_view.mesh,
             materials,
@@ -1304,7 +1321,7 @@ pub fn write_decomposed_export_blend(
             paint_drawn.for_materials(loaded.1.as_ref()),
         );
         let mut materials = material_view.glb_materials.or(material_view.sidecar_materials);
-        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &material_view.mesh, &mut materials);
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &material_view.mesh, &mut materials, None);
         let interior_entry = MeshDataEntry::new(
             material_view.mesh,
             materials,
@@ -1396,7 +1413,16 @@ pub fn write_decomposed_export_blend(
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
         for mesh_with_decals in meshes_with_decals {
             if let Some(mesh_entry) = mesh_data_map.get(&mesh_with_decals.mesh_path) {
-                let decal_face_indices = decal_face_indices_for_mesh(&mesh_entry.mesh, &mesh_with_decals);
+                let mut decal_face_indices = decal_face_indices_for_mesh(&mesh_entry.mesh, &mesh_with_decals);
+                let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
+                let nodes = if node_objects {
+                    decal_host_split::face_nodes(&mesh_entry.mesh)
+                } else {
+                    vec![0; mesh_entry.mesh.indices.len() / 3]
+                };
+                let lamps = lamp_lift::lifted_lamps(&mesh_entry.mesh, &mesh_entry.materials, &nodes);
+                let lamps = (0..lamps.len()).filter(|&face| lamps[face]).collect::<Vec<_>>();
+                decal_face_indices.extend(&lamps);
 
                 if let Ok(mut vgroups) = collect_decal_vertices(
                     &mesh_with_decals,
@@ -1412,8 +1438,8 @@ pub fn write_decomposed_export_blend(
                                 .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
                             sheet: mtl.materials.get(index).is_some_and(|sub| sub.is_decal()),
                         };
-                        let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
-                        let weights = decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects);
+                        let weights =
+                            decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects, &lamps);
                         for group in &mut vgroups.vertex_groups {
                             group.weights.clone_from(&weights);
                         }
@@ -1629,6 +1655,7 @@ pub fn write_decomposed_export_blend(
                         rotation: [1.0, 0.0, 0.0, 0.0],
                         scale: [1.0, 1.0, 1.0],
                         hidden: false,
+                        missile_without_offset: false,
                         instance_glow: None,
                     });
                 }
@@ -1682,6 +1709,7 @@ pub fn write_decomposed_export_blend(
                         rotation: manifest_instance.quat,
                         scale: manifest_instance.scale,
                         hidden: manifest_instance.hidden,
+                        missile_without_offset: manifest_instance.missile_without_offset,
                         instance_glow: manifest_instance.instance_glow.clone(),
                     });
                 }
@@ -3924,6 +3952,8 @@ pub struct LinkedMeshInstance {
     pub scale: [f32; 3],
     /// Whether this scene instance should be hidden in viewport and render by default.
     pub hidden: bool,
+    /// A missile whose port has no offset: with no node either, it is not shown (`part_tree`).
+    pub missile_without_offset: bool,
     /// `starbreaker_instance_glow` JSON of a GeomLink-linked brush (WOR-1381).
     pub instance_glow: Option<String>,
 }
@@ -4007,6 +4037,7 @@ pub fn create_scene_blend(
                 rotation: [1.0, 0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
                 hidden: false,
+                missile_without_offset: false,
                 instance_glow: None,
             }
         })
@@ -4621,6 +4652,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         .collect::<Vec<_>>();
 
     let mut instance_anchor_data = Vec::new();
+    let mut unplaced_missiles = HashSet::new();
     for (anchor_ptr, idx, anchor_parent_ptr, anchor_idprops) in &instance_anchor_entries {
         let instance = &mesh_instances_input[*idx];
         // A child on a bone of the package skeleton (a rigid item on its
@@ -4630,10 +4662,20 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let root_bone = rigs.root().filter(|_| no_node).and_then(|rig| {
             instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
         });
-        let parent_ptr = match parts.parent_anchor(instance.scene_instance_id) {
-            Some(part_anchor) if no_node => part_anchor,
-            _ => *anchor_parent_ptr,
-        };
+        let part_anchor = parts.parent_anchor(instance.scene_instance_id).filter(|_| no_node);
+        let parent_ptr = part_anchor.unwrap_or(*anchor_parent_ptr);
+        if instance.missile_without_offset
+            && part_anchor.is_some()
+            && root_bone.is_none()
+            && unplaced_missiles.insert(instance.scene_instance_id)
+        {
+            log::warn!(
+                "missile {} not shown: rack {} has no node for port {} and the port has no offset",
+                instance.entity_name,
+                instance.parent_entity_name.as_deref().unwrap_or_default(),
+                instance.parent_node_name.as_deref().unwrap_or_default(),
+            );
+        }
         let mut object_data = build_empty_object_with_properties(
             &scene_anchor_name(&instance.name),
             instance.position,
@@ -4645,11 +4687,15 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         if let Some((rig, (bone, length))) = root_bone {
             starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
         }
-        if instance.hidden {
+        if instance.hidden || unplaced_missiles.contains(&instance.scene_instance_id) {
             hide_object_viewport_and_render(&mut object_data);
         }
         instance_anchor_data.push((*anchor_ptr, object_data));
     }
+
+    let is_hidden = |instance: &LinkedMeshInstance| {
+        instance.hidden || unplaced_missiles.contains(&instance.scene_instance_id)
+    };
 
     let mut source_empty_data = Vec::new();
     for (empty_ptr, idx, node_index, parent_ptr) in &scene_source_node_entries {
@@ -4663,7 +4709,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             *parent_ptr,
         );
         rigs.link_object(&mut object_data, *empty_ptr);
-        if instance.hidden {
+        if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
         source_empty_data.push((*empty_ptr, object_data));
@@ -4679,7 +4725,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             *parent_ptr,
         );
         rigs.link_object(&mut object_data, *empty_ptr);
-        if instance.hidden {
+        if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
         source_empty_data.push((*empty_ptr, object_data));
@@ -4706,7 +4752,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             instance.source_scale,
         );
         rigs.link_object(&mut object_data, *object_ptr);
-        if instance.hidden {
+        if is_hidden(instance) {
             hide_object_viewport_and_render(&mut object_data);
         }
         let modifiers = local_mesh_modifier_ptrs[entry_idx];
@@ -5193,6 +5239,8 @@ pub(crate) mod decal_host_polygon;
 mod decal_host_split;
 pub(crate) mod decal_paint;
 mod decal_sheets;
+mod lamp_lift;
+mod lamp_raise;
 mod polygons;
 pub(crate) mod nearest_triangle;
 #[cfg(test)]

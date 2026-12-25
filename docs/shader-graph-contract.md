@@ -581,13 +581,15 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 - **A relief-only POM decal draws on its host (add-on rule, WOR-1378, WOR-1388).**
   A `MeshDecal` with parallax and no colour signal (`relief_only` in
   `material_semantics.rs`) has a light-grey relief map as its diffuse. The
-  decoded `MeshDecalZPassPS` writes its normal and diffuse over the host's
-  G-buffer with `SetGBufferBlending` (an alpha-over on each target, WOR-1400);
-  the host keeps its own texture, reflectance and gloss, and the light runs on
+  decoded `MeshDecalZPassPS` writes its normal, diffuse and reflectance over the
+  host's G-buffer with `SetGBufferBlending` (an alpha-over on each target, WOR-1400);
+  the host keeps its own texture and gloss, and the light runs on
   the decal's normal, so the walls of a recess turn dark (Clipper shot 4: the
   vent slats). Cycles has no G-buffer, so each decal face draws a clone of the
   material of the host face under it with the decal graph in it: albedo =
-  host albedo * `lerp(1, decal albedo, c)`, normal =
+  host albedo * `lerp(1, decal albedo, c)`, reflectance = host reflectance * the
+  same factor (a dark seam on a hull that is nearly all reflection must stay
+  dark, WOR-3690), normal =
   `normalize(lerp(host normal, decal normal, c))`, every other value the host's,
   `c = alpha * (1 - discard)`; camera rays only, clear elsewhere. The exporter
   puts the decal faces over each host in their own slot and writes the host's

@@ -24,10 +24,16 @@ def record(*tokens, family="Illum", strength=0.0, opacity="1", **extra):
 
 
 class CoverKindTests(unittest.TestCase):
-    def test_an_opaque_illum_that_glows_is_a_light(self) -> None:
+    def test_an_illum_that_glows_is_a_light(self) -> None:
         self.assertEqual(cover_kind(record(strength=1.0)), "light")
         self.assertIsNone(cover_kind(record()))
-        self.assertIsNone(cover_kind(record(strength=1.0, opacity="0.5")))
+
+    def test_a_glow_card_that_blends_is_a_light(self) -> None:
+        # WOR-3725: the lamps of the X1 and the Buccaneer (opacity) and the Prospector (additive).
+        self.assertEqual(cover_kind(record(strength=1.0, opacity="0.19")), "light")
+        additive = [{"name": "Opacity", "value": "1"}, {"name": "MtlFlags", "value": "4"}]
+        self.assertEqual(cover_kind(record(strength=1.0, authored_attributes=additive)), "light")
+        self.assertIsNone(cover_kind(record(opacity="0.19")))
 
     def test_a_black_glow_is_no_light(self) -> None:
         self.assertIsNone(cover_kind(record(emissive={"color": [0.0, 0.0, 0.0], "strength": 1.0})))

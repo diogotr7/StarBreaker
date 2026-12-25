@@ -556,6 +556,9 @@ Each `children[]` entry (`scene_instance_json`) carries:
   closest first. With no such node the child hangs on its parent part (the last
   earlier entry named `parent_entity_name`), or on the package root for a child
   of the ship. `scene.blend` and the add-on both do this (WOR-3512, WOR-3543).
+  A child of `item_type` `Missile` that would hang on its parent part with zero
+  `offset_position` and `offset_rotation` has no known place: both keep it in the
+  scene, hidden, and log the rack and the port (WOR-3680). The entry stays here.
 - the exporter-resolved transform: `source_transform_basis`,
   `local_transform_sc`, `resolved_no_rotation` (see
   [Transform Fields](#transform-fields))
@@ -582,6 +585,19 @@ split. No other material changes. (`decal_normals.rs`)
 
 ### Decal offset in the mesh `.blend`
 
+**Lamps that blend** (WOR-3725): the game draws a glow card (an `Illum` that glows, is no
+decal, and is additive or has an opacity below 1) after the decals. Where relief of the
+same object lies under it within 5 mm, and no other surface lies within 5 mm over a quarter
+or more of it (WOR-3768; before, over any of it), the
+whole connected card is in the decal group below with weight 1, and a decal in its plane
+goes one step down. The relief then stays under it, as authored.
+
+**Lamps under relief** (WOR-3768): the game draws such a card also over relief that crosses
+it or lies above it. The exported card is therefore moved along its normals, as a whole, to
+0.1 mm over the highest relief of the same object above it. Its position then differs from the
+game file by up to 15 mm. A card that needs more keeps its place, as does one with a surface of
+any object over a quarter or more of it, up to 5 mm over its new place.
+
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
 `StarBreaker Decal Offset` Displace modifier lifts them off the surface (5 mm
 at weight 1). A `MeshDecal` with no projection flag (`VERTDATA`, `DECAL`,
@@ -597,8 +613,9 @@ sheets of the Zeus). A sheet is a connected set of faces of one material and
 goes down as a whole. No sheet is raised.
 
 `scene.blend` sets its own strength on each object (also in
-`starbreaker_decal_offset_strength`). The hull gets 5 mm, or 1 mm when the
-longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).
+`starbreaker_decal_offset_strength`). The hull gets 5 mm, or 2 mm when the
+longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
+WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
 ### scene.blend armatures
@@ -959,7 +976,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   closed loop stays triangles. A light (an opaque `Illum` that glows) whose
   closed border lies inside one face meets no edge of it; that face is first cut
   in two through the middle of the light, so the border then cuts the light out
-  and a copy of the surface beside it does not hide it (WOR-3643).
+  and a copy of the surface beside it does not hide it (WOR-3643). A light that
+  blends (a glow card: additive, or an opacity below 1) is no host, but its
+  border cuts a relief face too, so a relief part lies over the light or beside
+  it, not both (WOR-3725).
 - **Binding.** Per mesh object (per NMC node mesh in a hierarchy asset), each
   POM decal part takes the host triangle straight under it, as the add-on
   does. A part is the triangles the cut wrote for one polygon (a cut part, or
@@ -1002,17 +1022,22 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   `TexSlot1` alpha is at least one half, and only when most of its visible
   texels are nearly opaque (dirt streaks are not); a decal with no `TexSlot1`
   file, or a `TexMod` on it, does not count. A stencil decal that names
-  `$TintPaletteDecal` (a ship name, an emblem) counts on its whole card
-  (WOR-3494): packages and paints with other palettes share the mesh asset, so
-  the split does not read the texture of one palette. The faces of a relief-only
+  `$TintPaletteDecal` (a ship name, an emblem) counts where the decal texture
+  of at least one palette of the ship has a colour channel of at least one half
+  (WOR-3692): paints with other palettes share the mesh asset, so no single
+  palette decides. The palettes are those of the ship, of its paints and of its
+  parts, and the defaults of its materials (`paint_art.rs`). The decal counts on
+  its whole card (WOR-3494) where they are not known (a part with a material file
+  that is not the ship's own, an interior placement), where a texture does not
+  read, and where `StencilTiling` is not 1. The faces of a relief-only
   POM decal (MeshDecal, or Illum since WOR-3528) that join at a corner position and UV are one stamp. When the
   stamp covers (by its own `TexSlot1` alpha) such paint of the same mesh object,
   more than 0.005 mm below it and less than 1 mm under the host surface (5 mm, the
   lift above, where the host lies above the relief face; WOR-3532), on 3 % or
   more of its covered area, the whole stamp binds nothing: it keeps its slot,
   and the importer multiplies it over what is below. A light (an `Illum` that
-  glows, opaque or a colour decal) counts as such paint. An opaque one is not
-  lifted: it counts only where it lies over the host surface, and up to 5 mm
+  glows: opaque, blended (WOR-3725) or a colour decal) counts as such paint. One
+  that is no decal is not lifted (but see "Lamps that blend"): it counts only where it lies over the host surface, and up to 5 mm
   above the relief face, because the lift moves the relief over it. One that is
   the host surface itself does not count: the copy glows too. In an
   asset written as one object per node, the paint and lights of the other nodes
@@ -1031,7 +1056,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 - **Native library paths.** Decomposed entity libraries put a versioned
   material layout ID before the LOD suffix. The ID covers the full source
   material path, the ordered authored slots, hidden-face policy, and
-  decal and host-cut inputs. A library for an interior placement also has
+  decal and host-cut inputs, with the palette decal textures of the ship where
+  the split reads them (WOR-3692). A library for an interior placement also has
   its own identity because its mesh is written in a different space.
   Consume the exact `mesh_asset` in the scene manifest. CHF character
   outfit paths follow the separate character catalogue contract. Run a
@@ -1064,8 +1090,13 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   face that lies across another object's host border is cut along it, by the
   border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
   part binds to the host under it. A stamp whose copy would hide a light or a
-  painted marking, on any object, is not bound and keeps the multiply overlay
-  (`relief_pom_host_foreign_cover.py`, WOR-3529).
+  painted marking, on any object, is not bound and keeps the multiply overlay; so
+  is each face whose copy would close a hole with an item mounted more
+  than 5 mm down in it (another `starbreaker_attachment_instance`), but not the rest of
+  its stamp (`relief_pom_host_foreign_cover.py`, WOR-3529; what is a hole:
+  `relief_pom_host_foreign_hole.py`, WOR-3766). A face that has no host clone
+  and lies mostly over a light (also one that blends) draws nothing, because the overlay would darken
+  the glow (`relief_pom_over_light.py`, WOR-3689).
 - **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):
   written on every mesh with a POM decal face whose geometry has game vertex
   tangents, whether or not a face binds. Each corner holds its vertex's game
@@ -1076,7 +1107,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 14): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 16): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1096,10 +1127,12 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   value 12 one where the nearest surface within the lift was the host, not the top one (WOR-3636);
   value 13 one that left a light inside a relief face under a copy of the surface
   beside it, gave relief on a light a copy that did not look like it, and missed a border that
-  crosses a face just at a corner of it (WOR-3643).
+  crosses a face just at a corner of it (WOR-3643); value 14 one where a light that
+  blends did not count, and was not lifted with the relief under it (WOR-3725);
+  value 15 one where such a light was not moved over the relief above it (WOR-3768).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 14, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 16, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
