@@ -763,6 +763,23 @@ class DecalOffsetTests(unittest.TestCase):
 
         self.assertTrue(mesh_decal_pom_payload_is_control_only(payload))
 
+    def test_mesh_decal_pom_with_alpha_blend_disabled_keeps_its_own_surface(self) -> None:
+        # The metal caps on the hull of the Tyilui: Decal_POM_A_Metal (WOR-3826).
+        def payload(*tokens: str) -> dict:
+            return {
+                "shader_family": "MeshDecal",
+                "decoded_feature_flags": {
+                    "tokens": ["PARALLAX_OCCLUSION_MAPPING", *tokens],
+                    "has_decal": False,
+                    "has_stencil_map": False,
+                    "has_parallax_occlusion_mapping": True,
+                },
+                "texture_slots": [{"slot": "TexSlot1", "role": "base_color"}],
+            }
+
+        self.assertTrue(mesh_decal_pom_payload_is_control_only(payload()))
+        self.assertFalse(mesh_decal_pom_payload_is_control_only(payload("DISABLE_ALPHA_BLEND")))
+
     def test_mesh_decal_pom_payload_handles_null_tokens(self) -> None:
         # decoded_feature_flags.tokens may be explicitly null; the rule must
         # treat it as empty rather than raising TypeError while iterating.

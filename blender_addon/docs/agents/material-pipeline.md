@@ -54,6 +54,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
   A tint mask in `TexSlot6` makes a MeshDecal POM a visible decal, unless its `MtlFlags` has bit
   `0x20000000`: the gun gimbals' `component_master_01:Decal_POM` is relief-only (WOR-3325).
+  The token `DISABLE_ALPHA_BLEND` makes a MeshDecal POM a visible decal too: the game writes the
+  decal's own surface and does not blend it into the host (the metal caps of the Tyilui, WOR-3826).
   A translated Illum decal, with or without parallax (WOR-3320), is relief-only when its `MtlFlags`
   has bit `0x20000000` and it has no stencil / blend layer / tint signal
   (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). Without parallax an `Emissive` colour makes
