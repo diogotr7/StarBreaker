@@ -68,6 +68,10 @@ use crate::mtl::MtlFile;
 /// limit, so a package has the maximum of Cycles (`TRANSPARENT_MAX_BOUNCES` in the add-on).
 const TRANSPARENT_DEPTH: (&str, i32) = ("transparent_max_bounces", 1024);
 
+/// The scene property that the emission gate of each material reads: 1 in Game match, 0 in
+/// Realistic (`SCENE_GAME_MATCH_FLAG_PROP` in the add-on).
+const GAME_MATCH_FLAG: &str = "starbreaker_game_match";
+
 const DECAL_OFFSET_GROUP_NAME: &str = "starbreaker_decal_offset";
 const DECAL_OFFSET_MODIFIER_NAME: &str = "StarBreaker Decal Offset";
 /// Group weight of a plain `MeshDecal`: half the lift, so it clears the paint
@@ -1760,7 +1764,7 @@ pub fn write_decomposed_export_blend(
         hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips: &scene_clips }),
         Some(&package_files::PackageFiles::new(
-            manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
+            manifest_files.iter().chain(&other_files).chain(&blend_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
         ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref())),
     )?;
@@ -3989,6 +3993,9 @@ pub struct LinkedMeshInstance {
 fn local_mesh_properties(package_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
     let mut properties = scene_instance_properties(package_name, instance, hull_decal_lift);
     properties.extend(slot_ids::object_property(&instance.material_slots));
+    if scene_ui::is_pilot_view_only(instance) {
+        properties.push((scene_ui::PILOT_VIEW_PROPERTY.to_string(), IdPropValue::Bool(true)));
+    }
     properties
 }
 
@@ -4553,7 +4560,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let world = package.as_ref().map(|package| scene_world::SceneWorld::plan(&mut ptrs, package));
     let mut root_properties = package_root_properties(package_name);
     if let Some(world) = &world {
-        root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world));
+        let sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
+        let sampled = sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled));
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
@@ -4590,6 +4599,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         world_ptr,
         "CYCLES",
     );
+    // The lighting mode of a new scene is Realistic (`sync_game_match_flag` in the add-on).
+    let scene_idprops = allocate_idprop_blocks(&mut ptrs, vec![(GAME_MATCH_FLAG.to_string(), IdPropValue::Double(0.0))]);
+    write_ptr(&mut scene_data, ID_PROPERTIES_OFFSET, scene_idprops.as_ref().map_or(0, |properties| properties.root_ptr));
     if let Some(end) = rig::clips_end_frame(rig.map_or(&[][..], |r| r.clips)) {
         starbreaker_blend::write_i32(&mut scene_data, 1040, end); // r.efra: play every clip through
     }
@@ -5061,6 +5073,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     // SC DATA sequence — ToolSettings, ViewLayer, all LayerCollections, master_collection, CollectionChildren, Base:
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
+    if let Some(props) = &scene_idprops {
+        write_idprop_blocks(&mut out, props);
+    }
     write_block(&mut out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings_ptr, 1, &tool_settings_data);
     write_block(&mut out, b"DATA", SDNA_IDX_VIEW_LAYER, view_layer_ptr, 1, &view_layer_data);
     write_block(&mut out, b"DATA", SDNA_IDX_BASE, base_ptr, 1, &base_data);
@@ -5399,6 +5414,7 @@ mod scene_materials;
 mod scene_palettes;
 mod scene_ui;
 mod scene_world;
+mod glow_sampling;
 mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;

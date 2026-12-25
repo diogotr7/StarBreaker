@@ -80,3 +80,6 @@ The exporter writes the translated card itself (WOR-3712): `blend_assembly/holo_
 `crates/starbreaker-nodes/src/card.rs`. Change both sides, and raise the version of `holo_volumes` in
 `PACKAGE_PASSES`. The meshes of the card and the fog come from `scripts/dump_node_data.py`: run it
 again when `_card_mesh` or `_fog_mesh` changes.
+The exporter also writes the skybox world, the transparent depth and the Realistic state of
+`sync_game_match_flag` (WOR-3846): `blend_assembly/scene_world.rs`, `TRANSPARENT_DEPTH` in
+`blend_assembly.rs`, `glow_sampling.rs`. The same rule holds: change both sides and raise the version.

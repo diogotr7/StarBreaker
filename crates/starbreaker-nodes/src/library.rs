@@ -242,6 +242,11 @@ impl Image {
         self.ptr
     }
 
+    /// The one image with all channels 0, which has no file.
+    pub fn is_empty(&self) -> bool {
+        self.kind == ImageKind::Empty
+    }
+
     /// The graphs read the values of the file as they are.
     pub fn stored_values(&self) -> bool {
         self.kind == ImageKind::Stored

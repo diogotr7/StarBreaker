@@ -1,13 +1,15 @@
-//! Tests of what `scene.blend` says about the whole scene: the skybox world (`scene_world`) and the
-//! transparent depth.
+//! Tests of what `scene.blend` says about the whole scene: the skybox world (`scene_world`), the
+//! transparent depth, and the Realistic lighting mode (its flag and `glow_sampling`).
 
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
+use super::tests_relief_hosts::relief;
 use super::tests_scene_materials::{file, instance, package_files, record, slot, text_with, write_scene_of, GRAPH};
 use super::*;
+use crate::types::SubMesh;
 
 const SKY: &str = "Data/ObjectContainers/sky.world.exr";
 
@@ -29,7 +31,7 @@ fn sky(strength: Value) -> Value {
 
 /// The marks of a file in which the add-on has no pass to do that the exporter can do.
 pub(super) fn every_pass() -> Value {
-    json!({"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
+    json!({"fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
 }
 
 pub(super) fn passes(bytes: &[u8]) -> Value {
@@ -111,4 +113,110 @@ fn a_skybox_that_cannot_be_written_stays_for_the_add_on() {
         assert_eq!(scene_world(&bytes), "World", "{what}");
         assert_eq!(passes(&bytes).get("world"), None, "{what}");
     }
+}
+
+/// An image whose colour in column `x` is `colour(x)`.
+pub(super) fn png_of(width: u32, height: u32, colour: impl Fn(u32) -> [u8; 4]) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(width, height, |x, _| image::Rgba(colour(x))).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// The scene file of one panel that glows with `Colour`, whose left tenth is lit. The panel shows
+/// the texture up to `width`. `change` edits the files of the package.
+fn glowing_panel(width: f32, change: impl Fn(&mut Vec<ExportedFile>)) -> Vec<u8> {
+    glowing_panel_of(vec![record("leather", 1)], vec![slot("leather", 1)], width, change)
+}
+
+/// As [`glowing_panel`], for a panel with these slots. Its faces are in the first one.
+fn glowing_panel_of(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f32, change: impl Fn(&mut Vec<ExportedFile>)) -> Vec<u8> {
+    let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
+    graph["outputs"]["emission"] = json!({"op": "colour", "output": "color"});
+    let mut files = package_files(&graph.to_string(), records);
+    files.retain(|file| file.relative_path != "Data/Colour.png");
+    files.push(file("Data/Colour.png", png_of(100, 4, |x| if x < 10 { [255; 4] } else { [0, 0, 0, 255] })));
+    let submesh = SubMesh {
+        zone: None, material_name: None, material_id: 0, source_material_id: None, first_index: 0, num_indices: 6, first_vertex: 0,
+        num_vertices: 4, node_parent_index: 0,
+    };
+    let mesh = Mesh {
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+        indices: vec![0, 1, 2, 2, 3, 0],
+        uvs: Some(vec![[0.0, 0.0], [width, 0.0], [width, 1.0], [0.0, 1.0]]),
+        secondary_uvs: None, normals: None, tangents: None, colors: None,
+        submeshes: vec![submesh],
+        model_min: [0.0; 3], model_max: [1.0; 3], scaling_min: [0.0; 3], scaling_max: [1.0; 3],
+        skin: None, morph_targets: Vec::new(),
+    };
+    let asset = mesh_to_blend("panel", &mesh, &None, None, None, &[], &[]).unwrap();
+    let mesh_name = mesh_object_refs_from_blend_bytes(&asset)[0].mesh_name.clone();
+    let panel = LinkedMeshInstance { mesh_name, ..instance(slots) };
+    files.push(file(&panel.mesh_asset, asset));
+    change(&mut files);
+    write_scene_of(&PackageFiles::new(&files, None, None, None), &[panel])
+}
+
+/// `NONE` of Cycles is 0. A material with `AUTO` has no setting.
+#[test]
+fn a_mostly_dark_glow_is_no_mesh_light() {
+    for (width, sampling) in [(0.1, None), (1.0, Some(0))] {
+        let bytes = glowing_panel(width, |_| {});
+        assert_eq!(number(&bytes, "emission_sampling"), sampling, "the panel shows {width} of the texture");
+        assert_eq!(passes(&bytes), every_pass());
+    }
+    let blend = glowing_panel(1.0, |_| {});
+    let blend = BlendFile::parse(&blend).unwrap();
+    let material = blend.ids(b"MA").find(|material| material.id_name() == "seat:leather").unwrap();
+    let settings = blend.block(ptr_at(material.data, layout("Material").offset("id.system_properties"))).unwrap();
+    let groups = blend.list(settings.data, layout("IDProperty").offset("data.group"));
+    assert_eq!(groups.iter().map(|group| cstr(group.data, layout("IDProperty").offset("name"), 64)).collect::<Vec<_>>(), ["cycles"]);
+}
+
+/// The copy of a host has faces of its own, so it can be a mesh light when its host is none (WOR-3845).
+#[test]
+fn a_relief_on_a_glow_has_the_sampling_of_its_own_faces() {
+    for (width, is_light) in [(0.1, true), (1.0, false)] {
+        let mut hull = record("hull", 1);
+        hull["shader_family"] = json!("HardSurface");
+        let split = BlendMaterialSlot { host_slot: Some(1), ..slot("relief", 2) };
+        let bytes = glowing_panel_of(vec![hull, relief()], vec![split, slot("hull", 1)], width, |_| {});
+        let blend = BlendFile::parse(&bytes).unwrap();
+        let is_sampled = |start: &str| {
+            let material = blend.ids(b"MA").find(|material| material.id_name().starts_with(start)).expect(start);
+            ptr_at(material.data, layout("Material").offset("id.system_properties")) == 0
+        };
+        assert_eq!(is_sampled("seat:relief__host_relief_"), is_light, "the panel shows {width} of the texture");
+        assert!(!is_sampled("seat:hull"), "it has no faces");
+        assert_eq!(passes(&bytes), every_pass());
+    }
+}
+
+#[test]
+fn a_glow_that_cannot_be_read_leaves_the_game_match_pass_open() {
+    let replace = |path: &'static str, bytes: Vec<u8>| {
+        move |files: &mut Vec<ExportedFile>| files.iter_mut().find(|file| file.relative_path == path).unwrap().bytes = bytes.clone()
+    };
+    for bytes in [
+        glowing_panel(1.0, replace("Data/Colour.png", Vec::new())),
+        glowing_panel(1.0, replace("Data/Objects/hull.blend", Vec::new())),
+        glowing_panel(1.0, |files| files.retain(|file| file.relative_path != "Data/Objects/hull.blend")),
+    ] {
+        assert_eq!(number(&bytes, "emission_sampling"), None);
+        let mut others = every_pass();
+        others.as_object_mut().unwrap().remove("game_match");
+        assert_eq!(passes(&bytes), others);
+    }
+}
+
+/// The emission gate of each material reads it at render time.
+#[test]
+fn a_scene_opens_in_the_realistic_lighting_mode() {
+    let bytes = scene_with(None, Vec::new());
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let properties = blend.block(ptr_at(only(&blend, b"SC").data, layout("Scene").offset("id.properties"))).expect("the scene has properties");
+    let property = |field: &str| layout("IDProperty").offset(field);
+    let [flag] = blend.list(properties.data, property("data.group"))[..] else { panic!("one property") };
+    assert_eq!(cstr(flag.data, property("name"), 64), "starbreaker_game_match");
+    const IDP_DOUBLE: u8 = 8;
+    assert_eq!((flag.data[property("type")], &flag.data[property("data.val")..][..8]), (IDP_DOUBLE, &0f64.to_le_bytes()[..]));
 }

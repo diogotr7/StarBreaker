@@ -102,6 +102,7 @@ impl SceneMaterials {
             cull_back: source.cull_back,
             blended: source.blended,
             properties: Properties::new(ptrs, properties),
+            cycles: Properties::default(),
             role: Role::Other,
             counted: Counted::No,
         };

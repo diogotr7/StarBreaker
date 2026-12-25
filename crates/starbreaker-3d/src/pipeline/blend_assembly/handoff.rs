@@ -16,16 +16,19 @@ const READY_SCHEMA: u32 = 1;
 const HOLO_VOLUMES: (&str, u32) = ("holo_volumes", 1);
 const FOG_VOLUMES: (&str, u32) = ("fog_volumes", 1);
 const SKIN_MEDIA: (&str, u32) = ("skin_media", 1);
+const GAME_MATCH: (&str, u32) = ("game_match", 1);
 const WORLD: (&str, u32) = ("world", 1);
 /// Each scene file has it (`TRANSPARENT_DEPTH` in `blend_assembly.rs`).
 const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 
 /// The marks and the reports of the finished work. `holo` is `None` when the add-on makes the
-/// holograms, and `skin_media` has no mark when the add-on makes one of its media, and `world` none
-/// when the add-on makes the skybox. The caller does not call it for a package whose files cannot be
-/// read: the add-on opens a file with no mark as an old one.
+/// holograms, `skin_media` has no mark when the add-on makes one of its media, and `world` none
+/// when the add-on makes the skybox. `glows_sampled`: each glow has its emission sampling, the last
+/// part of the Game match pass for the Realistic mode. The caller does not call it for a package
+/// whose files cannot be read: the add-on opens a file with no mark as an old one.
 pub(super) fn root_properties(
     materials: &SceneMaterials, fog: &FogVolumes, holo: Option<&HoloVolumes>, skin_media: &SkinMedia, world: &SceneWorld,
+    glows_sampled: bool,
 ) -> Vec<(String, IdPropValue)> {
     let cards = holo.map_or(0, |holo| holo.objects.len());
     let has_materials = !materials.is_empty() || cards > 0;
@@ -33,6 +36,7 @@ pub(super) fn root_properties(
         Some(FOG_VOLUMES),
         holo.map(|_| HOLO_VOLUMES),
         skin_media.is_finished().then_some(SKIN_MEDIA),
+        glows_sampled.then_some(GAME_MATCH),
         world.is_finished().then_some(WORLD),
         Some(TRANSPARENT_DEPTH),
     ];

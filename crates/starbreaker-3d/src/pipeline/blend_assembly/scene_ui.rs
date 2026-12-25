@@ -2,7 +2,8 @@
 //!
 //! The port of `_ui_binding_for_object` and `_object_can_show_ui` in the add-on's
 //! `importer/orchestration.py`. [`MaterialUi::new`] says what of it changes the look of one
-//! record, and is a part of the key of a finished material.
+//! record, and is a part of the key of a finished material. [`is_pilot_view_only`] says which
+//! objects Game match hides.
 
 use std::collections::HashSet;
 
@@ -11,6 +12,13 @@ use serde_json::{Map, Value};
 use super::material_template::template;
 use super::LinkedMeshInstance;
 use crate::shader_graph::missing_data::UI_SIDECAR_FIELD;
+
+/// The mark of an object that Game match hides from the render (`PROP_UI_PILOT_VIEW_ONLY` in the
+/// add-on).
+pub(super) const PILOT_VIEW_PROPERTY: &str = "starbreaker_ui_pilot_view_only";
+/// `PILOT_VIEW_OWNER_TAGS` in the add-on's `constants.py`: the engine shows a UI with this owner
+/// tag only from the pilot's seat.
+const PILOT_VIEW_OWNER_TAG: &str = "Vehicle";
 
 /// The UI of one object.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,9 +57,29 @@ fn sidecar(instance: &LinkedMeshInstance) -> &str {
     instance.material_sidecar.as_deref().unwrap_or_default()
 }
 
-/// The picture of the binding that belongs to the object: the one for a helper with the name
-/// of the object, its parent or an ancestor, else the first one for no helper, else the only one.
+/// The picture of the binding that belongs to the object.
 fn picture(instance: &LinkedMeshInstance) -> Option<&str> {
+    filled(binding(instance)?, "generated_image_path")
+}
+
+pub(super) fn has_pilot_view_owner<'t>(mut tags: impl Iterator<Item = &'t str>) -> bool {
+    tags.any(|tag| tag == PILOT_VIEW_OWNER_TAG)
+}
+
+/// The UI of the object shows only from the pilot's seat. The add-on marks an object with
+/// [`ObjectUi::OfSameMesh`], and it gives an object with no sidecar no mark.
+pub(super) fn is_pilot_view_only(instance: &LinkedMeshInstance) -> bool {
+    let tags = binding(instance).and_then(|binding| binding.get("owner_visibility_tags")).and_then(Value::as_array);
+    instance.material_sidecar.is_some() && has_pilot_view_owner(tags.into_iter().flatten().filter_map(Value::as_str))
+}
+
+fn filled<'a>(binding: &'a Value, field: &str) -> Option<&'a str> {
+    binding.get(field).and_then(Value::as_str).filter(|text| !text.is_empty())
+}
+
+/// The binding with a picture that belongs to the object: the one for a helper with the name
+/// of the object, its parent or an ancestor, else the first one for no helper, else the only one.
+fn binding(instance: &LinkedMeshInstance) -> Option<&Value> {
     let is_source = |helper: &str| {
         helper == instance.source_object_name
             || instance.source_parent_name.as_deref() == Some(helper)
@@ -59,12 +87,13 @@ fn picture(instance: &LinkedMeshInstance) -> Option<&str> {
     };
     let (mut for_no_helper, mut for_helpers) = (None, Vec::new());
     for binding in &instance.ui_bindings {
-        let text = |field: &str| binding.get(field).and_then(Value::as_str).filter(|text| !text.is_empty());
-        let Some(image) = text("generated_image_path") else { continue };
-        match text("helper_name") {
-            Some(helper) if is_source(helper) => return Some(image),
-            Some(_) => for_helpers.push(image),
-            None => for_no_helper = for_no_helper.or(Some(image)),
+        if filled(binding, "generated_image_path").is_none() {
+            continue;
+        }
+        match filled(binding, "helper_name") {
+            Some(helper) if is_source(helper) => return Some(binding),
+            Some(_) => for_helpers.push(binding),
+            None => for_no_helper = for_no_helper.or(Some(binding)),
         }
     }
     for_no_helper.or(if let [only] = for_helpers[..] { Some(only) } else { None })
@@ -125,6 +154,19 @@ mod tests {
         ] {
             assert_eq!(picture(&with_ui(&bindings)), wanted, "{bindings:?}");
         }
+    }
+
+    #[test]
+    fn only_the_ui_of_the_pilot_is_marked() {
+        let own = |tags: Value| {
+            let hud = json!({"helper_name": "Screen_L", "generated_image_path": "a", "owner_visibility_tags": tags});
+            let other = json!({"helper_name": "Screen_R", "generated_image_path": "b", "owner_visibility_tags": ["Vehicle"]});
+            LinkedMeshInstance { ui_bindings: vec![other, hud], material_sidecar: Some("own".into()), ..with_ui(&[]) }
+        };
+        assert!(is_pilot_view_only(&own(json!(["Seat", "Vehicle"]))));
+        assert!(!is_pilot_view_only(&own(json!(["Seat"]))), "the UI of another helper is not of this object");
+        assert!(!is_pilot_view_only(&own(Value::Null)));
+        assert!(!is_pilot_view_only(&LinkedMeshInstance { material_sidecar: None, ..own(json!(["Vehicle"])) }));
     }
 
     #[test]

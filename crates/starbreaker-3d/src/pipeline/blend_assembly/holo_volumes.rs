@@ -21,12 +21,10 @@ use super::package_files::Package;
 use super::scene_library_blend_path;
 use super::material_source::CardSource;
 use super::scene_materials::SceneMaterials;
+use super::scene_ui::{has_pilot_view_owner, PILOT_VIEW_PROPERTY};
 use crate::error::Error;
 
 const SPHERE3D: &str = "Sphere3D";
-/// `PILOT_VIEW_OWNER_TAGS` in the add-on's `constants.py`: the engine shows a UI with this owner
-/// tag only from the pilot's seat.
-const PILOT_VIEW_OWNER_TAG: &str = "Vehicle";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// The `gAMA` chunk that the exporter writes for linear values (1.0).
 const GAMMA_ONE: u32 = 100_000;
@@ -47,6 +45,8 @@ pub(super) struct HoloVolumes {
     pub(super) blocks: Vec<u8>,
     /// The address of each object, and whether it is in the interior collection.
     pub(super) objects: Vec<(u64, bool)>,
+    /// A glow of a card has no emission sampling: only the add-on can read its picture.
+    pub(super) has_unknown_glow: bool,
 }
 
 #[derive(Deserialize)]
@@ -113,13 +113,17 @@ impl HoloVolumes {
                 color_space: card.image.color_space,
                 card_id: &card.helper_name,
             };
-            let material = materials.card(ptrs, package, &card.source, canvas).map_err(Error::Other)?;
+            let mut material = materials.card(ptrs, package, &card.source, canvas).map_err(Error::Other)?;
+            if let Err(reason) = materials.sample_card(ptrs, package, &mut material) {
+                log::info!("[blend] the add-on sets the emission sampling: {reason}");
+                made.has_unknown_glow = true;
+            }
             let material_ptr = ptrs.alloc();
             material.write(&mut made.blocks, &format!("SB Holo Volume {name}"), material_ptr)?;
             let mut properties = vec![(PROP_HOLO_VOLUME_ID.to_string(), IdPropValue::String(card.helper_name.clone()))];
             for (set, property) in [
                 (card.is_off, "starbreaker_ui_default_state_is_off"),
-                (card.pilot_view_only, "starbreaker_ui_pilot_view_only"),
+                (card.pilot_view_only, PILOT_VIEW_PROPERTY),
             ] {
                 if set {
                     properties.push((property.to_string(), IdPropValue::Bool(true)));
@@ -203,7 +207,7 @@ fn card<'a>(package: &Package, helpers: &'a [HelperEmpty<'a>], entity: &str, bin
         frame: DMat4::from_translation(DVec3::from(holo.position.unwrap_or_default())) * DMat4::from_mat3(rotation),
         source,
         is_off: binding.default_state_is_off == Some(true),
-        pilot_view_only: binding.owner_visibility_tags.iter().flatten().any(|tag| tag == PILOT_VIEW_OWNER_TAG),
+        pilot_view_only: has_pilot_view_owner(binding.owner_visibility_tags.iter().flatten().map(String::as_str)),
     }))
 }
 

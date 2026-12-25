@@ -638,8 +638,8 @@ WOR-3791, WOR-3792, WOR-3845): each translated surface, layered, relief (POM), g
 graph operations, mesh attributes, paint colours and the picture of a screen, also of a character; a decal; a
 surface that the game does not draw (NoDraw); and a record with `missing_data` and no graph.
 Not yet: a screen whose UI only another object with the same mesh has.
-The add-on sets the emission sampling of a glow on each load, also on a finished material: it follows the
-lighting mode of the scene.
+A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
+mode changes.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
@@ -662,8 +662,8 @@ that palette read. The scope is in `starbreaker_palette_scope_map` on the packag
 `starbreaker_palette_signature` on the group is `palette_group_v<n>:<SHA-256 of the palette record>`; the add-on
 makes the group again when it differs. A paint change builds all slots in the add-on.
 
-The exporter also makes the scene content of two closing passes of the add-on (WOR-3712), and marks each
-finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volumes": 1}`):
+The exporter also makes the scene content of closing passes of the add-on (WOR-3712, WOR-3846), and marks each
+finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volumes": 1, ...}`):
 
 - **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record that
   the add-on would build, with the volume material of the Realistic lighting mode. The package root has
@@ -672,6 +672,14 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
   material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
   sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the
   add-on makes them all.
+- **World** (`world`): the `skybox` world of `scene.json` as the world of the scene. No mark when the file of
+  the sky or a value is missing; the add-on then makes it.
+- **Transparent depth** (`transparent_depth`): `transparent_max_bounces` of Cycles is 1024.
+- **Game match** (`game_match`), in the state of the Realistic lighting mode, the mode of a new scene:
+  `starbreaker_game_match` on the scene is 0. A finished glow whose faces are mostly dark is no mesh light
+  (`emission_sampling` `NONE`). An object whose UI shows only from the pilot's seat has
+  `starbreaker_ui_pilot_view_only`. No mark when the exporter cannot read the texture or the faces of a glow.
+  The add-on does the pass again after a pass that it needs and that is not finished (`needs` in `PACKAGE_PASSES`).
 
 What a relief decal adds (WOR-3845). A relief decal (`_mesh_decal_pom_is_control_only` in the add-on) has no
 colour of its own:
@@ -685,7 +693,7 @@ colour of its own:
   finished decal until the add-on binds it.
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
-cards included. A file with no finished slot, fog volume or card has no mark at all.
+cards included.
 
 What a character adds (WOR-3711):
 

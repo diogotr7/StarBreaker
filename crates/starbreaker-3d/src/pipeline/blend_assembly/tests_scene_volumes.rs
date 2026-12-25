@@ -7,7 +7,7 @@ use starbreaker_blend::reader::{f32_at, i16_at, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
-use super::tests_scene_state::every_pass;
+use super::tests_scene_state::{every_pass, png_of};
 use super::tests_scene_materials::{file, finished, record, slot, text_with, GRAPH, SIDECAR, TEXTURES, VARIANT};
 use super::*;
 
@@ -46,10 +46,9 @@ fn card_record() -> Value {
     })
 }
 
-/// An image of 200 by 100 pixels, as far as a reader of its size goes.
+/// An image of 200 by 100 pixels.
 fn png() -> Vec<u8> {
-    let size = [&13u32.to_be_bytes()[..], b"IHDR", &200u32.to_be_bytes(), &100u32.to_be_bytes(), &[8, 6, 0, 0, 0], &[0; 4]].concat();
-    [b"\x89PNG\r\n\x1a\n", &size[..], &0u32.to_be_bytes(), b"IEND", &[0; 4]].concat()
+    png_of(200, 100, |_| [255; 4])
 }
 
 /// One entity in the room `cabin`, with the helper of the radar and a leather seat.

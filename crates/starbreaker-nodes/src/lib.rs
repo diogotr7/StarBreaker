@@ -5,6 +5,7 @@
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`fog_tree`]: the material of a fog volume.
+//! - [`Glows`]: the textures that a glow reads.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
@@ -32,6 +33,7 @@ mod emit;
 mod fixed;
 mod fixed_material;
 mod fog;
+mod glow;
 mod group_copy;
 mod layout;
 mod library;
@@ -53,6 +55,7 @@ pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
 pub use fog::{fog_tree, FogMedium, FogShape};
+pub use glow::{GlowTexture, Glows};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::DecalSurface;

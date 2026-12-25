@@ -8,7 +8,7 @@ use super::*;
 const POM: &str = "PARALLAX_OCCLUSION_MAPPING";
 
 /// A `MeshDecal` with parallax and no colour of its own.
-fn relief() -> Value {
+pub(super) fn relief() -> Value {
     let mut relief = record("relief", 2);
     relief["shader_family"] = json!("MeshDecal");
     relief["texture_slots"] = json!([{"slot": "TexSlot1", "role": "base_color"}]);

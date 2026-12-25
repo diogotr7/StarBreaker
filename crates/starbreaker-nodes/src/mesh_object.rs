@@ -70,6 +70,20 @@ fn mesh_objects() -> &'static MeshObjects {
 }
 
 impl Shape {
+    /// The UV of the corners of each triangle. Empty for a shape with no UV layer.
+    pub fn uv_triangles(self) -> Vec<[[f32; 2]; 3]> {
+        let shape = self.data();
+        let Some(layer) = shape.attributes.get("UVMap") else { return Vec::new() };
+        let corner = |corner: usize| [0, 1].map(|axis| layer.values[corner][axis].as_f64().expect("a UV is two numbers") as f32);
+        let mut first = 0;
+        let mut triangles = Vec::new();
+        for face in &shape.faces {
+            triangles.extend((first + 1..first + face.len() - 1).map(|second| [first, second, second + 1].map(corner)));
+            first += face.len();
+        }
+        triangles
+    }
+
     fn data(self) -> &'static ShapeData {
         let name = match self {
             Self::FogBox => "fog_box",
