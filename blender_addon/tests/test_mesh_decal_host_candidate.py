@@ -6,7 +6,8 @@ never gets the decal. When the nearest face to a relief-only POM decal face was 
 the decal face got a clone of the glass material and drew as glass (triangles at the panel
 corners of the Aurora Mk2 hull). An opaque Illum surface writes the G-buffer, so it is a
 host, by the exporter's rule (``SubMaterial::draws_blended``, WOR-3172, WOR-3174); one that
-blends with what is behind it is not. Stub suite (no Blender).
+blends with what is behind it is not. A material the add-on hides (NoDraw) draws nothing, so
+it is not a host either (WOR-3705). Stub suite (no Blender).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import unittest
 
 import test_translated  # noqa: F401  (installs the bpy stub)
 
-from starbreaker_addon.runtime.constants import PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON
+from starbreaker_addon.runtime.constants import PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON, PROP_TEMPLATE_KEY
 from starbreaker_addon.runtime.importer.builders import BuildersMixin
 from starbreaker_addon.templates import FORWARD_TRANSPARENT_FAMILIES
 
@@ -47,6 +48,18 @@ class MeshDecalHostCandidateTests(unittest.TestCase):
         for family in sorted(FORWARD_TRANSPARENT_FAMILIES):
             with self.subTest(family=family):
                 self.assertFalse(self.candidate(family))
+
+    def test_a_hidden_material_is_not_a_host(self) -> None:
+        # The template key also hides materials of other families (``templates.py``).
+        for family in ("NoDraw", "HardSurface", "Illum"):
+            with self.subTest(family=family):
+                material = _Material(f"ship:{family}", family)
+                material[PROP_TEMPLATE_KEY] = "nodraw"
+                material[PROP_SUBMATERIAL_JSON] = json.dumps({
+                    "shader_family": family,
+                    "authored_attributes": [{"name": "Opacity", "value": "1"}],
+                })
+                self.assertFalse(_Importer()._material_is_mesh_decal_host_candidate(material))
 
     def illum(self, *tokens: str, **attributes: str) -> bool:
         material = _Material("ship:Illum", "Illum")
