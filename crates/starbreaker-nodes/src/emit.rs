@@ -49,9 +49,9 @@ pub fn label(text: &str) -> String {
     text[..text.floor_char_boundary(LABEL_BYTES)].to_string()
 }
 
-/// The indices in the library of the stage groups. `textures`: the file of each texture input.
+/// The indices in the library of the stage groups. `textures`: as in [`MaterialInputs`](crate::MaterialInputs).
 pub fn stage_groups<'g>(
-    library: &mut Library, ptrs: &mut PtrAlloc, graph: &'g ShaderGraph, plan: &Plan<'g>, textures: &FxHashMap<&'g str, String>,
+    library: &mut Library, ptrs: &mut PtrAlloc, graph: &'g ShaderGraph, plan: &Plan<'g>, textures: &FxHashMap<&'g str, Option<String>>,
 ) -> Vec<usize> {
     if let Some(groups) = library.variants.get(&graph.variant_key) {
         return groups.clone();
@@ -88,7 +88,7 @@ struct Emitter<'a, 'g> {
     library: &'a mut Library,
     ptrs: &'a mut PtrAlloc,
     inputs: FxHashMap<&'g str, &'g GraphInput>,
-    textures: &'a FxHashMap<&'g str, String>,
+    textures: &'a FxHashMap<&'g str, Option<String>>,
     /// Region -> the region and its group.
     regions: FxHashMap<&'g str, (&'g Region, usize)>,
 }
@@ -159,7 +159,7 @@ struct Body<'a, 'g> {
     builder: Builder<'a>,
     library: &'a mut Library,
     inputs: &'a FxHashMap<&'g str, &'g GraphInput>,
-    textures: &'a FxHashMap<&'g str, String>,
+    textures: &'a FxHashMap<&'g str, Option<String>>,
     regions: &'a FxHashMap<&'g str, (&'g Region, usize)>,
     group_input: usize,
     group_output: usize,
@@ -472,7 +472,7 @@ impl<'g> Body<'_, 'g> {
     fn sample(&mut self, op: &'g Op, text: &str) {
         let node = self.node("ShaderNodeTexImage", text);
         let texture = self.texture(op);
-        let image = self.library.image(self.builder.ptrs, &self.textures[&*texture.name], texture);
+        let image = self.library.image(self.builder.ptrs, self.textures[&*texture.name].as_deref(), texture);
         self.builder.tree.node_mut(node).id_ptr = image;
         let uv = self.blender_uv(&op.args[0]);
         self.builder.link(uv, (node, 0));

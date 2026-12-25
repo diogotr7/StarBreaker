@@ -31,8 +31,9 @@ const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
 pub struct MaterialInputs<'a> {
     /// The value of each parameter and packed field: a number or three.
     pub values: &'a Map<String, Value>,
-    /// The file of each texture input, relative to the `.blend` file (`//...`).
-    pub textures: &'a FxHashMap<&'a str, String>,
+    /// The file of each texture input, relative to the `.blend` file (`//...`). `None`: an
+    /// image with all channels 0.
+    pub textures: &'a FxHashMap<&'a str, Option<String>>,
     /// The value of the scene's wear slider.
     pub instance_wear: f64,
     /// The engine does not draw the back faces.
@@ -136,7 +137,7 @@ impl Library {
         for sample in &plan.samples {
             let node = body.builder.add("ShaderNodeTexImage");
             let texture = body.inputs[sample.op.texture.as_deref().expect("a texture read names its texture")];
-            let image = self.image(body.builder.ptrs, &material.textures[&*texture.name], texture);
+            let image = self.image(body.builder.ptrs, material.textures[&*texture.name].as_deref(), texture);
             let stored = body.builder.tree.node_mut(node);
             stored.id_ptr = image;
             stored.label = label(sample.op.label.as_ref().unwrap_or(&texture.name));

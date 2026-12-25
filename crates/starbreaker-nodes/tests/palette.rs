@@ -40,7 +40,7 @@ fn palette(record: &Map<String, Value>) -> Palette<'_> {
 fn material(library: &mut Library, graph: &ShaderGraph, palette: Option<Palette>) -> Result<NodeTree, String> {
     assert_eq!(refusal(graph), None);
     let Value::Object(values) = json!({"Tint": [0.25, 0.5, 1.0], "Tiling": 4.0}) else { unreachable!() };
-    let textures: FxHashMap<_, _> = TEXTURES.into_iter().map(|name| (name, format!("//{name}.png"))).collect();
+    let textures: FxHashMap<_, _> = TEXTURES.into_iter().map(|name| (name, Some(format!("//{name}.png")))).collect();
     let inputs = MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false, palette };
     match inputs.missing(graph) {
         Some(reason) => Err(reason),

@@ -20,8 +20,8 @@ fn values() -> Map<String, Value> {
     values
 }
 
-fn textures() -> FxHashMap<&'static str, String> {
-    ["Mask", "Colour", "Bumps", "Table"].into_iter().map(|name| (name, format!("//../../Data/{name}.png"))).collect()
+fn textures() -> FxHashMap<&'static str, Option<String>> {
+    ["Mask", "Colour", "Bumps", "Table"].into_iter().map(|name| (name, Some(format!("//../../Data/{name}.png")))).collect()
 }
 
 fn material_tree(library: &mut Library, ptrs: &mut PtrAlloc, cull_back: bool) -> NodeTree {
@@ -181,15 +181,28 @@ fn a_full_reflectance_takes_the_lighting_group_of_a_print() {
 fn a_material_with_no_value_for_an_input_is_not_built() {
     let graph = graph();
     let (mut values, mut textures) = (values(), textures());
-    let missing = |values: &Map<String, Value>, textures: &FxHashMap<&str, String>| {
+    let missing = |values: &Map<String, Value>, textures: &FxHashMap<&str, Option<String>>| {
         MaterialInputs { values, textures, instance_wear: 0.0, cull_back: false, palette: None }.missing(&graph)
     };
     assert_eq!(missing(&values, &textures), None);
     textures.remove("Bumps");
     assert_eq!(missing(&values, &textures).as_deref(), Some("input `Bumps` has no value"));
     values.remove("Tiling");
-    textures.insert("Bumps", String::new());
+    textures.insert("Bumps", None);
     assert_eq!(missing(&values, &textures).as_deref(), Some("input `Tiling` has no value"));
+}
+
+/// One image serves each input that has none, also a colour input. The image is no file.
+#[test]
+fn an_input_with_no_image_reads_zero() {
+    let (values, mut textures, mut library) = (values(), textures(), Library::default());
+    textures.insert("Colour", None);
+    textures.insert("Mask", None);
+    let inputs = MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false, palette: None };
+    library.material_tree(&mut PtrAlloc::new(0x1000), &graph(), inputs);
+    let names: Vec<_> = library.images().iter().map(|image| (&*image.name, &*image.path, image.color_space)).collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(names.contains(&("SB Render Target No Image", "", "Non-Color")), "{names:?}");
 }
 
 /// The key of a region holds its constants, so a file must give back the same number.

@@ -116,7 +116,7 @@ fn the_groups_are_the_ones_that_the_add_on_makes() {
     let cases: Vec<Map<String, Value>> = serde_json::from_str(include_str!("../../tests/fixtures/emitted_groups.json")).unwrap();
     for case in &cases {
         let graph = parse_graph_value(case["graph"].clone()).unwrap();
-        let textures: FxHashMap<&str, String> = graph.inputs.iter().map(|input| (&*input.name, format!("//{}.png", input.name))).collect();
+        let textures: FxHashMap<&str, Option<String>> = graph.inputs.iter().map(|input| (&*input.name, Some(format!("//{}.png", input.name)))).collect();
         let mut library = Library::default();
         stage_groups(&mut library, &mut PtrAlloc::new(0x1000), &graph, &plan_graph(&graph), &textures);
         let groups = case["groups"].as_array().unwrap();

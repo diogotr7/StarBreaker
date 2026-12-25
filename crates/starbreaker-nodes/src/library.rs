@@ -11,27 +11,40 @@ use starbreaker_shadergraph::{Encoding, GraphInput};
 
 use crate::fixed;
 
+/// `Image.source` `IMA_SRC_GENERATED` with `Image.type` `IMA_TYPE_UV_TEST`: Blender makes the pixels.
+const GENERATED: (i16, i16) = (4, 2);
 /// `IMA_ALPHA_CHANNEL_PACKED`: colour and alpha are the stored values.
 const ALPHA_CHANNEL_PACKED: i8 = 2;
 /// `IMA_ALPHA_STRAIGHT`: Blender's own choice for a PNG.
 const ALPHA_STRAIGHT: i8 = 0;
 const PROP_STORED_VALUES: &str = "starbreaker_stored_values";
-
 const PROP_SOURCE_TIME: &str = "starbreaker_source_mtime_ns";
+/// The add-on finds the one image of [`ImageKind::Empty`] by this mark (`PROP_IMAGE_NO_IMAGE`).
+const PROP_NO_IMAGE: &str = "starbreaker_render_target_no_image";
+const NO_IMAGE_NAME: &str = "SB Render Target No Image";
 
-/// An image file, as the graphs read it (`_translated_image` in `importer/translated.py`) or as
-/// a palette does (`_image_node` in `importer/materials.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageKind {
+    /// A file as a graph reads it: the colour of a texel does not depend on its alpha
+    /// (`_translated_image` in `importer/translated.py`).
+    Stored,
+    /// A colour file as a palette reads it (`_image_node` in `importer/materials.py`).
+    Color,
+    /// One pixel with all channels 0: a texture input that has no image (`render_target_no_image`).
+    Empty,
+}
+
+/// An image that a node reads.
 #[derive(Debug, Clone)]
 pub struct Image {
     ptr: u64,
     tile_ptr: u64,
     properties: Option<IdPropBlocks>,
     pub name: String,
-    /// Relative to the `.blend` file (`//...`).
+    /// Relative to the `.blend` file (`//...`). Empty for the image that is no file.
     pub path: String,
     pub color_space: &'static str,
-    /// The colour of a texel does not depend on its alpha. Only a graph reads an image so.
-    stored_values: bool,
+    kind: ImageKind,
 }
 
 #[derive(Debug, Default)]
@@ -84,43 +97,50 @@ impl Library {
         })
     }
 
-    /// The datablock address of the image that `input` reads from the file `path`.
-    pub(crate) fn image(&mut self, ptrs: &mut PtrAlloc, path: &str, input: &GraphInput) -> u64 {
+    /// The datablock address of the image that `input` reads from the file `path`. `None`: no image.
+    pub(crate) fn image(&mut self, ptrs: &mut PtrAlloc, path: Option<&str>, input: &GraphInput) -> u64 {
         let color_space = if input.encoding == Some(Encoding::Srgb) { "sRGB" } else { "Non-Color" };
-        self.image_file(ptrs, path, color_space, true)
+        match path {
+            Some(path) => self.image_of(ptrs, path, color_space, ImageKind::Stored),
+            None => self.image_of(ptrs, "", "Non-Color", ImageKind::Empty),
+        }
     }
 
     /// The datablock address of a colour image with the alpha mode that Blender gives a new one.
     pub(crate) fn color_image(&mut self, ptrs: &mut PtrAlloc, path: &str, color_space: &'static str) -> u64 {
-        self.image_file(ptrs, path, color_space, false)
+        self.image_of(ptrs, path, color_space, ImageKind::Color)
     }
 
-    fn image_file(&mut self, ptrs: &mut PtrAlloc, path: &str, color_space: &'static str, stored_values: bool) -> u64 {
-        let same = |image: &&Image| image.path == path && image.color_space == color_space && image.stored_values == stored_values;
+    fn image_of(&mut self, ptrs: &mut PtrAlloc, path: &str, color_space: &'static str, kind: ImageKind) -> u64 {
+        let same = |image: &&Image| image.path == path && image.color_space == color_space && image.kind == kind;
         if let Some(image) = self.images.iter().find(same) {
             return image.ptr;
         }
         let file = path.rsplit('/').next().unwrap_or(path);
-        let wanted = if stored_values { format!("{file} (stored)") } else { file.to_string() };
+        let wanted = match kind {
+            ImageKind::Stored => format!("{file} (stored)"),
+            ImageKind::Color => file.to_string(),
+            ImageKind::Empty => NO_IMAGE_NAME.to_string(),
+        };
         let taken = |name: &str| self.images.iter().any(|image| image.name == name);
         let name = std::iter::once(wanted.clone())
             .chain((1..).map(|n| format!("{wanted}.{n:03}")))
             .find(|name| !taken(name))
             .expect("the numbers have no end");
-        // The add-on writes the time of the file: it is not final yet (`stamp_exporter_images`).
-        let property = if stored_values {
-            (PROP_STORED_VALUES.to_string(), IdPropValue::Bool(true))
-        } else {
-            (PROP_SOURCE_TIME.to_string(), IdPropValue::String(String::new()))
+        let (property, value) = match kind {
+            ImageKind::Stored => (PROP_STORED_VALUES, IdPropValue::Bool(true)),
+            // The add-on writes the time of the file: it is not final yet (`stamp_exporter_images`).
+            ImageKind::Color => (PROP_SOURCE_TIME, IdPropValue::String(String::new())),
+            ImageKind::Empty => (PROP_NO_IMAGE, IdPropValue::Bool(true)),
         };
         let image = Image {
             ptr: ptrs.alloc(),
             tile_ptr: ptrs.alloc(),
-            properties: allocate_idprop_blocks(ptrs, vec![property]),
+            properties: allocate_idprop_blocks(ptrs, vec![(property.to_string(), value)]),
             name,
             path: path.to_string(),
             color_space,
-            stored_values,
+            kind,
         };
         self.images.push(image);
         self.images[self.images.len() - 1].ptr
@@ -137,13 +157,20 @@ impl Library {
 impl Image {
     fn write(&self, out: &mut Vec<u8>) {
         let image = build_image_with_tile(&self.name, &self.path, self.tile_ptr, self.color_space);
-        Record::from_bytes("Image", image)
-            .i8("alpha_mode", if self.stored_values { ALPHA_CHANNEL_PACKED } else { ALPHA_STRAIGHT })
-            .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr))
-            .write(out, b"IM\0\0", self.ptr);
+        let mut image = Record::from_bytes("Image", image);
+        image
+            .i8("alpha_mode", if self.kind == ImageKind::Color { ALPHA_STRAIGHT } else { ALPHA_CHANNEL_PACKED })
+            .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr));
+        let mut tile = Record::from_bytes("ImageTile", build_image_tile());
+        if self.kind == ImageKind::Empty {
+            image.i16("source", GENERATED.0).i16("type", GENERATED.1);
+            // 0 of `gen_type`: one colour, `gen_color`, which stays 0.
+            tile.i32("gen_x", 1).i32("gen_y", 1).i8("gen_type", 0).i16("gen_depth", 32);
+        }
+        image.write(out, b"IM\0\0", self.ptr);
         if let Some(properties) = &self.properties {
             write_idprop_blocks(out, properties);
         }
-        Record::from_bytes("ImageTile", build_image_tile()).write(out, b"DATA", self.tile_ptr);
+        tile.write(out, b"DATA", self.tile_ptr);
     }
 }
