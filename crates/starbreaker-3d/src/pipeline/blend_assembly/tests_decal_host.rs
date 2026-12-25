@@ -1154,3 +1154,19 @@ fn a_light_with_only_a_corner_under_a_surface_is_raised_and_lifted() {
     assert!(moves(0.22), "10 % of the light");
     assert!(!moves(0.35), "60 % of the light");
 }
+
+/// WOR-3768: the normals of a card with a front and a back face on the same corners
+/// cancel out, so it has no way up and keeps its place.
+#[test]
+fn a_two_sided_light_under_relief_keeps_its_place() {
+    let (mut mesh, _) = colour_decal_scene([0.009; 3], ("Illum", ""), ("MeshDecal", POM));
+    mesh.positions[..4].iter_mut().for_each(|position| position[2] = -0.02);
+    mesh.positions[7..10].iter_mut().for_each(|position| position[2] = -0.01);
+    mesh.indices.extend([10, 12, 11]);
+    mesh.submeshes.last_mut().unwrap().num_indices = 6;
+    let mut materials = light_mtl(GLOW);
+    materials.as_mut().unwrap().materials[3].opacity = 0.19;
+    let before = mesh.positions.clone();
+    super::lamp_raise::raise_lamps(&mut mesh, &materials, None);
+    assert_eq!(mesh.positions, before);
+}

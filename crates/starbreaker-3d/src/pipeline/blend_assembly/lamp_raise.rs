@@ -77,7 +77,17 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
             }
         }
     }
-    ways.retain(|_, way| *way <= MAX_RAISE);
+    let log = |sheet: usize, way: f64, what: &str| {
+        let [x, y, z] = triangles[sheet][0];
+        log::debug!("[blend] lamp at ({x:.2}, {y:.2}, {z:.2}) {what} relief {:.2} mm above it", way * 1e3);
+    };
+    ways.retain(|&sheet, &mut way| {
+        let near = way <= MAX_RAISE;
+        if !near {
+            log(sheet, way, "is too far under");
+        }
+        near
+    });
     if ways.is_empty() {
         return;
     }
@@ -130,9 +140,11 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
         let Some(normals) = at_corner.get(&(sheet, key(point))) else { continue };
         let sum = normals.iter().fold([0.0; 3], |sum, &normal| add(sum, normal));
         let up = scale(sum, 1.0 / length(sum));
-        let facing = normals.iter().map(|&normal| dot(up, normal) / length(normal)).fold(1.0, f64::min);
-        // Not a number where the normals cancel out.
-        if facing >= MIN_CORNER_FACING {
+        let facings = normals.iter().map(|&normal| dot(up, normal) / length(normal));
+        // Each is not a number where the normals cancel out (a card with two sides),
+        // which `f64::min` would pass over.
+        if facings.clone().all(|facing| facing >= MIN_CORNER_FACING) {
+            let facing = facings.fold(1.0, f64::min);
             moved.push((vertex, sheet, add(point, scale(up, way / facing))));
         } else {
             kept.insert(sheet);
@@ -143,9 +155,7 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
             mesh.positions[vertex] = point.map(|x| x as f32);
         }
     }
-    for (sheet, way) in &ways {
-        let [x, y, z] = triangles[*sheet][0];
-        let what = if kept.contains(sheet) { "keeps its place under" } else { "goes up over" };
-        log::debug!("[blend] lamp at ({x:.2}, {y:.2}, {z:.2}) {what} relief {:.2} mm above it", way * 1e3);
+    for (&sheet, &way) in &ways {
+        log(sheet, way, if kept.contains(&sheet) { "keeps its place under" } else { "goes up over" });
     }
 }
