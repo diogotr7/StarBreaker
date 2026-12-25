@@ -27,7 +27,7 @@ fn textures() -> FxHashMap<&'static str, Option<String>> {
 fn material_tree(library: &mut Library, ptrs: &mut PtrAlloc, cull_back: bool) -> NodeTree {
     let (values, textures) = (values(), textures());
     library.material_tree(ptrs, &graph(), MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, cull_back, palette: None, slots: &FxHashMap::default(), face: None,
+        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, cull_back, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
     })
 }
 
