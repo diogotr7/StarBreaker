@@ -96,6 +96,20 @@ pub struct MaterialSetAuthoredData {
     pub child_blocks: Vec<AuthoredBlock>,
 }
 
+impl MaterialSetAuthoredData {
+    /// The authored `DefaultPalette` path, if the file names one.
+    pub(crate) fn default_palette_path(&self) -> Option<&str> {
+        let attribute = self.attributes.iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("DefaultPalette"))?;
+        Some(attribute.value.trim()).filter(|path| !default_palette_name(path).is_empty())
+    }
+}
+
+/// Lower-case record name of a `DefaultPalette` path, child and swizzle suffixes included.
+pub(crate) fn default_palette_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).trim().to_lowercase()
+}
+
 #[derive(Debug, Clone)]
 pub struct MtlFile {
     pub materials: Vec<SubMaterial>,
@@ -600,6 +614,16 @@ impl SubMaterial {
     /// copies of a blended one draw it denser.
     pub fn draws_blended(&self) -> bool {
         self.is_decal() || crate::shader_graph::pass_opacity::pass_blends(self)
+    }
+
+    /// Whether the surface surely fills each pixel it covers: it does not
+    /// blend and cannot cut pixels out (no alpha test, in a shader family
+    /// that cuts by nothing else;
+    /// [`crate::shader_graph::pass_opacity::cuts_only_by_alpha_test`]).
+    pub fn covers_every_pixel(&self) -> bool {
+        !self.draws_blended()
+            && self.alpha_test <= 0.0
+            && crate::shader_graph::pass_opacity::cuts_only_by_alpha_test(self)
     }
 
     /// Whether this material uses a glass shader family.

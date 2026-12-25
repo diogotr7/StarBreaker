@@ -111,6 +111,7 @@ def _load_orchestration() -> types.ModuleType:
 
     for submodule, class_name in {
         "builders": "BuildersMixin",
+        "glow_surfaces": "GlowSurfacesMixin",
         "decals": "DecalsMixin",
         "groups": "GroupsMixin",
         "layers": "LayersMixin",
@@ -134,6 +135,10 @@ def _load_orchestration() -> types.ModuleType:
     missing_data_stub = types.ModuleType("sb_scene_test_runtime.importer.missing_data")
     missing_data_stub.submaterial_for_ui_object = lambda submaterial: submaterial
     sys.modules["sb_scene_test_runtime.importer.missing_data"] = missing_data_stub
+
+    nodraw_faces_stub = types.ModuleType("sb_scene_test_runtime.importer.nodraw_faces")
+    nodraw_faces_stub.hide_nodraw_faces = lambda obj: None
+    sys.modules["sb_scene_test_runtime.importer.nodraw_faces"] = nodraw_faces_stub
 
     types_stub = types.ModuleType("sb_scene_test_runtime.importer.types")
     types_stub.ImportedTemplate = type("ImportedTemplate", (), {})
@@ -300,6 +305,109 @@ class InstantiateSceneInstanceTests(unittest.TestCase):
 
 
 
+class ParentPartFallbackTests(unittest.TestCase):
+    """WOR-3512: a child whose parent node does not exist hangs on its parent part."""
+
+    def _import(self, children: list[dict]) -> list[tuple[str, object, bool]]:
+        """``(entity name, parent node, keep_gltf_frame)`` per child; each entity has one
+        axis wrapper and the nodes listed in ``nodes``."""
+        from starbreaker_addon.manifest import SceneManifest
+        module = _load_orchestration()
+        module._canonical_source_name = lambda name: name
+        scene = SceneManifest.from_value({
+            "root_entity": {"entity_name": "ship", "nodes": ["hull_port"]}, "children": children, "interiors": []})
+        placed: list[tuple[str, object, bool]] = []
+
+        class _Importer(module.OrchestrationMixin):
+            def __init__(self) -> None:
+                self.package = SimpleNamespace(scene=scene, package_name="synthetic")
+                self.package_root = _FakeObject("package", None)
+                self.node_index_by_entity_name = {}
+                self.context = SimpleNamespace(scene={})
+
+            def __getattr__(self, name):  # every other step of the import does nothing
+                if name.startswith("__"):
+                    raise AttributeError(name)
+                return lambda *args, **kwargs: None
+
+            def instantiate_scene_instance(self, record, parent, parent_node=None, keep_gltf_frame=False):
+                if record.entity_name != "ship":
+                    placed.append((record.entity_name, parent_node and parent_node.name, keep_gltf_frame))
+                nodes = ["CryEngine_Z_up", *record.raw.get("nodes", [])]
+                objects = [_FakeObject(name, None) for name in nodes]
+                for obj, name in zip(objects, nodes):
+                    obj["starbreaker_source_node_name"] = name
+                    obj.name = f"{record.raw.get('label', record.entity_name)}:{name}"
+                return _FakeObject(record.entity_name, None), objects
+
+        for step in ("_advance_progress", "_emit_progress", "_start_progress", "_ensure_runtime_shared_groups",
+                     "_bake_pom_mesh_bitangent_signs", "_apply_deferred_pom_background_bias",
+                     "_flush_pending_view_layer_update", "_flush_pending_orphan_materials"):
+            setattr(_Importer, step, lambda self, *args, **kwargs: None)
+        _Importer._create_package_root = lambda self, palette_id=None: _FakeObject("package", None)
+        _Importer().import_scene(prefer_cycles=False)
+        return placed
+
+    def test_unknown_node_hangs_on_the_parent_part(self) -> None:
+        placed = self._import([
+            {"entity_name": "turret", "parent_entity_name": "ship", "parent_node_name": "hull_port"},
+            {"entity_name": "ring", "parent_entity_name": "turret", "parent_node_name": "no_such_node"},
+        ])
+        self.assertEqual(placed[1], ("ring", "turret:CryEngine_Z_up", True))
+
+    def test_known_node_and_ship_children_keep_their_parent(self) -> None:
+        placed = self._import([
+            {"entity_name": "turret", "parent_entity_name": "ship", "parent_node_name": "hull_port", "nodes": ["gun_port"]},
+            {"entity_name": "gun", "parent_entity_name": "turret", "parent_node_name": "gun_port"},
+            {"entity_name": "relay", "parent_entity_name": "ship", "parent_node_name": "no_such_node"},
+            {"entity_name": "loose", "parent_entity_name": "never_exported", "parent_node_name": "no_such_node"},
+        ])
+        self.assertEqual(placed, [("turret", "ship:hull_port", False), ("gun", "turret:gun_port", False),
+                                  ("relay", None, False), ("loose", None, False)])
+
+    def test_node_of_a_part_further_up_wins_over_the_parent_part(self) -> None:
+        # A wheel of a tread names a node of the hull; a part may also have its parent's name.
+        placed = self._import([
+            {"entity_name": "tread", "parent_entity_name": "ship", "parent_node_name": "hull_port", "nodes": ["laser_port"]},
+            {"entity_name": "wheel", "parent_entity_name": "tread", "parent_node_name": "hull_port"},
+            {"entity_name": "laser", "parent_entity_name": "tread", "parent_node_name": "laser_port"},
+            {"entity_name": "laser", "parent_entity_name": "laser", "parent_node_name": "laser_port"},
+            {"entity_name": "tip", "parent_entity_name": "laser", "parent_node_name": "no_such_node"},
+        ])
+        self.assertEqual(placed[1], ("wheel", "ship:hull_port", False))
+        self.assertEqual(placed[3], ("laser", "tread:laser_port", False))
+        self.assertEqual(placed[4], ("tip", "laser:CryEngine_Z_up", True))
+
+    def test_node_name_that_differs_only_in_case_is_found(self) -> None:
+        # WOR-3540: the ship itself, a parent part, and a node further up.
+        placed = self._import([
+            {"entity_name": "turret", "parent_entity_name": "ship", "parent_node_name": "Hull_Port", "nodes": ["gun_port"]},
+            {"entity_name": "gun", "parent_entity_name": "turret", "parent_node_name": "Gun_Port"},
+            {"entity_name": "wheel", "parent_entity_name": "turret", "parent_node_name": "HULL_PORT"},
+        ])
+        self.assertEqual(placed, [("turret", "ship:hull_port", False), ("gun", "turret:gun_port", False),
+                                  ("wheel", "ship:hull_port", False)])
+
+    def test_nodes_that_differ_only_in_case_need_the_exact_name(self) -> None:
+        placed = self._import([
+            {"entity_name": "wing", "parent_entity_name": "ship", "parent_node_name": "hull_port",
+             "nodes": ["Rudder_Left", "rudder_left"]},
+            {"entity_name": "upper", "parent_entity_name": "wing", "parent_node_name": "Rudder_Left"},
+            {"entity_name": "lower", "parent_entity_name": "wing", "parent_node_name": "rudder_left"},
+            {"entity_name": "neither", "parent_entity_name": "wing", "parent_node_name": "RUDDER_LEFT"},
+        ])
+        self.assertEqual([row[1] for row in placed[1:]],
+                         ["wing:Rudder_Left", "wing:rudder_left", "wing:CryEngine_Z_up"])
+
+    def test_two_parts_with_one_name_each_get_their_own_child(self) -> None:
+        placed = self._import([
+            {"entity_name": "head", "label": "left", "parent_entity_name": "ship", "parent_node_name": "hull_port"},
+            {"entity_name": "scraper", "parent_entity_name": "head", "parent_node_name": "no_such_node"},
+            {"entity_name": "head", "label": "right", "parent_entity_name": "ship", "parent_node_name": "hull_port"},
+            {"entity_name": "scraper", "parent_entity_name": "head", "parent_node_name": "no_such_node"},
+        ])
+        self.assertEqual([row[1] for row in placed if row[0] == "scraper"],
+                         ["left:CryEngine_Z_up", "right:CryEngine_Z_up"])
 
 
 class EntityLightImportTests(unittest.TestCase):

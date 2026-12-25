@@ -78,7 +78,7 @@ impl Scene {
         let decal = (0..self.faces.len()).filter(|&f| self.slots[f] == DECAL).collect::<Vec<_>>();
         let host = (0..self.faces.len()).filter(|&f| self.slots[f] != DECAL).collect::<Vec<_>>();
         let mut parent = (0..self.faces.len()).collect::<Vec<_>>();
-        let cuts = cut_decal_faces(&mut self.mesh, &mut self.faces, &mut parent, &decal, &host, &self.slots);
+        let cuts = cut_decal_faces(&mut self.mesh, &mut self.faces, &mut parent, &decal, &host, &self.slots, &[]);
         self.slots = parent.iter().map(|&p| self.slots[p]).collect();
         let decal = (0..self.faces.len()).filter(|&f| self.slots[f] == DECAL).map(|f| self.faces[f].clone()).collect();
         (cuts, decal)

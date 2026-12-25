@@ -14,25 +14,25 @@ use std::collections::HashMap;
 use crate::mesh_rig::MAX_INFLUENCES;
 use crate::types::Mesh;
 
-pub(super) type Vec3 = [f64; 3];
+pub(crate) type Vec3 = [f64; 3];
 
-pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-pub(super) fn dot(a: Vec3, b: Vec3) -> f64 {
+pub(crate) fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-pub(super) fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-pub(super) fn length(a: Vec3) -> f64 {
+pub(crate) fn length(a: Vec3) -> f64 {
     dot(a, a).sqrt()
 }
 
-pub(super) fn scale(a: Vec3, s: f64) -> Vec3 {
+pub(crate) fn scale(a: Vec3, s: f64) -> Vec3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 
@@ -83,7 +83,7 @@ pub(super) fn plane_basis(n: Vec3) -> (Vec3, Vec3) {
 /// normals and tangent axes are blended and normalised (the tangent's sign is
 /// the heaviest vertex's); skin weights are merged per joint, the strongest
 /// [`MAX_INFLUENCES`] kept and normalised.
-pub(super) fn blend_vertex(mesh: &mut Mesh, weights: &[(u32, f64)], position: Vec3) -> u32 {
+pub(crate) fn blend_vertex(mesh: &mut Mesh, weights: &[(u32, f64)], position: Vec3) -> u32 {
     let index = mesh.positions.len() as u32;
     mesh.positions.push(position.map(|c| c as f32));
     let blend2 = |values: &[[f32; 2]]| {

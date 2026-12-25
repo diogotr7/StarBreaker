@@ -84,6 +84,12 @@ class PaintContainerScopeTests(unittest.TestCase):
             def publish_translation_report(self):
                 return {}
 
+            def drawn_host_slots(self, package_root) -> dict:
+                return {}
+
+            def repaint_decal_copies(self, package_root, slots_before) -> None:
+                pass
+
         with (
             patch.object(sys.modules['sb_pkg_test_runtime.importer'], 'PackageImporter', Importer),
             patch.object(ops, '_load_package_from_root', return_value=package),

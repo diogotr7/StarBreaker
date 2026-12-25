@@ -322,7 +322,7 @@ fn cycles_render_settings_idprops_match_requested_defaults() {
             ("use_denoising".to_string(), 1),
             ("denoiser".to_string(), 4),         // OPENIMAGEDENOISE (F12)
             ("denoising_use_gpu".to_string(), 1),
-            ("preview_denoiser".to_string(), 2), // OPTIX (viewport)
+            ("preview_denoiser".to_string(), 4), // OPENIMAGEDENOISE (viewport)
         ]
     );
 }

@@ -85,10 +85,10 @@ fn a_uniform_texel_reads_as_the_shader_samples_it() {
     assert_eq!([srgb[0], srgb[1], srgb[3]], [1.0, 0.0, 0.2]);
     assert!((srgb[2] - 0.5029).abs() < 1e-3, "{srgb:?}");
     // A signed format: each of the 255 values comes back from the byte that
-    // the decoder makes of it (`starbreaker_dds` BC4/BC5 with `is_snorm`).
+    // the decoder makes of it (`starbreaker_dds` BC5 with `is_snorm`).
     for k in -127i32..=127 {
         let value = k as f32 / 127.0;
-        let byte = ((value * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
+        let byte = ((value * 0.5 + 0.5) * 255.0).round() as u8;
         let texel = uniform_texel(&[byte, byte, 0, 255].repeat(4), 2, false, true).unwrap();
         assert_eq!(texel, [value, value, 0.0, 1.0], "k = {k}");
     }

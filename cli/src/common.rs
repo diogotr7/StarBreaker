@@ -75,7 +75,7 @@ pub struct ExportOpts {
     /// Skip attached items (weapons, thrusters, landing gear)
     #[arg(long)]
     pub no_attachments: bool,
-    /// Skip interior geometry from socpak containers
+    /// Skip interior geometry from socpak containers (hull glows and lamps stay)
     #[arg(long)]
     pub no_interior: bool,
     /// Skip lights from interior containers
@@ -87,7 +87,7 @@ pub struct ExportOpts {
     /// Include NoDraw faces and sidecar entries in decomposed exports
     #[arg(long)]
     pub include_nodraw: bool,
-    /// Include shield helper meshes and shield attachments in exports
+    /// Include shield generators and shield controllers in exports
     #[arg(long)]
     pub include_shields: bool,
     /// Write only UI outputs and required sidecars in decomposed exports.

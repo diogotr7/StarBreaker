@@ -58,6 +58,7 @@ from ..constants import (
     PROP_IMAGE_NO_IMAGE,
     PROP_INSTANCE_GLOW_RGB,
     PROP_MATERIAL_SOURCE,
+    PROP_PALETTE_ID,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_KEY,
     PROP_TRANSLATED_CLASS,
@@ -68,7 +69,7 @@ from ..constants import (
     SCENE_TRANSLATED_PARALLAX_PROP,
 )
 from ..material_handoff import exporter_material_is_stale, with_exporter_report
-from ..shader_graph import FLOAT, SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
+from ..shader_graph import FLOAT, SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, ShaderGraph, load_graph
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
     PALETTE_ENTRY_DECALS,
@@ -90,7 +91,8 @@ from ..shader_graph_plan import (
 from .graph_emit import UV_LAYERS, ensure_graph_groups, needs_pixel_driver_refresh, set_socket_value
 from .graph_emit_mip import ensure_mip_group
 from .graph_layout import arrange
-from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
+from .specular_fresnel import is_full_reflection
+from .to_principled import PRINT_LIGHTING_TYPES, TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
 #: The exporter's binding table gives the instance wear this name, the hand-made wear group
 #: uses the same name, and the add-on controls it after import with the scene's wear slider.
@@ -151,6 +153,32 @@ class _Translation:
 
     def __init__(self, plan: GraphPlan, binding: MaterialBinding, files: dict[str, str | None]) -> None:
         self.plan, self.binding, self.files = plan, binding, files
+
+
+def _is_print(graph: ShaderGraph, binding: MaterialBinding) -> bool:
+    """Whether the material can be a print: no texture read reaches the graph's reflectance, and a colour
+    that does reach it reflects all light (WOR-3546). The print group then finds the pixels where the
+    reflection is full: a decal's reflectance can be a blend of its own colour and its wear colour.
+
+    A reflectance from a texture is an authored one (a white metal on an atlas): not a print. Chrome and
+    mirrors are prints too, with an albedo of 0: the sum adds nothing to them."""
+    if graph.lighting_type not in PRINT_LIGHTING_TYPES or "reflectance" not in graph.outputs:
+        return False
+    ops = {op.id: op for op in graph.ops}
+    seen: set[str] = set()
+    pending, colours = [graph.outputs["reflectance"]], []
+    while pending:
+        ref = pending.pop()
+        if ref.kind == "op" and ref.value not in seen:
+            seen.add(ref.value)
+            if ops[ref.value].texture is not None:
+                return False
+            pending += ops[ref.value].args
+        elif ref.kind == VECTOR or ref.kind == FLOAT and ref is graph.outputs["reflectance"]:
+            colours.append(ref.value)
+        elif ref.kind == "input" and data_input(graph, ref.value).value_type == VECTOR and ref.value in binding.values:
+            colours.append(binding.values[ref.value])
+    return any(is_full_reflection(colour) for colour in colours)
 
 
 def _uses_instance_wear(plan: GraphPlan) -> bool:
@@ -272,6 +300,10 @@ class TranslatedMixin(MissingDataMixin):
             # As its build (importer/material_build.py): no graph, no report entry. A
             # material whose plan is no longer nodraw is rebuilt by its template key.
             return False
+        if palette is not None and material.get(PROP_PALETTE_ID) != palette.id:
+            # A colour-only paint recoloured it in place: its identity is still the one of
+            # the palette it was built with (WOR-3588).
+            return True
         translation = self._translation_for(material.name, submaterial, palette)
         if hidden_when_untranslated(submaterial, translation is not None):
             # Built as NoDraw, with no report entry (importer/material_build.py).
@@ -467,7 +499,7 @@ class TranslatedMixin(MissingDataMixin):
             if sample.level is not None:
                 connect(sample.level, sample_nodes[sample.op.id].inputs[1], FLOAT)
         lighting = nodes.new("ShaderNodeGroup")
-        lighting.node_tree = ensure_to_principled_group(graph.lighting_type)
+        lighting.node_tree = ensure_to_principled_group(graph.lighting_type, _is_print(graph, binding))
         compat_class = COMPAT_LIGHTING_TYPES.get(graph.lighting_type)
         if compat_class is not None:
             lighting.label = COMPAT_NODE_LABEL

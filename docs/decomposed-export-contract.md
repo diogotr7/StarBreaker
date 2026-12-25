@@ -529,7 +529,10 @@ assets (`decomposed_physics.rs`):
     `dependentTasks`. Only the root entity's own states are read.
   `null` stands for an absent struct or field.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
-  `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
+  `texture_mip`, `include_attachments`, `include_interior`, `include_lights`.
+  With `include_interior = false`, `interiors[]` still lists the exterior
+  containers (hull glows and lamps): those with a light group the crew can
+  switch and with no area shape or environment probe
 - `children[]`: one scene instance per attached child entity (below)
 - `interiors[]`: interior containers (below)
 - `assembly_kind` and `weapon_assembly`, only for FPS weapon packages
@@ -544,9 +547,15 @@ Each `children[]` entry (`scene_instance_json`) carries:
 - `entity_name`, `geometry_path`, `material_path`, `mesh_asset`,
   `material_sidecar`, `palette_id`
 - `item_type`: authored `SAttachableComponentParams.AttachDef.Type`, or null when absent. Consumers of older manifests must also accept an absent field; do not infer categories from entity names.
+- `thruster_anim_driver`: authored `SCItemThrusterParams.thrusterAnimDriver`, what drives the engine's nozzle animation (`ThrustWithAfterburner`, `Thrust`, `Velocity`, `ForwardOnlyVelocity`, `Nutcracker`), or null when the item has no such component. Older packages do not have the field; do not infer it from a name.
 - the attachment relationship: `parent_node_name`, `parent_entity_name`,
   `offset_position`, `offset_rotation`, `no_rotation`, `detach_direction`
-  (the port's detach direction in port-local source axes), and `port_flags`
+  (the port's detach direction in port-local source axes), and `port_flags`.
+  `parent_node_name` can name a port that has no node: the port attaches to the
+  part itself. An importer then looks for the node on the parts further up,
+  closest first. With no such node the child hangs on its parent part (the last
+  earlier entry named `parent_entity_name`), or on the package root for a child
+  of the ship. `scene.blend` and the add-on both do this (WOR-3512, WOR-3543).
 - the exporter-resolved transform: `source_transform_basis`,
   `local_transform_sc`, `resolved_no_rotation` (see
   [Transform Fields](#transform-fields))
@@ -563,6 +572,14 @@ that takes a `Turret` item, names a `deployAnim` and has `deployAnimState`
 pose. The clips are unchanged: the first frame of the deploy clip still gives
 the folded pose (WOR-3201).
 
+### Backward decal normals
+
+Some game meshes store the normals of a mirrored decal against its winding
+(WOR-3557). The loader turns the three normals, and the sign of the tangents,
+of such a decal face (`SubMaterial::is_decal`) when all three point against the
+face and none of its vertices belongs to a face that stays. Vertices are never
+split. No other material changes. (`decal_normals.rs`)
+
 ### Decal offset in the mesh `.blend`
 
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
@@ -572,6 +589,12 @@ at weight 1). A `MeshDecal` with no projection flag (`VERTDATA`, `DECAL`,
 clears a paint face at the same depth and stays below the other decals
 (WOR-3004, the Starfarer `dirt_decals`). A `MeshDecal` with `USE_DAMAGE_MAP`
 and no projection flag is not in the group.
+
+Two decal sheets of different materials that touch or cross in one plane of the
+same mesh (no gap over 0.08 mm) get different weights: the sheet of the later
+submaterial keeps its weight, the other goes down by 0.1 (WOR-3556, the two name
+sheets of the Zeus). A sheet is a connected set of faces of one material and
+goes down as a whole. No sheet is raised.
 
 `scene.blend` sets its own strength on each object (also in
 `starbreaker_decal_offset_strength`). The hull gets 5 mm, or 1 mm when the
@@ -894,6 +917,16 @@ exporter **never emits them**. They are reserved: the addon resolves MeshDecal
 `Host Tint` routing itself (and, for FPS weapons, by local spatial
 host-material matching) when they are absent, which is always today.
 
+### Decal texture coordinates from LOD1 (WOR-3616)
+
+A decal's `UVMap` holds the LOD0 coordinates of the game file, with one
+exception. In a few files a tool unwrapped a whole LOD0 node again, so its
+decals no longer lie on their stamps in the texture. At LOD 0 the exporter
+finds these decals (`pipeline/decal_lod_uvs.rs`) and writes the coordinates and
+game tangents of the LOD1 face under each of their faces. The shape is that of
+LOD0. The vertex count can grow, where LOD1 has a texture seam. No name,
+property or layer changes.
+
 ### Decal host split (WOR-2500)
 
 A relief-only POM decal face shades as the host surface under it. The mesh
@@ -902,7 +935,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
 
 - **Roles.** A POM decal slot is a MeshDecal with
   `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
-  `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
+  `PARALLAX_OCCLUSION_MAPPING`. An Illum relief decal without parallax counts as
+  one too (WOR-3538): it has `DECAL` and the `MtlFlags` bit 0x20000000, and no
+  colour art and no emissive colour (`shader_graph/relief_decal.rs`). A host slot is any other family except
   MeshDecal, GlassPBR, Hologram, HologramCIG, Shield_Holo, UIMesh and NoDraw
   (unknown families are hosts). A NoDraw surface is never drawn, so a decal
   bound to it would vanish (WOR-3239). An Illum is a host when its pass
@@ -921,7 +956,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   these triangles. The `.blend` writer joins the triangles of each part back
   into one polygon (`polygons.rs`, WOR-2582), so no needle triangle at a cut
   corner can flip under the decal offset; a part whose outline is not one
-  closed loop stays triangles.
+  closed loop stays triangles. A light (an opaque `Illum` that glows) whose
+  closed border lies inside one face meets no edge of it; that face is first cut
+  in two through the middle of the light, so the border then cuts the light out
+  and a copy of the surface beside it does not hide it (WOR-3643).
 - **Binding.** Per mesh object (per NMC node mesh in a hierarchy asset), each
   POM decal part takes the host triangle straight under it, as the add-on
   does. A part is the triangles the cut wrote for one polygon (a cut part, or
@@ -929,9 +967,22 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   carries it through the node subsets (WOR-2531). The lookup starts at the
   centre of the part's largest triangle: the first hit of a ray down that
   triangle's normal, no further than the part's size (the largest distance of a
-  corner from its first corner). A hit up the normal wins when nothing is below,
-  or when it is nearer than the one below and within 1 mm, the smallest decal
-  lift, which draws the decal over it (WOR-3323, as the add-on's WOR-3163).
+  corner from its first corner). A surface above the decal wins when nothing is
+  below, or when it is within 5 mm, the decal lift of a large hull, which draws
+  the decal over it (WOR-3323, as the add-on's WOR-3163). With more than one
+  within 5 mm the top one wins, also when another is nearer: it is the one that
+  shows, and a copy of one below would hide it (WOR-3636).
+  Objects with a 1 mm lift share the file; there a surface 1 to 5 mm above hides
+  the decal, so its host does not show. That top surface can be a narrow part
+  that crosses the decal. It wins only when its material is the surface (by this
+  same rule at each point) of at least as much of the part's area as the
+  nearest surface, below or up to 1 mm above; else the part takes that one (WOR-3532).
+  A host more than 5 mm below the centre is not under the decal there (curved
+  paint can pass over the centre just out of the lift's reach): the part then takes
+  the surface with the largest share of its area, by the same rule at each point,
+  with the triangle at the point nearest the centre. Only points where that surface
+  is within 5 mm of the part count, so a surface the decal does not lie on, such as
+  a part of the frame, does not replace the host at the centre (WOR-3553).
   A host triangle that faces away from the decal (the back of a surface) is
   not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
   pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
@@ -939,17 +990,38 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   part keeps its slot (WOR-3172). All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
   A degenerate host triangle binds nothing; the part keeps its slot.
+  So does a part whose host is a light when the copy would not look like the light on
+  more than half of the area over it: a UV more than 0.05 from the light's own (whole
+  repeats apart), or a vertex colour channel more than 0.05 of its range, if the light
+  reads vertex colours. A copy carries the values of one triangle to the corners of the part; a
+  ring that glows only along its middle would then be dark (WOR-3643).
 - **Painted markings under a relief face** (WOR-3323). A bound face is drawn as
   an opaque copy of its host, so it would hide a decal that paints its own
-  colour between the two (`decal_paint.rs`). Such a decal counts where its
+  colour between the two (`decal_paint.rs`). A relief decal is no such decal,
+  also without parallax (WOR-3538). Such a decal counts where its
   `TexSlot1` alpha is at least one half, and only when most of its visible
   texels are nearly opaque (dirt streaks are not); a decal with no `TexSlot1`
-  file, or a `TexMod` on it, does not count. The faces of a relief-only
-  MeshDecal POM that join at a corner position and UV are one stamp. When the
+  file, or a `TexMod` on it, does not count. A stencil decal that names
+  `$TintPaletteDecal` (a ship name, an emblem) counts on its whole card
+  (WOR-3494): packages and paints with other palettes share the mesh asset, so
+  the split does not read the texture of one palette. The faces of a relief-only
+  POM decal (MeshDecal, or Illum since WOR-3528) that join at a corner position and UV are one stamp. When the
   stamp covers (by its own `TexSlot1` alpha) such paint of the same mesh object,
-  more than 0.1 mm below it and less than 1 mm under the host surface, on 3 % or
+  more than 0.005 mm below it and less than 1 mm under the host surface (5 mm, the
+  lift above, where the host lies above the relief face; WOR-3532), on 3 % or
   more of its covered area, the whole stamp binds nothing: it keeps its slot,
-  and the importer multiplies it over what is below.
+  and the importer multiplies it over what is below. A light (an `Illum` that
+  glows, opaque or a colour decal) counts as such paint. An opaque one is not
+  lifted: it counts only where it lies over the host surface, and up to 5 mm
+  above the relief face, because the lift moves the relief over it. One that is
+  the host surface itself does not count: the copy glows too. In an
+  asset written as one object per node, the paint and lights of the other nodes
+  count too, in the rest pose (WOR-3597). The importer draws the copy opaque
+  wherever the relief's alpha is above 0, so over a light the relief covers
+  there. Over paint it covers from an alpha of one half, or from half the
+  strongest alpha of the stamp when that is lower: the soft rim of a strong
+  relief does not count. The 3 % holds for lights and for paint apart, and
+  also for both together where the relief's alpha is at least one half (WOR-3629).
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
   material slot, appended after the mesh's own slots in sorted pair order. The
   extra slot repeats the decal slot's material; the bound faces move to it.
@@ -991,7 +1063,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   writes the host corner layers of that face by the same rule. Before that, a
   face that lies across another object's host border is cut along it, by the
   border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
-  part binds to the host under it.
+  part binds to the host under it. A stamp whose copy would hide a light or a
+  painted marking, on any object, is not bound and keeps the multiply overlay
+  (`relief_pom_host_foreign_cover.py`, WOR-3529).
 - **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):
   written on every mesh with a POM decal face whose geometry has game vertex
   tangents, whether or not a face binds. Each corner holds its vertex's game
@@ -1002,16 +1076,30 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 4): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 14): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
   host and the closest host had no distance limit (WOR-3172); value 3 a binding
   without the two rules of WOR-3323 (painted markings under a relief face, a host
-  just above the face).
+  just above the face); value 4 one where a name from the palette did not count
+  as a painted marking (WOR-3494); value 5 a binding that left relief decals with
+  a tint mask out of the first of these rules (WOR-3402); value 6 one that left
+  Illum relief decals out of it (WOR-3528); value 7 one with a 1 mm limit, not
+  5 mm, for the host above a face and the marking under such a host, and so
+  without the area test of a host more than 1 mm above (WOR-3532); value 8 one
+  that gave Illum relief decals without parallax no host (WOR-3538); value 9 one
+  that kept a host far below the centre of a face when another surface has the
+  larger share of the face (WOR-3553); value 10 one where lights, the markings of
+  other nodes and markings 0.005 to 0.1 mm under the relief did not count (WOR-3597);
+  value 11 one where the relief counted only from an alpha of one half (WOR-3629);
+  value 12 one where the nearest surface within the lift was the host, not the top one (WOR-3636);
+  value 13 one that left a light inside a relief face under a copy of the surface
+  beside it, gave relief on a light a copy that did not look like it, and missed a border that
+  crosses a face just at a corner of it (WOR-3643).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 4, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 14, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
@@ -1044,21 +1132,40 @@ they are not persistent IDs across source builds or export-option changes.
 
 `attachment` is null for single lights, or contains the source `group`, optional
 `helper`, and optional `attachment_point` parsed from SOC `TileAttachmentParams`.
-A group that names an item port (`TileAttachmentParams@ItemPortName`) of the
-container descriptor (`<name>.xml`, `TileItemPortEntries/ItemPort`) is placed
-with its origin on that port's `interactionOffset`, which is authored in the
-frame of the entity that owns the container; the group's lights keep their
-offsets from the group origin and their orientation (the descriptor ports
-carry no usable rotation). The `.soc` position of such a group is in the same
-frame for some containers and container-local for others, so it is not used
-for placement. This applies to the containers listed directly on an entity's
+A light group stands at its `.soc` position in the frame of its container, with
+the lamps of that container. A group can also name an item port
+(`TileAttachmentParams@ItemPortName`) of the container descriptor (`<name>.xml`,
+`TileItemPortEntries/ItemPort`). The `interactionOffset` of these ports is in the
+frame of the owner entity for some containers and in an unrelated frame for
+others (12 m beside the MPUV-1T), so the ports place the groups only when they
+are proven right: they put at least one group within 1.5 cm of the hull node its
+`helper` names, and the `.soc` positions put none there (WOR-3585). Then each
+group with a port moves so that its origin is on the port; its lights keep their
+offsets from that origin and their orientation (the descriptor ports carry no
+usable rotation). When no group is within 1.5 cm of its node, not in the frame of
+the container, not in the frame of the ship and not by its port, but more than
+half of the named nodes, and at least two, are missed by one common vector longer
+than 5 cm, the lights of the container move by that vector (2.8 m on the 100i,
+38.9 m on the 890 Jump, WOR-3594). Its meshes do not move, and a light group that
+drives one of them (`geom_link_brush_key`) stays with it.
+This applies to the containers listed directly on an entity's
 `VehicleComponentParams.objectContainers`; groups in nested child containers
-and in containers of loadout children keep their `.soc` placement.
+and in containers of loadout children always keep their `.soc` placement.
 A helper-parented container's `container_transform` is relative to that
 helper (`parent_node_name` of `parent_entity_name`); the bundled GLB hangs
 the container node under the helper node, or under the owner entity node
 when the container names no helper, and falls back to the scene root with a
 warning only when neither node exists.
+A container of the root entity that names a bone but is drawn in the ship's
+frame is exported without a parent, so its `container_transform` is in the
+ship's frame. It is one when its light groups stand at their
+`EntityComponentLightGroup@helper` hull nodes without the bone, unless the bone
+is at the origin of the hull part it hangs on (WOR-3576). Then the container
+keeps its bone, but each light group that stands at the `helper` node of another
+part is placed there, in the ship's frame, with the lamps its lights drive
+(`GeomLink`): in the MPUV-1T the lights of the nose and the headlights, not those
+of the body (WOR-3595). Their positions in the container are written relative to
+the bone like the others.
 A missing or ambiguous helper leaves the light in its original container and
 emits a diagnostic; the exporter does not substitute the origin. Empty groups
 produce no fallback lights. The catalogue keeps all lights and their resolved
@@ -1630,7 +1737,8 @@ opaque with alpha 1 (WOR-2133).
   path. POM without structural colour/stencil/tint controls selects relief.
   Otherwise DIFFUSE_MAP with TexSlot1 selects the colour-sheet path; ambiguous
   combinations remain unknown. Classification follows the Blender control-only
-  POM exclusions, including DECAL_OPACITY_MAP and slots 5–8.
+  POM exclusions, including DECAL_OPACITY_MAP and slots 5–8, but a tint mask in
+  `TexSlot6` does not exclude a material with `MtlFlags` bit `0x20000000` (WOR-3402).
 - `slots`: only present inputs, referenced by their original `TexSlotN` names:
   `coverage`, `base_color` (colour sheets), `normal_gloss`, `height`, `breakup`,
   `tint_mask`, `stencil`, and `grime`. Resolve them through `texture_slots` to
@@ -1682,7 +1790,11 @@ Bundled exports, player-package `texture_png`, generated UI PNGs, and gobo PNG/E
 exports retain their existing paths. `ui_only_files` projected paths remain PNG-only.
 
 Supported sources are written as `Data/.../<stem>_TEX<mip>.dds`; sidecar
-`export_path` always names the emitted container. Unsupported sources use the
+`export_path` always names the emitted container. `<mip>` is the mip of the export,
+except for a slot with the role `stencil`: it is always written at full size
+(`_TEX0`), in either container, because the shader cuts it at a threshold and a
+smaller mip breaks thin shapes. So read the path from `export_path`; do not build
+it from the mip in the package name. Unsupported sources use the
 existing PNG conversion. Block-compressed sources also fall back to PNG when the
 selected top mip width or height is not a multiple of 4 (including 1×1, 2×2 and
 odd sizes). Smaller tail mips are allowed. Empty chains and chains exceeding
@@ -1751,14 +1863,39 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 - Shared palettes are emitted once in `Packages/<package name>/palettes.json` and referenced everywhere else by `palette_id`.
 - A palette's `finish.<channel>` has `specular` (linear RGB) and `glossiness` (the `TintEntry.glossiness` byte as a 0 to 1 fraction; 1 changes nothing). `null` means that the game data has no value: `glass` has no finish. An older exporter wrote `null` or the 0 to 255 byte for `glossiness`; the add-on reads neither as a value and reports each material that reads it (`starbreaker_palette_finish_report` on the package root).
 - Material sidecars describe palette routing, but scene instances choose the concrete shared palette.
+- The parts of a character definition (`.cdf`) that the entity lists in `MaterialAttachments` (by `AName`) use the
+  entity's material. Every other part keeps the attachment's `Material`, else its file's.
 - An attached part whose DataCore geometry sets `rootOverridePaint` always carries the
   `palette_id` of the package root when the root has one, also when the part has no
   palette of its own.
-- For packages without a root palette, an instance without its own palette can
-  use the sidecar's authored `DefaultPalette`. An interior placement uses
+- An attached part without that flag and without a palette of its own carries the
+  `palette_id` of the package root when it wears the same material file as the root
+  (full path, case ignored). On any other file `palette_id` is `null`, also when both
+  materials name the same `DefaultPalette`. It is also `null` on such a part of a
+  docked craft: it does not compare with the ship that carries the craft. The rule
+  comes from in-game pictures (WOR-3587), not from a read of the engine.
+- A wheel or tread from the vehicle's definition XML has no item of its own. It carries
+  the `palette_id` of the package root only when its material and the root's material
+  name the same `DefaultPalette`. If its material names another one, `palette_id` is
+  that palette. If it names none, `palette_id` is the record with the role
+  `no_palette_default`, also when the root's material names none either. The rule for
+  "none" comes from in-game pictures of one vehicle family (WOR-3507).
+- An attached part whose `palette_id` is `null` uses the sidecar's authored
+  `DefaultPalette`, also when the package root has a palette. An interior placement
+  does so only in a package without a root palette, and it uses
   its container palette first. Records exported solely for these defaults carry
   `"role": "material_default"` and are available by exact ID. Blender excludes
   these records from alias matching, automatic fallback and palette menus.
+- Each package has one record with `"role": "no_palette_default"`: the DataCore
+  record `TintPaletteTree.default`, read at export time. A consumer uses it for a
+  surface that has no palette of its own, from its container, from its material
+  or from the package root. Find it by `role`, not by ID or name. It is not a
+  paint, so keep it out of alias matching and palette menus. A `palette_id` can
+  also name this record; it then resolves by exact ID, and the record is still
+  there only once, with this role (it replaces `material_default`).
+  `palette_id` stays `null` where the game data has no palette. The choice of
+  record is a match to an in-game picture (WOR-3117), not a read of the GPU
+  constants. A package from an older exporter has no record with this role.
 - `Packages/<package name>/liveries.json` groups entity and material usage by shared palette identity so Blender-side tooling can switch palettes centrally.
 
 ## Shader Graphs
@@ -3401,7 +3538,7 @@ head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
   `a_carried_weapon_keeps_its_magazine_and_sight`). Its scene parent
   (`parent_entity_name`) is not always `parent`: the child loader moves the
   parts of a node with no geometry and no NMC onto that node's parent and its
-  attachment helper. A node that the loader skips (a shield) and a node with no
+  attachment helper. A node that the loader skips (a shield generator) and a node with no
   geometry have no package child: their entry has only the fields above.
   An entry with a child also has the child's `mesh_asset`, `material_sidecar`
   and placement (`parent_entity_name`, `parent_node_name`, `local_transform_sc`,

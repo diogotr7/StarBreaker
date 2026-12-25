@@ -21,8 +21,9 @@ is on in the Cycles preferences, else it falls back to the CPU without a message
   prefilter, quality and passes. Blender's viewport defaults are weaker (prefilter Fast, quality
   Balanced, albedo-only passes), so a viewport at 64 samples was blotchy where F12 was clean
   (WOR-2640). The viewport denoiser and its GPU switch are not copied: Blender's F12 default is
-  OpenImageDenoise on the CPU, which is slow in the viewport and crashes it on these scenes
-  (see the exporter, ``starbreaker-blend``). The add-on runs it when a package scene opens.
+  OpenImageDenoise on the CPU, which is slower in the viewport. An exported scene already has
+  OpenImageDenoise on the GPU there (``starbreaker-blend``). The add-on runs it when a package
+  scene opens.
   ``apply_render_rule`` leaves the viewport alone: the exposure meter applies the rule for one
   render and puts back only the F12 settings.
 """

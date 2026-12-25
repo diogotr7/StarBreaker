@@ -24,8 +24,9 @@ Light sampling: Cycles evaluates a mesh light's shader for a light sample with n
 flag, so the gate is 0 there, and the glossy hit that the gate lets through kept only its multiple
 importance weight (a rough metal reflected 0.83 of the glow). ``sync_emission_sampling`` turns
 emission sampling off on each gated material in Game match, where the glow lights nothing, so a
-reflection takes the whole glow. Realistic gets Cycles' ``AUTO`` back for a glow of one colour,
-and ``NONE`` for a texture-masked glow, which as a mesh light wasted its samples (WOR-2459).
+reflection takes the whole glow. Realistic gets Cycles' ``AUTO`` back for a glow that is evenly lit
+over its faces, and ``NONE`` for a mostly dark one, which as a mesh light wasted its samples
+(WOR-2459, WOR-3542; ``emission_evenness``).
 """
 
 from __future__ import annotations
@@ -33,11 +34,15 @@ from __future__ import annotations
 from typing import Any
 
 from ..constants import SCENE_GAME_MATCH_FLAG_PROP
+from .emission_evenness import glow_evenness
 
 
 GATE_LABEL = "Emission Gate"
 #: The node that multiplies a glow colour by the gate (``builders``, ``to_principled``).
 GATED_LABEL = "Emission Gated"
+#: A textured glow is a mesh light when at least this share of its light samples does useful work
+#: (``glow_evenness``). A choice for the noise of a render, not game data: more than half is not wasted.
+EVEN_GLOW = 0.5
 
 
 def _has_gate(tree: Any, seen: dict[Any, bool]) -> bool:
@@ -52,66 +57,66 @@ def _has_gate(tree: Any, seen: dict[Any, bool]) -> bool:
     return seen[tree]
 
 
-def _tree_has_texture(tree: Any, seen: set) -> bool:
-    """True when ``tree`` or a group in it holds an image texture."""
-    if tree is None or tree in seen:
-        return False
-    seen.add(tree)
-    return any(node.bl_idname == "ShaderNodeTexImage"
-               or (node.bl_idname == "ShaderNodeGroup" and _tree_has_texture(getattr(node, "node_tree", None), seen))
-               for node in tree.nodes)
-
-
-def _from_texture(socket: Any, groups: tuple, seen: set) -> bool:
-    """True when an image texture feeds the input ``socket``. ``groups`` are the group nodes
-    around the socket's tree, outermost first: a Group Input leads to their input of that name."""
+def _textures(socket: Any, groups: tuple, seen: set) -> set:
+    """The ``(image, output socket name)`` pairs that feed the input ``socket``. ``groups`` are the
+    group nodes around the socket's tree, outermost first: a Group Input leads to their input of
+    that name, a group node to its Group Output."""
+    found: set = set()
     for link in socket.links:
-        node = link.from_node
-        if (node, groups) in seen:
+        node, name = link.from_node, link.from_socket.name
+        if (node, name, groups) in seen:
             continue
-        seen.add((node, groups))
+        seen.add((node, name, groups))
         if node.bl_idname == "ShaderNodeTexImage":
-            return True
-        if node.bl_idname == "NodeGroupInput":
-            outer = groups[-1].inputs.get(link.from_socket.name) if groups else None
-            if outer is not None and _from_texture(outer, groups[:-1], seen):
-                return True
+            found.add((node.image, name))
             continue
-        if node.bl_idname == "ShaderNodeGroup" and _tree_has_texture(getattr(node, "node_tree", None), set()):
-            return True
-        if any(_from_texture(entry, groups, seen) for entry in node.inputs):
-            return True
-    return False
+        inner = groups
+        if node.bl_idname == "NodeGroupInput":
+            entries, inner = [groups[-1].inputs.get(name)] if groups else [], groups[:-1]
+        elif node.bl_idname == "ShaderNodeGroup":
+            tree = getattr(node, "node_tree", None)
+            entries = [out.inputs.get(name) for out in tree.nodes if out.bl_idname == "NodeGroupOutput"] if tree else []
+            inner = (*groups, node)
+        else:
+            entries = node.inputs
+        for entry in entries:
+            if entry is not None:
+                found |= _textures(entry, inner, seen)
+    return found
 
 
-def _textured_glow(tree: Any, groups: tuple = ()) -> bool:
-    """True when an image texture gives the colour of a gated glow in ``tree`` or a group in it."""
+def _glow_textures(tree: Any, groups: tuple = ()) -> set:
+    """The image textures that give the colour of the gated glows in ``tree`` and the groups in it."""
+    found: set = set()
     for node in tree.nodes:
-        if node.label == GATED_LABEL and _from_texture(node.inputs[0], groups, set()):
-            return True
+        if node.label == GATED_LABEL:
+            found |= _textures(node.inputs[0], groups, set())
         inner = getattr(node, "node_tree", None) if node.bl_idname == "ShaderNodeGroup" else None
-        if inner is not None and node not in groups and _textured_glow(inner, (*groups, node)):
-            return True
-    return False
+        if inner is not None and node not in groups:
+            found |= _glow_textures(inner, (*groups, node))
+    return found
 
 
-def sync_emission_sampling(materials: Any, game_match: bool) -> int:
+def sync_emission_sampling(materials: Any, game_match: bool, objects: Any = ()) -> int:
     """Emission sampling of each gated material. Returns the count.
 
-    Game match: ``NONE`` (the glow lights nothing). Realistic: ``AUTO`` for a glow of one colour
-    and ``NONE`` for a glow whose colour comes from a texture (WOR-2459). Cycles picks the point of a
-    mesh light by area, not by texel, so a texture-masked glow (a lit panel or label, mostly dark
-    texels) spent its light samples on dark texels: in the Clipper cockpit, 76 such glows were the
-    panels' blotches. Without light sampling the glow still lights the scene through the rays that
-    hit it (the estimate stays unbiased: same panel mean, noise 0.95 -> 0.55 of it).
+    Game match: ``NONE`` (the glow lights nothing). Realistic: ``AUTO`` for a glow of one colour and
+    for a textured glow that is evenly lit over its faces in ``objects`` (``EVEN_GLOW``), else
+    ``NONE``. Cycles picks the point of a mesh light by area, not by texel, so a lit panel or label
+    of mostly dark texels spent its light samples on dark texels: in the Clipper cockpit, 76 such
+    glows were the panels' blotches (WOR-2459). Without light sampling the glow still lights the
+    scene through the rays that hit it (unbiased), but a small strong lamp is then met by a few
+    chance rays, each a white pixel on the paint next to it (Lynx roof lamps, WOR-3542).
 
     This writes over any value set by hand on a gated material: a per-material sampling choice
     added later must be kept here, or it is lost at each mode switch.
     """
     seen: dict[Any, bool] = {}
     gated = [m for m in materials if getattr(m, "node_tree", None) is not None and _has_gate(m.node_tree, seen)]
+    textures = {} if game_match else {m: found for m in gated if (found := _glow_textures(m.node_tree))}
+    share = glow_evenness(textures, objects)
     for material in gated:
-        sampled = not game_match and not _textured_glow(material.node_tree)
+        sampled = not game_match and share.get(material, 1.0) >= EVEN_GLOW
         material.cycles.emission_sampling = "AUTO" if sampled else "NONE"
     return len(gated)
 

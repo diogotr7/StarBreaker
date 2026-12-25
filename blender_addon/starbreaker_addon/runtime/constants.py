@@ -49,6 +49,8 @@ PROP_MISSING_ASSET = "starbreaker_missing_asset"
 PROP_SURFACE_SHADER_MODE = "starbreaker_surface_shader_mode"
 PROP_DECAL_HOST_CHANNEL = "starbreaker_decal_host_channel"
 PROP_DECAL_HOST_RGB = "starbreaker_decal_host_rgb"
+# On a decal clone made for one host material: the name of that material.
+PROP_DECAL_HOST_MATERIAL_NAME = "starbreaker_decal_host_material_name"
 # Mesh property the exporter writes on a mesh with a POM decal face: the host slot of
 # each split decal slot, -1 for every other slot (export contract, "Decal host split").
 PROP_DECAL_HOST_SLOTS = "starbreaker_decal_host_slots"
@@ -405,3 +407,5 @@ SKIN_TRANSMITTANCE_SCALE_GAIN = 4.0
 # this Geometry Nodes modifier and draws the others (runtime/skin_medium.py, WOR-2292).
 SKIN_MEDIUM_MODIFIER = "StarBreaker Skin Medium"
 PROP_SKIN_MEDIUM_HOST = "starbreaker_skin_medium_host"  # on a source: the host's name
+# Deletes the faces of NoDraw slots at evaluation (runtime/importer/nodraw_faces.py, WOR-3495).
+NODRAW_FACES_MODIFIER = "StarBreaker NoDraw Faces"

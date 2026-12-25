@@ -6,9 +6,16 @@ from .manifest import LiveryRecord, PackageBundle, PaletteRecord, SceneInstanceR
 from .templates import material_palette_channels
 
 
-# The palette of last resort (``default_palette_id``). It is no ship's paint, so it is
-# never an alias: its one word is in every ``*_default`` id (WOR-3277).
-_FALLBACK_PALETTE_ID = "palette/default"
+# The game's neutral palette. A package from before the ``no_palette_default`` role can
+# hold it with no role. It is no ship's paint, so it is never an alias: its one word is
+# in every ``*_default`` id (WOR-3277).
+_NEUTRAL_PALETTE_ID = "palette/default"
+
+# The exporter's record for a surface with no palette (WOR-3118).
+_NO_PALETTE_ROLE = "no_palette_default"
+
+# Records that are no paint: available by exact id, never in a menu or an alias match.
+_EXACT_ID_ONLY_ROLES = frozenset({"material_default", _NO_PALETTE_ROLE})
 
 
 def _palette_id_candidates(palette_id: str | None) -> tuple[str, ...]:
@@ -111,7 +118,7 @@ def _resolve_palette_alias(package: PackageBundle, candidate: str | None) -> str
         return None
     matches: list[tuple[tuple[int, int, int, str], str]] = []
     for palette in package.palettes.values():
-        if palette.id == _FALLBACK_PALETTE_ID or is_material_default(palette):
+        if palette.id == _NEUTRAL_PALETTE_ID or is_exact_id_only(palette):
             continue
         score = _palette_alias_match_score(candidate, palette)
         if score is not None:
@@ -122,13 +129,19 @@ def _resolve_palette_alias(package: PackageBundle, candidate: str | None) -> str
     return matches[0][1]
 
 
-def is_material_default(palette: PaletteRecord) -> bool:
-    return palette.raw.get("role") == "material_default"
+def is_exact_id_only(palette: PaletteRecord) -> bool:
+    return palette.raw.get("role") in _EXACT_ID_ONLY_ROLES
+
+
+def is_no_palette_id(package: PackageBundle, palette_id: str | None) -> bool:
+    """True when ``palette_id`` is the game's palette for "no palette", so no paint."""
+    palette = package.palettes.get(palette_id)
+    return palette is not None and palette.raw.get("role") == _NO_PALETTE_ROLE
 
 
 def available_palette_ids(package: PackageBundle) -> list[str]:
     return sorted(palette_id for palette_id, palette in package.palettes.items()
-                  if not is_material_default(palette))
+                  if not is_exact_id_only(palette))
 
 
 def available_livery_ids(package: PackageBundle) -> list[str]:
@@ -136,11 +149,15 @@ def available_livery_ids(package: PackageBundle) -> list[str]:
 
 
 def default_palette_id(package: PackageBundle) -> str | None:
-    for palette_id in (_FALLBACK_PALETTE_ID, package.scene.root_entity.palette_id):
-        palette = package.palettes.get(palette_id)
-        if palette is not None and not is_material_default(palette):
-            return palette_id
-    return next(iter(available_palette_ids(package)), None)
+    """The ship's own palette, else the game's palette for "no palette".
+
+    ``None`` for a ship with no palette from an exporter that did not write that
+    record: another paint of the package is not a value for it (WOR-3118)."""
+    root_id = package.scene.root_entity.palette_id
+    root = package.palettes.get(root_id)
+    if root is not None and not is_exact_id_only(root):
+        return root_id
+    return next((palette_id for palette_id in package.palettes if is_no_palette_id(package, palette_id)), None)
 
 
 def resolved_palette_id(
@@ -151,7 +168,7 @@ def resolved_palette_id(
     for request in (palette_id, inherited_palette_id):
         for candidate in _palette_id_candidates(request):
             palette = package.palettes.get(candidate)
-            if palette is not None and (candidate == request or not is_material_default(palette)):
+            if palette is not None and (candidate == request or not is_exact_id_only(palette)):
                 return candidate
             alias = _resolve_palette_alias(package, candidate)
             if alias is not None:

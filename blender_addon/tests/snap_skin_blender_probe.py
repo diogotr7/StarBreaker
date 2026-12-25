@@ -90,3 +90,15 @@ poses._apply_animation_pose(root, clip, -1)
 assert world_vertex(skin).z == 0
 assert not constraint.mute
 assert rigid_modifier.show_viewport and rigid_modifier.show_render
+
+# A skinned engine has bones only: its clip poses them in the rest frame, with the game's axes.
+arm.animation_data_clear()
+nozzle = {"frame_count": 20, "bones": {poses._object_bone_hash(rigid): {
+    "position": [[0, 0, 1], [0, -2, 1]], "position_time": [0, 20],
+}}}
+for _ in range(2):
+    assert poses._apply_middle_pose_to_rigs(nozzle, [skin, arm]) == 1
+    assert abs(world_vertex(skin).z - 1) < 1e-5, world_vertex(skin)
+poses._restore_bind_pose(root)
+assert world_vertex(skin).z == 0
+assert poses._apply_middle_pose_to_rigs({"frame_count": 20, "bones": {}}, [arm]) == 0

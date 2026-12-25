@@ -26,13 +26,13 @@ fn test_identify_meshes_with_decals_excludes_pom_only_damage_material() {
 }
 
 #[test]
-fn test_identify_meshes_with_decals_keeps_non_meshdecal_stencil_material() {
+fn test_identify_meshes_with_decals_keeps_non_meshdecal_decal_material() {
     let mesh_materials = vec![(
         "marksman".to_string(),
         vec![(
             "graphic_decals_a".to_string(),
             "Illum".to_string(),
-            "%VERTDATA%STENCIL_MAP%USE_DAMAGE_MAP".to_string(),
+            "%NORMAL_MAP%VERTCOLORS%DECAL".to_string(),
             vec![
                 "StencilOpacity".to_string(),
                 "StencilDiffuseColor".to_string(),
@@ -454,7 +454,8 @@ fn plain_mesh_decal_vertices_lift_half_way() {
     let decals = identify_meshes_with_decals(&[("hull".to_string(), sources)]).unwrap().remove(0);
     let faces = decal_face_indices_for_mesh(&mesh, &decals);
     let mut group = collect_decal_vertices(&decals, &faces, &mesh.indices, 3).unwrap().vertex_groups.remove(0);
-    group.weights = plain_decal_weights(&mesh, &decals, |i| is_plain_mesh_decal(materials[i].1, materials[i].2));
+    let kind = |i: usize| DecalLiftKind { plain: is_plain_mesh_decal(materials[i].1, materials[i].2), sheet: true };
+    group.weights = decal_lift_weights(&mesh, &decals, kind, true);
 
     assert_eq!(group.vertex_indices, vec![2, 3, 4, 5, 6]);
     assert_eq!(group.weights, HashMap::from([(2, 0.5), (3, 0.5)]));

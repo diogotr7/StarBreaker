@@ -1128,6 +1128,52 @@ fn the_tint_of_a_metal_layer_tints_its_specular_words() {
     }
 }
 
+/// WOR-2877: the same packer (0x14066bd09) tints the diffuse colours of a
+/// layer with `TintMode` 0 and 1 only. Mode 2 is "Specular only".
+#[test]
+fn the_tint_mode_of_a_layer_selects_the_tint_of_its_diffuse_words() {
+    let all = tables().expect("the shipped tables parse");
+    for (family, layer, member) in [
+        ("HardSurface", "Secondary", "Secondary"),
+        ("Organic", "Secondary", "Secondary"),
+        ("LayerBlend_V2", "BaseLayer1", "layerDefinition[0]"),
+    ] {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        // The diffuse and the wear diffuse word, each with its own tint.
+        let words = |tints: Option<[[f32; 3]; 2]>, mode: Option<f32>| {
+            let mut sources = BTreeMap::from([
+                ("material.Diffuse".to_owned(), vec![1.0; 3]),
+                ("param.WearDiffuseColor".to_owned(), vec![1.0; 3]),
+                ("param.DetailDiffuse".to_owned(), vec![1.0]),
+                ("param.DetailGloss".to_owned(), vec![1.0]),
+            ]);
+            if let Some([tint, wear]) = tints {
+                sources.insert("layer.TintColor".to_owned(), tint.to_vec());
+                sources.insert("layer.WearTint".to_owned(), wear.to_vec());
+            }
+            if let Some(mode) = mode {
+                sources.insert("param.TintMode".to_owned(), vec![mode]);
+            }
+            let layers = BTreeMap::from([(layer.to_owned(), LayerValues { sources, has_material: true })]);
+            let m = MaterialValues { layers, ..MaterialValues::default() };
+            let b = TableBinding::new(table, &m);
+            ["DiffRGB_DetailDiff", "WearDiffRGB_DetailGloss"]
+                .map(|w| b.value(Kind::I, &format!("{}{member}.{w}", table.material_block)))
+        };
+        let tints = Some([[0.5, 0.25, 0.125], [0.0; 3]]);
+        let white = [Some(0xFFFF_FFFF); 2];
+        for mode in [0.0, 1.0] {
+            assert_eq!(words(tints, Some(mode)), [Some(0xB480_5AFF), Some(0x0000_00FF)], "{family} {mode}");
+            assert_eq!(words(None, Some(mode)), [None; 2], "{family} {mode}");
+        }
+        assert_eq!(words(tints, Some(2.0)), white, "{family}");
+        assert_eq!(words(None, Some(2.0)), white, "{family}");
+        // The mode is a source, but a white tint needs none.
+        assert_eq!(words(tints, None), [None; 2], "{family}");
+        assert_eq!(words(Some([[1.0; 3]; 2]), None), white, "{family}");
+    }
+}
+
 /// WOR-2861: the same packer (0x14066c04c, 0x14066c051) multiplies the detail
 /// tiling by the layer's own tiling. The shaders read the detail map at the
 /// UV before the layer tiling (`LayerAttribs_ReadDetail` of `layerLib`).

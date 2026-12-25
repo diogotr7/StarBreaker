@@ -96,7 +96,9 @@ pub(crate) fn load_child_mesh(
     let result = if child.geometry_path.is_some() {
         let gp = child.geometry_path.as_deref().unwrap_or("");
         let mp = child.material_path.as_deref().unwrap_or("");
-        export_entity_from_paths(p4k, gp, mp, opts)
+        let attachments =
+            super::geometry_variant::material_attachments(db, &child.record, child.geometry_tag.as_deref());
+        export_entity_from_paths(p4k, gp, mp, &attachments, opts)
             .map_err(|e| {
                 log::warn!("  {} -> load from paths failed: {e}", child.entity_name);
                 e
@@ -227,6 +229,24 @@ pub(crate) fn collect_child_payload_specs(
             }
         }
     }
+}
+
+/// The port of the docked entity `specs[index]` that holds its docking collar.
+/// `None` for an entity that is not on a docking port or has no collar.
+/// The items of an entity follow it in `specs` (depth-first order).
+fn docking_collar_port(
+    specs: &[ChildPayloadSpec],
+    index: usize,
+    is_collar: impl Fn(&Record) -> bool,
+) -> Option<String> {
+    let docked = &specs[index].child;
+    if !port_accepts_docking(&docked.port_flags) {
+        return None;
+    }
+    specs[index + 1..]
+        .iter()
+        .find(|spec| spec.parent_entity_name == docked.entity_name && is_collar(&spec.child.record))
+        .map(|spec| spec.parent_node_name.clone())
 }
 
 pub(crate) fn empty_child_mesh() -> crate::types::Mesh {
@@ -510,13 +530,24 @@ pub(crate) fn load_child_payloads(
         })
         .collect();
 
+    let docking_collar_ports: Vec<Option<String>> = (0..specs.len())
+        .map(|index| {
+            docking_collar_port(&specs, index, |record| {
+                entity_record_attach_def_type(db, record).as_deref() == Some("DockingCollar")
+            })
+        })
+        .collect();
+
     specs
         .into_iter()
+        .zip(docking_collar_ports)
         .enumerate()
-        .filter_map(|(spec_index, spec)| {
+        .filter_map(|(spec_index, (spec, docking_collar_port))| {
             let child = &spec.child;
             let entity_category = entity_record_category(db, &child.record);
             let attach_def_type = entity_record_attach_def_type(db, &child.record);
+            let thruster_anim_driver =
+                query_string_path(db, &child.record, "Components[SCItemThrusterParams].thrusterAnimDriver");
             let mut ui_bindings = ui_bindings_by_parent
                 .get(&child.entity_name)
                 .cloned()
@@ -615,7 +646,9 @@ pub(crate) fn load_child_payloads(
                     entity_name: child.entity_name.clone(),
                     entity_category,
                     attach_def_type,
+                    thruster_anim_driver,
                     landing_gear_index: None,
+                    docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
                     parent_entity_name: spec.parent_entity_name.clone(),
                     no_rotation: spec.no_rotation,
@@ -640,7 +673,9 @@ pub(crate) fn load_child_payloads(
                     entity_name: child.entity_name.clone(),
                     entity_category,
                     attach_def_type,
+                    thruster_anim_driver,
                     landing_gear_index: None,
+                    docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
                     parent_entity_name: spec.parent_entity_name.clone(),
                     no_rotation: spec.no_rotation,
@@ -665,7 +700,7 @@ fn entity_record_category(db: &Database, record: &starbreaker_datacore::types::R
         .filter(|category| !category.is_empty())
 }
 
-fn entity_record_attach_def_type(
+pub(crate) fn entity_record_attach_def_type(
     db: &Database,
     record: &starbreaker_datacore::types::Record,
 ) -> Option<String> {

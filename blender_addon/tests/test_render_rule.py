@@ -89,7 +89,8 @@ class RenderRuleTests(unittest.TestCase):
 
     def test_match_viewport_keeps_the_scene_denoiser(self) -> None:
         # WOR-2640: the viewport kept Blender's prefilter FAST, quality BALANCED and albedo-only passes.
-        # A package scene.blend picks OptiX for both (the exporter); opening it copies F12 to the viewport.
+        # The exporter picks the denoiser of a package scene.blend; opening it copies the other F12
+        # denoise settings to the viewport.
         cy = cycles_settings()
         cy.use_denoising = True
         render_rule.match_viewport_denoise(cy)
@@ -98,8 +99,8 @@ class RenderRuleTests(unittest.TestCase):
 
     def test_match_viewport_from_factory_scene_stays_off_cpu_oidn(self) -> None:
         # Blender 5.3.1 --factory-startup: F12 is OpenImageDenoise on the CPU, the viewport AUTO on
-        # the GPU. Copying the denoiser or GPU switch would put the viewport on CPU OIDN (slow, and
-        # it crashes the viewport on these scenes).
+        # the GPU. Copying the denoiser or GPU switch would put the viewport on CPU OIDN, which
+        # is slower.
         cy = cycles_settings()
         cy.denoiser, cy.denoising_use_gpu, cy.preview_denoising_use_gpu = "OPENIMAGEDENOISE", False, True
         render_rule.match_viewport_denoise(cy)

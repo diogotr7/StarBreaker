@@ -36,6 +36,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   alone does not make a material current (WOR-1005).
 - Returning to the authored paint must restore per-instance palettes and sidecars,
   including after palette-only paint; exterior components can have distinct palettes.
+- After a paint or livery switch, a decal copy that records its host material
+  (`starbreaker_decal_host_material_name`) takes the palette of that host, also when the host
+  is on another part. Any other decal clone takes the palette of its object, and a projected
+  decal that of its receiver (`repaint_decal_copies`, WOR-3588).
 
 - A driver in a shared node group reads scene values with a `CONTEXT_PROP` variable
   (`ACTIVE_SCENE`), not a `SINGLE_PROP` bound to one scene (WOR-1301). A headless probe of a
@@ -58,7 +62,7 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   Limit: any surface counts. With another ship part or a floor behind the card, it still shows past the edge.
   Do not give a relief decal this output on its own surface: Cycles takes it before the active output, so the multiply overlay is lost.
   A relief `MeshDecal` (overlay and host clone) gets it from `_cut_relief_decal_at_hull_edge`, with the test inside the
-  camera-ray mix, so other rays cast no extra ray (WOR-3420). An `Illum` relief decal has no cut.
+  camera-ray mix, so other rays cast no extra ray (WOR-3420). The overlay of an `Illum` relief decal has no cut.
 - **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and
   `reflectance` half the lobe weight (the game's hair G-buffer). `to_principled._hair` lights it with
   F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).
@@ -74,9 +78,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   has bit `0x20000000` and it has no stencil / blend layer / tint signal
   (`importer/relief_pom_kind.py`, WOR-2435, WOR-3166). Without parallax an `Emissive` colour makes
   it a glow, not a relief decal. An
-  opacity map does not change that. It always keeps the multiply overlay and never takes a host
-  clone: the exporter takes no Illum surface as a host, so a clone could draw another part's
-  material. Without the bit the decal keeps its own surface. The bit was found by comparing
+  opacity map does not change that. It draws a host clone like a relief MeshDecal (WOR-3529). A
+  clone is opaque, so the exporter gives no host to a decal over a painted marking (WOR-3323,
+  WOR-3528): that face keeps the multiply overlay. An opaque Illum surface is a host for a relief
+  decal (WOR-3174). Without the bit the decal keeps its own surface. The bit was found by comparing
   materials; no frame capture confirms it yet (WOR-2438).
   The clone's decal frame (normal map, POM UV frame) reads the game tangent layer
   `starbreaker_decal_tangent`, not MikkTSpace: half-float decal UVs give zero UV area, where
@@ -115,11 +120,18 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   engine. The gate reads the scene flag `starbreaker_game_match` (View Layer Attribute), kept in step
   by `lighting_mode.sync_game_match_flag`, which also turns emission sampling off on the gated
   materials in Game match (a light sample sees the gate at 0, so MIS would cut the reflection).
-  Probe: `tests/test_emission_camera_blender.py`. In Realistic a glow whose colour comes from a
-  texture also gets emission sampling `NONE` (WOR-2459): Cycles picks a mesh-light point by area,
-  not by texel, so a mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55
-  of the mean at 64 spp). It still lights the scene through the rays that hit it. Glows of one
-  colour keep `AUTO`. Stub test: `tests/test_emission_sampling.py`.
+  Probe: `tests/test_emission_camera_blender.py`. In Realistic a textured glow that is
+  lit on less than half of its faces' area samples (`importer/emission_evenness.py`) also gets
+  emission sampling `NONE` (WOR-2459): Cycles picks a mesh-light point by area, not by texel, so a
+  mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55 of the mean at
+  64 spp). It still lights the scene through the rays that hit it. Every other glow keeps `AUTO`: with
+  `NONE`, a lamp on the lit part of its texture put white specks on the paint next to it (Lynx,
+  WOR-3542). Stub tests: `tests/test_emission_sampling.py`, `tests/test_emission_evenness.py`.
+- A decal with a full reflection (`Specular` 1,1,1 and no texture read in the graph's reflectance) uses
+  the group `SB To Principled <type> Print` (`translated._is_print`, WOR-3546): where F0 is full in every
+  channel it adds the specular to the print in Realistic too. Layered, the reflection hid the print. A
+  white specular texture is a metal and stays layered. It is a tree of its own, not a new socket: a
+  changed interface unlinks the materials of saved files (WOR-2168).
 - The exporter binds each POM face to the host surface under it (WOR-1377, WOR-2500): it moves
   the faces over each host to a split slot, writes the host slot per slot in the mesh prop
   `starbreaker_decal_host_slots` (-1 for no host) and the host's corner values in
@@ -138,7 +150,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   (E2-Lite can then give it an object-wide variant). So the pass reads a face in any slot that
   draws the decal or a variant of it, puts the new clone in an added slot that holds no wanted
   clone, and empties an added slot with no face: the slot count stays the same. A face half over the other object and half over its own mesh takes
-  one host. Blender test: `tests/test_relief_pom_host_foreign_blender.py`.
+  one host. A stamp whose clone would hide a light or a painted marking on any object takes no
+  clone and keeps the multiply overlay (`relief_pom_host_foreign_cover.py`, WOR-3529).
+  Blender test: `tests/test_relief_pom_host_foreign_blender.py`.
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for

@@ -20,6 +20,8 @@ faces have zero UV area, so MikkTSpace has no tangent there; the clone must read
 from ``starbreaker_decal_tangent`` (the game tangent and its bitangent sign, object space).
 The argument ``edge`` or ``edge-overlay`` (WOR-3420) ends the host at x = -1, half way under
 decal A, and draws the decal as the clone or as the overlay, cut at the edge of the host.
+The argument ``Illum`` or ``MeshDecal`` (WOR-3529) gives the decal that shader family, and makes
+the host a black surface that only reflects; the decal's normal is then the host's.
 """
 
 import json
@@ -29,6 +31,7 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from starbreaker_addon.runtime.constants import PROP_SHADER_FAMILY  # noqa: E402
 from starbreaker_addon.runtime.importer.decals import DecalsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.groups import GroupsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_material import (  # noqa: E402
@@ -41,6 +44,7 @@ ARGS = sys.argv[sys.argv.index("--") + 1 :]
 result_path = Path(ARGS[0])
 DECAL_UV = (0.5, 0.25)  # decal albedo = (0.5, 0.25, 0.5)
 DECAL_NORMAL = (0.6, 0.0, 0.8)  # cos to the sun = 0.8
+FAMILY = next((a for a in ARGS[1:] if a in ("Illum", "MeshDecal")), None)
 FRAME_AXIS = next((a for a in ARGS[1:] if a in ("tangent", "bitangent")), None)
 GAME_TANGENT = (0.6, 0.8, 0.0, 1.0)  # object space; the bitangent is -w * cross(N, T) in Blender's V
 
@@ -109,7 +113,11 @@ def uv_albedo(tree, surface):
 
 
 host, host_tree, host_surface = surface_material("host")
-uv_albedo(host_tree, host_surface)
+if FAMILY is None:
+    uv_albedo(host_tree, host_surface)
+else:
+    host_surface.inputs["Albedo"].default_value = (0.0, 0.0, 0.0)
+    host_surface.inputs["Reflectance"].default_value = (0.04, 0.04, 0.04)  # paint: multiple scattering is small
 
 def frame_albedo(tree, surface, axis):
     """Albedo = 0.5 + 0.5 * the frame axis, read in a group as the emitters read it."""
@@ -151,7 +159,10 @@ else:
 vertex_color = decal_tree.nodes.new("ShaderNodeVertexColor")
 vertex_color.layer_name = "Color"
 decal_tree.links.new(vertex_color.outputs["Alpha"], decal_surface.inputs["Alpha"])
-decal_surface.inputs["Normal"].default_value = DECAL_NORMAL
+if FAMILY is None:
+    decal_surface.inputs["Normal"].default_value = DECAL_NORMAL
+else:
+    decal[PROP_SHADER_FAMILY] = FAMILY
 assert relief_pom_multiply_overlay(decal), "overlay not built"
 
 mesh.materials.append(host)

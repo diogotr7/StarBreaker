@@ -23,21 +23,25 @@ PROBE = Path(__file__).resolve().parent / "relief_pom_host_material_blender_prob
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
 
 
+def _run_probe(args: tuple[str, ...]) -> dict:
+    with tempfile.TemporaryDirectory() as directory:
+        result = Path(directory) / "result.json"
+        run = subprocess.run(
+            [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--", str(result), *args],
+            capture_output=True, text=True, timeout=600,
+        )
+        if not result.is_file():
+            raise AssertionError(run.stdout[-3000:] + run.stderr[-3000:])
+        return json.loads(result.read_text(encoding="utf-8"))
+
+
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class ReliefPomHostMaterialBlenderTests(unittest.TestCase):
     PROBE_ARGS: tuple[str, ...] = ()
 
     @classmethod
     def setUpClass(cls) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            result = Path(directory) / "result.json"
-            run = subprocess.run(
-                [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--", str(result), *cls.PROBE_ARGS],
-                capture_output=True, text=True, timeout=600,
-            )
-            if not result.is_file():
-                raise AssertionError(run.stdout[-3000:] + run.stderr[-3000:])
-            cls.report = json.loads(result.read_text(encoding="utf-8"))
+        cls.report = _run_probe(cls.PROBE_ARGS)
         bare = cls.report["bare"]
         cls.light = sum(c / a for c, a in zip(bare["rgb"], bare["host_albedo"])) / 3.0
 
@@ -89,6 +93,34 @@ class ReliefPomHostGameBitangentBlenderTests(ReliefPomHostMaterialBlenderTests):
     """As above, with the bitangent (``-w * cross(N, T)``, Blender's V) as the decal albedo."""
 
     PROBE_ARGS = ("bitangent",)
+
+
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class IllumReflectionBlenderTests(unittest.TestCase):
+    """WOR-3529: an Illum decal multiplies the lit surface (``IllumDecalPS``), so its dark texels
+    darken the host's reflection too. A MeshDecal leaves the reflection as it is (WOR-1400)."""
+
+    PROBE_ARGS = ("Illum",)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.report = _run_probe(cls.PROBE_ARGS)
+
+    def _want(self) -> list[float]:
+        return self.report["decal_albedo"]
+
+    def test_the_reflection_takes_the_decals_diffuse(self) -> None:
+        bare, covered = self.report["bare"]["rgb"], self.report["covered"]["rgb"]
+        self.assertGreater(min(bare), 0.01)
+        for got, base, share in zip(covered, bare, self._want()):
+            self.assertAlmostEqual(got / base, share, delta=0.03)
+
+
+class MeshDecalReflectionBlenderTests(IllumReflectionBlenderTests):
+    PROBE_ARGS = ("MeshDecal",)
+
+    def _want(self) -> list[float]:
+        return [1.0, 1.0, 1.0]
 
 
 GROUP_PROBE = Path(__file__).resolve().parent / "relief_pom_host_group_blender_probe.py"

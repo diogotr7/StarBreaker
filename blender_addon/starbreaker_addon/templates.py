@@ -83,8 +83,9 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
         return MaterialTemplatePlan("biological", "Biological", "OPAQUE", "OPAQUE", True, True, False, False, False, False)
     if family == "HairPBR":
         return MaterialTemplatePlan("hair", "Hair", "HASHED", "HASHED", True, True, False, False, False, True)
-    # VFX_Transparent is not in the set: the exporter's list (`decal_host.rs`) must match it.
-    if family in FORWARD_TRANSPARENT_FAMILIES - {"GlassPBR"} or family == "VFX_Transparent":
+    # The glow surfaces are not in the set: the exporter's list (`decal_host.rs`) must match it.
+    # The engine names shaders without case, and a family with no binding table keeps the case of its .mtl.
+    if family in FORWARD_TRANSPARENT_FAMILIES - {"GlassPBR"} or family.casefold() in {"ping", "vfx_transparent"}:
         return MaterialTemplatePlan("effects", "Effects", "BLEND", "NONE", True, False, False, False, True, True)
     if family == "GlassPBR":
         return MaterialTemplatePlan("physical_surface", "Physical Surface", "BLEND", "HASHED", True, True, False, True, False, True)

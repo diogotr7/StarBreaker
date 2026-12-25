@@ -205,6 +205,28 @@ fn test_identify_decal_material_flags_plain_mesh_decal_is_lifted() {
     }
 }
 
+/// A stencil outside `MeshDecal` is a paint pattern in the hull's own opaque
+/// surface: a lifted hull covers the marks that lie closer to it than the lift.
+#[test]
+fn test_identify_decal_material_flags_stencilled_hull_paint_stays_in_place() {
+    let params = ["StencilOpacity".to_string(), "StencilDiffuseColor1".to_string()];
+    for mask in [
+        "%VERTCOLORS%USE_DAMAGE_MAP%WEAR_LAYER%USE_DETAIL_MAPS%STENCIL_MAP",
+        "%VERTCOLORS%STENCIL_MAP%STENCIL_AS_STICKER",
+        "%VERTCOLORS%STENCIL_MAP%PARALLAX_OCCLUSION_MAPPING",
+    ] {
+        assert_eq!(identify_decal_material_flags("HardSurface", mask, &params), (false, false), "{mask}");
+    }
+}
+
+/// A decal sheet keeps its lift, whatever its shader.
+#[test]
+fn test_identify_decal_material_flags_stencilled_decal_sheets_are_lifted() {
+    let params = ["StencilOpacity".to_string()];
+    assert!(identify_decal_material_flags("MeshDecal", "%STENCIL_MAP%VERTDATA", &params).0);
+    assert!(identify_decal_material_flags("Illum", "%VERTCOLORS%DECAL%DECAL_OPACITY_MAP", &params).0);
+}
+
 #[test]
 fn test_identify_decal_material_flags_glass_shader_is_excluded() {
     let (is_decal, is_pom) = identify_decal_material_flags(

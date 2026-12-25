@@ -4,7 +4,7 @@
 //! loadout, exports the root entity and landing gear, flattens child attachments,
 //! discovers interiors, preloads meshes and textures, then calls the GLB writer
 //! (or decomposed writer) with all assembled inputs. Also contains
-//! `assemble_glb_with_loadout` (thin wrapper) and `path_is_shield_related`.
+//! `assemble_glb_with_loadout` (thin wrapper).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -171,7 +171,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     }
 
     super::root_paint::apply_root_paint(
-        db, p4k, &mut resolved.children, &geometry_path, root_mtl.as_ref(), root_palette.as_ref(),
+        db, p4k, record, &mut resolved.children, &geometry_path, root_mtl.as_ref(), root_palette.as_ref(),
     );
 
     // Load landing gear as separate child entities attached to NMC nodes.
@@ -208,7 +208,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
             } else {
-                match export_entity_from_paths(p4k, gear_path, "", &child_opts) {
+                match export_entity_from_paths(p4k, gear_path, "", "", &child_opts) {
                     Ok((
                         gear_mesh,
                         gear_mtl,
@@ -274,7 +274,9 @@ pub fn assemble_glb_with_loadout_with_progress(
                         .to_string(),
                     entity_category: None,
                     attach_def_type: None,
+                    thruster_anim_driver: None,
                     landing_gear_index: Some(*gear_index),
+                    docking_collar_port: None,
                     parent_node_name: bone_name.clone(),
                     parent_entity_name: resolved.entity_name.clone(),
                     no_rotation: false,
@@ -338,12 +340,12 @@ pub fn assemble_glb_with_loadout_with_progress(
     // Interior discovery (no mesh loading — JIT during GLB packing).
     let phase_start = Instant::now();
     let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
-    let mut loaded_interiors = if opts.include_interior && !opts.format.is_stl() {
+    let mut loaded_interiors = if !opts.format.is_stl() {
         load_interiors(db, p4k, record, opts, &mut light_resolver)
     } else {
         LoadedInteriors::default()
     };
-    if opts.include_interior && !opts.format.is_stl() {
+    if !opts.format.is_stl() {
         let root_container_names: std::collections::HashSet<String> = loaded_interiors
             .containers
             .iter()
@@ -417,13 +419,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             "Packing GLB"
         },
     )?;
-    let preloaded_interior_mesh_indices: std::collections::HashMap<String, usize> =
-        loaded_interiors
-            .unique_cgfs
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| (entry.cgf_path.clone(), index))
-            .collect();
+    let preloaded_interior_mesh_indices = preloaded_mesh_indices(&loaded_interiors.unique_cgfs);
 
     // Texture loading callback: root/child entities fall back to the normal JIT
     // path, while bundled interior meshes can consume preloaded texture sets.
@@ -476,7 +472,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         Option<mtl::MtlFile>,
         Option<crate::nmc::NodeMeshCombo>,
     )> {
-        if let Some(&index) = preloaded_interior_mesh_indices.get(&entry.cgf_path) {
+        if let Some(&index) = preloaded_interior_mesh_indices.get(&preloaded_mesh_key(entry)) {
             if let Some(asset) = preloaded_interior_meshes
                 .get_mut(index)
                 .and_then(Option::take)
@@ -632,12 +628,18 @@ pub fn assemble_glb_with_loadout_with_progress(
     })
 }
 
-///
-/// When `override_attachment` is Some, the first level of children uses that
-/// attachment name instead of their own (reparenting through a no-geometry parent).
-pub(crate) fn path_is_shield_related(path: Option<&str>) -> bool {
-    path.is_some_and(|value| value.to_ascii_lowercase().contains("/shields/"))
-        || path.is_some_and(|value| value.to_ascii_lowercase().contains("\\shields\\"))
+/// A preloaded mesh carries its material, so its key names both: one geometry can
+/// have an entry per material.
+fn preloaded_mesh_key(entry: &InteriorCgfEntry) -> String {
+    crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref())
+}
+
+fn preloaded_mesh_indices(entries: &[InteriorCgfEntry]) -> HashMap<String, usize> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (preloaded_mesh_key(entry), index))
+        .collect()
 }
 
 fn select_root_nmc(
@@ -712,6 +714,20 @@ mod tests {
             .expect("expected an NMC");
 
         assert_eq!(selected.nodes[0].name, "exported_root");
+    }
+
+    #[test]
+    fn preloaded_meshes_of_one_geometry_stay_apart_by_material() {
+        let entries = [None, Some("idris"), Some("javelin")].map(|material| InteriorCgfEntry {
+            animation_controller: None,
+            cgf_path: "objects/test/wall.cgf".to_string(),
+            material_path: material.map(Into::into),
+            name: "wall".to_string(),
+        });
+        let indices = preloaded_mesh_indices(&entries);
+        for (index, entry) in entries.iter().enumerate() {
+            assert_eq!(indices.get(&preloaded_mesh_key(entry)), Some(&index));
+        }
     }
 
     fn nmc(root_name: &str) -> NodeMeshCombo {

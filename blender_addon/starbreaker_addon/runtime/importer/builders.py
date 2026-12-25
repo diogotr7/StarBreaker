@@ -1,8 +1,9 @@
 """Material-builder mixin for :class:`PackageImporter`.
 
-Shared lifecycle and identity are in ``material_build.py``. Contains the one
-hand-made builder left, ``_build_principled_material``: only the families
-excluded from the shader retirement reach it (``missing_data.EXCLUDED_FAMILIES``).
+Shared lifecycle and identity are in ``material_build.py``. Contains the hand-made
+builder ``_build_principled_material``: only the families excluded from the shader
+retirement reach it (``missing_data.EXCLUDED_FAMILIES``), but for the glow surfaces
+(``glow_surfaces.py``).
 The rest of the mixin is the POM wiring (``_wire_runtime_parallax``), the
 unreachable-node sweep, and the decal host variants: a decal material copied per
 host material so it takes the host's colour; a POM decal slot the exporter split per
@@ -40,6 +41,7 @@ from ..constants import (
     NON_COLOR_INPUT_KEYWORDS,
     PROP_ASSEMBLY_KIND,
     PROP_DECAL_HOST_CHANNEL,
+    PROP_DECAL_HOST_MATERIAL_NAME,
     PROP_DECAL_HOST_RGB,
     PROP_MATERIAL_IDENTITY,
     PROP_PACKAGE_ROOT,
@@ -52,7 +54,6 @@ from ..constants import (
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..paint_table import is_table_material
 from ..record_utils import (
-    _authored_attribute_triplet,
     _optional_float_public_param,
 )
 from .slot_ids import DECAL_HOST_VARIANT_MARKERS, is_decal_host_variant
@@ -69,7 +70,11 @@ from ...templates import (
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
 from .raised_sheets import clear_raised_sheet_shadows
 from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
-from .relief_pom_kind import illum_pom_payload_is_relief_only, mesh_decal_pom_payload_is_control_only
+from .relief_pom_kind import (
+    illum_payload_draws_blended,
+    illum_pom_payload_is_relief_only,
+    mesh_decal_pom_payload_is_control_only,
+)
 from .shared_groups import group_base_name
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
@@ -447,29 +452,12 @@ class BuildersMixin(MaterialBuildMixin):
             primary = self._palette_color_socket(nodes, palette, "primary", x=80, y=120)
             base_socket = primary
 
-        # An effect takes its tint, opacity and glow from the material file (WOR-3278).
-        is_effect = plan.template_key == "effects"
-        diffuse = _authored_attribute_triplet(submaterial, "Diffuse") if is_effect else None
-        if base_socket is not None and diffuse is not None:
-            tint = nodes.new("ShaderNodeVectorMath")
-            tint.operation, tint.label = "MULTIPLY", "Diffuse"
-            links.new(base_socket, tint.inputs[0])
-            tint.inputs[1].default_value = diffuse
-            base_socket = tint.outputs[0]
-
         if base_socket is not None:
             links.new(base_socket, _input_socket(principled, "Base Color"))
 
         if plan.uses_alpha:
             alpha_socket = _input_socket(principled, "Alpha")
             alpha_source = self._alpha_source_socket(nodes, submaterial, textures, x=80, y=20)
-            opacity = (submaterial.raw.get("alpha_config") or {}).get("opacity") if is_effect else None
-            if alpha_source is not None and opacity is not None:
-                faded = nodes.new("ShaderNodeMath")
-                faded.operation, faded.label = "MULTIPLY", "Opacity"
-                links.new(alpha_source, faded.inputs[0])
-                faded.inputs[1].default_value = opacity
-                alpha_source = faded.outputs[0]
             if alpha_socket is not None and alpha_source is not None:
                 links.new(alpha_source, alpha_socket)
 
@@ -528,9 +516,6 @@ class BuildersMixin(MaterialBuildMixin):
             emission_strength = _input_socket(principled, "Emission Strength")
             if emission_strength is not None:
                 emission_strength.default_value = 2.0
-                glow = (submaterial.raw.get("emissive") or {}).get("strength") if is_effect else None
-                if glow is not None:
-                    emission_strength.default_value = glow
 
         self._wire_surface_shader_to_output(nodes, links, surface_shader, output, plan, submaterial)
 
@@ -783,7 +768,8 @@ class BuildersMixin(MaterialBuildMixin):
         """Return whether ``material`` is a real receiver for MeshDecal POM.
 
         A MeshDecal is a deferred decal: a forward-drawn transparent surface (glass)
-        writes no G-buffer and never gets it (WOR-2488).
+        writes no G-buffer and never gets it (WOR-2488), and neither does an Illum that
+        blends (WOR-3174).
         """
 
         if material is None or not hasattr(material, "get"):
@@ -791,9 +777,10 @@ class BuildersMixin(MaterialBuildMixin):
         if self._material_is_decal_host_variant(material):
             return False
         shader_family = material.get(PROP_SHADER_FAMILY)
-        if shader_family in {"MeshDecal", "Illum"} or shader_family in FORWARD_TRANSPARENT_FAMILIES:
-            return False
-        return True
+        if shader_family == "Illum":
+            raw = material.get(PROP_SUBMATERIAL_JSON)
+            return bool(raw) and not illum_payload_draws_blended(json.loads(raw))
+        return shader_family != "MeshDecal" and shader_family not in FORWARD_TRANSPARENT_FAMILIES
 
     def _package_uses_fps_weapon_pom_rebind(self, obj: bpy.types.Object | None = None) -> bool:
         """Return whether current package should use FPS weapon POM rebinding."""
@@ -2086,7 +2073,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone.name = clone_name
         clone["starbreaker_decal_host_material_key"] = host_key
         clone["starbreaker_decal_host_base_key"] = base_key
-        clone["starbreaker_decal_host_material_name"] = getattr(host_material, "name", "")
+        clone[PROP_DECAL_HOST_MATERIAL_NAME] = getattr(host_material, "name", "")
         clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
         self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
         self._issue_decal_host_variant(clone)
@@ -2481,8 +2468,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone of that material with the decal in it (``relief_pom_host_binding.py``,
         WOR-1388). The decal material itself takes no host input. It replaces the host-tint
         rule (WOR-854). An Illum relief decal (``relief_pom_kind.py``, WOR-2435) is one
-        too: the engine multiplies it over the lit surface below, so it keeps the overlay and
-        takes no clone (WOR-3166)."""
+        too (WOR-3529)."""
         if material is None or material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
             return False
         return self._mesh_decal_pom_is_control_only(material) or self._illum_pom_is_relief_only(material)
@@ -2637,7 +2623,9 @@ class BuildersMixin(MaterialBuildMixin):
                 continue
             if fps_weapon_pom_logic and self._material_is_decal_host_variant(mat):
                 base_material = self._decal_host_variant_base_material(mat)
-                if base_material is not mat and self._mesh_decal_pom_is_control_only(base_material):
+                if base_material is not mat and (
+                    self._mesh_decal_pom_is_control_only(base_material) or self._relief_pom_multiplies_host(base_material)
+                ):
                     slot.material = base_material
                     mat = base_material
                     rebound += 1
@@ -2645,6 +2633,11 @@ class BuildersMixin(MaterialBuildMixin):
                     continue
             shader_family = mat.get("starbreaker_shader_family")
             is_mesh_decal = shader_family == "MeshDecal"
+            if shader_family == "Illum" and self._relief_pom_multiplies_host(mat):
+                # With or without parallax. A slot with no host keeps the multiply overlay: the
+                # object-wide host tint is only for a MeshDecal (WOR-3529).
+                mesh_pom_slots.append((real_slot_index, mat))
+                continue
             has_pom = bool(mat.get(PROP_HAS_POM, False))
             is_illum_pom_decal = (
                 shader_family == "Illum"
@@ -2660,8 +2653,7 @@ class BuildersMixin(MaterialBuildMixin):
                 # ``<host>__decal_*`` materials and heavy node duplication.
                 continue
             if is_illum_pom_decal:
-                # A relief-only one multiplies the lit surface below it with its own
-                # overlay (WOR-2435, WOR-3166). The others are authored overlay materials in the
+                # The relief-only ones went above. The others are authored overlay materials in the
                 # source shader. Rebinding them to host RGB clones flattens
                 # their own texture stack and produces synthetic
                 # ``Poms__host_rgb_*`` materials instead of the game-style

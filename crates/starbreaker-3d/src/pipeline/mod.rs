@@ -31,6 +31,7 @@ pub(crate) use self::textures::{
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
     png_cache_key, take_cached_load_keyed,
 };
+mod container_frame;
 mod interiors;
 pub(crate) use self::interiors::*;
 pub use crate::socpak::SocpakHierarchyNode;
@@ -49,6 +50,8 @@ pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;
 pub(crate) mod entity_export;
+mod decal_lod_uvs;
+pub use self::decal_lod_uvs::{DecalPart, take_lod1_decal_uvs};
 pub(crate) mod bone_placement;
 mod geometry_variant;
 pub(crate) use self::entity_export::*;
@@ -78,7 +81,6 @@ pub(crate) mod animation_sources;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
 mod glb_assembly;
-pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
 pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
@@ -163,13 +165,14 @@ pub struct ExportOptions {
     pub material_mode: MaterialMode,
     /// Include attached items (weapons, thrusters, landing gear, seats, etc.)
     pub include_attachments: bool,
-    /// Include interior rooms from socpak object containers.
+    /// Include interior rooms from socpak object containers. Exterior containers
+    /// (hull glows and lamps, see `socpak::exterior`) are included either way.
     pub include_interior: bool,
     /// Include lights from interior object containers (KHR_lights_punctual).
     pub include_lights: bool,
     /// Include NoDraw submeshes and sidecar entries in decomposed exports.
     pub include_nodraw: bool,
-    /// Include shield helper meshes and shield attachments.
+    /// Include shield generators and shield controllers (by item type).
     pub include_shields: bool,
     /// LOD level (0 = highest detail, 1+ = lower).
     pub lod_level: u32,

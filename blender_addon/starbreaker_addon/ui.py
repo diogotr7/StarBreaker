@@ -1276,7 +1276,7 @@ class STARBREAKER_OT_apply_flight_pose(Operator):
     state: EnumProperty(  # type: ignore[assignment]
         name="Pose",
         items=(
-            ("flight", "Flight", "Gear up, VTOL off, mining or tractor arm in, wings out"),
+            ("flight", "Flight", "Gear up, VTOL off, mining or tractor arm in, wings and fins out, cargo tray in"),
             ("bind", "Bind", "Put every part back in its bind pose"),
         ),
     )
@@ -1300,14 +1300,15 @@ class STARBREAKER_OT_apply_flight_pose(Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
         cruise = pose.cruise
-        if cruise.unbound_vtol_clips:
-            self.report({"WARNING"}, f"VTOL clips that moved nothing: {', '.join(cruise.unbound_vtol_clips)}")
+        unbound = cruise.unbound_vtol_clips + pose.unbound_nozzle_clips
+        if unbound:
+            self.report({"WARNING"}, f"VTOL or nozzle clips that moved nothing: {', '.join(unbound)}")
         else:
             self.report({"INFO"}, (
                 f"Flight pose, objects moved: gear {cruise.gear.updated_count}, VTOL {cruise.vtol_updated_count}, "
                 f"arm {pose.arm_updated_count}, wings {pose.wing_updated_count}, "
                 f"support legs {pose.outrigger_updated_count}, ladder {pose.ladder_updated_count}, "
-                f"turret doors {pose.turret_door_updated_count}"
+                f"turret doors {pose.turret_door_updated_count}, nozzles {pose.nozzle_updated_count}"
             ))
         return {"FINISHED"}
 

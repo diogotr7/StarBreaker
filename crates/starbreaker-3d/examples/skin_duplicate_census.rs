@@ -6,17 +6,17 @@
 //!
 //! Loads every `.skinm` / `.cgfm` under the prefix (default
 //! `Data\Objects\Characters\`) with its metadata file and `.mtl`, counts the
-//! coincident copies (`starbreaker_3d::mesh_dedup`) on opaque materials
-//! (dropped by the export) and on blended ones (kept), and prints one line
-//! per file with copies, then the totals. `CENSUS_SUBMESHES=1` adds one line
+//! coincident copies (`starbreaker_3d::mesh_dedup`) that the export drops and
+//! those it keeps, and prints one line per file with copies, then the
+//! totals. `CENSUS_SUBMESHES=1` adds one line
 //! per submesh with copies: material, shader, gen mask and whether it blends.
-//! `colour split` counts the opaque copies that only their vertex colour
-//! keeps apart (dropped if colour left the key).
+//! `kept` counts the triangles in the same place as a later one that the
+//! export keeps (blended, or a surface that can cut pixels out).
 
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use starbreaker_3d::mesh_dedup::{drop_coincident_triangles, drop_opaque_coincident_triangles};
+use starbreaker_3d::mesh_dedup::{CopyRule, drop_coincident_triangles, drop_opaque_coincident_triangles};
 use starbreaker_p4k::MappedP4k;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let per_submesh = std::env::var_os("CENSUS_SUBMESHES").is_some();
     let p4k = MappedP4k::open(&p4k_path)?;
     let mut all_drop_time = Duration::ZERO;
-    let (mut files, mut hit_files, mut triangles, mut opaque_total, mut blended_total, mut split_total) = (0, 0, 0, 0, 0, 0);
+    let (mut files, mut hit_files, mut triangles, mut opaque_total, mut kept_total) = (0, 0, 0, 0, 0);
     for entry in p4k.entries() {
         let name = entry.name.to_lowercase();
         if !name.starts_with(&prefix) || !(name.ends_with(".skinm") || name.ends_with(".cgfm")) {
@@ -50,22 +50,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         let start = Instant::now();
         drop_opaque_coincident_triangles(&mut timed, mtl.as_ref());
         all_drop_time += start.elapsed();
-        let mut colourless = mesh.clone();
-        colourless.colors = None;
-        let all = drop_coincident_triangles(&mut colourless.clone(), |_| true);
+        let all = drop_coincident_triangles(&mut mesh.clone(), |_| Some(CopyRule::SamePlace));
         if all == 0 {
             continue;
         }
         let opaque = drop_opaque_coincident_triangles(&mut mesh.clone(), mtl.as_ref());
-        let split = drop_opaque_coincident_triangles(&mut colourless, mtl.as_ref()) - opaque;
         hit_files += 1;
         opaque_total += opaque;
-        split_total += split;
-        blended_total += all - opaque - split;
-        println!("{opaque:>6} opaque {:>6} kept {split:>6} colour split  {}", all - opaque - split, entry.name);
+        kept_total += all - opaque;
+        println!("{opaque:>6} dropped {:>6} kept  {}", all - opaque, entry.name);
         if per_submesh {
             for s in &mesh.submeshes {
-                let k = drop_coincident_triangles(&mut mesh.clone(), |o| o.first_index == s.first_index);
+                let k = drop_coincident_triangles(&mut mesh.clone(), |o| (o.first_index == s.first_index).then_some(CopyRule::SamePlace));
                 if k == 0 {
                     continue;
                 }
@@ -82,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     println!(
-        "files {files}, with copies {hit_files}, triangles {triangles}, opaque copies dropped {opaque_total}, blended copies kept {blended_total}, opaque copies split by colour {split_total}, gated drop time {all_drop_time:?}"
+        "files {files}, with copies {hit_files}, triangles {triangles}, copies dropped {opaque_total}, copies kept {kept_total}, gated drop time {all_drop_time:?}"
     );
     Ok(())
 }

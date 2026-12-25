@@ -86,29 +86,27 @@ pub(crate) fn discover_animation_sources(
             }
         }
     }
-    if opts.include_interior {
-        let mut lights = crate::socpak::light_component::LightResolver::new(db);
-        let interiors = load_interiors(db, p4k, record, opts, &mut lights);
-        let by_geometry = interior_controllers_by_geometry(db, record, &interiors);
-        for entry in interiors.unique_cgfs {
-            let controller = entry.animation_controller.or_else(|| {
-                by_geometry
-                    .get(&geometry_key(&entry.cgf_path))
-                    .cloned()
-                    .flatten()
-            });
-            if let Some(controller) = controller {
-                if let Some(path) = resolve_rig(p4k, &entry.name, Some(&entry.cgf_path), || {
-                    Ok(entry.cgf_path.clone())
-                }) {
-                    sources.push(RigSource {
-                        owner_entity: entry.name.clone(),
-                        namespace: Some(controller_namespace(&entry.name, &path)),
-                        skeleton_path: path,
-                        is_root: false,
-                        controller: Some(controller),
-                    });
-                }
+    let mut lights = crate::socpak::light_component::LightResolver::new(db);
+    let interiors = load_interiors(db, p4k, record, opts, &mut lights);
+    let by_geometry = interior_controllers_by_geometry(db, record, &interiors);
+    for entry in interiors.unique_cgfs {
+        let controller = entry.animation_controller.or_else(|| {
+            by_geometry
+                .get(&geometry_key(&entry.cgf_path))
+                .cloned()
+                .flatten()
+        });
+        if let Some(controller) = controller {
+            if let Some(path) = resolve_rig(p4k, &entry.name, Some(&entry.cgf_path), || {
+                Ok(entry.cgf_path.clone())
+            }) {
+                sources.push(RigSource {
+                    owner_entity: entry.name.clone(),
+                    namespace: Some(controller_namespace(&entry.name, &path)),
+                    skeleton_path: path,
+                    is_root: false,
+                    controller: Some(controller),
+                });
             }
         }
     }

@@ -46,12 +46,13 @@ mod entity_tests;
 #[cfg(test)]
 #[path = "socpak_geom_link_tests.rs"]
 mod geom_link_tests;
-mod geom_link;
+pub(crate) mod geom_link;
 #[cfg(test)]
 #[path = "socpak_item_port_tests.rs"]
 mod item_port_tests;
 mod room_containment;
 mod spawned_ports;
+pub(crate) mod exterior;
 pub(crate) mod room_volume;
 pub(crate) mod environment_probe;
 pub(crate) mod fog_volume;
@@ -282,6 +283,7 @@ pub fn load_interior_from_socpak(
     let mut projector_refusals = Vec::new();
     let mut tint_palette_names = Vec::new();
     let mut spawned_ports = HashSet::new();
+    let mut exterior_evidence = exterior::ExteriorEvidence::default();
 
     for soc_entry in &soc_entries {
         let soc_data = match inner.read(soc_entry) {
@@ -295,6 +297,7 @@ pub fn load_interior_from_socpak(
         match parse_soc(&soc_data, &soc_entry.name, container_transform, &room_guids) {
             Ok((mut payload, palette_names, ports)) => {
                 spawned_ports.extend(ports);
+                exterior_evidence.merge(payload.exterior_evidence);
                 associate_transit_locations(&mut payload.meshes, &transit_destinations);
                 log::debug!(
                     "  .soc '{}' → {} meshes, {} lights",
@@ -375,6 +378,7 @@ pub fn load_interior_from_socpak(
         projectors,
         projector_refusals,
         container_transform,
+        exterior_evidence,
         tint_palette_names,
     })
 }
@@ -833,6 +837,7 @@ fn parse_soc(
     let mut projector_refusals = Vec::new();
     let mut palette_names = Vec::new();
     let mut spawned_ports = HashSet::new();
+    let mut exterior_evidence = exterior::ExteriorEvidence::default();
     let mut included_chunks = 0usize;
 
     for chunk in crch_file.chunks() {
@@ -874,6 +879,7 @@ fn parse_soc(
                     meshes.extend(entity_meshes);
                     lights.extend(entity_lights);
                     spawned_ports.extend(spawned_ports::entity_item_ports(&xml));
+                    exterior_evidence.merge(exterior::ExteriorEvidence::from_entities(&xml));
                     environment_probes.extend(environment_probe::extract(&xml));
                     fog_volumes.extend(fog_volume::extract(&xml));
                     room_volumes.extend(room_volume::extract_room_volumes(&xml, room_guids));
@@ -897,6 +903,7 @@ fn parse_soc(
         projectors,
         projector_refusals,
         container_transform,
+        exterior_evidence,
         tint_palette_names: Vec::new(), // Set by caller from palette_names
     }, palette_names, spawned_ports))
 }
@@ -1251,6 +1258,7 @@ fn push_item_port_mesh(
     meshes.push(InteriorMesh {
         cgf_path: String::new(),
         material_path: None,
+        placed_material_path: None,
         transform,
         entity_class_guid: None,
         entity_class_name: Some(entity_class_name),
@@ -1483,6 +1491,9 @@ fn included_objects_to_meshes(io: &IncludedObjects, brush_key_prefix: Option<&st
             Some(InteriorMesh {
                 cgf_path,
                 material_path: None,
+                placed_material_path: obj
+                    .material_index
+                    .and_then(|i| io.material_paths.get(i as usize).cloned()),
                 transform,
                 entity_class_guid: None,
                 entity_class_name: None,
@@ -1659,6 +1670,7 @@ fn process_entity_children(
             meshes.push(InteriorMesh {
                 cgf_path: geom_path,
                 material_path,
+                placed_material_path: None,
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
@@ -1673,6 +1685,7 @@ fn process_entity_children(
             meshes.push(InteriorMesh {
                 cgf_path: String::new(),
                 material_path,
+                placed_material_path: None,
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
@@ -1949,7 +1962,7 @@ fn parse_light_group(
                             &light_pos,
                             &light_rot,
                         ) {
-                            light.geom_link_brush_id = geom_link::brush_id(xml, light_node);
+                            light.geom_link = geom_link::parse(xml, light_node);
                             // Kept unless the instance switches the box off; the
                             // resolver decides on the class-merged flag.
                             let group = light_clip_box::GroupFrame {
@@ -2254,7 +2267,7 @@ fn build_light_info_from_fields(
         active_state: active_state_name.to_owned(),
         states,
         geom_link_brush_key: None,
-        geom_link_brush_id: None,
+        geom_link: None,
         clip_box: None,
     }
 }
@@ -2502,6 +2515,7 @@ mod tests {
         let mesh = |canvas: Option<&str>, x: f32, y: f32, z: f32| InteriorMesh {
             cgf_path: "test.cgf".into(),
             material_path: None,
+            placed_material_path: None,
             transform: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
@@ -2704,6 +2718,7 @@ mod tests {
                 transform: [[0.0; 3]; 4],
                 vector1: [0.0; 3],
                 vector2: [0.0; 3],
+                material_index: Some(0),
                 tint_palette_index: None,
             }],
         };
@@ -2713,6 +2728,8 @@ mod tests {
         assert_eq!(meshes.len(), 1);
         assert_eq!(meshes[0].cgf_path, "objects/props/toolbox.cgf");
         assert_eq!(meshes[0].material_path, None);
+        // The placement's own material is kept apart, for geometry without one.
+        assert_eq!(meshes[0].placed_material_path.as_deref(), Some("materials/container_default"));
     }
 
     #[test]
@@ -2882,6 +2899,7 @@ mod tests {
         let inside = InteriorMesh {
             cgf_path: String::new(),
             material_path: None,
+            placed_material_path: None,
             transform: glam::Mat4::from_translation(glam::Vec3::new(1.0, 2.0, 3.0))
                 .to_cols_array_2d(),
             entity_class_guid: None,
@@ -2895,6 +2913,7 @@ mod tests {
         let outside = InteriorMesh {
             cgf_path: String::new(),
             material_path: None,
+            placed_material_path: None,
             transform: glam::Mat4::from_translation(glam::Vec3::new(1.0, 53.0, 3.0))
                 .to_cols_array_2d(),
             entity_class_guid: None,

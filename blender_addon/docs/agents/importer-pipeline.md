@@ -46,6 +46,9 @@ refresh: the meshes of one armature whose material scatters by random walk join 
 one (the host) by a last Geometry Nodes modifier, so skin scatters across the head-body cut. Each
 source is driven invisible while it is joined; a part hidden for render (`hide_render`, e.g. by an
 outfit) leaves the join, and a hidden host gives the sources back their own visibility.
+`hide_nodraw_faces` (`importer/nodraw_faces.py`, WOR-3495) runs in `rebuild_object_materials`, so after
+an import, a refresh and a paint switch: faces of a NoDraw slot leave the evaluated mesh by a first
+Geometry Nodes modifier. See-through is not enough: Cycles skips an opaque face that lies exactly on them.
 Tests that stub mixin modules by name
 (`test_scene_instances.py`) must list every mixin module.
 

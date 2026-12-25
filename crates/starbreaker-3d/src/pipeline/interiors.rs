@@ -4,12 +4,17 @@
 //! interior containers from socpak payloads (`build_interiors_from_payloads`),
 //! preloads unique CGF meshes in parallel (`preload_interior_meshes`) and their
 //! associated texture sets (`preload_interior_textures`); `interior_keeps_rig`
-//! says which interior assets keep their NMC rig (a decomposed CGA). Also contains
+//! says which interior assets keep their NMC rig (a decomposed CGA).
+//! `InteriorEntries` holds one entry per geometry and material: a baked
+//! placement wears the material it names, not its geometry's. Also contains
 //! `tint_palette_hash` (hash for texture cache keys) and
 //! `expand_loadout_into_placements` (loadout→interior placement expansion).
 //! Placements carry their container entity identity and links, and containers
 //! their proximity sensors (resolved in `interior_entities.rs`) and lossless
-//! authored projector metadata, separate from renderable placements.
+//! authored projector metadata, separate from renderable placements. A container that
+//! is drawn in the ship's frame, or a light group in it, does not hang on its bone, and item
+//! ports place the lights of a container only when they fit the hull (`container_frame.rs`);
+//! lights that miss their hull nodes by one common vector move by it.
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
 use crate::socpak::light_component::LightResolver;
@@ -84,6 +89,7 @@ pub(crate) struct InteriorContainerData {
 
 /// Discovery pass: parse socpaks to find unique CGF paths and placements.
 /// No mesh data is loaded — that happens JIT during GLB packing.
+/// Without `opts.include_interior` only exterior containers are returned.
 pub(crate) fn load_interiors(
     db: &Database,
     p4k: &MappedP4k,
@@ -161,30 +167,82 @@ pub(crate) fn load_interiors(
             .get(&container.file_name.to_ascii_lowercase())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        match socpak::load_interior_tree_from_socpak_filtered_with_progress(
-            p4k,
-            &container.file_name,
-            *container_transform,
-            glam::Mat4::IDENTITY.to_cols_array_2d(),
-            reference_candidates,
-            opts.socpak_path_filter.as_ref(),
-            &mut |_| {},
-        ) {
+        let load = |reference_candidates: &[[[f32; 4]; 4]]| {
+            socpak::load_interior_tree_from_socpak_filtered_with_progress(
+                p4k,
+                &container.file_name,
+                *container_transform,
+                glam::Mat4::IDENTITY.to_cols_array_2d(),
+                reference_candidates,
+                opts.socpak_path_filter.as_ref(),
+                &mut |_| {},
+            )
+        };
+        // The bone of a container that is drawn in the ship's frame. Its content is
+        // placed already, so it does not hang on that bone, and its linked item
+        // ports (loaded again for this) are in the ship's frame too.
+        let mut unused_bone = None;
+        // Or the bone at the origin of a hull part, whose container only partly
+        // hangs on it, with the hull and the name of that part.
+        let mut part_bone = None;
+        let tree = load(reference_candidates).and_then(|tree| {
+            if let (Some(bone), Some(root), Some(hull)) = (*helper_transform, tree.first(), root_nmc.as_ref())
+                && bone.w_axis.truncate().length() > BONE_AT_ORIGIN_EPSILON
+                && container_frame::drawn_in_owner_frame(&root.lights, hull, bone)
+            {
+                let name = container.bone_name.as_deref().unwrap_or_default();
+                match container_frame::part_with_origin_at(hull, name) {
+                    Some(part) => part_bone = Some((bone, hull, part)),
+                    None => unused_bone = Some(bone),
+                }
+            }
+            if unused_bone.is_some() { load(&[mat4_to_array(glam::Mat4::IDENTITY)]) } else { Ok(tree) }
+        });
+        match tree {
             Ok(mut tree_payloads) => {
+                let hangs_on_bone = unused_bone.is_none();
                 apply_root_container_parenting(
                     &mut tree_payloads,
-                    parent_entity_name.clone(),
-                    parent_node_name.clone(),
+                    parent_entity_name.clone().filter(|_| hangs_on_bone),
+                    parent_node_name.clone().filter(|_| hangs_on_bone),
                     true,
                 );
-                // Only the container authored directly on the entity: its item ports are
-                // in that entity's frame. Nested child socpaks keep their `.soc` placement.
-                if let Some(root) = tree_payloads.first_mut() {
-                    socpak::light_anchor::anchor_group_lights_to_item_ports(
-                        &mut root.lights,
-                        root_container_owner_transform(*helper_transform, root.container_transform),
-                    );
+                let glow_node = |cgf_path: &str, node: &str| {
+                    container_frame::node_position(&load_nmc_for_cgf(p4k, cgf_path)?, node)
+                };
+                if let (Some(bone), Some(root)) = (unused_bone, tree_payloads.first_mut()) {
+                    log::info!("'{}' is drawn in the ship's frame, not at its bone", container.file_name);
+                    container_frame::seat_linked_brushes(root, bone, glow_node);
                 }
+                if let (Some((bone, hull, part)), Some(root)) = (part_bone, tree_payloads.first_mut()) {
+                    log::info!("only the lights of '{part}' in '{}' hang on its bone", container.file_name);
+                    container_frame::seat_groups_of_other_parts(root, hull, part, bone, glow_node);
+                }
+                // Only the container authored directly on the entity: its item ports are
+                // in that entity's frame, and only when they fit its hull nodes. All other
+                // lights keep their `.soc` placement.
+                if let Some((root, hull)) = tree_payloads.first_mut().zip(root_nmc.as_ref()) {
+                    let owner_from_container = root_container_owner_transform(
+                        helper_transform.filter(|_| hangs_on_bone),
+                        root.container_transform,
+                    );
+                    if container_frame::ports_place_groups(&root.lights, hull, owner_from_container) {
+                        log::info!("the item ports of '{}' place its lights", container.file_name);
+                        socpak::light_anchor::anchor_group_lights_to_item_ports(
+                            &mut root.lights,
+                            owner_from_container,
+                        );
+                    } else if let Some(miss) =
+                        container_frame::common_node_miss(&root.lights, hull, owner_from_container)
+                    {
+                        log::info!("the lights of '{}' move by {miss} to their hull nodes", container.file_name);
+                        socpak::light_anchor::shift_lights(
+                            &mut root.lights,
+                            owner_from_container.inverse().transform_vector3(miss),
+                        );
+                    }
+                }
+                retain_requested_containers(&mut tree_payloads, opts.include_interior);
                 payloads.append(&mut tree_payloads);
             }
             Err(e) => log::warn!("failed to load {}: {e}", container.file_name),
@@ -317,70 +375,56 @@ fn root_container_owner_transform(
     helper_transform.unwrap_or(glam::Mat4::IDENTITY) * mat4_from_array(&container_transform)
 }
 
-/// The objectContainer Offset as it applies under `helper_transform`.
+/// Largest distance (m) from the origin at which a bone still counts as being
+/// there: the noise of the exported hull nodes.
+pub(super) const BONE_AT_ORIGIN_EPSILON: f32 = 1.5e-2;
+
+/// Container transform of an objectContainer row, relative to its bone.
 ///
-/// A helper-bound container takes its orientation from the helper. Across
-/// every `SVehicleObjectContainerParams` row (WOR-1652 scan, 4,833 rows) a
-/// helper-bound offset rotation is identity or the helper's own rotation
-/// restated in the ship frame (handled by `helper_transform_duplicates_offset`).
-/// So any other offset rotation is dropped. It is never composed on top of
-/// the helper, because the socpak content is authored in that frame already.
-/// The offset position is kept. Without a helper the offset is the whole
-/// placement.
-fn container_offset_transform(
-    offset_position: [f32; 3],
-    offset_rotation: [f32; 3],
-    helper_transform: Option<glam::Mat4>,
-) -> glam::Mat4 {
-    let offset = mat4_from_array(&crate::socpak::build_container_transform(
-        offset_position,
-        offset_rotation,
-    ));
-    match helper_transform {
-        Some(helper) if !helper_transform_duplicates_offset(helper, offset) => mat4_from_array(
-            &crate::socpak::build_container_transform(offset_position, [0.0, 0.0, 0.0]),
-        ),
-        _ => offset,
-    }
-}
-
-fn compose_root_container_transform(
-    offset_position: [f32; 3],
-    offset_rotation: [f32; 3],
-    helper_transform: Option<glam::Mat4>,
-) -> [[f32; 4]; 4] {
-    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
-    let base = match helper_transform {
-        Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => offset,
-        Some(helper_transform) => helper_transform * offset,
-        None => offset,
-    };
-    mat4_to_array(base)
-}
-
+/// The `Offset` of a row is in the ship's frame, not in the bone's. Scan of
+/// every `SVehicleObjectContainerParams` row (WOR-3477, 4,934 rows): on a bone
+/// away from the origin the offset restates the bone (3,339 rows), is zero, or
+/// is out of date (the Constellation Phoenix and Taurus rows still have the
+/// Andromeda's values, but their containers fit their rooms only at the bone).
+/// So there the bone is the whole placement. On a bone at the origin, or with
+/// no bone, the offset is the placement (the rear lights of the Hull C).
+///
+/// The offset rotation never applies under a bone: the socpak content is
+/// authored in the bone's orientation already (WOR-1652).
 fn compose_helper_relative_container_transform(
     offset_position: [f32; 3],
     offset_rotation: [f32; 3],
     helper_transform: Option<glam::Mat4>,
 ) -> [[f32; 4]; 4] {
-    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
-    let local = match helper_transform {
-        Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => {
-            glam::Mat4::IDENTITY
+    match helper_transform {
+        None => crate::socpak::build_container_transform(offset_position, offset_rotation),
+        Some(helper) if helper.w_axis.truncate().length() <= BONE_AT_ORIGIN_EPSILON => {
+            crate::socpak::build_container_transform(offset_position, [0.0; 3])
         }
-        Some(_) | None => offset,
-    };
-    mat4_to_array(local)
+        Some(_) => mat4_to_array(glam::Mat4::IDENTITY),
+    }
 }
 
-fn helper_transform_duplicates_offset(helper_transform: glam::Mat4, offset_transform: glam::Mat4) -> bool {
-    let (helper_scale, helper_rotation, helper_translation) =
-        helper_transform.to_scale_rotation_translation();
-    let (offset_scale, offset_rotation, offset_translation) =
-        offset_transform.to_scale_rotation_translation();
-    helper_scale.abs_diff_eq(offset_scale, 1e-3)
-        && helper_translation.distance(offset_translation) <= 1.5e-2
-        && helper_rotation.angle_between(offset_rotation).abs() < 1e-2
+/// Frame (owner entity space) in which the linked item ports of a container
+/// were authored: the row's offset, or the bone when the row has no offset but
+/// its bone is away from the origin.
+///
+/// It is not always where the container is: an out-of-date offset still names
+/// the frame its item ports were saved in. With the bone instead, such a port
+/// falls outside the container's editor bounds and is dropped.
+fn compose_root_container_transform(
+    offset_position: [f32; 3],
+    offset_rotation: [f32; 3],
+    helper_transform: Option<glam::Mat4>,
+) -> [[f32; 4]; 4] {
+    let Some(helper) = helper_transform else {
+        return crate::socpak::build_container_transform(offset_position, offset_rotation);
+    };
+    let (_, rotation, bone) = helper.to_scale_rotation_translation();
+    let offset = glam::Vec3::from(offset_position);
+    let no_offset = offset.length() <= BONE_AT_ORIGIN_EPSILON && bone.length() > BONE_AT_ORIGIN_EPSILON;
+    let origin = if no_offset { bone } else { offset };
+    mat4_to_array(glam::Mat4::from_rotation_translation(rotation, origin))
 }
 
 fn resolve_nmc_helper_transform(
@@ -450,32 +494,30 @@ fn normalize_root_light_only_container_transform(
 
 /// Apply the parent container's parenting metadata to a freshly loaded socpak tree.
 ///
-/// Only the first payload is the container instance authored on the parent
-/// entity; the remaining payloads are recursively-discovered child socpaks whose
-/// transforms are already composed into world/container space by
-/// [`load_interior_tree_from_socpak_filtered_with_progress`]. Those children must
-/// NOT inherit the root's helper-bone parenting (which would re-parent them under
-/// the wrong scene node) or its light-only transform normalisation (which would
-/// zero a light-only child's composed transform), so the post-processing is
-/// applied to the root payload alone.
+/// The first payload is the container instance authored on the parent entity.
+/// The others are recursively-discovered child socpaks, whose transforms
+/// [`load_interior_tree_from_socpak_filtered_with_progress`] composed on the
+/// root's bone-relative transform. So every payload is in the frame of the same
+/// bone and gets the same parent: without it, a child socpak lands at the
+/// ship's origin instead of at the bone. Only the root gets the light-only
+/// normalisation, which would zero a light-only child's composed transform.
 fn apply_root_container_parenting(
     tree_payloads: &mut [crate::types::InteriorPayload],
     parent_entity_name: Option<String>,
     parent_node_name: Option<String>,
     normalize_light_only_root: bool,
 ) {
-    let Some(root) = tree_payloads.first_mut() else {
-        return;
-    };
-    if normalize_light_only_root {
+    if let Some(root) = tree_payloads.first_mut().filter(|_| normalize_light_only_root) {
         root.container_transform = normalize_root_light_only_container_transform(
             root.container_transform,
             parent_entity_name.is_some(),
             root,
         );
     }
-    root.parent_entity_name = parent_entity_name;
-    root.parent_node_name = parent_node_name;
+    for payload in tree_payloads {
+        payload.parent_entity_name = parent_entity_name.clone();
+        payload.parent_node_name = parent_node_name.clone();
+    }
 }
 
 /// Discovery pass for object containers authored on child loadout entities.
@@ -499,6 +541,7 @@ pub(crate) fn load_child_interiors(
         override_attachment: Option<&str>,
         root_container_names: &std::collections::HashSet<String>,
         path_filter: Option<&std::collections::HashSet<String>>,
+        include_interior: bool,
         payloads: &mut Vec<crate::types::InteriorPayload>,
     ) {
         let containers = if child.allows_child_object_containers {
@@ -527,14 +570,24 @@ pub(crate) fn load_child_interiors(
                     );
                     continue;
                 }
-                let container_transform =
-                    socpak::build_container_transform(container.offset_position, container.offset_rotation);
+                let helper_transform =
+                    resolve_nmc_helper_transform(child.nmc.as_ref(), container.bone_name.as_deref());
+                let container_transform = compose_helper_relative_container_transform(
+                    container.offset_position,
+                    container.offset_rotation,
+                    helper_transform,
+                );
+                let reference_transform = compose_root_container_transform(
+                    container.offset_position,
+                    container.offset_rotation,
+                    helper_transform,
+                );
                 match socpak::load_interior_tree_from_socpak_filtered_with_progress(
                     p4k,
                     &container.file_name,
                     container_transform,
                     glam::Mat4::IDENTITY.to_cols_array_2d(),
-                    std::slice::from_ref(&container_transform),
+                    std::slice::from_ref(&reference_transform),
                     path_filter,
                     &mut |_| {},
                 ) {
@@ -551,6 +604,7 @@ pub(crate) fn load_child_interiors(
                             parent_node_name,
                             false,
                         );
+                        retain_requested_containers(&mut tree_payloads, include_interior);
                         payloads.append(&mut tree_payloads);
                     }
                     Err(e) => log::warn!("failed to load {}: {e}", container.file_name),
@@ -578,6 +632,7 @@ pub(crate) fn load_child_interiors(
                 },
                 root_container_names,
                 path_filter,
+                include_interior,
                 payloads,
             );
         }
@@ -592,6 +647,7 @@ pub(crate) fn load_child_interiors(
             None,
             root_container_names,
             opts.socpak_path_filter.as_ref(),
+            opts.include_interior,
             &mut payloads,
         );
     }
@@ -604,6 +660,14 @@ pub(crate) fn load_child_interiors(
         opts.lod_level,
         light_resolver,
     )
+}
+
+/// Without the interior, keep only the containers that sit on the hull.
+fn retain_requested_containers(
+    payloads: &mut Vec<crate::types::InteriorPayload>,
+    include_interior: bool,
+) {
+    payloads.retain(|payload| include_interior || payload.exterior_evidence.is_exterior());
 }
 
 fn socpak_included(opts: &ExportOptions, path: &str) -> bool {
@@ -703,8 +767,7 @@ pub(crate) fn build_interiors_from_payloads(
         "EntityClassDefinition.Components[SGeometryResourceParams].Geometry.Geometry.Material.path",
     ).ok();
 
-    let mut cgf_cache: HashMap<String, Option<usize>> = HashMap::new();
-    let mut unique_cgfs = Vec::new();
+    let mut entries = InteriorEntries::default();
     let mut container_data = Vec::new();
     // Cache of parent CGF NMC node tables for helper-bone resolution during
     // loadout expansion. Keyed by lowercase CGF path. Value of None means we
@@ -780,88 +843,74 @@ pub(crate) fn build_interiors_from_payloads(
                 continue;
             }
 
-            let mesh_idx = *cgf_cache.entry(cgf_path.clone()).or_insert_with(|| {
-                let idx = unique_cgfs.len();
-                let name = cgf_path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&cgf_path)
-                    .strip_suffix(".cgf")
-                    .unwrap_or(&cgf_path)
-                    .to_string();
-                unique_cgfs.push(InteriorCgfEntry {
-                    animation_controller: super::interior_entities::mesh_animation_controller(db, im),
-                    cgf_path: cgf_path.clone(),
-                    material_path: mtl_path.clone().or_else(|| im.material_path.clone()),
-                    name,
-                });
-                Some(idx)
+            let material_path = mtl_path
+                .or_else(|| im.material_path.clone())
+                .or_else(|| entries.placed_material(p4k, &cgf_path, im.placed_material_path.as_deref()));
+            let file_name = cgf_path.rsplit('/').next().unwrap_or(&cgf_path);
+            let name = file_name.strip_suffix(".cgf").unwrap_or(&cgf_path);
+            let idx = entries.index(p4k, &cgf_path, name, material_path, || {
+                super::interior_entities::mesh_animation_controller(db, im)
             });
             // The same geometry may first appear as a raw IncludedObjects
             // placement (no class): the first placement spawned from a class
             // with a controller supplies it.
-            if let Some(entry) = mesh_idx.and_then(|idx| unique_cgfs.get_mut(idx))
-                && entry.animation_controller.is_none()
-                && im.entity_class_guid.is_some()
-            {
+            let entry = &mut entries.unique_cgfs[idx];
+            if entry.animation_controller.is_none() && im.entity_class_guid.is_some() {
                 entry.animation_controller = super::interior_entities::mesh_animation_controller(db, im);
             }
 
-            if let Some(idx) = mesh_idx {
-                let placement_key = (
-                    cgf_path.to_ascii_lowercase(),
-                    transform_bits_key(&im.transform),
-                );
-                if !placement_keys.insert(placement_key) {
-                    continue;
-                }
-                let ui_bindings = interior_ui_bindings_for_mesh(db, im);
-                // The instance's `RenderProxy@Palette`, else its class's own TintPaletteRef.
-                let palette_name = im.tint_palette_name.clone().or_else(|| {
-                    let class_guid = im.entity_class_guid.as_ref()?;
-                    class_palette_paths
-                        .entry(class_guid.to_ascii_lowercase())
-                        .or_insert_with(|| super::interior_entities::class_tint_palette_path(db, im))
-                        .clone()
-                });
-                let palette = palette_name.as_ref().and_then(|name| {
-                    palette_cache
-                        .entry(name.clone())
-                        .or_insert_with(|| resolve_tint_palette_path(db, name))
-                        .clone()
-                });
-                placements.push(InteriorPlacement {
-                    mesh_index: idx,
-                    transform: im.transform,
-                    palette,
-                    ui_bindings,
-                    identity: super::interior_entities::placement_identity(im),
-                });
+            let placement_key = (
+                cgf_path.to_ascii_lowercase(),
+                transform_bits_key(&im.transform),
+            );
+            if !placement_keys.insert(placement_key) {
+                continue;
+            }
+            let ui_bindings = interior_ui_bindings_for_mesh(db, im);
+            // The instance's `RenderProxy@Palette`, else its class's own TintPaletteRef.
+            let palette_name = im.tint_palette_name.clone().or_else(|| {
+                let class_guid = im.entity_class_guid.as_ref()?;
+                class_palette_paths
+                    .entry(class_guid.to_ascii_lowercase())
+                    .or_insert_with(|| super::interior_entities::class_tint_palette_path(db, im))
+                    .clone()
+            });
+            let palette = palette_name.as_ref().and_then(|name| {
+                palette_cache
+                    .entry(name.clone())
+                    .or_insert_with(|| resolve_tint_palette_path(db, name))
+                    .clone()
+            });
+            placements.push(InteriorPlacement {
+                mesh_index: idx,
+                transform: im.transform,
+                palette,
+                ui_bindings,
+                identity: super::interior_entities::placement_identity(im),
+            });
 
-                // Expand entity loadout attachments. Many interior entities
-                // (e.g. fire-extinguisher cabinets, kit lockers) carry their
-                // visible body in a child loadout entry attached at a named
-                // CryNode helper bone on the parent CGF, rather than on their
-                // own SGeometryResourceParams. An entity's own inline loadout
-                // (e.g. a door's control panels) replaces its class loadout.
-                if im.entity_class_guid.is_some() {
-                    let idx_ref = entity_index
-                        .get_or_insert_with(|| starbreaker_datacore::loadout::EntityIndex::new(db));
-                    let children = super::interior_entities::entity_loadout_nodes(idx_ref, db, im);
-                    if !children.is_empty() {
-                        expand_loadout_into_placements(
-                            db,
-                            p4k,
-                            &children,
-                            mat4_from_array(&im.transform),
-                            &cgf_path,
-                            im.entity.entity_id.as_deref(),
-                            &mut nmc_cache,
-                            &mut cgf_cache,
-                            &mut unique_cgfs,
-                            &mut placements,
-                        );
-                    }
+            // Expand entity loadout attachments. Many interior entities
+            // (e.g. fire-extinguisher cabinets, kit lockers) carry their
+            // visible body in a child loadout entry attached at a named
+            // CryNode helper bone on the parent CGF, rather than on their
+            // own SGeometryResourceParams. An entity's own inline loadout
+            // (e.g. a door's control panels) replaces its class loadout.
+            if im.entity_class_guid.is_some() {
+                let idx_ref = entity_index
+                    .get_or_insert_with(|| starbreaker_datacore::loadout::EntityIndex::new(db));
+                let children = super::interior_entities::entity_loadout_nodes(idx_ref, db, im);
+                if !children.is_empty() {
+                    expand_loadout_into_placements(
+                        db,
+                        p4k,
+                        &children,
+                        mat4_from_array(&im.transform),
+                        &cgf_path,
+                        im.entity.entity_id.as_deref(),
+                        &mut nmc_cache,
+                        &mut entries,
+                        &mut placements,
+                    );
                 }
             }
         }
@@ -915,14 +964,106 @@ pub(crate) fn build_interiors_from_payloads(
 
     log::info!(
         "  {} unique CGFs, {} containers",
-        unique_cgfs.len(),
+        entries.unique_cgfs.len(),
         container_data.len()
     );
 
     LoadedInteriors {
-        unique_cgfs,
+        unique_cgfs: entries.unique_cgfs,
         containers: container_data,
     }
+}
+
+/// The interior entries of one export: one per geometry and material file, so
+/// two placements of one geometry can wear different materials (WOR-3561).
+#[derive(Default)]
+pub(crate) struct InteriorEntries {
+    pub unique_cgfs: Vec<InteriorCgfEntry>,
+    by_geometry_and_material: std::collections::HashMap<(String, Option<String>), usize>,
+    /// The material file each geometry names itself, when the archive has it.
+    own_materials: std::collections::HashMap<String, Option<String>>,
+}
+
+impl InteriorEntries {
+    /// The entry of `cgf_path` drawn with `material_path`, or with the geometry's
+    /// own material when that is `None` or not in the archive.
+    fn index(
+        &mut self,
+        p4k: &MappedP4k,
+        cgf_path: &str,
+        name: &str,
+        material_path: Option<String>,
+        animation_controller: impl FnOnce() -> Option<crate::animation::AnimationControllerSource>,
+    ) -> usize {
+        let drawn = material_path
+            .as_deref()
+            .and_then(|path| existing_material(p4k, path))
+            .or_else(|| self.own_material(p4k, cgf_path));
+        self.index_for(cgf_path, name, drawn, material_path, animation_controller)
+    }
+
+    fn index_for(
+        &mut self,
+        cgf_path: &str,
+        name: &str,
+        drawn_material: Option<String>,
+        material_path: Option<String>,
+        animation_controller: impl FnOnce() -> Option<crate::animation::AnimationControllerSource>,
+    ) -> usize {
+        let unique_cgfs = &mut self.unique_cgfs;
+        *self
+            .by_geometry_and_material
+            .entry((cgf_path.to_string(), drawn_material))
+            .or_insert_with(|| {
+                unique_cgfs.push(InteriorCgfEntry {
+                    animation_controller: animation_controller(),
+                    cgf_path: cgf_path.to_string(),
+                    material_path,
+                    name: name.to_string(),
+                });
+                unique_cgfs.len() - 1
+            })
+    }
+
+    /// The material a baked placement names, when it replaces the geometry's own.
+    fn placed_material(&mut self, p4k: &MappedP4k, cgf_path: &str, placed: Option<&str>) -> Option<String> {
+        let placed = placed?;
+        let own = self.own_material(p4k, cgf_path);
+        choose_placed_material(own.as_deref(), placed, |path| existing_material(p4k, path))
+    }
+
+    fn own_material(&mut self, p4k: &MappedP4k, cgf_path: &str) -> Option<String> {
+        self.own_materials
+            .entry(cgf_path.to_string())
+            .or_insert_with(|| {
+                let p4k_geom_path = datacore_path_to_p4k(cgf_path);
+                let name = mtl::extract_mtl_name(&crate::socpak::read_geometry_file(p4k, &p4k_geom_path)?)?;
+                existing_material(p4k, &resolve_mtl_p4k_path(&name, &p4k_geom_path))
+            })
+            .clone()
+    }
+}
+
+/// Lower-case archive path of the material file `path` names, when it is there.
+fn existing_material(p4k: &MappedP4k, path: &str) -> Option<String> {
+    let mut file = datacore_path_to_p4k(path).to_ascii_lowercase();
+    if !file.ends_with(".mtl") {
+        file.push_str(".mtl");
+    }
+    p4k.entry_case_insensitive(&file).map(|_| file)
+}
+
+/// A `.soc` stores the material the engine resolved for each baked placement, so
+/// it wins over the one in the geometry. `None` keeps the geometry's own: the
+/// placement names the same file, or one the archive does not have (`Default` is
+/// the engine's stand-in for a material it could not load).
+fn choose_placed_material(
+    own: Option<&str>,
+    placed: &str,
+    existing: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let file = existing(placed)?;
+    (own != Some(file.as_str())).then(|| placed.to_string())
 }
 
 fn is_metadata_only_geometry(p4k: &MappedP4k, cgf_path: &str, lod_level: u32) -> bool {
@@ -1321,8 +1462,7 @@ pub(crate) fn expand_loadout_into_placements(
     parent_cgf_path: &str,
     loadout_owner_entity_id: Option<&str>,
     nmc_cache: &mut std::collections::HashMap<String, Option<crate::nmc::NodeMeshCombo>>,
-    cgf_cache: &mut std::collections::HashMap<String, Option<usize>>,
-    unique_cgfs: &mut Vec<InteriorCgfEntry>,
+    entries: &mut InteriorEntries,
     placements: &mut Vec<InteriorPlacement>,
 ) {
     if children.is_empty() {
@@ -1353,8 +1493,7 @@ pub(crate) fn expand_loadout_into_placements(
                     parent_cgf_path,
                     loadout_owner_entity_id,
                     nmc_cache,
-                    cgf_cache,
-                    unique_cgfs,
+                    entries,
                     placements,
                 );
             }
@@ -1376,39 +1515,24 @@ pub(crate) fn expand_loadout_into_placements(
         // palette.
         let child_palette = query_item_palette(db, &child.record, child.geometry_tag.as_deref());
 
-        let geom_owned = child_geom.to_string();
-        let mtl_owned = child.material_path.clone();
-        let child_idx = *cgf_cache.entry(geom_owned.clone()).or_insert_with(|| {
-            let idx = unique_cgfs.len();
-            let name = geom_owned
-                .rsplit('/')
-                .next()
-                .unwrap_or(&geom_owned)
-                .rsplit_once('.')
-                .map(|(stem, _)| stem.to_string())
-                .unwrap_or_else(|| geom_owned.clone());
-            unique_cgfs.push(InteriorCgfEntry {
-                animation_controller: query_animation_controller_source(db, &child.record).filter(|source| !source.animation_database.is_empty()),
-                cgf_path: geom_owned.clone(),
-                material_path: mtl_owned.clone(),
-                name,
-            });
-            Some(idx)
+        let file_name = child_geom.rsplit('/').next().unwrap_or(child_geom);
+        let name = file_name.rsplit_once('.').map_or(child_geom, |(stem, _)| stem);
+        let idx = entries.index(p4k, child_geom, name, child.material_path.clone(), || {
+            query_animation_controller_source(db, &child.record)
+                .filter(|source| !source.animation_database.is_empty())
         });
-        if let Some(idx) = child_idx {
-            placements.push(InteriorPlacement {
-                mesh_index: idx,
-                transform: mat4_to_array(child_world),
-                palette: child_palette,
-                ui_bindings: ui_binding_for_loadout_node(db, child),
-                identity: crate::types::PlacementIdentity {
-                    entity_class_guid: Some(child.record.id.to_string()),
-                    loadout_owner_entity_id: loadout_owner_entity_id.map(str::to_string),
-                    item_port_name: Some(child.item_port_name.clone()).filter(|port| !port.is_empty()),
-                    ..Default::default()
-                },
-            });
-        }
+        placements.push(InteriorPlacement {
+            mesh_index: idx,
+            transform: mat4_to_array(child_world),
+            palette: child_palette,
+            ui_bindings: ui_binding_for_loadout_node(db, child),
+            identity: crate::types::PlacementIdentity {
+                entity_class_guid: Some(child.record.id.to_string()),
+                loadout_owner_entity_id: loadout_owner_entity_id.map(str::to_string),
+                item_port_name: Some(child.item_port_name.clone()).filter(|port| !port.is_empty()),
+                ..Default::default()
+            },
+        });
 
         if !child.children.is_empty() {
             expand_loadout_into_placements(
@@ -1416,11 +1540,10 @@ pub(crate) fn expand_loadout_into_placements(
                 p4k,
                 &child.children,
                 child_world,
-                &geom_owned,
+                child_geom,
                 loadout_owner_entity_id,
                 nmc_cache,
-                cgf_cache,
-                unique_cgfs,
+                entries,
                 placements,
             );
         }
@@ -1445,7 +1568,7 @@ pub(crate) fn export_cgf_from_path(
         .or_else(|| clean_path.strip_prefix("Data/"))
         .unwrap_or(&clean_path);
     let mtl_path = material_path.unwrap_or("");
-    export_entity_from_paths_cached(p4k, geometry_path, mtl_path, opts, png_cache, use_model_bbox)
+    export_entity_from_paths_cached(p4k, geometry_path, mtl_path, "", opts, png_cache, use_model_bbox)
 }
 
 /// CGA is the authored animated-geometry category: its NMC nodes are the parts
@@ -1629,20 +1752,57 @@ pub(crate) fn preload_interior_textures(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{
         apply_root_container_parenting, build_interiors_from_payloads, child_interior_parent_target,
+        choose_placed_material, InteriorEntries,
         compose_helper_relative_container_transform,
         inherit_colocated_ui_rotations,
         prune_colocated_standard_canvas_overlays,
         normalize_root_light_only_container_transform,
         compose_root_container_transform, entity_class_name_matches_record_short_name,
-        helper_node_name_matches, helper_transform_duplicates_offset,
+        helper_node_name_matches,
         remove_root_geometry_duplicate_interior_placements, resolve_nmc_helper_transform,
+        retain_requested_containers,
         transform_bits_key, InteriorCgfEntry, InteriorContainerData, LoadedInteriors,
     };
     use crate::pipeline::nmc_bridge::mat4_from_array;
     use crate::types::{InteriorPlacement, UiBinding};
+
+    #[test]
+    fn placed_material_wins_when_the_archive_has_it() {
+        let own = "data\\objects\\ships\\test\\idris.mtl";
+        let placed = "objects/ships/test/javelin";
+        let archive = |path: &str| {
+            ["idris", "javelin"]
+                .iter()
+                .find(|name| path.to_ascii_lowercase() == format!("objects/ships/test/{name}"))
+                .map(|name| format!("data\\objects\\ships\\test\\{name}.mtl"))
+        };
+        assert_eq!(choose_placed_material(Some(own), placed, archive).as_deref(), Some(placed));
+        assert_eq!(choose_placed_material(None, placed, archive).as_deref(), Some(placed));
+        // The geometry already names this file: no override to write.
+        assert_eq!(choose_placed_material(Some(own), "Objects/ships/test/Idris", archive), None);
+        // `Default` is not a file: the export must not name it.
+        assert_eq!(choose_placed_material(Some(own), "Default", archive), None);
+        assert_eq!(choose_placed_material(None, "Default", archive), None);
+    }
+
+    #[test]
+    fn one_geometry_gets_one_entry_per_material() {
+        let mut entries = InteriorEntries::default();
+        let mut index = |drawn: &str, named: Option<&str>| {
+            entries.index_for("objects/test/wall.cgf", "wall", Some(drawn.into()), named.map(Into::into), || None)
+        };
+        let own = index("data\\idris.mtl", None);
+        let placed = index("data\\javelin.mtl", Some("javelin"));
+        assert_ne!(own, placed);
+        assert_eq!(index("data\\javelin.mtl", Some("Javelin")), placed);
+        assert_eq!(index("data\\idris.mtl", Some("idris")), own);
+        assert_eq!(entries.unique_cgfs.len(), 2);
+        assert_eq!(entries.unique_cgfs[placed].material_path.as_deref(), Some("javelin"));
+        assert_eq!(entries.unique_cgfs[placed].name, "wall");
+    }
 
     /// Real-P4K regression: the transit-peripheral inline canvas override must
     /// flow through to an emitted `physical` UI binding. The Carrack in-lift
@@ -1756,47 +1916,22 @@ mod tests {
     }
 
     #[test]
-    fn compose_root_container_transform_composes_full_helper_transform() {
-        let helper_transform = glam::Mat4::from_rotation_translation(
+    fn container_on_a_bone_away_from_the_origin_sits_at_the_bone() {
+        // The Phoenix and the Taurus: the row still has the offset of the
+        // Andromeda, but their bone is somewhere else.
+        let helper = glam::Mat4::from_rotation_translation(
             glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-            glam::Vec3::new(1.0, 2.0, 3.0),
+            glam::Vec3::new(0.0, -28.8, 3.4),
         );
-        let transform = compose_root_container_transform(
-            [2.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0],
-            Some(helper_transform),
-        );
-        let transform = mat4_from_array(&transform);
-        let expected = helper_transform
-            * mat4_from_array(&crate::socpak::build_container_transform(
-                [2.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0],
-            ));
-        let actual = transform.to_cols_array();
-        let expected = expected.to_cols_array();
-        for (actual, expected) in actual.iter().zip(expected.iter()) {
-            assert!((actual - expected).abs() < 1e-5);
-        }
-    }
-
-    #[test]
-    fn compose_root_container_transform_skips_duplicate_helper_transform() {
-        let offset = mat4_from_array(&crate::socpak::build_container_transform(
-            [8.0625, -25.4375, 3.625],
-            [0.0, 0.0, 180.0],
-        ));
-        assert!(helper_transform_duplicates_offset(offset, offset));
-        let transform = compose_root_container_transform(
-            [8.0625, -25.4375, 3.625],
-            [0.0, 0.0, 180.0],
-            Some(offset),
-        );
-        let transform = mat4_from_array(&transform);
-        let actual = transform.to_cols_array();
-        let expected = offset.to_cols_array();
-        for (actual, expected) in actual.iter().zip(expected.iter()) {
-            assert!((actual - expected).abs() < 1e-5);
-        }
+        let offset = [0.0, -21.3, 3.4];
+        let local = compose_helper_relative_container_transform(offset, [0.0; 3], Some(helper));
+        assert!(mat4_from_array(&local).abs_diff_eq(glam::Mat4::IDENTITY, 1e-5), "{local:?}");
+        // Its linked item ports were saved in the frame of the offset.
+        let ports = mat4_from_array(&compose_root_container_transform(offset, [0.0; 3], Some(helper)));
+        assert!(ports.w_axis.truncate().abs_diff_eq(offset.into(), 1e-5), "{ports:?}");
+        // A row with no offset has only the bone.
+        let ports = mat4_from_array(&compose_root_container_transform([0.0; 3], [0.0; 3], Some(helper)));
+        assert!(ports.abs_diff_eq(helper, 1e-5), "{ports:?}");
     }
 
     #[test]
@@ -1868,23 +2003,15 @@ mod tests {
     }
 
     #[test]
-    fn compose_helper_relative_container_transform_keeps_offset_for_distinct_helper() {
-        let helper = glam::Mat4::from_translation(glam::Vec3::new(0.0, 20.0, 0.0));
+    fn container_on_a_bone_at_the_origin_keeps_its_offset() {
+        // The rear lights of the Hull C and the hangar parts of the Bengal.
         let transform = compose_helper_relative_container_transform(
-            [0.0, 35.0, 0.0],
-            [0.0, 0.0, 0.0],
-            Some(helper),
+            [0.0, -35.0, 0.0],
+            [0.0; 3],
+            Some(glam::Mat4::IDENTITY),
         );
-        let transform = mat4_from_array(&transform);
-        let expected = mat4_from_array(&crate::socpak::build_container_transform(
-            [0.0, 35.0, 0.0],
-            [0.0, 0.0, 0.0],
-        ));
-        let actual = transform.to_cols_array();
-        let expected = expected.to_cols_array();
-        for (actual, expected) in actual.iter().zip(expected.iter()) {
-            assert!((actual - expected).abs() < 1e-5);
-        }
+        let expected = glam::Mat4::from_translation(glam::Vec3::new(0.0, -35.0, 0.0));
+        assert!(mat4_from_array(&transform).abs_diff_eq(expected, 1e-5), "{transform:?}");
     }
 
     #[test]
@@ -2229,6 +2356,7 @@ mod tests {
     fn helper_parented_light_only_root_container_zeros_local_transform() {
         let payload = crate::types::InteriorPayload {
             name: "ext_lights_rear".to_string(),
+            exterior_evidence: Default::default(),
             parent_entity_name: None,
             parent_node_name: None,
             meshes: Vec::new(),
@@ -2287,7 +2415,7 @@ mod tests {
                 active_state: String::new(),
                 states: std::collections::BTreeMap::new(),
                 geom_link_brush_key: None,
-                geom_link_brush_id: None,
+                geom_link: None,
                 clip_box: None,
             }],
             container_transform: crate::socpak::build_container_transform([0.0, -35.0, 0.0], [0.0, 0.0, 0.0]),
@@ -2306,9 +2434,23 @@ mod tests {
         assert!(translation.abs_diff_eq(glam::Vec3::ZERO, 1e-5));
     }
 
-    fn light_only_payload(name: &str, pos: [f32; 3]) -> crate::types::InteriorPayload {
+    #[test]
+    fn without_the_interior_only_exterior_containers_stay() {
+        let names = |include_interior: bool| {
+            let mut hull = light_only_payload("a", [0.0; 3]);
+            hull.exterior_evidence.crew_switched_lights = true;
+            let mut payloads = vec![hull, light_only_payload("b", [0.0; 3])];
+            retain_requested_containers(&mut payloads, include_interior);
+            payloads.into_iter().map(|p| p.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["a"]);
+        assert_eq!(names(true), ["a", "b"]);
+    }
+
+    pub(in crate::pipeline) fn light_only_payload(name: &str, pos: [f32; 3]) -> crate::types::InteriorPayload {
         crate::types::InteriorPayload {
             name: name.to_string(),
+            exterior_evidence: Default::default(),
             parent_entity_name: None,
             parent_node_name: None,
             meshes: Vec::new(),
@@ -2367,7 +2509,7 @@ mod tests {
                 active_state: String::new(),
                 states: std::collections::BTreeMap::new(),
                 geom_link_brush_key: None,
-                geom_link_brush_id: None,
+                geom_link: None,
                 clip_box: None,
             }],
             container_transform: crate::socpak::build_container_transform(pos, [0.0, 0.0, 0.0]),
@@ -2392,10 +2534,10 @@ mod tests {
     }
 
     #[test]
-    fn root_container_parenting_does_not_touch_child_socpak_payloads() {
+    fn child_socpak_payloads_share_the_parent_of_their_root_container() {
         // payload[0] is the root container instance authored on a parent helper
-        // bone; payload[1] is a recursively-discovered child socpak that already
-        // carries its own world-composed transform.
+        // bone; payload[1] is a recursively-discovered child socpak. The tree
+        // loader composed its transform on the root's bone-relative one.
         let root = light_only_payload("root", [0.0, -35.0, 0.0]);
         let child = light_only_payload("child", [12.0, 3.0, -7.0]);
         let mut tree = vec![root, child];
@@ -2417,10 +2559,13 @@ mod tests {
         assert!(mat4_from_array(&tree[0].container_transform)
             .abs_diff_eq(glam::Mat4::IDENTITY, 1e-5));
 
-        // The child socpak keeps its own composed transform and is NOT re-parented
-        // to the root's helper bone, nor normalised to identity.
-        assert_eq!(tree[1].parent_entity_name, None);
-        assert_eq!(tree[1].parent_node_name, None);
+        // The child socpak keeps its own composed transform (it is not normalised
+        // to identity), in the frame of the same bone.
+        assert_eq!(
+            tree[1].parent_entity_name.as_deref(),
+            Some("EntityClassDefinition.Ship")
+        );
+        assert_eq!(tree[1].parent_node_name.as_deref(), Some("bone"));
         let expected_child = mat4_from_array(&crate::socpak::build_container_transform(
             [12.0, 3.0, -7.0],
             [0.0, 0.0, 0.0],

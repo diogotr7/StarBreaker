@@ -738,7 +738,8 @@ pub struct ResolvedNode {
     pub port_flags: String,
     /// SubGeometry tag selected by the parent entity (see `LoadoutNode::geometry_tag`).
     pub geometry_tag: Option<String>,
-    /// The ship's palette, on a part that takes it instead of its own (`rootOverridePaint`).
+    /// The palette that goes before the one of `record`: the ship's, on a part that wears
+    /// it, or the material's, on a wheel or tread (`pipeline::root_paint`).
     pub root_palette: Option<crate::mtl::TintPalette>,
     /// NMC scene graph (loaded from .cga even if mesh is missing).
     pub nmc: Option<crate::nmc::NodeMeshCombo>,
@@ -986,8 +987,13 @@ pub struct EntityPayload {
     pub entity_category: Option<String>,
     /// DataCore SAttachableComponentParams.AttachDef.Type for this payload, if present.
     pub attach_def_type: Option<String>,
+    /// DataCore SCItemThrusterParams.thrusterAnimDriver for this payload, if present.
+    pub thruster_anim_driver: Option<String>,
     /// Ordinal of the authored root landing gear row that created this payload.
     pub landing_gear_index: Option<usize>,
+    /// Port of this entity that holds its `DockingCollar` item, for an entity on a
+    /// docking port: the two collars meet when it is docked.
+    pub docking_collar_port: Option<String>,
     /// NMC node name in the parent to attach under.
     pub parent_node_name: String,
     /// Fallback: parent entity name to attach to if parent_node_name isn't found.
@@ -1023,7 +1029,8 @@ pub struct LightAttachment {
     #[serde(skip)]
     pub group_position: Option<[f64; 3]>,
     /// The named port's `interactionOffset`: the group origin in the frame of
-    /// the entity that owns the container (see `socpak::light_anchor`).
+    /// the entity that owns the container, when the port table fits that entity
+    /// (see `socpak::light_anchor`).
     #[serde(skip)]
     pub port_position: Option<[f64; 3]>,
 }
@@ -1153,9 +1160,9 @@ pub struct LightInfo {
     /// drives, as the [`InteriorMesh::brush_key`] of that brush.
     #[serde(default)]
     pub geom_link_brush_key: Option<String>,
-    /// Raw `GeomLink BrushID`, resolved to the key once the `.soc` is known.
+    /// The authored `GeomLink`, resolved to the key once the `.soc` is known.
     #[serde(skip)]
-    pub(crate) geom_link_brush_id: Option<u32>,
+    pub(crate) geom_link: Option<crate::socpak::geom_link::GeomLink>,
     /// The engine's light clip box (`clipBoxParams.useClipBox`): the light is 0
     /// outside it and fades in at its faces. None when the light has no active box.
     #[serde(default)]
@@ -1234,8 +1241,11 @@ pub(crate) fn light_proxy_model() -> String {
 pub struct InteriorMesh {
     /// Path to .cgf file in P4k (e.g., "objects/spaceships/ships/rsi/zeus/interior/...cgf").
     pub cgf_path: String,
-    /// Material path override (if any, from IncludedObjects material list).
+    /// Material path override authored on the entity, if any.
     pub material_path: Option<String>,
+    /// Material that a baked `.soc` placement names (`IncludedObject::material_index`).
+    /// It wins over the geometry's own material when the archive has it.
+    pub placed_material_path: Option<String>,
     /// 4×4 column-major transform matrix (f32, for glTF).
     pub transform: [[f32; 4]; 4],
     /// EntityClassGUID from CryXMLB — used to resolve geometry via DataCore
@@ -1360,6 +1370,8 @@ pub struct InteriorPayload {
     pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// 4×4 column-major transform for this container relative to hull.
     pub container_transform: [[f32; 4]; 4],
+    /// Whether the container sits on the hull (see `socpak::exterior`).
+    pub exterior_evidence: crate::socpak::exterior::ExteriorEvidence,
     /// Tint palette record names from IncludedObjects (e.g. "rsi_interior_zeus_base").
     pub tint_palette_names: Vec<String>,
 }

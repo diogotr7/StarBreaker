@@ -14,15 +14,17 @@ import json
 import math
 import re
 import time
+import types
 import uuid
+import zlib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
-from ..palette import available_palette_ids, palette_id_for_livery_instance, resolved_palette_id
+from ..palette import available_palette_ids, is_no_palette_id, palette_id_for_livery_instance, resolved_palette_id
 from .skybox_world import apply_package_world
 from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
@@ -79,7 +81,7 @@ from .material_handoff import (
 )
 from .paint_table import apply_paint_from_table, has_paint_table, table_materials
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
-from .snap_skin import apply_snap_skin_pose, restore_snap_rig_state
+from .snap_skin import apply_snap_skin_pose, pose_rig_bones, restore_snap_rig_state
 from .validators import (
     _purge_orphaned_file_backed_images,
     _purge_orphaned_managed_materials,
@@ -391,6 +393,9 @@ def iter_refresh_materials_for_package_root(
 
     only_unloaded = only_unloaded or has_paint_table(package_root)
     package = _load_package_from_root(package_root)
+    if palette_id is not None and is_no_palette_id(package, palette_id):
+        # The ship has no paint to put on every part: each keeps its own (WOR-3118).
+        palette_id = None
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     importer.keep_finished_slots = only_unloaded
     in_table = table_materials([package_root])
@@ -1118,6 +1123,7 @@ def iter_apply_paint_to_package_root(
     package_root[PROP_PALETTE_ID] = palette_id
 
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
+    host_slots = importer.drawn_host_slots(package_root)
     applied = 0
     total = len(work_items)
     yield 0.0, f"Painting 0/{total} objects", True
@@ -1130,6 +1136,7 @@ def iter_apply_paint_to_package_root(
         else:
             if target_sidecar is None:
                 package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+        importer.repaint_decal_copies(package_root, host_slots)
     yield 0.95, "Cleaning up...", True
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
@@ -1143,6 +1150,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
     _refuse_with_paint_table(package_root, "Apply Livery")
     package = _load_package_from_root(package_root)
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
+    host_slots = importer.drawn_host_slots(package_root)
     applied = 0
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
         for obj in _iter_package_objects(package_root):
@@ -1174,6 +1182,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
             package.scene.root_entity.palette_id,
         ) or ""
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+        importer.repaint_decal_copies(package_root, host_slots)
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
@@ -3355,6 +3364,10 @@ def _apply_animation_mode_for_clip(
     normalized_mode = mode.strip().lower()
     if normalized_mode == "none":
         return _restore_bind_pose(package_root)
+    if normalized_mode == "snap_middle":
+        return _apply_animation_pose(
+            package_root, clip, -1, "interpolate", target_frame=float(clip["frame_count"]) / 2, targets=targets
+        )
     if normalized_mode in {"snap_first", "snap_last"}:
         frame_index = 0 if normalized_mode == "snap_first" else -1
         endpoint_policy = _fragment_endpoint_policy(fragment, normalized_mode) or _snap_endpoint_policy(
@@ -3638,6 +3651,27 @@ def _sample_nearest_time(values: list[Any], times: list[float], item_len: int, t
     if not candidates:
         return None
     return min(candidates, key=lambda item: item[0])[1]
+
+
+def _sample_at_time(values: list[Any], times: list[float], item_len: int, target_frame: float) -> list[Any] | None:
+    """The value at ``target_frame``, blended between the two keys around it (a channel may have
+    only two keys, so the nearest one can be an end of the clip). Rotations are quaternions."""
+    keys = [(time, value) for time, value in zip(times, values) if isinstance(value, list) and len(value) >= item_len]
+    if not keys:
+        return None
+    before = max((key for key in keys if key[0] <= target_frame), key=lambda key: key[0], default=keys[0])
+    after = min((key for key in keys if key[0] >= target_frame), key=lambda key: key[0], default=keys[-1])
+    if after[0] <= before[0]:
+        return before[1]
+    a, b = before[1][:item_len], after[1][:item_len]
+    if item_len == 4:
+        b = _quat_align(a, b)
+    factor = (target_frame - before[0]) / (after[0] - before[0])
+    blended = [x + (y - x) * factor for x, y in zip(a, b)]
+    if item_len == 4:
+        length = math.hypot(*blended)
+        blended = [x / length for x in blended]
+    return blended
 
 
 def _rotation_distance(a: list[Any], b: list[Any]) -> float:
@@ -4460,10 +4494,11 @@ def _apply_best_channel_transform(
         # frame_index=0, last otherwise. Matches engine playback.
         return valid[0] if frame_index == 0 else valid[-1]
 
+    sample_time = _sample_at_time if endpoint_policy == "interpolate" else _sample_nearest_time
     rotation_sample: list[Any] | None = None
     if isinstance(rotations, list) and rotations:
         if target_frame is not None:
-            rotation_sample = _sample_nearest_time(
+            rotation_sample = sample_time(
                 rotations, _channel_times(channel, "rotation_time", len(rotations)), 4, target_frame
             )
         else:
@@ -4472,7 +4507,7 @@ def _apply_best_channel_transform(
     position_sample: list[Any] | None = None
     if isinstance(positions, list) and positions:
         if target_frame is not None:
-            position_sample = _sample_nearest_time(
+            position_sample = sample_time(
                 positions, _channel_times(channel, "position_time", len(positions)), 3, target_frame
             )
         else:
@@ -4625,6 +4660,24 @@ def _apply_animation_pose(
         sampled = {obj: bind for obj, _key, bind, _channel in candidates}
         apply_snap_skin_pose(_iter_package_objects(package_root), sampled, _object_source_name_candidates)
     return updated
+
+
+def _apply_middle_pose_to_rigs(clip: dict[str, Any], objects: Iterable[bpy.types.Object]) -> int:
+    """``snap_middle`` for the armatures among ``objects``: a skinned part has bones and no node
+    objects. Bone rests keep the game's axes, so the samples always decode as ``source``."""
+    channels = _normalized_bone_channels(clip)
+
+    def sample(name: str, bind: dict[str, Any]) -> tuple[Any, Any] | None:
+        variants = channels.get(f"0x{zlib.crc32(name.encode('utf-8')) & 0xFFFFFFFF:08X}")
+        if not variants:
+            return None
+        node = types.SimpleNamespace(rotation_mode="QUATERNION", **bind)
+        _apply_best_channel_transform(
+            node, bind, variants[0], -1, "interpolate", float(clip["frame_count"]) / 2, sample_decoder="source"
+        )
+        return node.location, node.rotation_quaternion
+
+    return pose_rig_bones([obj for obj in objects if obj.type == "ARMATURE"], sample)
 
 
 def _action_fcurves(action: Any) -> list[Any]:

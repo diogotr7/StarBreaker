@@ -11,7 +11,8 @@
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
 //! Phase 3 (lights and empties) — extraction and creation; an anchor whose `parent_node_name`
-//! names a bone of the root entity's armature (and no node) is parented to that bone (`PARBONE`)
+//! names a bone of the root entity's armature (and no node) is parented to that bone (`PARBONE`);
+//! with no such node or bone it hangs on its parent part (`part_tree`)
 //! - Armatures: one per entity with a skeleton, at its anchor; skins bind to it and NMC
 //!   node objects follow their same-named bone (`scene_rigs`)
 //! Phase 4 (decal vertex groups) — material identification
@@ -104,10 +105,15 @@ impl MeshDataEntry {
     /// node (`mesh_parts_to_blend`, `mesh_to_blend_hierarchy`): each node then
     /// keeps its own space. An `InteriorFlat` mesh is baked to one space.
     fn new(mut mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
-        let node_objects = space != AssetSpace::InteriorFlat && nmc.as_ref().is_some_and(|nmc| !nmc.nodes.is_empty());
+        let node_objects = writes_node_objects(space, nmc.as_ref());
         let parts = decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, node_objects);
         Self { mesh, materials, nmc, space, parts }
     }
+}
+
+/// Whether an asset is written as one object per NMC node, each in its own space.
+fn writes_node_objects(space: AssetSpace, nmc: Option<&NodeMeshCombo>) -> bool {
+    space != AssetSpace::InteriorFlat && nmc.is_some_and(|nmc| !nmc.nodes.is_empty())
 }
 
 /// The space a mesh asset is written in for its scene placement.
@@ -997,27 +1003,54 @@ fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -
     decal_face_indices
 }
 
-/// Offset weights for the vertices used only by plain `MeshDecal` faces.
-/// `is_plain` takes a material index of `mesh_with_decals`.
-fn plain_decal_weights(
+/// How the faces of a decal material are lifted.
+#[derive(Clone, Copy)]
+struct DecalLiftKind {
+    /// A plain `MeshDecal`: half the lift.
+    plain: bool,
+    /// A decal surface, which can lie in one plane with another
+    /// (`decal_sheets`); an opaque surface with a stencil is not one.
+    sheet: bool,
+}
+
+/// Offset weights of the decal vertices that do not get the full lift: those of
+/// plain `MeshDecal` faces, and those of a sheet that lies in one plane with a
+/// later one (`decal_sheets`). A vertex of several faces takes the highest.
+/// `kind` takes a material index of `mesh_with_decals`.
+fn decal_lift_weights(
     mesh: &Mesh,
     mesh_with_decals: &MeshWithDecals,
-    is_plain: impl Fn(usize) -> bool,
+    kind: impl Fn(usize) -> DecalLiftKind,
+    node_objects: bool,
 ) -> HashMap<usize, f32> {
-    let vertices_where = |plain: bool| -> HashSet<usize> {
+    let mut faces = Vec::new();
+    for material in &mesh_with_decals.decal_materials {
         let mut selected = mesh_with_decals.clone();
-        selected.decal_materials.retain(|material| is_plain(material.material_index) == plain);
-        decal_face_indices_for_mesh(mesh, &selected)
-            .into_iter()
-            .flat_map(|face| mesh.indices.iter().skip(face * 3).take(3))
-            .map(|&vertex| vertex as usize)
-            .collect()
-    };
-    let full = vertices_where(false);
-    vertices_where(true)
-        .difference(&full)
-        .map(|&vertex| (vertex, PLAIN_DECAL_OFFSET_WEIGHT))
-        .collect()
+        selected.decal_materials.retain(|other| other.material_index == material.material_index);
+        let kind = kind(material.material_index);
+        faces.extend(decal_face_indices_for_mesh(mesh, &selected).into_iter().map(|face| (face, material.material_index, kind)));
+    }
+    // Two submaterials of one name both select the faces of that name.
+    faces.sort_by_key(|&(face, material, _)| (face, material));
+    faces.dedup_by_key(|&mut (face, _, _)| face);
+    let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
+    let sheets = faces
+        .iter()
+        .filter(|(_, _, kind)| kind.sheet)
+        .map(|&(face, material, kind)| decal_sheets::DecalFace { face, material, node: nodes[face], plain: kind.plain })
+        .collect::<Vec<_>>();
+    let steps = decal_sheets::sheet_steps(mesh, &sheets);
+    let mut weights: HashMap<usize, f32> = HashMap::new();
+    for (face, _, kind) in faces {
+        let lift = if kind.plain { PLAIN_DECAL_OFFSET_WEIGHT } else { 1.0 };
+        let weight = lift - steps.get(&face).map_or(0.0, |&steps| steps as f32 * decal_sheets::SHEET_STEP_WEIGHT);
+        for &vertex in &mesh.indices[face * 3..face * 3 + 3] {
+            let highest = weights.entry(vertex as usize).or_insert(weight);
+            *highest = highest.max(weight);
+        }
+    }
+    weights.retain(|_, weight| *weight < 1.0);
+    weights
 }
 
 /// Convert `DecomposedInput` into a decomposed export with individual `.blend` files.
@@ -1372,12 +1405,15 @@ pub fn write_decomposed_export_blend(
                     3, // verts_per_face for triangles
                 ) {
                     if let Some(mtl) = &mesh_entry.materials {
-                        let plain = |index: usize| {
-                            mtl.materials
+                        let kind = |index: usize| DecalLiftKind {
+                            plain: mtl
+                                .materials
                                 .get(index)
-                                .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask))
+                                .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
+                            sheet: mtl.materials.get(index).is_some_and(|sub| sub.is_decal()),
                         };
-                        let weights = plain_decal_weights(&mesh_entry.mesh, &mesh_with_decals, plain);
+                        let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
+                        let weights = decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects);
                         for group in &mut vgroups.vertex_groups {
                             group.weights.clone_from(&weights);
                         }
@@ -2011,7 +2047,7 @@ fn mesh_to_blend_flat(
     // repeats the decal material (decal_host, WOR-2500).
     let source_ids = material_slots.iter().map(|slot| slot.source_id).collect::<Vec<_>>();
     let decal_host = decal_host::DecalHostLayers::allocate(
-        &mut ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts,
+        &mut ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts, None,
     );
     let mut mesh_slot_ptrs = material_ptrs.clone();
     if let Some(split) = &decal_host {
@@ -3162,6 +3198,7 @@ fn allocate_mesh_block(
     material_slots: &[BlendMaterialSlot],
     materials: &Option<crate::mtl::MtlFile>,
     parts: Option<&[u32]>,
+    nodes: Option<(&decal_paint::NodeCovers, usize)>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -3267,7 +3304,7 @@ fn allocate_mesh_block(
     // POM decal faces bound to a host move to split slots (decal_host, WOR-2500).
     let source_ids = material_slot_indices.iter().map(|&slot| material_slots[slot].source_id).collect::<Vec<_>>();
     let decal_host = decal_host::DecalHostLayers::allocate(
-        ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts,
+        ptrs, mesh, &polys, materials, &triangle_materials, &source_ids, parts, nodes,
     );
     if let Some(split) = &decal_host {
         material_indices = split.material_indices().to_vec();
@@ -3566,9 +3603,11 @@ fn mesh_to_blend_hierarchy(
         .collect::<Vec<_>>();
     let nmc_empty_mat_ptrs = (0..nmc.nodes.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
     let nmc_empty_matbits_ptrs = (0..nmc.nodes.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
+    let node_covers = decal_paint::NodeCovers::new(mesh, materials, nmc);
     let mesh_blocks = mesh_objects
         .iter()
-        .map(|object| {
+        .enumerate()
+        .map(|(node_index, object)| {
             object
                 .as_ref()
                 .map(|object| {
@@ -3583,6 +3622,7 @@ fn mesh_to_blend_hierarchy(
                         &material_slots,
                         materials,
                         object.parts.as_deref(),
+                        Some((&node_covers, node_index)),
                     )
                 })
                 .transpose()
@@ -3605,6 +3645,7 @@ fn mesh_to_blend_hierarchy(
             material_slot_indices,
             &material_slots,
             materials,
+            None,
             None,
         )?;
         Some((fallback_object, fallback_block))
@@ -4092,6 +4133,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let mut interior_coll_obj_ptrs = Vec::new();
     let mut local_mesh_object_entries = Vec::new();
     let mut instance_anchor_entries = Vec::new();
+    let mut parts = part_tree::PartTree::default();
     // Parallel vec of modifier pointers per local mesh object entry (the
     // armature modifier is set once the rig exists).
     let mut local_mesh_modifier_ptrs: Vec<mesh_modifiers::MeshModifiers> = Vec::new();
@@ -4210,50 +4252,39 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let mut local_object_props = scene_instance_properties(package_name, instance, hull_decal_lift);
         local_object_props.extend(slot_ids::object_property(&instance.material_slots));
         let local_object_idprops = allocate_idprop_blocks(&mut ptrs, local_object_props);
+        parts.place(instance, anchor_ptr);
+        let node_of_part = |id: usize, name: &str| {
+            source_node_ptrs_by_scene_instance
+                .get(&id)
+                .and_then(|nodes| lookup_named_ptr(nodes, name))
+                .or_else(|| {
+                    source_object_ptrs_by_scene_instance
+                        .get(&id)
+                        .and_then(|objects| lookup_named_ptr(objects, name))
+                })
+        };
         let anchor_parent_ptr = instance
             .parent_node_name
             .as_ref()
             .and_then(|name| {
-                instance
-                    .parent_entity_name
-                    .as_ref()
-                    .and_then(|parent_entity_name| {
-                        mesh_instances_input[..idx]
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .find_map(|(parent_idx, candidate)| {
-                                if candidate.entity_name != *parent_entity_name {
-                                    return None;
-                                }
-                                local_source_node_ptrs_by_instance
-                                    .get(parent_idx)
-                                    .and_then(|nodes| lookup_named_ptr(nodes, name))
-                                    .or_else(|| {
-                                        source_node_ptrs_by_scene_instance
-                                            .get(&candidate.scene_instance_id)
-                                            .and_then(|nodes| lookup_named_ptr(nodes, name))
-                                    })
-                                    .or_else(|| {
-                                        candidate
-                                            .source_object_name
-                                            .eq_ignore_ascii_case(name)
-                                            .then_some(preallocated_local_object_ptrs[parent_idx])
-                                    })
-                            })
-                    })
-                    .or_else(|| {
-                        source_node_ptrs_by_scene_instance
-                            .get(&instance.scene_instance_id)
-                            .and_then(|nodes| lookup_named_ptr(nodes, name))
-                            .or_else(|| lookup_named_ptr(&source_node_ptr_by_name, name))
-                            .or_else(|| {
-                                source_object_ptrs_by_scene_instance
-                                    .get(&instance.scene_instance_id)
-                                    .and_then(|objects| lookup_named_ptr(objects, name))
-                            })
-                            .or_else(|| lookup_named_ptr(&source_object_ptr_by_name, name))
-                    })
+                let own_id = instance.scene_instance_id;
+                parts.ancestors(own_id).find_map(|id| node_of_part(id, name)).or_else(|| {
+                    // A child of a known part hangs on that part (below), never on
+                    // a node of an unrelated part that has the same name.
+                    if parts.parent_anchor(own_id).is_some() {
+                        return None;
+                    }
+                    source_node_ptrs_by_scene_instance
+                        .get(&own_id)
+                        .and_then(|nodes| lookup_named_ptr(nodes, name))
+                        .or_else(|| lookup_named_ptr(&source_node_ptr_by_name, name))
+                        .or_else(|| {
+                            source_object_ptrs_by_scene_instance
+                                .get(&own_id)
+                                .and_then(|objects| lookup_named_ptr(objects, name))
+                        })
+                        .or_else(|| lookup_named_ptr(&source_object_ptr_by_name, name))
+                })
             })
             .or_else(|| {
                 instance
@@ -4592,23 +4623,27 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let mut instance_anchor_data = Vec::new();
     for (anchor_ptr, idx, anchor_parent_ptr, anchor_idprops) in &instance_anchor_entries {
         let instance = &mesh_instances_input[*idx];
+        // A child on a bone of the package skeleton (a rigid item on its
+        // port bone) that no node of that name took: parent it to the bone,
+        // so it follows the pose. With no such bone it hangs on its parent part.
+        let no_node = *anchor_parent_ptr == entity_root_ptr;
+        let root_bone = rigs.root().filter(|_| no_node).and_then(|rig| {
+            instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
+        });
+        let parent_ptr = match parts.parent_anchor(instance.scene_instance_id) {
+            Some(part_anchor) if no_node => part_anchor,
+            _ => *anchor_parent_ptr,
+        };
         let mut object_data = build_empty_object_with_properties(
             &scene_anchor_name(&instance.name),
             instance.position,
             instance.rotation,
             instance.scale,
-            *anchor_parent_ptr,
+            parent_ptr,
             anchor_idprops.as_ref().map(|props| props.root_ptr).unwrap_or(0),
         );
-        // A child on a bone of the package skeleton (a rigid item on its
-        // port bone) that no node of that name took: parent it to the bone,
-        // so it follows the pose.
-        if *anchor_parent_ptr == entity_root_ptr {
-            if let Some((rig, (bone, length))) = rigs.root().and_then(|rig| {
-                instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
-            }) {
-                starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
-            }
+        if let Some((rig, (bone, length))) = root_bone {
+            starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
         }
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
@@ -5148,19 +5183,24 @@ mod scene_rigs;
 pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
+mod part_tree;
 mod face_zones;
 pub(crate) mod decal_host;
 mod decal_host_cut_path;
+mod decal_host_light;
 mod decal_host_lookup;
-mod decal_host_polygon;
+pub(crate) mod decal_host_polygon;
 mod decal_host_split;
 pub(crate) mod decal_paint;
+mod decal_sheets;
 mod polygons;
-mod nearest_triangle;
+pub(crate) mod nearest_triangle;
 #[cfg(test)]
 mod tests_decal_host;
 #[cfg(test)]
 mod tests_decal_host_split;
+#[cfg(test)]
+mod tests_decal_sheets;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;
@@ -5168,6 +5208,8 @@ mod tests_custom_normals;
 mod tests_damaged_blend;
 #[cfg(test)]
 mod tests_mesh_steps;
+#[cfg(test)]
+mod tests_part_tree;
 #[cfg(test)]
 mod tests_rig;
 #[cfg(test)]
@@ -6523,12 +6565,6 @@ fn string_gen_mask_tokens(string_gen_mask: &str) -> HashSet<String> {
         .collect()
 }
 
-fn has_decal_stencil_public_param(public_param_names: &[String]) -> bool {
-    public_param_names
-        .iter()
-        .any(|name| name.starts_with("Decal") || name.starts_with("Stencil"))
-}
-
 /// Signals that a `MeshDecal` gets the full offset.
 fn has_mesh_decal_offset_signal(tokens: &HashSet<String>) -> bool {
     tokens.contains("VERTDATA")
@@ -6550,18 +6586,19 @@ fn is_plain_mesh_decal(shader: &str, string_gen_mask: &str) -> bool {
         && !has_mesh_decal_offset_signal(&tokens)
 }
 
-/// Identify whether a material is decal/stencil-style and whether it also uses POM.
+/// Identify whether a material is a decal sheet and whether it also uses POM.
 ///
 /// Checks the actual material data flags for:
-/// - decal/stencil signals (`MeshDecal`, `%DECAL`, `%STENCIL_MAP`, or
-///   authored `Decal*`/`Stencil*` public params)
-/// - `%PARALLAX` / `%POM` only after a decal/stencil signal is present
+/// - a decal sheet: the `MeshDecal` shader, or `%DECAL` with another shader
+/// - `%PARALLAX` / `%POM` only on a decal sheet
+///
+/// The public params say nothing here: hull paint has `Stencil*` params too.
 ///
 /// Returns (is_decal, is_pom).
 pub fn identify_decal_material_flags(
     shader: &str,
     string_gen_mask: &str,
-    public_param_names: &[String],
+    _public_param_names: &[String],
 ) -> (bool, bool) {
     let upper_mask = string_gen_mask.to_ascii_uppercase();
     let tokens = string_gen_mask_tokens(string_gen_mask);
@@ -6575,11 +6612,9 @@ pub fn identify_decal_material_flags(
     } else if is_mesh_decal {
         has_mesh_decal_offset_signal(&tokens) || is_plain_mesh_decal(shader, string_gen_mask)
     } else {
-        tokens.contains("DECAL")
-            || upper_mask.contains("%DECAL")
-            || tokens.contains("STENCIL_MAP")
-            || upper_mask.contains("%STENCIL_MAP")
-            || has_decal_stencil_public_param(public_param_names)
+        // Not `%STENCIL_MAP`: outside `MeshDecal` it is a paint pattern in the
+        // hull's own opaque surface (camo). A lifted hull covers its marks.
+        tokens.contains("DECAL") || upper_mask.contains("%DECAL")
     };
     let has_pom = tokens.contains("PARALLAX")
         || tokens.contains("POM")

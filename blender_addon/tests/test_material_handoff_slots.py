@@ -122,6 +122,35 @@ class FinishedSlotTests(base.TranslatedCase):
             finished[WRITER] = "exporter:1"
             self.assertFalse(material_handoff.is_finished_material(finished))
 
+    def test_the_version_of_a_print_group_is_the_one_of_its_type(self) -> None:
+        from starbreaker_addon.runtime.importer import to_principled as tp
+
+        for kind, version in tp._VERSIONS.items():
+            self.assertEqual(tp.to_principled_version(tp.to_principled_name(kind)), version)
+            wanted = version if kind in tp.PRINT_LIGHTING_TYPES else None
+            for suffix in ("", ".001"):
+                with self.subTest(kind=kind, suffix=suffix):
+                    self.assertEqual(tp.to_principled_version(tp.to_principled_name(kind, True) + suffix), wanted)
+
+    def test_a_repaint_of_decal_copies_leaves_a_paint_table_material_alone(self) -> None:
+        # A package with no table can show a clone from the table of another package in the file.
+        from starbreaker_addon.runtime.importer.palette import PaletteMixin
+
+        painted = []
+        importer = PaletteMixin()
+        importer.package = types.SimpleNamespace(palettes={"palette/b": types.SimpleNamespace(id="palette/b")})
+        importer._ensure_palette_group = lambda palette: None
+        importer._apply_palette_to_material = lambda material, palette, group: painted.append(material.name)
+        clones = [FakeMaterial("ship:own__host_primary"), FakeMaterial("ship:table__host_primary")]
+        for clone in clones:
+            clone["starbreaker_palette_id"] = "palette/a"
+            clone.as_pointer = lambda clone=clone: id(clone)
+        importer.table_materials = frozenset({id(clones[1])})
+        obj = FakeObject(
+            material_slots=[FakeSlot(clone) for clone in clones], mesh=self.mesh, starbreaker_palette_id="palette/b")
+        importer.repaint_decal_copies(types.SimpleNamespace(children_recursive=[obj]), {})
+        self.assertEqual(painted, ["ship:own__host_primary"])
+
     def test_every_old_material_is_built_again_when_they_share_a_group(self) -> None:
         # The first build makes the shared group current in place: the others keep old nodes round it.
         from starbreaker_addon.runtime import material_handoff

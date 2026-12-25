@@ -412,3 +412,29 @@ fn rootless_package_armature_sits_at_the_entity_root() {
     let modifier = blocks.iter().find(|b| b.old_ptr == first).unwrap();
     assert_eq!((modifier.sdna, ptr(modifier.data, 128)), (SDNA_IDX_ARMATURE_MODIFIER, rig.old_ptr));
 }
+
+/// A bone of the package skeleton is further up than the parent part: a child
+/// that names one is parented to it, any other child hangs on its parent part.
+#[test]
+fn child_of_a_part_takes_a_package_bone_before_the_part() {
+    let on = |id: usize, name: &str, node: &str| LinkedMeshInstance {
+        parent_node_name: Some(node.to_string()),
+        ..scene_instance(id, name, Some("turret"), "Data/Objects/gun.blend")
+    };
+    let bytes = scene_rig_bytes(
+        &[
+            scene_instance(0, "ship", None, "Data/Objects/ship.blend"),
+            scene_instance(1, "turret", Some("ship"), "Data/Objects/turret.blend"),
+            on(2, "gun", "JAW"),
+            on(3, "ring", "no_such_node"),
+        ],
+        bones(),
+        &[],
+        &[("Data/Objects/ship.blend", &["jaw", "root"])],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let parent = |name: &str| ptr(object_block_by_name(&blocks, name).data, 496);
+    assert_eq!(parent("gun_anchor"), armature_objects(&blocks)[0].old_ptr);
+    assert_eq!(cstr_at(object_block_by_name(&blocks, "gun_anchor").data, 432, 64), "jaw");
+    assert_eq!(parent("ring_anchor"), object_block_by_name(&blocks, "turret_anchor").old_ptr);
+}

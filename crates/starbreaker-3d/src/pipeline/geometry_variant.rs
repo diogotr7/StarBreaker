@@ -1,9 +1,13 @@
 //! Select an explicit root geometry and material variant using DataCore's
 //! canonical subgeometry tag rules. Missing selectors remain errors.
+//! [`material_attachments`] reads which attachments of a character definition
+//! wear the entity's material.
 
 use crate::error::Error;
 use starbreaker_datacore::loadout::{EntityIndex, SubGeometryVariant, sub_geometry_tag_key};
-use starbreaker_datacore::{database::Database, types::Record};
+use starbreaker_datacore::{database::Database, query::value::Value, types::Record};
+
+use super::palette::{get_value_field, get_value_string, paint_entries};
 
 fn select_paths(
     variants: &[SubGeometryVariant],
@@ -39,9 +43,53 @@ pub(super) fn resolve(
     select_paths(&variants, tag, material)
 }
 
+/// `SGeometryDataParams.MaterialAttachments` of `record`, or of its variant
+/// tagged `tag`: the comma-separated `AName`s of the `.cdf` attachments that
+/// wear the entity's material. The others keep their own.
+pub(super) fn material_attachments(db: &Database, record: &Record, tag: Option<&str>) -> String {
+    db.compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams]")
+        .ok()
+        .and_then(|compiled| db.query::<Value>(&compiled, record).ok())
+        .and_then(|components| components.iter().find_map(|component| attachments_of(component, tag)))
+        .unwrap_or_default()
+}
+
+fn attachments_of(component: &Value, tag: Option<&str>) -> Option<String> {
+    let names = |data| get_value_string(data, "MaterialAttachments").map(str::to_owned);
+    tag.map(sub_geometry_tag_key)
+        .and_then(|tag| {
+            paint_entries(component)
+                .filter(|(_, _, value, _)| sub_geometry_tag_key(value) == tag)
+                .find_map(|(.., entry)| names(entry))
+        })
+        .or_else(|| names(get_value_field(get_value_field(component, "Geometry")?, "Geometry")?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tagged_variant_brings_its_own_attachment_list() {
+        let object = |fields| Value::Object { type_name: "", fields, record_id: None };
+        let data = |names| object(vec![("MaterialAttachments", Value::String(names))]);
+        let component = object(vec![(
+            "Geometry",
+            object(vec![
+                ("Geometry", data("trunk,arm")),
+                (
+                    "SubGeometry",
+                    Value::Array(vec![object(vec![
+                        ("Tags", Value::String("Paint_Teal")),
+                        ("Geometry", data("trunk")),
+                    ])]),
+                ),
+            ]),
+        )]);
+        assert_eq!(attachments_of(&component, None).as_deref(), Some("trunk,arm"));
+        assert_eq!(attachments_of(&component, Some("paint_teal")).as_deref(), Some("trunk"));
+        assert_eq!(attachments_of(&component, Some("absent")).as_deref(), Some("trunk,arm"));
+    }
 
     #[test]
     fn authored_tag_spelling_matches_the_normalized_variant_selector() {

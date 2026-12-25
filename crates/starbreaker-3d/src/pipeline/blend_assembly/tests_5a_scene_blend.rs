@@ -2154,7 +2154,7 @@ fn test_create_scene_blend_resolves_parent_mesh_object_by_its_source_name() {
             object(0, "Front_Turret", "turret_left", "turret_left"),
             object(1, "Rear_Turret", "turret_left", "turret_left_001"),
             // A later object of the same entity: "the last object" must not be the parent.
-            object(4, "Rear_Turret", "turret_base", "turret_base"),
+            object(1, "Rear_Turret", "turret_base", "turret_base"),
             gimbal,
             glass,
         ],
@@ -2434,7 +2434,9 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
             entity_name: format!("child_{}", i),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "Root".to_string(),
             parent_entity_name: entity_name.to_string(),
             no_rotation: false,

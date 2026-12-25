@@ -396,6 +396,7 @@ class FakeObject:
         self.name = props.pop("name", "FakeObject")
         self.type = "MESH"
         self.material_slots = material_slots
+        self.modifiers: dict = {}
         self.data = mesh
         if hasattr(self.data, "materials") and not self.data.materials:
             self.data.materials.extend(slot.material for slot in material_slots)

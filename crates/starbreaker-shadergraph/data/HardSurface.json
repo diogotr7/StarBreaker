@@ -14,9 +14,9 @@
   },
   "layer_words": {
     "DiffRGB_DetailDiff": [
-      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0", "layer.TintColor.0"]},
-      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1", "layer.TintColor.1"]},
-      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2", "layer.TintColor.2"]},
+      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0"], "diffuse_tint": "layer.TintColor.0"},
+      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1"], "diffuse_tint": "layer.TintColor.1"},
+      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2"], "diffuse_tint": "layer.TintColor.2"},
       {"name": "DetailDiff", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailDiffuse"]}
     ],
     "SpecRGB_DetailBump": [
@@ -36,9 +36,9 @@
       {"name": "ShadingModel", "shift": 0, "width": 8, "encode": "uint", "factors": ["param.ShadingModel"]}
     ],
     "WearDiffRGB_DetailGloss": [
-      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0", "layer.WearTint.0"]},
-      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1", "layer.WearTint.1"]},
-      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2", "layer.WearTint.2"]},
+      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0"], "diffuse_tint": "layer.WearTint.0"},
+      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1"], "diffuse_tint": "layer.WearTint.1"},
+      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2"], "diffuse_tint": "layer.WearTint.2"},
       {"name": "DetailGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailGloss"]}
     ],
     "WearSpecRGB_WearGloss": [

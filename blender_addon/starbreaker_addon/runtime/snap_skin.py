@@ -1,4 +1,4 @@
-"""Carry package snap poses from rigid source nodes to skinned meshes."""
+"""Carry package snap poses to skinned meshes: from rigid source nodes, or straight from a clip."""
 
 import json
 
@@ -34,6 +34,40 @@ def restore_snap_rig_state(obj):
     del obj[_SNAP_RIG_STATE_PROP]
 
 
+def _has_own_animation(arm):
+    """A rig with an assigned action or NLA already has a pose evaluator."""
+    animation = arm.animation_data
+    return animation is not None and (animation.action or animation.nla_tracks)
+
+
+def pose_rig_bones(armatures, sample):
+    """Pose the bones of rigs whose parts are bones only, with no node object to follow.
+
+    ``sample(name, bind)`` gives the ``(location, quaternion)`` of a bone in its parent's frame,
+    or ``None`` to leave it. Returns the number of bones posed."""
+    if not armatures:
+        return 0
+    from mathutils import Matrix, Quaternion, Vector
+
+    posed = 0
+    for arm in armatures:
+        if _has_own_animation(arm):
+            continue
+        for bone in arm.pose.bones:
+            rest = bone.bone.matrix_local
+            if bone.parent is not None:
+                rest = bone.parent.bone.matrix_local.inverted() @ rest
+            result = sample(bone.name, {"location": list(rest.to_translation()),
+                                        "rotation_quaternion": list(rest.to_quaternion())})
+            if result is None:
+                continue
+            location, rotation = result
+            _remember_snap_rig_state(arm, "bones", bone, [list(row) for row in bone.matrix_basis])
+            bone.matrix_basis = rest.inverted() @ Matrix.LocRotScale(Vector(location), Quaternion(rotation), None)
+            posed += 1
+    return posed
+
+
 def apply_snap_skin_pose(objects, sampled, source_names):
     """Copy the sampled rigid node motion to the bones used by skinned meshes."""
     armatures = {obj for obj in objects if obj.type == "ARMATURE"}
@@ -54,9 +88,7 @@ def apply_snap_skin_pose(objects, sampled, source_names):
     rig_anchors = {arm.parent for arm in armatures if arm.parent is not None}
     driven = {}
     for arm, meshes in modifiers_by_armature.items():
-        # A rig with an assigned action or NLA already has a pose evaluator.
-        animation = arm.animation_data
-        if arm.parent is None or (animation is not None and (animation.action or animation.nla_tracks)):
+        if arm.parent is None or _has_own_animation(arm):
             continue
         sources = {}
         for obj, bind in sampled.items():

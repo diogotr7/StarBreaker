@@ -58,6 +58,8 @@ def build_fixed_groups() -> None:
     """Make each fixed group with the add-on's own function."""
     for lighting_type in to_principled._BUILDERS:
         to_principled.ensure_to_principled_group(lighting_type)
+        if lighting_type in to_principled.PRINT_LIGHTING_TYPES:
+            to_principled.ensure_to_principled_group(lighting_type, is_print=True)
     importer = object.__new__(PackageImporter)  # these methods read nothing from the package
     importer._ensure_runtime_nodraw_group()
     importer._ensure_runtime_shadowless_wrapper_group()

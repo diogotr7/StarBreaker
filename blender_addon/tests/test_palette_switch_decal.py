@@ -95,6 +95,7 @@ class PaletteSwitchDecalTests(base.TranslatedCase):
         palettes = {p.id: p for p in (palette("palette/empty", "", None), palette("palette/emblem", STENCIL, STENCIL))}
         self.importer = Importer(self.root, palettes, sidecar)
         self.package_object = base.fake_nodes.Material("root")  # keeps the scope of each palette
+        self.package_object.children_recursive = []
         self.materials = [base.fake_nodes.Material(r.submaterial_name) for r in self.records]
         for target, value in (("images", base.FakeImages()), ("materials", self.materials)):
             patch = mock.patch.object(base.bpy.data, target, value, create=True)

@@ -1,5 +1,7 @@
 //! A character definition (`.cdf`) with several parts moves into bone space as
-//! one mesh: `load_geometry_parts` on a synthetic archive (WOR-3412).
+//! one mesh: `load_geometry_parts` on a synthetic archive (WOR-3412). A later
+//! part keeps the offsets of its own nodes (WOR-3492). Each part wears its
+//! material (WOR-3491).
 use super::*;
 use crate::decomposed::texture_container_tests::fixture::archive_with_extra;
 use crate::decomposed_physics::tests::ivo;
@@ -77,10 +79,99 @@ fn every_part_of_a_character_definition_moves_into_bone_space() {
     };
 
     let (mesh, _, _, nmc, ..) =
-        load_geometry_parts(&archive.p4k, "Test/suit.cdf", "", &opts, &mut PngCache::new(), false).unwrap();
+        load_geometry_parts(&archive.p4k, "Test/suit.cdf", "", "", &opts, &mut PngCache::new(), false).unwrap();
 
     assert_eq!(nmc.expect("the bones are the node hierarchy").nodes.len(), BONES.len());
     let nodes: Vec<u16> = mesh.submeshes.iter().map(|s| s.node_parent_index).collect();
     assert_eq!(nodes, [1, 2]);
     assert_eq!(mesh.positions, [TRIANGLE, TRIANGLE].concat(), "each part in the space of its own bone");
+}
+
+/// An `NMC_FULL` chunk: a mesh node at `offset` under a root helper node at `root`.
+fn offset_node(offset: [f32; 3], root: [f32; 3]) -> Vec<u8> {
+    let names = b"mesh\0helper\0";
+    let mut chunk: Vec<u8> =
+        [0, 2, 1, 0, 0, names.len() as i32, 0, 0].iter().flat_map(|v: &i32| v.to_le_bytes()).collect();
+    for ([x, y, z], parent, kind) in [(offset, 1u16, 0u16), (root, u16::MAX, 3)] {
+        let mut node = [0u8; 208];
+        node[80..128].copy_from_slice(&floats(&[1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z]));
+        node[148..150].copy_from_slice(&parent.to_le_bytes());
+        node[150..152].copy_from_slice(&kind.to_le_bytes());
+        chunk.extend(node);
+    }
+    chunk.extend([0; 32]);
+    chunk.extend(names);
+    chunk
+}
+
+/// An engine nozzle: a skin, plus a housing `.cga` on the root bone. The mesh
+/// of the housing sits on a node with its own offset, which must survive the merge.
+#[test]
+fn a_merged_part_keeps_the_offset_of_its_own_node() {
+    let cdf = r#"<CharacterDefinition><Model File="Test/engine.chr"/><AttachmentList>
+        <Attachment Type="CA_SKIN" AName="nozzle" Binding="Test/nozzle.skin"/>
+        <Attachment Type="CA_BONE" AName="housing" Binding="Test/housing.cga" BoneName="root"
+            RelRotation="1,0,0,0" RelPosition="0,0,0"/>
+        </AttachmentList></CharacterDefinition>"#;
+    let nodes = offset_node([0.0, 2.0, 0.0], [0.0, 0.0, 3.0]);
+    let archive = archive_with_extra(vec![
+        (r"Data\Test\engine.cdf", crate::test_xml::encode(cdf)),
+        (r"Data\Test\engine.chr", skeleton()),
+        (r"Data\Test\nozzle.skinm", part_on(0)),
+        (r"Data\Test\housing.cga", ivo(&[(crate::nmc::NMC_FULL, nodes)])),
+        (r"Data\Test\housing.cgam", part_on(0)),
+    ]);
+    let opts = ExportOptions {
+        material_mode: MaterialMode::None,
+        lod_level: 0,
+        apply_default_animation_pose: false,
+        ..Default::default()
+    };
+
+    let (mesh, ..) =
+        load_geometry_parts(&archive.p4k, "Test/engine.cdf", "", "", &opts, &mut PngCache::new(), false).unwrap();
+
+    let housing = TRIANGLE.map(|[x, y, z]| [x, y + 2.0, z + 3.0]);
+    assert_eq!(mesh.positions, [TRIANGLE, housing].concat());
+}
+
+/// An entity repaints the attachments it lists in `MaterialAttachments`; the
+/// others keep the material the character definition authors.
+#[test]
+fn listed_attachments_wear_the_material_of_the_entity() {
+    let cdf = r#"<CharacterDefinition><Model File="Test/suit.chr"/><AttachmentList>
+        <Attachment Type="CA_SKIN" AName="cage" Binding="Test/cage.skin" Material="Test/base"/>
+        <Attachment Type="CA_SKIN" AName="foot" Binding="Test/foot.skin" Material="Test/base"/>
+        <Attachment Type="CA_SKIN" AName="emblem" Binding="Test/foot.skin" Material="Test/base"/>
+        </AttachmentList></CharacterDefinition>"#;
+    let material = |name: &str| {
+        crate::test_xml::encode(&format!(
+            r#"<Material MtlFlags="256"><SubMaterials><Material Name="{name}" Shader="Illum"/></SubMaterials></Material>"#
+        ))
+    };
+    let archive = archive_with_extra(vec![
+        (r"Data\Test\suit.cdf", crate::test_xml::encode(cdf)),
+        (r"Data\Test\suit.chr", skeleton()),
+        (r"Data\Test\cage.skinm", part_on(1)),
+        (r"Data\Test\foot.skinm", part_on(2)),
+        (r"Data\Test\base.mtl", material("base")),
+        (r"Data\Test\painted.mtl", material("painted")),
+    ]);
+    let opts = ExportOptions {
+        material_mode: MaterialMode::Colors,
+        lod_level: 0,
+        apply_default_animation_pose: false,
+        ..Default::default()
+    };
+    let worn = |attachments: &str| -> Vec<String> {
+        let (mesh, materials, ..) = load_geometry_parts(
+            &archive.p4k, "Test/suit.cdf", "Test/painted.mtl", attachments, &opts, &mut PngCache::new(), false,
+        )
+        .unwrap();
+        let materials = materials.expect("a material set").materials;
+        mesh.submeshes.iter().map(|s| materials[s.material_id as usize].name.clone()).collect()
+    };
+
+    assert_eq!(worn("Cage, foot"), ["painted", "painted", "base"]);
+    assert_eq!(worn(""), ["base", "base", "base"]);
 }

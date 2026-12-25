@@ -266,7 +266,7 @@ fn along(a: Vec3, ab: Vec3, t: f64) -> Vec3 {
 }
 
 /// The point of triangle `abc` closest to `p` (Ericson, "Real-Time Collision Detection", 5.1.5).
-pub(super) fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+pub(crate) fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
     if d1 <= 0.0 && d2 <= 0.0 {

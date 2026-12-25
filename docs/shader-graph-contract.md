@@ -607,11 +607,14 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   runtime flag `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it
   the pass writes `MaterialAttribs_ForwardMultiplyBlend`,
   `rgb = lerp(1, albedo, opacity)`, albedo only, on the lit frame; with no flag
-  it is an alpha-over. So the decal keeps the camera-ray multiply overlay
-  (`relief_pom_overlay.py`) on every surface and takes no host clone
-  (WOR-3166). The exporter takes no `Illum` surface as a decal host, so over
-  one a clone drew the material of another part (the Herald's console in worn
-  metal).
+  it is an alpha-over. In-game shots of the Valkyrie also show the relief of
+  these decals in the paint, so a decal with a host draws a host clone with its
+  normal in it, and its diffuse multiplies the host's albedo and reflectance
+  (WOR-3529). A clone is opaque and hides a painted marking between the decal
+  and its host, so the exporter gives such a decal no host (WOR-3323,
+  WOR-3528); without a host it keeps the camera-ray multiply overlay
+  (`relief_pom_overlay.py`). An opaque `Illum` surface is a host for a relief
+  decal (WOR-3172, WOR-3174).
   The graph also multiplies its albedo by the RGB of the vertex colour. The
   overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
   Storm's studded pad has (1, 0, 1) and is neutral grey in the game, and other
@@ -1554,6 +1557,13 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   A scan of the executable for direct calls found only these call sites, so
   these three tables have the rule. The scan does not see indirect calls.
   A layer with no tint value refuses the word only if the tint can change it.
+- **Diffuse tint of a layer (WOR-2877).** The same packer (`0x14066bd09`)
+  multiplies `Diff` by the layer's `TintColor`, and `WearDiff` by its
+  `WearTint`, only when the `TintMode` of the layer material is 0 or 1. With
+  each other mode the factor is 1. Mode 2 is "Specular only", so this agrees
+  with bit 2 of the palette word. The table field is `diffuse_tint`, in the
+  same three tables. A layer with a tint that is not 1 and no `TintMode`
+  refuses the word.
 - **Detail tiling of a layer (WOR-2861).** The same packer (`0x14066c04c`,
   `0x14066c051`) packs `DetailTiling` as `LayerTiling × UVTiling ×
   DetailTiling`, so the same three tables have the rule. The shaders do not

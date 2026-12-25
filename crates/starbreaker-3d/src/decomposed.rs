@@ -165,6 +165,8 @@ struct SceneInstanceRecord {
     landing_gear_index: Option<usize>,
     /// DataCore SAttachableComponentParams.AttachDef.Type; absent for non-item attachments.
     item_type: Option<String>,
+    /// DataCore SCItemThrusterParams.thrusterAnimDriver; absent for items that are not thrusters.
+    thruster_anim_driver: Option<String>,
     entity_name: String,
     geometry_path: String,
     material_path: String,
@@ -305,23 +307,34 @@ fn child_docking_vehicle_translation(nmc: Option<&NodeMeshCombo>) -> Option<glam
     })
 }
 
+/// The child's docking collar in the child's own frame.
+fn child_docking_collar_translation(child: &crate::types::EntityPayload) -> Option<glam::Vec3> {
+    let port = child.docking_collar_port.as_deref()?;
+    let nmc = child.nmc.as_ref()?;
+    let index = nmc.nodes.iter().position(|node| node.name.eq_ignore_ascii_case(port))?;
+    Some(crate::pipeline::compute_nmc_world_transforms(nmc)[index].w_axis.truncate())
+}
+
 fn docking_entity_attachment_offset(
     builder: &GlbBuilder,
     target_idx: usize,
     child: &crate::types::EntityPayload,
 ) -> Option<glam::Vec3> {
-    // Vehicle docking entity attachments align the child vehicle attach helper
-    // to a sibling docking host/door helper, not to the item-port node origin.
-    if !child
-        .port_flags
-        .split_whitespace()
-        .any(|flag| flag.eq_ignore_ascii_case("Docking_Request_Accepting"))
-    {
+    if !crate::pipeline::port_accepts_docking(&child.port_flags) {
         return None;
     }
     let target_world = glam::Mat4::from_cols_array(&builder.compute_node_world_matrix(target_idx));
-    let host_world = glam::Mat4::from_cols_array(&docking_host_world_matrix(builder, target_idx)?);
-    let child_attach = child_docking_vehicle_translation(child.nmc.as_ref())?;
+    // Vehicle docking entity attachments align the child vehicle attach helper
+    // to a sibling docking host/door helper, not to the item-port node origin.
+    // Ships without these helpers dock collar to collar: the item port sits on
+    // the host's own collar, and the child's collar meets it.
+    let (host_world, child_attach) = match (
+        docking_host_world_matrix(builder, target_idx),
+        child_docking_vehicle_translation(child.nmc.as_ref()),
+    ) {
+        (Some(host), Some(attach)) => (glam::Mat4::from_cols_array(&host), attach),
+        _ => (target_world, child_docking_collar_translation(child)?),
+    };
     let desired_world = (host_world.w_axis
         - glam::Vec4::new(child_attach.x, child_attach.y, child_attach.z, 0.0))
     .truncate();
@@ -421,7 +434,9 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
                 entity_name: child.entity_name.clone(),
                 entity_category: child.entity_category.clone(),
                 attach_def_type: child.attach_def_type.clone(),
+                thruster_anim_driver: child.thruster_anim_driver.clone(),
                 landing_gear_index: child.landing_gear_index,
+                docking_collar_port: child.docking_collar_port.clone(),
                 parent_node_name: child.parent_node_name.clone(),
                 parent_entity_name: child.parent_entity_name.clone(),
                 no_rotation: child.no_rotation,
@@ -491,8 +506,16 @@ struct PaletteRecord {
     id: String,
     palette: TintPalette,
     decal_texture_export_path: Option<String>,
-    material_default: bool,
+    /// Why the record is in the manifest when no paint or part brought it.
+    role: Option<&'static str>,
 }
+
+/// Role of a record that only a material's authored `DefaultPalette` names.
+const MATERIAL_DEFAULT_ROLE: &str = "material_default";
+/// Role of [`NO_PALETTE_RECORD`]: what a surface with no palette at all draws.
+const NO_PALETTE_ROLE: &str = "no_palette_default";
+/// Short name of the DataCore `TintPaletteTree` record for "no palette" (WOR-3117).
+pub(crate) const NO_PALETTE_RECORD: &str = "default";
 
 #[derive(Debug, Clone)]
 struct LiveryUsage {
@@ -1633,6 +1656,7 @@ pub(crate) fn write_decomposed_export(
         child_instances.push(SceneInstanceRecord {
             landing_gear_index: child.landing_gear_index,
             item_type: child.attach_def_type.clone(),
+            thruster_anim_driver: child.thruster_anim_driver.clone(),
             entity_name: child.entity_name.clone(),
             geometry_path: normalize_source_path(p4k, &child.geometry_path),
             material_path: normalize_source_path(p4k, &child.material_path),
@@ -2289,22 +2313,20 @@ pub(crate) fn write_decomposed_export(
     crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
-        if root_palette_id.is_none() {
-            let child_sidecars = child_instances.iter()
-                .filter(|instance| instance.palette_id.is_none())
-                .filter_map(|instance| instance.material_sidecar.as_deref());
-            let interior_sidecars = interior_records.iter()
-                .filter(|container| container.palette_id.is_none())
-                .flat_map(|container| &container.placements)
-                .filter(|placement| placement.palette_id.is_none())
-                .filter_map(|placement| placement.material_sidecar.as_deref());
+        let default_sidecars = material_default_sidecars(
+            root_palette_id.as_deref(), &child_instances, &interior_records,
+        );
+        if !default_sidecars.is_empty() {
             register_material_default_palettes(
                 &mut palette_records, &files.material_sidecar_sources,
-                child_sidecars.chain(interior_sidecars),
+                default_sidecars.into_iter(),
                 |source| load_mtl_cached(p4k, &mut mtl_cache, source),
                 |path| crate::pipeline::resolve_tint_palette_path(db, path),
             );
         }
+        register_no_palette_default(&mut palette_records, |name| {
+            crate::pipeline::resolve_tint_palette_path(db, name)
+        });
         finalize_palette_records(
             &mut palette_records,
             &mut files,
@@ -2501,8 +2523,8 @@ fn build_palette_manifest_value(records: &BTreeMap<String, PaletteRecord>) -> se
                 },
                 "finish": palette_finish_json(&record.palette.finish),
             });
-            if record.material_default {
-                value["role"] = "material_default".into();
+            if let Some(role) = record.role {
+                value["role"] = role.into();
             }
             value
         }).collect::<Vec<_>>(),
@@ -2609,6 +2631,7 @@ fn scene_instance_json(instance: &SceneInstanceRecord) -> serde_json::Value {
         "detach_direction": instance.detach_direction,
         "port_flags": instance.port_flags,
         "item_type": instance.item_type,
+        "thruster_anim_driver": instance.thruster_anim_driver,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }
@@ -3644,7 +3667,7 @@ fn build_slot_export_value(
             texture_cache,
             &binding.path,
             export_flavor,
-            texture_mip,
+            slot_texture_mip(binding.role, texture_mip),
             existing_asset_paths,
             texture_container,
         )
@@ -4239,7 +4262,7 @@ fn export_texture_asset(
     texture_container: TextureContainer,
 ) -> Option<String> {
     let normalized_source = normalize_source_path(p4k, source_path);
-    let cache_key = texture_cache_key(&normalized_source, flavor, texture_container);
+    let cache_key = texture_cache_key(&normalized_source, flavor, texture_mip, texture_container);
     if let Some(existing) = texture_cache.get(&cache_key) {
         return Some(existing.clone());
     }
@@ -4309,12 +4332,16 @@ fn load_texture_dds(
     )
 }
 
+/// The mip is part of the key: one source can be a stencil at full size and
+/// another role at the export's mip ([`slot_texture_mip`]).
 fn texture_cache_key(
     normalized_source: &str,
     flavor: TextureFlavor,
+    mip: u32,
     container: TextureContainer,
 ) -> (String, TextureFlavor, TextureContainer) {
-    (normalized_source.to_ascii_lowercase(), flavor, container)
+    let source = crate::pipeline::png_cache_key(&normalized_source.to_ascii_lowercase(), mip, "");
+    (source, flavor, container)
 }
 
 /// Decode one P4k texture to its package PNG: `(relative path, bytes)`, at
@@ -4363,7 +4390,7 @@ fn register_palette_with_id(
         id,
         palette: palette.clone(),
         decal_texture_export_path: None,
-        material_default: false,
+        role: None,
     });
 }
 
@@ -4403,6 +4430,27 @@ fn reused_material_sidecar_source(sidecar: &str) -> Option<String> {
     }
 }
 
+/// Sidecars whose authored `DefaultPalette` a placement can draw with.
+///
+/// An attached part without a palette uses its material's default, whatever the
+/// root wears; a part that wears the root's paint (`pipeline::root_paint`)
+/// already carries the root's ID. An interior placement takes the root palette before its material's default.
+fn material_default_sidecars<'a>(
+    root_palette_id: Option<&str>,
+    children: &'a [SceneInstanceRecord],
+    interiors: &'a [InteriorContainerRecord],
+) -> Vec<&'a str> {
+    let parts = children.iter()
+        .filter(|part| part.palette_id.is_none())
+        .filter_map(|part| part.material_sidecar.as_deref());
+    let placements = interiors.iter()
+        .filter(|container| root_palette_id.is_none() && container.palette_id.is_none())
+        .flat_map(|container| &container.placements)
+        .filter(|placement| placement.palette_id.is_none())
+        .filter_map(|placement| placement.material_sidecar.as_deref());
+    parts.chain(placements).collect()
+}
+
 /// Resolve defaults only for sidecars referenced by eligible placements.
 fn register_material_default_palettes<'a>(
     records: &mut BTreeMap<String, PaletteRecord>,
@@ -4423,19 +4471,12 @@ fn register_material_default_palettes<'a>(
         let Some(materials) = load_material(&source) else {
             continue;
         };
-        let Some(attribute) = materials.material_set.attributes.iter()
-            .find(|attribute| attribute.name.eq_ignore_ascii_case("DefaultPalette"))
-        else {
+        let Some(path) = materials.material_set.default_palette_path() else {
             continue;
         };
-        let path = attribute.value.trim();
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).trim();
-        if name.is_empty() {
-            continue;
-        }
         // Match the sidecar request ID used by both the blend writer and Blender.
         // Keep child and swizzle suffixes intact.
-        let id = format!("palette/{}", name.to_lowercase());
+        let id = format!("palette/{}", crate::mtl::default_palette_name(path));
         if records.contains_key(&id) || !attempted.insert(id.clone()) {
             continue;
         }
@@ -4447,8 +4488,24 @@ fn register_material_default_palettes<'a>(
             id,
             palette,
             decal_texture_export_path: None,
-            material_default: true,
+            role: Some(MATERIAL_DEFAULT_ROLE),
         });
+    }
+}
+
+/// Add the game's "no palette" record, or give its role to the record when a
+/// part or a material already brought it: an ID is in the manifest once.
+fn register_no_palette_default(
+    records: &mut BTreeMap<String, PaletteRecord>,
+    resolve_palette: impl Fn(&str) -> Option<TintPalette>,
+) {
+    let Some(palette) = resolve_palette(NO_PALETTE_RECORD) else {
+        log::warn!("the game data has no TintPaletteTree record {NO_PALETTE_RECORD:?}");
+        return;
+    };
+    let id = register_palette(records, &palette);
+    if let Some(record) = records.get_mut(&id) {
+        record.role = Some(NO_PALETTE_ROLE);
     }
 }
 
@@ -5637,7 +5694,18 @@ fn slot_texture_flavor(role: TextureSemanticRole) -> TextureFlavor {
     }
 }
 
-/// List every `(raw texture path, flavor)` pair that `export_texture_asset`
+/// The mip that a slot of `role` exports. The shader cuts a stencil at a
+/// threshold (CalcStencilParams in stencilLib), so a smaller mip does not blur
+/// the shape: it closes thin gaps and drops thin lines. A stencil is exported
+/// at full size whatever mip the export asks for (WOR-3490).
+fn slot_texture_mip(role: TextureSemanticRole, texture_mip: u32) -> u32 {
+    match role {
+        TextureSemanticRole::Stencil => 0,
+        _ => texture_mip,
+    }
+}
+
+/// List every `(raw texture path, flavor, mip)` key that `export_texture_asset`
 /// would decode for `materials`, covering each submaterial's non-virtual
 /// semantic slots plus direct diffuse (Generic) and normal-gloss (Normal)
 /// textures. Pure and P4K-free: paths are the verbatim slot paths, matching the
@@ -5646,33 +5714,38 @@ fn slot_texture_flavor(role: TextureSemanticRole) -> TextureFlavor {
 /// prewarm walk via [`texture_load_keys_from_material`] on each resolved layer
 /// submaterial (an unenumerated path only forfeits pre-decode speedup, never
 /// correctness — it decodes serially as before).
-fn texture_load_keys_from_materials(materials: &MtlFile) -> Vec<(String, TextureFlavor)> {
+fn texture_load_keys_from_materials(materials: &MtlFile, texture_mip: u32) -> Vec<(String, TextureFlavor, u32)> {
     let mut keys = Vec::new();
     for material in &materials.materials {
-        texture_load_keys_from_material(material, &mut keys);
+        texture_load_keys_from_material(material, texture_mip, &mut keys);
     }
     keys
 }
 
-/// Collect the `(raw texture path, flavor)` pairs `export_texture_asset` would
+/// Collect the `(raw texture path, flavor, mip)` keys `export_texture_asset` would
 /// decode for one submaterial: non-virtual semantic slots plus direct diffuse
 /// (Generic) and normal-gloss (Normal). Shared by the top-level walk and the
 /// layer-submaterial walk so both feed the same prewarm request set.
 fn texture_load_keys_from_material(
     material: &crate::mtl::SubMaterial,
-    keys: &mut Vec<(String, TextureFlavor)>,
+    texture_mip: u32,
+    keys: &mut Vec<(String, TextureFlavor, u32)>,
 ) {
     for binding in material.semantic_texture_slots() {
         if binding.is_virtual {
             continue;
         }
-        keys.push((binding.path.clone(), slot_texture_flavor(binding.role)));
+        keys.push((
+            binding.path.clone(),
+            slot_texture_flavor(binding.role),
+            slot_texture_mip(binding.role, texture_mip),
+        ));
     }
     if let Some(path) = material.diffuse_tex.as_deref() {
-        keys.push((path.to_string(), TextureFlavor::Generic));
+        keys.push((path.to_string(), TextureFlavor::Generic, texture_mip));
     }
     if let Some(path) = material.normal_tex.as_deref() {
-        keys.push((path.to_string(), TextureFlavor::Normal));
+        keys.push((path.to_string(), TextureFlavor::Normal, texture_mip));
     }
 }
 
@@ -5825,7 +5898,7 @@ pub(crate) fn prewarm_decomposed_textures(
     // deduped via a local mtl cache). Texture DECODE is the expensive part and
     // is parallelized below.
     let mut mtl_cache: MtlCache = HashMap::new();
-    let mut requests: HashSet<(String, TextureFlavor)> = HashSet::new();
+    let mut requests: HashSet<(String, TextureFlavor, u32)> = HashSet::new();
     // DDNA→roughness sources, enumerated from the SAME canonical sidecar
     // materials the writer walks — including layer submaterials via
     // `resolve_layer_submaterial` (previously enumerated from the raw
@@ -5847,7 +5920,7 @@ pub(crate) fn prewarm_decomposed_textures(
             &[],
             &mut mtl_cache,
         );
-        for key in texture_load_keys_from_materials(&sidecar_materials) {
+        for key in texture_load_keys_from_materials(&sidecar_materials, texture_mip) {
             requests.insert(key);
         }
         for material in &sidecar_materials.materials {
@@ -5869,7 +5942,7 @@ pub(crate) fn prewarm_decomposed_textures(
                     // them into the parallel prewarm with the same raw-path
                     // keys the writer's `export_texture_asset` calls use.
                     let mut layer_keys = Vec::new();
-                    texture_load_keys_from_material(layer_sub, &mut layer_keys);
+                    texture_load_keys_from_material(layer_sub, texture_mip, &mut layer_keys);
                     requests.extend(layer_keys);
                 }
             }
@@ -5878,14 +5951,14 @@ pub(crate) fn prewarm_decomposed_textures(
     // Honour `--skip-existing-assets`: the writer short-circuits on
     // `existing_asset_paths` BEFORE consulting the cache, so decoding those
     // textures here would be paid in full and never consulted.
-    let jobs: Vec<(String, TextureFlavor)> = requests
+    let jobs: Vec<(String, TextureFlavor, u32)> = requests
         .into_iter()
-        .filter(|(path, flavor)| {
+        .filter(|(path, flavor, mip)| {
             !existing_asset_paths.is_some_and(|paths| {
                 // The PNG cache is consulted only on the writer's PNG path, so
                 // the skip key is the PNG one for either container.
                 paths.contains_key(
-                    &texture_relative_path(p4k, path, *flavor, texture_mip, TextureContainer::Png)
+                    &texture_relative_path(p4k, path, *flavor, *mip, TextureContainer::Png)
                         .to_ascii_lowercase(),
                 )
             })
@@ -5893,22 +5966,22 @@ pub(crate) fn prewarm_decomposed_textures(
         .collect();
     let png_cache: PngCache = jobs
         .par_iter()
-        .filter(|(path, flavor)| {
+        .filter(|(path, flavor, mip)| {
             texture_container != TextureContainer::Dds
-                || load_texture_dds(p4k, path, *flavor, texture_mip).is_none()
+                || load_texture_dds(p4k, path, *flavor, *mip).is_none()
         })
-        .map(|(path, flavor)| match flavor {
+        .map(|(path, flavor, mip)| match flavor {
             TextureFlavor::Generic => (
-                crate::pipeline::png_cache_key(path, texture_mip, ""),
-                crate::pipeline::load_diffuse_texture(p4k, path, texture_mip),
+                crate::pipeline::png_cache_key(path, *mip, ""),
+                crate::pipeline::load_diffuse_texture(p4k, path, *mip),
             ),
             TextureFlavor::Normal => (
-                crate::pipeline::png_cache_key(path, texture_mip, "@n"),
-                crate::pipeline::load_normal_texture(p4k, path, texture_mip),
+                crate::pipeline::png_cache_key(path, *mip, "@n"),
+                crate::pipeline::load_normal_texture(p4k, path, *mip),
             ),
             TextureFlavor::Roughness => (
-                crate::pipeline::png_cache_key(path, texture_mip, "@r"),
-                crate::pipeline::load_roughness_texture(p4k, path, texture_mip),
+                crate::pipeline::png_cache_key(path, *mip, "@r"),
+                crate::pipeline::load_roughness_texture(p4k, path, *mip),
             ),
         })
         .collect();
@@ -6079,6 +6152,7 @@ fn export_ddna_roughness_asset_with_status(
     let cache_key = texture_cache_key(
         &normalized_source,
         TextureFlavor::Roughness,
+        texture_mip,
         texture_container,
     );
     // Consult the prewarmed pure-decode cache (keyed by RAW source path) before
@@ -7167,16 +7241,16 @@ mod tests {
     #[test]
     fn texture_cache_key_normalizes_case_by_flavor() {
         assert_eq!(
-            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, TextureContainer::Png),
+            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, 1, TextureContainer::Png),
             (
-                "data/objects/test/panel_ddna.dds".to_string(),
+                "data/objects/test/panel_ddna.dds@mip1".to_string(),
                 TextureFlavor::Roughness,
                 TextureContainer::Png
             )
         );
         assert_ne!(
-            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Normal, TextureContainer::Png),
-            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, TextureContainer::Png)
+            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Normal, 1, TextureContainer::Png),
+            texture_cache_key("Data/Objects/Test/PANEL_DDNA.dds", TextureFlavor::Roughness, 1, TextureContainer::Png)
         );
     }
 
@@ -7393,14 +7467,16 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let keys = texture_load_keys_from_materials(&materials);
+        let keys = texture_load_keys_from_materials(&materials, 1);
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_diff.dds".to_string(),
-            TextureFlavor::Generic
+            TextureFlavor::Generic,
+            1
         )));
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_ddna.dds".to_string(),
-            TextureFlavor::Normal
+            TextureFlavor::Normal,
+            1
         )));
     }
 
@@ -7411,17 +7487,18 @@ mod tests {
         // whole-file collector yields for a top-level submaterial.
         let material = sample_submaterial();
         let mut keys = Vec::new();
-        texture_load_keys_from_material(&material, &mut keys);
+        texture_load_keys_from_material(&material, 1, &mut keys);
         let whole_file = texture_load_keys_from_materials(&MtlFile {
             materials: vec![sample_submaterial()],
             source_path: None,
             paint_override: None,
             material_set: Default::default(),
-        });
+        }, 1);
         assert_eq!(keys, whole_file);
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_diff.dds".to_string(),
-            TextureFlavor::Generic
+            TextureFlavor::Generic,
+            1
         )));
     }
 
@@ -7469,6 +7546,64 @@ mod tests {
             assert_eq!(manifest["palettes"][0]["id"], "palette/component_default");
             assert_eq!(manifest["palettes"][0]["role"], "material_default");
         }
+    }
+
+    /// The root's palette does not hide the material default of a part without
+    /// one, but it goes before the default of an interior placement. A part that
+    /// wears the root's paint (`pipeline::root_paint`) carries the root's ID and
+    /// must not bring its material default.
+    #[test]
+    fn a_part_without_a_palette_brings_its_material_default_also_under_a_root_palette() {
+        let part = |sidecar: &str, palette_id: Option<&str>| SceneInstanceRecord {
+            landing_gear_index: None,
+            item_type: None,
+            thruster_anim_driver: None,
+            entity_name: sidecar.into(),
+            geometry_path: String::new(),
+            material_path: String::new(),
+            mesh_asset: String::new(),
+            material_sidecar: Some(sidecar.into()),
+            palette_id: palette_id.map(Into::into),
+            parent_node_name: None,
+            parent_entity_name: None,
+            source_transform_basis: None,
+            local_transform_sc: None,
+            resolved_no_rotation: false,
+            no_rotation: false,
+            offset_position: [0.0; 3],
+            offset_rotation: [0.0; 3],
+            detach_direction: [0.0; 3],
+            port_flags: String::new(),
+            ui_bindings: Vec::new(),
+        };
+        let root = Some("palette/root");
+        let children = [part("plain", None), part("wears_root_paint", root), part("own", Some("palette/own"))];
+        let interiors = [InteriorContainerRecord {
+            name: "interior".into(),
+            parent_entity_name: None,
+            parent_node_name: None,
+            palette_id: None,
+            container_transform: [[0.0; 4]; 4],
+            placements: vec![InteriorPlacementRecord {
+                cgf_path: String::new(),
+                material_path: None,
+                mesh_asset: String::new(),
+                material_sidecar: Some("placement".into()),
+                identity: Default::default(),
+                ui_bindings: Vec::new(),
+                transform: [[0.0; 4]; 4],
+                palette_id: None,
+            }],
+            lights: Vec::new(),
+            environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
+            room_volumes: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
+            proximity_sensors: Vec::new(),
+        }];
+        assert_eq!(material_default_sidecars(root, &children, &interiors), ["plain"]);
+        assert_eq!(material_default_sidecars(None, &children, &interiors), ["plain", "placement"]);
     }
 
     #[test]
@@ -8270,6 +8405,47 @@ mod tests {
     }
 
     #[test]
+    fn no_palette_default_is_one_record_with_its_own_role() {
+        let game_record = |name: &str| {
+            Some(TintPalette { source_name: Some(name.into()), primary: [0.25; 3], ..Default::default() })
+        };
+        let ship = TintPalette { source_name: Some("test_ship".into()), ..Default::default() };
+        // With and without a part that already uses the same record.
+        for used_by_a_part in [false, true] {
+            let mut records = BTreeMap::new();
+            register_palette(&mut records, &ship);
+            if used_by_a_part {
+                register_palette(&mut records, &game_record("default").unwrap());
+            }
+            register_no_palette_default(&mut records, game_record);
+
+            let value = build_palette_manifest_value(&records);
+            let palettes = value["palettes"].as_array().unwrap();
+            assert_eq!(palettes.len(), 2);
+            assert_eq!(palettes[0]["id"], "palette/default");
+            assert_eq!(palettes[0]["role"], "no_palette_default");
+            assert_eq!(palettes[0]["primary"], serde_json::json!([0.25, 0.25, 0.25]));
+            assert!(palettes[1].get("role").is_none(), "{:#}", palettes[1]);
+        }
+    }
+
+    /// Live data (skips without `Data.p4k`): the name finds the record itself,
+    /// not a `*_default` one. Primary is brighter than secondary, than tertiary.
+    #[test]
+    fn live_no_palette_default_is_read_from_datacore() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = starbreaker_datacore::database::Database::from_bytes(&dcb).unwrap();
+        let mut records = BTreeMap::new();
+        register_no_palette_default(&mut records, |name| {
+            crate::pipeline::resolve_tint_palette_path(&db, name)
+        });
+        let palette = &records["palette/default"].palette;
+        assert!(palette.primary[0] > palette.secondary[0], "{palette:?}");
+        assert!(palette.secondary[0] > palette.tertiary[0], "{palette:?}");
+    }
+
+    #[test]
     fn palette_manifest_preserves_shared_palette_ids() {
         let mut records = BTreeMap::new();
         let palette = TintPalette {
@@ -8952,6 +9128,7 @@ mod tests {
         let child = SceneInstanceRecord {
             landing_gear_index: None,
             item_type: Some("Seat".into()), // synthetic category fixture
+            thruster_anim_driver: Some("Nutcracker".into()),
             entity_name: "child_a".into(),
             geometry_path: "Data/Objects/Ships/Test/child.skin".into(),
             material_path: "Data/Objects/Ships/Test/child.mtl".into(),
@@ -8975,8 +9152,11 @@ mod tests {
         };
         assert!(scene_instance_json(&child).as_object().unwrap().contains_key("item_type"));
         assert_eq!(scene_instance_json(&child)["item_type"], "Seat");
-        let unknown = SceneInstanceRecord { item_type: None, ..child.clone() };
+        assert_eq!(scene_instance_json(&child)["thruster_anim_driver"], "Nutcracker");
+        let unknown = SceneInstanceRecord { item_type: None, thruster_anim_driver: None, ..child.clone() };
         assert!(scene_instance_json(&unknown)["item_type"].is_null());
+        assert!(scene_instance_json(&unknown).as_object().unwrap().contains_key("thruster_anim_driver"));
+        assert!(scene_instance_json(&unknown)["thruster_anim_driver"].is_null());
         let interior = InteriorContainerRecord {
             name: "interior_main".into(),
             parent_entity_name: Some("child_entity".into()),
@@ -9309,7 +9489,9 @@ mod tests {
             entity_name: "thruster".into(),
             entity_category: Some("Thruster".into()),
             attach_def_type: Some("MainThruster".into()),
+            thruster_anim_driver: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "bone".into(),
             parent_entity_name: "parent".into(),
             no_rotation: false,
@@ -9324,6 +9506,7 @@ mod tests {
 
         let maneuver_child = EntityPayload {
             attach_def_type: Some("ManneuverThruster".into()),
+            thruster_anim_driver: None,
             ..child
         };
         assert!(!should_export_engine_glow_targets(&maneuver_child));
@@ -9465,7 +9648,9 @@ mod tests {
             entity_name: "DRAK_Test_Command_Module".to_string(),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "hardpoint_docking_module".to_string(),
             parent_entity_name: "root".to_string(),
             no_rotation: true,
@@ -9483,6 +9668,67 @@ mod tests {
         assert!((offset.x - 0.01448).abs() < 0.0001);
         assert!((offset.y - 3.24666).abs() < 0.0001);
         assert!((offset.z - 0.74132).abs() < 0.0001);
+    }
+
+    /// A docked ship with no `docking_vehicle` helper meets its host collar to
+    /// collar and keeps the host's rotation. Its collar node is nested, and the
+    /// port's empty helper offset must not put it at the host's origin (WOR-3489).
+    #[test]
+    fn docked_ship_meets_the_host_collar_with_its_own_collar() {
+        // Collar frame of both ships: z points to the rear.
+        let collar = |t: [f32; 3]| {
+            [[1.0, 0.0, 0.0, t[0]], [0.0, 0.0, -1.0, t[1]], [0.0, 1.0, 0.0, t[2]]]
+        };
+        let moved = |t: [f32; 3]| {
+            [[1.0, 0.0, 0.0, t[0]], [0.0, 1.0, 0.0, t[1]], [0.0, 0.0, 1.0, t[2]]]
+        };
+        let nmc = |nodes| NodeMeshCombo { nodes, material_indices: Vec::new() };
+        let host = nmc(vec![
+            test_nmc_node("host", None, moved([0.0; 3])),
+            test_nmc_node("tail", Some(0), moved([0.0, -20.0, 1.0])),
+            test_nmc_node("hardpoint_rear", Some(1), collar([0.0, -6.0, 1.0])),
+            // A door helper beside the port must not win over the port itself.
+            test_nmc_node("hardpoint_docking_door", Some(1), moved([0.0, -9.0, 5.0])),
+        ]);
+        let mut child = crate::character::shared::part_payload(
+            "host",
+            "docked".to_string(),
+            String::new(),
+            empty_test_mesh(),
+            None,
+            None,
+        );
+        child.nmc = Some(nmc(vec![
+            test_nmc_node("docked", None, moved([0.0; 3])),
+            test_nmc_node("body", Some(0), moved([0.0, 0.5, -1.0])),
+            test_nmc_node("hardpoint_top", Some(1), collar([0.0, -2.0, 2.0])),
+        ]));
+        child.parent_node_name = "hardpoint_rear".to_string();
+        child.no_rotation = true;
+        child.offset_in_owner_frame = true;
+        child.port_flags = "Docking_Request_Accepting".to_string();
+        child.docking_collar_port = Some("hardpoint_top".to_string());
+
+        let mut builder = GlbBuilder::new();
+        let dummy_packed = PackedMeshInfo {
+            mesh_idx: 0,
+            newly_added_flat_mesh: false,
+            vertex: crate::gltf::VertexAccessors::default(),
+            submesh_mat_indices: Vec::new(),
+            submesh_idx_accessors: Vec::new(),
+        };
+        let scene: Vec<_> = builder
+            .build_nmc_hierarchy(&dummy_packed, &host, &[], false)
+            .into_iter()
+            .map(json::Index::new)
+            .collect();
+        let port = builder.node_name_to_idx["hardpoint_rear"] as usize;
+        let world = glam::Mat4::from_cols_array(&builder.compute_node_world_matrix(port))
+            * glam::Mat4::from_cols_array(&no_rotation_child_local_matrix(&builder, &scene, &child));
+
+        // host collar (0, -26, 2) - docked collar (0, -1.5, 1)
+        let expected = glam::Mat4::from_translation(glam::Vec3::new(0.0, -24.5, 1.0));
+        assert!(world.abs_diff_eq(expected, 1e-4), "{world:?}");
     }
 
     /// A component port with no helper (an entity attachment) authors its offset
@@ -9543,7 +9789,9 @@ mod tests {
             entity_name: "cooler".to_string(),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
             landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "hardpoint_cooler_02".to_string(),
             parent_entity_name: "EntityClassDefinition.Ship".to_string(),
             no_rotation: true,

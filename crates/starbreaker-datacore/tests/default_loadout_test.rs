@@ -34,6 +34,7 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
     //                     -> AttachableParams.AttachDef.Type
     //                     -> PortContainer.Ports[].Types[].Type
     //                                             .defaultItem.entityClass
+    //                                             .AttachmentImplementation.Helper.Helper.Name
     for (name, parent, count, first, size) in [
         ("EntityClassDefinition", -1, 1, 0, 8),
         ("Component", -1, 0, 1, 0),
@@ -43,9 +44,12 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
         ("SAttachableComponentParams", 1, 1, 7, 4),
         ("SItemDefinition", -1, 1, 8, 4),
         ("SItemPortContainerComponentParams", 1, 1, 9, 8),
-        ("SItemPortDef", -1, 3, 10, 32),
-        ("SItemPortDefTypes", -1, 1, 13, 4),
-        ("SItemPortDefaultItemDef", -1, 1, 14, 20),
+        ("SItemPortDef", -1, 4, 10, 36),
+        ("SItemPortDefTypes", -1, 1, 14, 4),
+        ("SItemPortDefaultItemDef", -1, 1, 15, 20),
+        ("SItemPortDefAttachmentImplementationBone", -1, 1, 16, 4),
+        ("SItemPortDefHelperNode", -1, 1, 17, 4),
+        ("SItemPortDefHelper", -1, 1, 18, 4),
     ] {
         let name_offset = b.add_string2(name);
         b.struct_defs.push(StructDefinition {
@@ -70,8 +74,12 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
         ("Name", 0, 0x0a, 0),
         ("Types", 9, 0x10, 1),
         ("defaultItem", 10, 0x10, 0),
+        ("AttachmentImplementation", 11, 0x10, 0),
         ("Type", 0, 0x0f, 0),
         ("entityClass", 0, 0x310, 0),
+        ("Helper", 12, 0x10, 0),
+        ("Helper", 13, 0x10, 0),
+        ("Name", 0, 0x0a, 0),
     ] {
         let name_offset = b.add_string2(name);
         b.property_defs.push(PropertyDefinition {
@@ -85,7 +93,7 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
     let entry_count: usize = loadouts.iter().map(|entries| entries.len()).sum();
     let port_count: usize = items.iter().map(|(_, ports)| ports.len()).sum();
     let count = entities.len();
-    let counts = [count, 0, count, loadouts.len(), entry_count, count, 0, count, port_count, port_count, 0];
+    let counts = [count, 0, count, loadouts.len(), entry_count, count, 0, count, port_count, port_count, 0, 0, 0, 0];
     for (struct_index, count) in counts.into_iter().enumerate() {
         b.data_mappings.push(DataMapping { struct_count: count as u32, struct_index: struct_index as i32 });
     }
@@ -144,11 +152,12 @@ fn database_with_ports(entities: &[&str], loadouts: &[&[Entry]], items: &[Item])
     }
     let ports = || items.iter().flat_map(|(_, ports)| ports.iter());
     for (i, (port, accepted)) in ports().enumerate() {
-        let port = b.add_string1(port);
+        let (port, helper) = (b.add_string1(port), b.add_string1(&format!("$slot_{port}")));
         put(&mut b, port.0);
         put(&mut b, 1);
         put(&mut b, i as i32);
         put_reference(&mut b, accepted.split_once('|').map_or("", |(_, default_item)| default_item));
+        put(&mut b, helper.0);
     }
     for (_, accepted) in ports() {
         let accepted = b.add_string1(accepted.split('|').next().unwrap());
@@ -252,6 +261,35 @@ fn a_port_that_no_loadout_names_holds_its_default_item() {
         tree(&ship.root.children),
         "left=Engine(Petal_2=OtherPetal) right=Engine(petal_2=Petal petal_3=Petal) nose=Petal"
     );
+}
+
+/// The ports of an item can reference items that reference further items, so the
+/// whole graph is far larger than the item. The port's own data is still read.
+#[test]
+fn a_port_keeps_its_helper_when_its_items_reference_a_large_graph() {
+    const PORTS: &[(&str, &str)] = &[
+        ("a", "Misc|A"), ("b", "Misc|B"), ("c", "Misc|C"), ("d", "Misc|D"),
+        ("e", "Misc|E"), ("f", "Misc|F"), ("g", "Misc|G"), ("h", "Misc|H"),
+    ];
+    // Every port is named as empty, so the loadout tree itself stays small.
+    const EMPTY: &[Entry] = &[
+        ("a", "", None), ("b", "", None), ("c", "", None), ("d", "", None),
+        ("e", "", None), ("f", "", None), ("g", "", None), ("h", "", None),
+    ];
+    let mut loadouts = [EMPTY; 10];
+    loadouts[0] = &[("a", "Panel", None), ("b", "", None), ("c", "", None), ("d", "", None),
+        ("e", "", None), ("f", "", None), ("g", "", None), ("h", "", None)];
+    loadouts[9] = &[];
+    let mut items = [("Misc", PORTS); 10];
+    items[9] = ("Misc", &[]);
+    let data = database_with_ports(
+        &["Door", "A", "B", "C", "D", "E", "F", "G", "H", "Panel"], &loadouts, &items,
+    );
+    let db = Database::from_bytes(&data).unwrap();
+    let idx = EntityIndex::new(&db);
+    let door = resolve_loadout_indexed(&idx, idx.find_record("Door").unwrap());
+    assert_eq!(tree(&door.root.children), "a=Panel");
+    assert_eq!(door.root.children[0].helper_bone_name.as_deref(), Some("$slot_a"));
 }
 
 #[test]
