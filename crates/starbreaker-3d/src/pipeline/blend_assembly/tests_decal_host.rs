@@ -1133,3 +1133,24 @@ fn a_light_that_blends_is_raised_over_the_relief_above_it() {
     assert!(moves([0.009; 3], 0.0165, 0.19, true), "glass above the lifted light");
     assert!(!moves([0.009; 3], 0.005, 1.0, false), "an opaque light");
 }
+
+/// WOR-3768: a corner of a flat card dips into a curved hull; only a surface over a
+/// good part of the card keeps it in its place.
+#[test]
+fn a_light_with_only_a_corner_under_a_surface_is_raised_and_lifted() {
+    // The light is the triangle (0.2, 1), (0.6, 1), (0.2, 1.4); the glass covers its
+    // left side up to `x`, 3 mm above the relief.
+    let moves = |x: f32| {
+        let (mut mesh, _) = colour_decal_scene([0.009; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[..4].iter_mut().for_each(|position| position[2] = -0.02);
+        mesh.positions[7..10].clone_from_slice(&[[x - 5.0, -9.0, 0.013], [x, -9.0, 0.013], [x, 11.0, 0.013]]);
+        let mut materials = light_mtl(GLOW);
+        materials.as_mut().unwrap().materials[3].opacity = 0.19;
+        super::lamp_raise::raise_lamps(&mut mesh, &materials, None);
+        let up = mesh.positions[10][2] > 0.01;
+        assert_eq!(super::lamp_lift::lifted_lamps(&mesh, &materials, &[0; 5])[4], up, "both rules agree");
+        up
+    };
+    assert!(moves(0.22), "10 % of the light");
+    assert!(!moves(0.35), "60 % of the light");
+}

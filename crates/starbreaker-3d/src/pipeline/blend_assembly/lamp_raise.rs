@@ -9,17 +9,18 @@
 //!   over the highest relief of its object, before anything reads the mesh. The
 //!   order then holds for every lift of an instance. The card is never drawn
 //!   higher than the relief is already. A card keeps its place when the way is
-//!   longer than [`MAX_RAISE`], when a solid surface or glass of any object is in
-//!   the way or within the lift above it, and when it folds too sharply to move.
+//!   longer than [`MAX_RAISE`], when a solid surface or glass of any object lies
+//!   over a good part of it ([`covered_sheets`]) up to the lift above its new
+//!   place, and when it folds too sharply to move.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::decal_host::face_values;
 use super::decal_host_polygon::{add, cross, dot, face_size, length, scale, sub, Vec3};
 use super::decal_host_split::face_nodes;
 use super::decal_paint::node_places;
 use super::decal_sheets::{corners, gap_range, sheets, DecalFace, SHEET_STEP_WEIGHT, TOUCH_GAP};
-use super::lamp_lift::{layer, Layer, LAMP_SHEET};
+use super::lamp_lift::{covered_sheets, layer, Layer, LAMP_SHEET};
 use super::nearest_triangle::TriangleTree;
 use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::MtlFile;
@@ -40,13 +41,6 @@ const MIN_CORNER_FACING: f64 = 0.5;
 /// Whether two triangles that face the same way at all can hide each other, as in
 /// `decal_paint`; the bevelled edge of a relief is not parallel to the card.
 const ANY_FACING: f64 = 0.0;
-
-fn bounds(triangle: &[Vec3; 3], margin: f64) -> (Vec3, Vec3) {
-    let edge = |pick: fn(f64, f64) -> f64, margin: f64| {
-        [0, 1, 2].map(|axis| pick(pick(triangle[0][axis], triangle[1][axis]), triangle[2][axis]) + margin)
-    };
-    (edge(f64::min, -margin), edge(f64::max, margin))
-}
 
 /// Move the lamps of `mesh` that blend over the relief above them. `nmc`: the
 /// nodes when each is written as its own object, else `None`. Relief counts for
@@ -72,7 +66,8 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
         let relief = corners(mesh, face);
         // As far as a relief looks for its host.
         let reach = face_size(&relief);
-        let (min, max) = bounds(&relief, reach);
+        let min = [0, 1, 2].map(|axis| relief.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min) - reach);
+        let max = [0, 1, 2].map(|axis| relief.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max) + reach);
         for index in tree.overlapping(min, max).into_iter().filter(|&index| lamps[index].node == nodes[face]) {
             if let Some((low, high)) = gap_range(&triangles[index], &relief, ANY_FACING) {
                 if high > TOUCH_GAP && low < reach {
@@ -101,21 +96,15 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
         Some(points)
     };
     let covers = faces_of(Layer::Cover).filter_map(placed).collect::<Vec<[Vec3; 3]>>();
-    let tree = TriangleTree::new(covers.clone());
-    let mut kept = HashSet::new();
-    for (lamp, sheet) in lamps.iter().zip(&sheet_of) {
-        let Some(way) = ways.get(sheet).filter(|_| !kept.contains(sheet)) else { continue };
-        let clear = way + LARGE_HULL_DECAL_LIFT;
-        let free = placed(lamp.face).is_some_and(|triangle| {
-            let (min, max) = bounds(&triangle, clear);
-            !tree.overlapping(min, max).into_iter().any(|index| {
-                gap_range(&triangle, &covers[index], ANY_FACING).is_some_and(|(low, high)| high > TOUCH_GAP && low < clear)
-            })
-        });
-        if !free {
-            kept.insert(*sheet);
-        }
-    }
+    let raised = lamps.iter().zip(&sheet_of).filter(|(_, sheet)| ways.contains_key(sheet));
+    let mut kept = covered_sheets(
+        raised.filter_map(|(lamp, &sheet)| Some((placed(lamp.face)?, sheet))),
+        &TriangleTree::new(covers.clone()),
+        &covers,
+        |sheet| ways[&sheet] + LARGE_HULL_DECAL_LIFT,
+        ANY_FACING,
+        |_, _| true,
+    );
 
     // The normals of the faces at each corner position of a sheet, by area.
     let key = |point: Vec3| point.map(|x| (x + 0.0).to_bits());

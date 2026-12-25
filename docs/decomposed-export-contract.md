@@ -587,7 +587,8 @@ split. No other material changes. (`decal_normals.rs`)
 
 **Lamps that blend** (WOR-3725): the game draws a glow card (an `Illum` that glows, is no
 decal, and is additive or has an opacity below 1) after the decals. Where relief of the
-same object lies under it within 5 mm, and no other surface lies over it within 5 mm, the
+same object lies under it within 5 mm, and no other surface lies within 5 mm over a quarter
+or more of it (WOR-3768; before, over any of it), the
 whole connected card is in the decal group below with weight 1, and a decal in its plane
 goes one step down. The relief then stays under it, as authored.
 
@@ -595,7 +596,7 @@ goes one step down. The relief then stays under it, as authored.
 it or lies above it. The exported card is therefore moved along its normals, as a whole, to
 0.1 mm over the highest relief of the same object above it. Its position then differs from the
 game file by up to 15 mm. A card that needs more keeps its place, as does one with a surface of
-any object in the way or within 5 mm over its new place.
+any object over a quarter or more of it, up to 5 mm over its new place.
 
 Decal vertices are in the `starbreaker_decal_offset` vertex group. The
 `StarBreaker Decal Offset` Displace modifier lifts them off the surface (5 mm
