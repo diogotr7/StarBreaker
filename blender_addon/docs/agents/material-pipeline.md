@@ -17,6 +17,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   `WRITER_MARK`, and run `python3 tests/test_graph_plan_parity.py --write`: it writes the stage plan, the
   groups of all operations and the print cases that the Rust tests compare with. The proof
   is `scripts/ready_file_check.py`: `SAME`, add-on material against exporter material.
+  It writes the palette groups too (WOR-3791, `crates/starbreaker-nodes/src/palette.rs`). A change of
+  `_ensure_palette_group` or `resolved_palette_id` needs the same change there or in `blend_assembly/scene_palettes.rs`:
+  raise `PALETTE_GROUP_VERSION` on both sides and run `python3 tests/test_palette_group_parity.py --write`.
   In a group that the exporter also writes, make a Mix or Principled node with `node_utils.new_node`: a new node
   has other defaults in Blender 5.3 than in 5.1, whose values the exporter writes. The check finds a node type that
   is not in `new_node` yet as a difference in 5.3 only.

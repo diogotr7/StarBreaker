@@ -13,8 +13,6 @@ from ..manifest import PaletteRecord
 from ..palette import (
     palette_color,
     palette_decal_color,
-    palette_decal_texture,
-    palette_finish_glossiness,
     palette_finish_specular,
 )
 
@@ -64,23 +62,12 @@ def _palette_has_iridescence(palette: PaletteRecord | None) -> bool:
     )
 
 
+#: To raise when the nodes of a palette group change.
+PALETTE_GROUP_VERSION = "palette_group_v8"
+
+
 def _palette_group_signature(palette: PaletteRecord) -> str:
-    payload = {
-        'schema': 'palette_group_v7',
-        'id': palette.id,
-        'primary': palette_color(palette, 'primary'),
-        'secondary': palette_color(palette, 'secondary'),
-        'tertiary': palette_color(palette, 'tertiary'),
-        'glass': palette_color(palette, 'glass'),
-        'decal_red': palette_decal_color(palette, 'red'),
-        'decal_green': palette_decal_color(palette, 'green'),
-        'decal_blue': palette_decal_color(palette, 'blue'),
-        'decal_texture': palette_decal_texture(palette),
-        'primary_spec': palette_finish_specular(palette, 'primary'),
-        'secondary_spec': palette_finish_specular(palette, 'secondary'),
-        'tertiary_spec': palette_finish_specular(palette, 'tertiary'),
-        'primary_gloss': palette_finish_glossiness(palette, 'primary'),
-        'secondary_gloss': palette_finish_glossiness(palette, 'secondary'),
-        'tertiary_gloss': palette_finish_glossiness(palette, 'tertiary'),
-    }
-    return hashlib.sha1(json.dumps(payload, sort_keys=True).encode('utf-8')).hexdigest()
+    """Changes with the record of the palette. The exporter writes the same text on the groups
+    that it makes (``crates/starbreaker-nodes/src/palette.rs``): change both."""
+    record = json.dumps(palette.raw, sort_keys=True)
+    return f"{PALETTE_GROUP_VERSION}:{hashlib.sha256(record.encode('utf-8')).hexdigest()}"

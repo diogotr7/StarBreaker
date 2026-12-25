@@ -122,6 +122,19 @@ class FinishedSlotTests(base.TranslatedCase):
             finished[WRITER] = "exporter:1"
             self.assertFalse(material_handoff.is_finished_material(finished))
 
+    def test_a_finished_slot_with_an_older_palette_group_is_built_again(self) -> None:
+        from starbreaker_addon.runtime import material_handoff
+        from starbreaker_addon.runtime.palette_utils import PALETTE_GROUP_VERSION
+
+        finished = self.finished()
+        group = {"starbreaker_palette_signature": f"{PALETTE_GROUP_VERSION}:0a1b"}
+        tree = type("Tree", (dict,), {"name": "StarBreaker Palette ship 0a1b"})(group)
+        finished.node_tree.nodes.append(types.SimpleNamespace(node_tree=tree))
+        self.assertTrue(material_handoff.is_finished_material(finished))
+        for old in ("palette_group_v0:0a1b", "0a1b"):
+            tree["starbreaker_palette_signature"] = old
+            self.assertFalse(material_handoff.is_finished_material(finished), old)
+
     def test_the_version_of_a_print_group_is_the_one_of_its_type(self) -> None:
         from starbreaker_addon.runtime.importer import to_principled as tp
 
@@ -206,9 +219,13 @@ class FinishedSlotTests(base.TranslatedCase):
             return types.SimpleNamespace(get=props.get, library=None, filepath="//colour.png")
 
         new, stamped = image(starbreaker_stored_values=True), image(starbreaker_stored_values=True, starbreaker_source_mtime_ns="1")
+        palette = image(starbreaker_source_mtime_ns="")
         importer = mock.Mock(_image_file_path=lambda _image: "/export/colour.png")
-        stamp_exporter_images([new, stamped, image()], importer)
-        importer._refresh_image_source.assert_called_once_with(new, "/export/colour.png")
+        stamp_exporter_images([new, stamped, palette, image()], importer)
+        self.assertEqual(
+            importer._refresh_image_source.call_args_list,
+            [mock.call(new, "/export/colour.png"), mock.call(palette, "/export/colour.png")],
+        )
 
     def test_a_material_of_the_add_on_is_never_a_finished_one(self) -> None:
         from starbreaker_addon.runtime import material_handoff

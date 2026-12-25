@@ -22,7 +22,7 @@ CATALOGUE = ADDON_ROOT.parent / "crates" / "starbreaker-nodes" / "data" / "node_
 #: The modules whose groups the exporter also writes (``scripts/dump_node_data.py`` and ``crates/starbreaker-nodes``).
 SHARED_WITH_THE_EXPORTER = (
     "graph_emit", "graph_emit_mip", "graph_emit_pixel", "missing_data", "projected_decal_nodes",
-    "relief_pom_game_tangent", "specular_fresnel", "to_principled", "emission_gate",
+    "relief_pom_game_tangent", "specular_fresnel", "to_principled", "emission_gate", "palette",
 )
 
 

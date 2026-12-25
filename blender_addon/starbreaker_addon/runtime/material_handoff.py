@@ -120,9 +120,11 @@ def copy_for_addon(material: Any) -> Any:
 
 def stamp_exporter_images(images: Any, importer: Any) -> None:
     """Stamp each image of the exporter's materials as an image that the add-on loads. The exporter
-    writes the ``.blend`` before the time of the file is final, so it cannot do this."""
+    writes the ``.blend`` before the time of the file is final, so it cannot do this. An image of a
+    palette has an empty stamp from the exporter: it has no other mark."""
     for image in images:
-        if image.library is None and image.get(PROP_IMAGE_STORED_VALUES) and not image.get(PROP_IMAGE_SOURCE_MTIME):
+        stamp = image.get(PROP_IMAGE_SOURCE_MTIME)
+        if image.library is None and (stamp == "" or stamp is None and image.get(PROP_IMAGE_STORED_VALUES)):
             importer._refresh_image_source(image, importer._image_file_path(image))
 
 
@@ -131,6 +133,7 @@ def _has_old_group(tree: Any) -> bool:
     from .importer.graph_emit import EMITTER_VERSION, PROP_EMITTER_VERSION, PROP_VARIANT_KEY
     from .importer.missing_data import MISSING_DATA_GROUP, MISSING_DATA_SIGNATURE
     from .importer.to_principled import to_principled_version
+    from .palette_utils import PALETTE_GROUP_VERSION
 
     for node in getattr(tree, "nodes", ()):
         group = getattr(node, "node_tree", None)
@@ -140,6 +143,9 @@ def _has_old_group(tree: Any) -> bool:
             if group.get("starbreaker_runtime_built_signature") != MISSING_DATA_SIGNATURE:
                 return True
             continue
+        palette = group.get("starbreaker_palette_signature")
+        if isinstance(palette, str) and not palette.startswith(f"{PALETTE_GROUP_VERSION}:"):
+            return True
         wanted = EMITTER_VERSION if group.get(PROP_VARIANT_KEY) else to_principled_version(group.name)
         if wanted is not None and group.get(PROP_EMITTER_VERSION) != wanted:
             return True

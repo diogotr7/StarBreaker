@@ -52,7 +52,7 @@ from ..constants import (
     PROP_PALETTE_ID,
     PROP_SUBMATERIAL_JSON,
 )
-from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
+from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets, new_node
 from ..package_ops import _string_prop
 from ..paint_table import is_table_material
 from ..palette_utils import (
@@ -455,7 +455,7 @@ class PaletteMixin:
             separate_hsv.mode = "HSV"
         group.links.new(map_range.outputs["Result"], separate_hsv.inputs[0])
 
-        red_mix = group.nodes.new("ShaderNodeMix")
+        red_mix = new_node(group.nodes, "ShaderNodeMix")
         red_mix.label = "Red Mix"
         red_mix.location = (60, 340)
         red_mix.data_type = "RGBA"
@@ -465,7 +465,7 @@ class PaletteMixin:
         group.links.new(_output_socket(separate_rgb, "Red", "R"), red_mix.inputs[0])
         group.links.new(group_input.outputs["Decal Red Tint"], red_mix.inputs[7])
 
-        green_mix = group.nodes.new("ShaderNodeMix")
+        green_mix = new_node(group.nodes, "ShaderNodeMix")
         green_mix.label = "Green Mix"
         green_mix.location = (260, 320)
         green_mix.data_type = "RGBA"
@@ -475,7 +475,7 @@ class PaletteMixin:
         group.links.new(red_mix.outputs[2], green_mix.inputs[6])
         group.links.new(group_input.outputs["Decal Green Tint"], green_mix.inputs[7])
 
-        blue_mix = group.nodes.new("ShaderNodeMix")
+        blue_mix = new_node(group.nodes, "ShaderNodeMix")
         blue_mix.label = "Blue Mix"
         blue_mix.location = (460, 300)
         blue_mix.data_type = "RGBA"
