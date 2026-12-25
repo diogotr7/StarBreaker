@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use starbreaker_blend::node_tree::{NodeTree, SocketRef, NODE_DO_OUTPUT};
 use starbreaker_blend::PtrAlloc;
-use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, ShaderGraph};
+use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, ShaderGraph, ValueType};
 
 use crate::builder::{group_node_name, Builder, Constant, Setting};
 use crate::emit::{label, stage_groups, uv_layer};
@@ -61,17 +61,18 @@ fn is_instance_wear(input: &GraphInput) -> bool {
 }
 
 impl MaterialInputs<'_> {
-    /// The constant for a parameter or packed field. `None`: the material has no value for it.
+    /// The constant for a parameter or packed field. `None`: the material has no value of its type.
     fn constant(&self, input: &GraphInput) -> Option<Constant> {
         if is_instance_wear(input) {
             return Some(Constant::Float(self.instance_wear));
         }
-        match self.values.get(&input.name)? {
-            Value::Array(items) => {
-                let numbers: Vec<f64> = items.iter().filter_map(Value::as_f64).collect();
-                numbers.try_into().ok().map(Constant::Vector)
+        let value = self.values.get(&input.name)?;
+        match input.value_type? {
+            ValueType::Float => value.as_f64().map(Constant::Float),
+            ValueType::Vector => {
+                let numbers: Option<Vec<f64>> = value.as_array()?.iter().map(Value::as_f64).collect();
+                numbers?.try_into().ok().map(Constant::Vector)
             }
-            value => value.as_f64().map(Constant::Float),
         }
     }
 

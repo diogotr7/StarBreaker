@@ -205,6 +205,7 @@ fn scene_wrapper_stack(custom_normal_refs: &HashSet<(String, String)>) -> Vec<u3
         custom_normal_refs,
         LARGE_HULL_DECAL_LIFT,
         None,
+        None,
     )
     .unwrap();
     let file = BlendFile::parse(&bytes).unwrap();

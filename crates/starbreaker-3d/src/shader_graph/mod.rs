@@ -470,7 +470,7 @@ fn no_table_reason(family: &str, in_cache: bool) -> String {
     format!("no binding table for the family {family}")
 }
 
-fn graph_path(variant_key: &str) -> String {
+pub(crate) fn graph_path(variant_key: &str) -> String {
     format!("{GRAPH_DIR}/{variant_key}.json")
 }
 
