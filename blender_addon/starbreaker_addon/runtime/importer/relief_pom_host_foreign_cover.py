@@ -1,4 +1,4 @@
-"""Which relief decals would hide a light or a painted marking with a host clone (WOR-3529).
+"""Which relief decals would hide a light, a painted marking or a hole with a host clone (WOR-3529).
 
 A host clone is an opaque copy of the surface under a relief decal, drawn where the decal is. It
 hides what lies between the two: the light bars beside the seat of the Nox, on another object
@@ -28,12 +28,14 @@ all objects. A decal without a clone keeps the multiply overlay, which hides not
   the strong part of the relief (alpha at least 0.5) has a share of its own (WOR-3629).
 - The answer is one for a whole stamp (faces that share corners), so one vent does not get two
   looks: hidden when ``MIN_HIDDEN_SHARE`` of what the stamp covers is a cover.
+- A stamp that spans a hole in the surface it lies on must not close the hole (WOR-3766). This is
+  decided per face: ``relief_pom_host_foreign_hole.py``.
 
 - ``cover_kind(payload)`` -> ``"light"``, ``"marking"``, ``"decal"`` (its map decides) or None.
 - ``stamps(corner_keys)`` -> the faces of each stamp.
 - ``grid_weights()`` -> the sample points of a triangle, as corner weights.
 - ``Covers(importer, meshes, make_tree)``: the covers of all objects;
-  ``.hidden_faces(number, decal_of, over, host_depth)`` -> the relief faces that must take no clone.
+  ``.hidden_faces(number, decal_of, over, host_at)`` -> the relief faces that must take no clone.
 """
 
 from __future__ import annotations
@@ -41,7 +43,8 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Hashable, Iterable, NamedTuple
 
-from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_SUBMATERIAL_JSON
+from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_ATTACHMENT_INSTANCE, PROP_SUBMATERIAL_JSON
+from .relief_pom_host_foreign_hole import Sample, hole_faces, mounted_on
 from .relief_pom_host_material import HOST_LAYER_NAMES
 from .relief_pom_kind import _tokens, illum_pom_payload_is_relief_only
 
@@ -52,6 +55,9 @@ MIN_HIDDEN_SHARE = 0.03
 SAMPLES_PER_EDGE = 16
 #: A host may lie this far (metres) over a decal cover below the relief: the smallest decal lift.
 MIN_DECAL_LIFT = 0.001
+#: The largest lift (metres) the exporter gives a decal (its ``LARGE_HULL_DECAL_LIFT``): a surface
+#: farther below a decal than this is not one the decal lies on (WOR-3553, WOR-3766).
+LARGEST_DECAL_LIFT = 0.005
 #: Paint nearer than this (metres) under the relief is in its plane (measured in WOR-3597).
 SAME_PLANE = 5e-6
 #: Two surfaces nearer than this (metres) are one: the ray tree holds float32 world positions,
@@ -221,6 +227,18 @@ def light_lifts(obj: Any, vertices: Iterable[int]) -> list[float]:
     return [lift * sum(g.weight for g in corners[v].groups if g.group == group.index) for v in vertices]
 
 
+def _items(obj: Any) -> tuple[str, ...]:
+    """The item instance ``obj`` belongs to, then the one that is mounted on, and so on; empty on
+    the ship itself. The exporter marks the anchors of an item, one for each mesh."""
+    out: list[str] = []
+    while obj is not None:
+        item = obj.get(PROP_ATTACHMENT_INSTANCE)
+        if item is not None and item not in out:
+            out.append(item)
+        obj = obj.parent
+    return tuple(out)
+
+
 class Covers:
     """The lights and markings of ``meshes``. ``make_tree(meshes, slots)`` is the pass's
     ``_world_host_tree``: a ray tree, and (object number, loop triangle, slot) of its triangles."""
@@ -233,6 +251,7 @@ class Covers:
             {i: slot.material for i, slot in enumerate(obj.material_slots) if self._kind(slot.material) is not None}
             for obj in meshes
         ]
+        self._items = [_items(obj) for obj in meshes]
         self._tree, self._owners = make_tree(meshes, self._slots)
         if self._tree is not None:
             self._load()
@@ -362,16 +381,17 @@ class Covers:
 
     def hidden_faces(
         self, number: int, decal_of: dict[int, Any], over: Iterable[int],
-        host_depth: Callable[[Any, Any, float, float], float | None],
+        host_at: Callable[[Any, Any, float, float], tuple[float, int, str] | None],
     ) -> set[int]:
         """The relief faces (of ``decal_of``: face -> decal) of each stamp of object ``number`` that has a face of
-        ``over`` and would hide a cover. ``host_depth(point, normal, reach, lift)``: how far under a
-        point its host is (negative: above), None without one."""
+        ``over`` and would hide a cover, and each face that would close a hole.
+        ``host_at(point, normal, reach, lift)``: how far under a point its host is (negative:
+        above), the number of its object and the name of its material, None without one."""
         import numpy as np
         from mathutils import Vector
 
         over = set(over)
-        if self._tree is None or not over:
+        if not over:
             return set()
         obj = self._meshes[number]
         geometry = _triangles(obj)
@@ -394,21 +414,43 @@ class Covers:
         radii = np.linalg.norm(corners - centres[:, None], axis=2).max(axis=1).tolist()
         normals = geometry.normals / np.where(lengths > 0.0, lengths, 1.0)[:, None]
         weights, lift = np.array(grid_weights()), _lift(obj)
+        largest_lift = LARGEST_DECAL_LIFT * max(abs(s) for s in obj.matrix_world.to_scale())
+        mounted = mounted_on(self._items, number)
         out: set[int] = set()
         for stamp in stamps(keys):
             if over.isdisjoint(stamp):
                 continue
+            triangles = [t for face in stamp for t in triangles_of[face] if lengths[t] > 0.0]
             near_of = {
-                t: self._near(corners[t], centres[t], radii[t], normals[t], reaches[t], lift)
-                for face in stamp for t in triangles_of[face] if lengths[t] > 0.0
+                t: () if self._tree is None else self._near(corners[t], centres[t], radii[t], normals[t], reaches[t], lift)
+                for t in triangles
             }
-            if not any(len(near) for near in near_of.values()):
+
+            def host_of(t: int, point: Any) -> tuple[float, int, str]:
+                return host_at(Vector(point), Vector(normals[t]), reaches[t], lift) or (np.inf, -1, "")
+
+            under_centre = {t: host_of(t, centres[t]) for t in triangles}
+            deep = any(
+                largest_lift < under_centre[t][0] < np.inf and under_centre[t][1] in mounted
+                for t in triangles if t in foreign
+            )
+            if not deep and not any(len(near) for near in near_of.values()):
                 continue
             alpha = self._map(decal_of[stamp[0]])
             relief = {t: None if alpha is None else alpha.at(weights @ geometry.uvs[t]) for t in near_of}
             shows = 0.0 if alpha is None else min(_COVERING_ALPHA, 0.5 * max(float(a.max()) for a in relief.values()))
             if alpha is not None and shows == 0.0:
                 continue  # a clear stamp draws nothing
+            if deep:
+                closing = hole_faces(
+                    (
+                        Sample(int(geometry.polygons[t]), lengths[t], *host_of(t, point))
+                        for t in triangles
+                        for point in (weights if alpha is None else weights[relief[t] >= shows]) @ corners[t]
+                    ),
+                    mounted, lift, largest_lift, MIN_HIDDEN_SHARE,
+                )
+                out.update(closing & over)
             covered, hidden = np.zeros(3), np.zeros(3)  # lights, paint, either under strong relief
             for t, near in near_of.items():
                 normal, reach, area = normals[t], reaches[t], float(lengths[t])
@@ -423,8 +465,7 @@ class Covers:
                 own_margin = -_SAME_SURFACE if t not in foreign else _SAME_SURFACE
                 gaps = self._gaps(number, samples, normal, reach, lift, near)
                 for index in np.flatnonzero(np.isfinite(gaps).any(axis=0)).tolist():
-                    depth = host_depth(Vector(samples[index]), Vector(normal), reach, lift)
-                    depth = np.inf if depth is None else depth
+                    depth = host_of(t, samples[index])[0]
                     under = depth + (lift if depth < 0.0 else MIN_DECAL_LIFT)
                     own_light, other_light, glow, paint = gaps[:, index].tolist()
                     light = own_light < depth + own_margin or other_light < depth + _SAME_SURFACE or glow < under

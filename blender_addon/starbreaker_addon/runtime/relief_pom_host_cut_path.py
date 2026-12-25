@@ -160,28 +160,48 @@ def _crossings(polygon: Sequence[Point], p: Point, q: Point, eps: float) -> list
     return found
 
 
+def _crosses_itself(line: Sequence[Point], eps: float) -> bool:
+    """True when two segments of the open line that are not next to each other cross. A touch
+    within ``eps`` of a segment end is no crossing."""
+    for i in range(len(line) - 1):
+        for j in range(i + 2, len(line) - 1):
+            a, b, c, d = line[i], line[i + 1], line[j], line[j + 1]
+            ab, cd, ac = _sub(b, a), _sub(d, c), _sub(c, a)
+            denominator = _cross(ab, cd)
+            if denominator == 0.0:
+                continue
+            s, t = _cross(ac, cd) / denominator, _cross(ac, ab) / denominator
+            if 0.0 <= s <= 1.0 and 0.0 <= t <= 1.0:
+                point = (a[0] + ab[0] * s, a[1] + ab[1] * s)
+                if all(_distance(point, end) > eps for end in (a, b, c, d)):
+                    return True
+    return False
+
+
 def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: float) -> Iterator[Run]:
     """The runs of ``path`` across ``polygon``: between two boundary points, through the
     interior only. A ``None`` path point (too far from the face) breaks the path. A run along
-    the boundary (an earlier cut) is no cut. A closed path (its last point is its first) has no
-    end: a run goes on past that point (WOR-3689). ``eps``: the boundary tolerance."""
+    the boundary (an earlier cut) is no cut. ``eps``: the boundary tolerance.
+
+    As the exporter's ``cut_runs`` (``decal_host_cut_path.rs``): a closed path (its last point is
+    its first) has no end, so a run goes on past that point (WOR-3689, WOR-3766). A run that
+    crosses itself, or that goes back out where it came in, is no cut: each later pass would cut
+    its parts again, without end (WOR-2550)."""
     # (kind, value, place on the chain): ("in", index, index) | ("out", None, index) |
     # ("on", BoundaryPoint, index plus the part of the way to the next point)
     events: list[tuple[str, object, float]] = []
 
-    def point_event(index: int) -> None:
+    def point_event(index: int) -> tuple[str, object, float]:
         p = path[index]
         if p is None:
-            events.append(("out", None, index))
-            return
+            return ("out", None, index)
         on = _on_boundary(polygon, p, eps)
         if on is not None:
-            events.append(("on", on, index))
-        else:
-            events.append(("in", index, index) if _inside(polygon, p) else ("out", None, index))
+            return ("on", on, index)
+        return ("in", index, index) if _inside(polygon, p) else ("out", None, index)
 
     for index in range(len(path)):
-        point_event(index)
+        events.append(point_event(index))
         if index + 1 < len(path) and path[index] is not None and path[index + 1] is not None:
             events += [
                 ("on", crossing, index + s) for s, crossing in _crossings(polygon, path[index], path[index + 1], eps)
@@ -203,10 +223,11 @@ def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: flo
                 inner.append(value)  # type: ignore[arg-type]
         else:
             end: BoundaryPoint = value  # type: ignore[assignment]
-            if start is not None and _distance(start.point, end.point) > eps:
+            apart = start is not None and _distance(start.point, end.point) > eps
+            if apart:
                 middle = ((start.point[0] + end.point[0]) / 2, (start.point[1] + end.point[1]) / 2)
                 through = inner or (_inside(polygon, middle) and _on_boundary(polygon, middle, eps) is None)
-                if through:
+                if through and not _crosses_itself([start.point, *(path[k] for k in inner), end.point], eps):
                     yield Run(start, tuple(inner), end, (start_at, at))
-            if start is None or _distance(start.point, end.point) > eps:
+            if start is None or apart or inner:
                 start, start_at, inner = end, at, []

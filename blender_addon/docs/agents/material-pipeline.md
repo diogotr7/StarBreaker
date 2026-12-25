@@ -127,7 +127,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   draws the decal or a variant of it, puts the new clone in an added slot that holds no wanted
   clone, and empties an added slot with no face: the slot count stays the same. A face half over the other object and half over its own mesh takes
   one host. A stamp whose clone would hide a light or a painted marking on any object takes no
-  clone and keeps the multiply overlay (`relief_pom_host_foreign_cover.py`, WOR-3529). The overlay
+  clone and keeps the multiply overlay; so does each face that would close a hole with a copy of
+  an item mounted more than 5 mm down in it, but not the rest of its stamp
+  (`relief_pom_host_foreign_cover.py`, WOR-3529; what is a hole: `relief_pom_host_foreign_hole.py`, WOR-3766). The overlay
   darkens glow too, so a face without a clone that lies mostly over a light draws nothing: the pass
   moves it to an added slot with `<decal>__host_over_light` (`relief_pom_over_light.py`, WOR-3689).
   A light that blends is no host, so the pass has a ray tree of those lights apart. The exporter

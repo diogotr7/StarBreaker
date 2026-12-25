@@ -200,10 +200,17 @@ def _nearest_host(tree: Any, point: Any, normal: Any, reach: float, lift: float)
     return below if above is None else (above[0], -above[1])
 
 
-def _host_depth(tree: Any, point: Any, normal: Any, reach: float, lift: float) -> float | None:
-    """How far under the point its host is (negative: above it), or None without a host."""
+def _host_at(
+    tree: Any, owners: list[tuple[int, int, int]], host_slots: list[dict[int, Any]],
+    point: Any, normal: Any, reach: float, lift: float,
+) -> tuple[float, int, str] | None:
+    """(how far under the point its host is (negative: above it), number of the object it is on, name of
+    its material), or None without a host."""
     hit = _top_host(tree, point, normal, reach, lift)
-    return None if hit is None else hit[1]
+    if hit is None:
+        return None
+    number, _triangle, slot = owners[hit[0]]
+    return hit[1], number, host_slots[number][slot].name
 
 
 def _first_front(tree: Any, point: Any, normal: Any, direction: Any, reach: float) -> tuple[int, float] | None:
@@ -625,7 +632,7 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         over = _faces_over_others(tree, owners, obj, number, sorted(decal_of), host_slots)
         if over:
             covers = covers or Covers(importer, meshes, _world_host_tree)
-            hidden = covers.hidden_faces(number, decal_of, over, partial(_host_depth, tree))
+            hidden = covers.hidden_faces(number, decal_of, over, partial(_host_at, tree, owners, host_slots))
             _unbind(importer, obj, hidden, decal_of)
             over = {face: host for face, host in over.items() if face not in hidden}
         if over:

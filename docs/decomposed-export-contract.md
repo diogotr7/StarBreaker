@@ -1086,8 +1086,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   face that lies across another object's host border is cut along it, by the
   border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
   part binds to the host under it. A stamp whose copy would hide a light or a
-  painted marking, on any object, is not bound and keeps the multiply overlay
-  (`relief_pom_host_foreign_cover.py`, WOR-3529). A face that has no host clone
+  painted marking, on any object, is not bound and keeps the multiply overlay; so
+  is each face whose copy would close a hole with an item mounted more
+  than 5 mm down in it (another `starbreaker_attachment_instance`), but not the rest of
+  its stamp (`relief_pom_host_foreign_cover.py`, WOR-3529; what is a hole:
+  `relief_pom_host_foreign_hole.py`, WOR-3766). A face that has no host clone
   and lies mostly over a light (also one that blends) draws nothing, because the overlay would darken
   the glow (`relief_pom_over_light.py`, WOR-3689).
 - **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):

@@ -189,6 +189,42 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         faces = ["relief_decal__host_relief_light_own_host", "relief_decal__host_relief_matte_grey"]
         self.assertEqual(self.report["light"]["host_of_its_own_object"], [faces] * 2)
 
+    def test_the_part_of_a_sheet_over_a_deep_hole_keeps_the_overlay(self) -> None:
+        # WOR-3766: a copy of the thruster 19 mm down in a hole of the Shiv's hull was a pale
+        # plate in the plane of the hull. The rest of the sheet keeps the relief in its paint.
+        expected = ["relief_decal", "relief_decal__host_relief_paint_blue"]
+        for case in ("deep", "face_without_area"):
+            with self.subTest(case):
+                self.assertEqual(self.report["hole"][case], [expected] * 2)
+
+    def test_a_sheet_over_a_part_level_with_the_paint_takes_its_clone(self) -> None:
+        # WOR-2594: a frame in a hole, level with the paint, is cut and copied.
+        # WOR-3766: so is a deep part of the ship itself (the damage mesh under the Galaxy's hull).
+        clones = ["relief_decal__host_relief_matte_grey", "relief_decal__host_relief_paint_blue"]
+        for case in ("level", "inside_the_largest_lift", "deep_part_of_the_ship"):
+            with self.subTest(case):
+                self.assertEqual(self.report["hole"][case], [clones] * 2)
+
+    def test_a_hole_too_narrow_to_be_the_host_leaves_the_clone_of_the_paint(self) -> None:
+        # After the cut at the part's border, the centre of the strip lies on the paint: the sheet
+        # never takes the part's material (the fault of WOR-3766), with or without the hole rule.
+        self.assertEqual(self.report["hole"]["narrow"], [["relief_decal__host_relief_paint_blue"]] * 2)
+
+    def test_a_sheet_that_floats_over_one_closed_part_takes_its_clone(self) -> None:
+        # WOR-3766: the hull of the Galaxy curves away to 14 mm under a latch sheet. It is closed
+        # there: without the clone the slots of the latch were black.
+        clone = ["relief_decal__host_relief_matte_grey"]
+        self.assertEqual(self.report["hole"]["floats_over_one_part"], [clone] * 2)
+        # A trim of its own object under one end does not turn the closed hull into a hole. (The
+        # sheet is cut only at the border of the other object, so its end copies the hull too.)
+        self.assertEqual(self.report["hole"]["floats_beside_a_trim"], [clone] * 2)
+
+    def test_a_sheet_that_closes_no_hole_does_not_change(self) -> None:
+        for case in ("clear_relief_over_it", "all_deep"):
+            with self.subTest(case):
+                for names in self.report["hole"][case]:
+                    self.assertNotIn("relief_decal", names)
+
 
 if __name__ == "__main__":
     unittest.main()

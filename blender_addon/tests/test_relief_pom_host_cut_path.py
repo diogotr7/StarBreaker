@@ -94,6 +94,32 @@ class CutRunTests(unittest.TestCase):
     def test_a_ring_inside_the_face_is_no_cut(self) -> None:
         self.assertEqual(list(cut_runs(SQUARE, [(1.0, 0.5), (2.0, 1.5), (3.0, 0.5), (1.0, 0.5)], EPS)), [])
 
+    def test_a_closed_loop_is_cut_from_any_start_point(self) -> None:
+        # WOR-3766: a round hole of the Shiv's hull under the edge of a relief sheet. The loop
+        # comes in through the top edge and goes out through the right edge.
+        loop = [(3.0, 1.0), (5.0, 1.0), (5.0, 3.0), (3.0, 3.0)]
+        for first in range(len(loop)):
+            path = loop[first:] + loop[:first + 1]
+            with self.subTest(first=first):
+                runs = list(cut_runs(SQUARE, path, EPS))
+                self.assertEqual(len(runs), 1)
+                self.assertEqual((runs[0].start.edge, runs[0].end.edge), (2, 1))
+                self.assertEqual([path[k] for k in runs[0].inner], [(3.0, 1.0)])
+                for end, at in zip((runs[0].start, runs[0].end), runs[0].span):
+                    a, b, part = path[int(at)], path[int(at) + 1], at - int(at)
+                    self.assertAlmostEqual(a[0] + (b[0] - a[0]) * part, end.point[0])
+                    self.assertAlmostEqual(a[1] + (b[1] - a[1]) * part, end.point[1])
+
+    def test_a_run_that_crosses_itself_is_no_cut(self) -> None:
+        crossing = [(1.0, -1.0), (3.0, 1.5), (3.0, 0.5), (1.0, 1.0), (1.0, 3.0)]
+        self.assertEqual(list(cut_runs(SQUARE, crossing, EPS)), [])
+        simple = [(1.0, -1.0), (3.0, 0.5), (3.0, 1.5), (1.0, 1.0), (1.0, 3.0)]
+        self.assertEqual(len(list(cut_runs(SQUARE, simple, EPS))), 1)
+
+    def test_a_run_back_out_where_it_came_in_is_no_cut(self) -> None:
+        u = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (3.0, 4.0), (3.0, 1.0), (1.0, 1.0), (1.0, 4.0), (0.0, 4.0)]
+        self.assertEqual(list(cut_runs(u, [(1.0, 2.0), (0.5, 2.5), (2.0, 1.0)], EPS)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
