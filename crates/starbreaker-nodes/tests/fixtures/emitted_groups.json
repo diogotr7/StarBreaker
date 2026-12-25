@@ -41,7 +41,7 @@
    {"type": "ShaderNodeVectorMath", "label": "The normalize", "settings": {"operation": "NORMALIZE"}}, 
    {"type": "ShaderNodeSeparateXYZ", "label": "The separate"}, 
    {"type": "ShaderNodeVectorMath", "label": "The vmadd", "settings": {"operation": "MULTIPLY_ADD"}, "inputs": {"2": [0.0, 0.5, 1.0]}}, 
-   {"type": "ShaderNodeMix", "label": "The vmix", "settings": {"data_type": "VECTOR", "factor_mode": "NON_UNIFORM", "clamp_factor": false}, "inputs": {"1": [0.0, 0.5, 1.0]}}, 
+   {"type": "ShaderNodeMix", "label": "The vmix", "settings": {"data_type": "VECTOR", "factor_mode": "NON_UNIFORM", "clamp_factor": false}, "inputs": {"0": 0.5, "1": [0.0, 0.5, 1.0]}}, 
    {"type": "ShaderNodeVectorMath", "label": "The scale", "settings": {"operation": "SCALE"}, "inputs": {"3": 0.0}}, 
    {"type": "ShaderNodeCombineXYZ", "label": "The combine", "inputs": {"2": 0.0}}, 
    {"type": "ShaderNodeCombineXYZ", "inputs": {"1": 0.10000000149011612, "2": 0.20000000298023224}}, 
