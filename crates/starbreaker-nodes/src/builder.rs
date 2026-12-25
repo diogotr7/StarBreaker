@@ -1,0 +1,161 @@
+//! Nodes from the catalogue: [`Builder`] adds a node as Blender's `nodes.new` does and
+//! sets its settings by their Python names.
+//!
+//! In Blender a setting also decides which sockets a node has. Here the caller says it
+//! ([`Builder::use_sockets`]): it knows the operands of the operation.
+
+use std::sync::{LazyLock, OnceLock};
+
+use rustc_hash::FxHashMap;
+use starbreaker_blend::node_tree::{NodeSpec, NodeTree, SocketRef, SocketValue, SOCK_HIDE_VALUE, SOCK_UNAVAILABLE};
+use starbreaker_blend::PtrAlloc;
+
+use crate::data::{catalogue, spec, CatalogueNode};
+
+/// A tree under construction.
+pub struct Builder<'a> {
+    pub ptrs: &'a mut PtrAlloc,
+    pub tree: &'a mut NodeTree,
+}
+
+/// What a node setting can be.
+#[derive(Debug, Clone, Copy)]
+pub enum Setting<'a> {
+    Text(&'a str),
+    Bool(bool),
+}
+
+fn entry(idname: &str) -> (&'static str, &'static CatalogueNode) {
+    let (idname, node) = catalogue().nodes.get_key_value(idname).unwrap_or_else(|| panic!("{idname} is not in node_catalogue.json"));
+    (idname, node)
+}
+
+/// A new node of this type. The storage has hundreds of fields, so it is read one time.
+fn new_spec(idname: &str) -> NodeSpec {
+    static SPECS: LazyLock<FxHashMap<&'static str, OnceLock<NodeSpec>>> =
+        LazyLock::new(|| catalogue().nodes.keys().map(|idname| (&**idname, OnceLock::new())).collect());
+    let (idname, node) = entry(idname);
+    SPECS[idname].get_or_init(|| spec(&node.name, idname, node.width, &node.node)).clone()
+}
+
+/// The name that Blender gives a new group node.
+pub fn group_node_name() -> &'static str {
+    &entry("ShaderNodeGroup").1.name
+}
+
+/// The storage field of a setting, where Blender names the two differently.
+fn storage_field<'n>(idname: &str, setting: &'n str) -> &'n str {
+    match (idname, setting) {
+        ("ShaderNodeAttribute", "attribute_type") | ("ShaderNodeVectorTransform", "vector_type") => "type",
+        ("ShaderNodeAttribute", "attribute_name") => "name",
+        _ => setting,
+    }
+}
+
+impl Builder<'_> {
+    pub fn add(&mut self, idname: &str) -> usize {
+        let index = self.tree.add(self.ptrs, new_spec(idname), [0.0; 2]);
+        let (custom1, custom2, custom3, custom4) = entry(idname).1.node.custom;
+        let node = self.tree.node_mut(index);
+        (node.custom1, node.custom2, node.custom3, node.custom4) = (custom1, custom2, custom3, custom4);
+        index
+    }
+
+    /// Set `name`, a setting of the node's Python type. It is a field of the storage
+    /// ([`storage_field`]). A node with no such field keeps an enum in `custom1` and a switch in `custom2`.
+    pub fn set(&mut self, node: usize, name: &str, value: Setting) {
+        let (idname, entry) = entry(self.tree.node_ref(node).idname());
+        let setting = entry.settings.get(name).unwrap_or_else(|| panic!("{idname} has no setting {name}"));
+        let field = storage_field(idname, name);
+        let stored = entry.node.storage.as_ref().is_some_and(|fields| fields.contains_key(field));
+        let node = self.tree.node_mut(node);
+        let number = match value {
+            Setting::Bool(value) => i32::from(value),
+            Setting::Text(text) if setting.values.is_empty() => {
+                node.storage_mut().filter(|_| stored).unwrap_or_else(|| panic!("{idname}.{name} is no text")).text(field, text);
+                return;
+            }
+            Setting::Text(text) => *setting.values.get(text).unwrap_or_else(|| panic!("{idname}.{name} has no value {text}")),
+        };
+        match (node.storage_mut().filter(|_| stored), value) {
+            (Some(storage), _) => _ = storage.number(field, f64::from(number)),
+            (None, Setting::Bool(_)) => node.custom2 = number as i16,
+            (None, Setting::Text(_)) => node.custom1 = number as i16,
+        }
+    }
+
+    /// The sockets that the settings of `node` use, by index. Blender marks the others as unavailable.
+    pub fn use_sockets(&mut self, node: usize, inputs: &[usize], outputs: &[usize]) {
+        let node = self.tree.node_mut(node);
+        let flags: Vec<i16> = node.inputs().map(|s| s.flag & SOCK_HIDE_VALUE).collect();
+        let flag = |used: &[usize], index: usize| if used.contains(&index) { 0 } else { SOCK_UNAVAILABLE };
+        node.flag_sockets(|i| flags[i] | flag(inputs, i), |i| flag(outputs, i));
+    }
+
+    pub fn link(&mut self, from: SocketRef, to: SocketRef) {
+        self.tree.link(self.ptrs, from, to);
+    }
+
+    /// A constant on an input. One number on a vector input is all three components.
+    pub fn set_input(&mut self, socket: SocketRef, value: Constant) {
+        let have = self.tree.node_ref(socket.0).inputs().nth(socket.1).map(|s| s.value);
+        let value = match (have, value) {
+            (Some(SocketValue::Vector(_)), Constant::Float(v)) => SocketValue::Vector([v as f32; 3]),
+            (_, Constant::Float(v)) => SocketValue::Float(v as f32),
+            (_, Constant::Vector(v)) => SocketValue::Vector(v.map(|v| v as f32)),
+        };
+        self.tree.set_input(socket, value).expect("the contract checks the types of a graph");
+    }
+
+    pub fn output(&self, node: usize, identifier: &str) -> SocketRef {
+        self.tree.output(node, identifier).unwrap_or_else(|error| panic!("node_catalogue.json: {error}"))
+    }
+
+    pub fn input(&self, node: usize, identifier: &str) -> SocketRef {
+        self.tree.input(node, identifier).unwrap_or_else(|error| panic!("node_catalogue.json: {error}"))
+    }
+}
+
+/// A constant operand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Constant {
+    Float(f64),
+    Vector([f64; 3]),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::fixed_groups;
+    use crate::emit::tests::operations;
+
+    /// The dump has the nodes of the fixed groups as Blender saves them: the same settings
+    /// give the same bytes and the same sockets.
+    #[test]
+    fn settings_are_stored_where_blender_stores_them() {
+        let mut seen = 0;
+        for stored in fixed_groups().groups.values().flat_map(|group| group.nodes.values()) {
+            if !["ShaderNodeMath", "ShaderNodeVectorMath"].contains(&&*stored.idname) {
+                continue;
+            }
+            let (mut ptrs, mut tree) = (PtrAlloc::new(0x1000), NodeTree::default());
+            let mut builder = Builder { ptrs: &mut ptrs, tree: &mut tree };
+            let node = builder.add(&stored.idname);
+            let operation = stored.settings["operation"].as_str().unwrap();
+            builder.set(node, "operation", Setting::Text(operation));
+            if let Some(clamp) = stored.settings.get("use_clamp") {
+                builder.set(node, "use_clamp", Setting::Bool(clamp == true));
+            }
+            assert_eq!((tree.node_ref(node).custom1, tree.node_ref(node).custom2), (stored.node.custom.0, stored.node.custom.1), "{operation}");
+
+            let Some((inputs, outputs)) = operations(&stored.idname, operation) else { continue };
+            seen += 1;
+            Builder { ptrs: &mut ptrs, tree: &mut tree }.use_sockets(node, &inputs, &outputs);
+            let made = tree.node_ref(node);
+            let wanted = |sockets: &[crate::data::StoredSocket]| sockets.iter().map(|s| s.flag & SOCK_UNAVAILABLE).collect::<Vec<_>>();
+            assert_eq!(made.inputs().map(|s| s.flag & SOCK_UNAVAILABLE).collect::<Vec<_>>(), wanted(&stored.node.inputs), "{operation}");
+            assert_eq!(made.outputs().map(|s| s.flag & SOCK_UNAVAILABLE).collect::<Vec<_>>(), wanted(&stored.node.outputs), "{operation}");
+        }
+        assert!(seen > 100, "the dump has nodes to compare");
+    }
+}

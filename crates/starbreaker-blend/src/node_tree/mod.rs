@@ -6,6 +6,9 @@
 //! uses through [`NodeTree::group_node`]. `write.rs` turns a tree into blocks,
 //! `driver.rs` holds the drivers.
 //!
+//! A node of a built-in type with all its parts (limits, hidden sockets, settings)
+//! is a [`NodeSpec`] for [`NodeTree::add`]; `starbreaker-nodes` makes these.
+//!
 //! Blender matches sockets by identifier and drops a link it cannot match without
 //! an error. So a socket is looked up by identifier ([`NodeTree::input`],
 //! [`NodeTree::output`]), a group node takes its sockets from the group itself,
@@ -27,8 +30,15 @@ pub use group::NodeGroup;
 
 /// `NODE_OPTIONS | NODE_INIT`: without `NODE_INIT` Blender resets the node on load.
 const NODE_FLAG_DEFAULT: u32 = 0x0001_0002;
+/// `GROUP_NODE_DEFAULT_WIDTH`, also Blender's width of a common node.
+const NODE_WIDTH: f32 = 140.0;
 /// `NODE_DO_OUTPUT`: the active output of its tree.
 pub const NODE_DO_OUTPUT: u32 = 0x40;
+/// `SOCK_HIDDEN`: the user hid it; `SOCK_UNAVAIL`: the node's settings do not use it;
+/// `SOCK_HIDE_VALUE`: no value field.
+pub const SOCK_HIDDEN: i16 = 2;
+pub const SOCK_UNAVAILABLE: i16 = 8;
+pub const SOCK_HIDE_VALUE: i16 = 128;
 /// `sizeof(bNode.name)`, also of the label and the socket names, without the NUL.
 const NAME_BYTES: usize = 63;
 
@@ -40,6 +50,7 @@ pub enum SocketValue {
     Bool(bool),
     Vector([f32; 3]),
     Color([f32; 4]),
+    Rotation([f32; 3]),
     Shader,
     /// The empty last socket of Group Input and Group Output; [`NodeGroup`] adds it.
     Extension,
@@ -48,13 +59,61 @@ pub enum SocketValue {
 /// One end of a link: (node index, socket index in the node's inputs or outputs).
 pub type SocketRef = (usize, usize);
 
+/// The unit and the limits of a number socket.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SocketRange {
+    /// `PropertySubType`.
+    pub subtype: i32,
+    pub min: f32,
+    pub max: f32,
+}
+
+/// One socket to make. `From` a `(identifier, name, default value)` gives a plain one.
+#[derive(Debug, Clone)]
+pub struct SocketSpec {
+    pub identifier: Cow<'static, str>,
+    pub name: Cow<'static, str>,
+    pub value: SocketValue,
+    /// The socket type when it says more than the value: `NodeSocketFloatFactor`.
+    pub idname: Option<Cow<'static, str>>,
+    /// `None`: no unit and no limits.
+    pub range: Option<SocketRange>,
+    /// `SOCK_*` bits.
+    pub flag: i16,
+}
+
+impl<S: Into<Cow<'static, str>>> From<(S, S, SocketValue)> for SocketSpec {
+    fn from((identifier, name, value): (S, S, SocketValue)) -> Self {
+        Self { identifier: identifier.into(), name: name.into(), value, idname: None, range: None, flag: 0 }
+    }
+}
+
+/// One node to make, with every part of a built-in node type.
+#[derive(Debug, Clone)]
+pub struct NodeSpec {
+    /// The wanted name; [`Node::name`] is the one it gets.
+    pub name: Cow<'static, str>,
+    pub idname: Cow<'static, str>,
+    pub node_type: i16,
+    pub storage: Option<Record>,
+    pub width: f32,
+    pub inputs: Vec<SocketSpec>,
+    pub outputs: Vec<SocketSpec>,
+}
+
 #[derive(Debug, Clone)]
 struct Socket {
     ptr: u64,
     default_ptr: u64,
-    identifier: Cow<'static, str>,
-    name: Cow<'static, str>,
-    value: SocketValue,
+    spec: SocketSpec,
+}
+
+impl std::ops::Deref for Socket {
+    type Target = SocketSpec;
+
+    fn deref(&self) -> &SocketSpec {
+        &self.spec
+    }
 }
 
 /// One node. Set the public fields through [`NodeTree::node_mut`].
@@ -77,12 +136,35 @@ pub struct Node {
     /// The Image or node group the node uses.
     pub id_ptr: u64,
     pub location: [f32; 2],
+    pub width: f32,
 }
 
 impl Node {
     /// The name in the tree; differs from the requested one when that was taken.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn idname(&self) -> &str {
+        &self.idname
+    }
+
+    pub fn storage_mut(&mut self) -> Option<&mut Record> {
+        self.storage.as_mut().map(|(_, record)| record)
+    }
+
+    pub fn inputs(&self) -> impl ExactSizeIterator<Item = &SocketSpec> {
+        self.inputs.iter().map(|s| &s.spec)
+    }
+
+    pub fn outputs(&self) -> impl ExactSizeIterator<Item = &SocketSpec> {
+        self.outputs.iter().map(|s| &s.spec)
+    }
+
+    /// Change the `SOCK_*` bits of each socket by its index.
+    pub fn flag_sockets(&mut self, inputs: impl Fn(usize) -> i16, outputs: impl Fn(usize) -> i16) {
+        self.inputs.iter_mut().enumerate().for_each(|(i, s)| s.spec.flag = inputs(i));
+        self.outputs.iter_mut().enumerate().for_each(|(i, s)| s.spec.flag = outputs(i));
     }
 }
 
@@ -142,27 +224,39 @@ impl NodeTree {
         inputs: Vec<(S, S, SocketValue)>,
         outputs: Vec<(S, S, SocketValue)>,
     ) -> usize {
-        let ptr = ptrs.alloc();
-        let mut sockets = |specs: Vec<(S, S, SocketValue)>| -> Vec<Socket> {
-            specs
-                .into_iter()
-                .map(|(identifier, name, value)| Socket {
-                    ptr: ptrs.alloc(),
-                    default_ptr: if value.has_default() { ptrs.alloc() } else { 0 },
-                    identifier: identifier.into(),
-                    name: name.into(),
-                    value,
-                })
-                .collect()
-        };
-        let (inputs, outputs) = (sockets(inputs), sockets(outputs));
-        let name = self.unique_name(name);
-        self.nodes.push(Node {
-            ptr,
-            name,
+        let spec = NodeSpec {
+            name: name.to_string().into(),
             idname: idname.into(),
             node_type,
             storage: None,
+            width: NODE_WIDTH,
+            inputs: inputs.into_iter().map(SocketSpec::from).collect(),
+            outputs: outputs.into_iter().map(SocketSpec::from).collect(),
+        };
+        self.add(ptrs, spec, location)
+    }
+
+    /// Add a node with all its parts; returns its index. The name as in [`NodeTree::node`].
+    pub fn add(&mut self, ptrs: &mut PtrAlloc, spec: NodeSpec, location: [f32; 2]) -> usize {
+        let ptr = ptrs.alloc();
+        let mut sockets = |specs: Vec<SocketSpec>| -> Vec<Socket> {
+            specs
+                .into_iter()
+                .map(|spec| Socket {
+                    ptr: ptrs.alloc(),
+                    default_ptr: if spec.default_record().is_some() { ptrs.alloc() } else { 0 },
+                    spec,
+                })
+                .collect()
+        };
+        let (inputs, outputs) = (sockets(spec.inputs), sockets(spec.outputs));
+        let name = self.unique_name(&spec.name);
+        self.nodes.push(Node {
+            ptr,
+            name,
+            idname: spec.idname,
+            node_type: spec.node_type,
+            storage: spec.storage.map(|storage| (ptrs.alloc(), storage)),
             inputs,
             outputs,
             label: String::new(),
@@ -173,6 +267,7 @@ impl NodeTree {
             flag: NODE_FLAG_DEFAULT,
             id_ptr: 0,
             location,
+            width: spec.width,
         });
         self.nodes.len() - 1
     }
@@ -187,6 +282,15 @@ impl NodeTree {
             name = format!("{}{suffix}", &wanted[..keep]);
         }
         name
+    }
+
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    /// Each link as (output, input).
+    pub fn links(&self) -> impl Iterator<Item = (SocketRef, SocketRef)> {
+        self.links.iter().map(|link| (link.from, link.to))
     }
 
     pub fn node_ref(&self, node: usize) -> &Node {
@@ -237,8 +341,15 @@ impl NodeTree {
                 got: value,
             });
         }
-        self.nodes[node].inputs[index].value = value;
+        self.nodes[node].inputs[index].spec.value = value;
         Ok(())
+    }
+
+    /// Change the value of an output (of a Value or RGB node); its type stays.
+    pub fn set_output(&mut self, (node, index): SocketRef, value: SocketValue) {
+        let socket = &mut self.nodes[node].outputs[index].spec;
+        assert_eq!(std::mem::discriminant(&socket.value), std::mem::discriminant(&value), "the type of an output");
+        socket.value = value;
     }
 
     /// Link output `from` to input `to`.

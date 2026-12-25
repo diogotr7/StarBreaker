@@ -4,11 +4,13 @@
 //! inputs first, then outputs, in the order given. The group's Group Input and
 //! Group Output nodes and each node that uses the group ([`NodeTree::group_node`])
 //! copy their sockets from it, so the identifiers cannot differ.
+//! [`NodeGroup::with_sockets`] takes the identifiers of an existing interface.
 
 use super::write::write_text;
-use super::{check_text, Node, NodeTree, NodeTreeError, SocketValue, NODE_DO_OUTPUT};
+use super::{check_text, Node, NodeSpec, NodeTree, NodeTreeError, SocketSpec, SocketValue, NODE_DO_OUTPUT, NODE_WIDTH};
 use crate::dna::Record;
-use crate::{write_block, PtrAlloc};
+use crate::idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
+use crate::{write_block, IdPropValue, PtrAlloc};
 
 const NODE_GROUP: i16 = 2;
 const NODE_GROUP_INPUT: i16 = 7;
@@ -22,9 +24,7 @@ const ID_NAME_BYTES: usize = 255;
 
 #[derive(Debug, Clone)]
 struct InterfaceSocket {
-    identifier: String,
-    name: String,
-    value: SocketValue,
+    spec: SocketSpec,
     /// The item, its three texts and its default value.
     ptrs: [u64; 5],
 }
@@ -37,42 +37,71 @@ pub struct NodeGroup {
     name: String,
     inputs: Vec<InterfaceSocket>,
     outputs: Vec<InterfaceSocket>,
+    properties: Option<IdPropBlocks>,
     /// The nodes inside the group.
     pub tree: NodeTree,
 }
-
-type SocketSpec = (String, String, SocketValue);
 
 impl NodeGroup {
     /// An empty group with interface sockets `(name, default value)`. The caller
     /// keeps `name` unique among the node groups of the file.
     pub fn new(ptrs: &mut PtrAlloc, name: &str, inputs: &[(&str, SocketValue)], outputs: &[(&str, SocketValue)]) -> Self {
         let mut uid = 0;
-        let (ptr, items_ptr) = (ptrs.alloc(), ptrs.alloc());
-        let mut sockets = |specs: &[(&str, SocketValue)]| -> Vec<InterfaceSocket> {
+        let mut sockets = |specs: &[(&str, SocketValue)]| -> Vec<SocketSpec> {
             specs
                 .iter()
                 .map(|&(name, value)| {
-                    let identifier = format!("Socket_{uid}");
                     uid += 1;
-                    InterfaceSocket { identifier, name: name.to_string(), value, ptrs: std::array::from_fn(|_| ptrs.alloc()) }
+                    (format!("Socket_{}", uid - 1), name.to_string(), value).into()
                 })
                 .collect()
         };
         let (inputs, outputs) = (sockets(inputs), sockets(outputs));
-        Self { ptr, items_ptr, name: name.to_string(), inputs, outputs, tree: NodeTree::default() }
+        Self::with_sockets(ptrs, name, inputs, outputs)
+    }
+
+    /// An empty group whose interface sockets have these identifiers.
+    pub fn with_sockets(ptrs: &mut PtrAlloc, name: &str, inputs: Vec<SocketSpec>, outputs: Vec<SocketSpec>) -> Self {
+        let (ptr, items_ptr) = (ptrs.alloc(), ptrs.alloc());
+        let mut sockets = |specs: Vec<SocketSpec>| -> Vec<InterfaceSocket> {
+            specs.into_iter().map(|spec| InterfaceSocket { spec, ptrs: std::array::from_fn(|_| ptrs.alloc()) }).collect()
+        };
+        let (inputs, outputs) = (sockets(inputs), sockets(outputs));
+        Self { ptr, items_ptr, name: name.to_string(), inputs, outputs, properties: None, tree: NodeTree::default() }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The address of the datablock: [`Node::id_ptr`](super::Node::id_ptr) of the nodes that use it.
+    pub fn ptr(&self) -> u64 {
+        self.ptr
+    }
+
+    pub fn inputs(&self) -> impl ExactSizeIterator<Item = &SocketSpec> {
+        self.inputs.iter().map(|s| &s.spec)
+    }
+
+    pub fn outputs(&self) -> impl ExactSizeIterator<Item = &SocketSpec> {
+        self.outputs.iter().map(|s| &s.spec)
+    }
+
+    /// The custom properties of the group's datablock.
+    pub fn set_properties(&mut self, ptrs: &mut PtrAlloc, properties: Vec<(String, IdPropValue)>) {
+        self.properties = allocate_idprop_blocks(ptrs, properties);
     }
 
     /// Add a Group Input node to the group; its outputs are the group's inputs.
     pub fn input_node(&mut self, ptrs: &mut PtrAlloc, location: [f32; 2]) -> usize {
         let sockets = with_extension(specs(&self.inputs));
-        self.tree.node(ptrs, "Group Input", "NodeGroupInput", NODE_GROUP_INPUT, location, vec![], sockets)
+        self.tree.add(ptrs, spec("Group Input", "NodeGroupInput", NODE_GROUP_INPUT, vec![], sockets), location)
     }
 
     /// Add the Group Output node to the group; its inputs are the group's outputs.
     pub fn output_node(&mut self, ptrs: &mut PtrAlloc, location: [f32; 2]) -> usize {
         let sockets = with_extension(specs(&self.outputs));
-        let node = self.tree.node(ptrs, "Group Output", "NodeGroupOutput", NODE_GROUP_OUTPUT, location, sockets, vec![]);
+        let node = self.tree.add(ptrs, spec("Group Output", "NodeGroupOutput", NODE_GROUP_OUTPUT, sockets, vec![]), location);
         self.tree.node_mut(node).flag |= NODE_DO_OUTPUT;
         node
     }
@@ -81,9 +110,12 @@ impl NodeGroup {
     pub fn write(&self, out: &mut Vec<u8>) -> Result<(), NodeTreeError> {
         check_text("group name", &self.name, ID_NAME_BYTES)?;
         let mut item_ptrs = Vec::new();
+        let mut next_uid = 0;
         for socket in self.outputs.iter().chain(&self.inputs) {
-            check_text("group socket name", &socket.name, super::NAME_BYTES)?;
+            check_text("group socket name", &socket.spec.name, super::NAME_BYTES)?;
             item_ptrs.push(socket.ptrs[0]);
+            let number = socket.spec.identifier.strip_prefix("Socket_").and_then(|n| n.parse::<i32>().ok());
+            next_uid = next_uid.max(number.map_or(0, |n| n + 1));
         }
         self.tree.check()?;
 
@@ -91,8 +123,12 @@ impl NodeGroup {
         tree.text("id.name", &format!("NT{}", self.name))
             .ptr("tree_interface.root_panel.items_array", if item_ptrs.is_empty() { 0 } else { self.items_ptr })
             .i32("tree_interface.root_panel.items_num", item_ptrs.len() as i32)
-            .i32("tree_interface.next_uid", item_ptrs.len() as i32);
+            .i32("tree_interface.next_uid", next_uid)
+            .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr));
         self.tree.write_blocks(out, tree, b"NT\0\0", self.ptr);
+        if let Some(properties) = &self.properties {
+            write_idprop_blocks(out, properties);
+        }
 
         if !item_ptrs.is_empty() {
             let items: Vec<u8> = item_ptrs.iter().flat_map(|p| p.to_le_bytes()).collect();
@@ -108,7 +144,7 @@ impl NodeGroup {
 impl InterfaceSocket {
     fn write(&self, out: &mut Vec<u8>, side: i32) {
         let [item_ptr, name_ptr, identifier_ptr, type_ptr, value_ptr] = self.ptrs;
-        let value = self.value.default_record();
+        let value = self.spec.default_record();
         let mut item = Record::new("bNodeTreeInterfaceSocket");
         item.i8("item.item_type", ITEM_SOCKET)
             .ptr("name", name_ptr)
@@ -117,7 +153,7 @@ impl InterfaceSocket {
             .i32("flag", side)
             .ptr("socket_data", if value.is_some() { value_ptr } else { 0 });
         item.write(out, b"DATA", item_ptr);
-        let texts = [(name_ptr, &*self.name), (identifier_ptr, &*self.identifier), (type_ptr, self.value.socket_type().1)];
+        let texts = [(name_ptr, &*self.spec.name), (identifier_ptr, &*self.spec.identifier), (type_ptr, self.spec.type_name())];
         for (ptr, text) in texts {
             write_text(out, ptr, text);
         }
@@ -128,19 +164,23 @@ impl InterfaceSocket {
 }
 
 fn specs(sockets: &[InterfaceSocket]) -> Vec<SocketSpec> {
-    sockets.iter().map(|s| (s.identifier.clone(), s.name.clone(), s.value)).collect()
+    sockets.iter().map(|s| s.spec.clone()).collect()
 }
 
 fn with_extension(mut sockets: Vec<SocketSpec>) -> Vec<SocketSpec> {
-    sockets.push(("__extend__".to_string(), String::new(), SocketValue::Extension));
+    sockets.push(("__extend__", "", SocketValue::Extension).into());
     sockets
+}
+
+fn spec(name: &str, idname: &'static str, node_type: i16, inputs: Vec<SocketSpec>, outputs: Vec<SocketSpec>) -> NodeSpec {
+    NodeSpec { name: name.to_string().into(), idname: idname.into(), node_type, storage: None, width: NODE_WIDTH, inputs, outputs }
 }
 
 impl NodeTree {
     /// Add a node that uses `group`, with the group's sockets and default values.
     pub fn group_node(&mut self, ptrs: &mut PtrAlloc, name: &str, group: &NodeGroup, location: [f32; 2]) -> usize {
-        let index = self.node(
-            ptrs, name, "ShaderNodeGroup", NODE_GROUP, location, specs(&group.inputs), specs(&group.outputs));
+        let index = self.add(
+            ptrs, spec(name, "ShaderNodeGroup", NODE_GROUP, specs(&group.inputs), specs(&group.outputs)), location);
         let node: &mut Node = self.node_mut(index);
         node.id_ptr = group.ptr;
         index

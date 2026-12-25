@@ -198,6 +198,18 @@ class FinishedSlotTests(base.TranslatedCase):
         self.assertIs(obj.material_slots[0].material, finished)
         self.assertEqual(finished[WRITER], "exporter:1")
 
+    def test_an_image_of_the_exporter_gets_the_stamp_of_its_file(self) -> None:
+        # Without the stamp the purge of unused images does not know that it is the add-on's.
+        from starbreaker_addon.runtime.material_handoff import stamp_exporter_images
+
+        def image(**props):
+            return types.SimpleNamespace(get=props.get, library=None, filepath="//colour.png")
+
+        new, stamped = image(starbreaker_stored_values=True), image(starbreaker_stored_values=True, starbreaker_source_mtime_ns="1")
+        importer = mock.Mock(_image_file_path=lambda _image: "/export/colour.png")
+        stamp_exporter_images([new, stamped, image()], importer)
+        importer._refresh_image_source.assert_called_once_with(new, "/export/colour.png")
+
     def test_a_material_of_the_add_on_is_never_a_finished_one(self) -> None:
         from starbreaker_addon.runtime import material_handoff
 

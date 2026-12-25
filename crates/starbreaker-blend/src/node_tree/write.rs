@@ -4,14 +4,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketValue};
+use super::{Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketSpec, SocketValue, NODE_WIDTH};
 use crate::dna::Record;
 use crate::write_block;
 
 /// `ID_FLAG_EMBEDDED_DATA`.
 const ID_EMBEDDED: i16 = 0x0400;
-/// `GROUP_NODE_DEFAULT_WIDTH`, also Blender's width of a common node.
-const NODE_WIDTH: f32 = 140.0;
 const NODE_HEIGHT: f32 = 100.0;
 /// `SOCK_COLLAPSED`, which Blender sets on every socket; `SOCK_IS_LINKED`.
 const SOCK_COLLAPSED: i16 = 0x40;
@@ -29,12 +27,9 @@ impl SocketValue {
             Self::Shader => (3, "NodeSocketShader"),
             Self::Bool(_) => (4, "NodeSocketBool"),
             Self::Int(_) => (6, "NodeSocketInt"),
+            Self::Rotation(_) => (14, "NodeSocketRotation"),
             Self::Extension => (-1, "NodeSocketVirtual"),
         }
-    }
-
-    pub(super) fn has_default(self) -> bool {
-        self.default_record().is_some()
     }
 
     /// The `bNodeSocketValue*` struct, with open limits. On a built-in node
@@ -66,8 +61,28 @@ impl SocketValue {
                 r.floats("value", &v);
                 r
             }
+            Self::Rotation(v) => {
+                let mut r = Record::new("bNodeSocketValueRotation");
+                r.floats("value_euler", &v);
+                r
+            }
             Self::Shader | Self::Extension => return None,
         })
+    }
+}
+
+impl SocketSpec {
+    pub(super) fn type_name(&self) -> &str {
+        self.idname.as_deref().unwrap_or(self.value.socket_type().1)
+    }
+
+    /// The default value with the socket's own unit and limits.
+    pub(super) fn default_record(&self) -> Option<Record> {
+        let mut record = self.value.default_record()?;
+        if let (Some(range), SocketValue::Float(_) | SocketValue::Vector(_)) = (self.range, self.value) {
+            record.i32("subtype", range.subtype).f32("min", range.min).f32("max", range.max);
+        }
+        Some(record)
     }
 }
 
@@ -155,7 +170,7 @@ fn write_node(out: &mut Vec<u8>, node: &Node, index: usize, (prev, next): (u64, 
         .ptr("id", node.id_ptr)
         .ptr("storage", node.storage.as_ref().map_or(0, |(ptr, _)| *ptr))
         .floats("location", &node.location)
-        .f32("width", NODE_WIDTH)
+        .f32("width", node.width)
         .f32("height", NODE_HEIGHT);
     r.write(out, b"DATA", node.ptr);
 }
@@ -166,21 +181,21 @@ fn write_sockets(out: &mut Vec<u8>, sockets: &[Socket], input: bool, link: impl 
     for (i, socket) in sockets.iter().enumerate() {
         let (prev, next) = neighbours(&ptrs, i);
         let link = link(i);
-        let (kind, idname) = socket.value.socket_type();
+        let (kind, _) = socket.value.socket_type();
         let mut r = Record::new("bNodeSocket");
         r.ptr("next", next)
             .ptr("prev", prev)
             .text("identifier", &socket.identifier)
             .text("name", &socket.name)
             .i16("type", kind)
-            .i16("flag", SOCK_COLLAPSED | if link.is_some() { SOCK_IS_LINKED } else { 0 })
+            .i16("flag", SOCK_COLLAPSED | socket.flag | if link.is_some() { SOCK_IS_LINKED } else { 0 })
             .i16("limit", if input { 1 } else { 4095 })
             .i16("in_out", if input { 1 } else { 2 })
-            .text("idname", idname)
+            .text("idname", socket.type_name())
             .ptr("default_value", socket.default_ptr)
             .ptr("link", link.unwrap_or(0));
         r.write(out, b"DATA", socket.ptr);
-        if let Some(value) = socket.value.default_record() {
+        if let Some(value) = socket.default_record() {
             value.write(out, b"DATA", socket.default_ptr);
         }
     }

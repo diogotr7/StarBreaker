@@ -2665,6 +2665,7 @@ fn hull_decal_lift_in_scene(vehicle_length: Option<f32>) -> f32 {
         &HashSet::new(),
         hull_decal_lift(vehicle_length),
         None,
+        None,
     )
     .unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);

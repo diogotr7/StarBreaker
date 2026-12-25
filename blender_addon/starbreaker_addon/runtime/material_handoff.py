@@ -4,7 +4,8 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
 
 - **A material:** ``starbreaker_material_writer`` = ``exporter:<n>``. A slot with such a material
   is kept, unless the material is stale (``exporter_material_is_stale``). When the add-on builds a
-  material again it removes the mark (``importer/material_build.py``). Materials share node groups,
+  material again it removes the mark (``importer/material_build.py``), and a copy that it makes for
+  itself has none (``copy_for_addon``). Materials share node groups,
   and the first build makes a group current for all its users. So before the first build every stale
   material gets the mark ``exporter:0`` (``mark_stale_materials``): it stays stale until it is built,
   also in a later load after Esc.
@@ -30,7 +31,7 @@ from __future__ import annotations
 import json
 from typing import Any, NamedTuple
 
-from .constants import PROP_MATERIAL_WRITER, PROP_PACKAGE_READY
+from .constants import PROP_IMAGE_SOURCE_MTIME, PROP_IMAGE_STORED_VALUES, PROP_MATERIAL_WRITER, PROP_PACKAGE_READY
 
 READY_SCHEMA = 1
 #: The oldest exporter material that this add-on keeps is of this version.
@@ -107,6 +108,22 @@ def is_finished_material(material: Any) -> bool:
         return False
     nodes = getattr(getattr(material, "node_tree", None), "nodes", None)
     return nodes is not None and len(nodes) > 0 and not exporter_material_is_stale(material)
+
+
+def copy_for_addon(material: Any) -> Any:
+    """A copy that the add-on changes into a material of its own (a decal clone, a glow copy, a raised
+    sheet). It has no mark: the exporter did not write it, so a later load must not keep it as finished."""
+    copy = material.copy()
+    copy.pop(PROP_MATERIAL_WRITER, None)
+    return copy
+
+
+def stamp_exporter_images(images: Any, importer: Any) -> None:
+    """Stamp each image of the exporter's materials as an image that the add-on loads. The exporter
+    writes the ``.blend`` before the time of the file is final, so it cannot do this."""
+    for image in images:
+        if image.library is None and image.get(PROP_IMAGE_STORED_VALUES) and not image.get(PROP_IMAGE_SOURCE_MTIME):
+            importer._refresh_image_source(image, importer._image_file_path(image))
 
 
 def _has_old_group(tree: Any) -> bool:

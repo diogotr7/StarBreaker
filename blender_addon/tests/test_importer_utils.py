@@ -677,7 +677,9 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
                 self.name = name
 
             def copy(self):
-                return _Mat(self.name + ".001")
+                copy = _Mat(self.name + ".001")
+                copy.update(self)
+                return copy
 
             def user_remap(self, new) -> None:
                 for mesh_slots in meshes:
@@ -710,8 +712,10 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
         saved_bpy, saved_build = binding.bpy, binding.build_relief_pom_host_material
         binding.bpy = types.SimpleNamespace(data=types.SimpleNamespace(materials=_Materials({self.NAME: stale})))
         binding.build_relief_pom_host_material = lambda clone, decal: builds
+        host = _Mat("m:Panel_LF_Metal_A")
+        host["starbreaker_material_writer"] = "exporter:1"
         try:
-            clone = binding.ensure_relief_pom_host_clone(_Importer(), _Mat("m:Decal_POM_A"), _Mat("m:Panel_LF_Metal_A"))
+            clone = binding.ensure_relief_pom_host_clone(_Importer(), _Mat("m:Decal_POM_A"), host)
         finally:
             binding.bpy, binding.build_relief_pom_host_material = saved_bpy, saved_build
         return clone, stale, other_mesh, removed
@@ -723,6 +727,7 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
         self.assertTrue(any(m is stale for m in removed))
         self.assertIs(other_mesh[0], clone)
         self.assertEqual([id(m) for m in self.cut], [id(clone)])
+        self.assertNotIn("starbreaker_material_writer", clone)  # the add-on made it (WOR-3709)
 
     def test_stale_clone_stays_when_no_clone_builds(self) -> None:
         # Its users' own refresh folds their faces back to the decal slot; removing it

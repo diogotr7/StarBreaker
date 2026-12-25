@@ -80,6 +80,7 @@ starbreaker-datacore = { path = "crates/starbreaker-datacore" }
 starbreaker-dds = { path = "crates/starbreaker-dds" }
 starbreaker-dna = { path = "crates/starbreaker-dna" }
 starbreaker-gfx = { path = "crates/starbreaker-gfx" }
+starbreaker-nodes = { path = "crates/starbreaker-nodes" }
 starbreaker-p4k = { path = "crates/starbreaker-p4k" }
 starbreaker-shadercache = { path = "crates/starbreaker-shadercache" }
 starbreaker-shadergraph = { path = "crates/starbreaker-shadergraph" }

@@ -15,6 +15,7 @@ starbreaker-cryxml = { workspace = true }
 starbreaker-dds = { workspace = true }
 starbreaker-gfx = { workspace = true }
 starbreaker-blend = { workspace = true }
+starbreaker-nodes = { workspace = true }
 starbreaker-ui = { workspace = true }
 starbreaker-shadercache = { workspace = true }
 starbreaker-shadergraph = { workspace = true }
@@ -26,6 +27,7 @@ exr = "1.74"
 serde = { workspace = true }
 serde_json = { workspace = true }
 half = "2"
+rustc-hash = { workspace = true }
 zerocopy = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }

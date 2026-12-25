@@ -1,0 +1,196 @@
+//! The node tree of one material: the port of `_build_translated_material` in
+//! `importer/translated.py`.
+//!
+//! [`Library::material_tree`] puts the stage groups of the variant, the Image Texture node
+//! of each texture read, `SB To Principled <type>` and the Material Output in the tree, in
+//! the add-on's order, and gives each socket its link or its value.
+
+use rustc_hash::FxHashMap;
+use serde_json::{Map, Value};
+use starbreaker_blend::node_tree::{NodeTree, SocketRef, NODE_DO_OUTPUT};
+use starbreaker_blend::PtrAlloc;
+use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, ShaderGraph, ValueType};
+
+use crate::builder::{group_node_name, Builder, Constant, Setting};
+use crate::emit::{label, stage_groups, uv_layer};
+use crate::layout::arrange;
+use crate::library::Library;
+use crate::plan::{plan_graph, Source};
+use crate::print::is_print;
+
+/// The input that the scene's wear slider sets, by its name in the exporter's binding table.
+pub const INSTANCE_WEAR: &str = "Instance Wear";
+/// The label of the lighting node of a [`compatibility_class`].
+const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
+const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
+const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
+
+/// What one material gives to the graph of its variant.
+#[derive(Debug, Clone, Copy)]
+pub struct MaterialInputs<'a> {
+    /// The value of each parameter and packed field: a number or three.
+    pub values: &'a Map<String, Value>,
+    /// The file of each texture input, relative to the `.blend` file (`//...`).
+    pub textures: &'a FxHashMap<&'a str, String>,
+    /// The value of the scene's wear slider.
+    pub instance_wear: f64,
+    /// The engine does not draw the back faces.
+    pub cull_back: bool,
+}
+
+/// Why a graph of this type is no translation of the game's shader (`COMPAT_LIGHTING_TYPES` in
+/// `shader_graph_plan.py`). The material says so (`starbreaker_translated_class`).
+pub fn compatibility_class(graph: &ShaderGraph) -> Option<&'static str> {
+    let hair = graph.outputs.lighting_type == LightingType::HairLobes;
+    hair.then_some("compatibility: old Hair two-lobe, Blender hair lobes for Kajiya-Kay")
+}
+
+/// The name of the group that lights this type (`to_principled_name`).
+pub fn lighting_group_name(lighting: LightingType, is_print: bool) -> String {
+    let name = serde_json::to_value(lighting).expect("an enum of the contract is a text");
+    let mut start = true;
+    let title = name.as_str().unwrap_or_default().chars().map(|c| {
+        let c = if start { c.to_ascii_uppercase() } else { c };
+        start = c == '_';
+        c
+    });
+    format!("SB To Principled {}{}", title.collect::<String>(), if is_print { " Print" } else { "" })
+}
+
+/// True when the graph reads the wear slider.
+pub fn uses_instance_wear(graph: &ShaderGraph) -> bool {
+    graph.inputs.iter().any(is_instance_wear)
+}
+
+fn is_instance_wear(input: &GraphInput) -> bool {
+    input.name == INSTANCE_WEAR && matches!(input.class, InputClass::Parameter | InputClass::PackedField)
+}
+
+impl MaterialInputs<'_> {
+    /// The constant for a parameter or packed field. `None`: the material has no value of its type.
+    fn constant(&self, input: &GraphInput) -> Option<Constant> {
+        if is_instance_wear(input) {
+            return Some(Constant::Float(self.instance_wear));
+        }
+        let value = self.values.get(&input.name)?;
+        match input.value_type? {
+            ValueType::Float => value.as_f64().map(Constant::Float),
+            ValueType::Vector => {
+                let numbers: Option<Vec<f64>> = value.as_array()?.iter().map(Value::as_f64).collect();
+                numbers?.try_into().ok().map(Constant::Vector)
+            }
+        }
+    }
+
+    /// The first input of the graph that this material has no value or file for.
+    pub fn missing(&self, graph: &ShaderGraph) -> Option<String> {
+        let missing = graph.inputs.iter().find(|input| match input.class {
+            InputClass::Parameter | InputClass::PackedField => self.constant(input).is_none(),
+            InputClass::Texture | InputClass::EngineTexture => !self.textures.contains_key(&*input.name),
+            _ => false,
+        });
+        missing.map(|input| format!("input `{}` has no value", input.name))
+    }
+}
+
+impl Library {
+    /// The node tree of one material. The caller has asked [`refusal`](crate::refusal) and
+    /// [`MaterialInputs::missing`].
+    pub fn material_tree(&mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: MaterialInputs) -> NodeTree {
+        let plan = plan_graph(graph);
+        let groups = stage_groups(self, ptrs, graph, &plan, material.textures);
+        let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));
+        let cull_back = material.cull_back.then(|| self.fixed(ptrs, BACKFACE_CULL_GROUP));
+
+        let mut tree = NodeTree::default();
+        let builder = Builder { ptrs, tree: &mut tree };
+        let inputs = graph.inputs.iter().map(|input| (&*input.name, input)).collect();
+        let mut body = MaterialBody { builder, material, inputs, stages: Vec::new(), samples: FxHashMap::default(), uv_maps: Vec::new() };
+        for group in groups {
+            let node = body.group_node(self, group);
+            body.stages.push(node);
+        }
+        for sample in &plan.samples {
+            let node = body.builder.add("ShaderNodeTexImage");
+            let texture = body.inputs[sample.op.texture.as_deref().expect("a texture read names its texture")];
+            let image = self.image(body.builder.ptrs, &material.textures[&*texture.name], texture);
+            let stored = body.builder.tree.node_mut(node);
+            stored.id_ptr = image;
+            stored.label = label(sample.op.label.as_ref().unwrap_or(&texture.name));
+            body.samples.insert(&sample.op.id, node);
+        }
+        for (number, stage) in plan.stages.iter().enumerate() {
+            for (index, input) in stage.inputs.iter().enumerate() {
+                body.connect(input.source, (body.stages[number], index));
+            }
+        }
+        for sample in &plan.samples {
+            body.connect(sample.uv, (body.samples[&*sample.op.id], 0));
+        }
+        let lighting = body.group_node(self, lighting);
+        if compatibility_class(graph).is_some() {
+            body.builder.tree.node_mut(lighting).label = COMPATIBILITY_LABEL.into();
+        }
+        for (name, source) in &plan.outputs {
+            // The group has one input for each surface value: `hair_tangent` is `Hair Tangent`.
+            let is_input = |socket: &str| socket.to_lowercase().replace(' ', "_") == *name;
+            let index = body.builder.tree.node_ref(lighting).inputs().position(|socket| is_input(&socket.name));
+            body.connect(*source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
+        }
+        let output = body.builder.add("ShaderNodeOutputMaterial");
+        body.builder.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
+        let mut surface = lighting;
+        if let Some(group) = cull_back {
+            let wrapper = body.group_node(self, group);
+            body.builder.tree.node_mut(wrapper).label = BACKFACE_CULL_LABEL.into();
+            body.builder.link((surface, 0), (wrapper, 0));
+            surface = wrapper;
+        }
+        body.builder.link((surface, 0), (output, 0));
+        arrange(&mut tree);
+        tree
+    }
+}
+
+/// The tree of a material while it is made.
+struct MaterialBody<'a, 'g> {
+    builder: Builder<'a>,
+    material: MaterialInputs<'a>,
+    inputs: FxHashMap<&'g str, &'g GraphInput>,
+    /// The group node of each stage.
+    stages: Vec<usize>,
+    /// Texture read -> its Image Texture node.
+    samples: FxHashMap<&'g str, usize>,
+    /// UV layer -> its UV Map node.
+    uv_maps: Vec<(&'static str, usize)>,
+}
+
+impl MaterialBody<'_, '_> {
+    fn group_node(&mut self, library: &Library, group: usize) -> usize {
+        self.builder.tree.group_node(self.builder.ptrs, group_node_name(), &library.groups[group], [0.0; 2])
+    }
+
+    fn connect(&mut self, source: Source, socket: SocketRef) {
+        let from = match source {
+            Source::Const(value) => return self.builder.set_input(socket, value),
+            Source::Data(name) => {
+                let value = self.material.constant(self.inputs[name]).unwrap_or_else(|| panic!("the material has no value for `{name}`"));
+                return self.builder.set_input(socket, value);
+            }
+            Source::Sample(op, output) => (self.samples[op], output),
+            Source::Stage(stage, output) => (self.stages[stage], output),
+            Source::Uv(attribute) => {
+                let layer = uv_layer(attribute);
+                let made = self.uv_maps.iter().find(|(name, _)| *name == layer).map(|(_, node)| *node);
+                let node = made.unwrap_or_else(|| {
+                    let node = self.builder.add("ShaderNodeUVMap");
+                    self.builder.set(node, "uv_map", Setting::Text(layer));
+                    self.uv_maps.push((layer, node));
+                    node
+                });
+                (node, 0)
+            }
+        };
+        self.builder.link(from, socket);
+    }
+}

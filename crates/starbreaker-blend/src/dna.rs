@@ -2,7 +2,7 @@
 //!
 //! [`layout`] finds a struct of `dna1_blender501.bin` ([`crate::DNA1_BYTES`]);
 //! [`Record`] is the bytes of one struct, filled by field name (`"id.flag"`
-//! reaches into a nested struct) and written as one block. An unknown field or a
+//! reaches into a nested struct, `"data[3].r"` into an array) and written as one block. An unknown field or a
 //! wrong field type is a bug in the caller, so it panics instead of writing a
 //! byte at the wrong place.
 
@@ -43,7 +43,16 @@ pub fn layout(name: &str) -> &'static StructLayout {
 impl StructLayout {
     fn field(&self, path: &str) -> Field {
         let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
-        let field = *self.fields.get(head).unwrap_or_else(|| panic!("no DNA field {}.{head}", self.name));
+        let (head, element) = match head.strip_suffix(']').and_then(|h| h.split_once('[')) {
+            Some((name, index)) => (name, index.parse().unwrap_or_else(|_| panic!("no index in {path}"))),
+            None => (head, 0),
+        };
+        let mut field = *self.fields.get(head).unwrap_or_else(|| panic!("no DNA field {}.{head}", self.name));
+        if element > 0 {
+            let skipped = element * element_size(field.kind);
+            assert!(skipped < field.size, "{}.{path} is past the end of the array", self.name);
+            field = Field { offset: field.offset + skipped, size: field.size - skipped, ..field };
+        }
         match rest {
             None => field,
             Some(rest) => {
@@ -56,6 +65,17 @@ impl StructLayout {
     /// The byte offset of `path` in the struct.
     pub fn offset(&self, path: &str) -> usize {
         self.field(path).offset
+    }
+}
+
+/// Size in bytes of one array element of a DNA type.
+fn element_size(kind: &str) -> usize {
+    match kind {
+        "*" | "int64_t" | "uint64_t" | "double" => 8,
+        "int" | "float" => 4,
+        "short" | "ushort" => 2,
+        "char" | "uchar" | "int8_t" => 1,
+        kind => layout(kind).size,
     }
 }
 
@@ -120,6 +140,17 @@ impl Record {
     pub fn floats(&mut self, path: &str, values: &[f32]) -> &mut Self {
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.put(path, &["float"], &bytes)
+    }
+
+    /// One number, in the type that the DNA gives the field.
+    pub fn number(&mut self, path: &str, value: f64) -> &mut Self {
+        match self.layout.field(path).kind {
+            "float" => self.f32(path, value as f32),
+            "int" => self.i32(path, value as i32),
+            "short" => self.i16(path, value as i16),
+            "uchar" => self.put(path, &["uchar"], &[value as u8]),
+            _ => self.i8(path, value as i8),
+        }
     }
 
     /// A NUL-terminated text in a fixed `char` array.
@@ -230,6 +261,24 @@ mod tests {
         assert_eq!(layout("bNodeTree").offset("tree_interface.root_panel.items_array"), 632 + 32);
         assert_eq!(layout("ID").offset("properties"), crate::ID_PROPERTIES_OFFSET);
         assert_eq!(layout("ChannelDriver").offset("curval"), 288);
+    }
+
+    #[test]
+    fn a_path_reaches_into_arrays() {
+        let blend = layout("ColorBand");
+        let (data, element) = (blend.offset("data"), layout("CBData").size);
+        assert_eq!(blend.offset("data[3].g"), data + 3 * element + layout("CBData").offset("g"));
+        let mut band = Record::new("ColorBand");
+        band.number("data[1].pos", 0.5).number("tot", 2.0);
+        let at = blend.offset("data[1].pos");
+        assert_eq!(band.data[at..at + 4], 0.5f32.to_le_bytes());
+        assert_eq!(band.data[blend.offset("tot")], 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "past the end")]
+    fn an_element_past_the_array_panics() {
+        layout("bNode").offset("location[2]");
     }
 
     #[test]

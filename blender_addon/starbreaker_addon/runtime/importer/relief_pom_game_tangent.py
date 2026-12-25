@@ -31,6 +31,7 @@ from typing import Any
 
 import bpy
 
+from ..node_utils import new_node
 from .graph_emit import UV_LAYERS
 from .layer_group_copy import layer_group_copy
 from .shared_groups import group_base_name, tree_to_rebuild
@@ -84,7 +85,7 @@ def _math(tree: Any, operation: str, *inputs: Any, label: str = "", vector: bool
 
 
 def _mix(tree: Any, factor: Any, a: Any, b: Any, label: str) -> Any:
-    node = tree.nodes.new("ShaderNodeMix")
+    node = new_node(tree.nodes, "ShaderNodeMix")
     node.data_type, node.factor_mode, node.label = "VECTOR", "UNIFORM", label
     tree.links.new(factor, node.inputs[0])
     tree.links.new(a, node.inputs[4])

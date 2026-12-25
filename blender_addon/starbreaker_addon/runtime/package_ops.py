@@ -73,10 +73,12 @@ from .lighting_mode import sync_game_match_flag
 from .material_handoff import (
     MATERIALS,
     PACKAGE_PASSES,
+    copy_for_addon,
     exporter_material_is_stale,
     finished_steps,
     has_unfinished_steps,
     set_steps_finished,
+    stamp_exporter_images,
     steps_to_run,
 )
 from .paint_table import apply_paint_from_table, has_paint_table, table_materials
@@ -473,6 +475,8 @@ def iter_refresh_materials_for_package_root(
     if callable(flush_orphans):
         flush_orphans()
     yield 0.95, "Cleaning up...", True
+    if finished is not None:
+        stamp_exporter_images(bpy.data.images, importer)
     _purge_orphaned_managed_materials()
     if not only_unloaded or finished is None:
         importer.publish_translation_report()
@@ -1832,7 +1836,7 @@ def _material_for_shared_glow_slot(
         material[_SHARED_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
         override_cache[key] = material
         return material
-    copy = material.copy()
+    copy = copy_for_addon(material)
     copy.name = f"{material.name}__shared_glow"
     copy[_SHARED_GLOW_OVERRIDE_PROP] = True
     copy[_SHARED_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
@@ -1973,7 +1977,7 @@ def _material_for_engine_glow_slot(
         material[_ENGINE_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
         override_cache[key] = material
         return material
-    copy = material.copy()
+    copy = copy_for_addon(material)
     copy.name = f"{material.name}__engine_glow"
     copy[_ENGINE_GLOW_OVERRIDE_PROP] = True
     copy[_ENGINE_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key

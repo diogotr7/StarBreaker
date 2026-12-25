@@ -1,0 +1,67 @@
+{
+ "contract_version": 13,
+ "source": {"spirv_hash": "hand made", "translator_version": "hand made"},
+ "family": "Test",
+ "variant_key": "0123456789abcdef0123456789abcdef",
+ "inputs": [
+  {"name": "Mask", "class": "texture", "encoding": "linear"},
+  {"name": "Tint", "class": "parameter", "type": "vector"},
+  {"name": "Colour", "class": "texture", "encoding": "srgb"},
+  {"name": "Bumps", "class": "texture", "encoding": "signed"},
+  {"name": "Instance Wear", "class": "parameter", "type": "float"},
+  {"name": "Tiling", "class": "packed_field", "type": "float"},
+  {"name": "Table", "class": "engine_texture", "encoding": "signed"},
+  {"name": "uv", "class": "mesh_attribute", "type": "vector", "attribute": "uv"},
+  {"name": "tangent", "class": "mesh_attribute", "type": "vector", "attribute": "tangent"},
+  {"name": "bitangent", "class": "mesh_attribute", "type": "vector", "attribute": "bitangent"},
+  {"name": "normal", "class": "mesh_attribute", "type": "vector", "attribute": "normal"},
+  {"name": "colour", "class": "mesh_attribute", "type": "vector", "attribute": "color"},
+  {"name": "wear paint", "class": "mesh_attribute", "type": "float", "attribute": "color_alpha"},
+  {"name": "front", "class": "mesh_attribute", "type": "float", "attribute": "front_facing"}
+ ],
+ "regions": [
+  {
+   "name": "World Normal é",
+   "inputs": [{"name": "local", "type": "vector"}, {"name": "scale", "type": "float"}],
+   "ops": [
+    {"id": "parts", "op": "separate", "args": [{"socket": "local"}]},
+    {"id": "t", "op": "scale", "args": [{"input": "tangent"}, {"op": "parts", "output": "x"}], "label": "Along tangent"},
+    {"id": "b", "op": "scale", "args": [{"input": "bitangent"}, {"op": "parts", "output": "y"}]},
+    {"id": "table", "op": "sample", "args": [[0.25, 1e-05, 0]], "texture": "Table"},
+    {"id": "sum", "op": "vadd", "args": [{"op": "t"}, {"op": "b"}]},
+    {"id": "all", "op": "vmadd", "args": [{"input": "normal"}, {"op": "table", "output": "color"}, {"op": "sum"}]},
+    {"id": "n", "op": "normalize", "args": [{"op": "all"}]},
+    {"id": "length", "op": "dot", "args": [{"op": "all"}, {"op": "n"}]},
+    {"id": "scaled", "op": "mul", "args": [{"op": "length"}, {"socket": "scale"}]}
+   ],
+   "outputs": [
+    {"name": "normal", "type": "vector", "value": {"op": "n"}},
+    {"name": "length_scaled", "type": "float", "value": {"op": "scaled"}}
+   ]
+  }
+ ],
+ "ops": [
+  {"id": "mask", "op": "sample", "args": [{"input": "uv"}], "texture": "Mask"},
+  {"id": "dead", "op": "add", "args": [1, 2]},
+  {"id": "tiled", "op": "scale", "args": [{"input": "uv"}, {"input": "Tiling"}]},
+  {"id": "shift", "op": "vmul", "args": [{"op": "mask", "output": "color"}, [0.1, 0.2, 3]]},
+  {"id": "moved", "op": "vadd", "args": [{"op": "tiled"}, {"op": "shift"}]},
+  {"id": "colour", "op": "sample", "args": [{"op": "moved"}], "texture": "Colour", "label": "Base colour"},
+  {"id": "bumps", "op": "sample", "args": [{"op": "moved"}], "texture": "Bumps"},
+  {"id": "wear", "op": "mul", "args": [{"input": "Instance Wear"}, {"input": "wear paint"}]},
+  {"id": "worn", "op": "lt", "args": [{"op": "wear"}, {"op": "mask", "output": "alpha"}]},
+  {"id": "tinted", "op": "vmix", "args": [{"op": "colour", "output": "color"}, {"input": "Tint"}, [0.5, 0.5, 0.5]]},
+  {"id": "painted", "op": "vmul", "args": [{"op": "tinted"}, {"input": "colour"}]},
+  {"id": "facing", "op": "call", "args": [{"op": "bumps", "output": "color"}, 1.5], "region": "World Normal é", "label": "Normal"},
+  {"id": "smooth", "op": "mix", "args": [{"op": "facing", "output": "length_scaled"}, 0.04, {"op": "worn"}]},
+  {"id": "side", "op": "clamp", "args": [{"op": "smooth"}, {"input": "front"}, 1]},
+  {"id": "f0", "op": "combine", "args": [{"op": "worn"}, {"op": "colour", "output": "alpha"}, 0.04]}
+ ],
+ "outputs": {
+  "lighting_type": "standard",
+  "albedo": {"op": "painted"},
+  "normal": {"op": "facing", "output": "normal"},
+  "smoothness": {"op": "side"},
+  "reflectance": {"op": "f0"}
+ }
+}

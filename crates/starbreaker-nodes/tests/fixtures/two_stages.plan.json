@@ -1,0 +1,159 @@
+{
+ "regions": {
+  "World Normal é": "782bb9fafd8a03c8a394a7cf19e273c0635b94c6a96bbbf382f58b1adada21f9"
+ },
+ "region_names": [
+  "SB Test 782bb9fafd8a World Normal é"
+ ],
+ "stages": [
+  {
+   "ops": [
+    "tiled",
+    "shift",
+    "moved"
+   ],
+   "inputs": [
+    [
+     "Tiling",
+     "float",
+     "data",
+     "Tiling",
+     0
+    ],
+    [
+     "Mask Color",
+     "vector",
+     "sample",
+     "mask",
+     0
+    ]
+   ],
+   "outputs": [
+    [
+     "Base colour UV",
+     "vector"
+    ],
+    [
+     "Bumps UV",
+     "vector"
+    ]
+   ]
+  },
+  {
+   "ops": [
+    "wear",
+    "worn",
+    "tinted",
+    "painted",
+    "facing",
+    "smooth",
+    "side",
+    "f0"
+   ],
+   "inputs": [
+    [
+     "Tint",
+     "vector",
+     "data",
+     "Tint",
+     0
+    ],
+    [
+     "Instance Wear",
+     "float",
+     "data",
+     "Instance Wear",
+     0
+    ],
+    [
+     "Mask Alpha",
+     "float",
+     "sample",
+     "mask",
+     1
+    ],
+    [
+     "Base colour Color",
+     "vector",
+     "sample",
+     "colour",
+     0
+    ],
+    [
+     "Bumps Color",
+     "vector",
+     "sample",
+     "bumps",
+     0
+    ],
+    [
+     "Base colour Alpha",
+     "float",
+     "sample",
+     "colour",
+     1
+    ]
+   ],
+   "outputs": [
+    [
+     "painted",
+     "vector"
+    ],
+    [
+     "Normal Normal",
+     "vector"
+    ],
+    [
+     "side",
+     "float"
+    ],
+    [
+     "f0",
+     "vector"
+    ]
+   ]
+  }
+ ],
+ "samples": [
+  [
+   "mask",
+   "attribute",
+   "uv",
+   0
+  ],
+  [
+   "colour",
+   "stage",
+   0,
+   0
+  ],
+  [
+   "bumps",
+   "stage",
+   0,
+   1
+  ]
+ ],
+ "outputs": {
+  "albedo": [
+   "stage",
+   1,
+   0
+  ],
+  "normal": [
+   "stage",
+   1,
+   1
+  ],
+  "smoothness": [
+   "stage",
+   1,
+   2
+  ],
+  "reflectance": [
+   "stage",
+   1,
+   3
+  ]
+ }
+}

@@ -25,6 +25,7 @@ import bpy
 import numpy as np
 
 from ..mip_chain import box_mips, footprint_to_image_level, mip_count
+from ..node_utils import new_node
 from .graph_layout import arrange
 
 GROUP_PREFIX = "SB Mip "
@@ -125,7 +126,7 @@ def ensure_mip_group(image: Any) -> Any:
                 ("VECTOR", 1, 4, reads[k].outputs[0], color),
                 ("FLOAT", 0, 2, reads[k].outputs[1], alpha),
             ):
-                mix = nodes.new("ShaderNodeMix")
+                mix = new_node(nodes, "ShaderNodeMix")
                 mix.data_type = data_type
                 if data_type == "VECTOR":
                     mix.factor_mode = "NON_UNIFORM"  # the float fraction is used for all three components

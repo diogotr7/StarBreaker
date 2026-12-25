@@ -179,6 +179,14 @@ class Node:
         self._node_tree: Tree | None = None
         inputs, outputs = _SPECS[bl_idname]
         self.inputs = Sockets(Socket(self, n, t, False) for n, t in inputs)
+        # The defaults of Blender 5.3, which are not those of 5.1 (``node_utils.new_node``).
+        if bl_idname == "ShaderNodeMix":
+            self.inputs[0].default_value = 1.0
+        if bl_idname == "ShaderNodeBsdfPrincipled":
+            self.inputs["Subsurface Scale"].default_value = 0.005
+            self.subsurface_method = "RANDOM_WALK"
+            methods = dict.fromkeys(("BURLEY", "RANDOM_WALK", "RANDOM_WALK_LEGACY", "RANDOM_WALK_SKIN"))
+            self.bl_rna = types.SimpleNamespace(properties={"subsurface_method": types.SimpleNamespace(enum_items=methods)})
         self.outputs = Sockets(Socket(self, n, t, True) for n, t in outputs)
         if bl_idname == "NodeGroupInput":
             self.outputs = Sockets(Socket(self, i.name, _SOCKET_TYPES[i.socket_type], True) for i in tree.interface.items("INPUT"))

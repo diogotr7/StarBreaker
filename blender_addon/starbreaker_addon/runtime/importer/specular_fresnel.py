@@ -20,7 +20,7 @@ from ..constants import (
     TO_PRINCIPLED_F0_MAX,
     TO_PRINCIPLED_F0_MIN,
 )
-from ..node_utils import _input_socket
+from ..node_utils import _input_socket, new_node
 
 
 def _env_fresnel(nodes: Any, links: Any, value: dict[str, Any], coat: Any, math: Callable[..., Any]) -> Any:
@@ -45,7 +45,7 @@ def _env_fresnel(nodes: Any, links: Any, value: dict[str, Any], coat: Any, math:
     mean.inputs[1].default_value = (1.0 / 3.0,) * 3
     f90 = math("DIVIDE", mean.outputs["Value"], ENV_FRESNEL_DIELECTRIC_F0, label="F90")
     f90.node.use_clamp = True
-    fresnel = nodes.new("ShaderNodeMix")
+    fresnel = new_node(nodes, "ShaderNodeMix")
     fresnel.data_type, fresnel.factor_mode, fresnel.clamp_factor, fresnel.label = "VECTOR", "NON_UNIFORM", False, "Env Fresnel"
     links.new(math("DIVIDE", grazing, gloss_divisor, label="Env Fresnel Weight"), fresnel.inputs[1])
     links.new(value["reflectance"], fresnel.inputs[4])

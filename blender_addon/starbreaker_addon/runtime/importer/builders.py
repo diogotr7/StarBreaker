@@ -28,7 +28,7 @@ from .emission_gate import emission_gate
 from .game_normal import game_normal_color
 
 from ..image_encoding import color_space_for_color_image
-from ..material_handoff import exporter_material_is_stale
+from ..material_handoff import copy_for_addon, exporter_material_is_stale
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_MISSING_DATA,
@@ -770,7 +770,8 @@ class BuildersMixin(MaterialBuildMixin):
         A MeshDecal is a deferred decal: a forward-drawn transparent surface (glass)
         writes no G-buffer and never gets it (WOR-2488), and neither does an Illum that
         blends (WOR-3174). A NoDraw material draws nothing, so the decal shows on the
-        surface under it (WOR-3705).
+        surface under it (WOR-3705). A material with no shader family is not a game surface:
+        the add-on made it for a fog, hologram or probe volume (WOR-3710).
         """
 
         if material is None or not hasattr(material, "get"):
@@ -778,6 +779,8 @@ class BuildersMixin(MaterialBuildMixin):
         if self._material_is_decal_host_variant(material) or material.get(PROP_TEMPLATE_KEY) == "nodraw":
             return False
         shader_family = material.get(PROP_SHADER_FAMILY)
+        if shader_family is None:
+            return False
         if shader_family == "Illum":
             raw = material.get(PROP_SUBMATERIAL_JSON)
             return bool(raw) and not illum_payload_draws_blended(json.loads(raw))
@@ -1694,7 +1697,7 @@ class BuildersMixin(MaterialBuildMixin):
             self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
             return clone
         if clone is None:
-            clone = base_material.copy()
+            clone = copy_for_addon(base_material)
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
         self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
@@ -1750,9 +1753,9 @@ class BuildersMixin(MaterialBuildMixin):
                 bpy.data.materials.remove(clone)
                 clone = None
             elif base_material is not clone:
-                clone = base_material.copy()
+                clone = copy_for_addon(base_material)
         if clone is None:
-            clone = base_material.copy()
+            clone = copy_for_addon(base_material)
         clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
         clone["starbreaker_decal_host_composite"] = True
@@ -1898,7 +1901,7 @@ class BuildersMixin(MaterialBuildMixin):
         ):
             stale, clone = clone, None
         if clone is None:
-            clone = base_material.copy()
+            clone = copy_for_addon(base_material)
         if stale is not None:
             self._retire_stale_decal_host_variant(stale, clone)
         clone.name = clone_name
@@ -2068,7 +2071,7 @@ class BuildersMixin(MaterialBuildMixin):
             self._issue_decal_host_variant(clone)
             return clone
         stale = clone
-        clone = (host_material if use_host_overlay else base_material).copy()
+        clone = copy_for_addon(host_material if use_host_overlay else base_material)
         if stale is not None:
             self._retire_stale_decal_host_variant(stale, clone)
         clone.name = clone_name
@@ -2821,7 +2824,7 @@ class BuildersMixin(MaterialBuildMixin):
             self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
             return clone
         if clone is None or stale is not None:
-            clone = base_material.copy()
+            clone = copy_for_addon(base_material)
             if stale is not None:
                 self._retire_stale_decal_host_variant(stale, clone)
             clone.name = clone_name

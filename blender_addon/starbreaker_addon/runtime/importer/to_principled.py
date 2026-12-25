@@ -50,7 +50,7 @@ from ..constants import (
     TO_PRINCIPLED_COAT_ROUGHNESS,
     TO_PRINCIPLED_GLASS_IOR,
 )
-from ..node_utils import _input_socket
+from ..node_utils import _input_socket, new_node
 from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES, set_interface, stale_tree
 from .emission_gate import emission_gate, game_match_flag, view_through_glass
@@ -145,7 +145,7 @@ def _added_specular(nodes: Any, links: Any, shader: Any, value: dict[str, Any], 
     _channel_diffuse(nodes, links, main, value, layered, math)
     coat = _input_socket(main, "Coat Weight").links[0].from_socket
     links.new(math("MULTIPLY", coat, layered, label="Layered Coat"), _input_socket(main, "Coat Weight"))
-    lobe = nodes.new("ShaderNodeBsdfPrincipled")
+    lobe = new_node(nodes, "ShaderNodeBsdfPrincipled")
     lobe.label = "Added Coat"
     _input_socket(lobe, "Base Color").default_value = (0.0, 0.0, 0.0, 1.0)
     _input_socket(lobe, "Specular IOR Level").default_value = 0.0
@@ -185,7 +185,7 @@ def _principled(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
     links.new(largest, tint.inputs[1])
     opacity = math("MULTIPLY", value["alpha"], math("SUBTRACT", 1.0, value["discard"]), label="Opacity")
 
-    principled = nodes.new("ShaderNodeBsdfPrincipled")
+    principled = new_node(nodes, "ShaderNodeBsdfPrincipled")
     for socket_name, source in (
         ("Base Color", value["albedo"]),
         ("Roughness", roughness),
@@ -302,7 +302,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     # |N.V|: a pane is seen from both sides.
     cosine = math("MINIMUM", math("ABSOLUTE", facing.outputs["Value"]), 1.0)
     grazing = math("POWER", math("SUBTRACT", 1.0, cosine), 5.0, label="Fresnel Weight")
-    fresnel = nodes.new("ShaderNodeMix")
+    fresnel = new_node(nodes, "ShaderNodeMix")
     fresnel.data_type, fresnel.factor_mode, fresnel.clamp_factor, fresnel.label = "VECTOR", "NON_UNIFORM", False, "Fresnel"
     links.new(grazing, fresnel.inputs[1])
     links.new(value["reflectance"], fresnel.inputs[4])

@@ -1753,6 +1753,10 @@ pub fn write_decomposed_export_blend(
         &custom_normal_mesh_refs,
         hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
+        Some(&scene_materials::PackageFiles::new(
+            manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
+            opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
+        )),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
     log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
@@ -1836,7 +1840,7 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
             .unwrap_or_else(|| format!("material_{submesh_index}"));
         let slot = material_slots.len();
         material_slots.push(BlendMaterialSlot {
-            name: format!("{source_stem}_mtl_{base_name}_0{}", submesh.material_id),
+            name: material_slot_name(source_stem, &base_name, submesh.material_id),
             source_id: submesh.source_material_id,
         });
         slot_by_material_id.insert(submesh.material_id, slot);
@@ -1844,6 +1848,12 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
     }
 
     (material_slots, submesh_slots)
+}
+
+/// The name of a slot's placeholder material. It is not the name of the finished material
+/// (`blender_material_name` in the sidecar): the ID is the slot's place in this mesh.
+fn material_slot_name(source_stem: &str, material: &str, material_id: u32) -> String {
+    format!("{source_stem}_mtl_{material}_0{material_id}")
 }
 
 /// `bones` is the mesh's skeleton (bind pose): on the flat path it becomes an
@@ -4071,6 +4081,7 @@ fn create_scene_blend_package_with_instances(
         &HashSet::new(),
         LARGE_HULL_DECAL_LIFT,
         None,
+        None,
     )
 }
 
@@ -4086,6 +4097,8 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     custom_normal_mesh_refs: &HashSet<(String, String)>,
     hull_decal_lift: f64,
     rig: Option<&SceneRig<'_>>,
+    // The files that the finished materials are made from. `None`: only placeholders.
+    package_files: Option<&scene_materials::PackageFiles<'_>>,
 ) -> Result<Vec<u8>, Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
@@ -4112,21 +4125,27 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs);
     let world_ptr = ptrs.alloc();
     let world_node_tree_ptr = ptrs.alloc();
+    let scene_materials = package_files
+        .map(|files| scene_materials::SceneMaterials::plan(&mut ptrs, package_name, mesh_instances_input, files))
+        .unwrap_or_default();
+    // Slot name -> datablock. Slots of different names can share one finished material.
     let mut scene_material_ptrs: HashMap<String, u64> = HashMap::new();
-    let mut scene_material_blocks = Vec::new();
-    for material_name in mesh_instances_input
+    let mut scene_material_blocks: HashMap<&str, u64> = HashMap::new();
+    let mut scene_material_order = Vec::new();
+    for slot_name in mesh_instances_input
         .iter()
         .flat_map(|instance| instance.material_slots.iter().map(|slot| &slot.name))
     {
-        if scene_material_ptrs.contains_key(material_name) {
+        if scene_material_ptrs.contains_key(slot_name) {
             continue;
         }
-        let material_ptr = ptrs.alloc();
-        scene_material_ptrs.insert(material_name.clone(), material_ptr);
-        scene_material_blocks.push((
-            material_ptr,
-            build_material_with_node_tree_and_properties(material_name, 0, 0),
-        ));
+        let material_name = scene_materials.datablock_name(slot_name);
+        let material_ptr = *scene_material_blocks.entry(material_name).or_insert_with(|| {
+            let material_ptr = ptrs.alloc();
+            scene_material_order.push((material_ptr, material_name));
+            material_ptr
+        });
+        scene_material_ptrs.insert(slot_name.clone(), material_ptr);
     }
     let base_ptr = ptrs.alloc();
     let root_collection_ptr = ptrs.alloc();
@@ -4151,7 +4170,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let entity_root_mat_ptr = ptrs.alloc();
     let entity_root_matbits_ptr = ptrs.alloc();
     let entity_root_collection_object_ptr = ptrs.alloc();
-    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, package_root_properties(package_name));
+    let mut root_properties = package_root_properties(package_name);
+    root_properties.extend(scene_materials.root_properties());
+    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
     let entity_root_idprops = allocate_idprop_blocks(&mut ptrs, entity_root_properties(package_name, root_entity_name));
     
     // Allocate pointers for local, parentable mesh objects whose data points at
@@ -5034,9 +5055,10 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         rig_object.write(&mut out);
     }
 
-    for (material_ptr, material_data) in &scene_material_blocks {
-        write_block(&mut out, b"MA\0\0", SDNA_IDX_MATERIAL, *material_ptr, 1, material_data);
+    for (material_ptr, material_name) in &scene_material_order {
+        scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
+    scene_materials.write_library(&mut out)?;
     
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
@@ -5276,6 +5298,10 @@ mod light_power;
 mod tests_light_power;
 mod slot_ids;
 mod instance_glow;
+mod material_template;
+mod scene_materials;
+#[cfg(test)]
+mod tests_scene_materials;
 #[cfg(test)]
 mod tests_instance_glow;
 #[cfg(test)]

@@ -187,6 +187,7 @@ pub const IDP_ARRAY: u8 = 5;
 pub const IDP_GROUP: u8 = 6;
 pub const IDP_ID: u8 = 7;
 pub const IDP_DOUBLE: u8 = 8;
+pub const IDP_BOOLEAN: u8 = 10;
 /// Byte offset of `ID.properties` (the root `IDProperty` group) in every ID struct.
 pub const ID_PROPERTIES_OFFSET: usize = 344;
 
@@ -1494,6 +1495,7 @@ pub fn build_mdeformweight_array(weights: &[(u32, f32)]) -> Vec<u8> {
 pub enum IdPropValue {
     String(String),
     Int(i32),
+    Bool(bool),
     Double(f64),
     /// An `IDP_ARRAY` of `IDP_INT`; its values live in a raw DATA block after the property.
     IntArray(Vec<i32>),
@@ -1550,7 +1552,7 @@ pub fn build_idproperty(
         write_ptr(&mut b, 104, group_last_ptr);
     }
     match itype {
-        IDP_INT => write_i32(&mut b, 120, val_int),
+        IDP_INT | IDP_BOOLEAN => write_i32(&mut b, 120, val_int),
         IDP_DOUBLE => b[120..128].copy_from_slice(&val_double.to_le_bytes()),
         _ => {}
     }
@@ -1599,6 +1601,7 @@ pub fn build_idprop_tree(
                 (IDP_STRING, sdptr, Some(bytes), slen, slen, 0i32, 0f64)
             }
             IdPropValue::Int(v) => (IDP_INT, 0u64, None, 0i32, 0i32, *v, 0f64),
+            IdPropValue::Bool(v) => (IDP_BOOLEAN, 0u64, None, 0i32, 0i32, i32::from(*v), 0f64),
             IdPropValue::Double(v) => (IDP_DOUBLE, 0u64, None, 0i32, 0i32, 0i32, *v),
             IdPropValue::IntArray(values) => {
                 let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();

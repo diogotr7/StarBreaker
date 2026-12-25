@@ -49,6 +49,7 @@ from ...templates import (
 from ..constants import (
     PROP_ASSEMBLY_KIND,
     PROP_IMAGE_PACKED_ALPHA,
+    PROP_IMAGE_SOURCE_MTIME,
     PROP_IMAGE_STORED_VALUES,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
@@ -977,14 +978,14 @@ class MaterialsMixin:
         except OSError:
             return
         getter = getattr(image, "get", None)
-        current = getter("starbreaker_source_mtime_ns", "") if callable(getter) else ""
+        current = getter(PROP_IMAGE_SOURCE_MTIME, "") if callable(getter) else ""
         if current and str(current) != token:
             reload_fn = getattr(image, "reload", None)
             if callable(reload_fn):
                 reload_fn()
         try:
             # Blender ID properties use C-backed ints and can overflow on ns timestamps.
-            image["starbreaker_source_mtime_ns"] = token
+            image[PROP_IMAGE_SOURCE_MTIME] = token
         except TypeError:
             pass
 

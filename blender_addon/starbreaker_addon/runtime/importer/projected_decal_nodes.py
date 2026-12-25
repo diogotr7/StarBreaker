@@ -21,6 +21,7 @@ from typing import Any
 
 import bpy
 
+from ..node_utils import new_node
 from ..projected_decal_blend import LUMINANCE_WEIGHTS, OVERLAY_APPROX_MID, RECONSTRUCT_EPSILON
 from .graph_emit import PROP_EMITTER_VERSION, set_interface, stale_tree
 from .graph_layout import arrange
@@ -108,7 +109,7 @@ class _Body:
         return self.math("MULTIPLY_ADD", self.math("SUBTRACT", b, a), factor, a)
 
     def mix_vector(self, factor: Any, a: Any, b: Any) -> Any:
-        node = self.nodes.new("ShaderNodeMix")
+        node = new_node(self.nodes, "ShaderNodeMix")
         node.data_type, node.factor_mode, node.clamp_factor = "VECTOR", "UNIFORM", False
         self._feed(node.inputs[0], factor)
         self._feed(node.inputs[4], a)

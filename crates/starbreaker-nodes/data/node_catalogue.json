@@ -1,7 +1,9 @@
 {
  "blender": [5, 1],
+ "emitter_version": 4,
  "nodes": {
   "FunctionNodeBooleanMath": {
+   "name": "Boolean Math",
    "width": 140.0,
    "type": 1200,
    "custom": [0, 0, 0.0, 0.0],
@@ -14,6 +16,7 @@
    "outputs": [{"identifier": "Boolean", "name": "Boolean", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
   },
   "FunctionNodeCompare": {
+   "name": "Compare",
    "width": 140.0,
    "type": 1202,
    "custom": [0, 0, 0.0, 0.0],
@@ -93,6 +96,7 @@
    "outputs": [{"identifier": "Result", "name": "Result", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
   },
   "GeometryNodeDeleteGeometry": {
+   "name": "Delete Geometry",
    "width": 140.0,
    "type": 1103,
    "custom": [0, 0, 0.0, 0.0],
@@ -105,6 +109,7 @@
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
   },
   "GeometryNodeInputMaterialIndex": {
+   "name": "Material Index",
    "width": 140.0,
    "type": 1118,
    "custom": [0, 0, 0.0, 0.0],
@@ -114,6 +119,7 @@
    "outputs": [{"identifier": "Material Index", "name": "Material Index", "idname": "NodeSocketInt", "type": 6, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueInt", "subtype": 0, "value": 0, "min": -2147483648, "max": 2147483647}}]
   },
   "GeometryNodeInputNamedAttribute": {
+   "name": "Named Attribute",
    "width": 140.0,
    "type": 1157,
    "custom": [0, 0, 0.0, 0.0],
@@ -132,6 +138,7 @@
    ]
   },
   "GeometryNodeJoinGeometry": {
+   "name": "Join Geometry",
    "width": 140.0,
    "type": 1010,
    "custom": [0, 0, 0.0, 0.0],
@@ -141,6 +148,7 @@
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
   },
   "GeometryNodeObjectInfo": {
+   "name": "Object Info",
    "width": 140.0,
    "type": 1007,
    "custom": [0, 0, 0.0, 0.0],
@@ -175,6 +183,7 @@
    ]
   },
   "GeometryNodeRemoveAttribute": {
+   "name": "Remove Named Attribute",
    "width": 170.0,
    "type": 1158,
    "custom": [0, 0, 0.0, 0.0],
@@ -188,6 +197,7 @@
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
   },
   "GeometryNodeSetMaterial": {
+   "name": "Set Material",
    "width": 140.0,
    "type": 1082,
    "custom": [0, 0, 0.0, 0.0],
@@ -201,6 +211,7 @@
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
   },
   "GeometryNodeStoreNamedAttribute": {
+   "name": "Store Named Attribute",
    "width": 140.0,
    "type": 1156,
    "custom": [0, 0, 0.0, 0.0],
@@ -222,6 +233,7 @@
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
   },
   "GeometryNodeSwitch": {
+   "name": "Switch",
    "width": 140.0,
    "type": 1043,
    "custom": [0, 0, 0.0, 0.0],
@@ -265,6 +277,7 @@
    "outputs": [{"identifier": "Output", "name": "Output", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
   },
   "NodeFrame": {
+   "name": "Frame",
    "width": 150.0,
    "type": 5,
    "custom": [0, 0, 0.0, 0.0],
@@ -274,6 +287,7 @@
    "outputs": []
   },
   "NodeGroupInput": {
+   "name": "Group Input",
    "width": 140.0,
    "type": 7,
    "custom": [0, 0, 0.0, 0.0],
@@ -283,6 +297,7 @@
    "outputs": [{"identifier": "__extend__", "name": "", "idname": "NodeSocketVirtual", "type": -1, "flag": 64, "limit": 4095, "default": null}]
   },
   "NodeGroupOutput": {
+   "name": "Group Output",
    "width": 140.0,
    "type": 8,
    "custom": [0, 0, 0.0, 0.0],
@@ -292,6 +307,7 @@
    "outputs": []
   },
   "ShaderNodeAddShader": {
+   "name": "Add Shader",
    "width": 140.0,
    "type": 156,
    "custom": [0, 0, 0.0, 0.0],
@@ -304,6 +320,7 @@
    "outputs": [{"identifier": "Shader", "name": "Shader", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeAttribute": {
+   "name": "Attribute",
    "width": 140.0,
    "type": 129,
    "custom": [0, 0, 0.0, 0.0],
@@ -326,6 +343,7 @@
    ]
   },
   "ShaderNodeBackground": {
+   "name": "Background",
    "width": 140.0,
    "type": 130,
    "custom": [0, 0, 0.0, 0.0],
@@ -339,6 +357,7 @@
    "outputs": [{"identifier": "Background", "name": "Background", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBsdfAnisotropic": {
+   "name": "Glossy BSDF",
    "width": 150.0,
    "type": 131,
    "custom": [4, 0, 0.0, 0.0],
@@ -372,6 +391,7 @@
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBsdfDiffuse": {
+   "name": "Diffuse BSDF",
    "width": 150.0,
    "type": 132,
    "custom": [0, 0, 0.0, 0.0],
@@ -394,6 +414,7 @@
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBsdfHair": {
+   "name": "Hair BSDF",
    "width": 150.0,
    "type": 185,
    "custom": [0, 0, 0.0, 0.0],
@@ -418,6 +439,7 @@
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBsdfPrincipled": {
+   "name": "Principled BSDF",
    "width": 240.0,
    "type": 193,
    "custom": [4, 4, 0.0, 0.0],
@@ -539,6 +561,7 @@
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBsdfRefraction": {
+   "name": "Refraction BSDF",
    "width": 150.0,
    "type": 173,
    "custom": [0, 0, 0.0, 0.0],
@@ -562,6 +585,7 @@
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBsdfTransparent": {
+   "name": "Transparent BSDF",
    "width": 140.0,
    "type": 138,
    "custom": [0, 0, 0.0, 0.0],
@@ -574,6 +598,7 @@
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeBump": {
+   "name": "Bump",
    "width": 140.0,
    "type": 170,
    "custom": [0, 0, 0.0, 0.0],
@@ -607,6 +632,7 @@
    ]
   },
   "ShaderNodeCameraData": {
+   "name": "Camera Data",
    "width": 140.0,
    "type": 114,
    "custom": [0, 0, 0.0, 0.0],
@@ -644,6 +670,7 @@
    ]
   },
   "ShaderNodeClamp": {
+   "name": "Clamp",
    "width": 140.0,
    "type": 703,
    "custom": [0, 0, 0.0, 0.0],
@@ -657,6 +684,7 @@
    "outputs": [{"identifier": "Result", "name": "Result", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
   },
   "ShaderNodeCombineColor": {
+   "name": "Combine Color",
    "width": 140.0,
    "type": 711,
    "custom": [0, 0, 0.0, 0.0],
@@ -670,6 +698,7 @@
    "outputs": [{"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.8, 0.8, 0.8, 1.0]}}]
   },
   "ShaderNodeCombineXYZ": {
+   "name": "Combine XYZ",
    "width": 140.0,
    "type": 189,
    "custom": [0, 0, 0.0, 0.0],
@@ -693,6 +722,7 @@
    ]
   },
   "ShaderNodeEmission": {
+   "name": "Emission",
    "width": 140.0,
    "type": 140,
    "custom": [0, 0, 0.0, 0.0],
@@ -705,8 +735,9 @@
    ],
    "outputs": [{"identifier": "Emission", "name": "Emission", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
-  "ShaderNodeGroup": {"width": 140.0, "type": 2, "custom": [0, 0, 0.0, 0.0], "storage": null, "settings": {}, "inputs": [], "outputs": []},
+  "ShaderNodeGroup": {"name": "Group", "width": 140.0, "type": 2, "custom": [0, 0, 0.0, 0.0], "storage": null, "settings": {}, "inputs": [], "outputs": []},
   "ShaderNodeLightPath": {
+   "name": "Light Path",
    "width": 140.0,
    "type": 142,
    "custom": [0, 0, 0.0, 0.0],
@@ -844,6 +875,7 @@
    ]
   },
   "ShaderNodeMapRange": {
+   "name": "Map Range",
    "width": 140.0,
    "type": 702,
    "custom": [1, 0, 0.0, 0.0],
@@ -929,6 +961,7 @@
    ]
   },
   "ShaderNodeMapping": {
+   "name": "Mapping",
    "width": 140.0,
    "type": 109,
    "custom": [0, 0, 0.0, 0.0],
@@ -985,6 +1018,7 @@
    ]
   },
   "ShaderNodeMath": {
+   "name": "Math",
    "width": 140.0,
    "type": 115,
    "custom": [0, 0, 0.0, 0.0],
@@ -1047,6 +1081,7 @@
    "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
   },
   "ShaderNodeMix": {
+   "name": "Mix",
    "width": 140.0,
    "type": 713,
    "custom": [0, 0, 0.0, 0.0],
@@ -1134,6 +1169,7 @@
    ]
   },
   "ShaderNodeMixRGB": {
+   "name": "Mix (Legacy)",
    "width": 140.0,
    "type": 103,
    "custom": [0, 0, 0.0, 0.0],
@@ -1175,6 +1211,7 @@
    "outputs": [{"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.8, 0.8, 0.8, 1.0]}}]
   },
   "ShaderNodeMixShader": {
+   "name": "Mix Shader",
    "width": 140.0,
    "type": 128,
    "custom": [0, 0, 0.0, 0.0],
@@ -1188,6 +1225,7 @@
    "outputs": [{"identifier": "Shader", "name": "Shader", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
   "ShaderNodeNewGeometry": {
+   "name": "Geometry",
    "width": 140.0,
    "type": 141,
    "custom": [0, 0, 0.0, 0.0],
@@ -1279,6 +1317,7 @@
    ]
   },
   "ShaderNodeNormalMap": {
+   "name": "Normal Map",
    "width": 150.0,
    "type": 175,
    "custom": [0, 0, 0.0, 0.0],
@@ -1306,6 +1345,7 @@
    ]
   },
   "ShaderNodeOutputLight": {
+   "name": "Light Output",
    "width": 140.0,
    "type": 126,
    "custom": [0, 0, 0.0, 0.0],
@@ -1315,6 +1355,7 @@
    "outputs": []
   },
   "ShaderNodeOutputMaterial": {
+   "name": "Material Output",
    "width": 140.0,
    "type": 124,
    "custom": [0, 0, 0.0, 0.0],
@@ -1337,6 +1378,7 @@
    "outputs": []
   },
   "ShaderNodeOutputWorld": {
+   "name": "World Output",
    "width": 140.0,
    "type": 125,
    "custom": [0, 0, 0.0, 0.0],
@@ -1349,6 +1391,7 @@
    "outputs": []
   },
   "ShaderNodeRGB": {
+   "name": "Color",
    "width": 140.0,
    "type": 101,
    "custom": [0, 0, 0.0, 0.0],
@@ -1358,6 +1401,7 @@
    "outputs": [{"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.5, 0.5, 0.5, 1.0]}}]
   },
   "ShaderNodeRGBToBW": {
+   "name": "RGB to BW",
    "width": 140.0,
    "type": 105,
    "custom": [0, 0, 0.0, 0.0],
@@ -1367,6 +1411,7 @@
    "outputs": [{"identifier": "Val", "name": "Val", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
   },
   "ShaderNodeRaycast": {
+   "name": "Raycast",
    "width": 140.0,
    "type": 718,
    "custom": [0, 0, 0.0, 0.0],
@@ -1426,6 +1471,7 @@
    ]
   },
   "ShaderNodeSeparateColor": {
+   "name": "Separate Color",
    "width": 140.0,
    "type": 712,
    "custom": [0, 0, 0.0, 0.0],
@@ -1439,6 +1485,7 @@
    ]
   },
   "ShaderNodeSeparateXYZ": {
+   "name": "Separate XYZ",
    "width": 140.0,
    "type": 188,
    "custom": [0, 0, 0.0, 0.0],
@@ -1462,6 +1509,7 @@
    ]
   },
   "ShaderNodeTangent": {
+   "name": "Tangent",
    "width": 150.0,
    "type": 174,
    "custom": [0, 0, 0.0, 0.0],
@@ -1481,6 +1529,7 @@
    ]
   },
   "ShaderNodeTexCoord": {
+   "name": "Texture Coordinate",
    "width": 140.0,
    "type": 155,
    "custom": [0, 0, 0.0, 0.0],
@@ -1554,6 +1603,7 @@
    ]
   },
   "ShaderNodeTexEnvironment": {
+   "name": "Environment Texture",
    "width": 240.0,
    "type": 157,
    "custom": [0, 0, 0.0, 0.0],
@@ -1646,6 +1696,7 @@
    "outputs": [{"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.8, 0.8, 0.8, 1.0]}}]
   },
   "ShaderNodeTexImage": {
+   "name": "Image Texture",
    "width": 240.0,
    "type": 143,
    "custom": [0, 0, 0.0, 0.0],
@@ -1748,6 +1799,7 @@
    ]
   },
   "ShaderNodeTexWhiteNoise": {
+   "name": "White Noise Texture",
    "width": 140.0,
    "type": 704,
    "custom": [3, 0, 0.0, 0.0],
@@ -1771,6 +1823,7 @@
    ]
   },
   "ShaderNodeUVMap": {
+   "name": "UV Map",
    "width": 150.0,
    "type": 187,
    "custom": [0, 0, 0.0, 0.0],
@@ -1790,6 +1843,7 @@
    ]
   },
   "ShaderNodeValue": {
+   "name": "Value",
    "width": 140.0,
    "type": 102,
    "custom": [0, 0, 0.0, 0.0],
@@ -1799,6 +1853,7 @@
    "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
   },
   "ShaderNodeVectorMath": {
+   "name": "Vector Math",
    "width": 140.0,
    "type": 116,
    "custom": [0, 0, 0.0, 0.0],
@@ -1885,6 +1940,7 @@
    ]
   },
   "ShaderNodeVectorTransform": {
+   "name": "Vector Transform",
    "width": 140.0,
    "type": 182,
    "custom": [0, 0, 0.0, 0.0],
@@ -1918,6 +1974,7 @@
    ]
   },
   "ShaderNodeVertexColor": {
+   "name": "Color Attribute",
    "width": 140.0,
    "type": 706,
    "custom": [0, 0, 0.0, 0.0],
@@ -1930,6 +1987,7 @@
    ]
   },
   "ShaderNodeVolumePrincipled": {
+   "name": "Principled Volume",
    "width": 240.0,
    "type": 200,
    "custom": [0, 0, 0.0, 0.0],
