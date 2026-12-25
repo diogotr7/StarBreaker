@@ -43,6 +43,15 @@ pub fn group_node_name() -> &'static str {
     &entry("ShaderNodeGroup").1.name
 }
 
+/// The storage field of a setting, where Blender names the two differently.
+fn storage_field<'n>(idname: &str, setting: &'n str) -> &'n str {
+    match (idname, setting) {
+        ("ShaderNodeAttribute", "attribute_type") | ("ShaderNodeVectorTransform", "vector_type") => "type",
+        ("ShaderNodeAttribute", "attribute_name") => "name",
+        _ => setting,
+    }
+}
+
 impl Builder<'_> {
     pub fn add(&mut self, idname: &str) -> usize {
         let index = self.tree.add(self.ptrs, new_spec(idname), [0.0; 2]);
@@ -52,23 +61,24 @@ impl Builder<'_> {
         index
     }
 
-    /// Set `name`, a setting of the node's Python type. It is the storage field of that
-    /// name. A node with no such field keeps an enum in `custom1` and a switch in `custom2`.
+    /// Set `name`, a setting of the node's Python type. It is a field of the storage
+    /// ([`storage_field`]). A node with no such field keeps an enum in `custom1` and a switch in `custom2`.
     pub fn set(&mut self, node: usize, name: &str, value: Setting) {
         let (idname, entry) = entry(self.tree.node_ref(node).idname());
         let setting = entry.settings.get(name).unwrap_or_else(|| panic!("{idname} has no setting {name}"));
-        let stored = entry.node.storage.as_ref().is_some_and(|fields| fields.contains_key(name));
+        let field = storage_field(idname, name);
+        let stored = entry.node.storage.as_ref().is_some_and(|fields| fields.contains_key(field));
         let node = self.tree.node_mut(node);
         let number = match value {
             Setting::Bool(value) => i32::from(value),
             Setting::Text(text) if setting.values.is_empty() => {
-                node.storage_mut().filter(|_| stored).unwrap_or_else(|| panic!("{idname}.{name} is no text")).text(name, text);
+                node.storage_mut().filter(|_| stored).unwrap_or_else(|| panic!("{idname}.{name} is no text")).text(field, text);
                 return;
             }
             Setting::Text(text) => *setting.values.get(text).unwrap_or_else(|| panic!("{idname}.{name} has no value {text}")),
         };
         match (node.storage_mut().filter(|_| stored), value) {
-            (Some(storage), _) => _ = storage.number(name, f64::from(number)),
+            (Some(storage), _) => _ = storage.number(field, f64::from(number)),
             (None, Setting::Bool(_)) => node.custom2 = number as i16,
             (None, Setting::Text(_)) => node.custom1 = number as i16,
         }

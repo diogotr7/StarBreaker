@@ -72,6 +72,11 @@ impl Driver {
 }
 
 impl NodeTree {
+    /// Each driver: the output that it drives, its expression and its variables.
+    pub fn drivers(&self) -> impl Iterator<Item = (SocketRef, &str, Vec<&DriverVariable>)> {
+        self.drivers.iter().map(|d| (d.socket, &*d.expression, d.variables.iter().map(|(variable, _)| variable).collect()))
+    }
+
     /// The tree's `AnimData` and everything below it.
     pub(super) fn write_drivers(&self, out: &mut Vec<u8>) {
         let Some(first) = self.drivers.first() else { return };

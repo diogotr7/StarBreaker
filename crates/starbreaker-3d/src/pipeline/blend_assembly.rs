@@ -1730,6 +1730,7 @@ pub fn write_decomposed_export_blend(
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
         Some(&scene_materials::PackageFiles::new(
             manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
+            opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
         )),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
@@ -5254,6 +5255,7 @@ mod tests_light_power;
 mod slot_ids;
 mod instance_glow;
 mod engine_glow_root;
+mod material_template;
 mod scene_materials;
 #[cfg(test)]
 mod tests_scene_materials;

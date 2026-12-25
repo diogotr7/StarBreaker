@@ -2,47 +2,51 @@
 //!
 //! A refused graph is no error. The slot gets no mark, and the add-on builds the material.
 
-use starbreaker_shadergraph::{InputClass, LightingType, MeshAttribute, Op, OpKind, Ref, ShaderGraph};
+use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, Op, OpKind, Ref, ShaderGraph, ValueType};
 
-use crate::data::fixed_groups;
-use crate::material::{lighting_group_name, SURFACE_LIGHTING};
+use crate::emit::View;
 use crate::plan::plan_graph;
 
-/// Why the tree of this graph cannot be written yet, or `None`. The add-on builds the material then.
+/// `sizeof(bNodeSocket.name)` without the NUL.
+const SOCKET_NAME_BYTES: usize = 63;
+/// The exporter's binding table gives the glow of an object this name. It is one of the object's data.
+const INSTANCE_GLOW: &str = "Instance Glow";
+
+/// Why the tree of this graph cannot be written, or `None`. The add-on builds the material then.
 ///
-/// Not yet: the palette, glow, the camera and scene inputs, mip reads, mesh steps, and a
-/// surface that could be a print (its group depends on the values of the material).
+/// `palette`, `glow` and `mip images`: not ported yet. The rest is what the add-on also
+/// refuses (`check_binding` in `shader_graph_plan.py`), and names that Blender cuts.
 pub fn refusal(graph: &ShaderGraph) -> Option<String> {
-    for input in &graph.inputs {
-        let supported = match input.class {
-            InputClass::Parameter | InputClass::PackedField => input.name != INSTANCE_GLOW,
-            InputClass::Texture | InputClass::EngineTexture => true,
-            InputClass::MeshAttribute => input.attribute.is_some_and(has_attribute),
-            InputClass::PaletteEntry | InputClass::View => false,
-        };
-        if !supported {
-            return Some(format!("input `{}`", input.name));
-        }
+    let inputs = || graph.inputs.iter();
+    if let Some(input) = inputs().find(|input| input.class == InputClass::PaletteEntry) {
+        return Some(format!("palette: input `{}`", input.name));
+    }
+    let is_glow = |input: &GraphInput| {
+        input.name == INSTANCE_GLOW && input.class == InputClass::Parameter && input.value_type == Some(ValueType::Vector)
+    };
+    if inputs().any(is_glow) {
+        return Some(format!("glow: input `{INSTANCE_GLOW}`"));
+    }
+    if graph.outputs.emission.is_some() {
+        return Some("glow: output `emission`".into());
     }
     let ops = || graph.regions.iter().flat_map(|region| &region.ops).chain(&graph.ops);
     if let Some(op) = ops().find(|op| op.op == OpKind::SampleLevel) {
-        return Some(format!("mip read `{}`", op.id));
+        return Some(format!("mip images: read `{}`", op.id));
     }
-    let outputs = &graph.outputs;
-    if outputs.emission.is_some() {
-        return Some("output `emission`".into());
+    if let Some(input) = inputs().find(|input| input.class == InputClass::View && View::of(input).is_none()) {
+        return Some(format!("view input `{}` has no source", input.name));
     }
-    let lighting = outputs.lighting_type;
-    if !SURFACE_LIGHTING.contains(&lighting) || !fixed_groups().groups.contains_key(&lighting_group_name(lighting)) {
-        return Some(format!("lighting type {lighting:?}"));
+    let outputs = graph.outputs.values();
+    let surface = outputs.iter().filter_map(|(_, _, value)| *value);
+    let parts = graph.regions.iter().map(|region| (&region.ops, region.outputs.iter().map(|o| &o.value).collect()));
+    if parts.chain([(&graph.ops, surface.collect())]).any(|(ops, values)| reads_more_than_seconds(graph, ops, values)) {
+        return Some("the time buffer gives only `x`".into());
     }
-    let required = [&outputs.albedo, &outputs.normal, &outputs.smoothness, &outputs.reflectance];
-    if required.iter().any(|value| value.is_none()) {
-        return Some("a surface value is missing".into());
-    }
-    let reflectance = outputs.reflectance.as_ref()?;
-    if can_be_print(lighting) && !reads_texture(reflectance, &graph.ops) {
-        return Some("the reflectance reads no texture: it can be a print".into());
+    let lighting = graph.outputs.lighting_type;
+    let missing = |name: &&&str| outputs.iter().any(|(output, _, value)| *output == **name && value.is_none());
+    if let Some(name) = required_outputs(lighting).iter().find(missing) {
+        return Some(format!("lighting type {lighting:?} needs the output `{name}`"));
     }
     let plan = plan_graph(graph);
     let stages = plan.stages.iter().flat_map(|s| s.inputs.iter().map(|i| &i.name).chain(s.outputs.iter().map(|o| &o.name)));
@@ -51,37 +55,27 @@ pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     long.map(|name| format!("socket `{name}` has a name that Blender cuts"))
 }
 
-/// `sizeof(bNodeSocket.name)` without the NUL.
-const SOCKET_NAME_BYTES: usize = 63;
-
-/// The exporter's binding table gives the glow of an object this name. It is one of the object's data.
-const INSTANCE_GLOW: &str = "Instance Glow";
-
-/// The attributes of `emit::Body::attribute`.
-fn has_attribute(attribute: MeshAttribute) -> bool {
-    !attribute.is_step() && !attribute.is_pixel()
-}
-
-/// `PRINT_LIGHTING_TYPES` in `importer/to_principled.py`.
-fn can_be_print(lighting: LightingType) -> bool {
-    matches!(lighting, LightingType::Standard | LightingType::Cloth | LightingType::ClearCoat)
-}
-
-/// A texture read reaches `value` (`importer/translated.py`, `_is_print`).
-fn reads_texture(value: &Ref, ops: &[Op]) -> bool {
-    let mut todo = vec![value];
-    let mut seen = Vec::new();
-    while let Some(value) = todo.pop() {
-        if let Ref::Op { op: id, .. } = value
-            && !seen.contains(&id)
-        {
-            seen.push(id);
-            let Some(op) = ops.iter().find(|op| op.id == *id) else { continue };
-            if op.op.is_sample() {
-                return true;
-            }
-            todo.extend(&op.args);
-        }
+/// The surface values that a lighting type cannot work without (`REQUIRED_OUTPUTS`).
+fn required_outputs(lighting: LightingType) -> &'static [&'static str] {
+    match lighting {
+        LightingType::Glass => &["albedo", "normal", "smoothness", "reflectance", "specular_weight", "transmission"],
+        LightingType::Unlit => &["emission"],
+        LightingType::HairLobes => &[
+            "albedo", "normal", "transmission", "hair_tangent", "hair_exponent", "hair_colour",
+            "hair_tangent_secondary", "hair_exponent_secondary", "hair_colour_secondary",
+        ],
+        _ => &["albedo", "normal", "smoothness", "reflectance"],
     }
-    false
+}
+
+/// The time buffer is read other than through the `x` of a `separate` (`_check_time_components`).
+fn reads_more_than_seconds(graph: &ShaderGraph, ops: &[Op], outputs: Vec<&Ref>) -> bool {
+    let is_buffer = |value: &Ref| {
+        matches!(value, Ref::Input { input } if graph.inputs.iter().any(|i| i.name == *input && View::of(i) == Some(View::TimeBuffer)))
+    };
+    let (splits, others): (Vec<&Op>, Vec<&Op>) = ops.iter().partition(|op| op.op == OpKind::Separate && is_buffer(&op.args[0]));
+    others.iter().flat_map(|op| &op.args).chain(outputs).any(|value| {
+        let other_part = matches!(value, Ref::Op { op, output } if output.as_deref() != Some("x") && splits.iter().any(|split| split.id == *op));
+        is_buffer(value) || other_part
+    })
 }

@@ -1,0 +1,118 @@
+//! The add-on's template of a material: the port of `template_plan_for_submaterial` in
+//! `templates.py`, for the templates whose materials the exporter can finish.
+//!
+//! [`template`] gives the key and the blend mode, or the step that the material waits for.
+
+use serde_json::{Map, Value};
+
+/// Families that the engine draws in the forward transparent pass, blended over the scene
+/// (`FORWARD_TRANSPARENT_FAMILIES`), without `GlassPBR`, which has its own template.
+const EFFECT_FAMILIES: [&str; 4] = ["Hologram", "HologramCIG", "Shield_Holo", "UIMesh"];
+/// Effect families that keep the case of their `.mtl` file.
+const EFFECT_FAMILIES_ANY_CASE: [&str; 2] = ["ping", "vfx_transparent"];
+/// The lists of a record that name its textures.
+const TEXTURE_LISTS: [&str; 4] = ["texture_slots", "direct_textures", "derived_textures", "virtual_inputs"];
+
+/// What a material needs of its template.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Template {
+    /// `starbreaker_template_key`.
+    pub key: &'static str,
+    /// Drawn over the scene (`BLEND`), not with the solid surfaces.
+    pub blended: bool,
+    /// Its picture is the UI of its object.
+    pub is_screen: bool,
+}
+
+/// True when the shader of the record has this feature.
+pub(super) fn has_feature(record: &Map<String, Value>, flag: &str) -> bool {
+    record.get("decoded_feature_flags").and_then(|flags| flags.get(flag)) == Some(&Value::Bool(true))
+}
+
+/// The template of the record. An error names what the exporter cannot write yet.
+pub(super) fn template(record: &Map<String, Value>) -> Result<Template, String> {
+    let family = record.get("shader_family").and_then(Value::as_str).unwrap_or_default();
+    let has_stencil = has_feature(record, "has_stencil_map");
+    let is_decal = family == "MeshDecal" || has_feature(record, "has_decal") || (has_stencil && family != "HardSurface");
+    let state = record.get("activation_state").and_then(|state| state.get("state")).and_then(Value::as_str);
+    let is_active = state.is_none_or(|state| state == "active");
+
+    if family == "NoDraw" {
+        return Err("NoDraw: the shader family".into());
+    }
+    if record.contains_key("stencil_only") {
+        return Err("NoDraw: the pass only marks the stencil buffer".into());
+    }
+    if is_empty_livery_decal(record, is_active) {
+        return Err("NoDraw: a livery decal with no texture".into());
+    }
+    if !is_active && !is_decal {
+        return Err("NoDraw: the material is not active".into());
+    }
+    let template = |key, blended| Ok(Template { key, blended, is_screen: false });
+    if ["Layer", "LayerBlend_V2"].contains(&family) {
+        return template("layered_wear", false);
+    }
+    if is_decal {
+        return Err(format!("decal: family {family}"));
+    }
+    if has_feature(record, "has_parallax_occlusion_mapping") {
+        if has_stencil {
+            return Err("shadow: a relief surface with a stencil map casts none".into());
+        }
+        return template("parallax_pom", true);
+    }
+    match family {
+        "DisplayScreen" | "Monitor" | "UIPlane" => Ok(Template { key: "screen_hud", blended: true, is_screen: true }),
+        "HumanSkin_V2" | "Eye" | "Organic" => template("biological", false),
+        "HairPBR" => template("hair", false),
+        "GlassPBR" => template("physical_surface", true),
+        _ if EFFECT_FAMILIES.contains(&family) || EFFECT_FAMILIES_ANY_CASE.iter().any(|name| family.eq_ignore_ascii_case(name)) => {
+            template("effects", true)
+        }
+        _ => template("physical_surface", false),
+    }
+}
+
+/// `_is_empty_livery_decal`: the place of a livery decal, with no texture in this material.
+fn is_empty_livery_decal(record: &Map<String, Value>, is_active: bool) -> bool {
+    let is_livery = record.get("submaterial_name").and_then(Value::as_str).is_some_and(|name| name.eq_ignore_ascii_case("livery_decal"));
+    let reason = record.get("activation_state").and_then(|state| state.get("reason")).and_then(Value::as_str);
+    let has_texture = TEXTURE_LISTS.iter().any(|list| record.get(*list).and_then(Value::as_array).is_some_and(|items| !items.is_empty()));
+    is_livery && (!has_texture || (!is_active && reason == Some("missing_base_color_texture")))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn of(record: Value) -> Result<&'static str, String> {
+        template(record.as_object().unwrap()).map(|template| template.key)
+    }
+
+    #[test]
+    fn a_material_that_waits_says_for_what() {
+        for (record, reason) in [
+            (json!({"shader_family": "NoDraw"}), "NoDraw: "),
+            (json!({"shader_family": "Illum", "stencil_only": {}}), "NoDraw: "),
+            (json!({"shader_family": "Illum", "activation_state": {"state": "inactive"}}), "NoDraw: "),
+            (json!({"shader_family": "Illum", "submaterial_name": "Livery_Decal", "texture_slots": []}), "NoDraw: "),
+            (json!({"shader_family": "MeshDecal", "activation_state": {"state": "inactive"}}), "decal: "),
+            (json!({"shader_family": "Illum", "decoded_feature_flags": {"has_stencil_map": true}}), "decal: "),
+        ] {
+            let made = of(record.clone()).expect_err(&record.to_string());
+            assert!(made.starts_with(reason), "{record}: {made}");
+        }
+    }
+
+    /// The order of the rules: a stencil map is a decal on each family but `HardSurface`.
+    #[test]
+    fn a_stencil_map_is_no_decal_on_a_hard_surface() {
+        assert_eq!(of(json!({"shader_family": "HardSurface", "decoded_feature_flags": {"has_stencil_map": true}})), Ok("physical_surface"));
+        assert_eq!(of(json!({"shader_family": "LayerBlend_V2", "decoded_feature_flags": {"has_stencil_map": true}})), Ok("layered_wear"));
+        assert_eq!(of(json!({"shader_family": "Illum", "submaterial_name": "livery_decal", "virtual_inputs": ["x"]})), Ok("physical_surface"));
+        assert_eq!(of(json!({"shader_family": "Monitor"})), Ok("screen_hud"));
+    }
+}

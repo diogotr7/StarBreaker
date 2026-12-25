@@ -20,6 +20,7 @@ fn record(name: &str, index: u32) -> Value {
         "submaterial_name": name, "blender_material_name": format!("seat:{name}"), "index": index, "record_key": format!("key {name}"),
         "shader_family": "Illum", "activation_state": {"state": "active", "reason": "visible"},
         "alpha_config": {"cull_back": true},
+        "texture_slots": [{"role": "base_color"}],
         "decoded_feature_flags": {"has_decal": false, "has_stencil_map": false, "has_parallax_occlusion_mapping": false},
         "shader_graph": {"variant_key": VARIANT, "values": {"Tint": [0.25, 0.5, 1.0], "Tiling": 4.0}, "textures": textures},
     })
@@ -40,6 +41,10 @@ fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
 
 /// The scene file of a package with these records and objects.
 fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8> {
+    write_scene(&package_files(records), instances, None)
+}
+
+fn package_files(records: Vec<Value>) -> Vec<ExportedFile> {
     let mut files = vec![
         file("Packages/Seat/scene.json", json!({"root_entity": {"palette_id": null}}).to_string()),
         file("Packages/Seat/palettes.json", json!({"palettes": [
@@ -49,9 +54,13 @@ fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8>
         file(&format!("Data/ShaderGraphs/{VARIANT}.json"), GRAPH),
     ];
     files.extend(TEXTURES.map(|texture| file(&format!("Data/{texture}.png"), Vec::new())));
+    files
+}
+
+fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_root: Option<&std::path::Path>) -> Vec<u8> {
     create_scene_blend_package_with_instances_and_decal_offsets(
         "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
-        Some(&PackageFiles::new(&files, None, None)),
+        Some(&PackageFiles::new(files, None, None, export_root)),
     )
     .unwrap()
 }
@@ -125,26 +134,81 @@ fn a_file_with_no_finished_material_has_no_mark() {
     assert_eq!(text_with(&bytes, "\"passes\""), None);
 }
 
+/// The record `leather` with these values, in a scene of its own.
+fn scene_with(changes: &[(&str, Value)]) -> Vec<u8> {
+    let mut record = record("leather", 1);
+    for (path, value) in changes {
+        let (parent, field) = path.rsplit_once('/').unwrap();
+        record.pointer_mut(parent).unwrap()[field] = value.clone();
+    }
+    scene_blend(vec![record], &[instance(vec![slot("leather", 1)])])
+}
+
 #[test]
 fn a_slot_that_needs_a_later_step_is_not_finished() {
-    let change = |path: &str, value: Value| {
-        let mut record = record("leather", 1);
-        *record.pointer_mut(path).unwrap() = value;
-        finished(&scene_blend(vec![record], &[instance(vec![slot("leather", 1)])]))
-    };
+    let change = |path: &str, value: Value| finished(&scene_with(&[(path, value)]));
     assert_eq!(change("/index", json!(1)), ["seat:leather"]);
     for (path, value) in [
         ("/index", json!(2)),
         ("/blender_material_name", json!("")),
         ("/record_key", json!("")),
-        ("/shader_family", json!("GlassPBR")),
+        ("/shader_family", json!("NoDraw")),
+        ("/shader_family", json!("MeshDecal")),
+        ("/stencil_only", json!(true)),
+        ("/missing_data", json!({"cause": "retired"})),
         ("/decoded_feature_flags/has_stencil_map", json!(true)),
         ("/shader_graph/variant_key", json!("another")),
+        ("/shader_graph/slot_defaults", json!({})),
         ("/shader_graph/values/Tiling", json!([1.0, 2.0, 3.0])),
         ("/shader_graph/textures/Mask", json!("$RenderToTexture")),
+        ("/shader_graph/textures/Mask", json!("$TintPaletteDecal")),
     ] {
         assert!(change(path, value.clone()).is_empty(), "{path} = {value}");
     }
+    // The add-on puts the shadowless wrapper around it.
+    let stencil = json!({"has_decal": false, "has_stencil_map": true, "has_parallax_occlusion_mapping": true});
+    let relief = [("/shader_family", json!("HardSurface")), ("/decoded_feature_flags", stencil)];
+    assert!(finished(&scene_with(&relief)).is_empty());
+}
+
+/// What the add-on's template gives: the key, `surface_render_method`, `blend_method`.
+#[test]
+fn a_material_has_the_blend_mode_of_its_template() {
+    let blend_fields = |bytes: &[u8]| {
+        let blend = BlendFile::parse(bytes).unwrap();
+        let field = |name| blend.ids(b"MA").next().unwrap().data[layout("Material").offset(name)];
+        (field("surface_render_method"), field("blend_method"))
+    };
+    let (opaque, blended) = ((0, 4), (1, 5));
+    let flags = |decal: bool, relief: bool| {
+        ("/decoded_feature_flags", json!({"has_decal": decal, "has_stencil_map": false, "has_parallax_occlusion_mapping": relief}))
+    };
+    let family = |name: &str| ("/shader_family", json!(name));
+    for (changes, key, fields) in [
+        (vec![family("HardSurface")], "physical_surface", opaque),
+        (vec![family("GlassPBR")], "physical_surface", blended),
+        (vec![family("ClothV2")], "physical_surface", opaque),
+        (vec![family("Layer")], "layered_wear", opaque),
+        (vec![family("LayerBlend_V2"), flags(true, true)], "layered_wear", opaque),
+        (vec![flags(false, true)], "parallax_pom", blended),
+        (vec![family("Organic")], "biological", opaque),
+        (vec![family("HairPBR")], "hair", opaque),
+        (vec![family("UIMesh")], "effects", blended),
+        (vec![family("VFX_Transparent")], "effects", blended),
+    ] {
+        let bytes = scene_with(&changes);
+        assert_eq!(finished(&bytes), ["seat:leather"], "{changes:?}");
+        assert_eq!(text_with(&bytes, key).as_deref(), Some(key), "{changes:?}");
+        assert_eq!(blend_fields(&bytes), fields, "{changes:?}");
+    }
+}
+
+/// The record of a material with parallax also has the graph without it. The scene option that
+/// asks for it is off when the add-on opens the file.
+#[test]
+fn a_graph_without_parallax_in_the_record_is_not_a_reason() {
+    let without = json!({"variant_key": "another", "values": {}, "textures": {}});
+    assert_eq!(finished(&scene_with(&[("/shader_graph/without_parallax", without)])), ["seat:leather"]);
 }
 
 /// The place of a material in its mesh is a part of the slot name, so two meshes can name the
@@ -172,8 +236,41 @@ fn objects_that_want_different_materials_leave_the_name_to_the_add_on() {
     let one = instance(vec![slot("leather", 1)]);
     let same = LinkedMeshInstance { name: "Second".into(), ..one.clone() };
     assert_eq!(finished(&scene_blend(records(), &[one.clone(), same.clone()])), ["seat:leather"]);
-    let blue = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..same.clone() };
-    assert!(finished(&scene_blend(records(), &[one.clone(), blue])).is_empty());
-    let screen = LinkedMeshInstance { ui_bindings: vec![json!({})], ..same };
-    assert!(finished(&scene_blend(records(), &[one, screen])).is_empty());
+    // The palette of an object that asks for none.
+    let neutral = LinkedMeshInstance { palette_id: Some("palette/neutral".into()), ..same.clone() };
+    assert_eq!(finished(&scene_blend(records(), &[one.clone(), neutral])), ["seat:leather"]);
+    let blue = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..same };
+    assert!(finished(&scene_blend(records(), &[one, blue])).is_empty());
+}
+
+/// The image of its UI is only for a screen, and for a record that is another one with a UI.
+#[test]
+fn an_object_with_a_ui_has_finished_materials_too() {
+    let with_ui = LinkedMeshInstance { ui_bindings: vec![json!({})], ..instance(vec![slot("leather", 1)]) };
+    assert_eq!(finished(&scene_blend(vec![record("leather", 1)], &[with_ui.clone()])), ["seat:leather"]);
+    let mut screen = record("leather", 1);
+    screen["shader_family"] = json!("DisplayScreen");
+    assert!(finished(&scene_blend(vec![screen.clone()], &[with_ui.clone()])).is_empty());
+    assert_eq!(finished(&scene_blend(vec![screen], &[instance(vec![slot("leather", 1)])])), ["seat:leather"]);
+    let mut no_glow = record("leather", 1);
+    no_glow["shader_graph"]["ui_image_missing_data"] = json!({"cause": "no glow"});
+    assert!(finished(&scene_blend(vec![no_glow.clone()], &[with_ui])).is_empty());
+    assert_eq!(finished(&scene_blend(vec![no_glow], &[instance(vec![slot("leather", 1)])])), ["seat:leather"]);
+}
+
+/// Two ships share the graphs and textures of one export root: the second export does not
+/// write again what the first one wrote.
+#[test]
+fn a_file_of_an_earlier_export_counts() {
+    let root = tempfile::tempdir().unwrap();
+    let (shared, own): (Vec<_>, Vec<_>) =
+        package_files(vec![record("leather", 1)]).into_iter().partition(|file| file.relative_path.starts_with("Data/") && file.relative_path != SIDECAR);
+    let instances = [instance(vec![slot("leather", 1)])];
+    assert!(finished(&write_scene(&own, &instances, Some(root.path()))).is_empty());
+    for file in &shared {
+        let path = root.path().join(&file.relative_path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &file.bytes).unwrap();
+    }
+    assert_eq!(finished(&write_scene(&own, &instances, Some(root.path()))), ["seat:leather"]);
 }

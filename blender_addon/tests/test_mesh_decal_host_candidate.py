@@ -48,6 +48,13 @@ class MeshDecalHostCandidateTests(unittest.TestCase):
             with self.subTest(family=family):
                 self.assertFalse(self.candidate(family))
 
+    def test_a_material_the_addon_made_for_a_volume_is_not_a_host(self) -> None:
+        # Fog, hologram and probe volumes have no shader family. A fog volume in the ray tree of
+        # the foreign hosts changed which of two touching doors a decal took, per load (WOR-3710).
+        material = _Material("StarBreaker Fog", "")
+        del material[PROP_SHADER_FAMILY]
+        self.assertFalse(_Importer()._material_is_mesh_decal_host_candidate(material))
+
     def illum(self, *tokens: str, **attributes: str) -> bool:
         material = _Material("ship:Illum", "Illum")
         material[PROP_SUBMATERIAL_JSON] = json.dumps({
