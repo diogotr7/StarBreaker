@@ -46,7 +46,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   chosen state. Lights that lack that state keep their current values.
 - Instance glow of a GeomLink-linked brush (`*_Linked` materials, WOR-1382,
   `runtime/instance_glow.py`): the graph input `Instance Glow` is an Attribute node
-  (Object) reading `starbreaker_instance_glow_rgb`, set from the exporter's JSON
+  (Object) reading `starbreaker_instance_glow_rgb`, written by the
+  exporter (WOR-3792), else set from its JSON
   `starbreaker_instance_glow` at import / refresh (a saved value stays) and by
   `apply_light_state`. An Attribute node cannot read inside a JSON string.
 - Lighting mode (WOR-1897, scene setting `starbreaker_lighting_mode`, `runtime/lighting_mode.py`):

@@ -14,6 +14,8 @@
 //! [`linked_instance_glows`] reads every light list of scene.json and returns,
 //! for each (interior index, brush key), the JSON text of the object property
 //! `starbreaker_instance_glow`: `{"active": [r, g, b], "states": {name: [r, g, b]}}`.
+//! [`active_glow`] is the value for [`RGB_PROPERTY`], which the materials read: an Attribute
+//! node cannot read inside a JSON text.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -71,6 +73,17 @@ pub(super) fn linked_instance_glows(scene: &Value) -> HashMap<(usize, String), S
     sums.into_iter()
         .map(|(key, (active, states))| (key, serde_json::json!({"active": active, "states": states}).to_string()))
         .collect()
+}
+
+/// The object property with the glow of the active light state, for the materials.
+pub(super) const RGB_PROPERTY: &str = "starbreaker_instance_glow_rgb";
+
+/// The `active` glow of a `starbreaker_instance_glow` JSON text (`instance_glow_rgb` in the
+/// add-on's `runtime/instance_glow.py`).
+pub(super) fn active_glow(text: &str) -> Option<Rgb> {
+    let glow: Value = serde_json::from_str(text).ok()?;
+    let channels: Option<Vec<f64>> = glow.get("active")?.as_array()?.iter().map(Value::as_f64).collect();
+    channels?.try_into().ok()
 }
 
 /// Smallest bulb radius and plane side the engine's light setters accept (m).

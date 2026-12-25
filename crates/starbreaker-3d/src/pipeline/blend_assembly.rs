@@ -323,6 +323,9 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, h
     }
     if let Some(glow) = &instance.instance_glow {
         props.push(("starbreaker_instance_glow".to_string(), IdPropValue::String(glow.clone())));
+        if let Some(rgb) = instance_glow::active_glow(glow) {
+            props.push((instance_glow::RGB_PROPERTY.to_string(), IdPropValue::DoubleArray(rgb.to_vec())));
+        }
     }
     props
 }
@@ -4172,6 +4175,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let entity_root_collection_object_ptr = ptrs.alloc();
     let mut root_properties = package_root_properties(package_name);
     root_properties.extend(scene_materials.root_properties());
+    root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
     let entity_root_idprops = allocate_idprop_blocks(&mut ptrs, entity_root_properties(package_name, root_entity_name));
     
@@ -5298,6 +5302,7 @@ mod light_power;
 mod tests_light_power;
 mod slot_ids;
 mod instance_glow;
+mod engine_glow_root;
 mod material_template;
 mod scene_materials;
 #[cfg(test)]

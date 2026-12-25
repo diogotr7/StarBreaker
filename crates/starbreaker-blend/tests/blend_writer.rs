@@ -195,6 +195,21 @@ fn idproperty_int_array_points_at_its_values() {
 }
 
 #[test]
+fn idproperty_double_array_points_at_its_values() {
+    let glow = IdPropValue::DoubleArray(vec![0.5, -2.0, 0.1]);
+    assert!(glow.has_data_block());
+    let (_, children, data) = build_idprop_tree(0x1000, &[0x2000], &[0x3000], &[("glow".to_string(), glow)]);
+
+    let array = &children[0].1;
+    assert_eq!((array[16], array[17]), (5, 8), "IDP_ARRAY of IDP_DOUBLE");
+    assert_eq!(u64::from_le_bytes(array[88..96].try_into().unwrap()), 0x3000);
+    assert_eq!(i32::from_le_bytes(array[128..132].try_into().unwrap()), 3);
+    assert_eq!(i32::from_le_bytes(array[132..136].try_into().unwrap()), 3);
+    let expected: Vec<u8> = [0.5f64, -2.0, 0.1].iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(data, vec![(0x3000, expected)]);
+}
+
+#[test]
 fn view_layer_sets_active_collection_pointer() {
     let view_layer = build_view_layer("ViewLayer", 0x2000, 0x3000);
 

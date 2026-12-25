@@ -188,3 +188,18 @@ fn a_light_without_its_geometry_adds_no_glow() {
     assert!(active(serde_json::json!({"light_type": "Planar", "plane_width_m": null, "plane_height_m": 1.0})).is_none());
     assert!(active(serde_json::json!({"light_type": "Ambient"})).is_none());
 }
+
+/// The materials read the RGB of the active state from a property of its own (WOR-3792).
+#[test]
+fn an_object_of_a_linked_brush_has_the_glow_as_three_numbers() {
+    let instance = LinkedMeshInstance {
+        instance_glow: Some(r#"{"active": [0.5, 0.25, 0.125], "states": {"offState": [0.0, 0.0, 0.0]}}"#.into()),
+        ..super::tests_custom_normals::scene_instance()
+    };
+    let glow = |instance: &LinkedMeshInstance| {
+        let props = scene_instance_properties("pkg", instance, LARGE_HULL_DECAL_LIFT);
+        props.into_iter().find(|(key, _)| key == "starbreaker_instance_glow_rgb").map(|(_, value)| value)
+    };
+    assert_eq!(glow(&instance), Some(IdPropValue::DoubleArray(vec![0.5, 0.25, 0.125])));
+    assert_eq!(glow(&LinkedMeshInstance { instance_glow: None, ..instance }), None);
+}

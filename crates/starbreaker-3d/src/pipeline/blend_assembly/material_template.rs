@@ -29,27 +29,20 @@ pub(super) fn has_feature(record: &Map<String, Value>, flag: &str) -> bool {
     record.get("decoded_feature_flags").and_then(|flags| flags.get(flag)) == Some(&Value::Bool(true))
 }
 
-/// The template of the record. An error names what the exporter cannot write yet.
-pub(super) fn template(record: &Map<String, Value>) -> Result<Template, String> {
+/// `None`: the game does not draw the surface (the add-on's template `nodraw`). An error names what the exporter cannot write yet.
+pub(super) fn template(record: &Map<String, Value>) -> Result<Option<Template>, String> {
     let family = record.get("shader_family").and_then(Value::as_str).unwrap_or_default();
     let has_stencil = has_feature(record, "has_stencil_map");
     let is_decal = family == "MeshDecal" || has_feature(record, "has_decal") || (has_stencil && family != "HardSurface");
     let state = record.get("activation_state").and_then(|state| state.get("state")).and_then(Value::as_str);
     let is_active = state.is_none_or(|state| state == "active");
 
-    if family == "NoDraw" {
-        return Err("NoDraw: the shader family".into());
+    // `stencil_only`: the pass only marks the stencil buffer.
+    let is_hidden = family == "NoDraw" || record.contains_key("stencil_only") || is_empty_livery_decal(record, is_active);
+    if is_hidden || (!is_active && !is_decal) {
+        return Ok(None);
     }
-    if record.contains_key("stencil_only") {
-        return Err("NoDraw: the pass only marks the stencil buffer".into());
-    }
-    if is_empty_livery_decal(record, is_active) {
-        return Err("NoDraw: a livery decal with no texture".into());
-    }
-    if !is_active && !is_decal {
-        return Err("NoDraw: the material is not active".into());
-    }
-    let template = |key, blended| Ok(Template { key, blended, is_screen: false });
+    let template = |key, blended| Ok(Some(Template { key, blended, is_screen: false }));
     if ["Layer", "LayerBlend_V2"].contains(&family) {
         return template("layered_wear", false);
     }
@@ -63,7 +56,7 @@ pub(super) fn template(record: &Map<String, Value>) -> Result<Template, String> 
         return template("parallax_pom", true);
     }
     match family {
-        "DisplayScreen" | "Monitor" | "UIPlane" => Ok(Template { key: "screen_hud", blended: true, is_screen: true }),
+        "DisplayScreen" | "Monitor" | "UIPlane" => Ok(Some(Template { key: "screen_hud", blended: true, is_screen: true })),
         "HumanSkin_V2" | "Eye" | "Organic" => template("biological", false),
         "HairPBR" => template("hair", false),
         "GlassPBR" => template("physical_surface", true),
@@ -89,16 +82,25 @@ mod tests {
     use super::*;
 
     fn of(record: Value) -> Result<&'static str, String> {
-        template(record.as_object().unwrap()).map(|template| template.key)
+        template(record.as_object().unwrap()).map(|template| template.map_or("nodraw", |template| template.key))
+    }
+
+    /// These rules come before the ones for layers and decals.
+    #[test]
+    fn a_surface_that_the_game_does_not_draw_is_nodraw() {
+        for record in [
+            json!({"shader_family": "NoDraw"}),
+            json!({"shader_family": "MeshDecal", "stencil_only": {}}),
+            json!({"shader_family": "LayerBlend_V2", "activation_state": {"state": "inactive"}}),
+            json!({"shader_family": "MeshDecal", "submaterial_name": "Livery_Decal", "texture_slots": []}),
+        ] {
+            assert_eq!(of(record.clone()), Ok("nodraw"), "{record}");
+        }
     }
 
     #[test]
     fn a_material_that_waits_says_for_what() {
         for (record, reason) in [
-            (json!({"shader_family": "NoDraw"}), "NoDraw: "),
-            (json!({"shader_family": "Illum", "stencil_only": {}}), "NoDraw: "),
-            (json!({"shader_family": "Illum", "activation_state": {"state": "inactive"}}), "NoDraw: "),
-            (json!({"shader_family": "Illum", "submaterial_name": "Livery_Decal", "texture_slots": []}), "NoDraw: "),
             (json!({"shader_family": "MeshDecal", "activation_state": {"state": "inactive"}}), "decal: "),
             (json!({"shader_family": "Illum", "decoded_feature_flags": {"has_stencil_map": true}}), "decal: "),
         ] {

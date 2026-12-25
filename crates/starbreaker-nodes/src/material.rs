@@ -20,6 +20,10 @@ use crate::print::is_print;
 
 /// The input that the scene's wear slider sets, by its name in the exporter's binding table.
 pub const INSTANCE_WEAR: &str = "Instance Wear";
+/// The input that is the glow of the object, by its name in the exporter's binding table.
+const INSTANCE_GLOW: &str = "Instance Glow";
+/// The object property with that glow (`PROP_INSTANCE_GLOW_RGB` in the add-on).
+const INSTANCE_GLOW_PROPERTY: &str = "starbreaker_instance_glow_rgb";
 /// The label of the lighting node of a [`compatibility_class`].
 const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
 const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
@@ -66,6 +70,11 @@ fn is_instance_wear(input: &GraphInput) -> bool {
     input.name == INSTANCE_WEAR && matches!(input.class, InputClass::Parameter | InputClass::PackedField)
 }
 
+/// True for an input whose value is on the object, not in the material.
+fn is_instance_glow(input: &GraphInput) -> bool {
+    input.name == INSTANCE_GLOW && input.class == InputClass::Parameter && input.value_type == Some(ValueType::Vector)
+}
+
 impl MaterialInputs<'_> {
     /// The constant for a parameter or packed field. `None`: the material has no value of its type.
     fn constant(&self, input: &GraphInput) -> Option<Constant> {
@@ -105,7 +114,7 @@ impl Library {
         let mut tree = NodeTree::default();
         let builder = Builder { ptrs, tree: &mut tree };
         let inputs = graph.inputs.iter().map(|input| (&*input.name, input)).collect();
-        let mut body = MaterialBody { builder, material, inputs, stages: Vec::new(), samples: FxHashMap::default(), uv_maps: Vec::new() };
+        let mut body = MaterialBody { builder, material, inputs, stages: Vec::new(), samples: FxHashMap::default(), uv_maps: Vec::new(), glow: None };
         for group in groups {
             let node = body.group_node(self, group);
             body.stages.push(node);
@@ -163,6 +172,8 @@ struct MaterialBody<'a, 'g> {
     samples: FxHashMap<&'g str, usize>,
     /// UV layer -> its UV Map node.
     uv_maps: Vec<(&'static str, usize)>,
+    /// The Attribute node that reads the glow of the object.
+    glow: Option<usize>,
 }
 
 impl MaterialBody<'_, '_> {
@@ -170,9 +181,22 @@ impl MaterialBody<'_, '_> {
         self.builder.tree.group_node(self.builder.ptrs, group_node_name(), &library.groups[group], [0.0; 2])
     }
 
+    fn glow_node(&mut self) -> usize {
+        let node = self.builder.add("ShaderNodeAttribute");
+        self.builder.set(node, "attribute_type", Setting::Text("OBJECT"));
+        self.builder.set(node, "attribute_name", Setting::Text(INSTANCE_GLOW_PROPERTY));
+        self.builder.tree.node_mut(node).label = INSTANCE_GLOW.into();
+        node
+    }
+
     fn connect(&mut self, source: Source, socket: SocketRef) {
         let from = match source {
             Source::Const(value) => return self.builder.set_input(socket, value),
+            Source::Data(name) if is_instance_glow(self.inputs[name]) => {
+                let node = self.glow.unwrap_or_else(|| self.glow_node());
+                self.glow = Some(node);
+                self.builder.output(node, "Vector")
+            }
             Source::Data(name) => {
                 let value = self.material.constant(self.inputs[name]).unwrap_or_else(|| panic!("the material has no value for `{name}`"));
                 return self.builder.set_input(socket, value);

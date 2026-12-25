@@ -734,9 +734,10 @@ class OrchestrationMixin:
 
     def rebuild_object_materials(self, obj: bpy.types.Object, palette_id: str | None) -> int:
         """Rebuild the slot materials of ``obj``, then take its NoDraw faces out (WOR-3495)
-        and move its glass panes apart (WOR-3667)."""
+        and move its glass panes apart (WOR-3667). Both also when the exporter finished all
+        slots and none is built here (WOR-3792)."""
         applied = self._rebuild_object_slots(obj, palette_id)
-        if applied:
+        if obj.type == "MESH":
             hide_nodraw_faces(obj)
             separate_glass_panes(obj)
         return applied
