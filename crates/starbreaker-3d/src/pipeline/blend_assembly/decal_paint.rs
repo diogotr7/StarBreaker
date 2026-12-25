@@ -5,7 +5,8 @@
 //!
 //! - [`DecalAlpha`]: the `TexSlot1` alpha of a decal: where it paints.
 //! - [`load_decal_alpha`]: reads the maps of a mesh that has both a relief-only
-//!   decal and a colour decal or a light, before the mesh entry is made.
+//!   decal and a colour decal or a light, before the mesh entry is made. The map
+//!   of a name or emblem card is made from the palette pictures of the ship.
 //! - [`NodeCovers`]: the markings and lights of all nodes of a mesh asset. Each
 //!   node is written as its own object, but one node's light can lie under
 //!   another node's relief (WOR-3597).
@@ -13,7 +14,7 @@
 //!   decides once for a stamp (one shape of the relief atlas), so one vent does
 //!   not get two looks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -24,6 +25,7 @@ use super::decal_host::{face_values, plane_barycentric};
 use super::decal_host_lookup::{is_colour_decal, surface_at};
 use super::decal_host_split::face_nodes;
 use super::decal_host_polygon::{add, cross, dot, face_size, length, newell_normal, scale, sub, Vec3};
+use super::lamp_lift::lifted_lamps;
 use super::nearest_triangle::TriangleTree;
 use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
@@ -64,7 +66,7 @@ const SAME_PLANE: f64 = 5e-6;
 /// float32 position 10 m from the origin.
 const SAME_SURFACE: f64 = 1e-6;
 
-/// The alpha of a decal's `TexSlot1`: its coverage.
+/// The alpha of a decal's `TexSlot1`, or the paint of a palette card: its coverage.
 pub struct DecalAlpha {
     width: u32,
     height: u32,
@@ -105,13 +107,15 @@ impl DecalAlpha {
     }
 }
 
-/// The alpha maps read so far, by texture path; `None` for one that does not read.
+/// The alpha maps read so far, by texture path, and the maps of palette cards, by
+/// all their pictures; `None` for one that does not read.
 pub(super) type DecalAlphaCache = HashMap<String, Option<Arc<DecalAlpha>>>;
 
 /// True for a decal that paints a name or emblem from the palette (`TexSlot7`).
-/// It counts as paint on its whole card (WOR-3494): ships and paints with
-/// other palettes share the mesh, so no one texture can decide the split.
-fn is_palette_stencil(sub: &SubMaterial) -> bool {
+/// Paints with other palettes share the mesh, so no one picture can decide the
+/// split (WOR-3494): the card is paint where any palette of the ship has some
+/// (WOR-3692), and everywhere when those palettes are not known.
+pub(crate) fn is_palette_stencil(sub: &SubMaterial) -> bool {
     sub.decoded_string_gen_mask().has_stencil_map && sub.has_virtual_input("$TintPaletteDecal")
 }
 
@@ -144,29 +148,83 @@ pub(super) fn alpha_materials(mesh: &Mesh, mtl: &MtlFile) -> Vec<usize> {
     relief.into_iter().chain(colour).collect()
 }
 
-/// Set [`SubMaterial::decal_alpha`] on the [`alpha_materials`] of `mesh`.
-pub(super) fn load_decal_alpha(p4k: &MappedP4k, cache: &mut DecalAlphaCache, mesh: &Mesh, materials: &mut Option<MtlFile>) {
+/// Set [`SubMaterial::decal_alpha`] on the [`alpha_materials`] of `mesh`. `pictures`:
+/// the palette pictures its cards can show ([`crate::paint_art`]), when they are known.
+pub(super) fn load_decal_alpha(
+    p4k: &MappedP4k,
+    cache: &mut DecalAlphaCache,
+    mesh: &Mesh,
+    materials: &mut Option<MtlFile>,
+    pictures: Option<&BTreeSet<String>>,
+) {
+    set_decal_alpha(cache, mesh, materials, pictures, |path| load_rgba_up_to(p4k, path, MAX_SIDE));
+}
+
+/// [`load_decal_alpha`] with `read`, which gives the size and RGBA of a texture.
+pub(super) fn set_decal_alpha(
+    cache: &mut DecalAlphaCache,
+    mesh: &Mesh,
+    materials: &mut Option<MtlFile>,
+    pictures: Option<&BTreeSet<String>>,
+    read: impl Fn(&str) -> Option<(u32, u32, Vec<u8>)>,
+) {
     let Some(mtl) = materials else { return };
     for id in alpha_materials(mesh, mtl) {
         let sub = &mut mtl.materials[id];
-        let Some(path) = alpha_source(sub).map(str::to_ascii_lowercase) else { continue };
-        sub.decal_alpha = cache
-            .entry(path)
-            .or_insert_with_key(|path| {
-                let (width, height, rgba) = load_rgba_up_to(p4k, path, MAX_SIDE)?;
-                Some(Arc::new(DecalAlpha::new(width, height, rgba.chunks_exact(4).map(|pixel| pixel[3]).collect())))
-            })
-            .clone();
+        if let Some(path) = alpha_source(sub).map(str::to_ascii_lowercase) {
+            sub.decal_alpha = cache
+                .entry(path)
+                .or_insert_with_key(|path| {
+                    let (width, height, rgba) = read(path)?;
+                    Some(Arc::new(DecalAlpha::new(width, height, rgba.chunks_exact(4).map(|pixel| pixel[3]).collect())))
+                })
+                .clone();
+        } else if let Some(pictures) = pictures.filter(|_| is_plain_card(sub)) {
+            // No file path has a line break, so the key is not one of the above.
+            let key = pictures.iter().map(|path| format!("{path}\n")).collect();
+            sub.decal_alpha = cache.entry(key).or_insert_with(|| any_paint(pictures, &read).map(Arc::new)).clone();
+        }
     }
 }
 
-/// Whether `sub` is a light: an `Illum` that glows and is opaque, or a colour
-/// decal whose map was read. A `HardSurface` with an emittance map is no light:
+/// True for a card that shows the palette's picture once over the UV square.
+/// The map of another one is not read, so it is paint everywhere.
+fn is_plain_card(sub: &SubMaterial) -> bool {
+    is_palette_stencil(sub) && sub.public_param_f32(&["StencilTiling"]).is_none_or(|tiling| tiling == 1.0)
+}
+
+/// Where at least one of `pictures` has paint, in the size of the largest; `None`
+/// when one does not read. Each colour channel is a mask of its own, and the
+/// shader paints where a channel is above one half (`CalcStencilParams`), which
+/// is [`COVERING_ALPHA`]. Without a picture there is no paint.
+fn any_paint(
+    pictures: &BTreeSet<String>,
+    read: impl Fn(&str) -> Option<(u32, u32, Vec<u8>)>,
+) -> Option<DecalAlpha> {
+    let maps = pictures
+        .iter()
+        .map(|path| {
+            let (width, height, rgba) = read(path)?;
+            Some(DecalAlpha::new(width, height, rgba.chunks_exact(4).map(|pixel| pixel[0].max(pixel[1]).max(pixel[2])).collect()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let side = |size: fn(&DecalAlpha) -> u32| maps.iter().map(size).max().unwrap_or(1);
+    let (width, height) = (side(|map| map.width), side(|map| map.height));
+    let centre = |texel: u32, size: u32| (f64::from(texel) + 0.5) / f64::from(size);
+    let paint = (0..height)
+        .flat_map(|y| (0..width).map(move |x| [centre(x, width), centre(y, height)]))
+        .map(|uv| maps.iter().map(|map| map.at(uv)).max().unwrap_or(0))
+        .collect();
+    Some(DecalAlpha::new(width, height, paint))
+}
+
+/// Whether `sub` is a light: an `Illum` that glows, opaque or blended (a glow
+/// card: WOR-3725), or a colour decal whose map was read. A `HardSurface` with an emittance map is no light:
 /// most of it is unlit hull.
 pub(super) fn is_light(sub: &SubMaterial) -> bool {
     sub.shader_family() == ShaderFamily::Illum
         && sub.emissive_factor().iter().any(|&channel| channel > 0.0)
-        && (!sub.draws_blended() || is_colour_decal(sub) && sub.decal_alpha.is_some())
+        && (!sub.is_decal() || is_colour_decal(sub) && sub.decal_alpha.is_some())
 }
 
 /// Whether relief over `sub` must not hide it: a painted marking or a light.
@@ -191,13 +249,14 @@ struct DecalTriangle<'a> {
 }
 
 impl<'a> DecalTriangle<'a> {
-    /// The triangle `face` of `mesh`, drawn with `sub`.
-    fn new(mesh: &Mesh, sub: Option<&'a SubMaterial>, face: usize) -> Self {
+    /// The triangle `face` of `mesh`, drawn with `sub`. `lamps`: the
+    /// [`lifted_lamps`] of the mesh.
+    fn new(mesh: &Mesh, sub: Option<&'a SubMaterial>, face: usize, lamps: &[bool]) -> Self {
         let corners = [0, 1, 2].map(|k| mesh.indices[face * 3 + k] as usize);
         Self {
             points: corners.map(|vertex| mesh.positions[vertex].map(f64::from)),
             light: sub.is_some_and(is_light),
-            lifted: sub.is_some_and(SubMaterial::is_decal),
+            lifted: lamps[face] || sub.is_some_and(SubMaterial::is_decal),
             paint: sub
                 .and_then(|sub| sub.decal_alpha.as_deref())
                 .zip(mesh.uvs.as_ref())
@@ -218,6 +277,18 @@ impl<'a> DecalTriangle<'a> {
     }
 }
 
+/// The place of each node in the asset, in the rest pose.
+pub(super) fn node_places(nmc: &NodeMeshCombo) -> Vec<Option<DAffine3>> {
+    let place = |rows: [[f32; 4]; 3]| {
+        let rows = rows.map(|row| row.map(f64::from));
+        DAffine3::from_mat3_translation(
+            DMat3::from_cols_array_2d(&[0, 1, 2].map(|column| rows.map(|row| row[column]))),
+            DVec3::from_array(rows.map(|row| row[3])),
+        )
+    };
+    crate::nmc_world_matrices(&nmc.nodes).into_iter().map(|rows| rows.map(place)).collect()
+}
+
 /// The markings and lights ([`is_cover`]) of a mesh asset by NMC node, each in
 /// the space of its node, and the place of each node in the asset.
 pub(super) struct NodeCovers<'a> {
@@ -229,19 +300,12 @@ impl<'a> NodeCovers<'a> {
     pub fn new(mesh: &Mesh, materials: &'a Option<MtlFile>, nmc: &NodeMeshCombo) -> Self {
         let subs = face_values(mesh, materials, None, Some);
         let nodes = face_nodes(mesh);
+        let lamps = lifted_lamps(mesh, materials, &nodes);
         let covers = (0..subs.len())
             .filter(|&face| subs[face].is_some_and(is_cover))
-            .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face)))
+            .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face, &lamps)))
             .collect();
-        let place = |rows: [[f32; 4]; 3]| {
-            let rows = rows.map(|row| row.map(f64::from));
-            DAffine3::from_mat3_translation(
-                DMat3::from_cols_array_2d(&[0, 1, 2].map(|column| rows.map(|row| row[column]))),
-                DVec3::from_array(rows.map(|row| row[3])),
-            )
-        };
-        let places = crate::nmc_world_matrices(&nmc.nodes).into_iter().map(|rows| rows.map(place)).collect();
-        Self { covers, places }
+        Self { covers, places: node_places(nmc) }
     }
 
     /// The covers of the other nodes that meet the box `min..max` of `node`, in its space.
@@ -292,7 +356,9 @@ pub(super) fn faces_over_paint(
     if relief.is_empty() {
         return over_paint;
     }
-    let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face);
+    // `mesh` is one object.
+    let lamps = lifted_lamps(mesh, materials, &vec![0; subs.len()]);
+    let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face, &lamps);
     let mut markings = faces_where(&is_cover).into_iter().map(triangle).collect::<Vec<_>>();
     if let Some((covers, node)) = nodes {
         let (mut min, mut max, mut reach) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], 0.0f64);
@@ -382,8 +448,10 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// Valkyrie, which must keep their lines (WOR-3629). For both it covers from
 /// one half, so a wide faint part cannot thin out what a strong part hides.
 ///
-/// The decal offset does not lift an opaque light, so the light must lie over
-/// the host. A light that is the host itself is not hidden: the copy glows too.
+/// The decal offset does not lift a light that is no decal, so it must lie over
+/// the host; a glow card with relief under it is lifted as a decal is
+/// ([`lifted_lamps`]). A light that is the host itself is not hidden: the copy
+/// glows too.
 ///
 /// The host may lie over a marking by less than
 /// the lift, which draws the marking over it. For a host above the relief that
@@ -420,7 +488,7 @@ fn hidden_shares(
             let hit = add(point, scale(down, dot(marking.normal(), sub(point, a)) / facing));
             plane_barycentric(hit, a, b, c).is_some_and(|weights| marking.alpha(weights) >= COVERING_ALPHA)
         };
-        // An opaque light keeps its place, so the lifted relief covers it from the lift down.
+        // A light that is not lifted keeps its place, so the lifted relief covers it from the lift down.
         let lifted = add(point, scale(normal, LARGE_HULL_DECAL_LIFT));
         let light = tree
             .ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| !markings[index].lifted && painted(index))

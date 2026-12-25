@@ -1,7 +1,7 @@
 """The decal Displace offset on small duplicated or linked items (bpy-free).
 
 The exporter writes the `StarBreaker Decal Offset` Displace modifier at 5 mm
-on ship hull meshes (1 mm on a vehicle under 16 m) and 1 mm on everything else. On a small item (an FPS weapon or its magazine) that
+on ship hull meshes (2 mm on a vehicle under 16 m) and 1 mm on everything else. On a small item (an FPS weapon or its magazine) that
 lifts the decal relief visibly off the surface, so the ship importer's template
 clones (WOR-2308), the CharacterBuilder's linked items (`link_item`,
 WOR-2310) and its fresh build (`scene_import`, WOR-2317) all limit it with `limit_template_decal_offset`: to 0.5 % of the

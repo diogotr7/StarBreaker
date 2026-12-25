@@ -84,16 +84,18 @@ class FinishedSlotTests(base.TranslatedCase):
         self.assertNotIn(WRITER, built)
         self.assertEqual(len(importer.bound), 1, "the decal host binding still runs")
 
-    def test_the_nodraw_faces_of_an_object_with_only_finished_slots_are_hidden(self) -> None:
-        # No slot is built, but the NoDraw faces still lie on the hull plate (WOR-3495).
+    def test_an_object_with_only_finished_slots_gets_both_face_modifiers(self) -> None:
+        # No slot is built, but the NoDraw faces still lie on the hull plate (WOR-3495) and
+        # the panes of a canopy on each other (WOR-3667). NoDraw first: glass goes after it.
         from starbreaker_addon.runtime.importer import orchestration
 
-        nodraw = self.finished()
-        nodraw["starbreaker_template_key"] = "nodraw"
-        obj = self.object(nodraw, nodraw)
-        with mock.patch.object(orchestration, "hide_nodraw_faces") as hide:
+        finished = self.finished()
+        obj = self.object(finished, finished)
+        calls = mock.Mock()
+        with mock.patch.object(orchestration, "hide_nodraw_faces", calls.hide_nodraw_faces), \
+                mock.patch.object(orchestration, "separate_glass_panes", calls.separate_glass_panes):
             self.assertEqual(self.importer(True).rebuild_object_materials(obj, None), 0)
-        hide.assert_called_once_with(obj)
+        self.assertEqual(calls.mock_calls, [mock.call.hide_nodraw_faces(obj), mock.call.separate_glass_panes(obj)])
 
     def test_a_second_object_of_the_mesh_keeps_its_own_finished_slot(self) -> None:
         # The layout cache is per mesh and palette: it must not hand one object's slots to another.

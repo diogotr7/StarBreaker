@@ -769,13 +769,14 @@ class BuildersMixin(MaterialBuildMixin):
 
         A MeshDecal is a deferred decal: a forward-drawn transparent surface (glass)
         writes no G-buffer and never gets it (WOR-2488), and neither does an Illum that
-        blends (WOR-3174). A material with no shader family is not a game surface: the
-        add-on made it for a fog, hologram or probe volume (WOR-3710).
+        blends (WOR-3174). A NoDraw material draws nothing, so the decal shows on the
+        surface under it (WOR-3705). A material with no shader family is not a game surface:
+        the add-on made it for a fog, hologram or probe volume (WOR-3710).
         """
 
         if material is None or not hasattr(material, "get"):
             return False
-        if self._material_is_decal_host_variant(material):
+        if self._material_is_decal_host_variant(material) or material.get(PROP_TEMPLATE_KEY) == "nodraw":
             return False
         shader_family = material.get(PROP_SHADER_FAMILY)
         if shader_family is None:

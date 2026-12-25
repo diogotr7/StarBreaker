@@ -93,6 +93,13 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         self.assertEqual(self.report["narrow_bar"], "panel")
         self.assertEqual(self.report["wide_bar"], "bar")
 
+    def test_a_far_part_does_not_replace_the_own_metal_just_above_the_decal(self) -> None:
+        # WOR-3764: a bar of the Mule's rack starts 2.7 mm above the decal, the skirting is 40 mm below.
+        self.assertEqual(
+            self.report["own_metal_above"],
+            {"far_part_below": False, "part_just_below": True, "own_metal_too_high": True},
+        )
+
     def test_a_decal_drawn_under_the_surface_above_it_keeps_the_host_below(self) -> None:
         # The offset draws it only 1 mm up, still under the paint 3 mm above.
         self.assertEqual([name for name, *_x in self.report["sunk_drawn_under"]], ["relief_decal__host_relief_hidden_red"])
@@ -137,7 +144,6 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         for case in (
             "between", "touching", "above_the_stored_face", "bound_by_the_exporter", "glow_decal", "painted_marking",
             "beside_the_host_of_the_face",  # its own mesh has the light, but the face takes the panel
-            "host_of_another_object",  # its copy glows on the whole face, past the light
             "soft_rim_on_light", "soft_rim_on_glow_decal", "faint_relief_on_paint",
             "strong_part_of_a_faint_stamp",  # its wide faint part must not thin out the share
             "faint_relief",  # the clone draws the host over the light, however faint the relief is
@@ -147,10 +153,34 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
 
     def test_a_light_on_another_object_counts_far_from_the_origin(self) -> None:
         # The tail lamps of the C2 lost a corner.
-        self.assertEqual(self.report["light"]["far_host_of_another_object"], [[["relief_decal"] * 2] * 2] * 4)
+        self.assertEqual(
+            self.report["light"]["far_host_of_another_object"], [[["relief_decal__host_over_light", "relief_decal"]] * 2] * 4
+        )
+
+    def test_a_relief_without_a_clone_is_clear_over_a_light(self) -> None:
+        # WOR-3689: the multiply overlay made the lamps of the Gladiator black. The face beside the light
+        # keeps its look: the overlay of its stamp, or its own clone. A second pass changes nothing.
+        light = self.report["light"]
+        self.assertEqual(light["host_of_another_object"], [["relief_decal__host_over_light", "relief_decal"]] * 2)
+        released = ["relief_decal__host_over_light", "relief_decal__host_relief_matte_grey"]
+        self.assertEqual(light["released_over_its_own_light"], [released] * 2)
+        self.assertNotIn("relief_decal__host_over_light", sum(light["released_over_no_light"], []))
+
+    def test_a_large_face_is_cut_at_a_small_light_and_only_that_part_is_clear(self) -> None:
+        small = self.report["small_lamp"]
+        for areas, faces in small["passes"]:
+            self.assertEqual(faces, 4)
+            self.assertAlmostEqual(areas["relief_decal__host_over_light"], small["lamp_area"], places=4)
+            self.assertAlmostEqual(sum(areas.values()), 4.0, places=4)
+
+    def test_a_relief_over_a_light_that_blends_is_clear(self) -> None:
+        # WOR-3725: a glow card is no host, so the pass looks for it apart from the hosts.
+        for case in ("blended_under", "blended_over", "lifted_under"):
+            with self.subTest(case):
+                self.assertEqual(self.report["light"][case], [["relief_decal__host_over_light", "relief_decal"]] * 2)
 
     def test_a_stamp_that_hides_no_light_takes_the_clone(self) -> None:
-        for case in ("above_the_drawn_face", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
+        for case in ("above_the_drawn_face", "lifted_over", "lifted_level", "blended_over_the_drawn_face", "blended_under_the_host", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
             with self.subTest(case):
                 self.assertEqual(self.report["light"][case], [["relief_decal__host_relief_matte_grey"] * 2] * 2)
 
@@ -158,6 +188,42 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         # The exporter cut the face at the border of the light, and the clone glows too.
         faces = ["relief_decal__host_relief_light_own_host", "relief_decal__host_relief_matte_grey"]
         self.assertEqual(self.report["light"]["host_of_its_own_object"], [faces] * 2)
+
+    def test_the_part_of_a_sheet_over_a_deep_hole_keeps_the_overlay(self) -> None:
+        # WOR-3766: a copy of the thruster 19 mm down in a hole of the Shiv's hull was a pale
+        # plate in the plane of the hull. The rest of the sheet keeps the relief in its paint.
+        expected = ["relief_decal", "relief_decal__host_relief_paint_blue"]
+        for case in ("deep", "face_without_area"):
+            with self.subTest(case):
+                self.assertEqual(self.report["hole"][case], [expected] * 2)
+
+    def test_a_sheet_over_a_part_level_with_the_paint_takes_its_clone(self) -> None:
+        # WOR-2594: a frame in a hole, level with the paint, is cut and copied.
+        # WOR-3766: so is a deep part of the ship itself (the damage mesh under the Galaxy's hull).
+        clones = ["relief_decal__host_relief_matte_grey", "relief_decal__host_relief_paint_blue"]
+        for case in ("level", "inside_the_largest_lift", "deep_part_of_the_ship"):
+            with self.subTest(case):
+                self.assertEqual(self.report["hole"][case], [clones] * 2)
+
+    def test_a_hole_too_narrow_to_be_the_host_leaves_the_clone_of_the_paint(self) -> None:
+        # After the cut at the part's border, the centre of the strip lies on the paint: the sheet
+        # never takes the part's material (the fault of WOR-3766), with or without the hole rule.
+        self.assertEqual(self.report["hole"]["narrow"], [["relief_decal__host_relief_paint_blue"]] * 2)
+
+    def test_a_sheet_that_floats_over_one_closed_part_takes_its_clone(self) -> None:
+        # WOR-3766: the hull of the Galaxy curves away to 14 mm under a latch sheet. It is closed
+        # there: without the clone the slots of the latch were black.
+        clone = ["relief_decal__host_relief_matte_grey"]
+        self.assertEqual(self.report["hole"]["floats_over_one_part"], [clone] * 2)
+        # A trim of its own object under one end does not turn the closed hull into a hole. (The
+        # sheet is cut only at the border of the other object, so its end copies the hull too.)
+        self.assertEqual(self.report["hole"]["floats_beside_a_trim"], [clone] * 2)
+
+    def test_a_sheet_that_closes_no_hole_does_not_change(self) -> None:
+        for case in ("clear_relief_over_it", "all_deep"):
+            with self.subTest(case):
+                for names in self.report["hole"][case]:
+                    self.assertNotIn("relief_decal", names)
 
 
 if __name__ == "__main__":

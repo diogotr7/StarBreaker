@@ -25,6 +25,7 @@ pub mod mesh_dedup;
 pub mod decal_normals;
 mod material_semantics;
 pub mod nmc;
+pub(crate) mod paint_art;
 pub(crate) mod paint_drawn;
 pub(crate) mod pipeline;
 pub mod shader_graph;

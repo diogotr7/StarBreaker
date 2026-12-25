@@ -520,23 +520,30 @@ fn a_relief_face_on_a_light_takes_the_light_as_host() {
     assert_eq!(host(0.002, 0.005), Some(3), "above it, and the surface below is nearer: a copy of that one would hide it");
 }
 
+/// [`colour_decal_scene`] with a small quad (0.1 x 0.05) in slot 3, inside the
+/// relief face and 0.1 mm over it.
+fn small_light_scene() -> Mesh {
+    let light = [[0.25, 1.05], [0.35, 1.05], [0.35, 1.1], [0.25, 1.1]];
+    let (mut mesh, _) = colour_decal_scene([0.0101; 3], ("Illum", ""), ("MeshDecal", POM));
+    mesh.positions.truncate(10);
+    mesh.positions.extend(light.map(|[x, y]| [x, y, 0.0101]));
+    mesh.indices.truncate(12);
+    mesh.indices.extend([10, 11, 12, 10, 12, 13]);
+    mesh.submeshes.last_mut().unwrap().num_indices = 6;
+    for uvs in [&mut mesh.uvs, &mut mesh.secondary_uvs] {
+        uvs.as_mut().unwrap().push([0.0; 2]);
+    }
+    mesh.colors.as_mut().unwrap().push([0; 4]);
+    mesh
+}
+
 /// WOR-3643: a small light inside a relief face meets no edge of it, so no border
 /// run cuts the face. The face is cut through the light, and the light then gets
 /// parts of its own, which take it as host; the rest keeps the surface beside it.
 #[test]
 fn a_small_light_inside_a_relief_face_gets_its_own_parts() {
-    let light = [[0.25, 1.05], [0.35, 1.05], [0.35, 1.1], [0.25, 1.1]];
     let split = |attributes: &str| {
-        let (mut mesh, _) = colour_decal_scene([0.0101; 3], ("Illum", ""), ("MeshDecal", POM));
-        mesh.positions.truncate(10);
-        mesh.positions.extend(light.map(|[x, y]| [x, y, 0.0101]));
-        mesh.indices.truncate(12);
-        mesh.indices.extend([10, 11, 12, 10, 12, 13]);
-        mesh.submeshes.last_mut().unwrap().num_indices = 6;
-        for uvs in [&mut mesh.uvs, &mut mesh.secondary_uvs] {
-            uvs.as_mut().unwrap().push([0.0; 2]);
-        }
-        mesh.colors.as_mut().unwrap().push([0; 4]);
+        let mut mesh = small_light_scene();
         let materials = light_mtl(attributes);
         let parts = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, false);
         let again = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh.clone(), &materials, false);
@@ -560,6 +567,56 @@ fn a_small_light_inside_a_relief_face_gets_its_own_parts() {
     let areas = split(GLOW);
     assert!((areas[&3] - 0.005).abs() < 1e-6 && (areas[&0] - 0.075).abs() < 1e-6, "{areas:?}");
     assert_eq!(split(r#"Shader="Illum""#).len(), 1, "a surface that does not glow does not cut the face");
+}
+
+/// WOR-3725: a glow card blends (additive, or an opacity below 1), so it is no
+/// host. A copy of the surface below hides one that lies under the relief. One
+/// over the relief is lifted with it, so the relief keeps its copy.
+#[test]
+fn a_relief_face_over_a_light_that_blends_binds_no_host() {
+    let host = |attributes: &str, opacity: f32, light: f32| {
+        let (mesh, _) = colour_decal_scene([light; 3], ("Illum", ""), ("MeshDecal", POM));
+        let mut materials = light_mtl(attributes);
+        materials.as_mut().unwrap().materials[3].opacity = opacity;
+        assert!(materials.as_ref().unwrap().materials[3].draws_blended());
+        let plan = plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap();
+        plan.split_slots.first().map(|&(_, host)| host)
+    };
+    const ADDITIVE: &str = r#"Shader="Illum" Glow="0.05" MtlFlags="4""#;
+    assert_eq!(host(GLOW, 0.98, 0.0096), None, "0.4 mm under the relief");
+    assert_eq!(host(GLOW, 0.19, 0.0103), Some(0), "0.3 mm over it: the lift takes the light along");
+    assert_eq!(host(ADDITIVE, 1.0, 0.0115), Some(0), "additive");
+    assert_eq!(host(ADDITIVE, 1.0, 0.0096), None, "additive, under the relief");
+    assert_eq!(host(GLOW, 0.19, 0.017), Some(0), "above the lifted relief");
+    assert_eq!(host(GLOW, 0.19, -0.0005), Some(0), "under the host");
+    assert_eq!(host(r#"Shader="Illum""#, 0.19, 0.0103), Some(0), "no glow");
+}
+
+/// WOR-3725: the border of a light that blends cuts the relief face, so the
+/// add-on can clear the part over the light and keep the relief beside it.
+#[test]
+fn a_light_that_blends_is_cut_out_of_a_relief_face() {
+    let split = |attributes: &str| {
+        let mut mesh = small_light_scene();
+        let mut materials = light_mtl(attributes);
+        materials.as_mut().unwrap().materials[3].opacity = 0.19;
+        super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, false)?;
+        let again = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh.clone(), &materials, false);
+        assert!(again.is_none(), "a second split cuts nothing");
+        let relief = &mesh.submeshes[mesh.submeshes.iter().position(|submesh| submesh.material_id == 1).unwrap()];
+        let range = relief.first_index as usize..(relief.first_index + relief.num_indices) as usize;
+        // The area of the relief on the light and beside it.
+        let mut areas = [0.0f32; 2];
+        for corners in mesh.indices[range].chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[corners[k] as usize]);
+            let on_light = [a, b, c].iter().all(|p| p[0] > 0.2499 && p[0] < 0.3501 && p[1] > 1.0499 && p[1] < 1.1001);
+            areas[usize::from(!on_light)] += 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+        }
+        Some(areas)
+    };
+    let [on, beside] = split(GLOW).expect("the light cuts the face");
+    assert!((on - 0.005).abs() < 1e-6 && (beside - 0.075).abs() < 1e-6, "{on} {beside}");
+    assert_eq!(split(r#"Shader="Illum""#), None, "no glow");
 }
 
 /// WOR-3643: the UVs and vertex colours of a light can change from triangle to
@@ -619,12 +676,9 @@ fn the_relief_alpha_is_read_for_a_light() {
 /// An opaque light for [`light_mtl`].
 const GLOW: &str = r#"Shader="Illum" Glow="0.05""#;
 
-/// WOR-3597: each NMC node is its own object, and the light of one node can lie
-/// under the relief of another: the light is found in the space of the relief.
-/// A surface that does not glow, or a light the host covers, changes nothing.
-#[test]
-fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
-    let node = |parent_index, x| crate::nmc::NmcNode {
+/// An NMC node that stands at `x` in its parent.
+fn node(parent_index: Option<u16>, x: f32) -> crate::nmc::NmcNode {
+    crate::nmc::NmcNode {
         name: String::new(),
         parent_index,
         world_to_bone: crate::NMC_IDENTITY,
@@ -632,7 +686,14 @@ fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
         scale: [1.0; 3],
         geometry_type: 0,
         properties: HashMap::new(),
-    };
+    }
+}
+
+/// WOR-3597: each NMC node is its own object, and the light of one node can lie
+/// under the relief of another: the light is found in the space of the relief.
+/// A surface that does not glow, or a light the host covers, changes nothing.
+#[test]
+fn a_relief_face_over_a_light_of_another_node_binds_no_host() {
     // The light sits 5 m along x in its own node, which stands at `x`.
     let binds = |attributes: &str, x: f32, z: f32| {
         let (mut mesh, _) = colour_decal_scene([z; 3], ("Illum", ""), ("MeshDecal", POM));
@@ -812,8 +873,8 @@ fn a_faint_part_does_not_thin_out_what_the_strong_part_hides() {
     assert!(!relief_binds(false, |x, _| if x < 10 { 200 } else { 110 }, corner), "over paint");
 }
 
-/// WOR-3494: a name that comes from the palette is paint on its whole card,
-/// whichever palette is drawn: paints share the mesh and swap the texture.
+/// WOR-3494: a name that comes from the palette is paint. Where the palettes
+/// are not known, it is paint on its whole card.
 #[test]
 fn a_relief_face_over_a_palette_stencil_binds_no_host() {
     let binds = |mask: &str, slot: &str, path: &str| {
@@ -828,6 +889,45 @@ fn a_relief_face_over_a_palette_stencil_binds_no_host() {
     assert!(!binds("%STENCIL_MAP", "TexSlot7", "$TintPaletteDecal"), "the name of the palette");
     assert!(binds("%STENCIL_MAP", "TexSlot1", "$RenderToTexture"), "another virtual texture");
     assert!(binds("", "TexSlot7", "$TintPaletteDecal"), "the shader reads no stencil");
+}
+
+/// WOR-3692: the card is paint only where the picture of one of the ship's
+/// palettes has some (the bolt on the wing of the F7C Hornet).
+#[test]
+fn a_relief_face_over_an_empty_part_of_a_palette_card_keeps_its_host() {
+    // The card shows the left half of its picture under the relief face.
+    let binds_with = |pictures: Option<&[&str]>, tiling: &str| {
+        let (mut mesh, mut materials) = colour_decal_scene([0.0095; 3], ("MeshDecal", "%STENCIL_MAP"), ("MeshDecal", POM));
+        mesh.uvs.as_mut().unwrap()[10..].copy_from_slice(&[[0.0, 0.0], [0.4, 0.0], [0.0, 1.0]]);
+        let card = &mut materials.as_mut().unwrap().materials[3];
+        card.texture_slots.push(crate::mtl::TextureSlotBinding {
+            slot: "TexSlot7".into(),
+            path: "$TintPaletteDecal".into(),
+            is_virtual: true,
+        });
+        card.public_params.push(crate::mtl::PublicParam { name: "StencilTiling".into(), value: tiling.into() });
+        let pictures = pictures.map(|paths| paths.iter().map(|path| path.to_string()).collect());
+        // Paint in the blue mask of one half; the alpha of a mask says nothing.
+        let read = |path: &str| {
+            let painted = |x: u32| match path {
+                "left" => x < 2,
+                "right" => x >= 2,
+                _ => false,
+            };
+            let pixels = (0..4 * 4).flat_map(|i| [0, 0, if painted(i % 4) { 200 } else { 100 }, 255]).collect();
+            (path != "missing").then_some((4, 4, pixels))
+        };
+        super::decal_paint::set_decal_alpha(&mut Default::default(), &mesh, &mut materials, pictures.as_ref(), read);
+        !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty()
+    };
+    let binds = |pictures: &[&str]| binds_with(Some(pictures), "1");
+    assert!(binds(&["right"]), "the picture is empty under the relief");
+    assert!(binds(&[]), "no palette has a picture");
+    assert!(!binds(&["left"]), "paint under the relief");
+    assert!(!binds(&["left", "right"]), "one of two palettes has paint there");
+    assert!(!binds(&["missing", "right"]), "a picture that does not read");
+    assert!(!binds_with(None, "1"), "the palettes are not known");
+    assert!(!binds_with(Some(&["right"]), "2"), "a repeated picture is not read");
 }
 
 /// WOR-3323: one stamp of the relief atlas gets one look. The second triangle
@@ -967,4 +1067,106 @@ fn host_with_patch(below: f32, x: [f32; 2], z: f32) -> Vec<(usize, usize)> {
     mesh.submeshes.push(submesh(3, 4, 2));
     let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
     plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap().split_slots
+}
+
+/// WOR-3725: a glow card goes up with the relief under it, but not where it would
+/// come out through a surface over it.
+#[test]
+fn a_light_that_blends_is_lifted_with_the_relief_under_it() {
+    // The relief lies at 0.01. `glass`: the height of the glass triangle.
+    let lifted = |light: [f32; 3], glass: f32, opacity: f32, attributes: &str, nodes: [u16; 5]| {
+        let (mut mesh, _) = colour_decal_scene(light, ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[7..10].iter_mut().for_each(|position| position[2] = glass);
+        let mut materials = light_mtl(attributes);
+        materials.as_mut().unwrap().materials[3].opacity = opacity;
+        let lamps = super::lamp_lift::lifted_lamps(&mesh, &materials, &nodes);
+        assert_eq!(lamps[..4], [false; 4], "only the light");
+        lamps[4]
+    };
+    let at = |z: f32| lifted([z; 3], 0.005, 0.19, GLOW, [0; 5]);
+    assert!(at(0.0103) && at(0.014), "relief under it, within the lift");
+    assert!(at(0.01), "in one plane");
+    assert!(!at(0.0096), "relief over it");
+    assert!(!at(0.017), "further than the lift");
+    assert!(!lifted([0.0103; 3], 0.013, 0.19, GLOW, [0; 5]), "glass over it, within the lift");
+    assert!(lifted([0.0103; 3], 0.017, 0.19, GLOW, [0; 5]), "glass above the lifted light");
+    assert!(!lifted([0.0103; 3], 0.005, 1.0, GLOW, [0; 5]), "an opaque light");
+    assert!(!lifted([0.0103; 3], 0.005, 0.19, r#"Shader="Illum""#, [0; 5]), "no glow");
+    assert!(!lifted([0.0103; 3], 0.005, 0.19, GLOW, [0, 0, 0, 0, 1]), "relief of another object");
+}
+
+/// WOR-3768: the game draws a glow card over relief that crosses it or lies over
+/// it, so the card goes up over that relief, and the relief keeps its host.
+#[test]
+fn a_light_that_blends_is_raised_over_the_relief_above_it() {
+    // The relief lies at 0.01, the hull at -0.02. `glass`: the height of the glass triangle, in a node
+    // of its own when `apart`. Gives the heights of the light, and whether the relief binds.
+    let raised = |light: [f32; 3], glass: f32, opacity: f32, apart: bool| {
+        let (mut mesh, _) = colour_decal_scene(light, ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[..4].iter_mut().for_each(|position| position[2] = -0.02);
+        mesh.positions[7..10].iter_mut().for_each(|position| position[2] = glass);
+        let mut materials = light_mtl(GLOW);
+        materials.as_mut().unwrap().materials[3].opacity = opacity;
+        if apart {
+            mesh.submeshes[2].node_parent_index = 1;
+            mesh.positions[7..10].iter_mut().for_each(|position| position[0] += 5.0);
+        }
+        let nmc = NodeMeshCombo { nodes: vec![node(None, 2.0), node(Some(0), -5.0)], material_indices: vec![0, 0] };
+        let before = mesh.positions.clone();
+        super::lamp_raise::raise_lamps(&mut mesh, &materials, Some(&nmc));
+        assert_eq!(mesh.positions[..10], before[..10], "only the light moves");
+        let binds = !plan_split(&mesh, &materials, &[0, 0, 1, 2, 3], 4, None).unwrap().split_slots.is_empty();
+        ([10, 11, 12].map(|vertex| mesh.positions[vertex][2]), binds)
+    };
+    let moves = |light: [f32; 3], glass, opacity, apart| raised(light, glass, opacity, apart).0 != light;
+    let (crossing, binds) = raised([0.009, 0.011, 0.009], 0.005, 0.19, false);
+    assert!(crossing.iter().all(|&z| z > 0.01) && binds, "it crosses the relief: {crossing:?}");
+    assert!(crossing.iter().all(|&z| z < 0.0125), "no higher than it must: {crossing:?}");
+    let (under, binds) = raised([0.001; 3], -0.01, 0.19, false);
+    assert!(under.iter().all(|&z| (z - 0.0101).abs() < 1e-5) && binds, "9 mm under the relief: {under:?}");
+    assert!(!moves([0.0103; 3], 0.005, 0.19, false), "over the relief");
+    assert!(moves([-0.004; 3], -0.01, 0.19, false), "14 mm under the relief");
+    assert!(!moves([-0.006; 3], -0.01, 0.19, false), "further than it may move");
+    assert!(!moves([0.001; 3], 0.005, 0.19, false), "glass between the light and the relief");
+    assert!(!moves([0.009; 3], 0.0145, 0.19, false), "glass over it, within the lift");
+    assert!(!moves([0.009; 3], 0.0145, 0.19, true), "glass of another object");
+    assert!(moves([0.009; 3], 0.0165, 0.19, true), "glass above the lifted light");
+    assert!(!moves([0.009; 3], 0.005, 1.0, false), "an opaque light");
+}
+
+/// WOR-3768: a corner of a flat card dips into a curved hull; only a surface over a
+/// good part of the card keeps it in its place.
+#[test]
+fn a_light_with_only_a_corner_under_a_surface_is_raised_and_lifted() {
+    // The light is the triangle (0.2, 1), (0.6, 1), (0.2, 1.4); the glass covers its
+    // left side up to `x`, 3 mm above the relief.
+    let moves = |x: f32| {
+        let (mut mesh, _) = colour_decal_scene([0.009; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[..4].iter_mut().for_each(|position| position[2] = -0.02);
+        mesh.positions[7..10].clone_from_slice(&[[x - 5.0, -9.0, 0.013], [x, -9.0, 0.013], [x, 11.0, 0.013]]);
+        let mut materials = light_mtl(GLOW);
+        materials.as_mut().unwrap().materials[3].opacity = 0.19;
+        super::lamp_raise::raise_lamps(&mut mesh, &materials, None);
+        let up = mesh.positions[10][2] > 0.01;
+        assert_eq!(super::lamp_lift::lifted_lamps(&mesh, &materials, &[0; 5])[4], up, "both rules agree");
+        up
+    };
+    assert!(moves(0.22), "10 % of the light");
+    assert!(!moves(0.35), "60 % of the light");
+}
+
+/// WOR-3768: the normals of a card with a front and a back face on the same corners
+/// cancel out, so it has no way up and keeps its place.
+#[test]
+fn a_two_sided_light_under_relief_keeps_its_place() {
+    let (mut mesh, _) = colour_decal_scene([0.009; 3], ("Illum", ""), ("MeshDecal", POM));
+    mesh.positions[..4].iter_mut().for_each(|position| position[2] = -0.02);
+    mesh.positions[7..10].iter_mut().for_each(|position| position[2] = -0.01);
+    mesh.indices.extend([10, 12, 11]);
+    mesh.submeshes.last_mut().unwrap().num_indices = 6;
+    let mut materials = light_mtl(GLOW);
+    materials.as_mut().unwrap().materials[3].opacity = 0.19;
+    let before = mesh.positions.clone();
+    super::lamp_raise::raise_lamps(&mut mesh, &materials, None);
+    assert_eq!(mesh.positions, before);
 }

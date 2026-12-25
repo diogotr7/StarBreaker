@@ -4,10 +4,23 @@
 //! helper name, `useEntityAttachment`). `scene.json` then still gives the port
 //! name as `parent_node_name`, and the transform is relative to the parent
 //! part. The add-on import has the same rule in `importer/part_tree.py`.
+//!
+//! A missile is the exception (`missile_without_offset`): its rack is not a place
+//! for it, only a node or an offset is. Without both the game data do not say
+//! where it goes, so it stays in the scene, hidden.
 
 use std::collections::HashMap;
 
 use super::LinkedMeshInstance;
+
+/// Whether a `scene.json` child is a missile (DataCore `AttachDef.Type`) whose
+/// port has no offset of its own.
+pub(super) fn missile_without_offset(child: &serde_json::Value) -> bool {
+    let zero = |key| super::manifest_vec3(child, key).is_none_or(|offset| offset == [0.0; 3]);
+    child.get("item_type").and_then(|value| value.as_str()) == Some("Missile")
+        && zero("offset_position")
+        && zero("offset_rotation")
+}
 
 struct Part {
     /// First anchor of the part: its frame, in scene axes like every anchor.
