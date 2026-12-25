@@ -7,8 +7,8 @@ coincident plate and shows what is under the hull. The faces have to leave the m
 
 The library mesh stays as it is (``scene.blend`` links it, and another paint can draw the
 same slot): the object carries a Geometry Nodes modifier, first in its stack, that
-deletes the faces by slot index. ``hide_nodraw_faces`` runs after each slot rebuild
-(import, refresh, paint switch) and is idempotent.
+deletes the faces by slot index. ``hide_nodraw_faces`` runs after each visit of an object
+(import, refresh, paint switch), also when the exporter finished all its slots, and is idempotent.
 """
 
 from __future__ import annotations

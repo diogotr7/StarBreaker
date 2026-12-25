@@ -84,6 +84,17 @@ class FinishedSlotTests(base.TranslatedCase):
         self.assertNotIn(WRITER, built)
         self.assertEqual(len(importer.bound), 1, "the decal host binding still runs")
 
+    def test_the_nodraw_faces_of_an_object_with_only_finished_slots_are_hidden(self) -> None:
+        # No slot is built, but the NoDraw faces still lie on the hull plate (WOR-3495).
+        from starbreaker_addon.runtime.importer import orchestration
+
+        nodraw = self.finished()
+        nodraw["starbreaker_template_key"] = "nodraw"
+        obj = self.object(nodraw, nodraw)
+        with mock.patch.object(orchestration, "hide_nodraw_faces") as hide:
+            self.assertEqual(self.importer(True).rebuild_object_materials(obj, None), 0)
+        hide.assert_called_once_with(obj)
+
     def test_a_second_object_of_the_mesh_keeps_its_own_finished_slot(self) -> None:
         # The layout cache is per mesh and palette: it must not hand one object's slots to another.
         first, second = self.finished(), None

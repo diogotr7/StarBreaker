@@ -726,9 +726,10 @@ class OrchestrationMixin:
         return glows
 
     def rebuild_object_materials(self, obj: bpy.types.Object, palette_id: str | None) -> int:
-        """Rebuild the slot materials of ``obj``, then take its NoDraw faces out (WOR-3495)."""
+        """Rebuild the slot materials of ``obj``, then take its NoDraw faces out (WOR-3495).
+        An object with only finished slots builds none, and has NoDraw faces too (WOR-3792)."""
         applied = self._rebuild_object_slots(obj, palette_id)
-        if applied:
+        if obj.type == "MESH":
             hide_nodraw_faces(obj)
         return applied
 
