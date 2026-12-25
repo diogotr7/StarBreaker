@@ -150,14 +150,50 @@ fn a_graph_that_needs_a_later_step_is_refused() {
     let palette = json!({"name": "Primary", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
     let add = |graph: &mut Value, input: &Value| graph["inputs"].as_array_mut().unwrap().push(input.clone());
     assert_eq!(refused(&|graph| add(graph, &palette)), "palette: input `Primary`");
-    let glow = json!({"name": "Instance Glow", "class": "parameter", "type": "vector"});
-    assert_eq!(refused(&|graph| add(graph, &glow)), "glow: input `Instance Glow`");
-    assert_eq!(refused(&|graph| graph["outputs"]["emission"] = json!([1.0, 1.0, 1.0])), "glow: output `emission`");
     let mip = json!({"id": "mip", "op": "sample_level", "args": [{"input": "uv"}, 2.0], "texture": "Mask"});
     assert_eq!(refused(&|graph| graph["ops"].as_array_mut().unwrap().push(mip.clone())), "mip images: read `mip`");
     let view = json!({"name": "Fog", "class": "view", "type": "float"});
     assert_eq!(refused(&|graph| add(graph, &view)), "view input `Fog` has no source");
     assert_eq!(refused(&|graph| graph["outputs"]["albedo"] = Value::Null), "lighting type Standard needs the output `albedo`");
+}
+
+/// The glow of an object is on the object: the materials of a variant share one tree for all objects.
+/// The emission gate is a part of the lighting group.
+#[test]
+fn a_glow_goes_to_the_lighting_group_and_the_glow_of_an_object_comes_from_the_object() {
+    let mut value = serde_json::to_value(graph()).unwrap();
+    value["inputs"].as_array_mut().unwrap().push(json!({"name": "Instance Glow", "class": "parameter", "type": "vector"}));
+    let lit = json!({"id": "lit", "op": "vmul", "args": [{"op": "painted"}, {"input": "Instance Glow"}]});
+    value["ops"].as_array_mut().unwrap().push(lit);
+    value["outputs"]["albedo"] = json!({"op": "lit"});
+    value["outputs"]["emission"] = json!({"input": "Instance Glow"});
+    let glowing = serde_json::from_value::<ShaderGraph>(value).unwrap();
+    assert_eq!(refusal(&glowing), None);
+
+    let (mut values, textures) = (values(), textures());
+    let inputs = |values| MaterialInputs { values, textures: &textures, instance_wear: 0.0, cull_back: false };
+    assert_eq!(inputs(&values).missing(&glowing).as_deref(), Some("input `Instance Glow` has no value"), "the add-on refuses it too");
+    values.insert("Instance Glow".into(), json!([1.0, 1.0, 1.0]));
+    assert_eq!(inputs(&values).missing(&glowing), None);
+    let tree = Library::default().material_tree(&mut PtrAlloc::new(0x1000), &glowing, inputs(&values));
+
+    let nodes = tree.nodes();
+    let attributes: Vec<_> = nodes.iter().enumerate().filter(|(_, node)| node.idname() == "ShaderNodeAttribute").collect();
+    let [(attribute, node)] = attributes[..] else { panic!("one node for all readers, not {}", attributes.len()) };
+    assert_eq!(&*node.label, "Instance Glow");
+    let mut readers: Vec<_> = tree
+        .links()
+        .filter(|((from, _), _)| *from == attribute)
+        .map(|((_, output), (to, input))| {
+            (&*node.outputs().nth(output).unwrap().name, &*nodes[to].inputs().nth(input).unwrap().name)
+        })
+        .collect();
+    readers.sort();
+    assert_eq!(readers, [("Vector", "Emission"), ("Vector", "Instance Glow")]);
+    let mut bytes = Vec::new();
+    tree.write_embedded(&mut bytes, 1, 2).expect("the tree has no error");
+    let property = b"starbreaker_instance_glow_rgb\0";
+    assert!(bytes.windows(property.len()).any(|part| part == property), "the node reads the property of the object");
 }
 
 /// The dielectric rule of a flat white print is in a lighting group of its own.

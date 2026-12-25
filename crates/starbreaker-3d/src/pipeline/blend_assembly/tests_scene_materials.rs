@@ -127,9 +127,9 @@ fn the_package_root_counts_the_finished_materials() {
 
 #[test]
 fn a_file_with_no_finished_material_has_no_mark() {
-    let mut inactive = record("leather", 1);
-    inactive["activation_state"]["state"] = json!("inactive");
-    let bytes = scene_blend(vec![inactive], &[instance(vec![slot("leather", 1)])]);
+    let mut decal = record("leather", 1);
+    decal["shader_family"] = json!("MeshDecal");
+    let bytes = scene_blend(vec![decal], &[instance(vec![slot("leather", 1)])]);
     assert!(finished(&bytes).is_empty());
     assert_eq!(text_with(&bytes, "\"passes\""), None);
 }
@@ -152,10 +152,9 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
         ("/index", json!(2)),
         ("/blender_material_name", json!("")),
         ("/record_key", json!("")),
-        ("/shader_family", json!("NoDraw")),
         ("/shader_family", json!("MeshDecal")),
-        ("/stencil_only", json!(true)),
-        ("/missing_data", json!({"cause": "retired"})),
+        ("/missing_data", json!({"cause": "retired"})), // beside its graph
+        ("/shader_graph", Value::Null),
         ("/decoded_feature_flags/has_stencil_map", json!(true)),
         ("/shader_graph/variant_key", json!("another")),
         ("/shader_graph/slot_defaults", json!({})),
@@ -169,6 +168,60 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
     let stencil = json!({"has_decal": false, "has_stencil_map": true, "has_parallax_occlusion_mapping": true});
     let relief = [("/shader_family", json!("HardSurface")), ("/decoded_feature_flags", stencil)];
     assert!(finished(&scene_with(&relief)).is_empty());
+}
+
+/// The names of the node groups that are not of a graph.
+fn fixed_groups(bytes: &[u8]) -> Vec<String> {
+    let blend = BlendFile::parse(bytes).unwrap();
+    let mut names: Vec<_> = blend.ids(b"NT").map(|block| block.id_name().to_string()).filter(|name| !name.starts_with("SB Test")).collect();
+    names.sort();
+    names
+}
+
+/// A surface that the game does not draw comes before the missing data of its record, and the
+/// translation report does not count it.
+#[test]
+fn a_surface_that_the_game_does_not_draw_gets_the_nodraw_group() {
+    let missing = ("/missing_data", json!({"cause": "retired"}));
+    for (change, kind) in [
+        (vec![("/shader_family", json!("NoDraw"))], ""),
+        (vec![("/activation_state/state", json!("inactive"))], ""),
+        (vec![("/stencil_only", json!({})), missing], "|missing_data"),
+    ] {
+        let bytes = scene_with(&change);
+        assert_eq!(finished(&bytes), ["seat:leather"], "{change:?}");
+        assert_eq!(fixed_groups(&bytes), ["StarBreaker Runtime NoDraw"], "{change:?}");
+        assert_eq!(text_with(&bytes, "nodraw").as_deref(), Some("nodraw"));
+        assert_eq!(text_with(&bytes, "hand_port").as_deref(), Some("hand_port"));
+        let identity = text_with(&bytes, "runtime_material_").unwrap();
+        assert!(identity.starts_with(&format!("runtime_material_v15|{SIDECAR}|1|key leather|")), "{identity}");
+        assert_eq!(identity.split('|').nth(5), kind.strip_prefix('|'), "{identity}");
+        assert_eq!(
+            text_with(&bytes, "\"translated\"").as_deref(),
+            Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 0}"#)
+        );
+    }
+}
+
+#[test]
+fn a_record_with_missing_data_gets_the_shared_group_and_is_counted_apart() {
+    let mut missing = record("cloth", 2);
+    missing.as_object_mut().unwrap().remove("shader_graph");
+    missing["missing_data"] = json!({"cause": "texture_file"});
+    let bytes = scene_blend(vec![record("leather", 1), missing.clone()], &[instance(vec![slot("leather", 1), slot("cloth", 2)])]);
+    assert_eq!(finished(&bytes), ["seat:cloth", "seat:leather"]);
+    assert!(fixed_groups(&bytes).iter().any(|name| name == "SB_MissingData"));
+    assert!(text_with(&bytes, "|key cloth|").unwrap().ends_with("|missing_data"));
+    assert_eq!(
+        text_with(&bytes, "\"translated\"").as_deref(),
+        Some(r#"{"fallbacks": [], "missing_data": {"texture_file": 1}, "missing_data_examples": {}, "translated": 1}"#)
+    );
+    // With no cause the add-on finds one, and a decal has rules of its own.
+    for (field, value) in [("missing_data", json!({})), ("shader_family", json!("MeshDecal"))] {
+        let mut record = missing.clone();
+        record[field] = value;
+        assert!(finished(&scene_blend(vec![record], &[instance(vec![slot("cloth", 2)])])).is_empty(), "{field}");
+    }
 }
 
 /// What the add-on's template gives: the key, `surface_render_method`, `blend_method`.
