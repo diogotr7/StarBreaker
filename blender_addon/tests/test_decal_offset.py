@@ -3512,6 +3512,18 @@ class StoredValueImageTests(unittest.TestCase):
         self.assertIsNot(self.importer._load_shared_image(self.PATH, is_color=True), stored)
         self.assertEqual(len(self.images), 2)
 
+    def test_an_image_below_a_symlink_is_the_image_of_its_file(self) -> None:
+        # The export root of the package has no symlink in it (`PackageBundle.load`).
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "exports").mkdir()
+            (root / "link").symlink_to(root / "exports", target_is_directory=True)
+            image = self.images.load(str(root / "link" / "Packages" / ".." / "Data" / "a_diff.png"))
+            (root / "exports" / "Packages").mkdir()
+            self.assertIs(self.importer._load_shared_image(str(root / "exports" / "Data" / "a_diff.png"), is_color=True), image)
+
     def test_an_image_with_no_file_is_the_image_of_no_path(self) -> None:
         self.assertEqual(self.importer._image_file_path(_FakeImage("")), "")
 

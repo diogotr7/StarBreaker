@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +148,13 @@ def _texture_reference_uses_packed_roughness_green(texture: Any) -> bool:
         return False
     value_channel = getattr(texture, "value_channel", None)
     return value_channel is None or str(value_channel).lower() == "g"
+
+
+@lru_cache(maxsize=None)
+def _real_path(path: str) -> str:
+    """``path`` with no ``..`` and no symlink in it, as ``PackageBundle.load`` resolves the export root.
+    Cached: each search for an image asks it for each image of the file."""
+    return os.path.realpath(path)
 
 
 class MaterialsMixin:
@@ -962,18 +970,18 @@ class MaterialsMixin:
 
     @staticmethod
     def _image_file_path(image: Any) -> str:
-        """The absolute path of an image, with no ``..`` in it. The exporter writes
-        ``//../../Data/...`` in ``scene.blend``, and ``bpy.path.abspath`` keeps the ``..``."""
+        """The real path of an image. The exporter writes ``//../../Data/...`` in ``scene.blend``,
+        and ``bpy.path.abspath`` keeps the ``..`` and each symlink in the path of the ``.blend``."""
         path = str(getattr(image, "filepath", "") or "")
         try:
             path = bpy.path.abspath(path, library=image.library)
         except Exception:
             pass
-        return os.path.normpath(path) if path else ""
+        return _real_path(path) if path else ""
 
     @classmethod
     def _is_image_of_file(cls, image: Any, resolved_path: str) -> bool:
-        return cls._image_file_path(image) == os.path.normpath(resolved_path)
+        return cls._image_file_path(image) == _real_path(resolved_path)
 
     @staticmethod
     def _refresh_image_source(image: Any, resolved_path: str) -> None:
