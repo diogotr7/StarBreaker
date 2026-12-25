@@ -107,7 +107,7 @@ SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"
 SURFACE_SHADER_MODE_PRINCIPLED = "principled_first"
 DECAL_OFFSET_MODIFIER_NAME = "StarBreaker Decal Offset"
 # What "Reset to Default Value" gives on a decal offset slider, nothing else. The
-# lift itself comes from the export, which picks it per object (hull 5 mm, or 1 mm
+# lift itself comes from the export, which picks it per object (hull 5 mm, or 2 mm
 # on a vehicle under 16 m; interior and loadout 1 mm: see "Decal offset in the mesh
 # .blend" in docs/decomposed-export-contract.md) and the sliders start there.
 DECAL_OFFSET_EXTERNAL_DEFAULT = 0.005
