@@ -560,9 +560,11 @@ class ReliefPomTintTests(base.TranslatedCase):
                     {**json.loads(payload), **graph, "submaterial_name": "pom", "activation_state": "active"}
                 )
                 material = fake_nodes.Material("pom")
-                ManagedImporter(self.root)._build_managed_material(
-                    material, "", sidecar, record, self.palette, "synthetic identity"
-                )
+                # The build looks through all materials for stale ones of the exporter.
+                with mock.patch.object(base.bpy.data, "materials", [material]):
+                    ManagedImporter(self.root)._build_managed_material(
+                        material, "", sidecar, record, self.palette, "synthetic identity"
+                    )
                 cycles = [
                     n for n in material.node_tree.nodes
                     if n.bl_idname == "ShaderNodeOutputMaterial" and getattr(n, "target", "ALL") == "CYCLES"
