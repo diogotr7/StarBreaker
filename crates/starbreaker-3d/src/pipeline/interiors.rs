@@ -842,6 +842,10 @@ pub(crate) fn build_interiors_from_payloads(
                 log::debug!("  skipping metadata-only interior helper geometry {cgf_path}");
                 continue;
             }
+            if super::omitted_parts::is_omitted_part(&cgf_path) {
+                log::warn!("left out of {} by name: {cgf_path} (see omitted_parts.rs)", payload.name);
+                continue;
+            }
 
             let material_path = mtl_path
                 .or_else(|| im.material_path.clone())

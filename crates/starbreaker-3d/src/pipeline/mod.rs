@@ -33,6 +33,7 @@ pub(crate) use self::textures::{
 };
 mod container_frame;
 mod interiors;
+mod omitted_parts;
 pub(crate) use self::interiors::*;
 pub use crate::socpak::SocpakHierarchyNode;
 pub(crate) mod nmc_bridge;
