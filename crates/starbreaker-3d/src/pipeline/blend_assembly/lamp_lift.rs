@@ -1,4 +1,4 @@
-//! Which lamps that blend get the lift of the decals (WOR-3725).
+//! Which lamps get the lift of the decals (WOR-3725, WOR-3831).
 //!
 //! The game draws a glow card (a light that blends) after the relief decals, so
 //! a relief under it stays under it. Here the decal offset lifts the relief but
@@ -6,7 +6,13 @@
 //! over the card. Such a card gets the full lift too: the two keep their order,
 //! and the relief around the glow stays.
 //!
-//! - [`lifted_lamps`]: the faces of those cards. A card (a connected sheet) goes
+//! An opaque light hides the decals under it in the game. A decal that draws its own
+//! surface ([`draws_own_surface`]) is opaque here too, so its lift alone would put it
+//! over a light that lies less than the lift above it: such a light goes up as well
+//! (WOR-3831). Relief is no reason to lift an opaque light: over a light it takes no
+//! host (`decal_paint`) and only multiplies.
+//!
+//! - [`lifted_lamps`]: the faces of those lights. A card (a connected sheet) goes
 //!   up as a whole, and only where it must: relief of its own object lies under
 //!   it, within the lift. One with a solid surface or glass over a good part of it
 //!   ([`covered_sheets`]) within the lift keeps its place, or it would come out through that surface; there a
@@ -15,14 +21,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+use glam::DAffine3;
+
 use super::decal_host::face_values;
 use super::decal_host_polygon::{add, cross, dot, length, newell_normal, scale, sub, Vec3};
-use super::decal_paint::{grid_weights, is_light};
-use super::decal_sheets::{corners, gap_range, sheets, DecalFace, MIN_FACING, TOUCH_GAP};
+use super::decal_paint::{grid_weights, is_light, placed_corners};
+use super::decal_sheets::{gap_range, sheets, DecalFace, MIN_FACING, TOUCH_GAP};
 use super::nearest_triangle::TriangleTree;
 use super::LARGE_HULL_DECAL_LIFT;
 use crate::mtl::{MtlFile, SubMaterial};
-use crate::shader_graph::relief_decal::is_relief_multiply;
+use crate::shader_graph::relief_decal::{draws_own_surface, is_relief_multiply};
 use crate::types::Mesh;
 
 /// The submaterial index a lifted lamp has among the decal sheets: past every
@@ -31,8 +39,13 @@ pub(super) const LAMP_SHEET: usize = usize::MAX;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Layer {
+    /// A light that blends.
     Lamp,
+    /// An opaque light. It covers a lamp that blends, as a [`Layer::Cover`] does.
+    SolidLamp,
     Relief,
+    /// A decal with its own opaque surface.
+    Mark,
     /// Any other surface that is drawn and is no decal.
     Cover,
     Other,
@@ -41,10 +54,12 @@ pub(super) enum Layer {
 pub(super) fn layer(sub: &SubMaterial) -> Layer {
     if is_relief_multiply(sub) {
         Layer::Relief
+    } else if draws_own_surface(sub) && !sub.should_hide() {
+        Layer::Mark
     } else if sub.is_decal() || sub.should_hide() {
         Layer::Other
-    } else if is_light(sub) && sub.draws_blended() {
-        Layer::Lamp
+    } else if is_light(sub) {
+        if sub.draws_blended() { Layer::Lamp } else { Layer::SolidLamp }
     } else {
         Layer::Cover
     }
@@ -86,55 +101,77 @@ pub(super) fn covered_sheets(
     areas.into_iter().filter(|(_, (covered, all))| *covered >= MIN_COVERED_SHARE * all).map(|(sheet, _)| sheet).collect()
 }
 
-/// Whether each face of `mesh` is a lamp that the decal offset lifts. `nodes`:
-/// the object of each face; only faces of one object count for each other.
-pub(super) fn lifted_lamps(mesh: &Mesh, materials: &Option<MtlFile>, nodes: &[u16]) -> Vec<bool> {
+/// Whether each face of `mesh` is a lamp that the decal offset lifts. `nodes`: the
+/// object of each face; `places`: the place of each object in the asset, `None` for one
+/// space. Relief, and a cover of a lamp that blends, count only in the object of the
+/// lamp. A mark with its own surface, and a cover of an opaque lamp, count in each.
+pub(super) fn lifted_lamps(
+    mesh: &Mesh,
+    materials: &Option<MtlFile>,
+    nodes: &[u16],
+    places: Option<&[Option<DAffine3>]>,
+) -> Vec<bool> {
     let layers = face_values(mesh, materials, Layer::Other, layer);
     let mut lifted = vec![false; layers.len()];
-    if !layers.contains(&Layer::Lamp) || !layers.contains(&Layer::Relief) {
+    let has = |wanted: Layer| layers.contains(&wanted);
+    // What a lamp of this layer goes up with.
+    let goes_with = |lamp: Layer, under: Layer| under == Layer::Mark || lamp == Layer::Lamp && under == Layer::Relief;
+    if ![Layer::Lamp, Layer::SolidLamp].iter().any(|&lamp| has(lamp) && [Layer::Relief, Layer::Mark].iter().any(|&under| has(under) && goes_with(lamp, under))) {
         return lifted;
     }
-    let faces_of = |wanted: &[Layer]| (0..layers.len()).filter(|&face| wanted.contains(&layers[face])).collect::<Vec<_>>();
-    let lamps = faces_of(&[Layer::Lamp])
-        .into_iter()
-        .map(|face| DecalFace { face, material: LAMP_SHEET, node: nodes[face], plain: false })
+    // The faces of some layers that have a place, with their corners in the asset.
+    let placed = |wanted: &[Layer]| {
+        (0..layers.len())
+            .filter(|&face| wanted.contains(&layers[face]))
+            .filter_map(|face| Some((face, placed_corners(mesh, face, nodes[face], places)?)))
+            .unzip::<_, _, Vec<_>, Vec<_>>()
+    };
+    let (lamp_faces, triangles) = placed(&[Layer::Lamp, Layer::SolidLamp]);
+    let lamps = lamp_faces
+        .iter()
+        .map(|&face| DecalFace { face, material: LAMP_SHEET - usize::from(layers[face] == Layer::SolidLamp), node: nodes[face], plain: false })
         .collect::<Vec<_>>();
-    let triangles = lamps.iter().map(|lamp| corners(mesh, lamp.face)).collect::<Vec<_>>();
     let sheet_of = sheets(&lamps, &triangles);
-    let reliefs = faces_of(&[Layer::Relief]);
-    let relief_triangles = reliefs.iter().map(|&face| corners(mesh, face)).collect::<Vec<_>>();
-    let tree = TriangleTree::new(relief_triangles.clone());
+    let (unders, under_triangles) = placed(&[Layer::Relief, Layer::Mark]);
+    let tree = TriangleTree::new(under_triangles.clone());
 
-    let mut over_relief = HashSet::new();
+    let mut over_decal = HashSet::new();
     for ((lamp, triangle), &sheet) in lamps.iter().zip(&triangles).zip(&sheet_of) {
         let edge = |pick: fn(f64, f64) -> f64, margin: f64| {
             [0, 1, 2].map(|axis| pick(pick(triangle[0][axis], triangle[1][axis]), triangle[2][axis]) + margin)
         };
         for index in tree.overlapping(edge(f64::min, -LARGE_HULL_DECAL_LIFT), edge(f64::max, LARGE_HULL_DECAL_LIFT)) {
-            // The largest height of the relief over the lamp.
-            let relief = &relief_triangles[index];
-            if nodes[reliefs[index]] == lamp.node
-                && gap_range(triangle, relief, MIN_FACING).is_some_and(|(_, high)| high <= TOUCH_GAP && high > -LARGE_HULL_DECAL_LIFT)
+            let under = unders[index];
+            // The largest height of the decal over the lamp.
+            if goes_with(layers[lamp.face], layers[under])
+                && (nodes[under] == lamp.node || layers[under] == Layer::Mark)
+                && gap_range(triangle, &under_triangles[index], MIN_FACING)
+                    .is_some_and(|(_, high)| high <= TOUCH_GAP && high > -LARGE_HULL_DECAL_LIFT)
             {
-                over_relief.insert(sheet);
+                over_decal.insert(sheet);
             }
         }
     }
-    if over_relief.is_empty() {
+    if over_decal.is_empty() {
         return lifted;
     }
-    let cover_faces = faces_of(&[Layer::Cover]);
-    let covers = cover_faces.iter().map(|&face| corners(mesh, face)).collect::<Vec<_>>();
+    let (cover_faces, covers) = placed(&[Layer::Cover, Layer::SolidLamp]);
     let covered = covered_sheets(
         triangles.iter().copied().zip(sheet_of.iter().copied()),
         &TriangleTree::new(covers.clone()),
         &covers,
         |_| LARGE_HULL_DECAL_LIFT,
         MIN_FACING,
-        |lamp, cover| nodes[cover_faces[cover]] == lamps[lamp].node,
+        |lamp, cover| {
+            let (lamp, cover) = (lamps[lamp].face, cover_faces[cover]);
+            match layers[lamp] {
+                Layer::SolidLamp => layers[cover] == Layer::Cover,
+                _ => nodes[cover] == nodes[lamp],
+            }
+        },
     );
     for (lamp, sheet) in lamps.iter().zip(&sheet_of) {
-        lifted[lamp.face] = over_relief.contains(sheet) && !covered.contains(sheet);
+        lifted[lamp.face] = over_decal.contains(sheet) && !covered.contains(sheet);
     }
     lifted
 }

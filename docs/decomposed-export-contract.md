@@ -592,6 +592,12 @@ or more of it (WOR-3768; before, over any of it), the
 whole connected card is in the decal group below with weight 1, and a decal in its plane
 goes one step down. The relief then stays under it, as authored.
 
+**Opaque lights over a mark** (WOR-3831): a `MeshDecal` with `DISABLE_ALPHA_BLEND` draws its
+own opaque surface. Where an opaque `Illum` that glows lies less than 5 mm over such a mark, of
+any object of the asset, the whole connected light is in the decal group with weight 1 too, so
+the lifted mark does not hide it. It keeps its place where another surface of any object lies
+within 5 mm over a quarter or more of it. A light that blends goes up with such a mark as well.
+
 **Lamps under relief** (WOR-3768): the game draws such a card also over relief that crosses
 it or lies above it. The exported card is therefore moved along its normals, as a whole, to
 0.1 mm over the highest relief of the same object above it. Its position then differs from the
@@ -1103,7 +1109,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 16): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 17): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1125,10 +1131,12 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   beside it, gave relief on a light a copy that did not look like it, and missed a border that
   crosses a face just at a corner of it (WOR-3643); value 14 one where a light that
   blends did not count, and was not lifted with the relief under it (WOR-3725);
-  value 15 one where such a light was not moved over the relief above it (WOR-3768).
+  value 15 one where such a light was not moved over the relief above it (WOR-3768);
+  value 16 one where an opaque light was not lifted with a mark under it that draws its
+  own surface, and such a mark counted as relief (WOR-3831).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 16, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 17, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
@@ -1729,7 +1737,8 @@ opaque with alpha 1 (WOR-2133).
   path. POM without structural colour/stencil/tint controls selects relief.
   Otherwise DIFFUSE_MAP with TexSlot1 selects the colour-sheet path; ambiguous
   combinations remain unknown. Classification follows the Blender control-only
-  POM exclusions, including DECAL_OPACITY_MAP and slots 5–8, but a tint mask in
+  POM exclusions, including DECAL_OPACITY_MAP, slots 5–8 and `DISABLE_ALPHA_BLEND`
+  (the game then writes the decal's own surface, WOR-3826), but a tint mask in
   `TexSlot6` does not exclude a material with `MtlFlags` bit `0x20000000` (WOR-3402).
 - `slots`: only present inputs, referenced by their original `TexSlotN` names:
   `coverage`, `base_color` (colour sheets), `normal_gloss`, `height`, `breakup`,

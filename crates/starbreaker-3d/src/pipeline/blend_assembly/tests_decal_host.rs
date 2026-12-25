@@ -1079,7 +1079,7 @@ fn a_light_that_blends_is_lifted_with_the_relief_under_it() {
         mesh.positions[7..10].iter_mut().for_each(|position| position[2] = glass);
         let mut materials = light_mtl(attributes);
         materials.as_mut().unwrap().materials[3].opacity = opacity;
-        let lamps = super::lamp_lift::lifted_lamps(&mesh, &materials, &nodes);
+        let lamps = super::lamp_lift::lifted_lamps(&mesh, &materials, &nodes, None);
         assert_eq!(lamps[..4], [false; 4], "only the light");
         lamps[4]
     };
@@ -1093,6 +1093,36 @@ fn a_light_that_blends_is_lifted_with_the_relief_under_it() {
     assert!(!lifted([0.0103; 3], 0.005, 1.0, GLOW, [0; 5]), "an opaque light");
     assert!(!lifted([0.0103; 3], 0.005, 0.19, r#"Shader="Illum""#, [0; 5]), "no glow");
     assert!(!lifted([0.0103; 3], 0.005, 0.19, GLOW, [0, 0, 0, 0, 1]), "relief of another object");
+}
+
+/// WOR-3831: the four red lights of the Tyilui are opaque and lie just over the metal
+/// caps of another object. A cap draws its own surface, so the lights go up with it.
+#[test]
+fn an_opaque_light_is_lifted_with_the_mark_under_it() {
+    // The mark lies at 0.01. The light sits 5 m along x in its own node, which stands at
+    // `x`; `cover`: the height of another surface over the mark, in the node of the mark.
+    let lifted = |mark: &str, z: f32, x: f32, cover: f32| {
+        let (mut mesh, _) = colour_decal_scene([z; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.positions[10..].iter_mut().for_each(|position| position[0] += 5.0);
+        mesh.positions[7..10].iter_mut().for_each(|position| position[2] = cover);
+        let xml = format!(
+            r#"<Material><SubMaterials><Material Name="host" Shader="HardSurface" Opacity="1"/><Material Name="mark" Shader="MeshDecal" Opacity="1" StringGenMask="{mark}"/><Material Name="cover" Shader="HardSurface" Opacity="1"/><Material Name="light" Opacity="1" {GLOW}/></SubMaterials></Material>"#
+        );
+        let materials = Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap());
+        let nmc = NodeMeshCombo { nodes: vec![node(None, 2.0), node(Some(0), x)], material_indices: vec![0, 0] };
+        let places = super::decal_paint::node_places(&nmc);
+        let lamps = super::lamp_lift::lifted_lamps(&mesh, &materials, &[0, 0, 0, 0, 1], Some(&places));
+        assert_eq!(lamps[..4], [false; 4], "only the light");
+        lamps[4]
+    };
+    const OWN_SURFACE: &str = "%PARALLAX_OCCLUSION_MAPPING%DISABLE_ALPHA_BLEND";
+    assert!(lifted(OWN_SURFACE, 0.0102, -5.0, 0.0), "0.2 mm over the mark");
+    assert!(lifted(OWN_SURFACE, 0.0112, -5.0, 0.0), "1.2 mm over the mark");
+    assert!(!lifted(OWN_SURFACE, 0.0102, 0.0, 0.0), "beside the mark");
+    assert!(!lifted(OWN_SURFACE, 0.0098, -5.0, 0.0), "under the mark");
+    assert!(!lifted(OWN_SURFACE, 0.016, -5.0, 0.0), "further than the lift");
+    assert!(!lifted(OWN_SURFACE, 0.0102, -5.0, 0.013), "a surface over it, within the lift");
+    assert!(!lifted(POM, 0.0102, -5.0, 0.0), "relief multiplies over the light");
 }
 
 /// WOR-3768: the game draws a glow card over relief that crosses it or lies over
@@ -1148,7 +1178,7 @@ fn a_light_with_only_a_corner_under_a_surface_is_raised_and_lifted() {
         materials.as_mut().unwrap().materials[3].opacity = 0.19;
         super::lamp_raise::raise_lamps(&mut mesh, &materials, None);
         let up = mesh.positions[10][2] > 0.01;
-        assert_eq!(super::lamp_lift::lifted_lamps(&mesh, &materials, &[0; 5])[4], up, "both rules agree");
+        assert_eq!(super::lamp_lift::lifted_lamps(&mesh, &materials, &[0; 5], None)[4], up, "both rules agree");
         up
     };
     assert!(moves(0.22), "10 % of the light");

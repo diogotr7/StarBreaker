@@ -1360,7 +1360,9 @@ pub fn write_decomposed_export_blend(
                 } else {
                     vec![0; mesh_entry.mesh.indices.len() / 3]
                 };
-                let lamps = lamp_lift::lifted_lamps(&mesh_entry.mesh, &mesh_entry.materials, &nodes);
+                let places = mesh_entry.nmc.as_ref().filter(|_| node_objects).map(decal_paint::node_places);
+                let lamps =
+                    lamp_lift::lifted_lamps(&mesh_entry.mesh, &mesh_entry.materials, &nodes, places.as_deref());
                 let lamps = (0..lamps.len()).filter(|&face| lamps[face]).collect::<Vec<_>>();
                 decal_face_indices.extend(&lamps);
 
