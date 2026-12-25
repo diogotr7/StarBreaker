@@ -25,6 +25,7 @@ use super::decal_host::{face_values, plane_barycentric};
 use super::decal_host_lookup::{is_colour_decal, surface_at};
 use super::decal_host_split::face_nodes;
 use super::decal_host_polygon::{add, cross, dot, face_size, length, newell_normal, scale, sub, Vec3};
+use super::decal_sheets::corners;
 use super::lamp_lift::lifted_lamps;
 use super::nearest_triangle::TriangleTree;
 use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
@@ -289,6 +290,20 @@ pub(super) fn node_places(nmc: &NodeMeshCombo) -> Vec<Option<DAffine3>> {
     crate::nmc_world_matrices(&nmc.nodes).into_iter().map(|rows| rows.map(place)).collect()
 }
 
+/// The corners of `face` in the space of the asset: `node` stands at its entry of
+/// `places` ([`node_places`]), `None` for a mesh in one space. `None` without a place.
+pub(super) fn placed_corners(mesh: &Mesh, face: usize, node: u16, places: Option<&[Option<DAffine3>]>) -> Option<[Vec3; 3]> {
+    let points = corners(mesh, face);
+    let Some(places) = places else { return Some(points) };
+    let place = places.get(node as usize).copied().flatten()?;
+    let mut points = points.map(|point| place.transform_point3(point.into()).into());
+    // A mirror turns the winding round.
+    if place.matrix3.determinant() < 0.0 {
+        points.swap(1, 2);
+    }
+    Some(points)
+}
+
 /// The markings and lights ([`is_cover`]) of a mesh asset by NMC node, each in
 /// the space of its node, and the place of each node in the asset.
 pub(super) struct NodeCovers<'a> {
@@ -300,12 +315,13 @@ impl<'a> NodeCovers<'a> {
     pub fn new(mesh: &Mesh, materials: &'a Option<MtlFile>, nmc: &NodeMeshCombo) -> Self {
         let subs = face_values(mesh, materials, None, Some);
         let nodes = face_nodes(mesh);
-        let lamps = lifted_lamps(mesh, materials, &nodes);
+        let places = node_places(nmc);
+        let lamps = lifted_lamps(mesh, materials, &nodes, Some(&places));
         let covers = (0..subs.len())
             .filter(|&face| subs[face].is_some_and(is_cover))
             .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face, &lamps)))
             .collect();
-        Self { covers, places: node_places(nmc) }
+        Self { covers, places }
     }
 
     /// The covers of the other nodes that meet the box `min..max` of `node`, in its space.
@@ -356,8 +372,9 @@ pub(super) fn faces_over_paint(
     if relief.is_empty() {
         return over_paint;
     }
-    // `mesh` is one object.
-    let lamps = lifted_lamps(mesh, materials, &vec![0; subs.len()]);
+    // `mesh` is one object. An opaque light over a mark of another object counts as not
+    // lifted here; the relief over it then takes no host, which hides nothing.
+    let lamps = lifted_lamps(mesh, materials, &vec![0; subs.len()], None);
     let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face, &lamps);
     let mut markings = faces_where(&is_cover).into_iter().map(triangle).collect::<Vec<_>>();
     if let Some((covers, node)) = nodes {
@@ -449,8 +466,8 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// one half, so a wide faint part cannot thin out what a strong part hides.
 ///
 /// The decal offset does not lift a light that is no decal, so it must lie over
-/// the host; a glow card with relief under it is lifted as a decal is
-/// ([`lifted_lamps`]). A light that is the host itself is not hidden: the copy
+/// the host; a glow card with relief under it, or a light with a mark under it that
+/// draws its own surface, is lifted as a decal is ([`lifted_lamps`]). A light that is the host itself is not hidden: the copy
 /// glows too.
 ///
 /// The host may lie over a marking by less than

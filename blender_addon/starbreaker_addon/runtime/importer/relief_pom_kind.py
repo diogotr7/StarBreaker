@@ -121,7 +121,9 @@ def illum_pom_payload_is_relief_only(payload: dict[str, Any]) -> bool:
 def mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
     """True for a MeshDecal POM that only darkens and dents its host surface: it has none of the
     decal, stencil or tint signals of a visible decal. A tint mask in TexSlot6 is no such signal
-    when ``MtlFlags`` has the relief bit: the gun gimbals' ``Decal_POM`` (WOR-3325)."""
+    when ``MtlFlags`` has the relief bit: the gun gimbals' ``Decal_POM`` (WOR-3325).
+    ``DISABLE_ALPHA_BLEND`` is one: the game does not blend the decal into the G-buffer of its
+    host, it writes the decal's own surface (WOR-1400, WOR-3826)."""
     if str(payload.get("shader_family", "")).strip() != "MeshDecal":
         return False
     flags = payload.get("decoded_feature_flags") or {}
@@ -130,7 +132,7 @@ def mesh_decal_pom_payload_is_control_only(payload: dict[str, Any]) -> bool:
     if bool(flags.get("has_decal")) or bool(flags.get("has_stencil_map")):
         return False
     tokens = _tokens(payload)
-    if tokens & {"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP"}:
+    if tokens & {"DECAL", "STENCIL_MAP", "DECAL_OPACITY_MAP", "DISABLE_ALPHA_BLEND"}:
         return False
     visible_slots = {"texslot5", "texslot6", "texslot7", "texslot8"}
     if _mtl_flags(payload) & MTL_FLAG_RELIEF_DECAL:

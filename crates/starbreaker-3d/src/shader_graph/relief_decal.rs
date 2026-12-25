@@ -9,6 +9,7 @@
 //! - [`is_relief_multiply`]: the decals that the add-on draws as a multiply
 //!   (the two rules of its `relief_pom_kind.py`), also for the decal host split.
 //! - [`mesh_decal_is_relief`]: the `MeshDecal` rule, also for the sidecar's `decal.kind`.
+//! - [`draws_own_surface`]: a `MeshDecal` that the game does not blend, so no relief.
 //! - [`own_opacity`]: the `alpha` of the graph of such a decal.
 
 use starbreaker_shadergraph::graph::NodeId;
@@ -36,7 +37,8 @@ fn has_relief_bit(sub: &SubMaterial) -> bool {
 
 /// True for a `MeshDecal` POM with no decal, stencil or tint signal: the
 /// add-on's `mesh_decal_pom_payload_is_control_only`. A tint mask in `TexSlot6`
-/// is no such signal with the relief bit (WOR-3325).
+/// is no such signal with the relief bit (WOR-3325). One that [`draws_own_surface`]
+/// is a visible decal (WOR-3826).
 pub(crate) fn mesh_decal_is_relief(sub: &SubMaterial) -> bool {
     let colour_slots: &[&str] = if has_relief_bit(sub) {
         &["TexSlot5", "TexSlot7", "TexSlot8"]
@@ -49,8 +51,16 @@ pub(crate) fn mesh_decal_is_relief(sub: &SubMaterial) -> bool {
         && !mask.has_decal
         && !mask.has_stencil_map
         && !mask.tokens.iter().any(|token| token.eq_ignore_ascii_case("DECAL_OPACITY_MAP"))
+        && !draws_own_surface(sub)
         && !has_colour_art(sub)
         && !sub.texture_slots.iter().any(|texture| colour_slots.iter().any(|slot| texture.slot.eq_ignore_ascii_case(slot)))
+}
+
+/// True for a `MeshDecal` with `DISABLE_ALPHA_BLEND`: the game does not blend it into
+/// the G-buffer of its host, it writes the decal's own surface (WOR-1400, WOR-3826).
+pub(crate) fn draws_own_surface(sub: &SubMaterial) -> bool {
+    sub.shader_family() == ShaderFamily::MeshDecal
+        && sub.decoded_string_gen_mask().tokens.iter().any(|token| token.eq_ignore_ascii_case("DISABLE_ALPHA_BLEND"))
 }
 
 /// The add-on's `illum_pom_payload_is_relief_only`, without the flag bit.
@@ -119,6 +129,7 @@ mod tests {
         assert!(!is_relief_multiply(&mesh("", "%DIFFUSE_MAP", "")), "no parallax");
         assert!(!is_relief_multiply(&mesh("", POM, TINT)), "a tint mask");
         assert!(is_relief_multiply(&mesh(BIT, POM, TINT)), "a tint mask with the relief bit");
+        assert!(!is_relief_multiply(&mesh("", &format!("{POM}%DISABLE_ALPHA_BLEND"), "")), "its own surface (WOR-3826)");
         assert!(!is_relief_multiply(&material(r#"Shader="HardSurface""#, SHEET)));
     }
 

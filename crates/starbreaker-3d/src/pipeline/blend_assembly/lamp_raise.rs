@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use super::decal_host::face_values;
 use super::decal_host_polygon::{add, cross, dot, face_size, length, scale, sub, Vec3};
 use super::decal_host_split::face_nodes;
-use super::decal_paint::node_places;
+use super::decal_paint::{node_places, placed_corners};
 use super::decal_sheets::{corners, gap_range, sheets, DecalFace, SHEET_STEP_WEIGHT, TOUCH_GAP};
 use super::lamp_lift::{covered_sheets, layer, Layer, LAMP_SHEET};
 use super::nearest_triangle::TriangleTree;
@@ -47,13 +47,13 @@ const ANY_FACING: f64 = 0.0;
 /// the lamps of its own object; a surface in the way counts from every object.
 pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Option<&NodeMeshCombo>) {
     let layers = face_values(mesh, materials, Layer::Other, layer);
-    if !layers.contains(&Layer::Lamp) || !layers.contains(&Layer::Relief) {
+    if !layers.contains(&Layer::Lamp) || !(layers.contains(&Layer::Relief) || layers.contains(&Layer::Mark)) {
         return;
     }
     let layers = layers.as_slice();
     let nodes = if nmc.is_some() { face_nodes(mesh) } else { vec![0; layers.len()] };
-    let faces_of = |wanted: Layer| (0..layers.len()).filter(move |&face| layers[face] == wanted);
-    let lamps = faces_of(Layer::Lamp)
+    let faces_of = |wanted: &'static [Layer]| (0..layers.len()).filter(move |&face| wanted.contains(&layers[face]));
+    let lamps = faces_of(&[Layer::Lamp])
         .map(|face| DecalFace { face, material: LAMP_SHEET, node: nodes[face], plain: false })
         .collect::<Vec<_>>();
     let triangles = lamps.iter().map(|lamp| corners(mesh, lamp.face)).collect::<Vec<_>>();
@@ -62,7 +62,7 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
     // How far each sheet must go up.
     let mut ways: HashMap<usize, f64> = HashMap::new();
     let tree = TriangleTree::new(triangles.clone());
-    for face in faces_of(Layer::Relief) {
+    for face in faces_of(&[Layer::Relief, Layer::Mark]) {
         let relief = corners(mesh, face);
         // As far as a relief looks for its host.
         let reach = face_size(&relief);
@@ -94,18 +94,8 @@ pub(super) fn raise_lamps(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Opt
 
     // A surface in the way, in the space of the asset.
     let places = nmc.map(node_places);
-    let placed = |face: usize| {
-        let points = corners(mesh, face);
-        let Some(places) = &places else { return Some(points) };
-        let place = places.get(nodes[face] as usize).copied().flatten()?;
-        let mut points = points.map(|point| place.transform_point3(point.into()).into());
-        // A mirror turns the winding round.
-        if place.matrix3.determinant() < 0.0 {
-            points.swap(1, 2);
-        }
-        Some(points)
-    };
-    let covers = faces_of(Layer::Cover).filter_map(placed).collect::<Vec<[Vec3; 3]>>();
+    let placed = |face: usize| placed_corners(mesh, face, nodes[face], places.as_deref());
+    let covers = faces_of(&[Layer::Cover, Layer::SolidLamp]).filter_map(placed).collect::<Vec<[Vec3; 3]>>();
     let raised = lamps.iter().zip(&sheet_of).filter(|(_, sheet)| ways.contains_key(sheet));
     let mut kept = covered_sheets(
         raised.filter_map(|(lamp, &sheet)| Some((placed(lamp.face)?, sheet))),
