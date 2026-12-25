@@ -1,24 +1,17 @@
 //! The mesh attributes of a graph, in the game's convention: [`Body::attribute`].
 //!
 //! The port of the `_attribute_*` functions in `importer/graph_emit.py`, which has the
-//! reasons. Each one is made one time in a group. The mesh steps and the pixel
-//! derivatives are not here yet: `refusal` stops them.
+//! reasons. Each one is made one time in a group.
 
 use starbreaker_blend::node_tree::{SocketRef, SocketValue};
 use starbreaker_shadergraph::MeshAttribute;
 
-use super::{uv_layer, Body, Operand, Setting, V_FLIP};
+use super::{number, uv_layer, Body, Setting, CAMERA, GEOMETRY, V_FLIP};
 use crate::builder::Constant;
 
 /// The exporter writes the mesh colour with this name.
 const COLOR_ATTRIBUTE: &str = "Color";
-const GEOMETRY: &str = "ShaderNodeNewGeometry";
-const CAMERA: &str = "ShaderNodeCameraData";
 const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
-
-fn number(value: f64) -> Operand {
-    Operand::Constant(Constant::Float(value))
-}
 
 impl Body<'_, '_> {
     pub(super) fn attribute(&mut self, attribute: MeshAttribute) -> SocketRef {
@@ -43,18 +36,15 @@ impl Body<'_, '_> {
                 let backfacing = self.shared_output(GEOMETRY, "Backfacing");
                 self.math("SUBTRACT", &[number(1.0), backfacing.into()], "Front Facing")
             }
-            step => unreachable!("`refusal` does not let {step:?} through"),
+            MeshAttribute::UvPixelX => self.uv_pixel(0),
+            MeshAttribute::UvPixelY => self.uv_pixel(1),
+            step => self.step(step),
         };
         self.attributes.push((attribute, socket));
         socket
     }
 
-    fn shared_output(&mut self, idname: &'static str, identifier: &str) -> SocketRef {
-        let node = self.once(idname);
-        self.builder.output(node, identifier)
-    }
-
-    fn tangent(&mut self) -> SocketRef {
+    pub(super) fn tangent(&mut self) -> SocketRef {
         let node = self.builder.add("ShaderNodeTangent");
         self.builder.set(node, "direction_type", Setting::Text("UV_MAP"));
         self.builder.set(node, "uv_map", Setting::Text(uv_layer(MeshAttribute::Uv)));
@@ -67,15 +57,21 @@ impl Body<'_, '_> {
         self.scaled_by_facing(normal, -2.0, 1.0, "Mesh Normal")
     }
 
-    /// Minus Blender's bitangent, which a Normal Map node gives for the colour (0.5, 1, 0.5).
+    /// The stored bitangent points along rising V of the game's UV: minus Blender's.
     fn bitangent(&mut self) -> SocketRef {
+        let bitangent = self.blender_bitangent();
+        self.scaled_by_facing(bitangent, 2.0, -1.0, "Bitangent")
+    }
+
+    /// Blender's bitangent with its sign: a Normal Map node with the colour (0.5, 1, 0.5).
+    pub(super) fn blender_bitangent(&mut self) -> SocketRef {
         let node = self.builder.add("ShaderNodeNormalMap");
         self.builder.set(node, "space", Setting::Text("TANGENT"));
         self.builder.set(node, "uv_map", Setting::Text(uv_layer(MeshAttribute::Uv)));
         let (strength, color) = (self.builder.input(node, "Strength"), self.builder.input(node, "Color"));
         self.builder.set_input(strength, Constant::Float(1.0));
         self.builder.tree.set_input(color, SocketValue::Color([0.5, 1.0, 0.5, 1.0])).expect("the colour of a Normal Map node");
-        self.scaled_by_facing((node, 0), 2.0, -1.0, "Bitangent")
+        (node, 0)
     }
 
     /// `vector * (backfacing * scale + offset)`.

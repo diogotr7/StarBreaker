@@ -1,0 +1,613 @@
+[
+ {
+  "name": "a full colour",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    }
+   ],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "input": "Specular"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "print": true
+ },
+ {
+  "name": "a full colour of cloth",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    }
+   ],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "cloth",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "input": "Specular"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "print": true
+ },
+ {
+  "name": "a full colour with a coat",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    }
+   ],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "clear_coat",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "input": "Specular"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "print": true
+ },
+ {
+  "name": "a full colour of skin",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    }
+   ],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "skin",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "input": "Specular"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "print": false
+ },
+ {
+  "name": "a metal",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    }
+   ],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "input": "Specular"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    0.8,
+    0.3
+   ]
+  },
+  "print": false
+ },
+ {
+  "name": "one full colour of two",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    },
+    {
+     "name": "Wear Specular",
+     "class": "parameter",
+     "type": "vector"
+    },
+    {
+     "name": "Amount",
+     "class": "parameter",
+     "type": "float"
+    }
+   ],
+   "regions": [],
+   "ops": [
+    {
+     "id": "f0",
+     "op": "vmix",
+     "args": [
+      {
+       "input": "Specular"
+      },
+      {
+       "input": "Wear Specular"
+      },
+      {
+       "input": "Amount"
+      }
+     ]
+    }
+   ],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "op": "f0"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    0.8,
+    0.3
+   ],
+   "Wear Specular": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Amount": 1.0
+  },
+  "print": true
+ },
+ {
+  "name": "a full number is no colour",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    },
+    {
+     "name": "Wear Specular",
+     "class": "parameter",
+     "type": "vector"
+    },
+    {
+     "name": "Amount",
+     "class": "parameter",
+     "type": "float"
+    }
+   ],
+   "regions": [],
+   "ops": [
+    {
+     "id": "f0",
+     "op": "vmix",
+     "args": [
+      {
+       "input": "Specular"
+      },
+      {
+       "input": "Wear Specular"
+      },
+      {
+       "input": "Amount"
+      }
+     ]
+    }
+   ],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "op": "f0"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    0.8,
+    0.3
+   ],
+   "Wear Specular": [
+    1.0,
+    0.8,
+    0.3
+   ],
+   "Amount": 1.0
+  },
+  "print": false
+ },
+ {
+  "name": "a texture on the way",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [
+    {
+     "name": "Specular",
+     "class": "parameter",
+     "type": "vector"
+    },
+    {
+     "name": "Mask",
+     "class": "texture",
+     "encoding": "linear"
+    }
+   ],
+   "regions": [],
+   "ops": [
+    {
+     "id": "read",
+     "op": "sample",
+     "args": [
+      [
+       0.5,
+       0.5,
+       0.0
+      ]
+     ],
+     "texture": "Mask"
+    },
+    {
+     "id": "f0",
+     "op": "vmul",
+     "args": [
+      {
+       "input": "Specular"
+      },
+      {
+       "op": "read",
+       "output": "color"
+      }
+     ]
+    }
+   ],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "op": "f0"
+    }
+   }
+  },
+  "values": {
+   "Specular": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "print": false
+ },
+ {
+  "name": "a full constant",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "values": {},
+  "print": true
+ },
+ {
+  "name": "a constant of one number",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": 1.0
+   }
+  },
+  "values": {},
+  "print": true
+ },
+ {
+  "name": "numbers in an operation",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [],
+   "regions": [],
+   "ops": [
+    {
+     "id": "f0",
+     "op": "combine",
+     "args": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    }
+   ],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": {
+     "op": "f0"
+    }
+   }
+  },
+  "values": {},
+  "print": false
+ },
+ {
+  "name": "just below full",
+  "graph": {
+   "contract_version": 13,
+   "source": {
+    "spirv_hash": "synthetic-0000",
+    "translator_version": "synthetic"
+   },
+   "family": "Synthetic",
+   "variant_key": "print",
+   "inputs": [],
+   "regions": [],
+   "ops": [],
+   "outputs": {
+    "lighting_type": "standard",
+    "albedo": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "smoothness": 0.5,
+    "reflectance": [
+     0.99,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "values": {},
+  "print": false
+ }
+]

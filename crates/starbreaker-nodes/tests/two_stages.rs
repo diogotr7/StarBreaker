@@ -148,11 +148,35 @@ fn a_graph_that_needs_a_later_step_is_refused() {
     };
     let refused = |change: &dyn Fn(&mut Value)| refusal(&changed(change)).expect("the graph is refused");
     let palette = json!({"name": "Primary", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
-    assert_eq!(refused(&|graph| graph["inputs"].as_array_mut().unwrap().push(palette.clone())), "input `Primary`");
-    assert_eq!(refused(&|graph| graph["inputs"][4]["name"] = "Instance Glow".into()), "input `Instance Glow`");
-    assert_eq!(refused(&|graph| graph["outputs"]["emission"] = json!([1.0, 1.0, 1.0])), "output `emission`");
-    let print = refused(&|graph| graph["outputs"]["reflectance"] = json!([1.0, 1.0, 1.0]));
-    assert!(print.contains("print"), "{print}");
+    let add = |graph: &mut Value, input: &Value| graph["inputs"].as_array_mut().unwrap().push(input.clone());
+    assert_eq!(refused(&|graph| add(graph, &palette)), "palette: input `Primary`");
+    let glow = json!({"name": "Instance Glow", "class": "parameter", "type": "vector"});
+    assert_eq!(refused(&|graph| add(graph, &glow)), "glow: input `Instance Glow`");
+    assert_eq!(refused(&|graph| graph["outputs"]["emission"] = json!([1.0, 1.0, 1.0])), "glow: output `emission`");
+    let mip = json!({"id": "mip", "op": "sample_level", "args": [{"input": "uv"}, 2.0], "texture": "Mask"});
+    assert_eq!(refused(&|graph| graph["ops"].as_array_mut().unwrap().push(mip.clone())), "mip images: read `mip`");
+    let view = json!({"name": "Fog", "class": "view", "type": "float"});
+    assert_eq!(refused(&|graph| add(graph, &view)), "view input `Fog` has no source");
+    assert_eq!(refused(&|graph| graph["outputs"]["albedo"] = Value::Null), "lighting type Standard needs the output `albedo`");
+}
+
+/// The dielectric rule of a flat white print is in a lighting group of its own.
+#[test]
+fn a_full_reflectance_takes_the_lighting_group_of_a_print() {
+    let mut value = serde_json::to_value(graph()).unwrap();
+    value["outputs"]["reflectance"] = json!([1.0, 1.0, 1.0]);
+    let print = serde_json::from_value::<ShaderGraph>(value).unwrap();
+    assert_eq!(refusal(&print), None);
+    let lighting_groups = |graph: &ShaderGraph| {
+        let (values, textures, mut library) = (values(), textures(), Library::default());
+        library.material_tree(
+            &mut PtrAlloc::new(0x1000), graph, MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false },
+        );
+        let names = library.groups().iter().map(|group| group.name().to_string());
+        names.filter(|name| name.starts_with("SB To Principled")).collect::<Vec<_>>()
+    };
+    assert_eq!(lighting_groups(&graph()), ["SB To Principled Standard"]);
+    assert_eq!(lighting_groups(&print), ["SB To Principled Standard Print"]);
 }
 
 #[test]

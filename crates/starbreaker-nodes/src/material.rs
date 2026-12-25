@@ -16,13 +16,12 @@ use crate::emit::{label, stage_groups, uv_layer};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::plan::{plan_graph, Source};
+use crate::print::is_print;
 
 /// The input that the scene's wear slider sets, by its name in the exporter's binding table.
 pub const INSTANCE_WEAR: &str = "Instance Wear";
-/// The lighting types whose surface values are those of the standard surface.
-pub const SURFACE_LIGHTING: [LightingType; 6] = [
-    LightingType::Standard, LightingType::Skin, LightingType::Eye, LightingType::Hair, LightingType::Cloth, LightingType::ClearCoat,
-];
+/// The label of the lighting node of a [`compatibility_class`].
+const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
 const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
 const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
 
@@ -39,8 +38,15 @@ pub struct MaterialInputs<'a> {
     pub cull_back: bool,
 }
 
+/// Why a graph of this type is no translation of the game's shader (`COMPAT_LIGHTING_TYPES` in
+/// `shader_graph_plan.py`). The material says so (`starbreaker_translated_class`).
+pub fn compatibility_class(graph: &ShaderGraph) -> Option<&'static str> {
+    let hair = graph.outputs.lighting_type == LightingType::HairLobes;
+    hair.then_some("compatibility: old Hair two-lobe, Blender hair lobes for Kajiya-Kay")
+}
+
 /// The name of the group that lights this type (`to_principled_name`).
-pub fn lighting_group_name(lighting: LightingType) -> String {
+pub fn lighting_group_name(lighting: LightingType, is_print: bool) -> String {
     let name = serde_json::to_value(lighting).expect("an enum of the contract is a text");
     let mut start = true;
     let title = name.as_str().unwrap_or_default().chars().map(|c| {
@@ -48,7 +54,7 @@ pub fn lighting_group_name(lighting: LightingType) -> String {
         start = c == '_';
         c
     });
-    format!("SB To Principled {}", title.collect::<String>())
+    format!("SB To Principled {}{}", title.collect::<String>(), if is_print { " Print" } else { "" })
 }
 
 /// True when the graph reads the wear slider.
@@ -93,7 +99,7 @@ impl Library {
     pub fn material_tree(&mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: MaterialInputs) -> NodeTree {
         let plan = plan_graph(graph);
         let groups = stage_groups(self, ptrs, graph, &plan, material.textures);
-        let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type));
+        let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));
         let cull_back = material.cull_back.then(|| self.fixed(ptrs, BACKFACE_CULL_GROUP));
 
         let mut tree = NodeTree::default();
@@ -122,6 +128,9 @@ impl Library {
             body.connect(sample.uv, (body.samples[&*sample.op.id], 0));
         }
         let lighting = body.group_node(self, lighting);
+        if compatibility_class(graph).is_some() {
+            body.builder.tree.node_mut(lighting).label = COMPATIBILITY_LABEL.into();
+        }
         for (name, source) in &plan.outputs {
             // The group has one input for each surface value: `hair_tangent` is `Hair Tangent`.
             let is_input = |socket: &str| socket.to_lowercase().replace(' ', "_") == *name;

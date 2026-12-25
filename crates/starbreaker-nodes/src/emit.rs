@@ -3,10 +3,22 @@
 //! [`stage_groups`] gives the stage groups of a variant and makes the ones that the
 //! [`Library`] does not have, with the region groups in them. [`Body`] adds the nodes of
 //! one group in the add-on's order: Blender numbers nodes of one type in the order they
-//! are made, and the numbers are in their names. `attributes` has the mesh attributes.
+//! are made, and the numbers are in their names. `attributes` has the mesh attributes, with
+//! the mesh steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and
+//! scene inputs; `operations` names the settings of the math nodes.
+//! `parity` compares all of it with what the add-on makes.
 
 mod attributes;
+mod operations;
+#[cfg(test)]
+mod parity;
+mod pixel;
+mod steps;
+mod view;
 
+pub use view::View;
+
+use operations::{math_operation, vector_operation};
 use rustc_hash::FxHashMap;
 use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue, SOCK_HIDDEN};
 use starbreaker_blend::PtrAlloc;
@@ -24,6 +36,8 @@ const V_FLIP: [[f64; 3]; 2] = [[1.0, -1.0, 1.0], [0.0, 1.0, 0.0]];
 const SIGNED: [[f64; 3]; 2] = [[2.0; 3], [-1.0; 3]];
 /// `sizeof(bNode.label)` without the NUL. Blender cuts a longer one.
 const LABEL_BYTES: usize = 63;
+const GEOMETRY: &str = "ShaderNodeNewGeometry";
+const CAMERA: &str = "ShaderNodeCameraData";
 
 /// The exporter writes the UV layers with these names.
 pub fn uv_layer(attribute: MeshAttribute) -> &'static str {
@@ -100,6 +114,10 @@ impl<'g> Emitter<'_, 'g> {
             sockets: FxHashMap::default(),
             results: FxHashMap::default(),
             attributes: Vec::new(),
+            views: Vec::new(),
+            world_steps: Vec::new(),
+            step_sign: None,
+            pixel_frame: None,
             shared: FxHashMap::default(),
         };
         fill(&mut body);
@@ -132,6 +150,10 @@ impl From<SocketRef> for Operand {
     }
 }
 
+fn number(value: f64) -> Operand {
+    Operand::Constant(Constant::Float(value))
+}
+
 /// The nodes of one group (a region or a stage) while it is made.
 struct Body<'a, 'g> {
     builder: Builder<'a>,
@@ -146,6 +168,11 @@ struct Body<'a, 'g> {
     /// (operation, result) -> socket.
     results: FxHashMap<(&'g str, Option<&'g str>), SocketRef>,
     attributes: Vec<(MeshAttribute, SocketRef)>,
+    views: Vec<(View, SocketRef)>,
+    /// The steps of the position in world axes, and the sign of the y steps.
+    world_steps: Vec<(MeshAttribute, SocketRef)>,
+    step_sign: Option<SocketRef>,
+    pixel_frame: Option<pixel::Frame>,
     /// Nodes that a group has one time, by type.
     shared: FxHashMap<&'static str, usize>,
 }
@@ -209,7 +236,11 @@ impl<'g> Body<'_, 'g> {
         if let Some(socket) = self.sockets.get(name) {
             return *socket;
         }
-        self.attribute(self.inputs[name].attribute.expect("`refusal` lets only mesh attributes through"))
+        let input = self.inputs[name];
+        match View::of(input) {
+            Some(view) => self.view(view),
+            None => self.attribute(input.attribute.expect("`refusal` lets only inputs with a source through")),
+        }
     }
 
     /// As [`Body::operand`], but a constant becomes a node (for a place that needs a link).
@@ -277,9 +308,45 @@ impl<'g> Body<'_, 'g> {
         match operation {
             "SCALE" => self.builder.use_sockets(node, &[0, 3], &[0]),
             "DOT_PRODUCT" => self.builder.use_sockets(node, &[0, 1], &[1]),
+            "LENGTH" => self.builder.use_sockets(node, &[0], &[1]),
             _ => self.builder.use_sockets(node, &[0, 1, 2][..operands], &[0]),
         }
         node
+    }
+
+    fn scaled(&mut self, vector: SocketRef, factor: SocketRef, text: &str) -> SocketRef {
+        let node = self.vector_node("SCALE", 2, text);
+        self.builder.link(vector, (node, 0));
+        self.builder.link(factor, (node, 3));
+        (node, 0)
+    }
+
+    fn dot(&mut self, a: SocketRef, b: SocketRef, text: &str) -> SocketRef {
+        let node = self.vector_node("DOT_PRODUCT", 2, text);
+        self.builder.link(a, (node, 0));
+        self.builder.link(b, (node, 1));
+        (node, 1)
+    }
+
+    /// A Vector Transform node for a direction.
+    fn transform_node(&mut self, text: &str, from: &str, to: &str) -> usize {
+        let node = self.node("ShaderNodeVectorTransform", text);
+        self.builder.set(node, "vector_type", Setting::Text("VECTOR"));
+        self.builder.set(node, "convert_from", Setting::Text(from));
+        self.builder.set(node, "convert_to", Setting::Text(to));
+        node
+    }
+
+    fn attribute_node(&mut self, text: &str, attribute_type: &str, name: &str) -> usize {
+        let node = self.node("ShaderNodeAttribute", text);
+        self.builder.set(node, "attribute_type", Setting::Text(attribute_type));
+        self.builder.set(node, "attribute_name", Setting::Text(name));
+        node
+    }
+
+    fn shared_output(&mut self, idname: &'static str, identifier: &str) -> SocketRef {
+        let node = self.once(idname);
+        self.builder.output(node, identifier)
     }
 
     /// `vector * factor + offset`.
@@ -333,6 +400,12 @@ impl<'g> Body<'_, 'g> {
         match op.op {
             OpKind::Call => return self.call(op, text),
             OpKind::Sample => return self.sample(op, text),
+            // The time is a Value node, not a part of a vector.
+            OpKind::Separate if self.reads_time_buffer(&op.args[0]) => {
+                let time = self.view(View::Time);
+                self.results.insert((&op.id, Some("x")), time);
+                return;
+            }
             _ => {}
         }
         // The node, the input of each operand and the first result.
@@ -378,6 +451,10 @@ impl<'g> Body<'_, 'g> {
         }
     }
 
+    fn reads_time_buffer(&self, arg: &Ref) -> bool {
+        matches!(arg, Ref::Input { input } if View::of(self.inputs[&**input]) == Some(View::TimeBuffer))
+    }
+
     fn call(&mut self, op: &'g Op, text: &str) {
         let (region, index) = self.regions[op.region.as_deref().expect("a call names its region")];
         let group = &self.library.groups[index];
@@ -403,52 +480,6 @@ impl<'g> Body<'_, 'g> {
         self.results.insert((&op.id, Some("color")), color);
         self.results.insert((&op.id, Some("alpha")), (node, 1));
     }
-}
-
-/// `operation` of the Math node.
-fn math_operation(op: OpKind) -> Option<&'static str> {
-    Some(match op {
-        OpKind::Add => "ADD",
-        OpKind::Sub => "SUBTRACT",
-        OpKind::Mul => "MULTIPLY",
-        OpKind::Div => "DIVIDE",
-        OpKind::Min => "MINIMUM",
-        OpKind::Max => "MAXIMUM",
-        OpKind::Pow => "POWER",
-        OpKind::Lt => "LESS_THAN",
-        OpKind::Gt => "GREATER_THAN",
-        OpKind::Sqrt => "SQRT",
-        OpKind::Abs => "ABSOLUTE",
-        OpKind::Floor => "FLOOR",
-        OpKind::Fract => "FRACT",
-        OpKind::Sin => "SINE",
-        OpKind::Cos => "COSINE",
-        OpKind::Sign => "SIGN",
-        OpKind::Compare => "COMPARE",
-        OpKind::Madd => "MULTIPLY_ADD",
-        OpKind::Frem => "MODULO",
-        OpKind::Exp => "EXPONENT",
-        OpKind::Log => "LOGARITHM",
-        _ => return None,
-    })
-}
-
-/// `operation` of the Vector Math node.
-fn vector_operation(op: OpKind) -> Option<&'static str> {
-    Some(match op {
-        OpKind::Vadd => "ADD",
-        OpKind::Vsub => "SUBTRACT",
-        OpKind::Vmul => "MULTIPLY",
-        OpKind::Vdiv => "DIVIDE",
-        OpKind::Vmin => "MINIMUM",
-        OpKind::Vmax => "MAXIMUM",
-        OpKind::Vabs => "ABSOLUTE",
-        OpKind::Vfloor => "FLOOR",
-        OpKind::Vfract => "FRACTION",
-        OpKind::Normalize => "NORMALIZE",
-        OpKind::Vmadd => "MULTIPLY_ADD",
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -477,6 +508,10 @@ pub(crate) mod tests {
             sockets: FxHashMap::default(),
             results: FxHashMap::default(),
             attributes: Vec::new(),
+            views: Vec::new(),
+            world_steps: Vec::new(),
+            step_sign: None,
+            pixel_frame: None,
             shared: FxHashMap::default(),
         };
         let node = if math { body.math_node(operation, args.len(), "") } else { body.vector_node(operation, args.len(), "") };
