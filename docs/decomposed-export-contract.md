@@ -606,7 +606,8 @@ A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 The exporter builds the material of a slot itself when it can write all of it (WOR-3709): a translated
 `HardSurface` or `Illum` surface with no decal, glow, paint colour, screen, NoDraw or POM rule. Such a
 material has the node groups, images and custom properties that the add-on gives it, and
-`starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`. The add-on
+`starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
+`starbreaker_translation_report` with the count of these materials. The add-on
 keeps these slots when it opens the file. A slot with no mark has its placeholder, and the add-on builds it.
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
 has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`). All slots of one record share one

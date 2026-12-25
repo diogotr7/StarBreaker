@@ -176,7 +176,12 @@ impl SceneMaterials {
         if self.materials.is_empty() {
             return Vec::new();
         }
-        let mut properties = vec![("starbreaker_ready".to_string(), IdPropValue::String(READY.to_string()))];
+        // The add-on adds the materials that it builds to these counts (`with_exporter_report`).
+        let report = json!({"translated": self.materials.len(), "fallbacks": [], "missing_data": {}, "missing_data_examples": {}});
+        let mut properties = vec![
+            ("starbreaker_ready".to_string(), IdPropValue::String(READY.to_string())),
+            ("starbreaker_translation_report".to_string(), IdPropValue::String(to_python_json(&report))),
+        ];
         if let Some(scope) = self.scopes.get(&None) {
             properties.push(("starbreaker_palette_scope".to_string(), IdPropValue::String(scope.clone())));
         }
