@@ -322,7 +322,7 @@ impl Sidecar {
 }
 
 impl PackageFiles<'_> {
-    fn json(&self, path: &str) -> Option<Value> {
+    pub(super) fn json(&self, path: &str) -> Option<Value> {
         match self.files.get(path) {
             Some(file) => serde_json::from_slice(&file.bytes).ok(),
             None => serde_json::from_slice(&(self.loader?)(path)?).ok(),

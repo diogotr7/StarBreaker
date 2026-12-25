@@ -601,6 +601,13 @@ goes down as a whole. No sheet is raised.
 longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
+### Engine glow on the package root of `scene.blend`
+
+A package with `controls.engine_glow` has three properties on its root (WOR-3792, additive), the ones that
+the add-on gives a ship with its engines off: `starbreaker_engine_glow_control` (the control as JSON text),
+`starbreaker_engine_glow_strength` (`default_strength`, the slider value for the next "on") and
+`starbreaker_engine_glow_on` (`false`).
+
 ### Finished materials in `scene.blend`
 
 The exporter builds the material of a slot itself when it can write all of it (WOR-3709): a translated
@@ -1364,8 +1371,10 @@ light's `active_state`; `states` sums by state name, so a state switcher can
 set the value for the state it applies. A state with `use_temperature` has
 the colour of its `temperature`, as the light does. A light without
 `glow_multiplier` adds nothing (warning), and a state without colour or
-intensity is left out. A placement that no light names has no property. The
-add-on feeds the value into the shader graph input `Instance Glow`
+intensity is left out. A placement that no light names has no property.
+`starbreaker_instance_glow_rgb` (WOR-3792, additive) is the `active` value
+again, as three doubles: an Attribute node cannot read inside a JSON text. The
+add-on feeds this value into the shader graph input `Instance Glow`
 (`docs/shader-graph-contract.md`).
 
 LIVE authors `importance` as a named enum. `importance_name` preserves that name,

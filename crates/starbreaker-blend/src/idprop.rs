@@ -61,7 +61,7 @@ pub struct IdPropBlocks {
     pub root: Vec<u8>,
     /// Every property below the root, the members of nested groups included.
     pub children: Vec<(u64, Vec<u8>)>,
-    /// Raw DATA blocks a child points at: string text and int-array values.
+    /// Raw DATA blocks a child points at: string text and array values.
     pub strings: Vec<(u64, Vec<u8>)>,
 }
 
