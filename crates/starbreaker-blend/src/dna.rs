@@ -142,15 +142,21 @@ impl Record {
         self.put(path, &["float"], &bytes)
     }
 
-    /// One number, in the type that the DNA gives the field.
+    /// One number, in the type that the DNA gives the field. Panics when the type cannot hold it.
     pub fn number(&mut self, path: &str, value: f64) -> &mut Self {
-        match self.layout.field(path).kind {
-            "float" => self.f32(path, value as f32),
-            "int" => self.i32(path, value as i32),
-            "short" => self.i16(path, value as i16),
-            "uchar" => self.put(path, &["uchar"], &[value as u8]),
-            _ => self.i8(path, value as i8),
-        }
+        let kind = self.layout.field(path).kind;
+        let (min, max) = match kind {
+            "float" => return self.f32(path, value as f32),
+            "int" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+            "short" => (i64::from(i16::MIN), i64::from(i16::MAX)),
+            "ushort" => (0, i64::from(u16::MAX)),
+            "char" | "int8_t" => (i64::from(i8::MIN), i64::from(i8::MAX)),
+            "uchar" => (0, i64::from(u8::MAX)),
+            _ => panic!("{}.{path} is {kind}, not a number", self.layout.name),
+        };
+        let whole = value as i64;
+        assert!(whole as f64 == value && (min..=max).contains(&whole), "{}.{path} is {kind}, got {value}", self.layout.name);
+        self.put(path, &[kind], &whole.to_le_bytes()[..element_size(kind)])
     }
 
     /// A NUL-terminated text in a fixed `char` array.
@@ -273,6 +279,20 @@ mod tests {
         let at = blend.offset("data[1].pos");
         assert_eq!(band.data[at..at + 4], 0.5f32.to_le_bytes());
         assert_eq!(band.data[blend.offset("tot")], 2);
+    }
+
+    #[test]
+    fn a_number_fills_an_unsigned_short() {
+        let mut mesh = Record::new("Mesh");
+        mesh.number("flag", 16640.0);
+        let at = layout("Mesh").offset("flag");
+        assert_eq!(mesh.data[at..at + 2], 16640u16.to_le_bytes());
+    }
+
+    #[test]
+    #[should_panic(expected = "Mesh.flag is ushort, got -1")]
+    fn a_number_that_does_not_fit_panics() {
+        Record::new("Mesh").number("flag", -1.0);
     }
 
     #[test]

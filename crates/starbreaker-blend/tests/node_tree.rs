@@ -179,3 +179,56 @@ fn a_taken_node_name_gets_a_suffix_that_fits() {
     }
     assert_eq!(write(&tree), Ok(()));
 }
+
+/// Blender keeps the whole name in the interface of a group and cuts it on each node.
+#[test]
+fn a_long_socket_name_is_cut_on_the_nodes_only() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let long = format!("{}é", "x".repeat(62));
+    let mut group = NodeGroup::new(&mut ptrs, "G", &[(&long, Float(0.0))], &[]);
+    group.input_node(&mut ptrs, [0.0; 2]);
+    let mut out = starbreaker_blend::BLEND_MAGIC.to_vec();
+    group.write(&mut out).unwrap();
+    let file = BlendFile::parse(&out).unwrap();
+    let item = &of(&file, "bNodeTreeInterfaceSocket")[0];
+    assert_eq!(text(&file, at(item, "bNodeTreeInterfaceSocket", "name")), long);
+    let names: Vec<_> = of(&file, "bNodeSocket").iter().map(|s| cstr(s.data, layout("bNodeSocket").offset("name"), 64).to_owned()).collect();
+    assert_eq!(names, ["x".repeat(62), String::new()]);
+}
+
+#[test]
+fn a_removed_node_takes_its_links_and_the_others_stay() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let mut tree = NodeTree::default();
+    let [old, user, new, last] = ["old", "user", "new", "last"].map(|name| value_node(&mut tree, &mut ptrs, name));
+    tree.link(&mut ptrs, (old, 0), (user, 0));
+    tree.link(&mut ptrs, (last, 0), (old, 0));
+    tree.link(&mut ptrs, (user, 0), (last, 0));
+    tree.drive_output(&mut ptrs, (last, 0), "1", vec![]);
+    tree.redirect((old, 0), (new, 0));
+    tree.remove(old);
+    let name = |node: usize| tree.node_ref(node).name();
+    let links: Vec<_> = tree.links().map(|(from, to)| (name(from.0), name(to.0))).collect();
+    assert_eq!(links, [("new", "user"), ("user", "last")]);
+    assert_eq!(write(&tree), Ok(()), "the driver has its node");
+    let again = value_node(&mut tree, &mut ptrs, "old");
+    assert_eq!(tree.node_ref(again).name(), "old");
+}
+
+#[test]
+fn a_copied_group_shares_no_block() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let mut group = NodeGroup::new(&mut ptrs, "G", &[("In", Float(0.0))], &[("Out", Float(0.0))]);
+    let (input, output) = (group.input_node(&mut ptrs, [0.0; 2]), group.output_node(&mut ptrs, [0.0; 2]));
+    group.tree.link(&mut ptrs, (input, 0), (output, 0));
+    group.tree.drive_output(&mut ptrs, (input, 0), "1", vec![]);
+    let copy = group.copied(&mut ptrs, "G card");
+    let mut out = starbreaker_blend::BLEND_MAGIC.to_vec();
+    group.write(&mut out).unwrap();
+    let half = BlendFile::parse(&out).unwrap().blocks().count();
+    copy.write(&mut out).unwrap();
+    let file = BlendFile::parse(&out).unwrap();
+    let addresses: HashSet<_> = file.blocks().map(|block| block.old_ptr).collect();
+    assert_eq!((file.blocks().count(), addresses.len()), (2 * half, 2 * half));
+    assert_eq!(file.ids(b"NT").map(|block| block.id_name().to_owned()).collect::<Vec<_>>(), ["G", "G card"]);
+}

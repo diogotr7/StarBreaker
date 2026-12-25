@@ -13,10 +13,9 @@ import test_package_ops as base
 READY = "starbreaker_ready"
 MESH_PASSES = {
     "engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets",
-    "holo_volumes",
     "game_match", "area_lights", "skin_media",
 }
-OTHER_PASSES = {"environment_probes", "fog_volumes", "world", "transparent_depth"}
+OTHER_PASSES = {"holo_volumes", "environment_probes", "fog_volumes", "world", "transparent_depth"}
 ALL_PASSES = MESH_PASSES | OTHER_PASSES
 
 
@@ -130,6 +129,27 @@ class PackageHandoffTests(unittest.TestCase):
         self.assertCountEqual(self.visited, [("clean", "palette/interior"), ("dirty", "palette/paint")])
         self.assertEqual(clean["starbreaker_palette_id"], "palette/interior")
         self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+    def test_the_exporter_s_fog_and_holograms_stay_when_the_materials_are_not_finished(self) -> None:
+        root = self.root(self.ready("fog_volumes", "holo_volumes", materials=None), dirty=("dirty",))
+        self.load(root)
+        self.assertEqual(set(self.ran), ALL_PASSES - {"fog_volumes", "holo_volumes"})
+
+    def test_a_stale_card_material_opens_the_hologram_pass_and_what_needs_it(self) -> None:
+        root = self.root(self.ready(*ALL_PASSES))
+        card = base.FakeObject("holo_Radar_Helper", starbreaker_holo_volume_id="Radar_Helper", dirty=False)
+        card.type, card.parent = "MESH", root
+        material = base.FakeMaterial("SB Holo Volume Radar_Helper", starbreaker_material_writer="exporter:1")
+        material.node_tree = base.FakeNodeTree(1.0)
+        card.material_slots = [base.FakeSlot(material)]
+        root.children.append(card)
+        handoff = __import__("sys").modules["sb_pkg_test_runtime.material_handoff"]
+        with mock.patch.object(handoff, "_has_old_group", lambda _tree: False):  # it needs the real importer
+            self.assertFalse(self.ops.package_root_needs_material_refresh(root))
+        material["starbreaker_material_writer"] = "exporter:0"
+        self.assertTrue(self.ops.package_root_needs_material_refresh(root))
+        self.load(root)
+        self.assertEqual(self.ran, ["holo_volumes", "game_match"])
 
     def test_a_pass_with_a_newer_version_runs_again(self) -> None:
         import sys

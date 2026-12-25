@@ -4,7 +4,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketSpec, SocketValue, NODE_WIDTH};
+use super::{Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketSpec, SocketValue, NAME_BYTES, NODE_WIDTH};
 use crate::dna::Record;
 use crate::write_block;
 
@@ -28,6 +28,7 @@ impl SocketValue {
             Self::Bool(_) => (4, "NodeSocketBool"),
             Self::Int(_) => (6, "NodeSocketInt"),
             Self::Rotation(_) => (14, "NodeSocketRotation"),
+            Self::Text(_) => (7, "NodeSocketString"),
             Self::Extension => (-1, "NodeSocketVirtual"),
         }
     }
@@ -64,6 +65,11 @@ impl SocketValue {
             Self::Rotation(v) => {
                 let mut r = Record::new("bNodeSocketValueRotation");
                 r.floats("value_euler", &v);
+                r
+            }
+            Self::Text(v) => {
+                let mut r = Record::new("bNodeSocketValueString");
+                r.text("value", v);
                 r
             }
             Self::Shader | Self::Extension => return None,
@@ -186,7 +192,7 @@ fn write_sockets(out: &mut Vec<u8>, sockets: &[Socket], input: bool, link: impl 
         r.ptr("next", next)
             .ptr("prev", prev)
             .text("identifier", &socket.identifier)
-            .text("name", &socket.name)
+            .text("name", &socket.name[..socket.name.floor_char_boundary(NAME_BYTES)]) // as Blender cuts it
             .i16("type", kind)
             .i16("flag", SOCK_COLLAPSED | socket.flag | if link.is_some() { SOCK_IS_LINKED } else { 0 })
             .i16("limit", if input { 1 } else { 4095 })

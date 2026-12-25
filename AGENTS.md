@@ -26,8 +26,9 @@ applies:
   Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — writes the Blender node tree of a translated material as the add-on's
   builder makes it (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
-  what it cannot write yet). `starbreaker-3d` puts the materials into `scene.blend`
-  (`pipeline/blend_assembly/scene_materials.rs`). `data/` is written by
+  what it cannot write yet), and of the fog volumes and radar holograms (`fog.rs`, `card.rs`,
+  `mesh_object.rs`). `starbreaker-3d` puts them into `scene.blend`
+  (`pipeline/blend_assembly/scene_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`). `data/` is written by
   `blender_addon/scripts/dump_node_data.py` with Blender 5.1: never edit it by hand.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).

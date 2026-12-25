@@ -12,7 +12,7 @@ use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_shadergraph::{GraphInput, InputClass, PalettePart};
 
 use crate::builder::{Builder, Setting};
-use crate::library::Library;
+use crate::library::{ImageKind, Library};
 use crate::python_json::to_python_json;
 
 /// The four colours of a palette. The output of the colour of each is the name, but `Glass Color`.
@@ -193,7 +193,7 @@ impl PaletteBody<'_> {
     fn decal(&mut self, library: &mut Library, palette: &Palette, source: usize, path: &str, color_space: &'static str) {
         let adaptor = library.fixed(self.builder.ptrs, DECAL_ADAPTOR_GROUP);
         let texture = self.builder.add("ShaderNodeTexImage");
-        let image = library.color_image(self.builder.ptrs, path, color_space);
+        let image = library.image_file(self.builder.ptrs, path, color_space, ImageKind::Color);
         let node = self.builder.tree.node_mut(texture);
         (node.id_ptr, node.location) = (image, [-900.0, -520.0]);
         self.builder.link((source, 0), (texture, 0));

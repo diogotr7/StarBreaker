@@ -130,6 +130,9 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   The soft-edge density is not that noise: a constant density gives the same noise per unit of
   in-scatter, and `volume_bounces`, step rate, sampling method and fog shadow visibility do not
   change it. Split noise by light-path pass with two seeds before you change the density.
+  The exporter writes the Realistic fog of `scene.blend` (WOR-3712): `blend_assembly/fog_volumes.rs` and
+  `crates/starbreaker-nodes/src/fog.rs` make a second time what `importer/fog_volumes.py` makes. Change both, and
+  raise the version of `fog_volumes` in `PACKAGE_PASSES`; `scripts/ready_file_check.py` compares the two.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.

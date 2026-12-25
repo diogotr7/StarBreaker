@@ -73,3 +73,7 @@ engine draws each canvas primitive as geometry with its colour in the vertex col
 `importer/holo_card_material.py` reads the canvas where the material reads the `Color`
 attribute, in card-local copies of the shared graph groups (removed with the card). No
 sidecar (older exports) or no translation: the Emission-over-Transparent card above.
+The exporter writes the translated card itself (WOR-3712): `blend_assembly/holo_volumes.rs` and
+`crates/starbreaker-nodes/src/card.rs`. Change both sides, and raise the version of `holo_volumes` in
+`PACKAGE_PASSES`. The meshes of the card and the fog come from `scripts/dump_node_data.py`: run it
+again when `_card_mesh` or `_fog_mesh` changes.

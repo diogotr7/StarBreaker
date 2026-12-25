@@ -115,6 +115,13 @@ impl Library {
     /// The node tree of one material. The caller has asked [`refusal`](crate::refusal) and
     /// [`MaterialInputs::missing`].
     pub fn material_tree(&mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: MaterialInputs) -> NodeTree {
+        let tree = self.graph_tree(ptrs, graph, material);
+        self.mark_used(&tree);
+        tree
+    }
+
+    /// The tree of [`Library::material_tree`], before it is known what of it a material uses.
+    pub(crate) fn graph_tree(&mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: MaterialInputs) -> NodeTree {
         let plan = plan_graph(graph);
         let groups = stage_groups(self, ptrs, graph, &plan, material.textures);
         let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));

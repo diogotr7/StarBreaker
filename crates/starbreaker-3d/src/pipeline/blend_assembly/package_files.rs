@@ -1,9 +1,6 @@
-//! The files of one package that its finished materials are made from (`scene_materials.rs`).
-//!
-//! [`PackageFiles`] reads a file of the export: a new one, one on disk already, or one of an earlier
-//! export. [`Package`] is the package with its palettes: it gives the graph of a variant and the paths
-//! of the textures, or why the exporter cannot use them. [`ReadFiles`] keeps the sidecars and graphs
-//! that are read.
+//! The files of the export that a material, a fog volume or a hologram of `scene.blend` is made
+//! from: [`PackageFiles`], and [`Package`] with the manifests and palettes of the package.
+//! [`ReadFiles`] keeps the sidecars and graphs that are read.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -12,9 +9,9 @@ use std::path::Path;
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use starbreaker_common::export_path;
-use starbreaker_nodes::refusal;
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
 
+use super::holo_volumes::PngImage;
 use super::scene_library_blend_path;
 use super::scene_palettes::Palettes;
 use crate::decomposed::ExistingAssetPaths;
@@ -33,9 +30,8 @@ pub(super) struct PackageFiles<'a> {
     /// The export root. A graph or a texture that is there is not written again, also when the
     /// export overwrites its other files (`shader_graph`).
     root: Option<&'a Path>,
-    /// The folder and the paths of the files whose bytes this export has on disk already.
-    /// Their [`ExportedFile`] is empty.
-    streamed: Option<(&'a Path, &'a HashSet<String>)>,
+    /// The files that this export wrote to disk and does not hold in memory, and their root.
+    streamed: Option<(&'a HashSet<String>, &'a Path)>,
 }
 
 impl<'a> PackageFiles<'a> {
@@ -43,15 +39,20 @@ impl<'a> PackageFiles<'a> {
     /// root as they are, and `loader` reads one of them.
     pub(super) fn new(
         files: impl IntoIterator<Item = &'a ExportedFile>, existing: Option<&'a ExistingAssetPaths>, loader: Option<Loader<'a>>,
-        root: Option<&'a Path>, streamed: Option<(&'a Path, &'a HashSet<String>)>,
+        root: Option<&'a Path>,
     ) -> Self {
         Self {
             files: files.into_iter().map(|file| (&*file.relative_path, file)).collect(),
             existing: existing.into_iter().flat_map(|paths| paths.values()).map(|path| &**path).collect(),
             loader,
             root,
-            streamed,
+            streamed: None,
         }
+    }
+
+    /// `paths`: `DecomposedExport::streamed_paths`. `root`: `ExportOptions::stream_output_root`.
+    pub(super) fn with_streamed(self, paths: &'a HashSet<String>, root: Option<&'a Path>) -> Self {
+        Self { streamed: root.map(|root| (paths, root)), ..self }
     }
 }
 
@@ -80,7 +81,7 @@ impl ReadFiles {
 pub(super) struct Sidecar {
     /// `normalized_export_relative_path`, which the add-on uses as the sidecar's name.
     pub(super) path: String,
-    records: Vec<Map<String, Value>>,
+    pub(super) records: Vec<Map<String, Value>>,
 }
 
 impl Sidecar {
@@ -90,13 +91,9 @@ impl Sidecar {
 }
 
 impl PackageFiles<'_> {
-    pub(super) fn json(&self, path: &str) -> Option<Value> {
-        serde_json::from_slice(&self.bytes(path)?).ok()
-    }
-
-    fn bytes(&self, path: &str) -> Option<Cow<'_, [u8]>> {
-        if let Some((folder, _)) = self.streamed.filter(|(_, paths)| paths.contains(path)) {
-            return std::fs::read(export_path::file(folder, path, false).ok()?).ok().map(Cow::Owned);
+    pub(super) fn bytes(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        if let Some((_, root)) = self.streamed.filter(|(paths, _)| paths.contains(path)) {
+            return std::fs::read(root.join(path)).ok().map(Cow::Owned);
         }
         if let Some(file) = self.files.get(path) {
             return Some(Cow::Borrowed(&file.bytes));
@@ -105,7 +102,11 @@ impl PackageFiles<'_> {
         loaded.or_else(|| std::fs::read(export_path::file(self.root?, path, false).ok()?).ok()).map(Cow::Owned)
     }
 
-    fn has(&self, path: &str) -> bool {
+    pub(super) fn json(&self, path: &str) -> Option<Value> {
+        serde_json::from_slice(&self.bytes(path)?).ok()
+    }
+
+    pub(super) fn has(&self, path: &str) -> bool {
         self.files.contains_key(path) || self.existing.contains(path) || self.is_in_root(path)
     }
 
@@ -114,7 +115,7 @@ impl PackageFiles<'_> {
         file.is_some_and(|file| export_path::file_exists(&file).unwrap_or(false))
     }
 
-    fn sidecar(&self, path: &str) -> Option<Sidecar> {
+    pub(super) fn sidecar(&self, path: &str) -> Option<Sidecar> {
         let Value::Object(mut root) = self.json(path)? else { return None };
         let canonical = text(&root, "normalized_export_relative_path").filter(|path| !path.is_empty()).unwrap_or(path).to_string();
         let Some(Value::Array(records)) = root.remove("submaterials") else { return None };
@@ -123,11 +124,13 @@ impl PackageFiles<'_> {
     }
 }
 
-/// The parts of the package's manifests that a material needs.
+/// The manifests of a package.
 pub(super) struct Package<'a> {
     /// Its folder below `Packages/`, which can be in a folder of its own (`<tag>/<ship>`).
-    name: &'a str,
+    pub(super) name: &'a str,
     pub(super) files: &'a PackageFiles<'a>,
+    /// `scene.json`.
+    pub(super) scene: Value,
     pub(super) palettes: Palettes,
 }
 
@@ -142,7 +145,7 @@ impl<'a> Package<'a> {
             return None;
         }
         let palettes = Palettes::read(&manifest("palettes.json")?, root.get("palette_id").and_then(Value::as_str))?;
-        Some(Self { name, files, palettes })
+        Some(Self { name, files, scene, palettes })
     }
 
     /// The name of the package in the add-on (`PackageBundle.package_name`).
@@ -157,12 +160,12 @@ impl<'a> Package<'a> {
         if !self.files.has(path) {
             return None;
         }
-        let linear = self.files.bytes(path).is_some_and(|png| has_linear_colors(&png));
-        Some((scene_library_blend_path(self.name, path), if linear { "Linear Rec.709" } else { "sRGB" }))
+        let image = self.files.bytes(path).and_then(|png| PngImage::read(&png));
+        Some((scene_library_blend_path(self.name, path), image.map_or("sRGB", |image| image.color_space)))
     }
 
-    /// The graph of the variant, if a material of it can be written.
-    pub(super) fn graph(&self, variant: &str) -> Result<ShaderGraph, String> {
+    /// The graph of the variant, if `refusal` has nothing against it.
+    pub(super) fn graph(&self, variant: &str, refusal: fn(&ShaderGraph) -> Option<String>) -> Result<ShaderGraph, String> {
         let path = graph_path(variant);
         let graph = self.files.json(&path).ok_or_else(|| format!("{path} is not in the export"))?;
         let graph = parse_graph_value(graph).map_err(|error| format!("{path}: {error}"))?;
@@ -213,20 +216,4 @@ fn decal_texture(palette: &Map<String, Value>) -> Option<&str> {
 /// say so has missing data.
 fn has_no_decal(palette: &Map<String, Value>) -> bool {
     palette.get("decal").is_some_and(|decal| decal.get("source_path").is_some()) && decal_texture(palette).is_none()
-}
-
-/// The mark that the exporter puts in a PNG of linear colours, a `gAMA` chunk of 1.0
-/// (`png_color_encoding` in the add-on's `image_encoding.py`).
-fn has_linear_colors(png: &[u8]) -> bool {
-    let Some(mut chunks) = png.strip_prefix(b"\x89PNG\r\n\x1a\n") else { return false };
-    while let Some((length, rest)) = chunks.split_first_chunk::<4>() {
-        let length = u32::from_be_bytes(*length) as usize;
-        let (Some(kind), Some(data)) = (rest.get(..4), rest.get(4..).and_then(|rest| rest.get(..length))) else { return false };
-        match kind {
-            b"gAMA" => return data == 100_000_u32.to_be_bytes(),
-            b"sRGB" | b"IDAT" | b"IEND" => return false,
-            _ => chunks = rest.get(4 + length + 4..).unwrap_or_default(),
-        }
-    }
-    false
 }

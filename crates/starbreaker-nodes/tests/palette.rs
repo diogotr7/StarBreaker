@@ -96,7 +96,7 @@ fn the_group_is_the_one_that_the_add_on_makes() {
     for (record, wanted) in palettes() {
         let mut library = Library::default();
         material(&mut library, &graph(1, "diffuse"), Some(palette(&record))).unwrap();
-        let group = library.groups().iter().find(|group| wanted["name"] == group.name()).expect("the group of the palette");
+        let group = library.groups().find(|group| wanted["name"] == group.name()).expect("the group of the palette");
         let made = summary(group);
         for part in ["sockets", "nodes", "tints", "links"] {
             assert_eq!(made[part], wanted[part], "{part} of {}", record["id"]);
@@ -125,11 +125,11 @@ fn a_material_reads_its_palette_through_one_node() {
     assert_eq!(from_palette[0][1], "Secondary SpecColor");
     tree.write_embedded(&mut Vec::new(), 1, 2).expect("the tree has no error");
 
-    let image = library.images().iter().find(|image| image.path.ends_with("decal.png")).expect("the decal of the palette");
+    let image = library.images().find(|image| image.path.ends_with("decal.png")).expect("the decal of the palette");
     assert_eq!((&*image.name, image.color_space), ("decal.png", "Linear Rec.709"));
-    let groups = library.groups().len();
+    let groups = library.groups().count();
     material(&mut library, &graph(3, "decal"), Some(palette(record))).unwrap();
-    assert_eq!(library.groups().iter().filter(|group| group.name().starts_with("StarBreaker Palette ")).count(), 1, "of {groups}");
+    assert_eq!(library.groups().filter(|group| group.name().starts_with("StarBreaker Palette ")).count(), 1, "of {groups}");
 }
 
 /// As `check_binding`: the add-on then builds the missing-data material.

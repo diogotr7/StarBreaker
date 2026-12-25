@@ -1756,11 +1756,10 @@ pub fn write_decomposed_export_blend(
         &custom_normal_mesh_refs,
         hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
-        Some(&scene_package::PackageFiles::new(
+        Some(&package_files::PackageFiles::new(
             manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
-            opts.stream_output_root.as_deref().map(|root| (root, &streamed_paths)),
-        )),
+        ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref())),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
     log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
@@ -4102,7 +4101,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     hull_decal_lift: f64,
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
-    package_files: Option<&scene_package::PackageFiles<'_>>,
+    package_files: Option<&package_files::PackageFiles<'_>>,
 ) -> Result<Vec<u8>, Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
@@ -4129,17 +4128,19 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs);
     let world_ptr = ptrs.alloc();
     let world_node_tree_ptr = ptrs.alloc();
-    let scene_materials = package_files
-        .map(|files| scene_materials::SceneMaterials::plan(&mut ptrs, package_name, mesh_instances_input, files))
+    let package = package_files.and_then(|files| package_files::Package::read(package_name, files));
+    let mut scene_materials = package
+        .as_ref()
+        .map(|package| scene_materials::SceneMaterials::plan(&mut ptrs, package, mesh_instances_input))
         .unwrap_or_default();
     // The datablock of each slot, by instance. Slots with one datablock name share it.
-    let mut scene_material_blocks: HashMap<&str, u64> = HashMap::new();
+    let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
     let mut slot_material_ptrs: Vec<Vec<u64>> = Vec::with_capacity(mesh_instances_input.len());
     for (idx, instance) in mesh_instances_input.iter().enumerate() {
         let slots = instance.material_slots.iter().enumerate().map(|(slot, BlendMaterialSlot { name, .. })| {
-            let material_name = scene_materials.datablock_name(idx, slot).unwrap_or(name);
-            *scene_material_blocks.entry(material_name).or_insert_with(|| {
+            let material_name = scene_materials.datablock_name(idx, slot).unwrap_or(name).to_string();
+            *scene_material_blocks.entry(material_name.clone()).or_insert_with(|| {
                 let material_ptr = ptrs.alloc();
                 scene_material_order.push((material_ptr, material_name));
                 material_ptr
@@ -4170,10 +4171,6 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let entity_root_mat_ptr = ptrs.alloc();
     let entity_root_matbits_ptr = ptrs.alloc();
     let entity_root_collection_object_ptr = ptrs.alloc();
-    let mut root_properties = package_root_properties(package_name);
-    root_properties.extend(scene_materials.root_properties());
-    root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
-    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
     let entity_root_idprops = allocate_idprop_blocks(&mut ptrs, entity_root_properties(package_name, root_entity_name));
     
     // Allocate pointers for local, parentable mesh objects whose data points at
@@ -4472,6 +4469,40 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             }
         }
     }
+
+    // The scene content that the add-on would else make when it opens the file.
+    let (fog_volumes, holo_volumes) = match &package {
+        Some(package) => {
+            let fog = fog_volumes::FogVolumes::plan(&mut ptrs, package, |name| parent_empty_ptr_by_name.get(name).copied())?;
+            let node_empties = scene_source_node_entries.iter().map(|&(ptr, idx, node, _)| (ptr, idx, node, &mesh_instances_input[idx].source_nodes[node].name));
+            let ancestor_empties = source_empty_entries.iter().map(|&(ptr, idx, node, _)| (ptr, idx, node, &mesh_instances_input[idx].source_ancestors[node].name));
+            let helpers = node_empties
+                .chain(ancestor_empties)
+                .map(|(ptr, idx, node, name)| {
+                    let instance = &mesh_instances_input[idx];
+                    holo_volumes::HelperEmpty {
+                        ptr,
+                        name: scene_source_empty_name(&instance.name, node, name),
+                        entity: &instance.entity_name,
+                        is_interior: instance.is_interior,
+                    }
+                })
+                .collect::<Vec<_>>();
+            (fog, holo_volumes::HoloVolumes::plan(&mut ptrs, package, &mut scene_materials, &helpers)?)
+        }
+        None => Default::default(),
+    };
+    for &object_ptr in &fog_volumes.objects {
+        interior_coll_obj_ptrs.push((ptrs.alloc(), object_ptr));
+    }
+    for &(object_ptr, is_interior) in holo_volumes.iter().flat_map(|holo| &holo.objects) {
+        let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
+        entries.push((ptrs.alloc(), object_ptr));
+    }
+    let mut root_properties = package_root_properties(package_name);
+    root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref()));
+    root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
+    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
 
     // Allocate pointers for light instances
     let mut light_instances = Vec::new();
@@ -5055,6 +5086,10 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     for (material_ptr, material_name) in &scene_material_order {
         scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
+    out.extend_from_slice(&fog_volumes.blocks);
+    if let Some(holo_volumes) = &holo_volumes {
+        out.extend_from_slice(&holo_volumes.blocks);
+    }
     scene_materials.write_library(&mut out)?;
     
     // Write light blocks (Phase 5B)
@@ -5297,12 +5332,18 @@ mod slot_ids;
 mod instance_glow;
 mod engine_glow_root;
 mod material_template;
+mod package_files;
 mod scene_materials;
-mod scene_package;
 mod scene_palettes;
 mod scene_ui;
 #[cfg(test)]
 mod tests_scene_materials;
+mod object_frame;
+mod fog_volumes;
+mod holo_volumes;
+#[cfg(test)]
+mod tests_scene_volumes;
+mod handoff;
 #[cfg(test)]
 mod tests_instance_glow;
 #[cfg(test)]

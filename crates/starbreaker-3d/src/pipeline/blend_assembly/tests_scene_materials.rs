@@ -6,17 +6,17 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 
+use super::package_files::{Package, PackageFiles};
 use super::scene_materials::SceneMaterials;
-use super::scene_package::PackageFiles;
 use super::tests_custom_normals::scene_instance;
 use super::*;
 
-const GRAPH: &str = include_str!("../../../../starbreaker-nodes/tests/fixtures/two_stages.json");
-const VARIANT: &str = "0123456789abcdef0123456789abcdef";
-const SIDECAR: &str = "Data/Objects/seat.materials.json";
-const TEXTURES: [&str; 4] = ["Mask", "Colour", "Bumps", "Table"];
+pub(super) const GRAPH: &str = include_str!("../../../../starbreaker-nodes/tests/fixtures/two_stages.json");
+pub(super) const VARIANT: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const SIDECAR: &str = "Data/Objects/seat.materials.json";
+pub(super) const TEXTURES: [&str; 4] = ["Mask", "Colour", "Bumps", "Table"];
 
-fn record(name: &str, index: u32) -> Value {
+pub(super) fn record(name: &str, index: u32) -> Value {
     let textures: serde_json::Map<_, _> = TEXTURES.iter().map(|t| (t.to_string(), json!(format!("Data/{t}.png")))).collect();
     json!({
         "submaterial_name": name, "blender_material_name": format!("seat:{name}"), "index": index, "record_key": format!("key {name}"),
@@ -29,7 +29,7 @@ fn record(name: &str, index: u32) -> Value {
 }
 
 /// A slot as `blend_material_slots` names it, at place `id` of its mesh.
-fn slot(name: &str, id: u32) -> BlendMaterialSlot {
+pub(super) fn slot(name: &str, id: u32) -> BlendMaterialSlot {
     slot_at(name, id, id)
 }
 
@@ -37,7 +37,7 @@ fn slot_at(name: &str, id: u32, place: u32) -> BlendMaterialSlot {
     BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id) }
 }
 
-fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
+pub(super) fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
     ExportedFile { relative_path: path.to_string(), bytes: bytes.into(), kind: ExportedFileKind::PackageManifest }
 }
 
@@ -60,7 +60,7 @@ fn package_files(graph: &str, records: Vec<Value>) -> Vec<ExportedFile> {
 }
 
 fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_root: Option<&std::path::Path>) -> Vec<u8> {
-    write_scene_of(&PackageFiles::new(files, None, None, export_root, None), instances)
+    write_scene_of(&PackageFiles::new(files, None, None, export_root), instances)
 }
 
 fn write_scene_of(files: &PackageFiles, instances: &[LinkedMeshInstance]) -> Vec<u8> {
@@ -76,7 +76,7 @@ fn instance(slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
 }
 
 /// The names of the materials that have a node tree.
-fn finished(bytes: &[u8]) -> Vec<String> {
+pub(super) fn finished(bytes: &[u8]) -> Vec<String> {
     let blend = BlendFile::parse(bytes).unwrap();
     let tree = layout("Material").offset("nodetree");
     let mut names: Vec<String> = blend.ids(b"MA").filter(|block| ptr_at(block.data, tree) != 0).map(|block| block.id_name().to_string()).collect();
@@ -94,7 +94,7 @@ fn slot_materials(bytes: &[u8]) -> Vec<Vec<String>> {
 }
 
 /// The texts of the file that hold `part`: the string properties are blocks of their own.
-fn text_with(bytes: &[u8], part: &str) -> Option<String> {
+pub(super) fn text_with(bytes: &[u8], part: &str) -> Option<String> {
     let blend = BlendFile::parse(bytes).unwrap();
     let found = blend.blocks().find_map(|block| {
         let text = std::str::from_utf8(block.data.strip_suffix(&[0])?).ok()?;
@@ -120,7 +120,11 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     assert!(text_with(&bytes, "//../../Data/Mask.png").is_none(), "a path is in the image");
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {}, "schema": 1}"#));
+    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1}, "schema": 1}"#));
+    assert_eq!(
+        text_with(&bytes, "\"translated\":").as_deref(),
+        Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)
+    );
     let scopes: Value = serde_json::from_str(&text_with(&bytes, "{\"palette/neutral\"").unwrap()).unwrap();
     let scope = scopes["palette/neutral"].as_str().unwrap();
     assert_eq!(
@@ -465,7 +469,7 @@ fn a_package_in_a_subfolder_has_the_palette_group_of_the_add_on() {
     let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..instance(vec![slot("leather", 1)]) };
     let bytes = create_scene_blend_package_with_instances_and_decal_offsets(
         "tag/Seat", "Seat", &[painted], &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
-        Some(&PackageFiles::new(&files, None, None, None, None)),
+        Some(&PackageFiles::new(&files, None, None, None)),
     )
     .unwrap();
     assert_eq!(finished(&bytes), ["seat:leather"]);
@@ -477,18 +481,19 @@ fn a_package_in_a_subfolder_has_the_palette_group_of_the_add_on() {
 #[test]
 fn a_second_paint_makes_only_the_materials_that_it_changes() {
     let files = package_files(GRAPH, vec![record("leather", 1)]);
-    let files = PackageFiles::new(&files, None, None, None, None);
+    let files = PackageFiles::new(&files, None, None, None);
     let ship = instance(vec![slot("leather", 1)]);
     let own = LinkedMeshInstance { name: "Second".into(), palette_id: Some("palette/neutral".into()), ..ship.clone() };
+    let package = Package::read("Seat", &files).unwrap();
     let mut ptrs = PtrAlloc::new(0x1000);
-    let mut made = SceneMaterials::plan(&mut ptrs, "Seat", &[ship.clone(), own.clone()], &files);
+    let mut made = SceneMaterials::plan(&mut ptrs, &package, &[ship.clone(), own.clone()]);
     let first = [0, 1].map(|instance| made.datablock_name(instance, 0).map(str::to_string));
     assert_eq!(first, [Some("seat:leather".into()), Some("seat:leather".into())]);
 
-    let blue = made.paint_again(&mut ptrs, "Seat", &[ship.clone(), own.clone()], &files, "palette/blue");
+    let blue = made.paint_again(&mut ptrs, &package, &[ship.clone(), own.clone()], "palette/blue");
     assert_eq!(blue[&(1, 0)], "seat:leather");
     assert_ne!(blue[&(0, 0)], "seat:leather");
-    assert_eq!(made.paint_again(&mut ptrs, "Seat", &[ship, own], &files, "palette/blue"), blue);
+    assert_eq!(made.paint_again(&mut ptrs, &package, &[ship, own], "palette/blue"), blue);
 }
 
 /// The exporter writes a texture to disk as soon as it has it, and keeps an empty file for it.
@@ -496,7 +501,7 @@ fn a_second_paint_makes_only_the_materials_that_it_changes() {
 fn the_decal_of_a_palette_keeps_the_colour_space_that_its_file_names() {
     let (stage, chunk) = (tempfile::tempdir().unwrap(), |kind: &[u8], data: &[u8]| [&(data.len() as u32).to_be_bytes()[..], kind, data, &[0; 4]].concat());
     std::fs::create_dir(stage.path().join("Data")).unwrap();
-    let png = [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &[0; 13]), &chunk(b"gAMA", &100_000_u32.to_be_bytes())].concat();
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]), &chunk(b"gAMA", &100_000_u32.to_be_bytes())].concat();
     std::fs::write(stage.path().join("Data/stripe.png"), png).unwrap();
     let mut files = package_files(&palette_graph(), vec![record("leather", 1)]);
     files.retain(|file| !file.relative_path.ends_with("palettes.json"));
@@ -504,7 +509,7 @@ fn the_decal_of_a_palette_keeps_the_colour_space_that_its_file_names() {
     files.extend([file("Packages/Seat/palettes.json", json!({"palettes": [palette]}).to_string()), file("Data/stripe.png", Vec::new())]);
     let streamed = HashSet::from(["Data/stripe.png".to_string()]);
     let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..instance(vec![slot("leather", 1)]) };
-    let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None, Some((stage.path(), &streamed))), &[painted]);
+    let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_streamed(&streamed, Some(stage.path())), &[painted]);
     let blend = BlendFile::parse(&bytes).unwrap();
     let image = blend.ids(b"IM").find(|block| block.id_name() == "stripe.png").expect("the decal");
     let space = layout("Image").offset("colorspace_settings");

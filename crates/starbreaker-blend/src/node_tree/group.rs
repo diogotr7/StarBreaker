@@ -79,6 +79,22 @@ impl NodeGroup {
         self.ptr
     }
 
+    /// The same group as another datablock, with no custom properties.
+    pub fn copied(&self, ptrs: &mut PtrAlloc, name: &str) -> Self {
+        let sockets = |sockets: &[InterfaceSocket], ptrs: &mut PtrAlloc| -> Vec<InterfaceSocket> {
+            sockets.iter().map(|s| InterfaceSocket { spec: s.spec.clone(), ptrs: std::array::from_fn(|_| ptrs.alloc()) }).collect()
+        };
+        Self {
+            ptr: ptrs.alloc(),
+            items_ptr: ptrs.alloc(),
+            name: name.to_string(),
+            inputs: sockets(&self.inputs, ptrs),
+            outputs: sockets(&self.outputs, ptrs),
+            properties: None,
+            tree: self.tree.copied(ptrs),
+        }
+    }
+
     pub fn inputs(&self) -> impl ExactSizeIterator<Item = &SocketSpec> {
         self.inputs.iter().map(|s| &s.spec)
     }
@@ -112,7 +128,7 @@ impl NodeGroup {
         let mut item_ptrs = Vec::new();
         let mut next_uid = 0;
         for socket in self.outputs.iter().chain(&self.inputs) {
-            check_text("group socket name", &socket.spec.name, super::NAME_BYTES)?;
+            check_text("group socket name", &socket.spec.name, super::INTERFACE_NAME_BYTES)?;
             item_ptrs.push(socket.ptrs[0]);
             let number = socket.spec.identifier.strip_prefix("Socket_").and_then(|n| n.parse::<i32>().ok());
             next_uid = next_uid.max(number.map_or(0, |n| n + 1));

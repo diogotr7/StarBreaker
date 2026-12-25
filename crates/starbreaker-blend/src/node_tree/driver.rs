@@ -50,6 +50,20 @@ impl Driver {
         }
     }
 
+    pub(super) fn socket(&self) -> SocketRef {
+        self.socket
+    }
+
+    pub(super) fn node_mut(&mut self) -> &mut usize {
+        &mut self.socket.0
+    }
+
+    /// Give each block a new address.
+    pub(super) fn renew(&mut self, ptrs: &mut PtrAlloc) {
+        self.ptrs = std::array::from_fn(|_| ptrs.alloc());
+        self.variables.iter_mut().for_each(|(_, blocks)| *blocks = std::array::from_fn(|_| ptrs.alloc()));
+    }
+
     pub(super) fn anim_data_ptr(&self) -> u64 {
         self.ptrs[0]
     }

@@ -1,0 +1,252 @@
+//! The fog volumes of `scene.blend`: [`FogVolumes::plan`], the port of the add-on's
+//! `importer/fog_volumes.py` and `fog_volume_utils.py`, which have the engine's rules.
+//!
+//! Each `interiors[].fog_volumes[]` record of `scene.json` that the add-on would build becomes a
+//! box or an ellipsoid with a volume material, under the empty of its interior. The package root
+//! gets the add-on's report of the built and the skipped ones.
+//!
+//! The materials are those of the Realistic lighting mode, the mode of a new scene. The add-on
+//! makes them again when the mode changes.
+
+use std::collections::HashSet;
+
+use glam::{DMat4, DQuat, DVec3};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use starbreaker_blend::{IdPropValue, PtrAlloc};
+use starbreaker_nodes::{
+    fog_tree, to_python_json, FogMedium, FogShape, MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW,
+};
+
+use super::holo_volumes::free_name;
+use super::object_frame::ObjectFrame;
+use super::package_files::Package;
+use super::scene_materials::SceneMaterial;
+use super::{interior_parent_empty_name, scene_axis_matrix};
+use crate::error::Error;
+
+/// What the engine does to the numbers of a record when it gives them to the GPU.
+const ENGINE_DENSITY_SCALE: f64 = 0.1;
+const ENGINE_DENSITY_OFFSET_SCALE: f64 = 0.001;
+
+/// The fields of a record that the material does not use. The report has their values.
+const NOT_MODELLED: [&str; 15] = [
+    "fallOffDirLong", "fallOffDirLati", "fallOffShift", "fallOffScale", "rampStart", "rampEnd", "rampInfluence",
+    "densityNoiseScale", "densityNoiseTimeFrequency", "densityNoiseSize", "densityNoiseWindInfluence", "hdrDynamic",
+    "useGlobalFogColor", "affectsThisAreaOnly", "maxDistance",
+];
+
+#[derive(Deserialize)]
+struct Interior {
+    #[serde(default)]
+    name: String,
+    parent_entity_name: Option<String>,
+    #[serde(default)]
+    fog_volumes: Vec<Record>,
+}
+
+#[derive(Deserialize)]
+struct Record {
+    #[serde(default)]
+    name: String,
+    entity_id: Option<String>,
+    position: [f64; 3],
+    /// W, X, Y, Z.
+    rotation: [f64; 4],
+    #[serde(default = "unit_scale")]
+    scale: [f64; 3],
+    #[serde(default)]
+    params: Map<String, Value>,
+}
+
+fn unit_scale() -> [f64; 3] {
+    [1.0; 3]
+}
+
+/// The fog volumes of one `scene.blend`.
+#[derive(Default)]
+pub(super) struct FogVolumes {
+    /// The datablocks of the objects, meshes and materials.
+    pub(super) blocks: Vec<u8>,
+    /// The addresses of the objects. All are in the interior collection.
+    pub(super) objects: Vec<u64>,
+    /// `starbreaker_fog_volume_report`. `None`: the package has no fog record.
+    pub(super) report: Option<String>,
+}
+
+impl FogVolumes {
+    /// `anchor` gives the address of the interior's empty by its name.
+    pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, anchor: impl Fn(&str) -> Option<u64>) -> Result<Self, Error> {
+        let mut made = Self::default();
+        let Some(interiors) = package.scene.get("interiors") else { return Ok(made) };
+        let interiors = Vec::<Interior>::deserialize(interiors).map_err(|error| Error::Other(format!("interiors of scene.json: {error}")))?;
+        let mut names = HashSet::new();
+        let (mut rows, mut skipped) = (Vec::new(), Map::new());
+        for (index, interior) in interiors.iter().enumerate() {
+            let anchor = anchor(&interior_parent_empty_name(&interior.name, interior.parent_entity_name.as_deref(), Some(index)));
+            for record in &interior.fog_volumes {
+                let built = record.fog().and_then(|fog| Ok((fog, anchor.ok_or("container_anchor_missing")?)));
+                let mut row = record.report_row(&interior.name);
+                match built {
+                    Ok((fog, anchor)) => {
+                        let name = free_name(&mut names, &record.name);
+                        row["object"] = json!(format!("fog_{name}"));
+                        made.write(ptrs, record, &fog, index, &name, anchor)?;
+                    }
+                    Err(reason) => {
+                        row["skip"] = json!(reason);
+                        skipped.insert(record.name.clone(), json!(reason));
+                    }
+                }
+                rows.push(row);
+            }
+        }
+        if !rows.is_empty() {
+            log::info!("[blend] scene.blend has {} fog volumes, {} skipped", made.objects.len(), skipped.len());
+            made.report = Some(to_python_json(&json!({
+                "built": made.objects.len(),
+                "lighting_mode": "realistic",
+                "ambient_probes_skipped": {},
+                "world_hidden_from_volume_scatter": false,
+                "skipped": skipped,
+                "volumes": rows,
+            })));
+        }
+        Ok(made)
+    }
+
+    fn write(&mut self, ptrs: &mut PtrAlloc, record: &Record, fog: &Fog, interior: usize, name: &str, parent: u64) -> Result<(), Error> {
+        let material_ptr = ptrs.alloc();
+        let tree = fog_tree(ptrs, fog.shape, fog.color, &record.medium());
+        SceneMaterial::plain(ptrs, tree).write(&mut self.blocks, &format!("SB Fog Volume {name}"), material_ptr)?;
+        let frame = ObjectFrame::from_matrix(record.frame(fog.size));
+        let id = record.entity_id.as_deref().filter(|id| !id.is_empty()).unwrap_or(&record.name);
+        let object = MeshObject {
+            name: &format!("fog_{name}"),
+            shape: match fog.shape {
+                FogShape::Box => Shape::FogBox,
+                FogShape::Ellipsoid => Shape::FogEllipsoid,
+            },
+            vertex_scale: [1.0; 3],
+            material: material_ptr,
+            parent,
+            location: frame.location,
+            rotation: frame.rotation,
+            scale: frame.scale,
+            // The fog changes only the view, as in the engine.
+            hidden_from: HIDE_DIFFUSE | HIDE_GLOSSY | HIDE_SHADOW,
+            wire: true,
+            properties: vec![
+                ("starbreaker_fog_volume_id".into(), IdPropValue::String(format!("{interior}:{id}"))),
+                ("starbreaker_fog_volume_params".into(), IdPropValue::String(to_python_json(&Value::Object(record.params.clone())))),
+            ],
+        };
+        self.objects.push(object.write(ptrs, &mut self.blocks));
+        Ok(())
+    }
+}
+
+/// What a record must have to become a volume.
+struct Fog {
+    shape: FogShape,
+    size: [f64; 3],
+    color: [f64; 3],
+}
+
+impl Record {
+    fn number(&self, field: &str) -> Option<f64> {
+        self.params.get(field).and_then(Value::as_f64)
+    }
+
+    fn numbers(&self, field: &str, parts: [&str; 3]) -> Option<[f64; 3]> {
+        let value = self.params.get(field)?;
+        let [a, b, c] = parts.map(|part| value.get(part).and_then(Value::as_f64));
+        Some([a?, b?, c?])
+    }
+
+    fn shape(&self) -> Option<FogShape> {
+        match self.number("volumeType")? as i64 {
+            0 => Some(FogShape::Ellipsoid),
+            1 => Some(FogShape::Box),
+            _ => None,
+        }
+    }
+
+    fn size(&self) -> Option<[f64; 3]> {
+        self.numbers("size", ["x", "y", "z"])
+    }
+
+    fn color(&self) -> Option<[f64; 3]> {
+        self.numbers("color", ["r", "g", "b"])
+    }
+
+    /// The volume, or why the add-on makes none (`fog_skip_reason`). A missing field is a
+    /// reason, not a default: `scene.json` has the value of each field.
+    fn fog(&self) -> Result<Fog, String> {
+        if self.params.is_empty() {
+            return Err("params_missing".into());
+        }
+        if self.params.get("active") == Some(&Value::Bool(false)) {
+            return Err("inactive".into());
+        }
+        let shape = self.shape().ok_or_else(|| {
+            let value = self.params.get("volumeType").map_or_else(|| "None".to_string(), Value::to_string);
+            format!("volume_type_unknown:{value}")
+        })?;
+        let size = self.size().ok_or("size_missing")?;
+        if size.iter().any(|edge| *edge <= 0.0) || self.scale.contains(&0.0) {
+            return Err("zero_size".into());
+        }
+        let color = self.color().ok_or("color_missing")?;
+        if self.number("globalDensity").ok_or("density_missing")? <= 0.0 {
+            return Err("zero_density".into());
+        }
+        Ok(Fog { shape, size, color })
+    }
+
+    fn medium(&self) -> FogMedium {
+        FogMedium {
+            density: ENGINE_DENSITY_SCALE * self.number("globalDensity").unwrap_or(0.0),
+            offset: ENGINE_DENSITY_OFFSET_SCALE * self.number("densityOffset").unwrap_or(0.0),
+            inv_soft_edge: self.number("softEdges").filter(|edge| *edge > 0.0).map(|edge| 1.0 / edge),
+            noise_offset: self.number("densityNoiseOffset").map_or(1.0, |offset| offset.clamp(0.0, 1.0)),
+        }
+    }
+
+    /// The unit shape under the empty of the interior: the scene axes, the frame of the record,
+    /// and half of the size.
+    fn frame(&self, size: [f64; 3]) -> DMat4 {
+        let [w, x, y, z] = self.rotation;
+        let rotation = DQuat::from_xyzw(x, y, z, w).normalize();
+        scene_axis_matrix().as_dmat4()
+            * DMat4::from_scale_rotation_translation(self.scale.into(), rotation, self.position.into())
+            * DMat4::from_scale(DVec3::from(size) / 2.0)
+    }
+
+    /// `fog_report_row` in the add-on, with no `skip` reason.
+    fn report_row(&self, interior: &str) -> Value {
+        let medium = self.medium();
+        let not_modelled: Map<String, Value> =
+            NOT_MODELLED.iter().filter_map(|field| Some((field.to_string(), self.params.get(*field)?.clone()))).collect();
+        json!({
+            "name": self.name,
+            "interior": interior,
+            "skip": null,
+            "shape": self.shape().map(|shape| match shape {
+                FogShape::Box => "box",
+                FogShape::Ellipsoid => "ellipsoid",
+            }),
+            "size": self.size(),
+            "scale": self.scale,
+            "density": self.number("globalDensity"),
+            "color": self.color(),
+            "medium": {
+                "density": medium.density,
+                "offset": medium.offset,
+                "inv_soft_edge": medium.inv_soft_edge,
+                "noise_offset": medium.noise_offset,
+            },
+            "not_modelled": not_modelled,
+        })
+    }
+}

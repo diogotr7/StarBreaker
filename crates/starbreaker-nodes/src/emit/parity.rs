@@ -72,7 +72,7 @@ fn check(place: &str, group: &NodeGroup, library: &Library, want: &Map<String, V
         let made = with_settings(row);
         assert_eq!((node.custom1, node.custom2), (made.custom1, made.custom2), "{place}: settings");
         assert_eq!(storage(node), storage(&made), "{place}: settings");
-        let user = library.groups().iter().find(|other| other.ptr() == node.id_ptr).map(NodeGroup::name);
+        let user = library.groups.iter().find(|other| other.ptr() == node.id_ptr).map(NodeGroup::name);
         assert_eq!(user, row.get("group").and_then(Value::as_str), "{place}: its group");
 
         let values = |side: &str, socket: usize| row.get(side).and_then(|values| values.get(socket.to_string())).map(rounded);
@@ -120,12 +120,12 @@ fn the_groups_are_the_ones_that_the_add_on_makes() {
         let mut library = Library::default();
         stage_groups(&mut library, &mut PtrAlloc::new(0x1000), &graph, &plan_graph(&graph), &textures);
         let groups = case["groups"].as_array().unwrap();
-        assert_eq!(library.groups().len(), groups.len(), "{}", graph.variant_key);
+        assert_eq!(library.groups.len(), groups.len(), "{}", graph.variant_key);
         for want in groups.iter().map(|group| group.as_object().unwrap()) {
             let name = want["name"].as_str().unwrap();
             let place = format!("{}, {name}", graph.variant_key);
             let index = library.group(name).unwrap_or_else(|| panic!("{place} is not made"));
-            check(&place, &library.groups()[index], &library, want);
+            check(&place, &library.groups[index], &library, want);
         }
         library.write(&mut Vec::new()).unwrap_or_else(|error| panic!("{}: {error}", graph.variant_key));
     }

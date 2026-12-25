@@ -11,7 +11,7 @@ use crate::builder::Constant;
 
 /// The exporter writes the mesh colour with this name.
 const COLOR_ATTRIBUTE: &str = "Color";
-const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
+pub const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
 
 impl Body<'_, '_> {
     pub(super) fn attribute(&mut self, attribute: MeshAttribute) -> SocketRef {

@@ -35,6 +35,7 @@ impl Library {
         builder.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
         builder.link((surface, 0), (output, 0));
         arrange(&mut tree);
+        self.mark_used(&tree);
         tree
     }
 }
@@ -56,7 +57,7 @@ mod tests {
             assert_ne!(tree.nodes()[1].flag & NODE_DO_OUTPUT, 0);
             tree.write_embedded(&mut Vec::new(), 1, 2).expect("the tree has no error");
         }
-        let groups: Vec<_> = library.groups().iter().map(|group| group.name()).collect();
+        let groups: Vec<_> = library.groups().map(|group| group.name()).collect();
         assert_eq!(groups, [NODRAW_GROUP, MISSING_DATA_GROUP], "each group is made one time");
     }
 }

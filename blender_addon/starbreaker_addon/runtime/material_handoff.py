@@ -31,7 +31,9 @@ from __future__ import annotations
 import json
 from typing import Any, NamedTuple
 
-from .constants import PROP_IMAGE_SOURCE_MTIME, PROP_IMAGE_STORED_VALUES, PROP_MATERIAL_WRITER, PROP_PACKAGE_READY
+from .constants import (
+    PROP_HOLO_VOLUME_ID, PROP_IMAGE_SOURCE_MTIME, PROP_IMAGE_STORED_VALUES, PROP_MATERIAL_WRITER, PROP_PACKAGE_READY,
+)
 
 READY_SCHEMA = 1
 #: The oldest exporter material that this add-on keeps is of this version.
@@ -40,6 +42,7 @@ WRITER_PREFIX = "exporter:"
 #: The mark of a stale material: older than every version of the writer.
 STALE_WRITER = f"{WRITER_PREFIX}0"
 MATERIALS = "materials"
+HOLO_VOLUMES = "holo_volumes"
 
 
 class PackageStep(NamedTuple):
@@ -58,7 +61,9 @@ PACKAGE_PASSES = (
     PackageStep("projected_decals", 1, (MATERIALS, "pom_foreign_hosts")),
     # Copies the materials that the steps above left in the slots.
     PackageStep("raised_sheets", 1, (MATERIALS, "pom_foreign_hosts", "projected_decals")),
-    PackageStep("holo_volumes", 1, (MATERIALS,)),
+    # Makes each card from its own sidecar and canvas: it reads no slot. ``finished_steps`` opens it
+    # when the material of a card is stale, as no slot of the per-object step has that material.
+    PackageStep(HOLO_VOLUMES, 1),
     # The emission sampling of each material that a step above made.
     PackageStep("game_match", 1, (
         MATERIALS, "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets", "holo_volumes")),
@@ -163,7 +168,18 @@ def finished_steps(package_root: Any) -> dict[str, int] | None:
         return None
     passes = ready.get("passes")
     steps = {**(passes if isinstance(passes, dict) else {}), MATERIALS: ready.get(MATERIALS)}
+    if HOLO_VOLUMES in steps and _has_stale_card(package_root):
+        del steps[HOLO_VOLUMES]
     return {name: version for name, version in steps.items() if type(version) is int}
+
+
+def _has_stale_card(package_root: Any) -> bool:
+    """True when a hologram of the exporter has a material that this add-on builds in another way."""
+    return any(
+        exporter_material_is_stale(slot.material)
+        for obj in package_root.children_recursive if obj.get(PROP_HOLO_VOLUME_ID)
+        for slot in obj.material_slots
+    )
 
 
 def steps_to_run(finished: dict[str, int], *, materials: bool = False) -> set[str]:

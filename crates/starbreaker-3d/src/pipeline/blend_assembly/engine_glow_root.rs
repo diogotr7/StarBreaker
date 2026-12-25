@@ -8,7 +8,7 @@ use serde_json::Value;
 use starbreaker_blend::IdPropValue;
 use starbreaker_nodes::to_compact_python_json;
 
-use super::scene_package::PackageFiles;
+use super::package_files::PackageFiles;
 
 /// Empty for a package with no engine glow.
 pub(super) fn root_properties(package_name: &str, files: &PackageFiles) -> Vec<(String, IdPropValue)> {
@@ -43,7 +43,7 @@ mod tests {
             bytes: scene.to_string().into_bytes(),
             kind: ExportedFileKind::PackageManifest,
         };
-        root_properties("Ship", &PackageFiles::new([&file], None, None, None, None))
+        root_properties("Ship", &PackageFiles::new([&file], None, None, None))
     }
 
     #[test]
