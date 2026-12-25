@@ -603,9 +603,10 @@ A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
 ### Finished materials in `scene.blend`
 
-The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710): each
-translated surface, layered, relief (POM), glass or cloth, with all graph operations and mesh attributes.
-Not yet: a decal, glow, paint colour, NoDraw, a relief surface with a stencil map (it casts no shadow), a
+The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710,
+WOR-3791): each translated surface, layered, relief (POM), glass or cloth, with all graph operations,
+mesh attributes and paint colours.
+Not yet: a decal, glow, NoDraw, a relief surface with a stencil map (it casts no shadow), a
 record with `missing_data`, a graph that reads mip levels, the picture of a screen, and all characters.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
@@ -613,9 +614,19 @@ material has the node groups, images and custom properties that the add-on gives
 `starbreaker_translation_report` with the count of these materials. The add-on
 keeps these slots when it opens the file. A slot with no mark has its placeholder, and the add-on builds it.
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
-has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`). All slots of one record share one
-finished material. If they need different ones (another palette, a UI), the add-on builds them all.
-A paint change builds all slots in the add-on.
+has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`).
+
+Slots share a finished material when they have the same sidecar, the same record and the same palette. The first
+material of a record has the name of the record; each other one has `#` and the first 8 hex digits of the SHA-256
+of its `starbreaker_material_identity` after it. The palette of a slot is, in this order: the one with the ID that
+the object asks for (`palette_id`), the one with the most similar name, the same two steps for the root palette,
+the root palette of the package, the record with the role `no_palette_default`. This is the add-on's rule; the
+cases in `crates/starbreaker-3d/tests/fixtures/palette_resolution.json` test both sides.
+
+The colours of a palette are in one node group, `StarBreaker Palette <package> <scope>`, which all materials of
+that palette read. The scope is in `starbreaker_palette_scope_map` on the package root, by palette ID.
+`starbreaker_palette_signature` on the group is `palette_group_v<n>:<SHA-256 of the palette record>`; the add-on
+makes the group again when it differs. A paint change builds all slots in the add-on.
 
 ### scene.blend armatures
 

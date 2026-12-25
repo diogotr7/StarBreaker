@@ -4097,24 +4097,20 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let scene_materials = package_files
         .map(|files| scene_materials::SceneMaterials::plan(&mut ptrs, package_name, mesh_instances_input, files))
         .unwrap_or_default();
-    // Slot name -> datablock. Slots of different names can share one finished material.
-    let mut scene_material_ptrs: HashMap<String, u64> = HashMap::new();
+    // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<&str, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
-    for slot_name in mesh_instances_input
-        .iter()
-        .flat_map(|instance| instance.material_slots.iter().map(|slot| &slot.name))
-    {
-        if scene_material_ptrs.contains_key(slot_name) {
-            continue;
-        }
-        let material_name = scene_materials.datablock_name(slot_name);
-        let material_ptr = *scene_material_blocks.entry(material_name).or_insert_with(|| {
-            let material_ptr = ptrs.alloc();
-            scene_material_order.push((material_ptr, material_name));
-            material_ptr
+    let mut slot_material_ptrs: Vec<Vec<u64>> = Vec::with_capacity(mesh_instances_input.len());
+    for (idx, instance) in mesh_instances_input.iter().enumerate() {
+        let slots = instance.material_slots.iter().enumerate().map(|(slot, BlendMaterialSlot { name, .. })| {
+            let material_name = scene_materials.datablock_name(idx, slot).unwrap_or(name);
+            *scene_material_blocks.entry(material_name).or_insert_with(|| {
+                let material_ptr = ptrs.alloc();
+                scene_material_order.push((material_ptr, material_name));
+                material_ptr
+            })
         });
-        scene_material_ptrs.insert(slot_name.clone(), material_ptr);
+        slot_material_ptrs.push(slots.collect());
     }
     let base_ptr = ptrs.alloc();
     let root_collection_ptr = ptrs.alloc();
@@ -4376,11 +4372,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             idx,
             local_object_idprops,
             mesh_parent_ptr,
-            instance
-                .material_slots
-                .iter()
-                .filter_map(|slot| scene_material_ptrs.get(&slot.name).copied())
-                .collect::<Vec<_>>(),
+            std::mem::take(&mut slot_material_ptrs[idx]),
         ));
         local_mesh_modifier_ptrs.push(mesh_modifiers::MeshModifiers::allocate(
             &mut ptrs,
@@ -5252,6 +5244,7 @@ mod slot_ids;
 mod instance_glow;
 mod material_template;
 mod scene_materials;
+mod scene_palettes;
 #[cfg(test)]
 mod tests_scene_materials;
 #[cfg(test)]

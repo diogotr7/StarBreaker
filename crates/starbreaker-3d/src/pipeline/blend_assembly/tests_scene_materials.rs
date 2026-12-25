@@ -2,6 +2,7 @@
 //! add-on reads of it. The graph is the hand-made one of `starbreaker-nodes`.
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{ptr_at, BlendFile};
 
@@ -41,17 +42,17 @@ fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
 
 /// The scene file of a package with these records and objects.
 fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8> {
-    write_scene(&package_files(records), instances, None)
+    write_scene(&package_files(GRAPH, records), instances, None)
 }
 
-fn package_files(records: Vec<Value>) -> Vec<ExportedFile> {
+fn package_files(graph: &str, records: Vec<Value>) -> Vec<ExportedFile> {
     let mut files = vec![
         file("Packages/Seat/scene.json", json!({"root_entity": {"palette_id": null}}).to_string()),
         file("Packages/Seat/palettes.json", json!({"palettes": [
-            {"id": "palette/blue"}, {"id": "palette/neutral", "role": "no_palette_default"},
+            {"id": "palette/blue", "primary": [0.0, 0.25, 1.0]}, {"id": "palette/neutral", "role": "no_palette_default"},
         ]}).to_string()),
         file(SIDECAR, json!({"normalized_export_relative_path": SIDECAR, "submaterials": records}).to_string()),
-        file(&format!("Data/ShaderGraphs/{VARIANT}.json"), GRAPH),
+        file(&format!("Data/ShaderGraphs/{VARIANT}.json"), graph),
     ];
     files.extend(TEXTURES.map(|texture| file(&format!("Data/{texture}.png"), Vec::new())));
     files
@@ -76,6 +77,15 @@ fn finished(bytes: &[u8]) -> Vec<String> {
     let mut names: Vec<String> = blend.ids(b"MA").filter(|block| ptr_at(block.data, tree) != 0).map(|block| block.id_name().to_string()).collect();
     names.sort();
     names
+}
+
+/// The names of the materials in the slots of each mesh object, in the order of the file.
+fn slot_materials(bytes: &[u8]) -> Vec<Vec<String>> {
+    let blend = BlendFile::parse(bytes).unwrap();
+    let names: HashMap<u64, String> = blend.ids(b"MA").map(|block| (block.old_ptr, block.id_name().to_string())).collect();
+    let slots = layout("Object").offset("mat");
+    let slots = blend.ids(b"OB").map(|object| ptr_at(object.data, slots)).filter(|slots| *slots != 0);
+    slots.map(|slots| blend.ptr_array(slots).iter().map(|material| names[material].clone()).collect()).collect()
 }
 
 /// The texts of the file that hold `part`: the string properties are blocks of their own.
@@ -221,26 +231,36 @@ fn slots_of_one_record_share_one_material() {
     assert_eq!(BlendFile::parse(&bytes).unwrap().ids(b"MA").count(), 1);
 }
 
-/// One placeholder cannot become two materials.
+/// Two meshes can give one slot name to different records.
 #[test]
-fn a_slot_name_with_two_records_stays_for_the_add_on() {
+fn a_slot_name_with_two_records_gets_both_materials() {
     let second = LinkedMeshInstance { name: "Second".into(), ..instance(vec![slot_at("leather", 2, 1)]) };
-    let records = vec![record("leather", 1), record("cloth", 2)];
-    assert!(finished(&scene_blend(records, &[instance(vec![slot("leather", 1)]), second])).is_empty());
+    let bytes = scene_blend(vec![record("leather", 1), record("cloth", 2)], &[instance(vec![slot("leather", 1)]), second]);
+    assert_eq!(finished(&bytes), ["seat:cloth", "seat:leather"]);
+    assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:cloth"]]);
 }
 
-/// Slots of one record share a datablock, so they must want the same material.
+/// The first material of a record has the record's name and the next one the add-on's `#` name.
 #[test]
-fn objects_that_want_different_materials_leave_the_name_to_the_add_on() {
+fn objects_with_different_palettes_get_different_materials() {
     let records = || vec![record("leather", 1)];
     let one = instance(vec![slot("leather", 1)]);
     let same = LinkedMeshInstance { name: "Second".into(), ..one.clone() };
     assert_eq!(finished(&scene_blend(records(), &[one.clone(), same.clone()])), ["seat:leather"]);
-    // The palette of an object that asks for none.
-    let neutral = LinkedMeshInstance { palette_id: Some("palette/neutral".into()), ..same.clone() };
-    assert_eq!(finished(&scene_blend(records(), &[one.clone(), neutral])), ["seat:leather"]);
-    let blue = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..same };
-    assert!(finished(&scene_blend(records(), &[one, blue])).is_empty());
+
+    let blue = LinkedMeshInstance { name: "Third".into(), palette_id: Some("palette/blue".into()), ..same.clone() };
+    let bytes = scene_blend(records(), &[one, same, blue]);
+    let identity = |palette: &str| {
+        let scopes: Value = serde_json::from_str(&text_with(&bytes, "{\"palette/").unwrap()).unwrap();
+        format!("runtime_material_v15|{SIDECAR}|1|key leather|{}", scopes[palette].as_str().unwrap())
+    };
+    for palette in ["palette/neutral", "palette/blue"] {
+        assert!(text_with(&bytes, &identity(palette)).is_some(), "{palette}");
+    }
+    let digest = Sha256::digest(identity("palette/blue"));
+    let second = format!("seat:leather#{:02x}{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2], digest[3]);
+    assert_eq!(finished(&bytes), ["seat:leather", &second]);
+    assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:leather"], [&*second]]);
 }
 
 /// The image of its UI is only for a screen, and for a record that is another one with a UI.
@@ -264,7 +284,7 @@ fn an_object_with_a_ui_has_finished_materials_too() {
 fn a_file_of_an_earlier_export_counts() {
     let root = tempfile::tempdir().unwrap();
     let (shared, own): (Vec<_>, Vec<_>) =
-        package_files(vec![record("leather", 1)]).into_iter().partition(|file| file.relative_path.starts_with("Data/") && file.relative_path != SIDECAR);
+        package_files(GRAPH, vec![record("leather", 1)]).into_iter().partition(|file| file.relative_path.starts_with("Data/") && file.relative_path != SIDECAR);
     let instances = [instance(vec![slot("leather", 1)])];
     assert!(finished(&write_scene(&own, &instances, Some(root.path()))).is_empty());
     for file in &shared {
@@ -273,4 +293,26 @@ fn a_file_of_an_earlier_export_counts() {
         std::fs::write(path, &file.bytes).unwrap();
     }
     assert_eq!(finished(&write_scene(&own, &instances, Some(root.path()))), ["seat:leather"]);
+}
+
+/// The palette colours are in one group, and the material reads them from it.
+#[test]
+fn a_palette_input_gets_the_colours_of_the_palette() {
+    let palette_graph = || {
+        let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
+        let input = json!({"name": "Paint", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
+        graph["inputs"].as_array_mut().unwrap().push(input);
+        let tinted = graph["ops"].as_array_mut().unwrap().iter_mut().find(|op| op["id"] == "tinted").unwrap();
+        tinted["args"][1] = json!({"input": "Paint"});
+        graph.to_string()
+    };
+    let slots = || instance(vec![slot("leather", 1)]);
+    let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..slots() };
+    let bytes = write_scene(&package_files(&palette_graph(), vec![record("leather", 1)]), &[painted], None);
+    assert_eq!(finished(&bytes), ["seat:leather"]);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let group = blend.ids(b"NT").find(|block| block.id_name().starts_with("StarBreaker Palette Seat ")).expect("the palette group");
+    let scope = group.id_name().rsplit(' ').next().unwrap().to_string();
+    assert!(text_with(&bytes, &format!("|key leather|{scope}")).is_some(), "{scope}");
+    assert!(finished(&write_scene(&package_files(&palette_graph(), vec![record("leather", 1)]), &[slots()], None)).is_empty(), "neutral has no colour");
 }
