@@ -4731,6 +4731,7 @@ pub(crate) fn mesh_asset_relative_path(
 /// named as the CDF file (`part.cdf/part_LOD<n>.glb`): the archive holds that name as a file, so no source folder
 /// has it and no mesh source claims the path, while the asset's file name stays `<stem>_LOD<n>` like any other.
 fn mesh_asset_path_for_source(source: &str, lod: u32, format: ExportFormat) -> String {
+    let source = &export_asset_source(source);
     let is_cdf = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cdf"));
     let base = replace_extension(source, mesh_asset_extension(format));
     let base = match base.rsplit_once('/') {
@@ -4738,6 +4739,13 @@ fn mesh_asset_path_for_source(source: &str, lod: u32, format: ExportFormat) -> S
         _ => base,
     };
     insert_stem_suffix(&base, &format!("_LOD{lod}"))
+}
+
+/// The source path as an output file names it. The game doubles the separator where a path enters a `.socpak`
+/// (`hangar_xltop_001//Brush/x.cgf`). The mesh reader and the manifest's source paths need that mark; an output path
+/// may have no empty part (`export_path::validate`), so only the asset path loses it.
+fn export_asset_source(source: &str) -> String {
+    source.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("/")
 }
 
 fn material_sidecar_relative_path(
@@ -4748,12 +4756,17 @@ fn material_sidecar_relative_path(
 ) -> String {
     let normalized_source_material_path =
         normalize_material_source_for_manifest(p4k, source_material_path);
-    let base = if normalized_source_material_path.is_empty() {
-        format!("Data/generated/{}.materials.json", sanitize_identifier(fallback_name))
-    } else {
-        replace_extension(&normalized_source_material_path, ".materials.json")
-    };
-    insert_stem_suffix(&base, &format!("_TEX{mip}"))
+    if normalized_source_material_path.is_empty() {
+        let base = format!("Data/generated/{}.materials.json", sanitize_identifier(fallback_name));
+        return insert_stem_suffix(&base, &format!("_TEX{mip}"));
+    }
+    material_sidecar_path_for_source(&normalized_source_material_path, mip)
+}
+
+/// The sidecar path of the normalized source material `source`. A mesh with no material of its own names it by its
+/// geometry path, so it can hold a socpak mark too.
+fn material_sidecar_path_for_source(source: &str, mip: u32) -> String {
+    insert_stem_suffix(&replace_extension(&export_asset_source(source), ".materials.json"), &format!("_TEX{mip}"))
 }
 
 fn texture_relative_path(
@@ -7377,6 +7390,21 @@ mod tests {
         assert_eq!(path("Data/Objects/Ships/Test/part.cga"), "Data/Objects/Ships/Test/part_LOD0.glb", "a model's path is unchanged");
         // The file name keeps the `<stem>_LOD<n>` form the add-on strips to match a skeleton by stem.
         assert_eq!(path(cdf), "Data/Objects/Ships/Test/part.cdf/part_LOD0.glb");
+    }
+
+    #[test]
+    fn a_mesh_inside_a_socpak_gets_valid_asset_paths() {
+        // The doubled separator marks the `.socpak`; the source path keeps it, or the mesh is not found.
+        let source = normalize_requested_source_path("Data\\ObjectContainers\\hangar_xltop_001\\\\Brush\\designer_0.cgf");
+        assert_eq!(source, "Data/ObjectContainers/hangar_xltop_001//Brush/designer_0.cgf");
+
+        let mesh = mesh_asset_path_for_source(&source, 1, ExportFormat::Blend);
+        assert_eq!(mesh, "Data/ObjectContainers/hangar_xltop_001/Brush/designer_0_LOD1.blend");
+        let sidecar = material_sidecar_path_for_source(&replace_extension(&source, ".mtl"), 2);
+        assert_eq!(sidecar, "Data/ObjectContainers/hangar_xltop_001/Brush/designer_0_TEX2.materials.json");
+        for path in [mesh, sidecar] {
+            starbreaker_common::export_path::validate(&path).expect("a valid export path");
+        }
     }
 
     #[test]
