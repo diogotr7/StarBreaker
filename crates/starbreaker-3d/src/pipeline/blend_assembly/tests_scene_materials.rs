@@ -6,7 +6,8 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 
-use super::scene_materials::{PackageFiles, SceneMaterials};
+use super::scene_materials::SceneMaterials;
+use super::scene_package::PackageFiles;
 use super::tests_custom_normals::scene_instance;
 use super::*;
 

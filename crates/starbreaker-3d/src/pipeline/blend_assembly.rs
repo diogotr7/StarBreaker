@@ -1728,7 +1728,7 @@ pub fn write_decomposed_export_blend(
         &custom_normal_mesh_refs,
         hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
-        Some(&scene_materials::PackageFiles::new(
+        Some(&scene_package::PackageFiles::new(
             manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
             opts.stream_output_root.as_deref().map(|root| (root, &streamed_paths)),
@@ -4071,7 +4071,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     hull_decal_lift: f64,
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
-    package_files: Option<&scene_materials::PackageFiles<'_>>,
+    package_files: Option<&scene_package::PackageFiles<'_>>,
 ) -> Result<Vec<u8>, Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
@@ -5250,6 +5250,7 @@ mod instance_glow;
 mod engine_glow_root;
 mod material_template;
 mod scene_materials;
+mod scene_package;
 mod scene_palettes;
 mod scene_ui;
 #[cfg(test)]
