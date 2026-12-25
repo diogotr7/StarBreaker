@@ -151,7 +151,7 @@ fn a_graph_that_needs_a_later_step_is_refused() {
     let add = |graph: &mut Value, input: &Value| graph["inputs"].as_array_mut().unwrap().push(input.clone());
     assert_eq!(refused(&|graph| add(graph, &palette)), "palette: input `Primary`");
     let mip = json!({"id": "mip", "op": "sample_level", "args": [{"input": "uv"}, 2.0], "texture": "Mask"});
-    assert_eq!(refused(&|graph| graph["ops"].as_array_mut().unwrap().push(mip.clone())), "mip images: read `mip`");
+    assert_eq!(refusal(&changed(&|graph| graph["ops"].as_array_mut().unwrap().push(mip.clone()))), None);
     let view = json!({"name": "Fog", "class": "view", "type": "float"});
     assert_eq!(refused(&|graph| add(graph, &view)), "view input `Fog` has no source");
     assert_eq!(refused(&|graph| graph["outputs"]["albedo"] = Value::Null), "lighting type Standard needs the output `albedo`");

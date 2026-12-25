@@ -8,16 +8,12 @@ use crate::emit::View;
 
 /// Why the tree of this graph cannot be written, or `None`. The add-on builds the material then.
 ///
-/// `palette` and `mip images`: not ported yet. The rest is what the add-on also
+/// `palette`: not ported yet. The rest is what the add-on also
 /// refuses (`check_binding` in `shader_graph_plan.py`).
 pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     let inputs = || graph.inputs.iter();
     if let Some(input) = inputs().find(|input| input.class == InputClass::PaletteEntry) {
         return Some(format!("palette: input `{}`", input.name));
-    }
-    let ops = || graph.regions.iter().flat_map(|region| &region.ops).chain(&graph.ops);
-    if let Some(op) = ops().find(|op| op.op == OpKind::SampleLevel) {
-        return Some(format!("mip images: read `{}`", op.id));
     }
     if let Some(input) = inputs().find(|input| input.class == InputClass::View && View::of(input).is_none()) {
         return Some(format!("view input `{}` has no source", input.name));
@@ -41,6 +37,11 @@ pub fn refusal(graph: &ShaderGraph) -> Option<String> {
 pub fn card_refusal(graph: &ShaderGraph) -> Option<String> {
     if let Some(reason) = refusal(graph) {
         return Some(reason);
+    }
+    // The caller of `Library::card_tree` does not make the mips that it reads.
+    let ops = || graph.regions.iter().flat_map(|region| &region.ops).chain(&graph.ops);
+    if let Some(op) = ops().find(|op| op.op == OpKind::SampleLevel) {
+        return Some(format!("mip images: read `{}`", op.id));
     }
     let lighting = graph.outputs.lighting_type;
     if lighting != LightingType::Unlit {

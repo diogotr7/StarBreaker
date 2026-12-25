@@ -11,8 +11,8 @@
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
 //! (missing data) get their fixed group. The other materials are their shader graph ([`Surface`]).
 //!
-//! Not yet: decals, palette colours, the shadowless wrapper, mip images, the picture of a
-//! screen, characters. The emission sampling of a glow is the add-on's: it follows the
+//! Not yet: decals, palette colours, the shadowless wrapper, the picture of a screen,
+//! characters. The emission sampling of a glow is the add-on's: it follows the
 //! lighting mode of the scene and the faces in it (`sync_emission_sampling`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -269,6 +269,11 @@ impl SceneMaterials {
         }
         if wanted.slots.iter().any(|(_, other)| package.palette(other.palette_request) != Ok(palette)) {
             return Err("scene key: its objects have different palettes".into());
+        }
+        if let Surface::Translated { translation, graph, .. } = &surface {
+            let files = record.get("shader_graph").and_then(|graph| graph.get("textures")).and_then(Value::as_object);
+            let file = |input: &str| Some(package.files.bytes(text(files?, input)?)?.into_owned());
+            self.library.add_mips(ptrs, graph, &translation.textures, file)?;
         }
         let scope = self.scope(package, palette);
         // The add-on keeps the copy of a record with missing data apart (`_material_identity`).

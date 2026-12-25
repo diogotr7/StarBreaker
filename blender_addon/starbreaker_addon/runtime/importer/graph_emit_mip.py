@@ -24,7 +24,7 @@ from typing import Any
 import bpy
 import numpy as np
 
-from ..mip_chain import box_mips, footprint_to_image_level, mip_count
+from ..mip_chain import box_mips, footprint_to_image_level, mip_count, mip_pngs
 from ..node_utils import new_node
 from .graph_layout import arrange
 
@@ -47,6 +47,24 @@ def _find(collection: Any, **props: Any) -> Any:
     return next((item for item in collection if all(item.get(k) == v for k, v in props.items())), None)
 
 
+def _byte_mip(image: Any, k: int, png: bytes) -> Any:
+    mip = bpy.data.images.new(f"{image.name} mip{k}", width=1, height=1, alpha=True)
+    mip.pack(data=png, data_len=len(png))
+    mip.source = "FILE"
+    return mip
+
+
+def _float_mip(image: Any, k: int, level: Any) -> Any:
+    mip = bpy.data.images.new(
+        f"{image.name} mip{k}", width=level.shape[1], height=level.shape[0], alpha=image.channels == 4, float_buffer=True
+    )
+    if image.channels != mip.channels:
+        raise ValueError(f"image {image.name!r} has {image.channels} channels; its mip has {mip.channels}")
+    mip.pixels.foreach_set(level.ravel())
+    mip.pack()
+    return mip
+
+
 def _mip_images(image: Any) -> list[Any]:
     """Levels 1 to K of ``image``: packed images, made once for each image name."""
     width, height = _size(image)
@@ -56,21 +74,16 @@ def _mip_images(image: Any) -> list[Any]:
         return found
     pixels = np.empty(width * height * image.channels, dtype=np.float32)
     image.pixels.foreach_get(pixels)
-    levels = box_mips(pixels.reshape(height, width, image.channels))
+    pixels = pixels.reshape(height, width, image.channels)
+    # A byte image has PNG files that the exporter writes in the same way (`mip_chain.py`).
+    levels = box_mips(pixels) if image.is_float else mip_pngs(pixels)
     made = []
     for k, (level, old) in enumerate(zip(levels, found), start=1):
         if old is not None:
             bpy.data.images.remove(old)
-        mip = bpy.data.images.new(
-            f"{image.name} mip{k}", width=level.shape[1], height=level.shape[0],
-            alpha=image.channels == 4, float_buffer=image.is_float,
-        )
+        mip = _float_mip(image, k, level) if image.is_float else _byte_mip(image, k, level)
         mip.colorspace_settings.name = image.colorspace_settings.name
         mip.alpha_mode = image.alpha_mode
-        if image.channels != mip.channels:
-            raise ValueError(f"image {image.name!r} has {image.channels} channels; its mip has {mip.channels}")
-        mip.pixels.foreach_set(level.ravel())
-        mip.pack()
         mip[PROP_MIP_SOURCE], mip[PROP_MIP_LEVEL], mip[PROP_MIP_SIZE] = image.name, k, [width, height]
         made.append(mip)
     return made

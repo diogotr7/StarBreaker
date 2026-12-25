@@ -28,6 +28,8 @@ pub enum Key<'g> {
     Op(&'g str, Option<&'g str>),
     /// The coordinate of a material texture read, in Blender's convention.
     Uv(&'g str),
+    /// The footprint level of a `sample_level` read.
+    Level(&'g str),
 }
 
 /// Where the tree of the material gets a value.
@@ -65,11 +67,13 @@ pub struct Stage<'g> {
     pub outputs: Vec<StageOutput<'g>>,
 }
 
-/// An Image Texture node in the tree of the material.
+/// An Image Texture node in the tree of the material, or for a `sample_level` read the mip
+/// group of its image (`mip.rs`) with its `level`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialSample<'g> {
     pub op: &'g Op,
     pub uv: Source<'g>,
+    pub level: Option<Source<'g>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,7 +136,7 @@ impl<'g> Tables<'g> {
         match key {
             Key::Data(name) | Key::Input(name) => self.inputs[name].value_type.expect("a value input has a type"),
             Key::Uv(_) | Key::Sample(_, "color") => ValueType::Vector,
-            Key::Sample(..) => ValueType::Float,
+            Key::Sample(..) | Key::Level(_) => ValueType::Float,
             Key::Op(id, output) => self.result_type(self.ops[id], output),
         }
     }
@@ -157,6 +161,7 @@ impl<'g> Tables<'g> {
         match key {
             Key::Data(name) | Key::Input(name) => name.to_string(),
             Key::Uv(id) => format!("{} UV", base(id)),
+            Key::Level(id) => format!("{} Level", base(id)),
             Key::Sample(id, output) | Key::Op(id, Some(output)) => format!("{} {}", base(id), title(output)),
             Key::Op(id, None) => base(id),
         }
@@ -190,7 +195,12 @@ pub fn plan_graph(graph: &ShaderGraph) -> Plan<'_> {
     let mut samples = Vec::new();
     for op in live {
         if tables.is_material_sample(op) {
-            samples.push((op, uv_source(op, &tables, &early, &stage_of, &mut sockets)));
+            let uv = uv_source(op, &tables, &early, &stage_of, &mut sockets);
+            let level = op.args.get(1).map(|level| match level {
+                Ref::Float(value) => Pending::Ready(Source::Const(Constant::Float(*value))),
+                level => stage_source(op, level, Key::Level(&op.id), &tables, &early, &stage_of, &mut sockets),
+            });
+            samples.push((op, uv, level));
             continue;
         }
         let stage = stage_of[&*op.id];
@@ -248,7 +258,7 @@ pub fn plan_graph(graph: &ShaderGraph) -> Plan<'_> {
         .collect();
     Plan {
         stages,
-        samples: samples.into_iter().map(|(op, uv)| MaterialSample { op, uv: resolve(uv) }).collect(),
+        samples: samples.into_iter().map(|(op, uv, level)| MaterialSample { op, uv: resolve(uv), level: level.map(resolve) }).collect(),
         outputs: outputs.into_iter().map(|(name, pending)| (name, resolve(pending))).collect(),
     }
 }
@@ -327,9 +337,17 @@ fn uv_source<'g>(
     {
         return Pending::Ready(Source::Uv(attribute));
     }
+    stage_source(op, uv, Key::Uv(&op.id), tables, early, stage_of, sockets)
+}
+
+/// An operand of a material texture read, from the stage before the read.
+fn stage_source<'g>(
+    op: &'g Op, value: &'g Ref, key: Key<'g>, tables: &Tables<'g>, early: &FxHashMap<&'g str, usize>, stage_of: &FxHashMap<&'g str, usize>,
+    sockets: &mut Sockets<'g>,
+) -> Pending<'g> {
     let stage = early[&*op.id];
-    operand(uv, stage, tables, stage_of, sockets);
-    sockets.export(stage, Key::Uv(&op.id))
+    operand(value, stage, tables, stage_of, sockets);
+    sockets.export(stage, key)
 }
 
 /// The source of a surface value: its user is in the tree of the material.

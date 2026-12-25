@@ -7,10 +7,11 @@
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
+//!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads.
 //!
 //! The add-on's side is `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py`
 //! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
-//! ([`material`], [`print`]). Both sides give the same groups, node names, settings and links, so the
+//! ([`material`], [`print`]), `importer/graph_emit_mip.py` with `mip_chain.py` ([`mip`], [`mip_chain`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
 //! compares the two.
 //!
@@ -29,6 +30,8 @@ mod layout;
 mod library;
 mod material;
 mod mesh_object;
+mod mip;
+mod mip_chain;
 mod names;
 pub mod plan;
 mod print;

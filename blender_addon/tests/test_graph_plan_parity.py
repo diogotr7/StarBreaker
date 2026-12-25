@@ -7,7 +7,8 @@ read ``crates/starbreaker-nodes/tests/fixtures/``, and both must give what the f
 - ``two_stages.plan.json``: the plan of the hand-made graph ``two_stages.json``.
 - ``emitted_groups.json``: for each graph of ``CASES``, every node of every group in the order in which
   it is made, with its label, settings, values, links and drivers. ``CASES`` has each operation, mesh
-  attribute and view input of the contract, but not ``sample_level`` (its mip images are not ported).
+  attribute and view input of the contract.
+- ``mips.json``: for some images, the PNG file of level 0 and of each mip level (``mip_chain.mip_pngs``), in hex.
 - ``prints.json``: which materials are prints.
 
 After a change to one of these modules, write the files again with
@@ -30,10 +31,13 @@ sys.path.insert(0, str(ADDON_ROOT))
 sys.path.insert(0, str(ADDON_ROOT / "tests"))
 
 import fake_nodes  # noqa: E402
+import numpy as np  # noqa: E402
 import shader_graph_samples as samples  # noqa: E402
 import test_translated  # noqa: E402,F401  (makes the bpy stubs)
+from test_graph_emit_mip import FakeImage, FakeImages  # noqa: E402
 
 from starbreaker_addon.runtime.importer import graph_emit, translated  # noqa: E402
+from starbreaker_addon.runtime.mip_chain import mip_pngs, stored_png  # noqa: E402
 from starbreaker_addon.runtime.shader_graph import OPERATIONS, load_graph, parse_graph  # noqa: E402
 from starbreaker_addon.runtime.shader_graph_plan import (  # noqa: E402
     MESH_ATTRIBUTE_SOURCES, VIEW_INPUTS, VIEW_TIME_BUFFER, MaterialBinding, plan_graph,
@@ -43,6 +47,7 @@ FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-nodes" / "tests" / "fixtu
 GOLDEN = FIXTURES / "two_stages.plan.json"
 EMITTED = FIXTURES / "emitted_groups.json"
 PRINTS = FIXTURES / "prints.json"
+MIPS = FIXTURES / "mips.json"
 
 
 def summary() -> dict[str, Any]:
@@ -124,6 +129,27 @@ def _reads(key: str, inputs: list[dict]) -> dict[str, Any]:
     return samples.document(key, inputs, [call, *split, *ops], {"albedo": total}, [region])
 
 
+def _levels() -> dict[str, Any]:
+    """Reads at a level: of an engine texture in a region and at the top level, and of a material texture
+    with a level from a stage and with a constant one."""
+    def read(name: str, texture: str, level: Any) -> dict[str, Any]:
+        return {"id": name, "op": "sample_level", "args": [{"input": "UV"}, level], "texture": texture, "label": f"The {name}"}
+
+    inputs = [samples.UV, samples.parameter("Bias"), samples.texture("Table", "linear", "engine_texture"),
+              samples.texture("Bumps", "signed", "engine_texture"), samples.texture("Map"), samples.texture("Other")]
+    inner = [read("inner", "Table", {"socket": "Level"}), read("bumps", "Bumps", -2.0)]
+    more, total = _sum([("vector", {"op": "inner", "output": "color"}), ("vector", {"op": "bumps", "output": "color"}),
+                        ("float", {"op": "bumps", "output": "alpha"})])
+    region = {"name": "Reads", "inputs": [{"name": "Level", "type": "float"}], "ops": inner + more,
+              "outputs": [{"name": "Sum", "type": "vector", "value": total}]}
+    ops = [{"id": "lod", "op": "mul", "args": [{"input": "Bias"}, 2.0]},
+           {"id": "region", "op": "call", "args": [{"op": "lod"}], "region": "Reads"},
+           read("outer", "Table", {"op": "lod"}), read("map", "Map", {"op": "lod"}), read("other", "Other", -3.5)]
+    more, total = _sum([("vector", {"op": "region", "output": "Sum"}), ("vector", {"op": "outer", "output": "color"}),
+                        ("vector", {"op": "map", "output": "color"}), ("float", {"op": "other", "output": "alpha"})])
+    return samples.document("levels", inputs, ops + more, {"albedo": total}, [region])
+
+
 def cases() -> list[dict[str, Any]]:
     views = [{"name": name, "class": "view", "type": value_type} for name, value_type in VIEW_INPUTS.items()]
     return [
@@ -135,6 +161,7 @@ def cases() -> list[dict[str, Any]]:
         *(_reads(f"view-{item['name']}", [item]) for item in views if item["name"] in ("view_tangent", "camera_right", "view_dither")),
         samples.constants(),
         samples.parallax(2),
+        _levels(),
     ]
 
 
@@ -204,8 +231,18 @@ def emitted(document: dict[str, Any], test: unittest.TestCase) -> list[dict[str,
             assigned.add(id(socket))
             kept.append(socket)  # an id is unique only while the object lives
 
-    with mock.patch.object(fake_nodes.Socket, "__setattr__", set_attribute, create=True):
-        graph_emit.ensure_graph_groups(plan_graph(parse_graph(document)), lambda source: types.SimpleNamespace(name=source.name))
+    images: dict[str, FakeImage] = {}
+
+    def load_image(source: Any) -> FakeImage:
+        # The name that the exporter gives the image of this file, and the size that its test uses.
+        return images.setdefault(source.name, FakeImage(f"{source.name}.png (stored)", 4, 2))
+
+    with (mock.patch.object(bpy.data, "images", FakeImages(), create=True),
+          mock.patch.object(fake_nodes.Socket, "__setattr__", set_attribute, create=True)):
+        graph_emit.ensure_graph_groups(plan_graph(parse_graph(document)), load_image)
+        for name in (item["name"] for item in document["inputs"] if item["class"] == "texture"):
+            if any(op["op"] == "sample_level" and op["texture"] == name for op in document["ops"]):
+                graph_emit.ensure_mip_group(load_image(types.SimpleNamespace(name=name)))  # translated.py makes it
     return [_group(tree, assigned) for tree in sorted(bpy.data.node_groups, key=lambda tree: tree.name)]
 
 
@@ -250,8 +287,17 @@ def prints() -> list[dict[str, Any]]:
     return rows
 
 
+def mips() -> list[list[str]]:
+    """Sides that are odd, one texel and not a power of two, with means that end in a half."""
+    rows = []
+    for width, height in ((8, 8), (5, 3), (1, 6), (7, 1), (1, 1)):
+        texels = ((np.arange(width * height * 4) ** 2 * 7 + 3) % 256).astype(np.uint8).reshape(height, width, 4)
+        rows.append([png.hex() for png in (stored_png(texels), *mip_pngs(texels / 255.0))])
+    return rows
+
+
 #: File -> what it must hold.
-FILES = {GOLDEN: summary, EMITTED: emitted_groups, PRINTS: prints}
+FILES = {GOLDEN: summary, EMITTED: emitted_groups, PRINTS: prints, MIPS: mips}
 
 
 def _text(path: Path, value: Any) -> str:
@@ -271,7 +317,7 @@ class GraphPlanParityTests(unittest.TestCase):
 
     def test_the_cases_have_each_operation(self) -> None:
         used = {op["op"] for document in cases() for part in (document, *document["regions"]) for op in part["ops"]}
-        self.assertEqual(set(OPERATIONS) - used, {"sample_level"})
+        self.assertEqual(set(OPERATIONS) - used, set())
 
 
 if __name__ == "__main__":

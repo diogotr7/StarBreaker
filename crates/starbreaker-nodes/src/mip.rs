@@ -1,0 +1,142 @@
+//! The mip group of an image, which a `sample_level` read uses: the port of
+//! `importer/graph_emit_mip.py`, which has the reasons.
+//!
+//! [`Library::add_mips`] makes the packed mip images and the groups that a graph needs.
+//! `mip_chain` has the pixels.
+
+use rustc_hash::FxHashMap;
+use starbreaker_blend::node_tree::{NodeGroup, SocketValue};
+use starbreaker_blend::{IdPropValue, PtrAlloc};
+use starbreaker_shadergraph::{GraphInput, OpKind, ShaderGraph};
+
+use crate::builder::{Builder, Constant, Setting};
+use crate::layout::arrange;
+use crate::library::Library;
+use crate::mip_chain::{mip_pngs, read_png};
+
+const PROP_MIP_SOURCE: &str = "starbreaker_mip_source";
+const PROP_MIP_LEVEL: &str = "starbreaker_mip_level";
+const PROP_MIP_SIZE: &str = "starbreaker_mip_size";
+const PROP_MIP_VERSION: &str = "starbreaker_mip_version";
+/// `MIP_GROUP_VERSION` of the add-on, which makes a group of another version again.
+const MIP_GROUP_VERSION: i32 = 1;
+
+impl Library {
+    /// Make the mip group of each texture that `graph` reads at a level. `textures` as in
+    /// [`MaterialInputs`](crate::MaterialInputs); `read` gives the file of a texture input.
+    /// `Err`: a file that the exporter cannot make mips of. Then the library has nothing new.
+    pub fn add_mips(
+        &mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, textures: &FxHashMap<&str, String>, read: impl Fn(&str) -> Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        let ops = graph.regions.iter().flat_map(|region| &region.ops).chain(&graph.ops);
+        let names: Vec<_> = ops.filter(|op| op.op == OpKind::SampleLevel).filter_map(|op| op.texture.as_deref()).collect();
+        let mut images = Vec::new();
+        for input in graph.inputs.iter().filter(|input| names.contains(&&*input.name)) {
+            if self.has_mips(&textures[&*input.name], input) {
+                continue;
+            }
+            let file = read(&input.name).ok_or_else(|| format!("mip images: texture `{}` cannot be read", input.name))?;
+            images.push((input, read_png(&file).map_err(|error| format!("mip images: texture `{}`: {error}", input.name))?));
+        }
+        for (input, image) in images {
+            let path = &textures[&*input.name];
+            if !self.has_mips(path, input) {
+                self.make_mips(ptrs, path, input, &image);
+            }
+        }
+        Ok(())
+    }
+
+    fn has_mips(&self, path: &str, input: &GraphInput) -> bool {
+        self.find_image(path, input).is_some_and(|image| self.mip_groups.contains_key(&image))
+    }
+
+    /// The mip group of the image that `input` reads. The caller has called [`Library::add_mips`].
+    pub(crate) fn mip_group(&self, path: &str, input: &GraphInput) -> usize {
+        let image = self.find_image(path, input).expect("`add_mips` made the image");
+        self.mip_groups[&image]
+    }
+
+    fn make_mips(&mut self, ptrs: &mut PtrAlloc, path: &str, input: &GraphInput, pixels: &image::RgbaImage) {
+        let source = self.image(ptrs, path, input);
+        let name = self.images.iter().find(|image| image.ptr == source).expect("the image is in the library").name.clone();
+        let size = IdPropValue::IntArray(vec![pixels.width() as i32, pixels.height() as i32]);
+        let mut levels = vec![source];
+        for (index, file) in mip_pngs(pixels).into_iter().enumerate() {
+            let level = index as i32 + 1;
+            let properties = vec![
+                (PROP_MIP_SOURCE.into(), IdPropValue::String(name.clone())),
+                (PROP_MIP_LEVEL.into(), IdPropValue::Int(level)),
+                (PROP_MIP_SIZE.into(), size.clone()),
+            ];
+            levels.push(self.packed_image(ptrs, format!("{name} mip{level}"), file, input, properties));
+        }
+        let mut group = mip_group(ptrs, &format!("SB Mip {name}"), &levels, pixels.width());
+        let properties = vec![
+            (PROP_MIP_SOURCE.into(), IdPropValue::String(name)),
+            (PROP_MIP_SIZE.into(), size),
+            (PROP_MIP_VERSION.into(), IdPropValue::Int(MIP_GROUP_VERSION)),
+        ];
+        group.set_properties(ptrs, properties);
+        let index = self.insert(group, None);
+        self.mip_groups.insert(source, index);
+    }
+}
+
+/// The nodes in the add-on's order, which gives their names. `levels`: the image of each level.
+fn mip_group(ptrs: &mut PtrAlloc, name: &str, levels: &[u64], width: u32) -> NodeGroup {
+    let (vector, float) = (SocketValue::Vector([0.0; 3]), SocketValue::Float(0.0));
+    let mut group = NodeGroup::new(ptrs, name, &[("UV", vector), ("Level", float)], &[("Color", vector), ("Alpha", float)]);
+    let input = group.input_node(ptrs, [0.0; 2]);
+    let output = group.output_node(ptrs, [0.0; 2]);
+    let mut builder = Builder { ptrs, tree: &mut group.tree };
+    let mut reads = Vec::new();
+    for (level, image) in levels.iter().enumerate() {
+        let read = builder.add("ShaderNodeTexImage");
+        let node = builder.tree.node_mut(read);
+        node.id_ptr = *image;
+        node.label = format!("Level {level}");
+        builder.link((input, 0), (read, 0));
+        reads.push(read);
+    }
+    let last = *reads.last().expect("an image has level 0");
+    let (mut color, mut alpha) = ((last, 0), (last, 1));
+    if reads.len() > 1 {
+        let math = |builder: &mut Builder, operation, clamp| {
+            let node = builder.add("ShaderNodeMath");
+            builder.set(node, "operation", Setting::Text(operation));
+            builder.set(node, "use_clamp", Setting::Bool(clamp));
+            builder.use_sockets(node, &[0, 1], &[0]);
+            node
+        };
+        let offset = math(&mut builder, "ADD", false);
+        builder.tree.node_mut(offset).label = "Image level".into();
+        builder.link((input, 1), (offset, 0));
+        builder.set_input((offset, 1), Constant::Float(f64::from(width).log2()));
+        for level in (0..reads.len() - 1).rev() {
+            // clamp(L - level, 0, 1): the weight of the levels above this one.
+            let fraction = math(&mut builder, "SUBTRACT", true);
+            builder.link((offset, 0), (fraction, 0));
+            builder.set_input((fraction, 1), Constant::Float(level as f64));
+            let mut mix = |data_type, [factor, first, second, result]: [usize; 4], below, above| {
+                let node = builder.add("ShaderNodeMix");
+                builder.set(node, "data_type", Setting::Text(data_type));
+                if data_type == "VECTOR" {
+                    builder.set(node, "factor_mode", Setting::Text("NON_UNIFORM"));
+                }
+                builder.set(node, "clamp_factor", Setting::Bool(false));
+                builder.use_sockets(node, &[factor, first, second], &[result]);
+                builder.link((fraction, 0), (node, factor));
+                builder.link(below, (node, first));
+                builder.link(above, (node, second));
+                (node, result)
+            };
+            color = mix("VECTOR", [1, 4, 5, 1], (reads[level], 0), color);
+            alpha = mix("FLOAT", [0, 2, 3, 0], (reads[level], 1), alpha);
+        }
+    }
+    builder.link(color, (output, 0));
+    builder.link(alpha, (output, 1));
+    arrange(&mut group.tree);
+    group
+}

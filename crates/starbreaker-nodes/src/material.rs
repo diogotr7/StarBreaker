@@ -12,7 +12,7 @@ use starbreaker_blend::PtrAlloc;
 use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, ShaderGraph, ValueType};
 
 use crate::builder::{group_node_name, Builder, Constant, Setting};
-use crate::emit::{label, stage_groups, uv_layer};
+use crate::emit::{label, sample_node, stage_groups, uv_layer};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::plan::{plan_graph, Source};
@@ -104,7 +104,7 @@ impl MaterialInputs<'_> {
 
 impl Library {
     /// The node tree of one material. The caller has asked [`refusal`](crate::refusal) and
-    /// [`MaterialInputs::missing`].
+    /// [`MaterialInputs::missing`], and has called [`Library::add_mips`].
     pub fn material_tree(&mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: MaterialInputs) -> NodeTree {
         let tree = self.graph_tree(ptrs, graph, material);
         self.mark_used(&tree);
@@ -127,12 +127,9 @@ impl Library {
             body.stages.push(node);
         }
         for sample in &plan.samples {
-            let node = body.builder.add("ShaderNodeTexImage");
             let texture = body.inputs[sample.op.texture.as_deref().expect("a texture read names its texture")];
-            let image = self.image(body.builder.ptrs, &material.textures[&*texture.name], texture);
-            let stored = body.builder.tree.node_mut(node);
-            stored.id_ptr = image;
-            stored.label = label(sample.op.label.as_ref().unwrap_or(&texture.name));
+            let node = sample_node(&mut body.builder, self, sample.op, texture, &material.textures[&*texture.name]);
+            body.builder.tree.node_mut(node).label = label(sample.op.label.as_ref().unwrap_or(&texture.name));
             body.samples.insert(&sample.op.id, node);
         }
         for (number, stage) in plan.stages.iter().enumerate() {
@@ -141,7 +138,11 @@ impl Library {
             }
         }
         for sample in &plan.samples {
-            body.connect(sample.uv, (body.samples[&*sample.op.id], 0));
+            let node = body.samples[&*sample.op.id];
+            body.connect(sample.uv, (node, 0));
+            if let Some(level) = sample.level {
+                body.connect(level, (node, 1));
+            }
         }
         let lighting = body.group_node(self, lighting);
         if compatibility_class(graph).is_some() {

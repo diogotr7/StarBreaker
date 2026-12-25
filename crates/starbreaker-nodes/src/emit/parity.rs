@@ -111,6 +111,13 @@ fn check(place: &str, group: &NodeGroup, library: &Library, want: &Map<String, V
     assert_eq!(json!(drivers), want.get("drivers").cloned().unwrap_or(json!([])), "{place}: drivers");
 }
 
+/// A PNG file of this size.
+fn mip_file(width: u32, height: u32) -> Vec<u8> {
+    let mut file = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(width, height).write_to(&mut file, image::ImageFormat::Png).unwrap();
+    file.into_inner()
+}
+
 #[test]
 fn the_groups_are_the_ones_that_the_add_on_makes() {
     let cases: Vec<Map<String, Value>> = serde_json::from_str(include_str!("../../tests/fixtures/emitted_groups.json")).unwrap();
@@ -118,7 +125,11 @@ fn the_groups_are_the_ones_that_the_add_on_makes() {
         let graph = parse_graph_value(case["graph"].clone()).unwrap();
         let textures: FxHashMap<&str, String> = graph.inputs.iter().map(|input| (&*input.name, format!("//{}.png", input.name))).collect();
         let mut library = Library::default();
-        stage_groups(&mut library, &mut PtrAlloc::new(0x1000), &graph, &plan_graph(&graph), &textures);
+        let mut ptrs = PtrAlloc::new(0x1000);
+        // The size of the add-on's image (`emitted` in the Python test).
+        let image = || mip_file(4, 2);
+        library.add_mips(&mut ptrs, &graph, &textures, |_| Some(image())).unwrap();
+        stage_groups(&mut library, &mut ptrs, &graph, &plan_graph(&graph), &textures);
         let groups = case["groups"].as_array().unwrap();
         assert_eq!(library.groups.len(), groups.len(), "{}", graph.variant_key);
         for want in groups.iter().map(|group| group.as_object().unwrap()) {
