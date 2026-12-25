@@ -43,7 +43,7 @@ mod tests {
             bytes: scene.to_string().into_bytes(),
             kind: ExportedFileKind::PackageManifest,
         };
-        root_properties("Ship", &PackageFiles::new([&file], None, None))
+        root_properties("Ship", &PackageFiles::new([&file], None, None, None))
     }
 
     #[test]
