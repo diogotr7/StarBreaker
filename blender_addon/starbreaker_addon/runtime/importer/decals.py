@@ -279,7 +279,7 @@ class DecalsMixin:
         links.new(drawn, cycles_output.inputs[0])
 
     def _cut_relief_decal_at_hull_edge(self, material: bpy.types.Material) -> None:
-        """Cut a relief ``MeshDecal`` at the edge of the hull in Cycles (WOR-3420).
+        """Cut a relief decal at the edge of the hull in Cycles (WOR-3420; ``Illum`` too, WOR-3745).
 
         *material* is the multiply overlay (``relief_pom_overlay.py``) or the host clone
         (``relief_pom_host_material.py``). In both, the active output draws a Mix Shader:

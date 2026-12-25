@@ -41,8 +41,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   nothing. Keep it off the normal output: EEVEE's ray never hits there and hides every decal (WOR-3353).
   Limit: any surface counts. With another ship part or a floor behind the card, it still shows past the edge.
   Do not give a relief decal this output on its own surface: Cycles takes it before the active output, so the multiply overlay is lost.
-  A relief `MeshDecal` (overlay and host clone) gets it from `_cut_relief_decal_at_hull_edge`, with the test inside the
-  camera-ray mix, so other rays cast no extra ray (WOR-3420). The overlay of an `Illum` relief decal has no cut.
+  A relief decal, `MeshDecal` or `Illum` (overlay and host clone), gets it from `_cut_relief_decal_at_hull_edge`, with the test inside the
+  camera-ray mix, so other rays cast no extra ray (WOR-3420, WOR-3745).
 - **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and
   `reflectance` half the lobe weight (the game's hair G-buffer). `to_principled._hair` lights it with
   F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).

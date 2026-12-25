@@ -167,6 +167,19 @@ class Importer(base.Importer, BuildersMixin):
         pass
 
 
+class ManagedImporter(Importer):
+    """The importer with the real build of a managed material."""
+
+    def _build_translated_material(self, material, *args) -> bool:
+        built = super()._build_translated_material(material, *args)
+        for node in material.node_tree.nodes:  # Blender's location is a vector with x and y
+            node.location = fake_nodes._Location(tuple(node.location))
+        return built
+
+    def _sweep_unreachable_nodes(self, material) -> None:
+        pass
+
+
 class ReliefPomTintTests(base.TranslatedCase):
     def setUp(self) -> None:
         super().setUp()
@@ -506,6 +519,28 @@ class ReliefPomTintTests(base.TranslatedCase):
         edge = cut.inputs[2].links[0].from_node
         self.assertEqual(edge.node_tree.name, "StarBreaker Runtime Decal Card Edge")
         self.assertIs(edge.inputs["Shader"].links[0].from_socket, whole.inputs[2].links[0].from_socket)
+
+    def test_the_build_cuts_the_overlay_of_each_relief_decal_at_the_edge_of_the_hull(self) -> None:
+        # WOR-3745: the marks of the Pulse are Illum with no host. They floated beside the hull.
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="hull.materials.json", source_material_path=None)
+        for family, payload in (("MeshDecal", CONTROL_JSON), ("Illum", ILLUM_RELIEF_JSON)):
+            with self.subTest(family), mock.patch.object(base.bpy.types, "ShaderNodeRaycast", object, create=True):
+                graph = self.record(uv_albedo_graph()).raw
+                record = SubmaterialRecord.from_value(
+                    {**json.loads(payload), **graph, "submaterial_name": "pom", "activation_state": "active"}
+                )
+                material = fake_nodes.Material("pom")
+                ManagedImporter(self.root)._build_managed_material(
+                    material, "", sidecar, record, self.palette, "synthetic identity"
+                )
+                cycles = [
+                    n for n in material.node_tree.nodes
+                    if n.bl_idname == "ShaderNodeOutputMaterial" and getattr(n, "target", "ALL") == "CYCLES"
+                ]
+                self.assertEqual(len(cycles), 1)
+                cut = cycles[0].inputs[0].links[0].from_node  # the camera-ray multiply
+                edge = cut.inputs[2].links[0].from_node
+                self.assertEqual(edge.node_tree.name, "StarBreaker Runtime Decal Card Edge")
 
     def test_an_emissive_illum_decal_without_parallax_keeps_its_own_surface(self) -> None:
         # WOR-3320: ``GlowLink_INT`` of the Cutlasses is a glow on a dark sheet; a multiply hides it.
