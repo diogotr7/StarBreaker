@@ -35,6 +35,7 @@ from ..constants import (
     RAISED_SHEET_MIN_AREA_M2,
     RAISED_SHEET_MIN_COVER,
 )
+from ..material_handoff import copy_for_addon
 from ..node_utils import _refresh_group_node_sockets
 from .slot_ids import is_decal_host_variant
 
@@ -133,7 +134,7 @@ def _shadowless_copy(importer: Any, material: Any) -> Any:
     output = material.node_tree.get_output_node("ALL") if material.node_tree is not None else None
     if output is None or not output.inputs["Surface"].is_linked:
         return None
-    clone = material.copy()
+    clone = copy_for_addon(material)
     clone.name = f"{material.name}__raised_sheet"
     clone[PROP_RAISED_SHEET_SOURCE] = material.name
     # Not the material a rebuild looks up by its identity.

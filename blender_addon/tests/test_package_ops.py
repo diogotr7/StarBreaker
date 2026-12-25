@@ -1461,6 +1461,17 @@ class PackageOpsTests(unittest.TestCase):
         base["starbreaker_translated_variant"] = "def"
         self.assertIsNot(ops._material_for_engine_glow_slot(base, "side", 4, {}), copy)
 
+    def test_a_glow_copy_does_not_take_the_mark_of_the_exporter(self) -> None:
+        # The add-on made the copy: with the mark, a later load would keep it as finished (WOR-3709).
+        ops = self.package_ops
+        for make in (ops._material_for_engine_glow_slot, ops._material_for_shared_glow_slot):
+            with self.subTest(make=make.__name__):
+                base = FakeMaterial("ship:Glow", starbreaker_material_writer="exporter:1")
+                copy = make(base, "side", 4, {})
+                self.assertIsNot(copy, base)
+                self.assertNotIn("starbreaker_material_writer", copy)
+                self.assertEqual(base["starbreaker_material_writer"], "exporter:1")
+
     def test_a_shared_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
         ops = self.package_ops
         base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")

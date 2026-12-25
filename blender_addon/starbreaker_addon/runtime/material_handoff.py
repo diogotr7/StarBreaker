@@ -4,7 +4,8 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
 
 - **A material:** ``starbreaker_material_writer`` = ``exporter:<n>``. A slot with such a material
   is kept, unless the material is stale (``exporter_material_is_stale``). When the add-on builds a
-  material again it removes the mark (``importer/material_build.py``). Materials share node groups,
+  material again it removes the mark (``importer/material_build.py``), and a copy that it makes for
+  itself has none (``copy_for_addon``). Materials share node groups,
   and the first build makes a group current for all its users. So before the first build every stale
   material gets the mark ``exporter:0`` (``mark_stale_materials``): it stays stale until it is built,
   also in a later load after Esc.
@@ -107,6 +108,14 @@ def is_finished_material(material: Any) -> bool:
         return False
     nodes = getattr(getattr(material, "node_tree", None), "nodes", None)
     return nodes is not None and len(nodes) > 0 and not exporter_material_is_stale(material)
+
+
+def copy_for_addon(material: Any) -> Any:
+    """A copy that the add-on changes into a material of its own (a decal clone, a glow copy, a raised
+    sheet). It has no mark: the exporter did not write it, so a later load must not keep it as finished."""
+    copy = material.copy()
+    copy.pop(PROP_MATERIAL_WRITER, None)
+    return copy
 
 
 def stamp_exporter_images(images: Any, importer: Any) -> None:

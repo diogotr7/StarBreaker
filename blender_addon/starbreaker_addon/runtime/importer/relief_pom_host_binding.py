@@ -19,6 +19,7 @@ from typing import Any
 import bpy
 
 from ..constants import PROP_DECAL_HOST_MATERIAL_NAME, PROP_DECAL_HOST_SLOTS
+from ..material_handoff import copy_for_addon
 from .relief_pom_host_material import RELIEF_POM_HOST_MODE, build_relief_pom_host_material
 
 
@@ -50,7 +51,7 @@ def ensure_relief_pom_host_clone(importer: Any, decal: Any, host: Any) -> Any:
     # mesh): they get the new clone, or their decal faces would point at an empty slot.
     # When no clone builds, None is returned and the split slot keeps the decal material
     # the refresh gave it (no face moves: the mesh stays linked), so it gets the overlay.
-    clone = host.copy()
+    clone = copy_for_addon(host)
     if not build_relief_pom_host_material(clone, base):
         _remove(clone)
         return None

@@ -64,6 +64,7 @@ from ..constants import (
     SCENE_PROJECTED_DECALS_DEFAULT,
     SCENE_PROJECTED_DECALS_PROP,
 )
+from ..material_handoff import copy_for_addon
 from .projected_decal_meshes import ReceiverSource, decal_object, remove_decal_geometry
 from .projected_decal_nodes import (
     RECEIVER_SOCKETS,
@@ -407,7 +408,7 @@ class ProjectedDecalsMixin:
 def _decal_material(receiver: Any, projector: _Projector, chain: Any) -> Any:
     """A copy of the receiver material with the projector's chain group in front of each
     ``SB To Principled`` it lights in the G-buffer."""
-    material = receiver.copy()
+    material = copy_for_addon(receiver)
     material.name = f"{receiver.name} + {projector.empty.name}"
     material[PROP_DECAL_PROJECTOR] = projector.key
     nodes, links = material.node_tree.nodes, material.node_tree.links
@@ -434,7 +435,7 @@ def _decal_material(receiver: Any, projector: _Projector, chain: Any) -> Any:
 def _retarget(template: Any, receiver: Any, projector: _Projector, chain: Any) -> Any:
     """The decal material of another projector on the same receiver material: a copy of
     ``template`` with its chain group nodes pointed at ``chain`` (one change per node)."""
-    material = template.copy()
+    material = copy_for_addon(template)
     material.name = f"{receiver.name} + {projector.empty.name}"
     material[PROP_DECAL_PROJECTOR] = projector.key
     for node in material.node_tree.nodes:
