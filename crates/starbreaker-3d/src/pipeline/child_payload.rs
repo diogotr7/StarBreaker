@@ -368,6 +368,8 @@ pub(crate) fn load_child_payload_asset(
     })
 }
 
+/// The payloads of `specs`, each with the index of its spec: one without a mesh or
+/// nodes makes none.
 pub(crate) fn load_child_payloads(
     specs: Vec<ChildPayloadSpec>,
     db: &Database,
@@ -375,7 +377,7 @@ pub(crate) fn load_child_payloads(
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
     existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
-) -> Vec<crate::types::EntityPayload> {
+) -> Vec<(usize, crate::types::EntityPayload)> {
     use rayon::prelude::*;
 
     // Pre-resolve physical screen canvases for each unique parent entity, keyed
@@ -633,7 +635,7 @@ pub(crate) fn load_child_payloads(
                         }
                     }
                 }
-                Some(crate::types::EntityPayload {
+                Some((spec_index, crate::types::EntityPayload {
                     mesh: loaded.mesh.clone(),
                     materials: loaded.materials.clone(),
                     textures: loaded.textures.clone(),
@@ -658,9 +660,9 @@ pub(crate) fn load_child_payloads(
                     detach_direction: child.detach_direction,
                     port_flags: child.port_flags.clone(),
                     ui_bindings,
-                })
+                }))
             } else if child.nmc.is_some() {
-                Some(crate::types::EntityPayload {
+                Some((spec_index, crate::types::EntityPayload {
                     mesh: empty_child_mesh(),
                     materials: None,
                     textures: None,
@@ -685,7 +687,7 @@ pub(crate) fn load_child_payloads(
                     detach_direction: child.detach_direction,
                     port_flags: child.port_flags.clone(),
                     ui_bindings,
-                })
+                }))
             } else {
                 None
             }

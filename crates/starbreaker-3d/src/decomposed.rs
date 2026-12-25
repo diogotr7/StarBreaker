@@ -1311,8 +1311,7 @@ pub(crate) fn write_decomposed_export(
 
     // Submaterial IDs a paint of this entity draws: kept in the meshes and
     // sidecars of the entity's .mtl family even where that .mtl hides them.
-    let paint_drawn =
-        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let paint_drawn = crate::paint_drawn::PaintDrawnIds::of_input(&input);
     let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
         crate::pipeline::resolve_tint_palette_path(db, path)
     });
@@ -1405,23 +1404,32 @@ pub(crate) fn write_decomposed_export(
 
     // Export material sidecars for each paint variant and build the paints.json manifest.
     let mut paint_variant_json: Vec<serde_json::Value> = Vec::new();
+    // Files of parts that draw with the default palette of their material in a paint.
+    let mut paint_default_sidecars: BTreeSet<String> = BTreeSet::new();
     for variant in &input.paint_variants {
         register_paint_variant_palette(&mut palette_records, variant);
         let Some(palette_id) = variant.palette_id.as_ref() else {
             continue;
         };
-        let sidecar_path = variant.materials.as_ref().map(|materials| {
-            let variant_material_path = variant
-                .material_path
-                .as_deref()
-                .unwrap_or(&input.material_path);
-            if opts.ui_only_files {
+        // The files that the paint brings: the hull's, then those of its parts.
+        let hull = variant.materials.as_ref().map(|materials| {
+            let path = variant.material_path.as_deref().unwrap_or(&input.material_path);
+            (materials, path, &input.geometry_path, &input.entity_name)
+        });
+        let parts = variant.parts.iter().map(|part| {
+            let child = &input.children[part.child];
+            let materials = part.materials.as_ref()?;
+            Some((materials, part.material_path.as_str(), &child.geometry_path, &child.entity_name))
+        });
+        let mut sidecars = std::iter::once(hull).chain(parts).map(|file| {
+            let (materials, material_path, geometry_path, entity_name) = file?;
+            let path = if opts.ui_only_files {
                 projected_material_sidecar_path(
                     p4k,
                     materials,
-                    variant_material_path,
-                    &input.geometry_path,
-                    &input.entity_name,
+                    material_path,
+                    geometry_path,
+                    entity_name,
                     opts.texture_mip,
                     &mut mtl_cache,
                 )
@@ -1441,9 +1449,9 @@ pub(crate) fn write_decomposed_export(
                     &mut ddna_status_cache,
                     &mut roughness_cache,
                     &palettes_manifest_path,
-                    &input.entity_name,
-                    &input.geometry_path,
-                    variant_material_path,
+                    entity_name,
+                    geometry_path,
+                    material_path,
                     materials,
                     &indices,
                     opts.texture_mip,
@@ -1453,13 +1461,37 @@ pub(crate) fn write_decomposed_export(
                     shader_graphs.as_mut(),
                     opts.reuse_existing_sidecars,
                 )
+            };
+            Some(normalize_material_source_for_manifest(p4k, &path))
+        });
+        let hull_sidecar = sidecars.next().flatten();
+        let part_sidecars: Vec<_> = sidecars.collect();
+        // Parts that share a file and a palette are one row.
+        let mut rows: BTreeMap<(Option<String>, Option<String>), Vec<usize>> = BTreeMap::new();
+        for (part, sidecar) in variant.parts.iter().zip(part_sidecars) {
+            let part_palette = part.palette.as_ref().map(|palette| {
+                let wears_the_hulls = palette.source_name.is_some()
+                    && variant.palette.as_ref().is_some_and(|hull| hull.source_name == palette.source_name);
+                if wears_the_hulls { palette_id.clone() } else { register_palette(&mut palette_records, palette) }
+            });
+            if part_palette.is_none() {
+                paint_default_sidecars.extend(sidecar.clone());
             }
-        }).map(|path| normalize_material_source_for_manifest(p4k, &path));
+            rows.entry((sidecar, part_palette)).or_default().push(part.child);
+        }
         paint_variant_json.push(serde_json::json!({
             "subgeometry_tag": variant.subgeometry_tag,
             "palette_id": palette_id,
             "display_name": variant.display_name,
-            "exterior_material_sidecar": sidecar_path,
+            "exterior_material_sidecar": hull_sidecar,
+            "parts": rows
+                .into_iter()
+                .map(|((sidecar, part_palette), children)| serde_json::json!({
+                    "children": children,
+                    "material_sidecar": sidecar,
+                    "palette_id": part_palette,
+                }))
+                .collect::<Vec<_>>(),
         }));
     }
     if !paint_variant_json.is_empty() {
@@ -2316,9 +2348,10 @@ pub(crate) fn write_decomposed_export(
     crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
-        let default_sidecars = material_default_sidecars(
+        let mut default_sidecars = material_default_sidecars(
             root_palette_id.as_deref(), &child_instances, &interior_records,
         );
+        default_sidecars.extend(paint_default_sidecars.iter().map(String::as_str));
         if !default_sidecars.is_empty() {
             register_material_default_palettes(
                 &mut palette_records, &files.material_sidecar_sources,
@@ -8565,6 +8598,7 @@ mod tests {
             display_name: Some("Vulture Heartthrob Livery".into()),
             material_path: None,
             materials: None,
+            parts: Vec::new(),
         };
 
         let palette_id = register_paint_variant_palette(&mut records, &variant)

@@ -741,6 +741,8 @@ pub struct ResolvedNode {
     /// The palette that goes before the one of `record`: the ship's, on a part that wears
     /// it, or the material's, on a wheel or tread (`pipeline::root_paint`).
     pub root_palette: Option<crate::mtl::TintPalette>,
+    /// See `LoadoutNode::unpainted`.
+    pub unpainted: Option<starbreaker_datacore::loadout::PartLook>,
     /// NMC scene graph (loaded from .cga even if mesh is missing).
     pub nmc: Option<crate::nmc::NodeMeshCombo>,
     /// Skeleton bones from .chr (only for CDF entities).
@@ -779,6 +781,7 @@ impl ResolvedNode {
             port_flags: self.port_flags.clone(),
             geometry_tag: self.geometry_tag.clone(),
             root_palette: self.root_palette.clone(),
+            unpainted: self.unpainted.clone(),
             nmc: None, // NMC not needed for reparented nodes
             bones: Vec::new(),
             has_geometry: self.has_geometry,
@@ -803,6 +806,7 @@ impl ResolvedNode {
             port_flags: self.port_flags.clone(),
             geometry_tag: self.geometry_tag.clone(),
             root_palette: self.root_palette.clone(),
+            unpainted: self.unpainted.clone(),
             nmc: self.nmc.clone(),
             bones: self.bones.clone(),
             has_geometry: self.has_geometry,

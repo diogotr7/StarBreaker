@@ -106,6 +106,7 @@ pub(super) fn node(record: Record, name: &str) -> LoadoutNode {
         geometry_tag: None,
         geometry_path: Some(GEOMETRY.into()),
         material_path: Some(MATERIAL.into()),
+        unpainted: None,
         children: vec![],
     }
 }

@@ -1113,8 +1113,7 @@ pub fn write_decomposed_export_blend(
     let mut decal_alpha = decal_paint::DecalAlphaCache::new();
     
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
-    let paint_drawn =
-        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let paint_drawn = crate::paint_drawn::PaintDrawnIds::of_input(&input);
     let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
         crate::pipeline::resolve_tint_palette_path(db, path)
     });

@@ -156,6 +156,7 @@ pub(crate) fn extract_animated_interior_children(
                 port_flags: String::new(),
                 geometry_tag: None,
                 root_palette: None,
+                unpainted: None,
                 nmc: None,
                 bones: Vec::new(),
                 has_geometry: true,

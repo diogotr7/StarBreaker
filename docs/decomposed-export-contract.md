@@ -10,7 +10,7 @@ Within that export root:
 - `Packages/<package name>/scene.json` describes the root entity, child attachments, interior placements, light definitions, and shared asset references. The package name is the cleaned entity label plus `_LOD<n>_TEX<m>` (e.g. `RSI Aurora Mk2_LOD0_TEX0`).
 - `Packages/<package name>/palettes.json` contains shared palette identities that scene instances reference by `palette_id`.
 - `Packages/<package name>/liveries.json` groups scene and material usage by shared palette identity.
-- `Packages/<package name>/paints.json` (only when the entity has paint variants) lists each variant's `subgeometry_tag`, `palette_id`, `display_name`, and `exterior_material_sidecar`. The addon treats it as optional.
+- `Packages/<package name>/paints.json` (only when the entity has paint variants) lists the paints of the entity (see [Paint List](#paint-list)). The addon treats it as optional.
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
 - `Packages/<package name>/shader_graphs.json` and `Data/ShaderGraphs/...` are written only with the shader graph option (see [Shader Graphs](#shader-graphs)).
@@ -1629,10 +1629,11 @@ geometry, the shader's pass blends with it, WOR-2125) is left out of
 the mesh and the sidecar, unless another `.mtl` of the same paint family draws
 it. The paint family of an entity is its root `.mtl` and the `.mtl` of each of
 its paint variants (`paints.json`); it covers every mesh bound to one of those
-files (root, and children that share the root `.mtl`). The engine keeps every
-face with its submaterial ID and the `.mtl` bound at run time decides what is
-drawn, so the faces of an ID any family member draws stay in the mesh with a
-slot. Each family sidecar (the root's, each `exterior_material_sidecar`) then
+files (root, and children that share the root `.mtl`). An attached part that a
+paint gives another `.mtl` has a family of its own (WOR-3619); two families that
+share a file are one. The engine keeps every face with its submaterial ID and
+the `.mtl` bound at run time decides what is drawn, so the faces of an ID any
+family member draws stay in the mesh with a slot. Each family sidecar (the root's, each `exterior_material_sidecar`) then
 lists that ID; a member that hides it lists it with activation state
 `inactive` / `nodraw`, so the addon builds it as NoDraw until a paint that
 draws it is applied (WOR-1332).
@@ -1972,6 +1973,36 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
   record is a match to an in-game picture (WOR-3117), not a read of the GPU
   constants. A package from an older exporter has no record with this role.
 - `Packages/<package name>/liveries.json` groups entity and material usage by shared palette identity so Blender-side tooling can switch palettes centrally.
+
+### Paint List
+
+`Packages/<package name>/paints.json` has `version` 1 and `paint_variants`, one row for
+each paint of the entity. The exporter paints the ship once for each row, with the code
+that paints it in the equipped paint (`pipeline/ship_paints.rs`, WOR-3619).
+
+**Which paints.** The tagged entries of the entity record: `Geometry.SubGeometry` first,
+then `Material.materialVariants`. The first of two equal tags counts. An entry is left out
+when paint items select it and none of them fits the `Paints` port of the ship (a port
+takes an item that has all its `requiredTags`): it is the paint of a sister ship. An entry
+that no paint item selects stays. A paint item whose tag has no entry on the ship
+changes nothing in the game's records, so it is not a row. An entity with no tagged entry
+has no `paints.json`.
+
+**Fields of a row**
+
+- `subgeometry_tag`: the tag of the entry, in either list.
+- `palette_id`: `palette/` and the tag in lower case, without `Paint_`. It is in
+  `palettes.json` when the entry or, failing that, the ship has a palette.
+- `display_name`: the localized name of the paint item, or `null`.
+- `exterior_material_sidecar`: the material file of the hull. `null` when the hull keeps
+  the file of `scene.json`. A paint without a file of its own names the ship's own file
+  here when the equipped paint brought another one to the scene.
+- `parts` (additive): the attached parts that wear the paint: they take a file from it, or the
+  palette of the ship. Each row
+  has `children` (indices in `children` of `scene.json`), `material_sidecar` and
+  `palette_id`. `material_sidecar` `null`: the part keeps its file from `scene.json`.
+  `palette_id` `null`: the part draws with the `DefaultPalette` of its file. A part that is
+  in no row looks as in `scene.json`.
 
 ## Shader Graphs
 

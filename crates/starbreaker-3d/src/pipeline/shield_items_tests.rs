@@ -83,6 +83,7 @@ fn kept(items: &[(&str, &str, &str, &str)], include_shields: bool) -> Vec<String
             geometry_tag: None,
             geometry_path: Some(geometry.to_string()),
             material_path: None,
+            unpainted: None,
             children: Vec::new(),
         })
         .collect();

@@ -44,24 +44,40 @@ pub struct PaintOverrideInfo {
     pub material_path: Option<String>,
 }
 
-/// One available paint variant for a ship entity.
-/// Populated by enumerating SubGeometry entries on the entity at export time.
+/// One available paint variant for a ship entity (`pipeline::ship_paints`).
 #[derive(Debug, Clone)]
 pub struct PaintVariant {
-    /// SubGeometry @Tag that selects this variant (e.g., "Paint_Aurora_Mk2_Pink_Green_Purple").
+    /// Tag of the paint's entry on the ship, in `SubGeometry` or `materialVariants`
+    /// (e.g., "Paint_Aurora_Mk2_Pink_Green_Purple").
     pub subgeometry_tag: String,
-    /// Palette ID used in paints.json, derived from the SubGeometry tag
+    /// Palette ID used in paints.json, derived from the tag
     /// (e.g., "palette/aurora_mk2_pink_green_purple").
     pub palette_id: Option<String>,
-    /// Resolved tint palette carried by the SubGeometry entry itself.
+    /// The palette of the hull: the entry's, else the ship's own.
     pub palette: Option<TintPalette>,
     /// Localized display name (e.g., "Shimmerscale").
     pub display_name: Option<String>,
     /// P4K-relative material file path for this variant
     /// (e.g., "Data/Objects/Ships/RSI/aurora_mk2/rsi_aurora_mk2_i.mtl").
     pub material_path: Option<String>,
-    /// Loaded material data for this variant.
+    /// Loaded material data for this variant. `None` when the hull keeps the material
+    /// file of the exported scene.
     pub materials: Option<MtlFile>,
+    /// The attached parts that look different from the exported scene.
+    pub parts: Vec<PartPaint>,
+}
+
+/// An attached part in one [`PaintVariant`].
+#[derive(Debug, Clone)]
+pub struct PartPaint {
+    /// Index of the part in the scene's children.
+    pub child: usize,
+    /// Authored material path; empty when the part's geometry names the file.
+    pub material_path: String,
+    /// `None` when the part keeps the material file of the exported scene.
+    pub materials: Option<MtlFile>,
+    /// `None` when the part has no palette: it draws with the default of its material.
+    pub palette: Option<TintPalette>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
