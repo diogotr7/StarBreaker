@@ -44,6 +44,7 @@
       ]
     },
     "an older export with no record for no palette": {
+      "add_on_only": "The exporter gives palette/default its role, and reads only its own palettes.json.",
       "equipped": null,
       "palettes": [
         {"id": "palette/storm_red", "source_name": "storm_red"},

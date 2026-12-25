@@ -127,6 +127,8 @@ struct SceneMaterial {
 pub(super) struct SceneMaterials {
     /// (Instance, slot) -> the name of its finished material.
     names: HashMap<(usize, usize), String>,
+    /// What became of each key, in all paints: a surface that a paint does not change is made once.
+    planned: HashMap<MaterialKey, Planned>,
     /// By datablock name.
     materials: HashMap<String, SceneMaterial>,
     library: Library,
@@ -171,17 +173,20 @@ impl SceneMaterials {
         let mut made = Self::default();
         let Some(package) = Package::read(package_name, files) else { return made };
         made.names = made.paint(ptrs, &package, &mut ReadFiles::default(), package.palettes.equipped(), instances);
+        let mut lines: Vec<_> = made.planned.values().map(Planned::log_line).collect();
+        lines.sort();
+        lines.iter().for_each(|line| log::debug!("[blend] {line}"));
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());
         made
     }
 
     /// The finished materials of the slots in one paint of the ship: (instance, slot) -> name.
-    /// `paint` is its palette. An instance has the sidecar and the palette of its own in that paint.
+    /// `paint` is its palette. `instances` are the objects in that paint: a paint change of the add-on
+    /// gives an exterior object another sidecar and palette, so the caller changes them first.
     fn paint(
         &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, paint: Option<&str>, instances: &[LinkedMeshInstance],
     ) -> HashMap<(usize, usize), String> {
         let placeholders: HashSet<&str> = instances.iter().flat_map(|i| &i.material_slots).map(|slot| &*slot.name).collect();
-        let mut materials: HashMap<MaterialKey, Planned> = HashMap::new();
         let mut names = HashMap::new();
         let uis = ObjectUis::new(instances);
         for (instance_index, instance) in instances.iter().enumerate() {
@@ -199,26 +204,32 @@ impl SceneMaterials {
                     palette: palette.map(str::to_string),
                     ui: record.map(|record| MaterialUi::new(record, uis.of(instance))).unwrap_or_default(),
                 };
-                let about = || format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
-                let about = if materials.contains_key(&key) { String::new() } else { about() };
-                let planned = materials.entry(key).or_insert_with_key(|key| {
-                    let made = self.material(ptrs, package, read, path, key).map(|(preferred, identity, material)| {
+                if !self.planned.contains_key(&key) {
+                    let about = format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
+                    let made = self.material(ptrs, package, read, path, &key).map(|(preferred, identity, material)| {
                         let name = self.free_name(&preferred, &identity, &placeholders);
                         self.materials.insert(name.clone(), material);
                         name
                     });
-                    Planned { about, made, slots: 0 }
-                });
+                    self.planned.insert(key.clone(), Planned { about, made, slots: 0 });
+                }
+                let planned = self.planned.get_mut(&key).expect("the key is in the map");
                 planned.slots += 1;
                 if let Ok(name) = &planned.made {
                     names.insert((instance_index, slot_index), name.clone());
                 }
             }
         }
-        let mut lines: Vec<_> = materials.values().map(Planned::log_line).collect();
-        lines.sort();
-        lines.iter().for_each(|line| log::debug!("[blend] {line}"));
         names
+    }
+
+    /// The slots of one more paint, for the tests.
+    #[cfg(test)]
+    pub(super) fn paint_again(
+        &mut self, ptrs: &mut PtrAlloc, package_name: &str, instances: &[LinkedMeshInstance], files: &PackageFiles, paint: &str,
+    ) -> HashMap<(usize, usize), String> {
+        let package = Package::read(package_name, files).unwrap();
+        self.paint(ptrs, &package, &mut ReadFiles::default(), Some(paint), instances)
     }
 
     /// As the add-on's `_material_name`: the first material of a record has the name in the
@@ -324,7 +335,7 @@ impl SceneMaterials {
             return Err("screen: only another object with this mesh has a UI".into());
         }
         let translation = record.get("shader_graph").and_then(Value::as_object);
-        let scope = palette_scope(package.name, palette);
+        let scope = palette_scope(package.folder_name(), palette);
         let palette_record = palette.and_then(|id| package.palettes.get(id));
         let decal = palette_record.and_then(|record| package.palette_decal(record));
         let (textures, no_values);
@@ -352,7 +363,7 @@ impl SceneMaterials {
                     instance_wear: DEFAULT_WEAR,
                     cull_back,
                     palette: palette_record.map(|record| Palette {
-                        package: package.name,
+                        package: package.folder_name(),
                         scope: &scope,
                         record,
                         decal: decal.as_ref().map(|(path, color_space)| (&**path, *color_space)),
@@ -508,6 +519,7 @@ impl PackageFiles<'_> {
 
 /// The parts of the package's manifests that a material needs.
 struct Package<'a> {
+    /// Its folder below `Packages/`, which can be in a folder of its own (`<tag>/<ship>`).
     name: &'a str,
     files: &'a PackageFiles<'a>,
     palettes: Palettes,
@@ -525,6 +537,11 @@ impl<'a> Package<'a> {
         }
         let palettes = Palettes::read(&manifest("palettes.json")?, root.get("palette_id").and_then(Value::as_str))?;
         Some(Self { name, files, palettes })
+    }
+
+    /// The name of the package in the add-on (`PackageBundle.package_name`).
+    fn folder_name(&self) -> &'a str {
+        self.name.rsplit('/').next().unwrap_or(self.name)
     }
 
     /// The decal texture of a palette, as the images of `scene.blend` name it, with its colour

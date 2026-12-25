@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 
-use super::scene_materials::PackageFiles;
+use super::scene_materials::{PackageFiles, SceneMaterials};
 use super::tests_custom_normals::scene_instance;
 use super::*;
 
@@ -452,6 +452,42 @@ fn a_palette_input_gets_the_colours_of_the_palette() {
     let scope = group.id_name().rsplit(' ').next().unwrap().to_string();
     assert!(text_with(&bytes, &format!("|key leather|{scope}")).is_some(), "{scope}");
     assert!(finished(&write_scene(&package_files(&palette_graph(), vec![record("leather", 1)]), &[slots()], None)).is_empty(), "neutral has no colour");
+}
+
+/// The add-on names the group after the folder of the package only (`PackageBundle.package_name`).
+#[test]
+fn a_package_in_a_subfolder_has_the_palette_group_of_the_add_on() {
+    let mut files = package_files(&palette_graph(), vec![record("leather", 1)]);
+    for file in &mut files {
+        file.relative_path = file.relative_path.replace("Packages/Seat/", "Packages/tag/Seat/");
+    }
+    let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..instance(vec![slot("leather", 1)]) };
+    let bytes = create_scene_blend_package_with_instances_and_decal_offsets(
+        "tag/Seat", "Seat", &[painted], &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
+        Some(&PackageFiles::new(&files, None, None, None, None)),
+    )
+    .unwrap();
+    assert_eq!(finished(&bytes), ["seat:leather"]);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    assert!(blend.ids(b"NT").any(|block| block.id_name().starts_with("StarBreaker Palette Seat ")));
+}
+
+/// A slot with a palette of its own keeps its material in each paint, and the other slot gets one more.
+#[test]
+fn a_second_paint_makes_only_the_materials_that_it_changes() {
+    let files = package_files(GRAPH, vec![record("leather", 1)]);
+    let files = PackageFiles::new(&files, None, None, None, None);
+    let ship = instance(vec![slot("leather", 1)]);
+    let own = LinkedMeshInstance { name: "Second".into(), palette_id: Some("palette/neutral".into()), ..ship.clone() };
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let mut made = SceneMaterials::plan(&mut ptrs, "Seat", &[ship.clone(), own.clone()], &files);
+    let first = [0, 1].map(|instance| made.datablock_name(instance, 0).map(str::to_string));
+    assert_eq!(first, [Some("seat:leather".into()), Some("seat:leather".into())]);
+
+    let blue = made.paint_again(&mut ptrs, "Seat", &[ship.clone(), own.clone()], &files, "palette/blue");
+    assert_eq!(blue[&(1, 0)], "seat:leather");
+    assert_ne!(blue[&(0, 0)], "seat:leather");
+    assert_eq!(made.paint_again(&mut ptrs, "Seat", &[ship, own], &files, "palette/blue"), blue);
 }
 
 /// The exporter writes a texture to disk as soon as it has it, and keeps an empty file for it.

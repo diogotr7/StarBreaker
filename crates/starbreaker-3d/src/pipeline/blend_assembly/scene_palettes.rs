@@ -6,10 +6,8 @@
 
 use serde_json::{Map, Value};
 
-/// The game's neutral palette. A package from before the `no_palette_default` role can hold it
-/// with no role. It is no ship's paint, so it never matches by a similar name.
-const NEUTRAL_PALETTE: &str = "palette/default";
-/// The record for a surface with no palette.
+/// The record for a surface with no palette. The exporter gives its record this role
+/// (`register_no_palette_default`); the add-on also knows the record of an older package by its ID.
 const NO_PALETTE_ROLE: &str = "no_palette_default";
 /// Records that are no paint: found by their exact ID only.
 const EXACT_ID_ONLY_ROLES: [&str; 2] = ["material_default", NO_PALETTE_ROLE];
@@ -72,7 +70,7 @@ impl Palettes {
 
     /// The palette whose name is most similar to `candidate` (`_resolve_palette_alias`).
     fn similar(&self, candidate: &str) -> Option<&str> {
-        let paints = self.records.iter().filter(|(id, record)| id != NEUTRAL_PALETTE && !is_exact_id_only(record));
+        let paints = self.records.iter().filter(|(_, record)| !is_exact_id_only(record));
         paints.filter_map(|(id, record)| similarity(candidate, id, record)).max().map(|(_, _, _, id)| id)
     }
 }
@@ -131,7 +129,8 @@ mod tests {
     fn a_request_gets_the_palette_that_the_add_on_gives_it() {
         let cases: Value = serde_json::from_str(include_str!("../../../tests/fixtures/palette_resolution.json")).unwrap();
         let mut seen = 0;
-        for (name, package) in cases["packages"].as_object().unwrap() {
+        let packages = cases["packages"].as_object().unwrap().iter();
+        for (name, package) in packages.filter(|(_, package)| package.get("add_on_only").is_none()) {
             let palettes = Palettes::read(package, package["equipped"].as_str()).unwrap();
             for case in package["cases"].as_array().unwrap() {
                 let [request, paint, wanted] = [&case[0], &case[1], &case[2]].map(Value::as_str);
