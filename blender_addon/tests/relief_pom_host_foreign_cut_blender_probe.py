@@ -17,6 +17,10 @@ the two materials has a vertex just inside the decal quad (wing y 1.49, the quad
 and past it the frame curves away: its far row (wing y 2) lies 50 mm under the decal, far
 outside the decal-to-host gap. The frame also tilts a little in x, so the gap of the decal's
 sample points (the band) is wider than the gap at the border.
+
+Mode ``strip_end`` (WOR-3760, the hinge strip on the MTC door): the decal quad is two triangles, and a
+strip of ``matte_grey`` (wing x 1.2..2, from y 0.6 up) in ``matte_dark`` ends just past their shared
+edge. No sample point of the lower triangle meets the strip until the cut of the upper one adds corners to it.
 """
 
 import json
@@ -35,7 +39,8 @@ from starbreaker_addon.runtime.importer.relief_pom_host_material import RELIEF_P
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 result_path = Path(ARGS[0])
 DIVE = ARGS[1:] == ["dive"]
-TWO_HOSTS = ARGS[1:] == ["two_hosts"] or DIVE
+STRIP_END = ARGS[1:] == ["strip_end"]
+TWO_HOSTS = ARGS[1:] == ["two_hosts"] or DIVE or STRIP_END
 HOST_UV = "starbreaker_decal_host_uv"
 
 
@@ -79,10 +84,12 @@ wing_verts = [
     (0.5, 0.5, 0.001), (3.5, 0.5, 0.001), (3.5, 1.5, 0.001), (0.5, 1.5, 0.001),
 ]
 mesh = bpy.data.meshes.new("wing")
-mesh.from_pydata(wing_verts, [], [(0, 1, 2, 3), (4, 5, 6, 7)])
+decal_quad = [(4, 5, 6), (4, 6, 7)] if STRIP_END else [(4, 5, 6, 7)]
+mesh.from_pydata(wing_verts, [], [(0, 1, 2, 3), *decal_quad])
 for mat in (blue, decal, decal):
     mesh.materials.append(mat)
-mesh.polygons[1].material_index = 2
+for polygon in mesh.polygons[1:]:
+    polygon.material_index = 2
 mesh["starbreaker_decal_host_slots"] = [-1, -1, 0]
 for name in ("UVMap", HOST_UV):
     mesh.uv_layers.new(name=name)
@@ -91,7 +98,7 @@ for loop in mesh.loops:
     mesh.uv_layers["UVMap"].data[loop.index].uv = own_uv(p)
     mesh.uv_layers[HOST_UV].data[loop.index].uv = (0.9, 0.1)  # the blue quad's values
 TILT = (0.6 ** 0.5 * 0.5, 0.0, (1.0 - 0.15) ** 0.5)  # an authored decal normal, unit length
-mesh.normals_split_custom_set([(0.0, 0.0, 1.0)] * 4 + [TILT] * 4)
+mesh.normals_split_custom_set([(0.0, 0.0, 1.0)] * 4 + [TILT] * (len(mesh.loops) - 4))
 wing =bpy.data.objects.new("wing", mesh)
 bpy.context.scene.collection.objects.link(wing)
 wing.material_slots[2].link = "OBJECT"
@@ -111,12 +118,15 @@ if DIVE:  # rows at wing y 0, 1.49 and 2; wing x 0, 2 (two copies, one per mater
         return (x - 1.0, y, -0.001 * (4.0 - x) - (0.05 if y == 2.0 else 0.0))
     frame_verts = [frame_point(x, y) for y in (0.0, 1.49, 2.0) for x in (0.0, 2.0, 2.0, 4.0)]
     frame_faces = [(0, 1, 5, 4), (4, 5, 9, 8), (2, 3, 7, 6), (6, 7, 11, 10)]
+if STRIP_END:  # a grid of 3 x 2 quads; the grey one first
+    frame_verts = [(x - 1.0, y, 0.0) for y in (0.0, 0.6, 2.0) for x in (0.0, 1.2, 2.0, 4.0)]
+    frame_faces = [(i, i + 1, i + 5, i + 4) for i in (5, 0, 1, 2, 4, 6)]
 frame_mesh = bpy.data.meshes.new("frame")
 frame_mesh.from_pydata(frame_verts, [], frame_faces)
 frame_mesh.materials.append(grey)
 if TWO_HOSTS:
     frame_mesh.materials.append(dark)
-    for polygon in frame_mesh.polygons[len(frame_faces) // 2:]:
+    for polygon in frame_mesh.polygons[1 if STRIP_END else len(frame_faces) // 2:]:
         polygon.material_index = 1
 uv = frame_mesh.uv_layers.new(name="UVMap")
 for loop in frame_mesh.loops:
@@ -167,7 +177,7 @@ def decal_faces():
                 "normal": list(m.corner_normals[loop].vector),
                 "want_normal": list(TILT),
             })
-        out.append({"material": wing.material_slots[polygon.material_index].material.name, "corners": corners})
+        out.append({"material": wing.material_slots[polygon.material_index].material.name, "area": polygon.area, "corners": corners})
     return sorted(out, key=lambda face: min(c["co"][0] for c in face["corners"]))
 
 

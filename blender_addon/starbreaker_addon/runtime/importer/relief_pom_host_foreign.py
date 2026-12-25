@@ -21,7 +21,8 @@ graph layers do not change. Faces over their own mesh, and faces no ray meets, k
 exporter's binding. One ray per face cannot see a face that lies half over another object
 (WOR-2594): first, a face whose sample points (inside it, and near each corner) meet the hosts
 of more than one object is cut along those other objects' host borders
-(``relief_pom_host_foreign_cut``), as the exporter cuts along its own mesh's borders; then the
+(``relief_pom_host_foreign_cut``), as the exporter cuts along its own mesh's borders, and so is a
+neighbour that gets a corner from such a cut (WOR-3760); then the
 tree is built again and each part binds by its own ray. Only an object with such a face gets its own copy of the mesh (the others
 stay linked). The mesh records the slots this pass adds (``PROP_DECAL_FOREIGN_HOST_SLOTS``). A
 palette rebuild gives those slots no .mtl ID (their mesh material is a generated clone), so it
@@ -570,9 +571,14 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
     )
     cuts, borders = 0, {}
     for number, obj, decal_of in relief:  # cut first: the cut renumbers the faces it cuts
-        across = _faces_across_others(tree, owners, obj, number, sorted(decal_of), light_tree)
-        if across:
-            cuts += cut_at_foreign_borders(obj, across, meshes, host_slots, borders)
+        faces = sorted(decal_of)
+        while across := _faces_across_others(tree, owners, obj, number, faces, light_tree):
+            corners = [polygon.loop_total for polygon in obj.data.polygons]
+            made = cut_at_foreign_borders(obj, across, meshes, host_slots, borders)
+            cuts += made
+            # A cut that ends on a shared edge gives the face beyond it a corner there, on the
+            # border: that face can now show a host no sample point met before (WOR-3760).
+            faces = [f for f in faces if made and f not in across and obj.data.polygons[f].loop_total != corners[f]]
     if cuts:  # the tree's triangle numbers of a cut mesh are stale
         relief = _relief_faces(importer, meshes)
         tree, owners = _world_host_tree(meshes, host_slots)

@@ -119,5 +119,28 @@ class ReliefPomHostForeignDivingBorderBlenderTests(unittest.TestCase):
         self.assertEqual(self.report["second_faces"], self.report["faces"])
 
 
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class ReliefPomHostForeignStripEndBlenderTests(unittest.TestCase):
+    """A strip that ends just past the shared edge of two decal triangles (WOR-3760, the hinge
+    strips of the MTC and MDC doors): the lower triangle was left whole, and the corners it got
+    from the cut of the upper one moved its centre onto the strip, so all of it took that paint."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.report = run_probe("strip_end")
+
+    def test_the_strip_paint_covers_the_strip_and_no_more(self) -> None:
+        area: dict[str, float] = {}
+        for face in self.report["faces"]:
+            area[face["material"]] = area.get(face["material"], 0.0) + face["area"]
+        self.assertEqual(set(area), {"relief_decal__host_relief_matte_grey", "relief_decal__host_relief_matte_dark"})
+        self.assertAlmostEqual(area["relief_decal__host_relief_matte_grey"], 0.8 * 0.9, delta=1e-4)
+        self.assertAlmostEqual(area["relief_decal__host_relief_matte_dark"], 3.0 - 0.8 * 0.9, delta=1e-4)
+
+    def test_a_second_pass_cuts_nothing(self) -> None:
+        self.assertEqual(self.report["second_polygons"], self.report["polygons"])
+        self.assertEqual(self.report["second_faces"], self.report["faces"])
+
+
 if __name__ == "__main__":
     unittest.main()
