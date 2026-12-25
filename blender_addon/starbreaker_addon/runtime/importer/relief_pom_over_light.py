@@ -8,17 +8,32 @@ host too (``relief_pom_host_material.py``). The overlay cannot tell glow from re
 over a light the relief draws clear: the glow is nearly all that shows there. The faces beside
 the light keep the overlay; the exporter and the foreign host pass cut a face at the border of a light.
 
+A light that blends (a glow card) is no host of a decal, so no ray at the hosts finds it. The pass
+looks for those lights apart: one that lies over the host shows there (WOR-3725).
+
 - ``light_slots(host_slots)`` -> the (object number, slot) of each host that is a light.
+- ``blended_light_slots(slots)`` -> the slots of each object that draw a light that blends.
 - ``faces_over_light(rays, triangles_of, light_at)`` -> the faces that lie mostly over a light.
 """
 
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Any, Callable, Iterable
 
 from ..constants import PROP_SUBMATERIAL_JSON
 from .relief_pom_host_foreign_cover import cover_kind, grid_weights
+from .relief_pom_kind import illum_payload_draws_blended
+
+
+@lru_cache(maxsize=1024)
+def _light(raw: str) -> str | None:
+    """``"opaque"`` or ``"blended"`` for the submaterial record of a light, else None."""
+    payload = json.loads(raw)
+    if cover_kind(payload) != "light":
+        return None
+    return "blended" if illum_payload_draws_blended(payload) else "opaque"
 
 
 def light_slots(host_slots: list[dict[int, Any]]) -> set[tuple[int, int]]:
@@ -27,8 +42,20 @@ def light_slots(host_slots: list[dict[int, Any]]) -> set[tuple[int, int]]:
         (number, slot)
         for number, slots in enumerate(host_slots)
         for slot, material in slots.items()
-        if cover_kind(json.loads(material.get(PROP_SUBMATERIAL_JSON) or "{}")) == "light"
+        if _light(material.get(PROP_SUBMATERIAL_JSON) or "{}")
     }
+
+
+def blended_light_slots(slots: list[dict[int, Any]]) -> list[dict[int, Any]]:
+    """``slots``: per object, slot -> material."""
+    return [
+        {
+            slot: material
+            for slot, material in of_object.items()
+            if _light(material.get(PROP_SUBMATERIAL_JSON) or "{}") == "blended"
+        }
+        for of_object in slots
+    ]
 
 
 def faces_over_light(

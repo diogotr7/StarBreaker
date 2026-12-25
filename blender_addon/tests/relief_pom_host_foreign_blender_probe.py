@@ -367,7 +367,8 @@ report["sunk_drawn_under"] = sunk_under_paint(0.001)
 
 
 def light_under_copy(
-    name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0, released=False
+    name, gap, margin=0.0, own=False, alpha=None, glow=1.0, relief_alpha=None, host=None, at=0.0, released=False,
+    opacity="1",
 ):
     """The seat button of the Nox (WOR-3529): two decal quads that share an edge (one stamp), 1 mm
     over the panel of another object, with a light on a third object ``gap`` metres under the
@@ -377,7 +378,7 @@ def light_under_copy(
     ``relief_alpha``: the alpha in the map of the relief decal itself, or of its two halves.
     ``host``: the light is a host too, on its own object ("other") or on the decal's ("own").
     ``at``: where the ship part lies on each axis (metres). ``released``: the exporter gave the face
-    over the light of its own mesh no host (WOR-3643).
+    over the light of its own mesh no host (WOR-3643). ``opacity``: of the light; below 1 it blends (WOR-3725).
     Returns the material of each decal face after the pass, and after a second one."""
     def alpha_map(label, value):
         path = result_path.parent / f"{label}.png"
@@ -393,7 +394,7 @@ def light_under_copy(
         return make_object(f"{label}_{name}", verts, [(0, 1, 2, 3)], [mat], (0.0, 0.0, 0.0))
 
     record = {"shader_family": "Illum", "emissive": {"color": [1.0, 1.0, 1.0], "strength": glow}}
-    record["authored_attributes"] = [{"name": "Opacity", "value": "1"}]
+    record["authored_attributes"] = [{"name": "Opacity", "value": opacity}]
     if alpha is not None:
         record["decoded_feature_flags"] = {"tokens": ["DECAL"]}
         record["texture_slots"] = alpha_map(name, alpha)
@@ -452,6 +453,10 @@ report["light"] = {
     "far_host_of_another_object": [
         light_under_copy(f"far_{n}", 6e-4, 1.0, host="other", at=n) for n in (37.3, 52.7, 61.9, 88.1)
     ],
+    "blended_under": light_under_copy("blended_under", 4e-4, 1.0, opacity="0.98"),
+    "blended_over": light_under_copy("blended_over", -3e-4, 1.0, opacity="0.19"),
+    "blended_over_the_drawn_face": light_under_copy("blended_high", -8e-3, 1.0, opacity="0.19"),
+    "blended_under_the_host": light_under_copy("blended_low", 4e-3, 1.0, opacity="0.19"),
     "marking_in_its_plane": light_under_copy("plane", 2e-6, 1.0, alpha=1.0, glow=0.0),
     "at_the_rim": light_under_copy("rim", 6e-4, 0.03),
     "off": light_under_copy("off", 6e-4, 1.0, glow=0.0),

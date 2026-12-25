@@ -130,6 +130,7 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   clone and keeps the multiply overlay (`relief_pom_host_foreign_cover.py`, WOR-3529). The overlay
   darkens glow too, so a face without a clone that lies mostly over a light draws nothing: the pass
   moves it to an added slot with `<decal>__host_over_light` (`relief_pom_over_light.py`, WOR-3689).
+  A light that blends is no host, so the pass has a ray tree of those lights apart (WOR-3725).
   Blender test: `tests/test_relief_pom_host_foreign_blender.py`.
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.

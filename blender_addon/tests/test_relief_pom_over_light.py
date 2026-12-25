@@ -5,27 +5,36 @@ from __future__ import annotations
 import unittest
 
 import test_decal_offset  # noqa: F401  (sets up the stub modules)
-from starbreaker_addon.runtime.importer.relief_pom_over_light import faces_over_light, light_slots
+from starbreaker_addon.runtime.importer.relief_pom_over_light import (
+    blended_light_slots,
+    faces_over_light,
+    light_slots,
+)
 
 
 class Material(dict):
     """A stand-in with the custom properties of a material."""
 
 
-def illum(strength, tokens=()):
+def illum(strength, tokens=(), opacity="1"):
     return Material(
         starbreaker_submaterial_json=(
             '{"shader_family": "Illum", "emissive": {"color": [1, 1, 1], "strength": %s},'
             ' "decoded_feature_flags": {"tokens": [%s]},'
-            ' "authored_attributes": [{"name": "Opacity", "value": "1"}]}'
-        ) % (strength, ", ".join(f'"{t}"' for t in tokens))
+            ' "authored_attributes": [{"name": "Opacity", "value": "%s"}]}'
+        ) % (strength, ", ".join(f'"{t}"' for t in tokens), opacity)
     )
 
 
 class LightSlotTests(unittest.TestCase):
-    def test_only_an_opaque_glowing_illum_is_a_light(self) -> None:
+    def test_only_a_glowing_illum_is_a_light(self) -> None:
         slots = [{0: illum(1.0), 1: illum(0.0)}, {}, {3: illum(1.0, ["DECAL"]), 4: illum(0.5), 5: Material()}]
         self.assertEqual(light_slots(slots), {(0, 0), (2, 4)})
+
+    def test_a_light_that_blends_is_no_host_so_it_is_listed_apart(self) -> None:
+        card = illum(1.0, opacity="0.19")
+        slots = [{0: illum(1.0), 1: card}, {2: illum(0.0, opacity="0.19"), 3: illum(1.0, ["DECAL"], "0.19")}]
+        self.assertEqual(blended_light_slots(slots), [{1: card}, {}])
 
 
 class FacesOverLightTests(unittest.TestCase):

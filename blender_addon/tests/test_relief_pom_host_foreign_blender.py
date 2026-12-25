@@ -166,8 +166,14 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
             self.assertAlmostEqual(areas["relief_decal__host_over_light"], small["lamp_area"], places=4)
             self.assertAlmostEqual(sum(areas.values()), 4.0, places=4)
 
+    def test_a_relief_over_a_light_that_blends_is_clear(self) -> None:
+        # WOR-3725: a glow card is no host, so the pass looks for it apart from the hosts.
+        for case in ("blended_under", "blended_over"):
+            with self.subTest(case):
+                self.assertEqual(self.report["light"][case], [["relief_decal__host_over_light", "relief_decal"]] * 2)
+
     def test_a_stamp_that_hides_no_light_takes_the_clone(self) -> None:
-        for case in ("above_the_drawn_face", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
+        for case in ("above_the_drawn_face", "blended_over_the_drawn_face", "blended_under_the_host", "under_the_host", "at_the_rim", "off", "dirt", "clear_relief", "soft_rim_on_paint", "marking_in_its_plane"):
             with self.subTest(case):
                 self.assertEqual(self.report["light"][case], [["relief_decal__host_relief_matte_grey"] * 2] * 2)
 

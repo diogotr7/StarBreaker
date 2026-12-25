@@ -963,7 +963,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   closed loop stays triangles. A light (an opaque `Illum` that glows) whose
   closed border lies inside one face meets no edge of it; that face is first cut
   in two through the middle of the light, so the border then cuts the light out
-  and a copy of the surface beside it does not hide it (WOR-3643).
+  and a copy of the surface beside it does not hide it (WOR-3643). A light that
+  blends (a glow card: additive, or an opacity below 1) is no host, but its
+  border cuts a relief face too, so a relief part lies over the light or beside
+  it, not both (WOR-3725).
 - **Binding.** Per mesh object (per NMC node mesh in a hierarchy asset), each
   POM decal part takes the host triangle straight under it, as the add-on
   does. A part is the triangles the cut wrote for one polygon (a cut part, or
@@ -1020,8 +1023,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   lift above, where the host lies above the relief face; WOR-3532), on 3 % or
   more of its covered area, the whole stamp binds nothing: it keeps its slot,
   and the importer multiplies it over what is below. A light (an `Illum` that
-  glows, opaque or a colour decal) counts as such paint. An opaque one is not
-  lifted: it counts only where it lies over the host surface, and up to 5 mm
+  glows: opaque, blended (WOR-3725) or a colour decal) counts as such paint. One
+  that is no decal is not lifted: it counts only where it lies over the host surface, and up to 5 mm
   above the relief face, because the lift moves the relief over it. One that is
   the host surface itself does not count: the copy glows too. In an
   asset written as one object per node, the paint and lights of the other nodes
@@ -1072,7 +1075,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   part binds to the host under it. A stamp whose copy would hide a light or a
   painted marking, on any object, is not bound and keeps the multiply overlay
   (`relief_pom_host_foreign_cover.py`, WOR-3529). A face that has no host clone
-  and lies mostly over a light draws nothing, because the overlay would darken
+  and lies mostly over a light (also one that blends) draws nothing, because the overlay would darken
   the glow (`relief_pom_over_light.py`, WOR-3689).
 - **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):
   written on every mesh with a POM decal face whose geometry has game vertex
@@ -1084,7 +1087,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 14): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 15): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1104,10 +1107,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   value 12 one where the nearest surface within the lift was the host, not the top one (WOR-3636);
   value 13 one that left a light inside a relief face under a copy of the surface
   beside it, gave relief on a light a copy that did not look like it, and missed a border that
-  crosses a face just at a corner of it (WOR-3643).
+  crosses a face just at a corner of it (WOR-3643); value 14 one where a light that
+  blends did not count (WOR-3725).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 14, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 15, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

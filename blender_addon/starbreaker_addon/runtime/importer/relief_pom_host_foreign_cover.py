@@ -8,11 +8,11 @@ than the decal and its host. The exporter leaves such a decal without a host
 pass (``relief_pom_host_foreign.py``) binds over all objects, so it asks the same question over
 all objects. A decal without a clone keeps the multiply overlay, which hides nothing.
 
-- A cover is a light (an Illum that glows and is opaque, or a colour decal that glows) or a
+- A cover is a light (an Illum that glows, opaque or a glow card that blends (WOR-3725), or a colour decal that glows) or a
   painted marking (a colour decal whose map is mostly opaque where it shows, or a palette
   stencil). Dirt is none: its map is mostly half clear.
 - A cover is hidden where it lies between the drawn decal and the host. The decal offset lifts
-  the relief but not an opaque light, so a light up to that lift above the stored decal counts.
+  the relief but not a light that is no decal, so a light up to that lift above the stored decal counts.
 - A light that is the host itself, on the decal's own object, is not hidden: the exporter cut the
   decal at its border and the clone glows too. It counts under a face that takes the host of
   another object (the tail lamp of the C2 lost its tip). A light on another object always counts:
@@ -42,7 +42,7 @@ from typing import Any, Callable, Hashable, Iterable, NamedTuple
 
 from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_SUBMATERIAL_JSON
 from .relief_pom_host_material import HOST_LAYER_NAMES
-from .relief_pom_kind import _tokens, illum_payload_draws_blended, illum_pom_payload_is_relief_only
+from .relief_pom_kind import _tokens, illum_pom_payload_is_relief_only
 
 #: The exporter's numbers (``decal_paint.rs``), so both sides give one answer.
 #: The share of what the relief covers that must be hidden (measured in WOR-3323).
@@ -85,7 +85,7 @@ def cover_kind(payload: dict[str, Any]) -> str | None:
             return None
         virtual = {str(v).strip().lower() for v in payload.get("virtual_inputs", []) or []}
         return "marking" if "STENCIL_MAP" in tokens and "$tintpalettedecal" in virtual else "decal"
-    return "light" if family == "Illum" and _glows(payload) and not illum_payload_draws_blended(payload) else None
+    return "light" if family == "Illum" and _glows(payload) else None
 
 
 def alpha_map_path(payload: dict[str, Any]) -> str | None:
@@ -303,7 +303,7 @@ class Covers:
 
     def _gaps(self, number: int, points: Any, normal: Any, reach: float, lift: float, near: Any) -> Any:
         """How far under each of ``points`` its first cover of the rows ``near`` is (metres;
-        negative: above), inf when none is within ``reach``. One row each for the opaque lights
+        negative: above), inf when none is within ``reach``. One row each for the lights
         on object ``number`` itself, those on other objects, the glowing decals and the paint."""
         import numpy as np
 

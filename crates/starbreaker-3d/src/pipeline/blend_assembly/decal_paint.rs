@@ -217,13 +217,13 @@ fn any_paint(
     Some(DecalAlpha::new(width, height, paint))
 }
 
-/// Whether `sub` is a light: an `Illum` that glows and is opaque, or a colour
-/// decal whose map was read. A `HardSurface` with an emittance map is no light:
+/// Whether `sub` is a light: an `Illum` that glows, opaque or blended (a glow
+/// card: WOR-3725), or a colour decal whose map was read. A `HardSurface` with an emittance map is no light:
 /// most of it is unlit hull.
 pub(super) fn is_light(sub: &SubMaterial) -> bool {
     sub.shader_family() == ShaderFamily::Illum
         && sub.emissive_factor().iter().any(|&channel| channel > 0.0)
-        && (!sub.draws_blended() || is_colour_decal(sub) && sub.decal_alpha.is_some())
+        && (!sub.is_decal() || is_colour_decal(sub) && sub.decal_alpha.is_some())
 }
 
 /// Whether relief over `sub` must not hide it: a painted marking or a light.
@@ -439,7 +439,7 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// Valkyrie, which must keep their lines (WOR-3629). For both it covers from
 /// one half, so a wide faint part cannot thin out what a strong part hides.
 ///
-/// The decal offset does not lift an opaque light, so the light must lie over
+/// The decal offset does not lift a light that is no decal, so it must lie over
 /// the host. A light that is the host itself is not hidden: the copy glows too.
 ///
 /// The host may lie over a marking by less than
@@ -477,7 +477,7 @@ fn hidden_shares(
             let hit = add(point, scale(down, dot(marking.normal(), sub(point, a)) / facing));
             plane_barycentric(hit, a, b, c).is_some_and(|weights| marking.alpha(weights) >= COVERING_ALPHA)
         };
-        // An opaque light keeps its place, so the lifted relief covers it from the lift down.
+        // A light that is no decal keeps its place, so the lifted relief covers it from the lift down.
         let lifted = add(point, scale(normal, LARGE_HULL_DECAL_LIFT));
         let light = tree
             .ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| !markings[index].lifted && painted(index))

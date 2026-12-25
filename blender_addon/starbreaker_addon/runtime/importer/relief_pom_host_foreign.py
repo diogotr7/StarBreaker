@@ -36,7 +36,8 @@ A clone is opaque, so it hides a light or a painted marking between the decal an
 stamp that would do so takes no clone: its faces go to the slot of the decal itself, which
 draws the multiply overlay (``relief_pom_host_foreign_cover.py``, WOR-3529). That overlay would
 darken the glow of a light, so last, each face without a clone that lies over a light goes to a slot that
-draws nothing (``relief_pom_over_light.py``, WOR-3689).
+draws nothing (``relief_pom_over_light.py``, WOR-3689). A light that blends is no host; those have a
+ray tree of their own (WOR-3725).
 
 - ``bind_relief_pom_foreign_hosts(importer, package_root)`` -> faces bound to another
   object's host.
@@ -54,7 +55,7 @@ from .graph_emit import COLOR_ATTRIBUTE
 from .relief_pom_host_foreign_cover import Covers, grid_weights
 from .relief_pom_host_foreign_cut import cut_at_foreign_borders
 from .relief_pom_host_material import HOST_LAYER_NAMES, RELIEF_POM_HOST_MODE
-from .relief_pom_over_light import faces_over_light, light_slots
+from .relief_pom_over_light import blended_light_slots, faces_over_light, light_slots
 
 #: How far a corner sample point moves toward the point inside the face, so that it lies
 #: inside the face and not on an edge shared with the host border (WOR-2594).
@@ -76,6 +77,15 @@ def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
         index: slot.material
         for index, slot in enumerate(obj.material_slots)
         if importer._material_is_mesh_decal_host_candidate(slot.material)
+    }
+
+
+def _drawn_slots(importer: Any, obj: Any) -> dict[int, Any]:
+    """Slot index -> material, for the slots of ``obj`` that draw no generated decal variant."""
+    return {
+        index: slot.material
+        for index, slot in enumerate(obj.material_slots)
+        if slot.material is not None and not importer._material_is_decal_host_variant(slot.material)
     }
 
 
@@ -506,17 +516,21 @@ def _unbind(importer: Any, obj: Any, faces: set[int], decal_of: dict[int, Any]) 
 
 def _clear_over_lights(
     importer: Any, obj: Any, decal_of: dict[int, Any], tree: Any, owners: list[tuple[int, int, int]],
-    lights: set[tuple[int, int]],
+    lights: set[tuple[int, int]], blended: Any,
 ) -> None:
     """Move the relief faces without a host clone that lie over a light to a slot that draws
-    nothing, and the faces of such a slot that lie over none to the slot of their decal."""
+    nothing, and the faces of such a slot that lie over none to the slot of their decal. ``blended``:
+    the ray tree of the lights that blend, or None."""
     def light_at(point: Any, normal: Any, reach: float, lift: float) -> bool | None:
         hit = _top_host(tree, point, normal, reach, lift)
+        card = None if blended is None else _first_front(blended, point + normal * lift, normal, -normal, lift + reach)
+        if card is not None and (hit is None or card[1] - lift < hit[1]):
+            return True  # it lies between the drawn decal and the host
         return None if hit is None else (owners[hit[0]][0], owners[hit[0]][2]) in lights
 
     was_clear = _faces_by_mode(obj, binding.RELIEF_POM_CLEAR_MODE)
     over: set[int] = set()
-    if lights:
+    if lights or blended is not None:
         faces = sorted(set(decal_of) - _faces_by_mode(obj, RELIEF_POM_HOST_MODE))
         matrix = obj.matrix_world
         rays = ((face, matrix @ point, *rest) for face, point, *rest in _face_rays(obj, faces))
@@ -566,9 +580,11 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
     if tree is None:
         return 0
     lights = light_slots(host_slots)
-    light_tree, _owners = _world_host_tree(
-        meshes, [{slot: m for slot, m in slots.items() if (n, slot) in lights} for n, slots in enumerate(host_slots)]
-    )
+    blended_slots = blended_light_slots([_drawn_slots(importer, obj) for obj in meshes])
+    light_tree, _owners = _world_host_tree(meshes, [
+        {slot: m for slot, m in slots.items() if (n, slot) in lights} | blended_slots[n]
+        for n, slots in enumerate(host_slots)
+    ])
     cuts, borders = 0, {}
     for number, obj, decal_of in relief:  # cut first: the cut renumbers the faces it cuts
         faces = sorted(decal_of)
@@ -583,6 +599,7 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         relief = _relief_faces(importer, meshes)
         tree, owners = _world_host_tree(meshes, host_slots)
     bound, covers = 0, None
+    blended, _owners = _world_host_tree(meshes, blended_slots)
     for number, obj, decal_of in relief:
         over = _faces_over_others(tree, owners, obj, number, sorted(decal_of), host_slots)
         if over:
@@ -592,5 +609,5 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
             over = {face: host for face, host in over.items() if face not in hidden}
         if over:
             bound += _bind_object(importer, obj, over, decal_of, meshes, host_slots)
-        _clear_over_lights(importer, obj, decal_of, tree, owners, lights)
+        _clear_over_lights(importer, obj, decal_of, tree, owners, lights, blended)
     return bound
