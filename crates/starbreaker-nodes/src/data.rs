@@ -1,4 +1,5 @@
-//! The node data files, read one time: [`catalogue`] and [`fixed_groups`].
+//! The node data files, read one time: [`catalogue`] and [`fixed_groups`]. `mesh_object` reads
+//! `mesh_objects.json`.
 //!
 //! The shape is in the header of `blender_addon/scripts/dump_node_data.py`.
 //! [`spec`] turns the stored form of a node into a [`NodeSpec`].
@@ -170,7 +171,10 @@ fn socket_spec(
     SocketSpec { identifier: identifier.into(), name: name.into(), value, idname: Some(idname.into()), range, flag: 0 }
 }
 
-fn socket_value(default: &StoredDefault) -> SocketValue {
+fn socket_value(default: &'static StoredDefault) -> SocketValue {
+    if let ("bNodeSocketValueString", Value::String(text)) = (&*default.name, &default.value) {
+        return SocketValue::Text(text);
+    }
     let numbers: Vec<f32> = match &default.value {
         Value::Array(items) => items.iter().filter_map(Value::as_f64).map(|v| v as f32).collect(),
         Value::Bool(value) => vec![f32::from(u8::from(*value))],
@@ -188,9 +192,13 @@ fn socket_value(default: &StoredDefault) -> SocketValue {
 }
 
 fn storage(stored: &Map<String, Value>) -> Record {
-    let name = stored["struct"].as_str().expect("the name of a struct is a text");
+    record(stored["struct"].as_str().expect("the name of a struct is a text"), stored)
+}
+
+/// The struct `name` with these fields.
+pub fn record(name: &str, fields: &Map<String, Value>) -> Record {
     let mut record = Record::new(name);
-    for (field, value) in stored.iter().filter(|(field, _)| *field != "struct") {
+    for (field, value) in fields.iter().filter(|(field, _)| *field != "struct") {
         fill(&mut record, field, value);
     }
     record

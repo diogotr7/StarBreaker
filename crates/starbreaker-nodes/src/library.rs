@@ -1,30 +1,36 @@
 //! The node groups and images of one `scene.blend`: [`Library`].
 //!
-//! Materials share both, so each is made one time, at its first use, and
-//! [`Library::write`] writes them all after the materials are known.
+//! Materials share both, so each is made one time, at its first use. [`Library::write`]
+//! writes them after the materials are known, without those that no material uses: the
+//! tree of a hologram card has copies of its groups (`card.rs`).
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::dna::Record;
-use starbreaker_blend::node_tree::{NodeGroup, NodeTreeError};
+use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError};
 use starbreaker_blend::{allocate_idprop_blocks, build_image_tile, build_image_with_tile, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc};
 use starbreaker_shadergraph::{Encoding, GraphInput};
 
 use crate::fixed;
 
+/// `IMA_ALPHA_STRAIGHT`, the mode of an image that Blender has just loaded.
+const ALPHA_STRAIGHT: i8 = 0;
 /// `IMA_ALPHA_CHANNEL_PACKED`: colour and alpha are the stored values.
 const ALPHA_CHANNEL_PACKED: i8 = 2;
 const PROP_STORED_VALUES: &str = "starbreaker_stored_values";
 
-/// An image file as the graphs read it (`_translated_image` in `importer/translated.py`).
+/// An image file with its settings.
 #[derive(Debug, Clone)]
 pub struct Image {
-    ptr: u64,
+    pub(crate) ptr: u64,
     tile_ptr: u64,
     properties: Option<IdPropBlocks>,
     pub name: String,
     /// Relative to the `.blend` file (`//...`).
     pub path: String,
-    pub srgb: bool,
+    /// Blender's name of the colour space.
+    pub color_space: &'static str,
+    /// The graphs read the values of the file as they are (`_translated_image` in `importer/translated.py`).
+    pub stored_values: bool,
 }
 
 #[derive(Debug, Default)]
@@ -35,19 +41,41 @@ pub struct Library {
     /// Variant -> its stage groups.
     pub(crate) variants: FxHashMap<String, Vec<usize>>,
     images: Vec<Image>,
+    /// The addresses of the groups and images that the materials use.
+    used: FxHashSet<u64>,
 }
 
 impl Library {
     pub fn is_empty(&self) -> bool {
-        self.groups.is_empty() && self.images.is_empty()
+        self.used.is_empty()
     }
 
-    pub fn groups(&self) -> &[NodeGroup] {
-        &self.groups
+    /// The groups that a material uses, also inside another group.
+    pub fn groups(&self) -> impl Iterator<Item = &NodeGroup> {
+        self.groups.iter().filter(|group| self.used.contains(&group.ptr()))
     }
 
-    pub fn images(&self) -> &[Image] {
-        &self.images
+    /// The images that a material uses.
+    pub fn images(&self) -> impl Iterator<Item = &Image> {
+        self.images.iter().filter(|image| self.used.contains(&image.ptr))
+    }
+
+    /// Write what `tree` uses: it is the finished tree of a material.
+    pub(crate) fn mark_used(&mut self, tree: &NodeTree) {
+        let mut todo: Vec<u64> = tree.nodes().iter().map(|node| node.id_ptr).collect();
+        while let Some(ptr) = todo.pop() {
+            if ptr != 0
+                && self.used.insert(ptr)
+                && let Some(group) = self.with_ptr(ptr)
+            {
+                todo.extend(self.groups[group].tree.nodes().iter().map(|node| node.id_ptr));
+            }
+        }
+    }
+
+    /// The group at this address. `None`: it is an image.
+    pub(crate) fn with_ptr(&self, ptr: u64) -> Option<usize> {
+        self.groups.iter().position(|group| group.ptr() == ptr)
     }
 
     /// The group with this name.
@@ -77,46 +105,64 @@ impl Library {
         })
     }
 
+    /// `wanted`, or Blender's `wanted.001` when a group has that name.
+    pub(crate) fn free_group_name(&self, wanted: &str) -> String {
+        free_name(wanted, |name| self.names.contains_key(name))
+    }
+
+    /// The key of a graph group.
+    pub(crate) fn key(&self, group: usize) -> Option<&str> {
+        self.names.get(self.groups[group].name())?.1.as_deref()
+    }
+
     /// The datablock address of the image that `input` reads from the file `path`.
     pub(crate) fn image(&mut self, ptrs: &mut PtrAlloc, path: &str, input: &GraphInput) -> u64 {
-        let srgb = input.encoding == Some(Encoding::Srgb);
-        if let Some(image) = self.images.iter().find(|image| image.path == path && image.srgb == srgb) {
+        let color_space = if input.encoding == Some(Encoding::Srgb) { "sRGB" } else { "Non-Color" };
+        self.image_file(ptrs, path, color_space, true)
+    }
+
+    /// The datablock address of the image of the file `path` with these settings.
+    pub(crate) fn image_file(&mut self, ptrs: &mut PtrAlloc, path: &str, color_space: &'static str, stored_values: bool) -> u64 {
+        let same = |image: &&Image| image.path == path && image.color_space == color_space && image.stored_values == stored_values;
+        if let Some(image) = self.images.iter().find(same) {
             return image.ptr;
         }
         let file = path.rsplit('/').next().unwrap_or(path);
-        let wanted = format!("{file} (stored)");
-        let taken = |name: &str| self.images.iter().any(|image| image.name == name);
-        let name = std::iter::once(wanted.clone())
-            .chain((1..).map(|n| format!("{wanted}.{n:03}")))
-            .find(|name| !taken(name))
-            .expect("the numbers have no end");
-        let properties = vec![(PROP_STORED_VALUES.to_string(), IdPropValue::Bool(true))];
+        let wanted = if stored_values { format!("{file} (stored)") } else { file.to_string() };
+        let name = free_name(&wanted, |name| self.images.iter().any(|image| image.name == name));
+        let mark = stored_values.then(|| (PROP_STORED_VALUES.to_string(), IdPropValue::Bool(true)));
         let image = Image {
             ptr: ptrs.alloc(),
             tile_ptr: ptrs.alloc(),
-            properties: allocate_idprop_blocks(ptrs, properties),
+            properties: allocate_idprop_blocks(ptrs, mark.into_iter().collect()),
             name,
             path: path.to_string(),
-            srgb,
+            color_space,
+            stored_values,
         };
         self.images.push(image);
         self.images[self.images.len() - 1].ptr
     }
 
-    /// Write each group and image as a datablock of its own. Do not call it between
+    /// Write each used group and image as a datablock of its own. Do not call it between
     /// another datablock and its data.
     pub fn write(&self, out: &mut Vec<u8>) -> Result<(), NodeTreeError> {
-        self.images.iter().for_each(|image| image.write(out));
-        self.groups.iter().try_for_each(|group| group.write(out))
+        self.images().for_each(|image| image.write(out));
+        self.groups().try_for_each(|group| group.write(out))
     }
+}
+
+/// `wanted`, or `wanted.001` and so on when it is taken.
+fn free_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
+    let numbered = (1..).map(|n| format!("{wanted}.{n:03}"));
+    std::iter::once(wanted.to_string()).chain(numbered).find(|name| !taken(name)).expect("the numbers have no end")
 }
 
 impl Image {
     fn write(&self, out: &mut Vec<u8>) {
-        let color_space = if self.srgb { "sRGB" } else { "Non-Color" };
-        let image = build_image_with_tile(&self.name, &self.path, self.tile_ptr, color_space);
+        let image = build_image_with_tile(&self.name, &self.path, self.tile_ptr, self.color_space);
         Record::from_bytes("Image", image)
-            .i8("alpha_mode", ALPHA_CHANNEL_PACKED)
+            .i8("alpha_mode", if self.stored_values { ALPHA_CHANNEL_PACKED } else { ALPHA_STRAIGHT })
             .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr))
             .write(out, b"IM\0\0", self.ptr);
         if let Some(properties) = &self.properties {

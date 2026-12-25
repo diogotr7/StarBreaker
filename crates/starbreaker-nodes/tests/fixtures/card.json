@@ -1,0 +1,27 @@
+{
+    "contract_version": 13, "family": "Test", "variant_key": "0123456789abcdef",
+    "source": {"spirv_hash": "hand made", "translator_version": "hand made"},
+    "inputs": [
+        {"name": "colour", "class": "mesh_attribute", "type": "vector", "attribute": "color"},
+        {"name": "alpha", "class": "mesh_attribute", "type": "float", "attribute": "color_alpha"},
+        {"name": "PER_MATERIAL.MatDifColor.w * cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity", "class": "parameter", "type": "float"}
+    ],
+    "regions": [
+        {
+            "name": "Emission", "inputs": [{"name": "gain", "type": "float"}],
+            "ops": [{"id": "lit", "op": "scale", "args": [{"input": "colour"}, {"socket": "gain"}]}],
+            "outputs": [{"name": "emission", "type": "vector", "value": {"op": "lit"}}]
+        },
+        {
+            "name": "Plain", "inputs": [{"name": "value", "type": "float"}],
+            "ops": [{"id": "half", "op": "mul", "args": [{"socket": "value"}, 0.5]}],
+            "outputs": [{"name": "half", "type": "float", "value": {"op": "half"}}]
+        }
+    ],
+    "ops": [
+        {"id": "less", "op": "call", "args": [{"input": "PER_MATERIAL.MatDifColor.w * cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity"}], "region": "Plain"},
+        {"id": "seen", "op": "mul", "args": [{"input": "alpha"}, {"op": "less", "output": "half"}]},
+        {"id": "glow", "op": "call", "args": [{"op": "seen"}], "region": "Emission"}
+    ],
+    "outputs": {"lighting_type": "unlit", "emission": {"op": "glow", "output": "emission"}, "alpha": {"op": "seen"}}
+}

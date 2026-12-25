@@ -16,6 +16,7 @@ mod pixel;
 mod steps;
 mod view;
 
+pub use attributes::VERTEX_COLOR;
 pub use view::View;
 
 use operations::{math_operation, vector_operation};

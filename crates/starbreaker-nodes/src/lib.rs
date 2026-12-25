@@ -2,6 +2,8 @@
 //! becomes the node tree that the add-on would build for it.
 //!
 //! - [`refusal`]: why a graph cannot be written yet. Its material stays for the add-on.
+//! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
+//! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
 //!
@@ -16,6 +18,7 @@
 //! finds old ones. [`builder`] makes nodes from it, [`fixed`] the groups that need no graph.
 
 mod builder;
+mod card;
 mod data;
 mod emit;
 mod fixed;
@@ -23,15 +26,18 @@ mod fixed_material;
 mod layout;
 mod library;
 mod material;
+mod mesh_object;
 mod names;
 pub mod plan;
 mod print;
 mod python_json;
 mod support;
 
+pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs};
+pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use python_json::{to_compact_python_json, to_python_json};
-pub use support::refusal;
+pub use support::{card_refusal, refusal};

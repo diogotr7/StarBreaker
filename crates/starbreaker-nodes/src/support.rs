@@ -1,19 +1,15 @@
-//! What this crate can write now: [`refusal`].
+//! What this crate can write now: [`refusal`], and [`card_refusal`] for a hologram card.
 //!
 //! A refused graph is no error. The slot gets no mark, and the add-on builds the material.
 
-use starbreaker_shadergraph::{InputClass, LightingType, Op, OpKind, Ref, ShaderGraph};
+use starbreaker_shadergraph::{InputClass, LightingType, MeshAttribute, Op, OpKind, Ref, ShaderGraph};
 
 use crate::emit::View;
-use crate::plan::plan_graph;
-
-/// `sizeof(bNodeSocket.name)` without the NUL.
-const SOCKET_NAME_BYTES: usize = 63;
 
 /// Why the tree of this graph cannot be written, or `None`. The add-on builds the material then.
 ///
 /// `palette` and `mip images`: not ported yet. The rest is what the add-on also
-/// refuses (`check_binding` in `shader_graph_plan.py`), and names that Blender cuts.
+/// refuses (`check_binding` in `shader_graph_plan.py`).
 pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     let inputs = || graph.inputs.iter();
     if let Some(input) = inputs().find(|input| input.class == InputClass::PaletteEntry) {
@@ -37,11 +33,22 @@ pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     if let Some(name) = required_outputs(lighting).iter().find(missing) {
         return Some(format!("lighting type {lighting:?} needs the output `{name}`"));
     }
-    let plan = plan_graph(graph);
-    let stages = plan.stages.iter().flat_map(|s| s.inputs.iter().map(|i| &i.name).chain(s.outputs.iter().map(|o| &o.name)));
-    let regions = graph.regions.iter().flat_map(|r| r.inputs.iter().map(|i| &i.name).chain(r.outputs.iter().map(|o| &o.name)));
-    let long = stages.chain(regions).find(|name| name.len() > SOCKET_NAME_BYTES);
-    long.map(|name| format!("socket `{name}` has a name that Blender cuts"))
+    None
+}
+
+/// Why the card of a hologram cannot be drawn with this graph, or `None`. A card is an unlit UI
+/// plane, and it reads its canvas where the graph reads the vertex colour.
+pub fn card_refusal(graph: &ShaderGraph) -> Option<String> {
+    if let Some(reason) = refusal(graph) {
+        return Some(reason);
+    }
+    let lighting = graph.outputs.lighting_type;
+    if lighting != LightingType::Unlit {
+        return Some(format!("lighting type {lighting:?}"));
+    }
+    let is_colour = |attribute| matches!(attribute, MeshAttribute::Color | MeshAttribute::ColorAlpha);
+    let reads_colour = graph.inputs.iter().filter_map(|input| input.attribute).any(is_colour);
+    (!reads_colour).then(|| "the graph reads no vertex colour".into())
 }
 
 /// The surface values that a lighting type cannot work without (`REQUIRED_OUTPUTS`).

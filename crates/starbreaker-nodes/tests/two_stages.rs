@@ -67,7 +67,7 @@ fn the_plan_is_the_one_of_the_add_on() {
 
     let mut library = Library::default();
     material_tree(&mut library, &mut PtrAlloc::new(0x1000), false);
-    let names: Vec<_> = library.groups().iter().map(|group| group.name()).collect();
+    let names: Vec<_> = library.groups().map(|group| group.name()).collect();
     assert_eq!(names[..3], [golden["region_names"][0].as_str().unwrap(), "SB Test 01234567 [1/2]", "SB Test 01234567 [2/2]"]);
 }
 
@@ -113,7 +113,7 @@ fn the_tree_of_a_material_is_the_one_that_the_add_on_builds() {
     assert_eq!(value(0, "Tiling"), SocketValue::Float(4.0));
     assert_eq!(value(1, "Tint"), SocketValue::Vector([0.25, 0.5, 1.0]));
 
-    let images: Vec<_> = library.images().iter().map(|image| (&*image.name, &*image.path, image.srgb)).collect();
+    let images: Vec<_> = library.images().map(|image| (&*image.name, &*image.path, image.color_space == "sRGB")).collect();
     assert_eq!(
         images,
         [
@@ -131,9 +131,9 @@ fn the_tree_of_a_material_is_the_one_that_the_add_on_builds() {
 fn materials_of_one_variant_share_its_groups_and_images() {
     let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));
     material_tree(&mut library, &mut ptrs, true);
-    let (groups, images) = (library.groups().len(), library.images().len());
+    let (groups, images) = (library.groups().count(), library.images().count());
     material_tree(&mut library, &mut ptrs, true);
-    assert_eq!((library.groups().len(), library.images().len()), (groups, images));
+    assert_eq!((library.groups().count(), library.images().count()), (groups, images));
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn a_full_reflectance_takes_the_lighting_group_of_a_print() {
         library.material_tree(
             &mut PtrAlloc::new(0x1000), graph, MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, cull_back: false },
         );
-        let names = library.groups().iter().map(|group| group.name().to_string());
+        let names = library.groups().map(|group| group.name().to_string());
         names.filter(|name| name.starts_with("SB To Principled")).collect::<Vec<_>>()
     };
     assert_eq!(lighting_groups(&graph()), ["SB To Principled Standard"]);

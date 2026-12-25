@@ -5,16 +5,16 @@ use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{ptr_at, BlendFile};
 
-use super::scene_materials::PackageFiles;
+use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
 use super::*;
 
-const GRAPH: &str = include_str!("../../../../starbreaker-nodes/tests/fixtures/two_stages.json");
-const VARIANT: &str = "0123456789abcdef0123456789abcdef";
-const SIDECAR: &str = "Data/Objects/seat.materials.json";
-const TEXTURES: [&str; 4] = ["Mask", "Colour", "Bumps", "Table"];
+pub(super) const GRAPH: &str = include_str!("../../../../starbreaker-nodes/tests/fixtures/two_stages.json");
+pub(super) const VARIANT: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const SIDECAR: &str = "Data/Objects/seat.materials.json";
+pub(super) const TEXTURES: [&str; 4] = ["Mask", "Colour", "Bumps", "Table"];
 
-fn record(name: &str, index: u32) -> Value {
+pub(super) fn record(name: &str, index: u32) -> Value {
     let textures: serde_json::Map<_, _> = TEXTURES.iter().map(|t| (t.to_string(), json!(format!("Data/{t}.png")))).collect();
     json!({
         "submaterial_name": name, "blender_material_name": format!("seat:{name}"), "index": index, "record_key": format!("key {name}"),
@@ -27,7 +27,7 @@ fn record(name: &str, index: u32) -> Value {
 }
 
 /// A slot as `blend_material_slots` names it, at place `id` of its mesh.
-fn slot(name: &str, id: u32) -> BlendMaterialSlot {
+pub(super) fn slot(name: &str, id: u32) -> BlendMaterialSlot {
     slot_at(name, id, id)
 }
 
@@ -35,7 +35,7 @@ fn slot_at(name: &str, id: u32, place: u32) -> BlendMaterialSlot {
     BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id) }
 }
 
-fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
+pub(super) fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {
     ExportedFile { relative_path: path.to_string(), bytes: bytes.into(), kind: ExportedFileKind::PackageManifest }
 }
 
@@ -70,7 +70,7 @@ fn instance(slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
 }
 
 /// The names of the materials that have a node tree.
-fn finished(bytes: &[u8]) -> Vec<String> {
+pub(super) fn finished(bytes: &[u8]) -> Vec<String> {
     let blend = BlendFile::parse(bytes).unwrap();
     let tree = layout("Material").offset("nodetree");
     let mut names: Vec<String> = blend.ids(b"MA").filter(|block| ptr_at(block.data, tree) != 0).map(|block| block.id_name().to_string()).collect();
@@ -79,7 +79,7 @@ fn finished(bytes: &[u8]) -> Vec<String> {
 }
 
 /// The texts of the file that hold `part`: the string properties are blocks of their own.
-fn text_with(bytes: &[u8], part: &str) -> Option<String> {
+pub(super) fn text_with(bytes: &[u8], part: &str) -> Option<String> {
     let blend = BlendFile::parse(bytes).unwrap();
     let found = blend.blocks().find_map(|block| {
         let text = std::str::from_utf8(block.data.strip_suffix(&[0])?).ok()?;
@@ -105,7 +105,11 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     assert!(text_with(&bytes, "//../../Data/Mask.png").is_none(), "a path is in the image");
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {}, "schema": 1}"#));
+    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"holo_volumes": 1}, "schema": 1}"#));
+    assert_eq!(
+        text_with(&bytes, "\"translated\":").as_deref(),
+        Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)
+    );
     let scopes: Value = serde_json::from_str(&text_with(&bytes, "{\"palette/neutral\"").unwrap()).unwrap();
     let scope = scopes["palette/neutral"].as_str().unwrap();
     assert_eq!(
