@@ -44,7 +44,7 @@ fn scene_blend(records: Vec<Value>, instances: &[LinkedMeshInstance]) -> Vec<u8>
     write_scene(&package_files(records), instances, None)
 }
 
-fn package_files(records: Vec<Value>) -> Vec<ExportedFile> {
+pub(super) fn package_files(records: Vec<Value>) -> Vec<ExportedFile> {
     let mut files = vec![
         file("Packages/Seat/scene.json", json!({"root_entity": {"palette_id": null}}).to_string()),
         file("Packages/Seat/palettes.json", json!({"palettes": [
@@ -65,7 +65,7 @@ fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_
     .unwrap()
 }
 
-fn instance(slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
+pub(super) fn instance(slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
     LinkedMeshInstance { material_slots: slots, material_sidecar: Some(SIDECAR.to_string()), ..scene_instance() }
 }
 
@@ -105,7 +105,8 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     assert!(text_with(&bytes, "//../../Data/Mask.png").is_none(), "a path is in the image");
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1}, "schema": 1}"#));
+    let passes = r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1, "skin_media": 1}, "schema": 1}"#;
+    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(passes));
     assert_eq!(
         text_with(&bytes, "\"translated\":").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)

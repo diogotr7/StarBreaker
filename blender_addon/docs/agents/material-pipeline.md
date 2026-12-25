@@ -10,13 +10,16 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   A versioned node group that the exporter also writes belongs in `material_handoff._has_old_group`.
   Ask `exporter_material_is_stale` before you reuse a material that you found by its name: the groups of
   a stale one can be current already, because materials share them (`mark_stale_materials`).
-  The exporter writes most surface slots itself (WOR-3709, WOR-3710): `crates/starbreaker-nodes` makes the
+  The exporter writes most surface slots itself (WOR-3709, WOR-3710, WOR-3711): `crates/starbreaker-nodes` makes the
   tree of `importer/translated.py` and `graph_emit*.py` a second time, and `material_template.rs` has the
   rule of `templates.py`. When you change what that builder, a fixed group, the template rule or the custom
   properties of a finished material write, change both, raise `MATERIAL_WRITER_VERSION` and the exporter's
   `WRITER_MARK`, and run `python3 tests/test_graph_plan_parity.py --write`: it writes the stage plan, the
   groups of all operations and the print cases that the Rust tests compare with. The proof
   is `scripts/ready_file_check.py`: `SAME`, add-on material against exporter material.
+  Also made twice, for characters (WOR-3711): the mip images (`runtime/mip_chain.py`, `mip_chain.rs`), the face
+  controls and texture slots of a material (`controls.rs`), and the skin medium (`importer/skin_medium.py`,
+  `skin_medium.rs`; `python3 tests/test_skin_medium_blender.py --write` writes the group for the Rust test).
   In a group that the exporter also writes, make a Mix or Principled node with `node_utils.new_node`: a new node
   has other defaults in Blender 5.3 than in 5.1, whose values the exporter writes. The check finds a node type that
   is not in `new_node` yet as a difference in 5.3 only.

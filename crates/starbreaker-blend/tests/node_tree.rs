@@ -8,7 +8,7 @@ mod fixture;
 use std::collections::HashSet;
 
 use starbreaker_blend::dna::layout;
-use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError, SocketValue::*};
+use starbreaker_blend::node_tree::{DriverVariable, NodeGroup, NodeSpec, NodeTree, NodeTreeError, ObjectDrivers, SocketSpec, SocketValue::*, TreeKind, SOCK_MULTI_INPUT};
 use starbreaker_blend::{reader::*, PtrAlloc};
 
 fn of<'a>(file: &'a BlendFile, name: &str) -> Vec<Block<'a>> {
@@ -231,4 +231,55 @@ fn a_copied_group_shares_no_block() {
     let addresses: HashSet<_> = file.blocks().map(|block| block.old_ptr).collect();
     assert_eq!((file.blocks().count(), addresses.len()), (2 * half, 2 * half));
     assert_eq!(file.ids(b"NT").map(|block| block.id_name().to_owned()).collect::<Vec<_>>(), ["G", "G card"]);
+}
+
+/// Only an input that Blender marks for it takes more than one link, in the order of the links.
+#[test]
+fn a_multi_input_numbers_its_links() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let mut group = NodeGroup::new(&mut ptrs, "G", &[("Geometry", Geometry)], &[("Geometry", Geometry)]);
+    group.kind = TreeKind::Geometry;
+    let input = group.input_node(&mut ptrs, [0.0; 2]);
+    let socket = |flag| SocketSpec { flag, ..("Geometry", "Geometry", Geometry).into() };
+    let join = NodeSpec {
+        name: "Join Geometry".into(), idname: "GeometryNodeJoinGeometry".into(), node_type: 1010, storage: None, width: 140.0,
+        inputs: vec![socket(SOCK_MULTI_INPUT)], outputs: vec![socket(0)],
+    };
+    let join = group.tree.add(&mut ptrs, join, [0.0; 2]);
+    for _ in 0..3 {
+        group.tree.link(&mut ptrs, (input, 0), (join, 0));
+    }
+    let mut out = starbreaker_blend::BLEND_MAGIC.to_vec();
+    group.write(&mut out).unwrap();
+    let file = BlendFile::parse(&out).unwrap();
+    let place = layout("bNodeLink").offset("multi_input_socket_index");
+    assert_eq!(of(&file, "bNodeLink").iter().map(|link| i32_at(link.data, place)).collect::<Vec<_>>(), [0, 1, 2]);
+    let tree = file.ids(b"NT").next().unwrap();
+    let field = |name| layout("bNodeTree").offset(name);
+    assert_eq!((cstr(tree.data, field("idname"), 64), i32_at(tree.data, field("type"))), ("GeometryNodeTree", 3));
+}
+
+/// A driver as Blender's `driver_add` makes it: its curve maps each value to itself.
+#[test]
+fn an_object_property_is_driven_by_another_object() {
+    let mut ptrs = PtrAlloc::new(0x1000);
+    let hidden = DriverVariable { name: "hidden".into(), object: Some(0x77), data_path: "hide_render".into(), fallback: None };
+    let drivers = ObjectDrivers::new(&mut ptrs, &["visible_camera", "visible_shadow"], "hidden", &hidden);
+    let mut out = starbreaker_blend::BLEND_MAGIC.to_vec();
+    drivers.write(&mut out);
+    let file = BlendFile::parse(&out).unwrap();
+    let anim = file.block(drivers.anim_data_ptr()).unwrap();
+    let curves = file.list(anim.data, layout("AnimData").offset("drivers"));
+    let paths: Vec<_> = curves.iter().map(|curve| text(&file, at(curve, "FCurve", "rna_path"))).collect();
+    assert_eq!(paths, ["visible_camera", "visible_shadow"]);
+    let keys = file.block(at(&curves[0], "FCurve", "bezt")).unwrap();
+    let size = layout("BezTriple").size;
+    assert_eq!((keys.count, keys.data.len()), (2, 2 * size));
+    let points: Vec<_> = keys.data.chunks_exact(size).map(|key| (f32_at(key, 12), f32_at(key, 16))).collect();
+    assert_eq!(points, [(0.0, 0.0), (1.0, 1.0)]);
+    let driver = file.block(at(&curves[0], "FCurve", "driver")).unwrap();
+    let variable = &file.list(driver.data, layout("ChannelDriver").offset("variables"))[0];
+    let target = |name: &str| layout("DriverVar").offset("targets") + layout("DriverTarget").offset(name);
+    assert_eq!((ptr_at(variable.data, target("id")), text(&file, ptr_at(variable.data, target("rna_path"))).as_str()), (0x77, "hide_render"));
+    assert_eq!(variable.data[layout("DriverVar").offset("type")], 0, "a property of the object");
 }

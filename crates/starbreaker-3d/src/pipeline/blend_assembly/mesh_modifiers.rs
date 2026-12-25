@@ -1,6 +1,7 @@
 //! The modifier stack the `.blend` writers give a mesh object, in order:
 //! Armature (skinned meshes), Weld + Weighted Normal (meshes without authored
-//! normals), Displace (decal-offset meshes). [`MeshModifiers`] holds one
+//! normals), Displace (decal-offset meshes), Geometry Nodes (the host of a skin medium,
+//! see `skin_media`). [`MeshModifiers`] holds one
 //! pointer per modifier (0 = absent), links the present ones as
 //! `Object.modifiers` ([`MeshModifiers::first`] / [`MeshModifiers::last`]) and
 //! writes their blocks ([`MeshModifiers::write`]); the flat, NMC-hierarchy and
@@ -16,9 +17,11 @@
 
 use starbreaker_blend::armature::{build_armature_modifier, SDNA_IDX_ARMATURE_MODIFIER};
 use starbreaker_blend::{
-    build_displace_modifier, build_weighted_normal_modifier, build_weld_modifier, write_block, PtrAlloc,
+    build_displace_modifier, build_weighted_normal_modifier, build_weld_modifier, write_block, NodesModifier, PtrAlloc,
     SDNA_IDX_DISPLACE_MODIFIER, SDNA_IDX_WEIGHTED_NORMAL_MODIFIER, SDNA_IDX_WELD_MODIFIER,
 };
+
+use starbreaker_nodes::SKIN_MEDIUM_MODIFIER;
 
 use super::{rig, DECAL_OFFSET_GROUP_NAME, DECAL_OFFSET_MIDLEVEL, DECAL_OFFSET_MODIFIER_NAME};
 use crate::types::Mesh;
@@ -42,20 +45,22 @@ pub(super) struct MeshModifiers {
     pub weld: u64,
     pub weighted_normal: u64,
     pub decal_offset: u64,
+    /// After the armature: the sources come in already posed.
+    pub skin_medium: Option<NodesModifier>,
 }
 
 impl MeshModifiers {
-    /// Allocate the non-armature modifiers: Weld + Weighted Normal when
-    /// `normal_modifiers`, Displace when `decal_offset`. Set `armature`
+    /// Allocate the modifiers that depend on the mesh alone: Weld + Weighted Normal when
+    /// `normal_modifiers`, Displace when `decal_offset`. Set `armature` and `skin_medium`
     /// separately for a skinned mesh.
     pub fn allocate(ptrs: &mut PtrAlloc, normal_modifiers: bool, decal_offset: bool) -> Self {
         let (weld, weighted_normal) = if normal_modifiers { (ptrs.alloc(), ptrs.alloc()) } else { (0, 0) };
         let decal_offset = if decal_offset { ptrs.alloc() } else { 0 };
-        Self { armature: 0, weld, weighted_normal, decal_offset }
+        Self { armature: 0, weld, weighted_normal, decal_offset, skin_medium: None }
     }
 
     fn present(&self) -> Vec<u64> {
-        [self.armature, self.weld, self.weighted_normal, self.decal_offset]
+        [self.armature, self.weld, self.weighted_normal, self.decal_offset, self.skin_medium.map_or(0, |modifier| modifier.ptr)]
             .into_iter()
             .filter(|&ptr| ptr != 0)
             .collect()
@@ -116,6 +121,10 @@ impl MeshModifiers {
                     DECAL_OFFSET_MIDLEVEL,
                 ));
         }
+        if let Some(modifier) = &self.skin_medium {
+            let (next, prev) = self.neighbours(modifier.ptr);
+            modifier.write(out, SKIN_MEDIUM_MODIFIER, next, prev);
+        }
     }
 }
 
@@ -143,14 +152,16 @@ mod tests {
 
     #[test]
     fn full_stack_links_in_order() {
-        let m = MeshModifiers { armature: 0x10, weld: 0x20, weighted_normal: 0x30, decal_offset: 0x40 };
-        assert_eq!((m.first(), m.last()), (0x10, 0x40));
-        assert_eq!(links(&m), vec![(0x10, 0x20, 0), (0x20, 0x30, 0x10), (0x30, 0x40, 0x20), (0x40, 0, 0x30)]);
+        let skin_medium = Some(NodesModifier::new(&mut PtrAlloc::new(0x50), 0x900));
+        let m = MeshModifiers { armature: 0x10, weld: 0x20, weighted_normal: 0x30, decal_offset: 0x40, skin_medium };
+        let last = m.last();
+        assert_eq!(m.first(), 0x10);
+        assert_eq!(links(&m), vec![(0x10, 0x20, 0), (0x20, 0x30, 0x10), (0x30, 0x40, 0x20), (0x40, last, 0x30), (last, 0, 0x40)]);
     }
 
     #[test]
     fn absent_modifiers_are_skipped_in_the_links() {
-        let m = MeshModifiers { armature: 0x10, weld: 0, weighted_normal: 0, decal_offset: 0x40 };
+        let m = MeshModifiers { armature: 0x10, weld: 0, weighted_normal: 0, decal_offset: 0x40, skin_medium: None };
         assert_eq!((m.first(), m.last()), (0x10, 0x40));
         assert_eq!(links(&m), vec![(0x10, 0x40, 0), (0x40, 0, 0x10)]);
     }

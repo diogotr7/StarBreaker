@@ -169,6 +169,11 @@ impl Record {
         self.put(path, &[element.layout.name], &element.data)
     }
 
+    /// The bytes, for a block of more than one struct.
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.data
+    }
+
     /// Write the struct as one block with the address `ptr`.
     pub fn write(&self, out: &mut Vec<u8>, code: &[u8; 4], ptr: u64) {
         write_block(out, code, self.layout.sdna_index, ptr, 1, &self.data);

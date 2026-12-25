@@ -134,7 +134,7 @@ pub fn group(ptrs: &mut PtrAlloc) -> Result<NodeGroup, NodeTreeError> {
     let output = group.output_node(ptrs, [600.0, 0.0]);
     let g = &mut group.tree;
     let time = g.node(ptrs, "time", "ShaderNodeValue", 102, [-600.0, -300.0], vec![], vec![("Value", "Value", Float(0.0))]);
-    let variable = |name: &str, path: &str, fallback| DriverVariable { name: name.into(), data_path: path.into(), fallback };
+    let variable = |name: &str, path: &str, fallback| DriverVariable { name: name.into(), object: None, data_path: path.into(), fallback };
     let value = g.output(time, "Value")?;
     g.drive_output(
         ptrs,

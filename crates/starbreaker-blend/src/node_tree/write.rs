@@ -4,7 +4,9 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketSpec, SocketValue, NAME_BYTES, NODE_WIDTH};
+use super::{
+    Node, NodeTree, NodeTreeError, Socket, SocketRef, SocketSpec, SocketValue, TreeKind, NAME_BYTES, NODE_WIDTH, SOCK_MULTI_INPUT,
+};
 use crate::dna::Record;
 use crate::idprop::write_idprop_blocks;
 use crate::write_block;
@@ -28,8 +30,13 @@ impl SocketValue {
             Self::Shader => (3, "NodeSocketShader"),
             Self::Bool(_) => (4, "NodeSocketBool"),
             Self::Int(_) => (6, "NodeSocketInt"),
-            Self::Rotation(_) => (14, "NodeSocketRotation"),
             Self::Text(_) => (7, "NodeSocketString"),
+            Self::Object(_) => (8, "NodeSocketObject"),
+            Self::Geometry => (10, "NodeSocketGeometry"),
+            Self::Material(_) => (13, "NodeSocketMaterial"),
+            Self::Rotation(_) => (14, "NodeSocketRotation"),
+            Self::Menu(_) => (15, "NodeSocketMenu"),
+            Self::Matrix => (16, "NodeSocketMatrix"),
             Self::Extension => (-1, "NodeSocketVirtual"),
         }
     }
@@ -73,7 +80,22 @@ impl SocketValue {
                 r.text("value", v);
                 r
             }
-            Self::Shader | Self::Extension => return None,
+            Self::Menu(v) => {
+                let mut r = Record::new("bNodeSocketValueMenu");
+                r.i32("value", v);
+                r
+            }
+            Self::Object(ptr) => {
+                let mut r = Record::new("bNodeSocketValueObject");
+                r.ptr("value", ptr);
+                r
+            }
+            Self::Material(ptr) => {
+                let mut r = Record::new("bNodeSocketValueMaterial");
+                r.ptr("value", ptr);
+                r
+            }
+            Self::Matrix | Self::Geometry | Self::Shader | Self::Extension => return None,
         })
     }
 }
@@ -110,17 +132,17 @@ impl NodeTree {
         self.check()?;
         let mut tree = Record::new("bNodeTree");
         tree.text("id.name", "NTShader Nodetree").i16("id.flag", ID_EMBEDDED).ptr("owner_id", owner_ptr);
+        TreeKind::Shader.set(&mut tree);
         self.write_blocks(out, tree, b"DATA", tree_ptr);
         Ok(())
     }
 
-    /// Write `tree` (its ID fields are set) and everything it points to. The caller
+    /// Write `tree` (its ID fields and its kind are set) and everything it points to. The caller
     /// has run [`NodeTree::check`].
     pub(super) fn write_blocks(&self, out: &mut Vec<u8>, mut tree: Record, code: &[u8; 4], tree_ptr: u64) {
         let node_ptrs: Vec<u64> = self.nodes.iter().map(|n| n.ptr).collect();
         let link_ptrs: Vec<u64> = self.links.iter().map(|l| l.ptr).collect();
-        tree.text("idname", "ShaderNodeTree")
-            .list("nodes", &node_ptrs)
+        tree.list("nodes", &node_ptrs)
             .list("links", &link_ptrs)
             .i32("default_group_node_width", NODE_WIDTH as i32);
         if let Some(driver) = self.drivers.first() {
@@ -144,6 +166,7 @@ impl NodeTree {
             }
         }
 
+        let mut links_into: FxHashMap<SocketRef, i32> = FxHashMap::default();
         for (i, link) in self.links.iter().enumerate() {
             let (prev, next) = neighbours(&link_ptrs, i);
             let (from, to) = (&self.nodes[link.from.0], &self.nodes[link.to.0]);
@@ -155,6 +178,11 @@ impl NodeTree {
                 .ptr("fromsock", from.outputs[link.from.1].ptr)
                 .ptr("tosock", to.inputs[link.to.1].ptr)
                 .i32("flag", LINK_VALID);
+            if to.inputs[link.to.1].flag & SOCK_MULTI_INPUT != 0 {
+                let place = links_into.entry(link.to).or_default();
+                r.i32("multi_input_socket_index", *place);
+                *place += 1;
+            }
             r.write(out, b"DATA", link.ptr);
         }
     }
@@ -193,6 +221,7 @@ fn write_sockets(out: &mut Vec<u8>, sockets: &[Socket], input: bool, link: impl 
         let (prev, next) = neighbours(&ptrs, i);
         let link = link(i);
         let (kind, _) = socket.value.socket_type();
+        let value = socket.default_record();
         let mut r = Record::new("bNodeSocket");
         r.ptr("next", next)
             .ptr("prev", prev)
@@ -203,10 +232,10 @@ fn write_sockets(out: &mut Vec<u8>, sockets: &[Socket], input: bool, link: impl 
             .i16("limit", if input { 1 } else { 4095 })
             .i16("in_out", if input { 1 } else { 2 })
             .text("idname", socket.type_name())
-            .ptr("default_value", socket.default_ptr)
+            .ptr("default_value", value.as_ref().map_or(0, |_| socket.default_ptr))
             .ptr("link", link.unwrap_or(0));
         r.write(out, b"DATA", socket.ptr);
-        if let Some(value) = socket.default_record() {
+        if let Some(value) = value {
             value.write(out, b"DATA", socket.default_ptr);
         }
     }

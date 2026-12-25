@@ -156,18 +156,15 @@ impl<'a> Package<'a> {
         Ok(default.map(|(id, _)| &**id))
     }
 
-    /// The graph of the variant, if `refusal` has nothing against it.
-    pub(super) fn graph(&self, variant: &str, refusal: fn(&ShaderGraph) -> Option<String>) -> Result<ShaderGraph, String> {
+    /// The graph of the variant.
+    pub(super) fn graph(&self, variant: &str) -> Result<ShaderGraph, String> {
         let path = graph_path(variant);
         let graph = self.files.json(&path).ok_or_else(|| format!("{path} is not in the export"))?;
         let graph = parse_graph_value(graph).map_err(|error| format!("{path}: {error}"))?;
         if graph.variant_key != variant {
             return Err(format!("{path} is for another variant"));
         }
-        match refusal(&graph) {
-            Some(reason) => Err(reason),
-            None => Ok(graph),
-        }
+        Ok(graph)
     }
 
     /// The texture slot of each texture that the face choices of a character can fill.

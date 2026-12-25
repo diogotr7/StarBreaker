@@ -22,6 +22,24 @@ const SOCKET_IS_OUTPUT: i32 = 2;
 /// `sizeof(ID.name)` without the two-letter code and the NUL.
 const ID_NAME_BYTES: usize = 255;
 
+/// The type of a node tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeKind {
+    Shader,
+    Geometry,
+}
+
+impl TreeKind {
+    /// Set the type name and the `NTREE_*` number of a `bNodeTree`.
+    pub(super) fn set(self, tree: &mut Record) {
+        let (idname, number) = match self {
+            Self::Shader => ("ShaderNodeTree", 0),
+            Self::Geometry => ("GeometryNodeTree", 3),
+        };
+        tree.text("idname", idname).i32("type", number);
+    }
+}
+
 #[derive(Debug, Clone)]
 struct InterfaceSocket {
     spec: SocketSpec,
@@ -29,7 +47,7 @@ struct InterfaceSocket {
     ptrs: [u64; 5],
 }
 
-/// A shared shader node group: one datablock, used by any number of trees.
+/// A shared node group: one datablock, used by any number of trees.
 #[derive(Debug, Clone)]
 pub struct NodeGroup {
     ptr: u64,
@@ -38,6 +56,8 @@ pub struct NodeGroup {
     inputs: Vec<InterfaceSocket>,
     outputs: Vec<InterfaceSocket>,
     properties: Option<IdPropBlocks>,
+    /// A shader tree, if the caller does not change it.
+    pub kind: TreeKind,
     /// The nodes inside the group.
     pub tree: NodeTree,
 }
@@ -67,7 +87,7 @@ impl NodeGroup {
             specs.into_iter().map(|spec| InterfaceSocket { spec, ptrs: std::array::from_fn(|_| ptrs.alloc()) }).collect()
         };
         let (inputs, outputs) = (sockets(inputs), sockets(outputs));
-        Self { ptr, items_ptr, name: name.to_string(), inputs, outputs, properties: None, tree: NodeTree::default() }
+        Self { ptr, items_ptr, name: name.to_string(), inputs, outputs, properties: None, kind: TreeKind::Shader, tree: NodeTree::default() }
     }
 
     pub fn name(&self) -> &str {
@@ -91,6 +111,7 @@ impl NodeGroup {
             inputs: sockets(&self.inputs, ptrs),
             outputs: sockets(&self.outputs, ptrs),
             properties: None,
+            kind: self.kind,
             tree: self.tree.copied(ptrs),
         }
     }
@@ -141,6 +162,7 @@ impl NodeGroup {
             .i32("tree_interface.root_panel.items_num", item_ptrs.len() as i32)
             .i32("tree_interface.next_uid", next_uid)
             .ptr("id.properties", self.properties.as_ref().map_or(0, |p| p.root_ptr));
+        self.kind.set(&mut tree);
         self.tree.write_blocks(out, tree, b"NT\0\0", self.ptr);
         if let Some(properties) = &self.properties {
             write_idprop_blocks(out, properties);

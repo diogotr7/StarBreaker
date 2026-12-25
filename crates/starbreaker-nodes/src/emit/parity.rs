@@ -3,7 +3,7 @@
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
-use starbreaker_blend::node_tree::{Node, NodeGroup, NodeTree, SocketValue, SOCK_HIDDEN};
+use starbreaker_blend::node_tree::{Driven, Node, NodeGroup, NodeTree, SocketValue, SOCK_HIDDEN};
 use starbreaker_blend::PtrAlloc;
 use starbreaker_shadergraph::parse_graph_value;
 
@@ -111,7 +111,8 @@ fn check(place: &str, group: &NodeGroup, library: &Library, want: &Map<String, V
     let drivers: Vec<_> = group
         .tree
         .drivers()
-        .map(|(socket, expression, variables)| {
+        .map(|(driven, expression, variables)| {
+            let Driven::Output(socket) = driven else { panic!("{place}: a driver of {driven:?}") };
             let variables: Vec<_> = variables.iter().map(|v| json!([v.name, v.data_path, v.fallback])).collect();
             json!({"socket": socket, "expression": expression, "variables": variables})
         })

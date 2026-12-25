@@ -15,7 +15,7 @@
 //! emission sampling of a glow is the add-on's: it follows the lighting mode of the scene and
 //! the faces in it (`sync_emission_sampling`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
@@ -26,8 +26,8 @@ use starbreaker_blend::{
     allocate_idprop_blocks, build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc,
 };
 use starbreaker_nodes::{
-    card_refusal, compatibility_class, refusal, to_python_json, uses_instance_wear, Canvas, Library, MaterialControls, MaterialInputs,
-    TextureSlot,
+    card_refusal, compatibility_class, refusal, to_python_json, type_scatters, uses_instance_wear, Canvas, Library, MaterialControls,
+    MaterialInputs, TextureSlot,
 };
 use starbreaker_shadergraph::ShaderGraph;
 
@@ -115,6 +115,8 @@ pub(super) struct SceneMaterials {
     names: HashMap<String, String>,
     /// By name: `blender_material_name` of the record, as the add-on names it.
     materials: HashMap<String, SceneMaterial>,
+    /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
+    plain: HashSet<String>,
     library: Library,
     /// Palette ID (`None`: no palette) -> scope.
     scopes: BTreeMap<Option<String>, String>,
@@ -166,8 +168,10 @@ impl SceneMaterials {
                 records.entry(&slot.name).or_default().insert(name);
             }
         }
+        let mut unknown: BTreeSet<&str> = BTreeSet::new();
         for (slot, _) in records.iter().filter(|(_, names)| names.contains(&None)) {
             log::debug!("[blend] the add-on builds slot {slot}: no record");
+            unknown.insert(*slot);
         }
         for (name, mut wanted) in wanted {
             wanted.shares_slot_name = wanted.slots.iter().any(|(slot, _)| records[slot].len() > 1);
@@ -179,9 +183,18 @@ impl SceneMaterials {
                     made.names.extend(slots.iter().map(|(slot, _)| (slot.to_string(), name.clone())));
                     made.materials.insert(name, material);
                 }
-                Err(reason) => log::debug!("[blend] the add-on builds material {about}: {reason}"),
+                Err(reason) => {
+                    log::debug!("[blend] the add-on builds material {about}: {reason}");
+                    for (slot, source) in slots {
+                        if read.scatters(package, source) != Some(false) {
+                            unknown.insert(*slot);
+                        }
+                        made.plain.insert(slot.to_string());
+                    }
+                }
             }
         }
+        made.plain.retain(|slot| !unknown.contains(&**slot));
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());
         made
     }
@@ -203,6 +216,22 @@ impl SceneMaterials {
     /// The node groups and images of the materials.
     pub(super) fn write_library(&self, out: &mut Vec<u8>) -> Result<(), Error> {
         self.library.write(out).map_err(|error| Error::Other(format!("node groups of scene.blend: {error}")))
+    }
+
+    /// A mesh with these slots is part of a skin medium: one of its materials scatters light by
+    /// random walk. `None`: only the add-on knows, or the medium needs a material that it builds.
+    pub(super) fn is_skin<'n>(&self, slots: impl IntoIterator<Item = &'n str>) -> Option<bool> {
+        let (mut scatters, mut is_finished) = (false, true);
+        for slot in slots {
+            if let Some(material) = self.names.get(slot).and_then(|name| self.materials.get(name)) {
+                scatters |= self.library.scatters(&material.tree);
+            } else if self.plain.contains(slot) {
+                is_finished = false;
+            } else {
+                return None;
+            }
+        }
+        (is_finished || !scatters).then_some(scatters)
     }
 
     /// No slot material is finished.
@@ -258,7 +287,10 @@ impl SceneMaterials {
                 let mut translation = Translation::read(package, record)?;
                 translation.face = sidecar.material.as_deref().and_then(|material| package.face.as_ref()?.of_material(material, source.source_id));
                 let variant = translation.variant;
-                let graph = graphs.entry(variant.to_string()).or_insert_with(|| package.graph(variant, refusal)).as_ref().map_err(String::clone)?;
+                let (graph, refused) = ReadFiles::graph(graphs, package, variant).as_ref().map_err(String::clone)?;
+                if let Some(reason) = refused {
+                    return Err(reason.clone());
+                }
                 if let Some(reason) = translation.inputs().missing(graph) {
                     return Err(reason);
                 }
@@ -335,8 +367,8 @@ impl CardSource {
             return Err("missing data: the record of the card".into());
         }
         let translation = Translation::read(package, record)?;
-        let graph = package.graph(translation.variant, card_refusal)?;
-        match translation.inputs().missing(&graph) {
+        let graph = package.graph(translation.variant)?;
+        match card_refusal(&graph).or_else(|| translation.inputs().missing(&graph)) {
             Some(reason) => Err(reason),
             None => Ok(Self { sidecar, template, graph }),
         }
@@ -435,12 +467,14 @@ fn palette_scope(package_name: &str, palette: Option<&str>) -> String {
     digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Variant -> its graph, with the reason if no material of it can be written; or why it has none.
+type Graphs = HashMap<String, Result<(ShaderGraph, Option<String>), String>>;
+
 /// The files that the materials share, each read one time.
 #[derive(Default)]
 struct ReadFiles {
     sidecars: HashMap<String, Option<Sidecar>>,
-    /// Variant -> its graph, or why no material of it can be written.
-    graphs: HashMap<String, Result<ShaderGraph, String>>,
+    graphs: Graphs,
 }
 
 impl ReadFiles {
@@ -449,6 +483,23 @@ impl ReadFiles {
             sidecars.insert(path.to_string(), files.sidecar(path));
         }
         sidecars[path].as_ref()
+    }
+
+    fn graph<'s>(graphs: &'s mut Graphs, package: &Package, variant: &str) -> &'s Result<(ShaderGraph, Option<String>), String> {
+        graphs.entry(variant.to_string()).or_insert_with(|| {
+            let graph = package.graph(variant)?;
+            let reason = refusal(&graph);
+            Ok((graph, reason))
+        })
+    }
+
+    /// The material that the add-on builds for the slot scatters light by random walk. `None`:
+    /// it does not build it from a graph.
+    fn scatters(&mut self, package: &Package, slot: &SlotSource) -> Option<bool> {
+        let record = Self::sidecar(&mut self.sidecars, package.files, slot.sidecar)?.record(slot.source_id)?;
+        let translation = record.get("shader_graph").filter(|_| !record.contains_key("missing_data"))?.as_object()?;
+        let (graph, _) = Self::graph(&mut self.graphs, package, text(translation, "variant_key")?).as_ref().ok()?;
+        Some(type_scatters(graph.outputs.lighting_type))
     }
 
     /// The family and the variant of a slot, for the log.

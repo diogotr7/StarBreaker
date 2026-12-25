@@ -12,7 +12,8 @@
 //! The add-on's side is `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py`
 //! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
 //! ([`material`], [`print`]), `importer/graph_emit_mip.py` with `mip_chain.py` ([`mip`], [`mip_chain`]).
-//! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]). Both sides give the same groups, node names, settings and links, so the
+//! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
+//! and `importer/skin_medium.py` ([`skin_medium`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
 //! compares the two.
 //!
@@ -38,6 +39,7 @@ mod names;
 pub mod plan;
 mod print;
 mod python_json;
+mod skin_medium;
 mod support;
 
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
@@ -49,4 +51,5 @@ pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, Text
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use python_json::{to_compact_python_json, to_python_json};
+pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};

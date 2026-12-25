@@ -28,6 +28,7 @@ mod light_tree;
 mod light_tree_clip;
 mod light_tree_cone;
 mod light_tree_point;
+mod nodes_modifier;
 mod ui_prefix;
 
 pub use idprop::{
@@ -36,6 +37,7 @@ pub use idprop::{
 pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
 pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
+pub use nodes_modifier::NodesModifier;
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
@@ -1125,6 +1127,7 @@ pub const OB_HIDE_DIFFUSE: i16 = 1 << 4;
 pub const OB_HIDE_GLOSSY: i16 = 1 << 5;
 pub const OB_HIDE_TRANSMISSION: i16 = 1 << 6;
 pub const OB_HIDE_VOLUME_SCATTER: i16 = 1 << 7;
+pub const OB_HIDE_SHADOW: i16 = 1 << 8;
 
 /// Build an `OB_LAMP` Object with optional custom properties and the given
 /// `Object.visibility_flag` ray bits (`OB_HIDE_*`).

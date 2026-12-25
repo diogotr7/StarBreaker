@@ -627,11 +627,11 @@ the add-on gives a ship with its engines off: `starbreaker_engine_glow_control` 
 
 ### Finished materials in `scene.blend`
 
-The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710, WOR-3792):
-each translated surface, layered, relief (POM), glass, cloth or glow, with all graph operations and mesh
-attributes; a surface that the game does not draw (NoDraw); and a record with `missing_data` and no graph.
-Not yet: a decal, a paint colour, a relief surface with a stencil map (it casts no shadow), a graph that reads
-mip levels, the picture of a screen, the `ui_image_missing_data` of an object with a UI, and all characters.
+The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710, WOR-3711,
+WOR-3792): each translated surface, layered, relief (POM), glass, cloth or glow, with all graph operations and
+mesh attributes, also of a character; a surface that the game does not draw (NoDraw); and a record with
+`missing_data` and no graph. Not yet: a decal, a paint colour, a relief surface with a stencil map (it casts no
+shadow), the picture of a screen and the `ui_image_missing_data` of an object with a UI.
 The add-on sets the emission sampling of a glow on each load, also on a finished material: it follows the
 lighting mode of the scene.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
@@ -657,6 +657,19 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included. A file with no finished slot, fog volume or card has no mark at all.
+
+What a character adds (WOR-3711):
+
+- **A texture that is read at a level** (the card discard of hair): `scene.blend` has the mip images
+  as packed PNG files and the group that blends them. Levels: `starbreaker-nodes/src/mip_chain.rs`.
+- **Face controls and choices** (`character.controls`, `character.choices`): a finished material has the control
+  nodes and texture slots that its panels set, with the values of the export.
+- **Skin medium:** the meshes on one armature that scatter by random walk render as one mesh. The one with the
+  most vertices is the host. Its last modifier `StarBreaker Skin Medium` joins the others, which then have drivers
+  that keep them out of every ray, and the property `starbreaker_skin_medium_host`. A mesh
+  whose materials have graphs of a light that does not scatter is no part of it, whoever builds them. If the add-on
+  builds a material of a mesh of the medium, or one with no graph on that armature, it also makes the medium. If no
+  medium is left to the add-on, `starbreaker_ready` has the pass `skin_media`.
 
 ### scene.blend armatures
 
