@@ -12,7 +12,8 @@ exporter (down the face normal, up only when the ray down meets nothing, no furt
 face's size; through a triangle that faces away from the decal, WOR-2657) find the host. The
 decal offset modifier draws a decal over a surface stored just above it, so the ray down starts at
 the drawn decal: the top surface under it is the host (WOR-3163, WOR-3636), unless that is a
-narrow part that crosses the face (``_faces_over_others``).
+narrow part that crosses the face, or a far part of another object while the face's own mesh
+is just above it (``_faces_over_others``).
 A face whose first host is another object's surface moves to a slot that draws the clone of that
 host material
 (``relief_pom_host_binding.ensure_relief_pom_host_clone``), and its corners get that surface's
@@ -69,6 +70,10 @@ _GAP_INSET = 1e-4
 #: that face again: the tree holds single-precision points, about 1 um apart at a ship's
 #: size (WOR-2657).
 _PAST_BACK_FACE = 1e-5
+
+#: The largest lift (metres) the exporter gives a decal (its ``LARGE_HULL_DECAL_LIFT``): a
+#: surface farther below a decal than this is not one the decal lies on (WOR-3553, WOR-3764).
+_LARGEST_DECAL_LIFT = 0.005
 
 
 def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
@@ -266,8 +271,10 @@ def _faces_over_others(
     the faces where that host is not on ``obj`` itself. The top surface there can be a narrow part
     that crosses the face over the one the decal was made for: it is the host only when its material
     shows on at least as much of the face as that of the nearest one (the exporter's ``host_under``,
-    WOR-3532)."""
+    WOR-3532). A host farther below than the largest lift does not replace a surface of ``obj``
+    itself within that lift above the face: the decal lies on that one (WOR-3764)."""
     matrix = obj.matrix_world
+    largest_lift = _LARGEST_DECAL_LIFT * max(abs(s) for s in matrix.to_scale())
 
     def material(index: int) -> Any:
         return host_slots[owners[index][0]][owners[index][2]]
@@ -277,7 +284,7 @@ def _faces_over_others(
         hit = _top_host(tree, matrix @ point, normal, reach, lift)
         if hit is None:
             continue
-        host = hit[0]
+        host, depth = hit
         near = _nearest_host(tree, matrix @ point, normal, reach, lift)
         if near is not None and material(near[0]) is not material(host):
             area_near = area_top = 0.0
@@ -289,9 +296,14 @@ def _faces_over_others(
                         area_near += area * (material(shown[0]) is material(near[0]))
                         area_top += area * (material(shown[0]) is material(host))
             if area_near > area_top:
-                host = near[0]
-        if owners[host][0] != number:
-            out[face] = owners[host][:2]
+                host, depth = near
+        if owners[host][0] == number:
+            continue
+        if depth > largest_lift:  # nothing lies between, so only a surface above can be nearer
+            above = _first_front(tree, matrix @ point, normal, normal, largest_lift)
+            if above is not None and owners[above[0]][0] == number:
+                continue
+        out[face] = owners[host][:2]
     return out
 
 
