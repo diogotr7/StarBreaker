@@ -59,6 +59,10 @@ from .relief_pom_over_light import faces_over_light, light_slots
 #: inside the face and not on an edge shared with the host border (WOR-2594).
 _CORNER_INSET = 0.1
 
+#: As ``_CORNER_INSET``, for the gap at a corner: near enough that the rest is inside the
+#: tolerance of the cut (WOR-3706).
+_GAP_INSET = 1e-4
+
 #: How far (metres) a ray starts past a back face it went through, so that it does not meet
 #: that face again: the tree holds single-precision points, about 1 um apart at a ship's
 #: size (WOR-2657).
@@ -281,7 +285,9 @@ def _faces_across_others(
     ``obj``'s space, from the stored face: the cut works on the stored mesh) for each face
     whose sample points (the point inside it, and each corner moved ``_CORNER_INSET`` of the way to that point) meet more than one host (object and
     material slot), at least one on another object: two host materials of one other object
-    have a border too (WOR-2637). A border that no sample point sees (a thin strip of another
+    have a border too (WOR-2637). The gap is also measured at the corners themselves, over those
+    same hosts: a border can meet the face there, where a sloped host is further away than under
+    the sample points (WOR-3706). A border that no sample point sees (a thin strip of another
     host across the middle of the face) does not cut it, unless a light of ``light_tree`` is near:
     then a grid of points over the face counts too, so a lamp much smaller than the face cuts it
     (the wing lamps of the Gladiator, WOR-3689)."""
@@ -290,18 +296,25 @@ def _faces_across_others(
     scale = max(abs(s) for s in matrix.to_scale())
     out: dict[int, tuple[set[int], float]] = {}
     for face, point, normal, reach, lift in _face_rays(obj, decal_faces):
-        samples = [point] + [mesh.vertices[v].co.lerp(point, _CORNER_INSET) for v in mesh.polygons[face].vertices]
-        samples = [matrix @ p for p in samples]
+        corners = [mesh.vertices[v].co for v in mesh.polygons[face].vertices]
+
+        def hosts_at(points: list[Any]) -> list[tuple[tuple[int, int], float]]:
+            """The host and its distance for each of the world ``points`` that has one."""
+            found = [_first_host(tree, p, normal, reach, lift) for p in points]
+            return [((owners[hit[0]][0], owners[hit[0]][2]), hit[1]) for hit in found if hit is not None]
+
+        samples = [matrix @ p for p in [point] + [co.lerp(point, _CORNER_INSET) for co in corners]]
         # The inner point is at most ``reach`` from any point of the face, a light as far again.
         if light_tree is not None and light_tree.find_nearest(samples[0], 2.0 * reach + lift)[0] is not None:
             samples += [
                 a * u + b * v + c * w for (a, b, c), _area in _face_triangles(obj, face) for u, v, w in grid_weights()
             ]
-        hits = [hit for p in samples if (hit := _first_host(tree, p, normal, reach, lift)) is not None]
-        hosts = {(owners[index][0], owners[index][2]) for index, _distance in hits}
+        hits = hosts_at(samples)
+        hosts = {host for host, _distance in hits}
         objects = {obj_number for obj_number, _slot in hosts}
         if len(hosts) > 1 and objects - {number}:
-            out[face] = (objects - {number}, max(distance for _index, distance in hits) / scale)
+            hits += [hit for hit in hosts_at([matrix @ co.lerp(point, _GAP_INSET) for co in corners]) if hit[0] in hosts]
+            out[face] = (objects - {number}, max(distance for _host, distance in hits) / scale)
     return out
 
 
