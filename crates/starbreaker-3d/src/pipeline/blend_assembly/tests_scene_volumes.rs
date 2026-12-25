@@ -1,4 +1,5 @@
-//! Tests of the radar holograms of `scene.blend` (`holo_volumes`) and of the marks that keep the add-on from making them again (`handoff`).
+//! Tests of the fog volumes and the radar holograms of `scene.blend` (`fog_volumes`,
+//! `holo_volumes`) and of the marks that keep the add-on from making them again (`handoff`).
 
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
@@ -6,13 +7,24 @@ use starbreaker_blend::reader::{f32_at, i16_at, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
-use super::tests_scene_materials::{file, record, slot, text_with, GRAPH, SIDECAR, TEXTURES, VARIANT};
+use super::tests_scene_materials::{file, finished, record, slot, text_with, GRAPH, SIDECAR, TEXTURES, VARIANT};
 use super::*;
 
 const CARD_GRAPH: &str = include_str!("../../../../starbreaker-nodes/tests/fixtures/card.json");
 const CARD_VARIANT: &str = "0123456789abcdef";
 const CARD_SIDECAR: &str = "Data/UI/card.materials.json";
 const RADAR_IMAGE: &str = "Data/UI/radar.png";
+
+fn fog(name: &str, volume_type: u32) -> Value {
+    json!({
+        "name": name, "entity_id": format!("id of {name}"), "position": [1.0, 2.0, 3.0], "rotation": [1.0, 0.0, 0.0, 0.0],
+        "scale": [1.0, 1.0, 1.0],
+        "params": {
+            "active": true, "volumeType": volume_type, "size": {"x": 2.0, "y": 4.0, "z": 6.0}, "color": {"r": 0.25, "g": 0.5, "b": 1.0},
+            "globalDensity": 1.0, "softEdges": 0.5, "densityOffset": 1.0, "densityNoiseOffset": 1.0, "rampEnd": 50.0,
+        },
+    })
+}
 
 fn radar() -> Value {
     json!({
@@ -51,6 +63,7 @@ fn dashboard() -> LinkedMeshInstance {
 }
 
 struct Scene {
+    fog: Vec<Value>,
     radar: Vec<Value>,
     cards: Vec<Value>,
     instances: Vec<LinkedMeshInstance>,
@@ -61,7 +74,7 @@ struct Scene {
 
 impl Default for Scene {
     fn default() -> Self {
-        Self { radar: Vec::new(), cards: vec![card_record()], instances: vec![dashboard()], with_image: true, streamed: false }
+        Self { fog: Vec::new(), radar: Vec::new(), cards: vec![card_record()], instances: vec![dashboard()], with_image: true, streamed: false }
     }
 }
 
@@ -70,7 +83,7 @@ impl Scene {
         let scene = json!({
             "root_entity": {"entity_name": "Ship", "palette_id": null},
             "children": [{"entity_name": "Dashboard", "ui_bindings": self.radar}],
-            "interiors": [{"name": "cabin", "parent_entity_name": null}],
+            "interiors": [{"name": "cabin", "parent_entity_name": null, "fog_volumes": self.fog}],
         });
         let mut files = vec![
             file("Packages/Ship/scene.json", scene.to_string()),
@@ -148,6 +161,60 @@ fn hidden_from(object: Block) -> i16 {
 }
 
 #[test]
+fn a_fog_volume_is_a_finished_object_under_its_interior() {
+    let bytes = Scene { fog: vec![fog("Mist", 0), fog("Mist", 1)], ..Scene::default() }.write();
+    let blend = BlendFile::parse(&bytes).unwrap();
+    assert_eq!(objects(&bytes, "fog_"), ["fog_Mist", "fog_Mist.001"]);
+    assert_eq!(finished(&bytes), ["SB Fog Volume Mist", "SB Fog Volume Mist.001"]);
+    for (name, material_name, faces) in [("fog_Mist", "SB Fog Volume Mist", 512), ("fog_Mist.001", "SB Fog Volume Mist.001", 6)] {
+        let fog = object(&blend, name);
+        assert_eq!(place(&blend, fog), ("interior_cabin_000".into(), "StarBreaker Ship Interior".into()));
+        assert_eq!(material(&blend, fog).id_name(), material_name);
+        // The engine's Y and Z in the empty's axes, and half of the size.
+        assert!(near(floats(fog, "loc"), [1.0, -3.0, 2.0]) && near(floats(fog, "size"), [1.0, 2.0, 3.0]));
+        assert!(near(floats(fog, "rot"), [std::f32::consts::FRAC_PI_2, 0.0, 0.0]));
+        assert_eq!(hidden_from(fog), 304, "hidden from diffuse, glossy and shadow rays");
+        let mesh = blend.block(ptr_at(fog.data, layout("Object").offset("data"))).unwrap();
+        assert_eq!(starbreaker_blend::reader::i32_at(mesh.data, layout("Mesh").offset("totpoly")), faces);
+    }
+    assert!(text_with(&bytes, "0:id of Mist").is_some(), "the add-on finds the volume by its mark");
+    assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1})));
+
+    let report: Value = serde_json::from_str(&text_with(&bytes, "\"lighting_mode\"").unwrap()).unwrap();
+    assert_eq!((&report["built"], &report["lighting_mode"], &report["skipped"]), (&json!(2), &json!("realistic"), &json!({})));
+    assert_eq!(report["volumes"][1], json!({
+        "name": "Mist", "interior": "cabin", "skip": null, "shape": "box", "size": [2.0, 4.0, 6.0], "scale": [1.0, 1.0, 1.0],
+        "density": 1.0, "color": [0.25, 0.5, 1.0], "medium": {"density": 0.1, "offset": 0.001, "inv_soft_edge": 2.0, "noise_offset": 1.0},
+        "not_modelled": {"rampEnd": 50.0}, "object": "fog_Mist.001",
+    }));
+}
+
+#[test]
+fn a_fog_record_that_cannot_be_drawn_is_skipped_with_its_reason() {
+    let change = |field: &str, value: Value| {
+        let mut record = fog(&format!("{field} {value}"), 1);
+        record["params"][field] = value;
+        record
+    };
+    let records = vec![
+        change("active", json!(false)), change("volumeType", json!(7)), change("size", json!({"x": 0.0, "y": 1.0, "z": 1.0})),
+        change("size", json!(null)), change("color", json!(null)), change("globalDensity", json!(null)), change("globalDensity", json!(0.0)),
+        fog("Mist", 1),
+    ];
+    let bytes = Scene { fog: records, ..Scene::default() }.write();
+    assert_eq!(objects(&bytes, "fog_"), ["fog_Mist"]);
+    let report: Value = serde_json::from_str(&text_with(&bytes, "\"lighting_mode\"").unwrap()).unwrap();
+    let reasons: Vec<_> = report["volumes"].as_array().unwrap().iter().map(|row| row["skip"].as_str().unwrap_or("built")).collect();
+    assert_eq!(
+        reasons,
+        ["inactive", "volume_type_unknown:7", "zero_size", "size_missing", "color_missing", "density_missing", "zero_density", "built"]
+    );
+
+    let bytes = Scene { fog: vec![fog("Mist", 1)], instances: vec![scene_instance()], ..Scene::default() }.write();
+    assert_eq!(objects(&bytes, "fog_"), Vec::<String>::new(), "the interior has no empty");
+}
+
+#[test]
 fn a_radar_is_a_finished_card_at_its_helper() {
     let bytes = Scene { radar: vec![radar()], ..Scene::default() }.write();
     let blend = BlendFile::parse(&bytes).unwrap();
@@ -166,7 +233,7 @@ fn a_radar_is_a_finished_card_at_its_helper() {
 
     assert_eq!(text_with(&bytes, "|holo:"), Some(format!("{CARD_SIDECAR}|holo:Radar_Helper")));
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(passes(&bytes), Some(json!({"holo_volumes": 1})));
+    assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1})));
     assert!(text_with(&bytes, "\"translated\": 1}").is_some(), "the card is in the count of the materials");
     for mark in ["starbreaker_holo_volume_id", "starbreaker_ui_default_state_is_off", "starbreaker_ui_pilot_view_only"] {
         assert!(bytes.windows(mark.len()).any(|part| part == mark.as_bytes()), "{mark}");
@@ -191,7 +258,7 @@ fn a_card_that_cannot_be_written_leaves_the_pass_open() {
     decal["shader_family"] = json!("MeshDecal");
     let mut no_sidecar = radar();
     no_sidecar["holo_volume"]["card_material_sidecar"] = json!(null);
-    let scene = || Scene { radar: vec![radar()], ..Scene::default() };
+    let scene = || Scene { fog: vec![fog("Mist", 0)], radar: vec![radar()], ..Scene::default() };
     for (what, scene) in [
         ("a decal", Scene { cards: vec![decal], ..scene() }),
         ("two materials", Scene { cards: vec![card_record(), card_record()], ..scene() }),
@@ -200,7 +267,7 @@ fn a_card_that_cannot_be_written_leaves_the_pass_open() {
     ] {
         let bytes = scene.write();
         assert!(objects(&bytes, "holo_").is_empty(), "{what}");
-        assert_eq!(passes(&bytes), None, "{what}");
+        assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1})), "{what}");
         assert_eq!(BlendFile::parse(&bytes).unwrap().ids(b"NT").count(), 0, "{what}: no group with no user");
     }
 }
@@ -227,7 +294,7 @@ fn a_binding_that_is_no_hologram_gives_no_card() {
     ] {
         let bytes = scene.write();
         assert!(objects(&bytes, "holo_").is_empty());
-        assert_eq!(passes(&bytes), Some(json!({"holo_volumes": 1})), "nothing is left for the add-on");
+        assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1})), "nothing is left for the add-on");
     }
 }
 
@@ -236,5 +303,5 @@ fn a_binding_that_is_no_hologram_gives_no_card() {
 fn a_scene_with_nothing_finished_has_no_mark() {
     assert_eq!(passes(&Scene::default().write()), None);
     let bytes = Scene { instances: vec![upholstered()], ..Scene::default() }.write();
-    assert_eq!(passes(&bytes), Some(json!({"holo_volumes": 1})), "a finished slot and no pass to do");
+    assert_eq!(passes(&bytes), Some(json!({"fog_volumes": 1, "holo_volumes": 1})), "a finished slot and no pass to do");
 }

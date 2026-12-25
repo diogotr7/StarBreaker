@@ -3,6 +3,7 @@
 //!
 //! - [`refusal`]: why a graph cannot be written yet. Its material stays for the add-on.
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
+//! - [`fog_tree`]: the material of a fog volume.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
@@ -23,6 +24,7 @@ mod data;
 mod emit;
 mod fixed;
 mod fixed_material;
+mod fog;
 mod layout;
 mod library;
 mod material;
@@ -35,6 +37,7 @@ mod support;
 
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
+pub use fog::{fog_tree, FogMedium, FogShape};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs};
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};

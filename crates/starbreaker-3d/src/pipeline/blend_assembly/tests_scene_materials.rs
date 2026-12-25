@@ -105,7 +105,7 @@ fn a_plain_surface_is_finished_and_a_decal_stays_for_the_add_on() {
     assert!(text_with(&bytes, "//../../Data/Mask.png").is_none(), "a path is in the image");
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
-    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"holo_volumes": 1}, "schema": 1}"#));
+    assert_eq!(text_with(&bytes, "\"passes\"").as_deref(), Some(r#"{"passes": {"fog_volumes": 1, "holo_volumes": 1}, "schema": 1}"#));
     assert_eq!(
         text_with(&bytes, "\"translated\":").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)

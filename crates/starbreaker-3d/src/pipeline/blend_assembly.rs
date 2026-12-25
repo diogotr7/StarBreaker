@@ -4479,8 +4479,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     }
 
     // The scene content that the add-on would else make when it opens the file.
-    let holo_volumes = match &package {
+    let (fog_volumes, holo_volumes) = match &package {
         Some(package) => {
+            let fog = fog_volumes::FogVolumes::plan(&mut ptrs, package, |name| parent_empty_ptr_by_name.get(name).copied())?;
             let node_empties = scene_source_node_entries.iter().map(|&(ptr, idx, node, _)| (ptr, idx, node, &mesh_instances_input[idx].source_nodes[node].name));
             let ancestor_empties = source_empty_entries.iter().map(|&(ptr, idx, node, _)| (ptr, idx, node, &mesh_instances_input[idx].source_ancestors[node].name));
             let helpers = node_empties
@@ -4495,16 +4496,19 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                     }
                 })
                 .collect::<Vec<_>>();
-            holo_volumes::HoloVolumes::plan(&mut ptrs, package, &mut scene_materials, &helpers)?
+            (fog, holo_volumes::HoloVolumes::plan(&mut ptrs, package, &mut scene_materials, &helpers)?)
         }
-        None => None,
+        None => Default::default(),
     };
+    for &object_ptr in &fog_volumes.objects {
+        interior_coll_obj_ptrs.push((ptrs.alloc(), object_ptr));
+    }
     for &(object_ptr, is_interior) in holo_volumes.iter().flat_map(|holo| &holo.objects) {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
     }
     let mut root_properties = package_root_properties(package_name);
-    root_properties.extend(handoff::root_properties(&scene_materials, holo_volumes.as_ref()));
+    root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref()));
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
 
@@ -5090,6 +5094,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     for (material_ptr, material_name) in &scene_material_order {
         scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
+    out.extend_from_slice(&fog_volumes.blocks);
     if let Some(holo_volumes) = &holo_volumes {
         out.extend_from_slice(&holo_volumes.blocks);
     }
@@ -5340,6 +5345,7 @@ mod scene_materials;
 #[cfg(test)]
 mod tests_scene_materials;
 mod object_frame;
+mod fog_volumes;
 mod holo_volumes;
 #[cfg(test)]
 mod tests_scene_volumes;

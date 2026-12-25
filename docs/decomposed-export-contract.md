@@ -644,6 +644,20 @@ has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`). All
 finished material. If they need different ones (another palette, a UI), the add-on builds them all.
 A paint change builds all slots in the add-on.
 
+The exporter also makes the scene content of two closing passes of the add-on (WOR-3712), and marks each
+finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volumes": 1}`):
+
+- **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record that
+  the add-on would build, with the volume material of the Realistic lighting mode. The package root has
+  `starbreaker_fog_volume_report`. The add-on makes the fog again when the lighting mode changes.
+- **Radar holograms:** `holo_<helper_name>` under the empty of the helper, for each `Sphere3D` binding, with the
+  material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
+  sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the
+  add-on makes them all.
+
+A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
+cards included. A file with no finished slot, fog volume or card has no mark at all.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that
