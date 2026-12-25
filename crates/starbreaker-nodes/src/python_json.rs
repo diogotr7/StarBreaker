@@ -47,7 +47,8 @@ fn write_value(out: &mut String, value: &Value) {
 /// is below -4 or above 15. An integer is written as it is.
 fn write_number(out: &mut String, value: &Number) {
     let Some(value) = value.as_f64().filter(|_| value.is_f64()) else {
-        return _ = write!(out, "{value}");
+        _ = write!(out, "{value}");
+        return;
     };
     let shortest = format!("{value:e}");
     let (digits, exponent) = shortest.split_once('e').expect("a number in `e` form");

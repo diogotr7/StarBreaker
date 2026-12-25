@@ -601,6 +601,15 @@ goes down as a whole. No sheet is raised.
 longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
+### Finished materials in `scene.blend`
+
+The exporter builds the material of a slot itself when it can write all of it (WOR-3709): a translated
+`HardSurface` or `Illum` surface with no decal, glow, paint colour, screen, NoDraw or POM rule. Such a
+material has the node groups, images and custom properties that the add-on gives it, and
+`starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`. The add-on
+keeps these slots when it opens the file. A slot with no mark has its placeholder, and the add-on builds it.
+A paint change builds all slots in the add-on.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that
