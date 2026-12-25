@@ -74,6 +74,11 @@ impl NodeGroup {
         &self.name
     }
 
+    /// The address of the datablock: [`Node::id_ptr`](super::Node::id_ptr) of the nodes that use it.
+    pub fn ptr(&self) -> u64 {
+        self.ptr
+    }
+
     pub fn inputs(&self) -> impl ExactSizeIterator<Item = &SocketSpec> {
         self.inputs.iter().map(|s| &s.spec)
     }
