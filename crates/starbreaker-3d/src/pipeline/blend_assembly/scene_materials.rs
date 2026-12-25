@@ -69,6 +69,9 @@ pub(super) struct PackageFiles<'a> {
     /// The export root. A graph or a texture that is there is not written again, also when the
     /// export overwrites its other files (`shader_graph`).
     root: Option<&'a Path>,
+    /// The folder and the paths of the files whose bytes this export has on disk already.
+    /// Their [`ExportedFile`] is empty.
+    streamed: Option<(&'a Path, &'a HashSet<String>)>,
 }
 
 impl<'a> PackageFiles<'a> {
@@ -76,13 +79,14 @@ impl<'a> PackageFiles<'a> {
     /// root as they are, and `loader` reads one of them.
     pub(super) fn new(
         files: impl IntoIterator<Item = &'a ExportedFile>, existing: Option<&'a ExistingAssetPaths>, loader: Option<Loader<'a>>,
-        root: Option<&'a Path>,
+        root: Option<&'a Path>, streamed: Option<(&'a Path, &'a HashSet<String>)>,
     ) -> Self {
         Self {
             files: files.into_iter().map(|file| (&*file.relative_path, file)).collect(),
             existing: existing.into_iter().flat_map(|paths| paths.values()).map(|path| &**path).collect(),
             loader,
             root,
+            streamed,
         }
     }
 }
@@ -435,6 +439,9 @@ impl PackageFiles<'_> {
     }
 
     fn bytes(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        if let Some((folder, _)) = self.streamed.filter(|(_, paths)| paths.contains(path)) {
+            return std::fs::read(export_path::file(folder, path, false).ok()?).ok().map(Cow::Owned);
+        }
         if let Some(file) = self.files.get(path) {
             return Some(Cow::Borrowed(&file.bytes));
         }

@@ -1728,6 +1728,7 @@ pub fn write_decomposed_export_blend(
         Some(&scene_materials::PackageFiles::new(
             manifest_files.iter().chain(&other_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
+            opts.stream_output_root.as_deref().map(|root| (root, &streamed_paths)),
         )),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());

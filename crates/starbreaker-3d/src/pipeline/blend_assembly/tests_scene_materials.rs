@@ -59,9 +59,13 @@ fn package_files(graph: &str, records: Vec<Value>) -> Vec<ExportedFile> {
 }
 
 fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_root: Option<&std::path::Path>) -> Vec<u8> {
+    write_scene_of(&PackageFiles::new(files, None, None, export_root, None), instances)
+}
+
+fn write_scene_of(files: &PackageFiles, instances: &[LinkedMeshInstance]) -> Vec<u8> {
     create_scene_blend_package_with_instances_and_decal_offsets(
         "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
-        Some(&PackageFiles::new(files, None, None, export_root)),
+        Some(files),
     )
     .unwrap()
 }
@@ -373,17 +377,19 @@ fn a_file_of_an_earlier_export_counts() {
     assert_eq!(finished(&write_scene(&own, &instances, Some(root.path()))), ["seat:leather"]);
 }
 
+/// The test graph with the first colour of the palette in place of `Tint`.
+fn palette_graph() -> String {
+    let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
+    let input = json!({"name": "Paint", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
+    graph["inputs"].as_array_mut().unwrap().push(input);
+    let tinted = graph["ops"].as_array_mut().unwrap().iter_mut().find(|op| op["id"] == "tinted").unwrap();
+    tinted["args"][1] = json!({"input": "Paint"});
+    graph.to_string()
+}
+
 /// The palette colours are in one group, and the material reads them from it.
 #[test]
 fn a_palette_input_gets_the_colours_of_the_palette() {
-    let palette_graph = || {
-        let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
-        let input = json!({"name": "Paint", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
-        graph["inputs"].as_array_mut().unwrap().push(input);
-        let tinted = graph["ops"].as_array_mut().unwrap().iter_mut().find(|op| op["id"] == "tinted").unwrap();
-        tinted["args"][1] = json!({"input": "Paint"});
-        graph.to_string()
-    };
     let slots = || instance(vec![slot("leather", 1)]);
     let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..slots() };
     let bytes = write_scene(&package_files(&palette_graph(), vec![record("leather", 1)]), &[painted], None);
@@ -393,4 +399,24 @@ fn a_palette_input_gets_the_colours_of_the_palette() {
     let scope = group.id_name().rsplit(' ').next().unwrap().to_string();
     assert!(text_with(&bytes, &format!("|key leather|{scope}")).is_some(), "{scope}");
     assert!(finished(&write_scene(&package_files(&palette_graph(), vec![record("leather", 1)]), &[slots()], None)).is_empty(), "neutral has no colour");
+}
+
+/// The exporter writes a texture to disk as soon as it has it, and keeps an empty file for it.
+#[test]
+fn the_decal_of_a_palette_keeps_the_colour_space_that_its_file_names() {
+    let (stage, chunk) = (tempfile::tempdir().unwrap(), |kind: &[u8], data: &[u8]| [&(data.len() as u32).to_be_bytes()[..], kind, data, &[0; 4]].concat());
+    std::fs::create_dir(stage.path().join("Data")).unwrap();
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &[0; 13]), &chunk(b"gAMA", &100_000_u32.to_be_bytes())].concat();
+    std::fs::write(stage.path().join("Data/stripe.png"), png).unwrap();
+    let mut files = package_files(&palette_graph(), vec![record("leather", 1)]);
+    files.retain(|file| !file.relative_path.ends_with("palettes.json"));
+    let palette = json!({"id": "palette/blue", "primary": [0.0, 0.25, 1.0], "decal": {"export_path": "Data/stripe.png"}});
+    files.extend([file("Packages/Seat/palettes.json", json!({"palettes": [palette]}).to_string()), file("Data/stripe.png", Vec::new())]);
+    let streamed = HashSet::from(["Data/stripe.png".to_string()]);
+    let painted = LinkedMeshInstance { palette_id: Some("palette/blue".into()), ..instance(vec![slot("leather", 1)]) };
+    let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None, Some((stage.path(), &streamed))), &[painted]);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let image = blend.ids(b"IM").find(|block| block.id_name() == "stripe.png").expect("the decal");
+    let space = layout("Image").offset("colorspace_settings");
+    assert_eq!(starbreaker_blend::reader::cstr(image.data, space, 64), "Linear Rec.709");
 }
