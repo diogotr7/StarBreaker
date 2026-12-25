@@ -9,7 +9,8 @@ It writes two files to ``crates/starbreaker-nodes/data/`` (or to ``<folder>``):
 
 - ``fixed_groups.json``: each node group whose content does not depend on a material, as the
   add-on's own functions make it (``build_fixed_groups``). The version stamps are in ``properties``.
-- ``node_catalogue.json``: a new node of each type that the add-on's code names (``used_node_types``).
+- ``node_catalogue.json``: a new node of each type that the add-on's code names (``used_node_types``),
+  with the ``name`` that Blender gives it. ``emitter_version`` is the version of the graph groups.
 
 The data comes from an uncompressed ``.blend`` that Blender saves (``blend_dna.py``), so the numbers
 are those a written file needs. In both files a node has:
@@ -44,7 +45,7 @@ sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
 from blend_dna import BlendFile, Struct, short_float  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer import (  # noqa: E402
-    missing_data, projected_decal_nodes, relief_pom_game_tangent, to_principled,
+    graph_emit, missing_data, projected_decal_nodes, relief_pom_game_tangent, to_principled,
 )
 
 FORMAT = (5, 1)
@@ -83,11 +84,15 @@ def used_node_types() -> list[str]:
     return sorted(found)
 
 
-def build_catalogue_trees(types: list[str]) -> None:
+def build_catalogue_trees(types: list[str]) -> dict[str, str]:
+    """One node of each type, named after its type. Gives the names that Blender gave them."""
     trees = {kind: bpy.data.node_groups.new(name, kind) for kind, name in _CATALOGUE_TREES.items()}
+    names = {}
     for idname in types:
         geometry = idname.startswith(("GeometryNode", "FunctionNode"))
-        trees["GeometryNodeTree" if geometry else "ShaderNodeTree"].nodes.new(idname).name = idname
+        node = trees["GeometryNodeTree" if geometry else "ShaderNodeTree"].nodes.new(idname)
+        names[idname], node.name = node.name, idname
+    return names
 
 
 def saved(trees: set[Any]) -> dict[str, Struct]:
@@ -203,14 +208,14 @@ def fixed_group(tree: Any, stored: Struct, names: set[str]) -> dict[str, Any]:
     return result
 
 
-def catalogue_node(live: Any, stored: Struct) -> dict[str, Any]:
+def catalogue_node(name: str, live: Any, stored: Struct) -> dict[str, Any]:
     settings = {}
     for prop in _setting_properties(live):
         row = {"type": prop.type, "default": _value(getattr(live, prop.identifier))}
         if prop.type == "ENUM":
             row["values"] = {item.identifier: item.value for item in prop.enum_items}
         settings[prop.identifier] = row
-    return {"width": _value(live.width), **_node(stored, settings)}
+    return {"name": name, "width": _value(live.width), **_node(stored, settings)}
 
 
 def to_json(value: Any, indent: str = "") -> str:
@@ -238,18 +243,21 @@ def main() -> None:
     stored = saved(set(live.values()))
     groups = {name: fixed_group(live[name], stored[name], set(live)) for name in sorted(live)}
 
-    build_catalogue_trees(used_node_types())
+    names = build_catalogue_trees(used_node_types())
     trees = [bpy.data.node_groups[name] for name in _CATALOGUE_TREES.values()]
     stored = saved(set(trees))
     catalogue = {
-        node["name"]: catalogue_node(tree.nodes[node["name"]], node)
+        node["name"]: catalogue_node(names[node["name"]], tree.nodes[node["name"]], node)
         for tree in trees for node in stored[tree.name].file.items(stored[tree.name]["nodes"])
     }
 
     folder.mkdir(parents=True, exist_ok=True)
-    for name, key, content in (("fixed_groups", "groups", groups), ("node_catalogue", "nodes", dict(sorted(catalogue.items())))):
+    versions = {"emitter_version": graph_emit.EMITTER_VERSION}
+    for name, key, head, content in (
+        ("fixed_groups", "groups", {}, groups), ("node_catalogue", "nodes", versions, dict(sorted(catalogue.items()))),
+    ):
         path = folder / f"{name}.json"
-        path.write_text(to_json({"blender": list(FORMAT), key: content}) + "\n", encoding="utf-8", newline="\n")
+        path.write_text(to_json({"blender": list(FORMAT), **head, key: content}) + "\n", encoding="utf-8", newline="\n")
         print(f"{path}: {len(content)} {key}")
 
 
