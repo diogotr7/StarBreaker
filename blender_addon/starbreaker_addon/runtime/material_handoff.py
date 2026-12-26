@@ -81,9 +81,10 @@ PACKAGE_PASSES = (
     # Makes each card from its own sidecar and canvas: it reads no slot. ``finished_steps`` opens it
     # when the material of a card is stale, as no slot of the per-object step has that material.
     PackageStep(HOLO_VOLUMES, 1),
-    # The emission sampling of each material that a step above made.
+    # The emission sampling of each material that a step above made. In a package with a paint table the two
+    # glow steps only take the glow copies off, and this one makes them (``package_settings.py``).
     PackageStep("game_match", 1, (
-        MATERIALS, "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets", "holo_volumes")),
+        MATERIALS, "engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets", "holo_volumes")),
     # A new version of one of these two: also ``game_match_table.TABLE_SCHEMA``.
     PackageStep("environment_probes", 1),
     PackageStep("fog_volumes", 1),

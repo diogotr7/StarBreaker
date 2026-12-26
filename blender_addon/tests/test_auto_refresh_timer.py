@@ -26,6 +26,7 @@ def _load_ui_function(name: str):
         "SCENE_ENGINE_GLOW_PROP": "starbreaker_engine_glow_strength",
         "SCENE_ENGINE_GLOW_ON_PROP": "starbreaker_engine_glow_on",
         "SCENE_SHARED_GLOW_PROP": "starbreaker_shared_glow_strength",
+        "SCENE_WEAR_STRENGTH_PROP": "starbreaker_wear_strength",
         "bpy": types.SimpleNamespace(
             context=types.SimpleNamespace(scene=types.SimpleNamespace(cycles=None)),
             data=types.SimpleNamespace(objects=[]),
@@ -267,6 +268,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
             starbreaker_engine_glow_strength=3.0,
             starbreaker_engine_glow_on=False,
             starbreaker_shared_glow_strength=1.0,
+            starbreaker_wear_strength=0.0,
         )
         context = types.SimpleNamespace(scene=scene)
         package_root = _MockObject("Root", starbreaker_package_root=True)
@@ -276,6 +278,8 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["engine_glow_on"] = lambda _root: True
         namespace["shared_glow_control_enabled"] = lambda _root: True
         namespace["shared_glow_strength"] = lambda _root: 2.5
+        namespace["has_paint_table"] = lambda _root: True
+        namespace["package_wear"] = lambda _root: 0.5
         namespace["bpy"].app.timers.register = (
             lambda callback, *, first_interval=0.0, persistent=False: scheduled.append(
                 (callback, first_interval, persistent)
@@ -294,6 +298,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         self.assertEqual(scene.starbreaker_engine_glow_strength, 0.0)
         self.assertIs(scene.starbreaker_engine_glow_on, True)
         self.assertEqual(scene.starbreaker_shared_glow_strength, 2.5)
+        self.assertEqual(scene.starbreaker_wear_strength, 0.5)
         self.assertFalse(namespace["_CONTROL_PROP_SYNCING"])
 
 

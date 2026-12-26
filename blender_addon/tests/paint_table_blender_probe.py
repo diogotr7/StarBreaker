@@ -552,6 +552,9 @@ class TableMeshTests(Case):
 
     def setUp(self) -> None:
         super().setUp()
+        self.add_meshes()
+
+    def add_meshes(self) -> None:
         library = FOLDER / "mesh.blend"
         bpy.data.libraries.write(str(library), {self.mesh.data})
         with bpy.data.libraries.load(str(library), link=True) as (_there, here):

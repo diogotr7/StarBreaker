@@ -5,7 +5,7 @@ The exporter translates a compiled shader to a shader graph
 graph of its variant: shared node groups (``graph_emit.py``), the textures and
 values of the material in its own tree, the palette group, then
 ``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
-The scene's wear slider gives the ``Instance Wear`` input; an Attribute node
+The wear slider gives the ``Instance Wear`` input; an Attribute node
 (Object) gives ``Instance Glow`` from the object (``runtime/instance_glow.py``). A graph that is not a
 compiled translation (``COMPAT_LIGHTING_TYPES``, lighting type ``hair_lobes``)
 labels its ``SB To Principled`` node and the material (``PROP_TRANSLATED_CLASS``).
@@ -52,6 +52,7 @@ from ...character.face_controls import PATTERN, Control, controls_for, parse_con
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import palette_authors_no_decal, palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
+    INSTANCE_WEAR_INPUT,
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
@@ -69,6 +70,7 @@ from ..constants import (
     SCENE_TRANSLATED_PARALLAX_PROP,
 )
 from ..material_handoff import exporter_material_is_stale, with_exporter_report
+from ..paint_table import has_paint_table
 from ..shader_graph import FLOAT, SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, ShaderGraph, load_graph
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
@@ -94,9 +96,6 @@ from .graph_layout import arrange
 from .specular_fresnel import is_full_reflection
 from .to_principled import PRINT_LIGHTING_TYPES, TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
-#: The exporter's binding table gives the instance wear this name, the hand-made wear group
-#: uses the same name, and the add-on controls it after import with the scene's wear slider.
-INSTANCE_WEAR_INPUT = "Instance Wear"
 #: The glow of the instance (WOR-1381): each object has its own, from the lights that
 #: link to it, so a shared material reads it from the object at render time.
 INSTANCE_GLOW_INPUT = "Instance Glow"
@@ -327,6 +326,8 @@ class TranslatedMixin(MissingDataMixin):
             return True
         if needs_pixel_driver_refresh(getattr(material, "node_tree", None)):
             return True
+        if has_paint_table(self.package_root):
+            return False  # the package sets it after a build, and another package can use this material
         return _uses_instance_wear(translation.plan) and material.get(PROP_TRANSLATED_WEAR) != self._wear_strength()
 
     # -- build -----------------------------------------------------------------

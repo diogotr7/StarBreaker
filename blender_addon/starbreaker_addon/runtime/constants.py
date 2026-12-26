@@ -102,6 +102,12 @@ PROP_ENGINE_GLOW_STRENGTH = "starbreaker_engine_glow_strength"
 PROP_ENGINE_GLOW_ON = "starbreaker_engine_glow_on"
 PROP_SHARED_GLOW_CONTROL_JSON = "starbreaker_shared_glow_control"
 PROP_SHARED_GLOW_STRENGTH = "starbreaker_shared_glow_strength"
+# On a package root with a paint table: the wear of that package (runtime/package_settings.py).
+PROP_PACKAGE_WEAR = "starbreaker_wear_strength"
+# On a glow copy of such a package: a pointer to the material that it stands for.
+PROP_GLOW_ORIGIN = "starbreaker_glow_origin"
+# The input of a translated material that has the wear: the name in the exporter's binding table.
+INSTANCE_WEAR_INPUT = "Instance Wear"
 SCENE_WEAR_STRENGTH_PROP = "starbreaker_wear_strength"
 SCENE_ENGINE_GLOW_PROP = "starbreaker_engine_glow_strength"
 SCENE_ENGINE_GLOW_ON_PROP = "starbreaker_engine_glow_on"

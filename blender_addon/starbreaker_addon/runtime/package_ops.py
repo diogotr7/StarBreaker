@@ -25,6 +25,7 @@ import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
 from ..palette import available_palette_ids, is_no_palette_id, palette_id_for_livery_instance, resolved_palette_id
+from . import package_settings
 from .skybox_world import apply_package_world, scene_needs_package_world
 from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
@@ -525,12 +526,26 @@ def iter_refresh_materials_for_package_root(
     return applied
 
 
+def _sync_settings(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
+    """After the passes that copy or change what the slots show, and before the emission sampling."""
+    if has_paint_table(package_root):
+        package_settings.sync_wear(package_root)
+        package_settings.sync_glow(package_root)
+    sync_game_match_flag(context)
+
+
 def _sync_engine_glow_if_enabled(package_root: bpy.types.Object) -> None:
+    if has_paint_table(package_root):
+        package_settings.take_off_glow(package_root)  # ``_sync_settings`` puts it on again
+        return
     if engine_glow_control_enabled(package_root):
         sync_engine_glow(package_root)
 
 
 def _sync_shared_glow_if_enabled(package_root: bpy.types.Object) -> None:
+    if has_paint_table(package_root):
+        package_settings.take_off_glow(package_root)
+        return
     if shared_glow_control_enabled(package_root):
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
 
@@ -547,8 +562,8 @@ _PACKAGE_PASS_CALLS: dict[str, Callable[[Any, Any, Any, Any], Any]] = {
     # Raised opaque sheets cast no shadow on the panel under them (WOR-3324).
     "raised_sheets": lambda context, package, importer, root: importer.apply_raised_sheet_shadows(root),
     "holo_volumes": lambda context, package, importer, root: importer.apply_holo_volumes(root),  # Sphere3D radars (WOR-2208)
-    # The emission gate of the rebuilt materials (WOR-1973).
-    "game_match": lambda context, package, importer, root: sync_game_match_flag(context),
+    # The sliders of a package with a paint table, then the emission gate of the rebuilt materials (WOR-1973).
+    "game_match": lambda context, package, importer, root: _sync_settings(context, root),
     "environment_probes": lambda context, package, importer, root: importer.apply_environment_probes(root),
     "fog_volumes": lambda context, package, importer, root: importer.apply_fog_volumes(root),
     # Lamp shadows and area light linking follow the meshes.
@@ -718,7 +733,7 @@ class MaterialRefreshSession:
             self.importer.apply_projected_decals(self.package_root)
             self.importer.apply_raised_sheet_shadows(self.package_root)  # WOR-3324
             self.importer.apply_holo_volumes(self.package_root)  # Sphere3D radars (WOR-2208)
-            sync_game_match_flag(self.context)  # the emission gate of the rebuilt materials (WOR-1973)
+            _sync_settings(self.context, self.package_root)  # and the emission gate of the rebuilt materials (WOR-1973)
             self.importer.apply_environment_probes(self.package_root)
             self.importer.apply_fog_volumes(self.package_root)
             self.importer.apply_area_lights(self.package_root)
@@ -1182,6 +1197,11 @@ def iter_apply_paint_to_package_root(
                 package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
         importer.repaint_decal_copies(package_root, host_slots)
     yield 0.95, "Cleaning up...", True
+    forget_shared_glow_targets(package_root)
+    if engine_glow_on(package_root):
+        _sync_engine_glow_if_enabled(package_root)
+    if package_root.get(PROP_SHARED_GLOW_STRENGTH):  # at 0 or never moved: no copy to make
+        _sync_shared_glow_if_enabled(package_root)
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
@@ -1629,10 +1649,18 @@ def _shared_glow_control_payload(package_root: bpy.types.Object) -> dict[str, An
 
     targets: list[dict[str, Any]] = []
     seen_targets: set[tuple[str, int]] = set()
+    in_table = has_paint_table(package_root)
     for obj in _iter_package_objects(package_root):
         sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
         if sidecar_path is None:
             continue
+        if in_table:
+            # A paint change that builds nothing leaves the object as it is: ask the material. An empty of
+            # a part names the material file of the ship as built, and shows nothing.
+            if not obj.material_slots:
+                continue
+            if obj.material_slots[0].material is not None:
+                sidecar_path = _string_prop(obj.material_slots[0].material, PROP_MATERIAL_SIDECAR) or sidecar_path
         normalized_sidecar = _normalize_material_sidecar_path(sidecar_path)
         if normalized_sidecar is None:
             continue
@@ -1668,6 +1696,17 @@ def _shared_glow_control_payload(package_root: bpy.types.Object) -> dict[str, An
     if not isinstance(package_root.get(PROP_SHARED_GLOW_STRENGTH), (int, float)):
         package_root[PROP_SHARED_GLOW_STRENGTH] = 0.0
     return data
+
+
+def forget_shared_glow_targets(package_root: bpy.types.Object) -> None:
+    """After a paint change: the next question for the targets looks at the parts of the new paint. The old
+    list stays when the files of the package are gone."""
+    try:
+        found = resolve_package_scene_path(package_root).is_file()
+    except RuntimeError:
+        found = False
+    if found:
+        package_root.pop(PROP_SHARED_GLOW_CONTROL_JSON, None)
 
 
 def _shared_glow_targets(package_root: bpy.types.Object) -> dict[str, set[int]]:
@@ -1890,7 +1929,10 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
     """Add ``strength`` to the glow of each target, in a copy of its material.
 
     At 0 no copy is made: the material has its own glow. A copy left from a higher ``strength``
-    gets that glow back."""
+    gets that glow back. A package with a paint table: ``package_settings.py``."""
+    if has_paint_table(package_root):
+        package_root[PROP_SHARED_GLOW_STRENGTH] = float(strength)
+        return package_settings.sync_glow(package_root)
     targets_by_sidecar = _shared_glow_targets(package_root)
     if not targets_by_sidecar:
         return 0
@@ -2106,6 +2148,10 @@ def _write_engine_glow_strength(material: bpy.types.Material, strength: float) -
 
 def apply_engine_glow_to_package_root(package_root: bpy.types.Object, strength: float) -> int:
     """Turn the engines on: every target gets a glow copy with `strength` (WOR-1967)."""
+    if has_paint_table(package_root):
+        package_root[PROP_ENGINE_GLOW_STRENGTH] = float(strength)
+        package_root[PROP_ENGINE_GLOW_ON] = True
+        return package_settings.sync_glow(package_root)
     targets_by_instance_and_sidecar = _engine_glow_targets(package_root)
     if not targets_by_instance_and_sidecar:
         return 0
@@ -2137,6 +2183,8 @@ def apply_engine_glow_idle(package_root: bpy.types.Object) -> int:
     The slider value (`PROP_ENGINE_GLOW_STRENGTH`) is kept for the next "on".
     """
     package_root[PROP_ENGINE_GLOW_ON] = False
+    if has_paint_table(package_root):
+        return package_settings.sync_glow(package_root)
     targets_by_instance_and_sidecar = _engine_glow_targets(package_root)
     updated = 0
     seen_materials: set[int] = set()

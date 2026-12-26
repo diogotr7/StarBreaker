@@ -64,7 +64,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
 
 - Translated material reuse must compare the stored scene wear with the current slider,
   in both the importer cache and the saved material reuse path. A matching variant key
-  alone does not make a material current (WOR-1005).
+  alone does not make a material current (WOR-1005). Not in a package with a paint table: `package_settings.sync_wear`
+  sets the wear after a build, because another ship in the file can use the same material (WOR-3917).
 - Returning to the authored paint must restore per-instance palettes and sidecars,
   including after palette-only paint; exterior components can have distinct palettes.
 - After a paint or livery switch, a decal copy that records its host material

@@ -45,7 +45,8 @@ With no such record the user hid nothing, which is also what the exporter means.
 
 Two modifiers of an object follow its materials, so a swap sets them again: the one that takes out
 the NoDraw faces and the one that moves the glass panes apart (WOR-3495, WOR-3667). So does the
-emission sampling of the glows (``emission_gate.sync_emission_sampling``).
+emission sampling of the glows (``emission_gate.sync_emission_sampling``). The glow and the wear of the
+sliders stay as they are (``package_settings.py``).
 
 Any part of a table makes the package a table package: a broken one is an error, never a reason to
 go back to the material builder.
@@ -75,6 +76,7 @@ from .constants import (
     PROP_PALETTE_ID,
     PROP_SOURCE_MESH,
     PROP_TRANSLATION_REPORT,
+    PROP_UI_PILOT_VIEW_HIDDEN,
 )
 from .lighting_mode import sync_game_match_flag
 from .material_handoff import is_finished_material, with_paint_counts
@@ -132,7 +134,7 @@ class _Table(NamedTuple):
 
 
 def has_paint_table(package_root: Any) -> bool:
-    return any(package_root.get(name) is not None for name in (PROP_PAINTS, PROP_PAINT_REGISTRY, PROP_ACTIVE_PAINT))
+    return package_root is not None and any(package_root.get(name) is not None for name in (PROP_PAINTS, PROP_PAINT_REGISTRY, PROP_ACTIVE_PAINT))
 
 
 def paint_list(package_root: Any) -> list[Paint]:
@@ -186,24 +188,30 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     The whole table is checked before the first change (:class:`PaintTableError`). When a change
     fails, everything is put back and the error goes on.
     """
+    from .package_ops import forget_shared_glow_targets
+    from .package_settings import sync_glow, take_off_glow
+
     table = _read(package_root)
     target = next((number for number, paint in enumerate(table.paints) if paint.id == paint_id), None)
     if target is None:
         raise RuntimeError(f"This package has no paint {paint_id!r}")
-    objects = _own_objects(package_root)
+    objects = own_objects(package_root)
     has_meshes = _shows_the_meshes_of_the_table(table, objects)
     to_build = [part.obj for part in table.parts if part.slots is not None and ADD_ON_BUILDS in part.slots[target]]
     builder = None
-    if to_build or not has_meshes or any(_changed_by_the_load(part, table, has_meshes) for part in table.parts):
-        from .paint_build import PaintBuilder
-
-        builder = PaintBuilder(context, package_root)  # before the first change: it needs the package files
     in_table = {material.as_pointer() for material in table.registry.values()}
-    changes = _Changes()
+    changes = _Changes(meshes_of_others(objects))
     changed: list[Any] = []
     replaced: list[Any] = []
     slots = 0
     try:
+        take_off_glow(package_root, changes.set_slot)
+        for part in table.parts:
+            _show_pilot_view_screen(changes, part.obj)
+        if to_build or not has_meshes or any(_changed_by_the_load(part, table, has_meshes) for part in table.parts):
+            from .paint_build import PaintBuilder
+
+            builder = PaintBuilder(context, package_root)  # before the paint changes: it needs the package files
         if not has_meshes:
             replaced = put_back_sources(changes, objects)
         for part in table.parts:
@@ -244,9 +252,11 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         changes.put_back()
         _sync_face_modifiers([*changed, *to_build])
         raise
+    forget_shared_glow_targets(package_root)
     if builder is not None:
         builder.finish(hosts_are_bound=has_meshes)
     else:
+        sync_glow(package_root)
         sync_game_match_flag(context)  # a glow is a mesh light by the faces that show it: a hidden paint had none
     for mesh in replaced:
         if mesh.users == 0:
@@ -321,10 +331,11 @@ def _sync_face_modifiers(objects: Iterable[Any]) -> None:
 
 
 class _Changes:
-    """Sets values and remembers the old ones."""
+    """Sets values and remembers the old ones. ``shared_meshes``: another package shows them too."""
 
-    def __init__(self) -> None:
+    def __init__(self, shared_meshes: frozenset[Any] = frozenset()) -> None:
         self._undo: list[Any] = []
+        self._shared_meshes = shared_meshes
 
     def on_undo(self, undo: Any) -> None:
         self._undo.append(undo)
@@ -333,15 +344,28 @@ class _Changes:
         old = getattr(owner, name)
         if old == value:
             return False
-        self._undo.append(lambda: setattr(owner, name, old))
+        # A mesh with fewer slots makes Blender forget the slots of the object after them.
+        own = [(i, slot.material) for i, slot in enumerate(owner.material_slots) if slot.link == "OBJECT"] if name == "data" else ()
+
+        def undo() -> None:
+            setattr(owner, name, old)
+            for index, material in own:
+                owner.material_slots[index].link = "OBJECT"
+                owner.material_slots[index].material = material
+
+        self._undo.append(undo)
         setattr(owner, name, value)
         return True
 
     def set_slot(self, obj: Any, index: int, material: Any) -> bool:
         if obj.material_slots[index].material == material:
             return False
+        slot = obj.material_slots[index]
+        if slot.link == "DATA" and obj.data in self._shared_meshes:
+            self._undo.append(lambda: setattr(obj.material_slots[index], "link", "DATA"))
+            slot.link = "OBJECT"  # the slot of the mesh would change the other package
         self.remember_slot(obj, index)
-        obj.material_slots[index].material = material
+        slot.material = material
         return True
 
     def remember_slot(self, obj: Any, index: int) -> None:
@@ -376,6 +400,14 @@ class _Changes:
     def put_back(self) -> None:
         for undo in reversed(self._undo):
             undo()
+
+
+def _show_pilot_view_screen(changes: _Changes, obj: Any) -> None:
+    """Undo the hide of the Game match mode (``lighting_mode.sync_pilot_view_ui``): it is not the user's.
+    The mode hides the screen again after the swap, when the paint shows it."""
+    if obj.get(PROP_UI_PILOT_VIEW_HIDDEN) is not None:
+        changes.set_attribute(obj, "hide_render", False)
+        changes.set_property(obj, PROP_UI_PILOT_VIEW_HIDDEN, None)
 
 
 def _set_hidden(changes: _Changes, obj: Any, was_hidden: int, hide: int) -> None:
@@ -441,11 +473,17 @@ def _registry(package_root: Any) -> dict[int, Any]:
     return registry
 
 
-def _own_objects(package_root: Any) -> list[Any]:
+def own_objects(package_root: Any) -> list[Any]:
     """The objects of this package, without the ones of another package parented under it."""
     objects = [package_root, *package_root.children_recursive]
     other = {child for obj in objects[1:] if obj.get(PROP_PACKAGE_ROOT) for child in (obj, *obj.children_recursive)}
     return [obj for obj in objects if obj not in other] if other else objects
+
+
+def meshes_of_others(own: Iterable[Any]) -> frozenset[Any]:
+    """The meshes that an object outside ``own`` shows."""
+    mine = set(own)
+    return frozenset(obj.data for obj in bpy.data.objects if obj.type == "MESH" and obj not in mine)
 
 
 def _numbers(obj: Any, name: str) -> list[int]:
@@ -526,7 +564,7 @@ def _read(package_root: Any) -> _Table:
     if active is None:
         raise PaintTableError("the active paint is not in its paint list")
     registry = _registry(package_root)
-    parts = [part for obj in _own_objects(package_root) if (part := _part(obj, header, registry))]
+    parts = [part for obj in own_objects(package_root) if (part := _part(obj, header, registry))]
     slots = sum(len(part.slots[0]) for part in parts if part.slots is not None)
     # More is fine: the user can duplicate a part, and the copy has complete rows of its own.
     if len(parts) < header.objects or slots < header.slots:

@@ -17,10 +17,11 @@ from .manifest import PackageBundle
 from .material_load import BatchedStepsMixin, STARBREAKER_OT_load_materials, start_material_load
 from .preferences import STARBREAKER_AP_preferences
 from .palette import available_palette_ids, paint_list_canonical_id
-from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.constants import LIGHTING_MODE_ITEMS, PROP_PACKAGE_WEAR, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
 from .runtime.lighting_mode import apply_lighting_mode, lighting_mode
 from .runtime.material_handoff import has_unfinished_steps
+from .runtime.package_settings import package_wear, sync_wear
 from .runtime.render_rule import match_viewport_denoise
 from . import system_sky_panel
 from .runtime import (
@@ -308,6 +309,8 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
         updates.append((SCENE_ENGINE_GLOW_ON_PROP, engine_glow_on(package_root)))
     if shared_glow_control_enabled(package_root):
         updates.append((SCENE_SHARED_GLOW_PROP, shared_glow_strength(package_root)))
+    if has_paint_table(package_root):
+        updates.append((SCENE_WEAR_STRENGTH_PROP, package_wear(package_root)))
     if not updates:
         return
 
@@ -393,6 +396,18 @@ def _update_shared_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
         apply_shared_glow_to_package_root(package_root, float(getattr(scene, SCENE_SHARED_GLOW_PROP, 0.0)))
     except Exception:
         return
+    _tag_view3d_redraws(context)
+
+
+def _update_wear(_: bpy.types.ID, context: bpy.types.Context) -> None:
+    """The wear of the selected ship. With no paint table it is in the build: Refresh Materials."""
+    if _CONTROL_PROP_SYNCING:
+        return
+    package_root = _package_root_from_context(context)
+    if package_root is None or not has_paint_table(package_root):
+        return
+    package_root[PROP_PACKAGE_WEAR] = float(getattr(context.scene, SCENE_WEAR_STRENGTH_PROP))
+    sync_wear(package_root)
     _tag_view3d_redraws(context)
 
 
@@ -1999,6 +2014,7 @@ def register() -> None:
             max=1.0,
             soft_min=0.0,
             soft_max=1.0,
+            update=_update_wear,
         ),
     )
     setattr(
