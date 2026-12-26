@@ -5213,6 +5213,7 @@ mod decal_sheets;
 mod lamp_lift;
 mod lamp_raise;
 mod polygons;
+mod vertex_normals;
 pub(crate) mod nearest_triangle;
 #[cfg(test)]
 mod tests_decal_host;

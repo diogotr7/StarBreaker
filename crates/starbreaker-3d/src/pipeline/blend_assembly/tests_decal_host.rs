@@ -504,6 +504,32 @@ fn a_relief_face_over_a_colour_decal_binds_no_host() {
     assert!(binds([0.0095; 3], PAINT, ("MeshDecal", "%STENCIL_MAP%PARALLAX_OCCLUSION_MAPPING")), "not relief only");
 }
 
+/// WOR-3874: the decal offset moves a corner along its vertex normal. A card with
+/// corners on bevels rises less than flat relief, so the copy is drawn over a card
+/// that lies just above the relief.
+#[test]
+fn a_relief_face_binds_no_host_under_a_card_that_rises_less() {
+    let binds = |z: f32, bevel: bool| {
+        let (mut mesh, mut materials) = colour_decal_scene([z; 3], ("Illum", "%DECAL%DECAL_OPACITY_MAP"), ("MeshDecal", POM));
+        let mut slots = vec![0, 0, 1, 2, 3];
+        if bevel {
+            // Three sides that go down from the edges of the card to one point.
+            mesh.positions.push([0.33, 1.14, z - 0.05]);
+            mesh.indices.extend([11, 10, 13, 12, 11, 13, 10, 12, 13]);
+            mesh.uvs.as_mut().unwrap().push([0.0; 2]);
+            mesh.secondary_uvs.as_mut().unwrap().push([0.0; 2]);
+            mesh.colors.as_mut().unwrap().push([0; 4]);
+            mesh.submeshes.last_mut().unwrap().num_indices += 9;
+            slots.extend([3; 3]);
+        }
+        materials.as_mut().unwrap().materials[3].decal_alpha = alpha_map(|_, _| 255);
+        !plan_split(&mesh, &materials, &slots, 4, None).unwrap().split_slots.is_empty()
+    };
+    assert!(binds(0.0101, false), "a flat card 0.1 mm over the relief stays over it");
+    assert!(!binds(0.0101, true), "with bevels it is drawn under the relief");
+    assert!(binds(0.017, true), "further over the relief than the largest lift");
+}
+
 /// WOR-3597: an opaque light in the mesh of the relief is a host. The relief on
 /// it takes it, and the copy glows; relief that takes another host hides it.
 #[test]

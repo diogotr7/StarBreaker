@@ -28,6 +28,7 @@ use super::decal_host_polygon::{add, cross, dot, face_size, length, newell_norma
 use super::decal_sheets::corners;
 use super::lamp_lift::lifted_lamps;
 use super::nearest_triangle::TriangleTree;
+use super::vertex_normals::vertex_normals;
 use super::{LARGE_HULL_DECAL_LIFT, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
 use crate::nmc::NodeMeshCombo;
@@ -242,6 +243,8 @@ const COVERING_ALPHA: u8 = 128;
 #[derive(Clone)]
 struct DecalTriangle<'a> {
     points: [Vec3; 3],
+    /// Where the decal offset moves each corner, for a lift of 1 ([`vertex_normals`]).
+    rises: [Vec3; 3],
     /// Whether it is a light ([`is_light`]) and not paint.
     light: bool,
     /// Whether the decal offset lifts it, as it lifts the relief.
@@ -251,11 +254,12 @@ struct DecalTriangle<'a> {
 
 impl<'a> DecalTriangle<'a> {
     /// The triangle `face` of `mesh`, drawn with `sub`. `lamps`: the
-    /// [`lifted_lamps`] of the mesh.
-    fn new(mesh: &Mesh, sub: Option<&'a SubMaterial>, face: usize, lamps: &[bool]) -> Self {
+    /// [`lifted_lamps`] of the mesh; `normals`: its [`vertex_normals`].
+    fn new(mesh: &Mesh, sub: Option<&'a SubMaterial>, face: usize, lamps: &[bool], normals: &[Vec3]) -> Self {
         let corners = [0, 1, 2].map(|k| mesh.indices[face * 3 + k] as usize);
         Self {
             points: corners.map(|vertex| mesh.positions[vertex].map(f64::from)),
+            rises: corners.map(|vertex| normals[vertex]),
             light: sub.is_some_and(is_light),
             lifted: lamps[face] || sub.is_some_and(SubMaterial::is_decal),
             paint: sub
@@ -270,6 +274,11 @@ impl<'a> DecalTriangle<'a> {
         self.paint.map_or(u8::MAX, |(alpha, uvs)| {
             alpha.at([0, 1].map(|axis| (0..3).map(|k| weights[k] * uvs[k][axis]).sum()))
         })
+    }
+
+    /// How far a lift of 1 moves the point at the barycentric `weights` along `normal`.
+    fn rise(&self, weights: [f64; 3], normal: Vec3) -> f64 {
+        (0..3).map(|k| weights[k] * dot(self.rises[k], normal)).sum()
     }
 
     fn normal(&self) -> Vec3 {
@@ -317,9 +326,11 @@ impl<'a> NodeCovers<'a> {
         let nodes = face_nodes(mesh);
         let places = node_places(nmc);
         let lamps = lifted_lamps(mesh, materials, &nodes, Some(&places));
-        let covers = (0..subs.len())
-            .filter(|&face| subs[face].is_some_and(is_cover))
-            .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face, &lamps)))
+        let faces = (0..subs.len()).filter(|&face| subs[face].is_some_and(is_cover)).collect::<Vec<_>>();
+        let normals = if faces.is_empty() { Vec::new() } else { vertex_normals(mesh) };
+        let covers = faces
+            .into_iter()
+            .map(|face| (nodes[face] as usize, DecalTriangle::new(mesh, subs[face], face, &lamps, &normals)))
             .collect();
         Self { covers, places }
     }
@@ -334,9 +345,11 @@ impl<'a> NodeCovers<'a> {
             let place = to_node.get(*other).copied().flatten().filter(|_| *other != node)?;
             let mut cover = cover.clone();
             cover.points = cover.points.map(|point| place.transform_point3(point.into()).into());
+            cover.rises = cover.rises.map(|rise| place.transform_vector3(rise.into()).into());
             // A mirror turns the winding round.
             if place.matrix3.determinant() < 0.0 {
                 cover.points.swap(1, 2);
+                cover.rises.swap(1, 2);
                 if let Some((_, uvs)) = &mut cover.paint {
                     uvs.swap(1, 2);
                 }
@@ -375,7 +388,8 @@ pub(super) fn faces_over_paint(
     // `mesh` is one object. An opaque light over a mark of another object counts as not
     // lifted here; the relief over it then takes no host, which hides nothing.
     let lamps = lifted_lamps(mesh, materials, &vec![0; subs.len()], None);
-    let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face, &lamps);
+    let normals = vertex_normals(mesh);
+    let triangle = |face: usize| DecalTriangle::new(mesh, subs[face], face, &lamps, &normals);
     let mut markings = faces_where(&is_cover).into_iter().map(triangle).collect::<Vec<_>>();
     if let Some((covers, node)) = nodes {
         let (mut min, mut max, mut reach) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], 0.0f64);
@@ -465,6 +479,11 @@ fn stamps<K: Eq + Hash>(faces: &[usize], keys: impl Fn(usize) -> [K; 3], part_of
 /// Valkyrie, which must keep their lines (WOR-3629). For both it covers from
 /// one half, so a wide faint part cannot thin out what a strong part hides.
 ///
+/// Below means as drawn: the decal offset moves each corner along its own normal,
+/// so a card with corners on bevels rises less than flat relief and can end under
+/// it (WOR-3874). Instances with other lifts share the mesh, so one of the smallest
+/// and the largest lift is enough.
+///
 /// The decal offset does not lift a light that is no decal, so it must lie over
 /// the host; a glow card with relief under it, or a light with a mark under it that
 /// draws its own surface, is lifted as a decal is ([`lifted_lamps`]). A light that is the host itself is not hidden: the copy
@@ -494,28 +513,35 @@ fn hidden_shares(
     let any_near = !tree.overlapping(edge(f64::min, -near), edge(f64::max, near)).is_empty();
     let hides = |weights: [f64; 3]| {
         let point = (0..3).fold([0.0; 3], |sum, k| add(sum, scale(points[k], weights[k])));
+        // How far under the point the marking has paint (negative: above), and its rise there.
         let painted = |index: usize| {
             let marking = &markings[index];
             let [a, b, c] = marking.points;
             let facing = dot(marking.normal(), normal);
             if facing <= 0.0 {
-                return false;
+                return None;
             }
             // Where the ray meets the plane of the marking.
-            let hit = add(point, scale(down, dot(marking.normal(), sub(point, a)) / facing));
-            plane_barycentric(hit, a, b, c).is_some_and(|weights| marking.alpha(weights) >= COVERING_ALPHA)
+            let gap = dot(marking.normal(), sub(point, a)) / facing;
+            let weights = plane_barycentric(add(point, scale(down, gap)), a, b, c)?;
+            (marking.alpha(weights) >= COVERING_ALPHA).then(|| (gap, marking.rise(weights, normal)))
         };
         // A light that is not lifted keeps its place, so the lifted relief covers it from the lift down.
         let lifted = add(point, scale(normal, LARGE_HULL_DECAL_LIFT));
         let light = tree
-            .ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| !markings[index].lifted && painted(index))
+            .ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| !markings[index].lifted && painted(index).is_some())
             .map(|(distance, _)| distance - LARGE_HULL_DECAL_LIFT);
+        // The first marking under the point as both are drawn, and how far under it is stored.
+        let rise = relief.rise(weights, normal);
         let decal = |light: bool| {
-            tree.ray_hit(point, down, reach, |index| {
-                markings[index].lifted && markings[index].light == light && painted(index)
+            [MIN_DECAL_OFFSET_STRENGTH, LARGE_HULL_DECAL_LIFT].into_iter().find_map(|lift| {
+                let drawn = |index: usize| painted(index).map(|(gap, of_marking)| gap + lift * (rise - of_marking));
+                tree.ray_hit(lifted, down, reach + LARGE_HULL_DECAL_LIFT, |index| {
+                    markings[index].lifted && markings[index].light == light && drawn(index).is_some_and(|gap| gap >= 0.0)
+                })
+                .filter(|&(_, index)| drawn(index).is_some_and(|gap| gap > SAME_PLANE))
+                .map(|(distance, _)| distance - LARGE_HULL_DECAL_LIFT)
             })
-            .map(|(gap, _)| gap)
-            .filter(|&gap| gap > SAME_PLANE)
         };
         let (glow, paint) = (decal(true), decal(false));
         if light.is_none() && glow.is_none() && paint.is_none() {
