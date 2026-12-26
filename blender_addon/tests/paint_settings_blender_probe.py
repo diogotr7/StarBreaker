@@ -1,4 +1,4 @@
-"""Glow, wear and the lighting mode over a paint change, in Blender (WOR-3917). A unittest of its own:
+"""Glow, wear, parallax and the lighting mode over a paint change, in Blender (WOR-3917, WOR-3918). A unittest of its own:
 
 ``blender -b --factory-startup --python-exit-code 1 --python paint_settings_blender_probe.py -- <folder>``
 
@@ -23,11 +23,13 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon.runtime import package_ops, paint_table  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
+from starbreaker_addon.runtime.importer.relief_pom_host_material import _copy_node  # noqa: E402
 
 FOLDER = paints.FOLDER
 SECOND = paints.TABLE.with_name("second.blend")  # Blender cannot append from the file that is open
 GLOW, WEAR = "starbreaker_shared_glow_strength", "starbreaker_wear_strength"
 ENGINE, ENGINE_ON = "starbreaker_engine_glow_strength", "starbreaker_engine_glow_on"
+PARALLAX = "starbreaker_translated_parallax"
 MODE, TARGETS = "starbreaker_lighting_mode", "starbreaker_shared_glow_control"
 OWN = 4.0  # 400 * 0.1 ** 2: the linear glow of the authored 0.1
 SIDECARS = {"authored": "Data/ship.materials.json", "variant": "Data/paint.materials.json", "other": "Data/ship.materials.json"}
@@ -232,6 +234,85 @@ class WearTests(Case):
         self.assertEqual(shown(self.mesh), [(lit(2.0), 0.5)] * 2)
         self.slide(GLOW, 0.0)
         self.assertEqual(shown(self.mesh), [(OWN, 0.5)] * 2)
+
+
+class ParallaxTests(Case):
+    """Each material of each paint has its own depth; in ``variant`` the input is a packed field (LayerBlend_V2)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        trees = {}
+        for name in ("PomDisplacement", "Displacement"):
+            trees[name] = bpy.data.node_groups.new(f"Probe {name}", "ShaderNodeTree")
+            trees[name].interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketFloat")
+        packed = self.in_row("variant")
+        self.depths = {}
+        for step, material in enumerate(self.table.values(), start=1):
+            node = material.node_tree.nodes.new("ShaderNodeGroup")
+            node.node_tree, node.name = trees["Displacement" if material in packed else "PomDisplacement"], "probe depth"
+            self.depths[material.name] = node.inputs[0].default_value = step / 64  # exact in float32
+
+    def depth(self, material) -> float:
+        return material.node_tree.nodes["probe depth"].inputs[0].default_value
+
+    def now(self) -> dict:
+        return {m.name: self.depth(m) for m in self.root[paints.REGISTRY].values()}
+
+    def turn(self, is_on: bool) -> None:
+        setattr(bpy.context.scene, PARALLAX, is_on)
+
+    def test_off_and_on_reach_every_paint_at_once(self) -> None:
+        before = {n: paints.maker.digest(m) for n, m in self.table.items()}
+        flat = dict.fromkeys(self.depths, 0.0)
+        for paint in ("variant", "other", "authored"):
+            with self.subTest(paint=paint):
+                self.turn(False)
+                self.assertEqual(self.now(), flat)
+                self.swap(paint)
+                self.assertEqual(self.now(), flat)
+                self.assertEqual([slot.material for slot in self.mesh.material_slots], self.in_row(paint))
+                self.turn(False)  # twice: the depth is not lost
+                self.turn(True)
+                self.assertEqual(self.now(), self.depths)
+        self.assertEqual({n: paints.maker.digest(m) for n, m in self.table.items()}, before)
+
+    def test_off_survives_a_saved_file(self) -> None:
+        self.turn(False)
+        self.swap("variant")
+        bpy.ops.wm.save_as_mainfile(filepath=str(FOLDER / "parallax.blend"))
+        bpy.ops.wm.open_mainfile(filepath=str(FOLDER / "parallax.blend"))
+        self.root, self.mesh = ship.package()
+        self.assertFalse(getattr(bpy.context.scene, PARALLAX))
+        self.assertEqual(self.now(), dict.fromkeys(self.depths, 0.0))
+        self.swap("authored")
+        self.turn(True)
+        self.assertEqual(self.now(), self.depths)
+
+    def test_a_copy_made_while_it_is_off_gets_the_depth_back(self) -> None:
+        """A glow copy, the copy of another ship, and a decal that is a copy of its host."""
+        self.turn(False)
+        self.slide(GLOW, 2.0)
+        source = self.in_row("authored")[0]
+        clone = bpy.data.materials.new("clone")
+        clone.use_nodes = True
+        _copy_node(source.node_tree.nodes["probe depth"], clone.node_tree).name = "probe depth"
+        glows = [slot.material for slot in self.mesh.material_slots]
+        self.assertEqual([self.depth(m) for m in (clone, *glows)], [0.0] * 3)
+        self.turn(True)
+        self.assertEqual(self.depth(clone), self.depths[source.name])
+        self.assertEqual([self.depth(m) for m in glows], [self.depths[m.name] for m in self.in_row("authored")])
+
+    def test_a_material_that_arrives_while_it_is_off(self) -> None:
+        """New clothes, or a slot that the add-on built: the closing passes set it."""
+        self.turn(False)
+        new = self.in_row("authored")[0].copy()
+        node = new.node_tree.nodes["probe depth"]
+        del node["starbreaker_parallax_depth"]
+        node.inputs[0].default_value = 0.5
+        package_ops._sync_settings(bpy.context, self.root)
+        self.assertEqual(self.depth(new), 0.0)
+        self.turn(True)
+        self.assertEqual(self.depth(new), 0.5)
 
 
 class TwoShips(Case):

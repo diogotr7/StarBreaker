@@ -10,6 +10,7 @@ from .constants import (
     PROP_LANDING_GEAR_INDEX, PROP_STOWED_HIDDEN,
 )
 from .mannequin_scopes import rig_scope_options, skeleton_key
+from .projected_decal_control import is_hidden, set_hidden
 
 _VTOL_FRAGMENT = "vtol"  # the Mannequin FragmentID ships share for VTOL mode
 _SEAT_FRAGMENT = "seatstate"  # the FragmentID an item plays when its operator sits down (Deploy) or leaves
@@ -154,8 +155,8 @@ def _hide_stowed_gear(assemblies):
         if gear.always_visible is not False:
             continue
         for obj in gear.geometry:
-            if not obj.hide_render:
-                obj.hide_render = obj.hide_viewport = True
+            if not is_hidden(obj):
+                set_hidden(obj, True)
                 obj[PROP_STOWED_HIDDEN] = True
 
 

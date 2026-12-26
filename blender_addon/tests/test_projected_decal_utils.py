@@ -239,7 +239,7 @@ class CompatibilityRuleTests(unittest.TestCase):
             {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
             {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
         ]
-        self.assertEqual(pdu.projector_report(rows, enabled=True), {
+        self.assertEqual(pdu.projector_report(rows), {
             "enabled": True,
             "projectors": 4,
             "proved": 0,
@@ -254,11 +254,6 @@ class CompatibilityRuleTests(unittest.TestCase):
             # Projectors with receivers left alone, once per reason (WOR-1623).
             "receiver_notes": {"projector_receiver_hand_port": 1},
         })
-
-    def test_report_with_the_setting_off_composes_nothing(self) -> None:
-        rows = [{"composed": False, "refusals": [], "channel_refusals": [], "assumptions": []}]
-        report = pdu.projector_report(rows, enabled=False)
-        self.assertEqual((report["enabled"], report["compatibility_rule"], report["refused"]), (False, 0, 0))
 
 
 class MaterialTests(unittest.TestCase):

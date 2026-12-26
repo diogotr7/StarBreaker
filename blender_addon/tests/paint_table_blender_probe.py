@@ -751,6 +751,76 @@ class DecalTests(Case):
         self.assertTrue(self.decal.hide_render)
         self.assertEqual(self.colours(), [COLOURS["other"]] * 2)
 
+    def test_the_control_hides_the_decal_in_every_paint(self) -> None:
+        self.no_builder()
+        turn = lambda is_on: setattr(bpy.context.scene, "starbreaker_projected_decals", is_on)  # noqa: E731
+        hidden = lambda: self.look()[3:5]  # noqa: E731
+        wanted = {"authored": (False, False), "variant": (False, False), "other": (True, True)}
+        with mock.patch.object(PackageImporter, "apply_projected_decals", side_effect=AssertionError("the pass")):
+            for start in wanted:
+                for target in wanted:
+                    with self.subTest(start=start, target=target):
+                        self.swap(start)
+                        turn(False)
+                        turn(False)  # twice: what the paint says is not lost
+                        self.assertEqual(hidden(), (True, True))
+                        self.swap(target)
+                        self.assertEqual(hidden(), (True, True))
+                        turn(True)
+                        self.assertEqual(hidden(), wanted[target])
+                        self.assertEqual([key for key in self.decal.keys() if key.endswith(("_off", "_user_hidden"))], [])
+
+    def test_the_control_keeps_what_the_user_hid(self) -> None:
+        self.no_builder()
+        self.decal.hide_viewport = True
+        bpy.context.scene.starbreaker_projected_decals = False
+        self.swap("other")
+        self.swap("variant")
+        bpy.context.scene.starbreaker_projected_decals = True
+        self.assertEqual(self.look()[3:5], (True, False))
+
+    def test_the_control_off_in_a_saved_file_and_after_a_failed_swap(self) -> None:
+        self.no_builder()
+        bpy.context.scene.starbreaker_projected_decals = False
+        with mock.patch.object(paint_table, "_count_paint", side_effect=RuntimeError("synthetic")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                self.swap("other")
+        path, name = str(TABLE.with_name("decals_off.blend")), self.decal.name
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        self.root, self.mesh = ship.package()
+        self.decal = bpy.data.objects[name]
+        self.assertFalse(bpy.context.scene.starbreaker_projected_decals)
+        self.assertTrue(self.decal.hide_viewport and self.decal.hide_render)
+        bpy.context.scene.starbreaker_projected_decals = True
+        self.assertFalse(self.decal.hide_viewport or self.decal.hide_render)
+        self.swap("other")
+        self.assertTrue(self.decal.hide_viewport and self.decal.hide_render)
+
+    def test_a_decal_that_arrives_while_the_control_is_off(self) -> None:
+        from starbreaker_addon.runtime import package_ops
+
+        bpy.context.scene.starbreaker_projected_decals = False
+        twin = self.decal.copy()  # an appended ship: its file has the control on
+        del twin["starbreaker_projected_decals_off"]
+        twin.hide_viewport = twin.hide_render = False
+        package_ops._sync_settings(bpy.context, self.root)
+        self.assertTrue(twin.hide_viewport and twin.hide_render)
+
+    def test_stowed_gear_and_the_control(self) -> None:
+        from starbreaker_addon.runtime.projected_decal_control import is_hidden, set_hidden
+
+        bpy.context.scene.starbreaker_projected_decals = False
+        self.assertFalse(is_hidden(self.decal))
+        set_hidden(self.decal, True)
+        bpy.context.scene.starbreaker_projected_decals = True
+        self.assertTrue(is_hidden(self.decal) and self.decal.hide_viewport)
+        bpy.context.scene.starbreaker_projected_decals = False
+        set_hidden(self.decal, False)
+        self.assertTrue(self.decal.hide_render)
+        bpy.context.scene.starbreaker_projected_decals = True
+        self.assertFalse(self.decal.hide_render or self.decal.hide_viewport)
+
     def test_a_deleted_decal_is_no_damage(self) -> None:
         self.no_builder()
         bpy.data.objects.remove(self.decal)

@@ -4150,8 +4150,8 @@ older readers ignore them):
 
 Receivers are not listed: the pass affects any opaque surface inside the box,
 so a consumer evaluates the box per surface point. The Blender add-on draws each
-projector on decal meshes when the scene setting `starbreaker_projected_decals`
-is on (the default): the receiver faces inside the box, with a copy of the
+projector on decal meshes, which the scene setting `starbreaker_projected_decals`
+(on by default) shows or hides: the receiver faces inside the box, with a copy of the
 receiver material that composes the decal before lighting (WOR-1630; it no
 longer chains every projector into the shared receiver material). It supplies
 the two runtime inputs above by the owner's compatibility rule (WOR-1078:

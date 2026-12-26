@@ -602,28 +602,9 @@ class ParallaxBindingTests(unittest.TestCase):
         "without_parallax": {"variant_key": "without", "values": {"Depth": 0.0}, "textures": {"Map": "b.png"}},
     }
 
-    def binding(self, field: dict, **kwargs):
-        return planning.material_binding({planning.SIDECAR_FIELD: field}, **kwargs)
-
-    def test_parallax_selects_the_outer_record_by_default(self) -> None:
-        for kwargs in ({}, {"parallax": True}):
-            self.assertEqual(self.binding(self.RECORD, **kwargs).variant_key, "with")
-
-    def test_no_parallax_selects_the_inner_record(self) -> None:
-        binding = self.binding(self.RECORD, parallax=False)
-        self.assertEqual((binding.variant_key, binding.values, binding.textures), ("without", {"Depth": 0.0}, {"Map": "b.png"}))
-
-    def test_no_parallax_without_the_field_is_the_outer_record(self) -> None:
-        field = {k: v for k, v in self.RECORD.items() if k != "without_parallax"}
-        self.assertEqual(self.binding(field, parallax=False).variant_key, "with")
-
-    def test_a_malformed_inner_record_is_refused_only_without_parallax(self) -> None:
-        for inner in ("text", {"variant_key": ""}, {"variant_key": "../x"}, {"variant_key": "k", "values": []}):
-            field = {**self.RECORD, "without_parallax": inner}
-            with self.subTest(inner=inner):
-                self.assertEqual(self.binding(field, parallax=True).variant_key, "with")
-                with self.assertRaises(planning.TranslationRefused):
-                    self.binding(field, parallax=False)
+    def test_the_record_without_parallax_is_not_used(self) -> None:
+        binding = planning.material_binding({planning.SIDECAR_FIELD: self.RECORD})
+        self.assertEqual((binding.variant_key, binding.values, binding.textures), ("with", {"Depth": 0.3}, {"Map": "a.png"}))
 
 
 class MaterialTreeTests(TranslatedCase):
@@ -1078,51 +1059,25 @@ class ParallaxSettingTests(TranslatedCase):
         outer["without_parallax"] = other
         return record, outer["variant_key"], other["variant_key"]
 
-    def test_the_setting_selects_the_graph(self) -> None:
-        record, with_key, without_key = self.parallax_record()
-        for parallax, key in ((True, with_key), (False, without_key)):
-            translation = Importer(self.root, parallax=parallax)._translation_for("m", record, None)
-            self.assertEqual(translation.binding.variant_key, key)
-
-    def test_the_default_is_parallax(self) -> None:
+    def test_the_build_is_the_graph_with_parallax_also_when_the_control_is_off(self) -> None:
+        # ``parallax.sync_parallax`` sets the depth after the build (WOR-3918).
         record, with_key, _ = self.parallax_record()
-        self.assertEqual(Importer(self.root)._translation_for("m", record, None).binding.variant_key, with_key)
+        for parallax in (None, True, False):
+            with self.subTest(parallax=parallax):
+                material, built = self.build(Importer(self.root, parallax=parallax), record, f"m{parallax}")
+                self.assertTrue(built)
+                self.assertEqual(material["starbreaker_translated_variant"], with_key)
 
-    def test_one_importer_does_not_return_the_decision_of_the_other_setting(self) -> None:
+    def test_a_material_of_the_graph_without_parallax_is_stale(self) -> None:
+        """An older add-on built it, with the control off."""
         record, with_key, without_key = self.parallax_record()
-        importer = Importer(self.root, parallax=True)
-        self.assertEqual(importer._translation_for("m", record, None).binding.variant_key, with_key)
-        setattr(importer.context.scene, SCENE_TRANSLATED_PARALLAX_PROP, False)
-        self.assertEqual(importer._translation_for("m", record, None).binding.variant_key, without_key)
-
-    def test_the_material_records_its_variant(self) -> None:
-        record, _, without_key = self.parallax_record()
-        material, built = self.build(Importer(self.root, parallax=False), record)
-        self.assertTrue(built)
-        self.assertEqual(material["starbreaker_translated_variant"], without_key)
-
-    def test_a_material_of_the_other_graph_is_stale(self) -> None:
-        record, with_key, without_key = self.parallax_record()
-        for parallax, built_key, stale in (
-            (True, with_key, False),
-            (True, without_key, True),
-            (False, with_key, True),
-            (False, without_key, False),
-        ):
+        for built_key, stale in ((with_key, False), (without_key, True)):
             material = fake_nodes.Material("m")
             material["starbreaker_material_source"] = "translated"
             material["starbreaker_translated_variant"] = built_key
-            with self.subTest(parallax=parallax, built=built_key):
-                self.assertEqual(Importer(self.root, parallax=parallax)._material_source_is_stale(material, record, None), stale)
-
-    def test_a_material_without_the_field_is_not_stale_when_the_setting_changes(self) -> None:
-        record = self.record(samples.one_op("add"), samples.OP_VALUES)
-        key = record.raw[planning.SIDECAR_FIELD]["variant_key"]
-        material = fake_nodes.Material("m")
-        material["starbreaker_material_source"] = "translated"
-        material["starbreaker_translated_variant"] = key
-        for parallax in (True, False):
-            self.assertFalse(Importer(self.root, parallax=parallax)._material_source_is_stale(material, record, None))
+            for parallax in (True, False):
+                with self.subTest(parallax=parallax, built=built_key):
+                    self.assertEqual(Importer(self.root, parallax=parallax)._material_source_is_stale(material, record, None), stale)
 
 
 class PurgeTests(TranslatedCase):

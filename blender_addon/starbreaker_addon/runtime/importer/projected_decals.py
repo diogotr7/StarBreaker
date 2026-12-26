@@ -9,8 +9,7 @@ refresh (``package_ops``). For each ``interiors[].projectors[]`` record it:
    mesh placement and its template mesh (``_scene_matrix_to_blender(...) @
    SCENE_AXIS_CONVERSION``), so the Empty's local unit cube is the projector box.
    The Empty records its source, the refusals, the assumptions and the receivers.
-2. when the scene setting ``starbreaker_projected_decals`` is on (the default), draws
-   the projector on decal geometry (WOR-1630, the owner's option B on WOR-1627): for
+2. draws the projector on decal geometry (WOR-1630, the owner's option B on WOR-1627): for
    each receiver object (world AABB against the box, separating axes), the faces of
    its translated materials inside the box become a decal mesh object, parented to
    the receiver (``projected_decal_meshes``). Its material is a copy of the receiver
@@ -26,8 +25,8 @@ refresh (``package_ops``). For each ``interiors[].projectors[]`` record it:
    decals (``projected_decal_geometry.decal_layers``). The receiver materials stay
    as they are, so no shared material grows with the projector count.
    A hand-port, forward-lit or linked receiver material is not drawn on (noted on
-   the Empty). Each run removes the decal geometry of the last and builds it again;
-   off: none is built.
+   the Empty). Each run removes the decal geometry of the last and builds it again.
+   The scene setting ``starbreaker_projected_decals`` only shows and hides it (``projected_decal_control.py``).
 
 The decal rests on the owner's compatibility rule (WOR-1078): each composed decal names
 its assumptions (``projected_decal_utils.projector_assumptions``), and the package root
@@ -64,10 +63,9 @@ from ..constants import (
     PROJECTOR_COMPOSE_LIMIT,
     PROJECTOR_DECAL_LIFT,
     SCENE_AXIS_CONVERSION,
-    SCENE_PROJECTED_DECALS_DEFAULT,
-    SCENE_PROJECTED_DECALS_PROP,
 )
 from ..material_handoff import copy_for_addon
+from ..projected_decal_control import sync_projected_decals
 from .projected_decal_meshes import ReceiverSource, decal_object, remove_decal_geometry
 from .projected_decal_nodes import (
     RECEIVER_SOCKETS,
@@ -120,10 +118,6 @@ class _Projector:
 
 class ProjectedDecalsMixin:
     """Projector Empties and their composition into receiver materials."""
-
-    def _projected_decals_enabled(self) -> bool:
-        scene = getattr(getattr(self, "context", None), "scene", None)
-        return bool(getattr(scene, SCENE_PROJECTED_DECALS_PROP, SCENE_PROJECTED_DECALS_DEFAULT))
 
     # -- Empties ---------------------------------------------------------------
 
@@ -184,9 +178,9 @@ class ProjectedDecalsMixin:
                 # The Empty's world matrix maps the unit cube onto the box.
                 world = _rows(anchor.matrix_world @ local) if record.projection_box is not None else None
                 found.append(self._decide(key, record, empty, world))
-        if self._projected_decals_enabled():  # the compatibility rule's assumptions, for composed decals only
-            for projector, tags in zip(found, pdu.projector_assumptions([p.world if not p.refusals else None for p in found])):
-                projector.assumptions.extend(tags)
+        # The compatibility rule's assumptions, for composed decals only.
+        for projector, tags in zip(found, pdu.projector_assumptions([p.world if not p.refusals else None for p in found])):
+            projector.assumptions.extend(tags)
         return found
 
     def _decide(self, key: str, record: Any, empty: Any, world: tuple | None) -> _Projector:
@@ -205,8 +199,8 @@ class ProjectedDecalsMixin:
     # -- decal geometry --------------------------------------------------------
 
     def apply_projected_decals(self, package_root: Any = None) -> list[dict[str, Any]]:
-        """Create the projector Empties and (setting on) their decal meshes. Returns a report
-        row for each projector."""
+        """Create the projector Empties and their decal meshes, hidden when the setting is off. Returns
+        a report row for each projector."""
         package_root = package_root or self.package_root
         if package_root is None:
             return []
@@ -220,19 +214,18 @@ class ProjectedDecalsMixin:
             view_layer.update()  # fresh matrix_world for anchors and receivers
         objects = [package_root, *package_root.children_recursive]
         projectors = self._projectors(package_root, objects)
-        enabled = self._projected_decals_enabled()
         # A file composed before WOR-1630 chained the projectors into the receiver materials.
         for material in {slot.material for obj in objects for slot in getattr(obj, "material_slots", ())}:
             if material is not None and material.node_tree is not None and _has_projector_nodes(material.node_tree):
                 _strip(material.node_tree)
-        if enabled:
-            # Not a hidden receiver (a damage_ copy, an "invisible" port): Blender does not hide a
-            # child with its parent, so its decal mesh would draw on geometry that does not.
-            # Not a fog volume or a hologram card: they are no surfaces, and a file that the
-            # exporter finished has them before this pass.
-            self._build_decal_geometry(projectors, [
-                obj for obj in objects if obj.type == "MESH" and not (obj.hide_render or obj.hide_viewport)
-                and PROP_FOG_VOLUME_ID not in obj and PROP_HOLO_VOLUME_ID not in obj])
+        # Not a hidden receiver (a damage_ copy, an "invisible" port): Blender does not hide a
+        # child with its parent, so its decal mesh would draw on geometry that does not.
+        # Not a fog volume or a hologram card: they are no surfaces, and a file that the
+        # exporter finished has them before this pass.
+        self._build_decal_geometry(projectors, [
+            obj for obj in objects if obj.type == "MESH" and not (obj.hide_render or obj.hide_viewport)
+            and PROP_FOG_VOLUME_ID not in obj and PROP_HOLO_VOLUME_ID not in obj])
+        sync_projected_decals(getattr(self.context, "scene", None))
         for projector in projectors:
             # Channel refusals (a target composed with weight 0) are listed with the refusals.
             channel = list(projector.material.channel_refusals) if projector.material is not None else []
@@ -244,10 +237,10 @@ class ProjectedDecalsMixin:
         rows = [{"key": p.key, "empty": p.empty.name, "refusals": p.refusals,
                  "channel_refusals": list(p.material.channel_refusals) if p.material is not None else [],
                  "assumptions": sorted(set(p.assumptions)), "receivers": p.receivers, "notes": p.notes,
-                 "meshes": len(p.meshes), "composed": enabled and not p.refusals} for p in projectors]
+                 "meshes": len(p.meshes), "composed": not p.refusals} for p in projectors]
         # Counted apart from the translated (proved) routes: every composed decal rests on the
         # owner's compatibility rule (WOR-1078).
-        report = pdu.projector_report(rows, enabled)
+        report = pdu.projector_report(rows)
         package_root[PROP_PROJECTOR_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker projected decals: {report['compatibility_rule']} composed under the compatibility rule "
               f"(not proved, {report['channel_refused']} with a channel refused) on {report['decal_meshes']} decal meshes, "

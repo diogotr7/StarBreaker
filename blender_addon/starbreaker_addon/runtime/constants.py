@@ -133,10 +133,14 @@ DECAL_CARD_RAY_LENGTH = 10000.0
 # A material uses the graph of its variant when the package has one and each input
 # has a value; if not, it gets the missing-data group (or, for an excluded family,
 # the hand port) and the import report gives the reason.
-# For translated materials: ``False`` selects the graph without parallax of a
-# material that has parallax (a smaller graph, faster to render).
+# For translated materials: ``False`` sets the depth of each parallax search to 0 (``parallax.py``).
 SCENE_TRANSLATED_PARALLAX_PROP = "starbreaker_translated_parallax"
 SCENE_TRANSLATED_PARALLAX_DEFAULT = True
+# The graph input that has the depth: the name of the ``parallax_scale`` parameter, or of its packed
+# field, in the exporter's binding tables (``tests/test_parallax.py`` compares them).
+PARALLAX_DEPTH_INPUTS = ("PomDisplacement", "Displacement")
+# On a group node while the control is off: the depth that it gets back.
+PROP_PARALLAX_DEPTH = "starbreaker_parallax_depth"
 # For translated materials: the season at the camera, 0 to 1 (one year), the
 # ``view`` input ``season`` (the engine's ``GetSeasonAtCamera()``, set each frame
 # from the planet; WOR-1269). No game data has it: the user sets it. An
@@ -155,8 +159,8 @@ SCENE_ADAPTED_LUMINANCE_PROP = "starbreaker_adapted_luminance"
 SCENE_MEAN_LOG_LUMINANCE_PROP = "starbreaker_mean_log_luminance"
 SCENE_ADAPTED_LUMINANCE_DEFAULT = 0.18  # OpticsExposure ``middleGray`` (= auto_exposure.MIDDLE_GREY)
 # Authored projected decals (WOR-1065, ``importer/projected_decals.py``): when on, a
-# material refresh draws each projector on decal meshes, the receiver faces inside its box
-# (WOR-1630). On by default under the owner's compatibility rule (WOR-1078: instance
+# projector shows on decal meshes, the receiver faces inside its box (WOR-1630; off only hides
+# them: ``projected_decal_control.py``). On by default under the owner's compatibility rule (WOR-1078: instance
 # opacity 1, scene.json order for overlaps; named on each composed decal).
 # The user can switch it off. The projector Empties are created either way.
 SCENE_PROJECTED_DECALS_PROP = "starbreaker_projected_decals"
@@ -221,6 +225,8 @@ PROJECTOR_COMPOSE_LIMIT = 16
 PROJECTOR_DECAL_LIFT = 0.001
 # On a decal mesh object and on a decal material: the key of its projector.
 PROP_DECAL_PROJECTOR = "starbreaker_decal_projector"
+# On a decal object that the Projected Decals control hides: [hide_viewport, hide_render] without the control.
+PROP_DECALS_OFF = "starbreaker_projected_decals_off"
 # On a package root: JSON counts of the last projector run (``projected_decal_utils.projector_report``).
 PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
 # Baked environment probe fill (WOR-1825, ``importer/environment_probes.py``).

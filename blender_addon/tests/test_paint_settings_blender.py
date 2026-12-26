@@ -1,4 +1,4 @@
-"""Glow, wear and the lighting mode over a paint change (WOR-3917).
+"""Glow, wear, parallax and the lighting mode over a paint change (WOR-3917, WOR-3918).
 
 Runs ``paint_settings_blender_probe.py``, a unittest of its own, in headless Blender (skipped when
 Blender is not installed; ``BLENDER_BIN`` names the program). A snap Blender has its own ``/tmp``:

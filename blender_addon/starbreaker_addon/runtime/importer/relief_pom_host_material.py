@@ -36,6 +36,7 @@ from typing import Any, Iterable
 
 import bpy
 
+from ..constants import PROP_PARALLAX_DEPTH
 from ..node_utils import _output_socket, new_node
 from .graph_emit import COLOR_ATTRIBUTE, UV_LAYERS
 from .layer_group_copy import layer_group_copy
@@ -165,6 +166,8 @@ def _copy_node(node: Any, tree: Any) -> Any:
         setattr(new, name, getattr(node, name))  # every writable setting copies (Blender 5.3)
     if node.bl_idname == "ShaderNodeGroup":
         new.node_tree = node.node_tree
+        if (depth := node.get(PROP_PARALLAX_DEPTH)) is not None:
+            new[PROP_PARALLAX_DEPTH] = depth  # the Parallax control is off (``parallax.py``)
     if hasattr(node, "image"):
         new.image = node.image
     for old, fresh in zip(node.inputs, new.inputs):

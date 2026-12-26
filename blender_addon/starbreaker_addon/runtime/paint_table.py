@@ -61,7 +61,8 @@ What the file holds:
 The paint hides an object with ``hide_viewport`` and ``hide_render``. What the user had set there is
 kept in ``starbreaker_paint_user_hidden`` ([viewport, render]) until a paint shows the object again.
 With no such record the user hid nothing, which is also what the exporter means. The eye icon
-(``hide_set``) belongs to the user: a swap never touches it.
+(``hide_set``) belongs to the user: a swap never touches it. A decal object that the Projected Decals control
+hides stays hidden: the swap changes the two values that the control puts back (``projected_decal_control.py``).
 
 Two modifiers of an object follow its materials, so a swap sets them again: the one that takes out
 the NoDraw faces and the one that moves the glass panes apart (WOR-3495, WOR-3667). So does the
@@ -84,6 +85,7 @@ from .constants import (
     PROP_CHOICE_REGISTRY,
     PROP_DECAL_FOREIGN_HOST_SLOTS,
     PROP_DECAL_PROJECTOR,
+    PROP_DECALS_OFF,
     PROP_MATERIAL_SIDECAR,
     PROP_PACKAGE_ROOT,
     PROP_PAINT_BLOCKERS,
@@ -395,15 +397,18 @@ def _show_pilot_view_screen(changes: Changes, obj: Any) -> None:
 
 
 def _set_hidden(changes: Changes, obj: Any, was_hidden: int, hide: int) -> None:
-    record = obj.get(PROP_PAINT_USER_HIDDEN)
+    record, control = obj.get(PROP_PAINT_USER_HIDDEN), obj.get(PROP_DECALS_OFF)
     if record is not None:
         user = [bool(value) for value in record]
     elif was_hidden:
         user = [False, False]
     else:
-        user = [obj.hide_viewport, obj.hide_render]
+        user = [obj.hide_viewport, obj.hide_render] if control is None else [bool(value) for value in control]
     changes.set_property(obj, PROP_PAINT_USER_HIDDEN, [int(value) for value in user] if hide and any(user) else None)
     viewport, render = (True, True) if hide else user
+    if control is not None:
+        changes.set_property(obj, PROP_DECALS_OFF, [int(viewport), int(render)])
+        return
     changes.set_attribute(obj, "hide_viewport", viewport)
     changes.set_attribute(obj, "hide_render", render)
 

@@ -22,6 +22,8 @@ from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
 from .runtime.lighting_mode import apply_lighting_mode, lighting_mode
 from .runtime.material_handoff import has_unfinished_steps
 from .runtime.package_settings import package_wear, sync_wear
+from .runtime.parallax import sync_parallax
+from .runtime.projected_decal_control import sync_projected_decals
 from .runtime.render_rule import match_viewport_denoise
 from . import system_sky_panel
 from .runtime import (
@@ -1886,6 +1888,14 @@ def _lighting_mode_update(_self, context) -> None:
     apply_lighting_mode(context)
 
 
+def _parallax_update(scene, _context) -> None:
+    sync_parallax(scene)
+
+
+def _projected_decals_update(scene, _context) -> None:
+    sync_projected_decals(scene)
+
+
 def register() -> None:
     setattr(
         bpy.types.WindowManager,
@@ -1939,12 +1949,13 @@ def register() -> None:
         BoolProperty(
             name="Projected Decals",
             description=(
-                "Compose the authored projected decals (projector boxes) into the translated "
-                "materials they cover. A compatibility rule, not proved: instance opacity 1 "
+                "Show the authored projected decals (projector boxes) on the surfaces they "
+                "cover. A compatibility rule, not proved: instance opacity 1 "
                 "and scene order for overlapping boxes (named on each projector). "
-                "Use Refresh Materials after a change"
+                "Changes show with no refresh"
             ),
             default=SCENE_PROJECTED_DECALS_DEFAULT,
+            update=_projected_decals_update,
         ),
     )
     setattr(
@@ -1953,11 +1964,11 @@ def register() -> None:
         BoolProperty(
             name="Parallax",
             description=(
-                "For translated materials. When off, a material with parallax uses its "
-                "graph without parallax, which renders faster. "
-                "Use Refresh Materials after a change"
+                "For translated materials. When off, a material with parallax is flat, "
+                "which renders faster. Changes show with no refresh"
             ),
             default=SCENE_TRANSLATED_PARALLAX_DEFAULT,
+            update=_parallax_update,
         ),
     )
     setattr(

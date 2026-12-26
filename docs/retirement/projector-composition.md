@@ -112,8 +112,8 @@ from the translated (proved) routes: `proved` is always 0,
 `refused` and `refusals` count the projectors that are not composed, and
 `channel_refused` and `channel_refusals` count the composed ones with a target
 refused (weight 0) while the rest composes. The scene
-setting `starbreaker_projected_decals` (N-panel "Projected Decals") switches
-the composition off.
+setting `starbreaker_projected_decals` (N-panel "Projected Decals") shows and
+hides the decal meshes; it builds nothing.
 
 ## Decal geometry (Blender host, WOR-1630)
 

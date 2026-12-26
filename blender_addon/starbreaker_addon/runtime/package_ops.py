@@ -72,6 +72,8 @@ from .animation_fps import (
 from .container_scope import container_member_names
 from .light_specular import state_energy
 from .lighting_mode import lighting_mode, sync_game_match_flag
+from .parallax import sync_parallax
+from .projected_decal_control import set_hidden, sync_projected_decals
 from .material_handoff import (
     MATERIALS,
     PACKAGE_PASSES,
@@ -532,6 +534,8 @@ def _sync_settings(context: bpy.types.Context, package_root: bpy.types.Object) -
     if has_paint_table(package_root):
         package_settings.sync_wear(package_root)
         package_settings.sync_glow(package_root)
+    sync_parallax(getattr(context, "scene", None))
+    sync_projected_decals(getattr(context, "scene", None))
     sync_game_match_flag(context)
 
 
@@ -4669,7 +4673,7 @@ def _show_stowed_gear(package_root: bpy.types.Object) -> None:
     """Show the gear that the stowed pose hid: another pose may put it down."""
     for obj in _iter_package_objects(package_root):
         if obj.get(PROP_STOWED_HIDDEN):
-            obj.hide_render = obj.hide_viewport = False
+            set_hidden(obj, False)
             del obj[PROP_STOWED_HIDDEN]
 
 

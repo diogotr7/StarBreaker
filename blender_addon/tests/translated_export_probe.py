@@ -122,7 +122,7 @@ def first_records(root: Path) -> dict[str, tuple[str, dict, dict]]:
                 continue
             # The graph without parallax of the material is a variant also: the
             # same record, with that graph as its graph.
-            flat = binding.get(planning.WITHOUT_PARALLAX_FIELD)
+            flat = binding.get("without_parallax")
             for graph in (binding, flat) if isinstance(flat, dict) else (binding,):
                 if graph.get("variant_key") not in found:
                     found[graph["variant_key"]] = (path.relative_to(root).as_posix(), sidecar, {**record, planning.SIDECAR_FIELD: graph})

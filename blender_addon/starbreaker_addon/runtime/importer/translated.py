@@ -66,8 +66,6 @@ from ..constants import (
     PROP_TRANSLATED_VARIANT,
     PROP_TRANSLATED_WEAR,
     PROP_TRANSLATION_REPORT,
-    SCENE_TRANSLATED_PARALLAX_DEFAULT,
-    SCENE_TRANSLATED_PARALLAX_PROP,
 )
 from ..material_handoff import exporter_material_is_stale, with_exporter_report
 from ..paint_table import has_paint_table
@@ -195,10 +193,6 @@ class TranslatedMixin(MissingDataMixin):
             self._translated_state_store = state
         return state
 
-    def _translated_parallax(self) -> bool:
-        scene = getattr(getattr(self, "context", None), "scene", None)
-        return bool(getattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, SCENE_TRANSLATED_PARALLAX_DEFAULT))
-
     # -- decision --------------------------------------------------------------
 
     def _graph_plan(self, variant_key: str) -> GraphPlan:
@@ -225,11 +219,10 @@ class TranslatedMixin(MissingDataMixin):
         """The translation of this material, or ``None``: the hand port builds it. Goes into the report."""
         state = self._translated_state()
         # The record is kept with its decision: `id` is unique only while the object lives.
-        parallax = self._translated_parallax()
-        decision_key = (id(submaterial), palette.id if palette is not None else None, parallax)
+        decision_key = (id(submaterial), palette.id if palette is not None else None)
         if decision_key not in state["decisions"]:
             try:
-                binding = material_binding(submaterial.raw, parallax)
+                binding = material_binding(submaterial.raw)
                 if binding is None:
                     raise TranslationRefused(NO_GRAPH_REASON)
                 plan = self._graph_plan(binding.variant_key)
@@ -284,7 +277,7 @@ class TranslatedMixin(MissingDataMixin):
         if not isinstance(payload, str) or PALETTE_DECAL_TEXTURE not in payload:
             return False
         try:
-            binding = material_binding(json.loads(payload), self._translated_parallax())
+            binding = material_binding(json.loads(payload))
         except TranslationRefused:
             return False
         return binding is not None and PALETTE_DECAL_TEXTURE in binding.textures.values()
@@ -318,8 +311,8 @@ class TranslatedMixin(MissingDataMixin):
             return True  # Rebuild cached hand ports so the builder guard verifies them too.
         if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
             return True
-        # Same source: a translated material is also stale when another graph (with or
-        # without parallax) is selected now.
+        # Same source: a translated material is also stale when its record now names another graph,
+        # or when an older add-on built it with the graph without parallax.
         if translation is None:
             return False
         if material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key:

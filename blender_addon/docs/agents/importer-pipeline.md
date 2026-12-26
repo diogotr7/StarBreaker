@@ -12,10 +12,10 @@ still gets the hand-made `_build_principled_material` (`importer/builders.py`), 
 `importer/glow_surfaces.py` for `Ping` and `VFX_Transparent`. The exporter has a port of both and of the
 family list (`blend_assembly/hand_made.rs`, `starbreaker-nodes/src/surface.rs`, `glow_surface.rs`): change both
 sides, then compare them with `scripts/ready_file_check.py`.
-The scene setting `starbreaker_translated_parallax` (default on) selects the
-graph of a material with parallax: off uses its `without_parallax` record,
-a smaller graph. A material records its graph (`starbreaker_translated_variant`);
-a material refresh builds it again when the setting selects the other graph.
+The scene setting `starbreaker_translated_parallax` (default on, `runtime/parallax.py`): off sets the depth
+input of each material of the file to 0 and keeps the depth on the node; nothing is built. The picture is that
+of the exporter's `without_parallax` graph, which the add-on does not use. A copy of a node needs
+`starbreaker_parallax_depth` too (`relief_pom_host_material._copy_node`), or the copy stays flat.
 The `view` input `time` gives seconds since the scene's first frame. Exported
 `CB_PER_VIEW_COMMON.g_Time` inputs that only feed Separate X use the same clock.
 The scene setting `starbreaker_season` (0..1, user-set) is the `view` input `season`:
@@ -39,12 +39,12 @@ A material refresh first merges the node groups that an appended package brought
 (`importer/shared_groups.py`, `merge_double_groups`): the builders look for a shared group by its exact name.
 `ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
 material refresh: an Empty (CUBE = the box) per `interiors[].projectors[]` record under
-its container anchor, and, with the scene setting `starbreaker_projected_decals` (default
-on: the owner's compatibility rule, WOR-1078), decal meshes (WOR-1630): the receiver faces
+its container anchor, and (the owner's compatibility rule, WOR-1078) decal meshes (WOR-1630): the receiver faces
 cut to the box (`importer/projected_decal_meshes.py`, bpy-free cut and draw layers in
 `runtime/projected_decal_geometry.py`), parented to the receiver and lifted by draw layer, with a
 copy of the receiver material that has `SB Projected Decal` (`importer/projected_decal_nodes.py`)
-in front of `SB To Principled`. Receiver materials are not changed. Composed decals carry named assumptions; their count is the package root's
+in front of `SB To Principled`. The scene setting `starbreaker_projected_decals` (default on) only shows and
+hides them (`runtime/projected_decal_control.py`, WOR-3918): code that hides an object uses its `set_hidden`. Receiver materials are not changed. Composed decals carry named assumptions; their count is the package root's
 `starbreaker_projector_report`, apart from the translation report. Math, refusals and the
 reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
 (rules: `../docs/retirement/projector-composition.md`).

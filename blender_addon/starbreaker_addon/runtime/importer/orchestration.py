@@ -28,6 +28,7 @@ from ..decal_offset import limit_template_decal_offset
 from ..material_handoff import is_finished_material, is_raised_sheet
 from ..paint_table import is_table_material, table_materials
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
+from ..parallax import sync_parallax
 from ..render_rule import match_viewport_denoise
 
 from ..constants import (
@@ -566,6 +567,7 @@ class OrchestrationMixin:
         # Raised opaque sheets cast no shadow on the panel under them (WOR-3324).
         self.apply_raised_sheet_shadows(package_root)
         self.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208), before the pilot-view sync
+        sync_parallax(getattr(self.context, "scene", None))
         sync_game_match_flag(self.context)  # the emission gate of the materials (WOR-1973)
         self.apply_environment_probes(package_root)
         self.apply_fog_volumes(package_root)

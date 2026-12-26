@@ -229,7 +229,7 @@ def projector_assumptions(frames: Sequence[Mat4 | None]) -> list[list[str]]:
             for index, frame in enumerate(frames)]
 
 
-def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str, Any]:
+def projector_report(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Counts of one run (``apply_projected_decals`` rows). Every composed decal rests on the
     compatibility rule, so it counts under ``compatibility_rule``, never under ``proved``."""
     assumed: dict[str, int] = {}
@@ -248,7 +248,7 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
         for reason in row["channel_refusals"] if row["composed"] else ():
             channel_refusals[reason] = channel_refusals.get(reason, 0) + 1
     return {
-        "enabled": enabled,
+        "enabled": True,  # of the file format: the control hides the decals, it does not stop the run
         "projectors": len(rows),
         "proved": 0,
         "compatibility_rule": sum(1 for row in rows if row["composed"]),

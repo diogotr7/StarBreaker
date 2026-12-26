@@ -376,23 +376,17 @@ def main(result_path: str) -> None:
     for run in range(2):
         importer.apply_projected_decals(package_root)
         check(f"repeat run {run + 1} builds the same decals and leaks nothing", counts() == composed, (counts(), composed))
+    # The control shows and hides the decals and builds nothing (WOR-3918).
+    drawn = lambda: {(o.hide_viewport, o.hide_render) for o in decal_objects(package_root)}  # noqa: E731
+    report_on = package_root[PROP_PROJECTOR_REPORT]
     setattr(scene, SCENE_PROJECTED_DECALS_PROP, False)
+    check("setting off hides every decal at once", (drawn(), counts()) == ({(True, True)}, composed), (drawn(), counts()))
     importer.apply_projected_decals(package_root)
-    to_principled = next(n for n in shared.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled"))
-    check("setting off removes the decal meshes", not decal_objects(package_root))
-    check("setting off removes the decal materials and groups", not [m for m in [*bpy.data.materials, *bpy.data.node_groups]
-                                                                     if m.get(PROP_DECAL_PROJECTOR)])
-    check("setting off leaves the receiver as it was", node_count(shared) == base_nodes
-          and to_principled.inputs["Albedo"].links[0].from_node.bl_idname == "ShaderNodeCombineXYZ"
-          and not to_principled.inputs["Smoothness"].is_linked)
-    check("empties stay with the setting off", len([o for o in package_root.children_recursive if o.get(PROP_PROJECTOR_ID)]) == 5)
-    check("setting off: no decal carries an assumption", all(json.loads(e[PROP_PROJECTOR_ASSUMPTIONS]) == [] for e in ordered),
-          [e[PROP_PROJECTOR_ASSUMPTIONS] for e in ordered])
-    off = json.loads(package_root[PROP_PROJECTOR_REPORT])
-    check("setting off: report composes nothing", (off["enabled"], off["compatibility_rule"]) == (False, 0), off)
+    check("a run with the setting off builds the decals hidden", (drawn(), counts()) == ({(True, True)}, composed), (drawn(), counts()))
+    check("a run with the setting off reports the same", package_root[PROP_PROJECTOR_REPORT] == report_on, package_root[PROP_PROJECTOR_REPORT])
     setattr(scene, SCENE_PROJECTED_DECALS_PROP, True)
-    importer.apply_projected_decals(package_root)
-    check("setting on again builds the same decals", counts() == composed, (counts(), composed))
+    check("setting on shows the same decals at once", (drawn(), counts()) == ({(False, False)}, composed), (drawn(), counts()))
+    check("the receiver stays as it was", node_count(shared) == base_nodes, node_count(shared))
     Path(result_path).write_text(json.dumps({"blender": bpy.app.version_string, "rows": rows_out, "checks": checks,
                                              "report": report}, default=str), encoding="utf-8")
     directory.cleanup()
