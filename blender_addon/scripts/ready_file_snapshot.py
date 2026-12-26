@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections import Counter
 import functools
+import gc
 import hashlib
 import json
 import os
@@ -573,6 +574,7 @@ if __name__ == "__main__":
     source, target = sys.argv[sys.argv.index("--") + 1:]
     # The operator, not a command line file: it raises when the file cannot be opened.
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(source), load_ui=False)
+    gc.disable()  # millions of small values and no cycles worth a search
     snapshot = Snapshot().take()
     with open(target, "w", encoding="utf-8") as handle:
-        json.dump(snapshot, handle)
+        handle.write(json.dumps(snapshot))  # json.dump writes piece by piece: 3 times slower

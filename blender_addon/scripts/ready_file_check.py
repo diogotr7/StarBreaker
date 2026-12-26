@@ -98,7 +98,7 @@ def save_snapshot(snapshot: dict, path: Path) -> None:
         file.setdefault("sha256", digests.get(file["path"]))
     partial = path.with_name(path.name + ".part")  # a stopped run leaves no half file under the real name
     with gzip.open(partial, "wt", encoding="utf-8", compresslevel=6) as handle:
-        json.dump(snapshot, handle)
+        handle.write(json.dumps(snapshot))
     partial.replace(path)
 
 
@@ -171,7 +171,7 @@ class Cache:
             partial = entry.with_name(f"{entry.name}.{os.getpid()}.{label}.part")
             with gzip.open(partial, "wt", encoding="utf-8", compresslevel=1) as handle:
                 handle.write(json.dumps(files) + "\n")
-                json.dump(snapshot, handle)
+                handle.write(json.dumps(snapshot))
             partial.replace(entry)
         return snapshot
 
