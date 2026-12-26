@@ -324,6 +324,10 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.skin_media_calls.append(package_root.name)
 
     importer_stub.PackageImporter = PackageImporter
+    groups_stub = types.ModuleType("sb_pkg_test_runtime.importer.shared_groups")
+    groups_stub.merge_double_groups = lambda: importer_stub.merged_before.append(len(importer_stub.events))
+    sys.modules["sb_pkg_test_runtime.importer.shared_groups"] = groups_stub
+    importer_stub.merged_before = []
     importer_stub.flush_calls = 0
     importer_stub.pom_bias_calls = 0
     importer_stub.projector_calls = []
@@ -564,6 +568,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root.children.append(hull)
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         importer_stub.events = []
+        importer_stub.merged_before = []
         with (
             mock.patch.object(self.package_ops, "_suspend_heavy_viewports", lambda _context: nullcontext()),
             mock.patch.object(self.package_ops, "_temporary_object_mode", lambda _context: nullcontext()),
@@ -572,6 +577,7 @@ class PackageOpsTests(unittest.TestCase):
                 types.SimpleNamespace(), package_root, "palette/no_paint"
             )
         self.assertEqual(importer_stub.events, [("rebuild", "hull", "palette/hull")])
+        self.assertEqual(importer_stub.merged_before, [0], "the doubles of an append go before the first build")
         self.assertEqual(hull["starbreaker_palette_id"], "palette/hull")
 
     def test_material_refresh_session_processes_meshes_incrementally(self) -> None:
@@ -1464,10 +1470,14 @@ class PackageOpsTests(unittest.TestCase):
     def test_a_glow_copy_does_not_take_the_mark_of_the_exporter(self) -> None:
         # The add-on made the copy: with the mark, a later load would keep it as finished (WOR-3709).
         ops = self.package_ops
-        for make in (ops._material_for_engine_glow_slot, ops._material_for_shared_glow_slot):
-            with self.subTest(make=make.__name__):
+        makers = {
+            "engine": lambda base: ops._material_for_engine_glow_slot(base, "side", 4, {}),
+            "shared": lambda base: ops._material_for_shared_glow_slot(base, {}),
+        }
+        for name, make in makers.items():
+            with self.subTest(glow=name):
                 base = FakeMaterial("ship:Glow", starbreaker_material_writer="exporter:1")
-                copy = make(base, "side", 4, {})
+                copy = make(base)
                 self.assertIsNot(copy, base)
                 self.assertNotIn("starbreaker_material_writer", copy)
                 self.assertEqual(base["starbreaker_material_writer"], "exporter:1")
@@ -1479,15 +1489,15 @@ class PackageOpsTests(unittest.TestCase):
         stale[ops._SHARED_GLOW_OVERRIDE_PROP] = True
         original = ops._find_shared_glow_override_material
         self.addCleanup(setattr, ops, "_find_shared_glow_override_material", original)
-        ops._find_shared_glow_override_material = lambda key, base_name: stale
-        copy = ops._material_for_shared_glow_slot(base, "side", 4, {})
+        ops._find_shared_glow_override_material = lambda material: stale
+        copy = ops._material_for_shared_glow_slot(base, {})
         self.assertIsNot(copy, stale)
         self.assertEqual(copy.name, "ship:Glow__shared_glow")
-        ops._find_shared_glow_override_material = lambda key, base_name: copy
-        self.assertIs(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
+        ops._find_shared_glow_override_material = lambda material: copy
+        self.assertIs(ops._material_for_shared_glow_slot(base, {}), copy)
         # The exporter's copy with the nodes of an older writer (WOR-3217).
         copy["starbreaker_material_writer"] = "exporter:0"
-        self.assertIsNot(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
+        self.assertIsNot(ops._material_for_shared_glow_slot(base, {}), copy)
 
     def test_shared_glow_control_enabled_discovers_mesh_decal_glow_targets(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)
@@ -1639,6 +1649,60 @@ class PackageOpsTests(unittest.TestCase):
             0.0,
         )
         self.assertAlmostEqual(float(package_root.get("starbreaker_shared_glow_strength")), 2.0)
+
+    def _shared_glow_package(self, *materials: FakeMaterial) -> tuple[FakeObject, list[FakeSlot], object]:
+        """One object for each material, all of one glow decal that has an authored Glow of 0.16."""
+        sidecar_path = "Data/Objects/Ships/Test/root.materials.json"
+        package_root = FakeObject("Root", starbreaker_package_root=True)
+        package_root["starbreaker_shared_glow_control"] = json.dumps(
+            {"targets": [{"material_sidecar": sidecar_path, "source_material_index": 5}]})
+        slots = []
+        for number, material in enumerate(materials):
+            mesh = FakeObject(f"mesh {number}", starbreaker_material_sidecar=sidecar_path)
+            mesh.type, mesh.parent, mesh.material_slots = "MESH", package_root, [FakeSlot(material)]
+            package_root.children.append(mesh)
+            slots += mesh.material_slots
+        submaterial = types.SimpleNamespace(
+            index=5, submaterial_name="Glow", raw={"authored_attributes": [{"name": "Glow", "value": "0.16"}]})
+        package = types.SimpleNamespace(
+            load_material_sidecar=lambda _path: types.SimpleNamespace(submaterials=[submaterial]))
+        for name, value in (("_load_package_from_root", lambda _root: package),
+                            ("_source_submaterial_for_slot", lambda *_args: submaterial)):
+            self.addCleanup(setattr, self.package_ops, name, getattr(self.package_ops, name))
+            setattr(self.package_ops, name, value)
+        return package_root, slots, submaterial
+
+    def test_shared_glow_makes_no_copy_until_the_slider_leaves_zero(self) -> None:
+        material = FakeMaterial("ship:Glow")
+        material.node_tree = FakeNodeTree(0.16)
+        package_root, (slot,), _submaterial = self._shared_glow_package(material)
+
+        def glow() -> float:
+            return slot.material.node_tree.nodes[0].inputs["Emission Strength"].default_value
+
+        self.assertEqual(self.package_ops.apply_shared_glow_to_package_root(package_root, 0.0), 0)
+        self.assertIs(slot.material, material)
+        self.package_ops.apply_shared_glow_to_package_root(package_root, 2.0)
+        copy = slot.material
+        self.assertEqual(copy.name, "ship:Glow__shared_glow")
+        self.assertAlmostEqual(glow(), 2.16)
+        self.package_ops.apply_shared_glow_to_package_root(package_root, 0.0)
+        self.assertIs(slot.material, copy)
+        self.assertAlmostEqual(glow(), 0.16)
+        self.assertAlmostEqual(material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 0.16)
+
+    def test_each_material_of_a_shared_glow_target_keeps_its_own_look(self) -> None:
+        # Two paints of one glow decal, and the copy that a later pass made of a glow copy.
+        materials = [FakeMaterial("ship:Glow#blue"), FakeMaterial("ship:Glow#red"),
+                     FakeMaterial("ship:Glow#blue__shared_glow + Projector", starbreaker_shared_glow_override_material=True)]
+        for material in materials:
+            material.node_tree = FakeNodeTree(0.16)
+        package_root, slots, _submaterial = self._shared_glow_package(*materials)
+        self.package_ops.apply_shared_glow_to_package_root(package_root, 2.0)
+        self.assertEqual([slot.material.name for slot in slots], [
+            "ship:Glow#blue__shared_glow", "ship:Glow#red__shared_glow", "ship:Glow#blue__shared_glow + Projector"])
+        for slot in slots:
+            self.assertAlmostEqual(slot.material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 2.16)
 
     def test_shared_glow_writes_the_linear_glow_into_a_translated_decal(self) -> None:
         # A translated graph's `Emission Strength` is the shader's linear glow, 400 * Glow * Glow

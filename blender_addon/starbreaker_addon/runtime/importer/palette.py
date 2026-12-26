@@ -61,7 +61,7 @@ from ..palette_utils import (
     _palette_group_signature,
     _palette_has_iridescence,
 )
-from .shared_groups import tree_to_rebuild
+from .shared_groups import TINT_DECAL_ADAPTOR_GROUP, tree_to_rebuild
 from .slot_ids import is_decal_host_variant
 from .utils import _palette_group_name, _safe_identifier
 
@@ -380,7 +380,7 @@ class PaletteMixin:
     # Palette node group: builder, instance, per-channel socket lookups
     # ------------------------------------------------------------------
     def _ensure_tint_decal_adaptor_group(self) -> bpy.types.ShaderNodeTree:
-        group_name = "SB_Tint_Decal_Adaptor"
+        group_name = TINT_DECAL_ADAPTOR_GROUP
         group = bpy.data.node_groups.get(group_name)
         if group is not None:
             existing_inputs = {

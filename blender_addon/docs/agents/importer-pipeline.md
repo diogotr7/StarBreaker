@@ -26,7 +26,10 @@ glow) only while "Engines: Thrust" is on (`starbreaker_engine_glow_on`, WOR-1967
 package starts idle (`default_state`), targets keep their own glow, and turning it off
 writes each target's `static_glow` into its glow copy. The shared glow control writes `Glow + strength` into a hand-port
 group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
-A glow copy of a material follows the build of that material.
+A glow copy of a material follows the build of that material. No glow copy is made while its slider is at 0
+or the engines are idle (WOR-3847); each material has its own shared glow copy, also two paints of one glow decal.
+A material refresh first merges the node groups that an appended package brought a second time
+(`importer/shared_groups.py`, `merge_double_groups`): the builders look for a shared group by its exact name.
 `ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
 material refresh: an Empty (CUBE = the box) per `interiors[].projectors[]` record under
 its container anchor, and, with the scene setting `starbreaker_projected_decals` (default
