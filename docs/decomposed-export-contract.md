@@ -1945,8 +1945,9 @@ selected top mip width or height is not a multiple of 4 (including 1×1, 2×2 an
 odd sizes). Smaller tail mips are allowed. Empty chains and chains exceeding
 `floor(log2(max(width, height))) + 1` mips cannot pass through. A DDS normal
 map passes through only when the source is BC5, whatever its filename; any other
-format uses the PNG conversion. That conversion accepts a BC5 source with any
-filename, and another format only when the filename has a normal/gloss token.
+format uses the PNG conversion. That conversion reads a BC5 source with any
+filename, and another format whose filename has a normal/gloss token, as a normal
+map. Any other file in a normal slot is converted as the image of a generic slot.
 Smoothness siblings are separate.
 Decomposed DDS assembly defers bundled texture loading for root entities and
 children, including standalone FPS weapons. DDS files are reusable texture assets.
@@ -2263,8 +2264,10 @@ input is, and the versions of the translator.
   shader's own code exchanges them. The graph has that code, so the consumer
   does not exchange the channels.
 - A normal slot can name a file that is not a normal map, such as a specular
-  image. The game binds that file, so the slot has the same image as any other
-  slot that names the file, with the `encoding` of the file.
+  image. The game binds that file, so the slot exports it, with the `encoding`
+  of the file. In a PNG export this is the same file as in any other slot that
+  names the image. In a DDS export the normal slot has a `.png`, because a
+  normal slot passes only BC5 through; the other slots can have a `.dds`.
 - The gloss of a normal map is in the alpha of the normal map image. The
   graph has a second input for it (for example `Primary_Gloss`) with the path
   of the same image.

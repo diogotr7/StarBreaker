@@ -1294,27 +1294,40 @@ fn accepts_normal_texture(path: &str, format: &Result<DxgiFormat, DdsError>) -> 
         || texture_path_looks_normal_gloss(path)
 }
 
+/// Whether the file at `tif_path` is a normal map: by its name, or by the
+/// format in its header.
+pub(crate) fn is_normal_map(p4k: &MappedP4k, tif_path: &str) -> bool {
+    texture_path_looks_normal_gloss(tif_path)
+        || normal_dds_base(p4k, tif_path)
+            .is_some_and(|(_, _, format)| accepts_normal_texture(tif_path, &format))
+}
+
+/// The archive path, bytes and format of the DDS file that a normal slot names.
+fn normal_dds_base(
+    p4k: &MappedP4k,
+    tif_path: &str,
+) -> Option<(String, Vec<u8>, Result<DxgiFormat, DdsError>)> {
+    if tif_path.starts_with('$') {
+        return None;
+    }
+    let dds_path = tif_path
+        .strip_suffix(".tif")
+        .map(|base| format!("{base}.dds"))
+        .unwrap_or_else(|| tif_path.to_string());
+    let p4k_dds_path = datacore_path_to_p4k(&dds_path);
+    let base_bytes = p4k.read(p4k.entry_case_insensitive(&p4k_dds_path)?).ok()?;
+    let header = DdsFile::headers_only(&base_bytes).ok()?;
+    let format =
+        starbreaker_dds::resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref());
+    Some((p4k_dds_path, base_bytes, format))
+}
+
 fn decode_normal_rgba(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    if tif_path.starts_with('$') {
-        return None;
-    }
-
-    let dds_path = tif_path
-        .strip_suffix(".tif")
-        .map(|base| format!("{base}.dds"))
-        .unwrap_or_else(|| tif_path.to_string());
-
-    let p4k_dds_path = datacore_path_to_p4k(&dds_path);
-    let base_entry = p4k.entry_case_insensitive(&p4k_dds_path)?;
-    let base_bytes = p4k.read(base_entry).ok()?;
-
-    let header = DdsFile::headers_only(&base_bytes).ok()?;
-    let format =
-        starbreaker_dds::resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref());
+    let (p4k_dds_path, base_bytes, format) = normal_dds_base(p4k, tif_path)?;
     if !accepts_normal_texture(tif_path, &format) {
         log::debug!("  skipping non-normal in TexSlot2: {tif_path}");
         return None;
