@@ -591,7 +591,7 @@ fn export_entity_index<'a>(
             .map_err(CliError::InvalidInput)?;
         if !inserted {
             return Err(CliError::InvalidInput(format!(
-                "loadout addition on '{}' names the exported entity itself or repeats the port",
+                "loadout addition on '{}' repeats the port",
                 entry.port
             )));
         }

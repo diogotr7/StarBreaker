@@ -1,6 +1,7 @@
 //! NMC (NodeMeshCombo) transform helpers and mesh-bone bridging.
 //!
-//! Computes per-node world transforms from an NMC (`compute_nmc_world_transforms`),
+//! Resolves the parent of each NMC node with no loops (`nmc_parents`), computes
+//! per-node world transforms from an NMC (`compute_nmc_world_transforms`),
 //! synthesizes an NMC from a skeleton's bones (`synthesize_nmc_from_bones`), bakes
 //! NMC transforms directly into mesh vertex positions (`bake_nmc_into_mesh`),
 //! flattens the node tree of an interior mesh (`flatten_interior_nodes`), and
@@ -13,11 +14,36 @@ use starbreaker_p4k::MappedP4k;
 use super::datacore_path_to_p4k;
 
 
-/// Compute world-space transforms for each NMC node by walking the parent chain.
+/// The parent of each NMC node, `None` for a root. A walk up these parents always ends.
 ///
 /// A node whose parent is itself or past the end of the table is a root. In a
-/// damaged table with a loop of parents, the walk ends when it meets the loop
-/// again, and the last new node counts as the root.
+/// damaged table with a loop of parents, the walk from the first node that leads
+/// into the loop ends when it meets the loop again, and the last new node counts
+/// as the root.
+pub(crate) fn nmc_parents(nodes: &[crate::nmc::NmcNode]) -> Vec<Option<usize>> {
+    let mut parents: Vec<Option<usize>> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| node.parent_index.map(usize::from).filter(|&parent| parent < nodes.len() && parent != i))
+        .collect();
+    // The start of the walk that first met each node.
+    let mut met_by: Vec<Option<usize>> = vec![None; nodes.len()];
+    for start in 0..nodes.len() {
+        let mut next = Some(start);
+        while let Some(i) = next.filter(|&i| met_by[i].is_none()) {
+            met_by[i] = Some(start);
+            if parents[i].is_some_and(|parent| met_by[parent] == Some(start)) {
+                log::warn!("node '{}': its parents form a loop", nodes[i].name);
+                parents[i] = None;
+            }
+            next = parents[i];
+        }
+    }
+    parents
+}
+
+/// Compute world-space transforms for each NMC node by walking the parent chain
+/// ([`nmc_parents`]).
 pub(crate) fn compute_nmc_world_transforms(nmc: &crate::nmc::NodeMeshCombo) -> Vec<glam::Mat4> {
     let local: Vec<glam::Mat4> = nmc
         .nodes
@@ -33,22 +59,16 @@ pub(crate) fn compute_nmc_world_transforms(nmc: &crate::nmc::NodeMeshCombo) -> V
         })
         .collect();
 
-    let n = nmc.nodes.len();
-    let mut world: Vec<Option<glam::Mat4>> = vec![None; n];
-    let mut seen = vec![false; n];
-    for start in 0..n {
+    let parents = nmc_parents(&nmc.nodes);
+    let mut world: Vec<Option<glam::Mat4>> = vec![None; nmc.nodes.len()];
+    for start in 0..nmc.nodes.len() {
         let mut chain = Vec::new();
         let mut next = Some(start);
-        while let Some(i) = next.filter(|&i| !seen[i]) {
-            seen[i] = true;
+        while let Some(i) = next.filter(|&i| world[i].is_none()) {
             chain.push(i);
-            next = nmc.nodes[i].parent_index.map(usize::from).filter(|&parent| parent < n && parent != i);
+            next = parents[i];
         }
-        // A seen node with no transform yet is on this chain: the parents loop.
         let mut parent_world = next.and_then(|i| world[i]);
-        if let Some(i) = next.filter(|&i| world[i].is_none()) {
-            log::warn!("node '{}': its parents form a loop", nmc.nodes[i].name);
-        }
         for i in chain.into_iter().rev() {
             let own = parent_world.map_or(local[i], |parent| parent * local[i]);
             world[i] = Some(own);

@@ -415,6 +415,24 @@ fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
 }
 
 #[test]
+fn the_illum_hologram_is_read_at_the_place_on_the_whole_picture() {
+    // Illum %HOLOGRAPHIC_PROJECTION: screenUV = screenProj.xy / screenProj.w *
+    // g_RenderOffsetAndScale.zw + .xy (frag_get_vert_inputs, vertexLib), then
+    // times g_RenderResolution.xy. The render of a whole picture is offset 0
+    // and scale 1; the size is that of the other interference holograms.
+    let all = tables().unwrap();
+    let illum = all.iter().find(|t| t.family == "Illum").unwrap();
+    let hologram = all.iter().find(|t| t.family == "Hologram").unwrap();
+    for (c, value) in [("x", 0.0), ("y", 0.0), ("z", 1.0), ("w", 1.0)] {
+        assert_eq!(illum.view_constants[&format!("CB_PER_VIEW_COMMON.g_RenderOffsetAndScale.{c}")].value, value, "{c}");
+    }
+    for leaf in ["g_RenderResolution.x", "g_RenderResolution.y", "g_Time.x"] {
+        let leaf = format!("CB_PER_VIEW_COMMON.{leaf}");
+        assert_eq!(illum.view_constants[&leaf].value, hologram.view_constants[&leaf].value, "{leaf}");
+    }
+}
+
+#[test]
 fn the_decal_render_to_texture_image_is_read_at_the_mesh_uv() {
     // MeshDecal with USE_RTT_UV_FOR_DIFFUSE reads its diffuse image at
     // uv * RTT_GetUVOffsetScale().zw + .xy (renderToTextureLib), the same
