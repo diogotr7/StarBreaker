@@ -81,8 +81,8 @@ def finish(root) -> None:
     table["places"].append([0, [v for row in list(anchor.matrix_world)[:3] for v in row]])
     root[REGISTRY], root[TABLE] = registry, json.dumps(table)
     switch(REALISTIC)
-    for material in (*registry.values(), *(obj.material_slots[0].material for obj in objects(root, FOG_ID).values())):
-        material[ship.WRITER] = "exporter:1"
+    # The exporter puts no mark on these materials, so a mark must not be needed.
+    assert not any(ship.WRITER in material for material in registry.values())
 
 
 def make_file() -> dict:
@@ -164,18 +164,18 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(look(self.root), self.built[mode])
         self.assertEqual(calls, [])
 
-    def test_an_older_file_and_a_changed_material_are_built(self) -> None:
+    def test_an_older_file_and_a_removed_material_are_built(self) -> None:
         def no_table() -> None:
             del self.root[TABLE], self.root[REGISTRY]
 
         def old_schema() -> None:
             self.root[TABLE] = json.dumps({**json.loads(self.root[TABLE]), "schema": 1})
 
-        def stale() -> None:
-            for material in self.root[REGISTRY].values():
-                material[ship.WRITER] = "exporter:0"
+        def removed() -> None:
+            for material in list(self.root[REGISTRY].values()):
+                bpy.data.materials.remove(material)
 
-        for change in (no_table, old_schema, stale):
+        for change in (no_table, old_schema, removed):
             with self.subTest(change=change.__name__):
                 self.open(SOURCE)
                 change()

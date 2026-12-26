@@ -12,7 +12,8 @@ that is not here. On the package root (``docs/decomposed-export-contract.md``):
 
 The Game match materials hold places in the world. When an interior is not where the exporter put it (the
 user moved the ship), ``stored_materials`` gives none and the passes build them for the new place. A file
-with no table works as before. No bpy at import.
+with no table works as before. The exporter puts no ``starbreaker_material_writer`` on these materials: the
+schema of the table says if they are current. No bpy at import.
 """
 
 from __future__ import annotations
@@ -29,7 +30,6 @@ from .constants import (
     PROP_GAME_MATCH_MATERIALS,
     PROP_GAME_MATCH_REGISTRY,
 )
-from .material_handoff import is_finished_material
 
 #: Raise it here and in ``blend_assembly/game_match.rs`` when the add-on builds one of these materials in
 #: another way: the passes then build them for an older file.
@@ -52,11 +52,16 @@ def _is_at(anchor: Any, place: list[float]) -> bool:
     return all(math.isclose(a, b, rel_tol=limit, abs_tol=limit) for a, b in zip(here, place, strict=True))
 
 
-def _finished_with_one_id(pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]:
-    """The finished materials by id. An id that two objects have does not say which material is whose."""
+def _is_usable(material: Any) -> bool:
+    """False for a material that was removed, emptied or linked from another file."""
+    return material is not None and material.library is None and material.node_tree is not None and len(material.node_tree.nodes) > 0
+
+
+def _usable_with_one_id(pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]:
+    """The usable materials by id. An id that two objects have does not say which material is whose."""
     pairs = list(pairs)
     count = Counter(key for key, _ in pairs)
-    return {key: material for key, material in pairs if count[key] == 1 and is_finished_material(material)}
+    return {key: material for key, material in pairs if count[key] == 1 and _is_usable(material)}
 
 
 def stored_materials(package_root: Any, part: str, anchor_of: Callable[[int], Any]) -> dict[str, Any]:
@@ -66,7 +71,7 @@ def stored_materials(package_root: Any, part: str, anchor_of: Callable[[int], An
     if table is None or not all(_is_at(anchor_of(index), place) for index, place in table["places"]):
         return {}
     registry = package_root[PROP_GAME_MATCH_REGISTRY]
-    return _finished_with_one_id((key, registry.get(str(number))) for key, number in table[part])
+    return _usable_with_one_id((key, registry.get(str(number))) for key, number in table[part])
 
 
 def keep_realistic_fog(package_root: Any) -> dict[str, Any]:
@@ -77,7 +82,7 @@ def keep_realistic_fog(package_root: Any) -> dict[str, Any]:
     registry = package_root[PROP_GAME_MATCH_REGISTRY]
     shown = ((obj[PROP_FOG_VOLUME_ID], obj.material_slots[0].material) for obj in package_root.children_recursive
              if obj.get(PROP_FOG_VOLUME_ID) and not obj.get(PROP_FOG_VOLUME_AMBIENT) and obj.material_slots)
-    for key, material in _finished_with_one_id(shown).items():
+    for key, material in _usable_with_one_id(shown).items():
         registry[f"{REALISTIC_PREFIX}{key}"] = material
     return {name.removeprefix(REALISTIC_PREFIX): material for name, material in registry.items()
-            if name.startswith(REALISTIC_PREFIX) and is_finished_material(material)}
+            if name.startswith(REALISTIC_PREFIX) and _is_usable(material)}
