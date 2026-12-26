@@ -208,6 +208,17 @@ class TemplateTests(unittest.TestCase):
     def test_inactive_non_decal_material_stays_nodraw(self) -> None:
         self.assertEqual(template_plan_for_submaterial(synthetic_submaterial("Illum", active=False)).template_key, "nodraw")
 
+    def test_a_livery_decal_with_the_palette_picture_is_not_empty(self) -> None:
+        # The exporter calls it inactive, as its picture is no file: the palette names it (WOR-3873).
+        empty = replace(
+            synthetic_submaterial("MeshDecal", tokens=["STENCIL_MAP"], active=False),
+            submaterial_name="livery_decal",
+            activation_reason="missing_base_color_texture",
+        )
+        self.assertEqual(template_plan_for_submaterial(empty).template_key, "nodraw")
+        palette_decal = replace(empty, virtual_inputs=["$TintPaletteDecal"])
+        self.assertEqual(template_plan_for_submaterial(palette_decal).template_key, "decal_stencil")
+
     @unittest.skipUnless(
         SCORPIUS_BASE.is_file(),
         "Scorpius fixture not present; skipping Scorpius livery_decal template test",

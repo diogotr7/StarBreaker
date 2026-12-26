@@ -72,7 +72,8 @@ An optional `additions` array attaches an item to a hull port that the entity's
 loadout does not name. Each entry supplies `port` (the hull node name), `class`
 (a short DataCore class name, not the entity itself) and `evidence` (why the item belongs there). An
 addition is inferred, not game data: a port that the loadout fills keeps the
-loadout's item. Keep the JSON with the export command to reproduce the package.
+loadout's item. A built-in addition that would close a loop with these entries is
+left out with a warning. Keep the JSON with the export command to reproduce the package.
 
 ### Skybox world
 
@@ -1152,7 +1153,9 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   more than 0.005 mm below it and less than 1 mm under the host surface (5 mm, the
   lift above, where the host lies above the relief face; WOR-3532), on 3 % or
   more of its covered area, the whole stamp binds nothing: it keeps its slot,
-  and the importer multiplies it over what is below. A light (an `Illum` that
+  and the importer multiplies it over what is below. "Below" is as drawn, at a lift of
+  1 mm or 5 mm: each corner goes up along its own vertex normal, so a card with corners on
+  bevels rises less than flat relief (WOR-3874). A light (an `Illum` that
   glows: opaque, blended (WOR-3725) or a colour decal) counts as such paint. One
   that is no decal is not lifted (but see "Lamps that blend"): it counts only where it lies over the host surface, and up to 5 mm
   above the relief face, because the lift moves the relief over it. One that is
@@ -1224,7 +1227,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   end. The add-on builds the decal tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 17): written on every
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 18): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1248,10 +1251,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   blends did not count, and was not lifted with the relief under it (WOR-3725);
   value 15 one where such a light was not moved over the relief above it (WOR-3768);
   value 16 one where an opaque light was not lifted with a mark under it that draws its
-  own surface, and such a mark counted as relief (WOR-3831).
+  own surface, and such a mark counted as relief (WOR-3831); value 17 one that compared
+  the stored places of a marking and the relief, not the drawn ones (WOR-3874).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 17, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 18, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

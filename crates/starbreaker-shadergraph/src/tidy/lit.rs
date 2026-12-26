@@ -48,8 +48,9 @@
 //! ([`RoleConstants`]), and the class of a term comes from its coefficient
 //! ([`Roles::diffuse`]).
 //!
-//! A terminal `max(colour, 0)` is an outgoing-radiance range conversion:
-//! the cut takes the material weights before it. Blender's light evaluation
+//! A terminal `max(colour, 0)` is an outgoing-radiance range conversion,
+//! also inside the half-float limit of the render target (`min(max(colour,
+//! 0), 64512)`): the cut takes the material weights before it. Blender's light evaluation
 //! supplies nonnegative radiance. Clamps inside the lighting remain terms.
 //!
 //! No rule here names a game value: the names are in the table.
@@ -353,17 +354,25 @@ impl LitCut {
     }
 }
 
-/// `colour` without a terminal `max(x, 0)`: the outgoing-radiance range
-/// conversion of a forward shader (see the module notes).
+/// `colour` without its range conversion: a terminal `max(x, 0)`, and the
+/// limit of the render target that [`cut::split`] goes through too, in any
+/// order (see the module notes).
 pub(crate) fn without_range_conversion(g: &Graph, colour: [NodeId; 3]) -> [NodeId; 3] {
-    colour.map(|n| match &g.node(n).op {
-        Op::Scalar(ScalarOp::Max) => {
+    colour.map(|mut n| {
+        loop {
             let args = &g.node(n).args;
-            if g.const_bits(args[0]) == Some(0.0f32.to_bits()) { args[1] }
-            else if g.const_bits(args[1]) == Some(0.0f32.to_bits()) { args[0] }
-            else { n }
+            let constant = |i: usize| g.const_bits(args[i]).map(f32::from_bits);
+            let bound = |i: usize| match &g.node(n).op {
+                Op::Scalar(ScalarOp::Max) => constant(i) == Some(0.0),
+                Op::Scalar(ScalarOp::Min) => constant(i).is_some_and(|v| v >= cut::RANGE_LIMIT),
+                _ => false,
+            };
+            n = match (bound(0), bound(1)) {
+                (true, _) => args[1],
+                (_, true) => args[0],
+                _ => return n,
+            };
         }
-        _ => n,
     })
 }
 

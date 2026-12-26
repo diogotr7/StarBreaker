@@ -99,6 +99,27 @@ fn dropped_proxy_nodes_are_recreated_in_their_frames() {
 }
 
 #[test]
+fn dropped_nodes_whose_parents_loop_are_recreated_once() {
+    // $proxy_1 and $proxy_2 are each other's parent; the GLB kept A and B.
+    let mut source = nmc(&["A", "$proxy_1", "$proxy_2", "B"]).nodes;
+    source[1].parent_index = Some(2);
+    source[2].parent_index = Some(1);
+    let entries = [1, 2].map(|node| PhysicsEntry { node: Some(node), part: 1, geometry: tri() });
+    let out = attach_physics(glb(), &entries, Some(&source), Some(&nmc(&["A", "B"]))).unwrap();
+    let (root, _) = split_glb(&out).unwrap();
+    let nodes = root["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 5, "A, B, the wrapper and one node for each proxy");
+    let index = |name: &str| nodes.iter().position(|n| n["name"] == name).unwrap();
+    let (first, second) = (index("$proxy_1"), index("$proxy_2"));
+    assert_eq!(nodes[0]["children"], json!([1, second]), "the loop is cut above $proxy_2");
+    assert_eq!(nodes[second]["children"], json!([first]));
+    assert!(nodes[first].get("children").is_none());
+    for node in [first, second] {
+        assert_eq!(nodes[node]["extras"]["sc_physics"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn whole_object_physics_rides_the_single_geometry_node() {
     // A (helper, type 3) and B (the only geometry node): whole-object physics belongs to B and moves with it.
     let mut kept = nmc(&["A", "B"]);

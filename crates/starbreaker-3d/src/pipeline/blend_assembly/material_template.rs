@@ -47,7 +47,7 @@ pub(super) fn template(record: &Map<String, Value>) -> Option<Template> {
     let is_active = is_active(record);
 
     // `stencil_only`: the pass only marks the stencil buffer.
-    let is_hidden = family == "NoDraw" || record.contains_key("stencil_only") || is_empty_livery_decal(record, is_active);
+    let is_hidden = family == "NoDraw" || record.contains_key("stencil_only") || is_empty_livery_decal(record);
     if is_hidden || (!is_active && !is_decal) {
         return None;
     }
@@ -73,12 +73,12 @@ pub(super) fn template(record: &Map<String, Value>) -> Option<Template> {
     }
 }
 
-/// `_is_empty_livery_decal`: the place of a livery decal, with no texture in this material.
-fn is_empty_livery_decal(record: &Map<String, Value>, is_active: bool) -> bool {
+/// `_is_empty_livery_decal`: a livery decal with no picture at all. One with `$TintPaletteDecal`
+/// is not empty: the palette names its picture, or it draws nothing (WOR-3873).
+fn is_empty_livery_decal(record: &Map<String, Value>) -> bool {
     let is_livery = record.get("submaterial_name").and_then(Value::as_str).is_some_and(|name| name.eq_ignore_ascii_case("livery_decal"));
-    let reason = record.get("activation_state").and_then(|state| state.get("reason")).and_then(Value::as_str);
     let has_texture = TEXTURE_LISTS.iter().any(|list| record.get(*list).and_then(Value::as_array).is_some_and(|items| !items.is_empty()));
-    is_livery && (!has_texture || (!is_active && reason == Some("missing_base_color_texture")))
+    is_livery && !has_texture
 }
 
 #[cfg(test)]
@@ -128,5 +128,18 @@ mod tests {
         assert_eq!(of(json!({"shader_family": "LayerBlend_V2", "decoded_feature_flags": {"has_stencil_map": true}})), "layered_wear");
         assert_eq!(of(json!({"shader_family": "Illum", "submaterial_name": "livery_decal", "virtual_inputs": ["x"]})), "physical_surface");
         assert_eq!(of(json!({"shader_family": "Monitor"})), "screen_hud");
+    }
+
+    /// The exporter calls it inactive, as its picture is no file: the palette names it (WOR-3873).
+    #[test]
+    fn a_livery_decal_with_the_palette_picture_is_not_empty() {
+        let livery = |virtual_inputs: Value| {
+            of(json!({
+                "shader_family": "MeshDecal", "submaterial_name": "livery_decal", "virtual_inputs": virtual_inputs,
+                "activation_state": {"state": "inactive", "reason": "missing_base_color_texture"},
+            }))
+        };
+        assert_eq!(livery(json!([])), "nodraw");
+        assert_eq!(livery(json!(["$TintPaletteDecal"])), "decal_stencil");
     }
 }

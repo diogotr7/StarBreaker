@@ -167,7 +167,7 @@ assert relief_pom_multiply_overlay(decal), "overlay not built"
 
 mesh.materials.append(host)
 mesh.materials.append(decal)
-assert mesh.uv_layers.active.name == "UVMap" and mesh.uv_layers.active_render.name == "UVMap"
+assert mesh.uv_layers.active.name == "UVMap" and mesh.uv_layers["UVMap"].active_render
 clone = host.copy()
 assert build_relief_pom_host_material(clone, decal), "host clone not built"
 mesh.materials.append(clone)

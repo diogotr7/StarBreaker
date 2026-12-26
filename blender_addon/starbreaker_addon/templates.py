@@ -39,13 +39,10 @@ def active_submaterials(submaterials: list[SubmaterialRecord]) -> list[Submateri
 
 
 def _is_empty_livery_decal(submaterial: SubmaterialRecord) -> bool:
+    """True for a livery decal with no picture at all. One with ``$TintPaletteDecal`` is not
+    empty: the palette names its picture, or it draws nothing (``missing_data.py``)."""
     if (submaterial.submaterial_name or "").lower() != "livery_decal":
         return False
-    if (
-        submaterial.activation_state != "active"
-        and submaterial.activation_reason == "missing_base_color_texture"
-    ):
-        return True
     return not [
         *submaterial.texture_slots,
         *submaterial.direct_textures,
