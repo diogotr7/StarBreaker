@@ -51,6 +51,7 @@ from ..runtime.constants import (
     PROP_MATERIAL_SIDECAR,
     PROP_MESH_ASSET,
     PROP_PACKAGE_NAME,
+    PROP_PALETTE_ID,
     PROP_SCENE_PATH,
 )
 from ..runtime.decal_offset import limit_template_decal_offset
@@ -209,6 +210,13 @@ def _link_asset_objects(path: Path) -> list[bpy.types.Object]:
 
 def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
     sidecar = str(item.get("material_sidecar") or "")
+    # The piece's tint palette in the package's palettes.json (WOR-1915). The material refresh
+    # reads the property, as the exporter writes it.
+    palette_id = item.get("palette_id") or None
+    if palette_id is not None:
+        obj[PROP_PALETTE_ID] = palette_id
+    elif PROP_PALETTE_ID in obj:
+        del obj[PROP_PALETTE_ID]
     obj[PROP_SCENE_PATH] = str(root.get(PROP_SCENE_PATH) or "")
     obj[PROP_EXPORT_ROOT] = str(root.get(PROP_EXPORT_ROOT) or "")
     obj[PROP_PACKAGE_NAME] = str(root.get(PROP_PACKAGE_NAME) or "")
@@ -219,8 +227,7 @@ def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
         "entity_name": str(item.get("object") or ""),
         "mesh_asset": str(item["mesh_asset"]),
         "material_sidecar": sidecar,
-        # The piece's tint palette in the package's palettes.json (WOR-1915).
-        "palette_id": item.get("palette_id") or None,
+        "palette_id": palette_id,
     }, sort_keys=True)
 
 
