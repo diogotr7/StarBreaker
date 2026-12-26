@@ -1,4 +1,4 @@
-//! The raised opaque sheets of `scene.blend` that cast no shadow: [`FoundSheets::find`], the port of the
+//! The raised opaque sheets of `scene.blend` that cast no shadow, in every paint: [`FoundSheets::find`], the port of the
 //! add-on's `importer/raised_sheets.py`, which has the rule and its reason (WOR-3324).
 //!
 //! Paint stripes can be opaque sheets a few millimetres above the panel. `starbreaker_blend::raised_sheets`
@@ -20,10 +20,9 @@ use starbreaker_nodes::{Glows, Library};
 
 use super::decal_rules::Role;
 use super::foreign_hosts::read_meshes;
-use super::foreign_meshes::ForeignMesh;
 use super::material_source::{IDENTITY, WRITER};
 use super::package_files::text;
-use super::projected_decals::{FoundDecals, Scene};
+use super::projected_decals::{FoundDecals, MeshOf, Scene};
 use super::scene_materials::{Counted, PaintedSlots, SceneMaterial, SceneMaterials};
 use super::LinkedMeshInstance;
 
@@ -81,65 +80,100 @@ struct Task<'a> {
     users: Vec<User>,
 }
 
+/// The paint, and what has the mesh in it.
 #[derive(Clone, Copy)]
 enum User {
-    Instance(usize),
-    Piece(usize),
+    Instance(usize, usize),
+    Piece(usize, usize),
+}
+
+/// The meshes and the slots of the scene in one paint.
+struct InPaint<'a> {
+    changed: HashMap<usize, MeshOf<'a>>,
+    slots: &'a PaintedSlots,
+    decals: &'a FoundDecals,
+}
+
+impl InPaint<'_> {
+    /// The material of each slot of an object, and whether the slot counts.
+    fn slots_of<'s>(&'s self, panels: &'s Panels, instance: usize, source: &LinkedMeshInstance) -> Vec<(Option<&'s str>, bool)> {
+        let own = (0..source.material_slots.len()).map(|slot| {
+            let name = self.slots.names.get(&(instance, slot)).map(String::as_str);
+            let is_panel = match name {
+                Some(name) => panels.has(name),
+                None => self.slots.keys.get(&(instance, slot)).is_some_and(|key| panels.keys.contains(key)),
+            };
+            (name, is_panel)
+        });
+        let added = self.changed.get(&instance).into_iter().flat_map(|(.., added)| *added).map(|name| (name.as_deref(), name.as_deref().is_some_and(|name| panels.has(name))));
+        own.chain(added).collect()
+    }
+}
+
+/// The numbers of the slots that count.
+fn opaque_slots(is_panel: impl Iterator<Item = bool>) -> BTreeSet<u32> {
+    (0..).zip(is_panel).filter(|(_, is_panel)| *is_panel).map(|(slot, _)| slot).collect()
 }
 
 impl FoundSheets {
-    /// `slots`: the materials of the paint. `decals`: the projected decals in it.
-    pub(super) fn find(materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, decals: &FoundDecals) -> Result<Self, String> {
-        let panels = materials.panels();
-        let changed: HashMap<usize, (&ForeignMesh, &[Option<String>])> = scene.foreign.objects.iter().filter_map(|object| Some((object.instance, object.exported()?))).collect();
+    /// The sheets in each of the `paints`, first the one of the export. `scene`: the scene in the paint with that
+    /// number. `decals`: the projected decals in each paint. Only the paint of the export when the add-on must do
+    /// the pass in another one.
+    pub(super) fn find<'a>(
+        materials: &SceneMaterials, paints: &[&'a PaintedSlots], scene: impl Fn(usize) -> Scene<'a>, decals: &'a [FoundDecals],
+    ) -> Result<Vec<Self>, String> {
+        let find = |count: usize| {
+            let in_paint = |paint: usize| InPaint { changed: scene(paint).changed_meshes(), slots: paints[paint], decals: &decals[paint] };
+            Self::in_paints(&materials.panels(), &scene(0), &(0..count).map(in_paint).collect::<Vec<_>>())
+        };
+        let count = paints.len().min(decals.len());
+        find(count).or_else(|reason| {
+            if count == 1 {
+                return Err(reason);
+            }
+            log::info!("[blend] at a paint change the add-on raises the sheets: {reason}");
+            find(1)
+        })
+    }
+
+    fn in_paints(panels: &Panels, scene: &Scene, paints: &[InPaint]) -> Result<Vec<Self>, String> {
         let mut objects: Vec<(u64, usize)> = scene.blocks.meshes.iter().map(|(&object, &(instance, _))| (object, instance)).collect();
         objects.sort_unstable();
-
-        // The slots that count, and the material of each slot.
-        let slots_of = |instance: usize| {
-            let own = (0..scene.instances[instance].material_slots.len()).map(|slot| {
-                let name = slots.names.get(&(instance, slot)).map(String::as_str);
-                let is_panel = match name {
-                    Some(name) => panels.has(name),
-                    None => slots.keys.get(&(instance, slot)).is_some_and(|key| panels.keys.contains(key)),
-                };
-                (name, is_panel)
-            });
-            let added = changed.get(&instance).into_iter().flat_map(|(_, added)| *added).map(|name| (name.as_deref(), name.as_deref().is_some_and(|name| panels.has(name))));
-            own.chain(added).collect::<Vec<_>>()
-        };
-        let candidates: Vec<_> = objects
-            .into_iter()
-            .map(|(object, instance)| (object, instance, (0..).zip(slots_of(instance)).filter(|(_, (_, is_panel))| *is_panel).map(|(slot, _)| slot).collect::<BTreeSet<u32>>()))
+        let slots_of = |paint: usize, instance: usize| paints[paint].slots_of(panels, instance, &scene.instances[instance]);
+        let candidates: Vec<_> = (0..paints.len())
+            .flat_map(|paint| objects.iter().map(move |&(object, instance)| (paint, object, instance)))
+            .map(|(paint, object, instance)| (paint, object, instance, opaque_slots(slots_of(paint, instance).into_iter().map(|(_, is_panel)| is_panel))))
             .filter(|(.., opaque)| opaque.len() > 1)
             .collect();
         // The passes before this one read only the objects that the render shows.
-        let is_known = |instance: usize| changed.contains_key(&instance) || scene.hosts.meshes.contains_key(&mesh_key(&scene.instances[instance]));
-        let hidden = candidates.iter().filter(|(_, instance, _)| !is_known(*instance)).map(|(_, instance, _)| &scene.instances[*instance]);
+        let is_known = |paint: usize, instance: usize| paints[paint].changed.contains_key(&instance) || scene.hosts.meshes.contains_key(&mesh_key(&scene.instances[instance]));
+        let hidden = candidates.iter().filter(|(paint, _, instance, _)| !is_known(*paint, *instance)).map(|(_, _, instance, _)| &scene.instances[*instance]);
         let hidden = read_meshes(scene.package.files, hidden)?;
 
-        let pieces = &decals.pieces;
         let mut uses: Vec<(&Mesh, u64, BTreeSet<u32>, User)> = Vec::new();
-        for (object, instance, opaque) in candidates {
+        for (paint, object, instance, opaque) in candidates {
             let source = &scene.instances[instance];
-            let mesh = match changed.get(&instance) {
-                Some((new, _)) => &new.mesh,
+            let mesh = match paints[paint].changed.get(&instance) {
+                Some((mesh, ..)) => *mesh,
                 None => match scene.hosts.meshes.get(&mesh_key(source)) {
                     Some((mesh, _)) => mesh,
                     None => &hidden[&(&*source.mesh_asset, &*source.mesh_name)].0,
                 },
             };
-            uses.push((mesh, object, opaque, User::Instance(instance)));
+            uses.push((mesh, object, opaque, User::Instance(paint, instance)));
         }
-        for (index, piece) in pieces.iter().enumerate() {
-            let is_panel = |name: &String| panels.has(name) && !is_decal_copy(&decals.projectors[piece.projector].name);
-            let opaque: BTreeSet<u32> = (0..).zip(&piece.materials).filter(|(_, name)| is_panel(name)).map(|(slot, _)| slot).collect();
-            if opaque.len() > 1 {
-                uses.push((&piece.cut.mesh, piece.object, opaque, User::Piece(index)));
+        for (paint, InPaint { decals, .. }) in paints.iter().enumerate() {
+            for (index, piece) in decals.pieces.iter().enumerate() {
+                let is_copy = is_decal_copy(&decals.projectors[piece.projector].name);
+                let opaque = opaque_slots(piece.materials.iter().map(|name| panels.has(name) && !is_copy));
+                if opaque.len() > 1 {
+                    uses.push((&piece.cut.mesh, piece.object, opaque, User::Piece(paint, index)));
+                }
             }
         }
 
-        // As the add-on's `sheets_of`: one entry for each mesh, its slots and its scale in millionths.
+        // As the add-on's `sheets_of`: one entry for each mesh, its slots and its scale in millionths. So paints in
+        // which an object has the same solid slots share it too.
         let mut tasks: BTreeMap<(usize, BTreeSet<u32>, String), Task> = BTreeMap::new();
         for (mesh, object, opaque, user) in uses {
             let scale = largest_scale(&scene.hosts.worlds[&object]);
@@ -148,18 +182,18 @@ impl FoundSheets {
         }
         let tasks: Vec<_> = tasks.into_values().collect();
         let sheets = tasks.par_iter().map(|task| raised_sheet_slots(task.mesh, task.scale, &task.opaque)).collect::<Result<Vec<_>, String>>()?;
-        let mut found = Self { objects: BTreeMap::new(), pieces: vec![BTreeSet::new(); pieces.len()] };
+        let mut found: Vec<_> = paints.iter().map(|paint| Self { objects: BTreeMap::new(), pieces: vec![BTreeSet::new(); paint.decals.pieces.len()] }).collect();
         for (task, sheets) in tasks.iter().zip(sheets).filter(|(_, sheets)| !sheets.is_empty()) {
             for user in &task.users {
                 match *user {
-                    User::Piece(piece) => found.pieces[piece].clone_from(&sheets),
-                    User::Instance(instance) => {
-                        let names = slots_of(instance);
+                    User::Piece(paint, piece) => found[paint].pieces[piece].clone_from(&sheets),
+                    User::Instance(paint, instance) => {
+                        let names = slots_of(paint, instance);
                         let sheet = |&slot: &u32| match names[slot as usize].0 {
                             Some(name) => Ok((slot as usize, name.to_string())),
                             None => Err(format!("the add-on makes the material of slot {slot} of {}, which is a raised sheet", scene.instances[instance].name)),
                         };
-                        found.objects.insert(instance, sheets.iter().map(sheet).collect::<Result<_, _>>()?);
+                        found[paint].objects.insert(instance, sheets.iter().map(sheet).collect::<Result<_, _>>()?);
                     }
                 }
             }
@@ -173,39 +207,54 @@ fn mesh_key(instance: &LinkedMeshInstance) -> (String, String) {
     (instance.mesh_asset.clone(), instance.mesh_name.clone())
 }
 
+/// Instance -> each slot that is a raised sheet, the material that it had and its copy.
+pub(super) type SheetSlots = BTreeMap<usize, Vec<(usize, String, String)>>;
+
 /// The copies of the materials in the raised sheets of the mesh objects.
 #[derive(Default)]
 pub(super) struct RaisedSheets {
-    /// Instance -> each slot, the material that it had and its copy.
-    pub(super) slots: BTreeMap<usize, Vec<(usize, String, String)>>,
-    /// A copy of a glow draws in a slot, and `sample_glows` did not see it.
+    /// The slots in each paint, first the one of the export.
+    pub(super) paints: Vec<SheetSlots>,
+    /// A copy of a glow draws in a slot of the export's paint, and `sample_glows` did not see it.
     pub(super) has_new_glow: bool,
 }
 
 impl SceneMaterials {
-    /// Give each sheet of the objects its copy. A material that draws nothing gets none.
-    pub(super) fn make_raised_sheets(&mut self, ptrs: &mut PtrAlloc, found: &FoundSheets) -> RaisedSheets {
-        let mut made = RaisedSheets::default();
+    /// Give each sheet of the objects its copy, which is there once in all paints. A material that draws nothing
+    /// gets none.
+    pub(super) fn make_raised_sheets(&mut self, ptrs: &mut PtrAlloc, found: &[FoundSheets]) -> RaisedSheets {
         let mut copies: HashMap<&str, Option<String>> = HashMap::new();
-        for (&instance, sheets) in &found.objects {
-            for (slot, name) in sheets {
-                let copy = copies.entry(name).or_insert_with(|| {
-                    let copy = raised_copy(ptrs, &mut self.library, &self.materials[name], name)?;
-                    let copy_name = raised_name(name);
-                    self.materials.insert(copy_name.clone(), copy);
-                    Some(copy_name)
-                });
-                if let Some(copy) = copy {
-                    made.slots.entry(instance).or_default().push((*slot, name.clone(), copy.clone()));
+        let mut paints = Vec::new();
+        for FoundSheets { objects, .. } in found {
+            let mut slots = SheetSlots::new();
+            for (&instance, sheets) in objects {
+                for (slot, name) in sheets {
+                    let copy = copies.entry(name).or_insert_with(|| {
+                        let copy = raised_copy(ptrs, &mut self.library, &self.materials[name], name)?;
+                        let copy_name = raised_name(name);
+                        self.materials.insert(copy_name.clone(), copy);
+                        Some(copy_name)
+                    });
+                    if let Some(copy) = copy {
+                        slots.entry(instance).or_default().push((*slot, name.clone(), copy.clone()));
+                    }
                 }
             }
+            paints.push(slots);
         }
         let mut glows = Glows::new(&self.library);
-        made.has_new_glow = copies.keys().any(|name| glows.of(&self.materials[*name].tree).is_some_and(|textures| !textures.is_empty()));
-        let slots: usize = made.slots.values().map(Vec::len).sum();
-        let pieces = found.pieces.iter().filter(|sheets| !sheets.is_empty()).count();
-        log::info!("[blend] {slots} slots of {} objects and {pieces} decal meshes are raised sheets, with {} materials that cast no shadow", made.slots.len(), copies.len());
-        made
+        let mut shown = found[0].objects.values().flatten();
+        let has_new_glow = shown.any(|(_, name)| glows.of(&self.materials[name].tree).is_some_and(|textures| !textures.is_empty()));
+        let slots: usize = paints[0].values().map(Vec::len).sum();
+        let pieces = found[0].pieces.iter().filter(|sheets| !sheets.is_empty()).count();
+        let instances: BTreeSet<&usize> = paints.iter().flat_map(BTreeMap::keys).collect();
+        let numbers = |paint: &SheetSlots, instance: &usize| paint.get(instance).into_iter().flatten().map(|(slot, ..)| *slot).collect::<Vec<_>>();
+        let changed = instances.iter().filter(|instance| paints.iter().any(|paint| numbers(paint, instance) != numbers(&paints[0], instance))).count();
+        log::info!(
+            "[blend] {slots} slots of {} objects and {pieces} decal meshes are raised sheets, with {} materials that cast no shadow in {} paints; {changed} objects have sheets in other slots in some paint",
+            paints[0].len(), copies.len(), paints.len(),
+        );
+        RaisedSheets { paints, has_new_glow }
     }
 }
 

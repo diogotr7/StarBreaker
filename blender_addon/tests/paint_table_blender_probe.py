@@ -26,7 +26,7 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle, PaintVariantRecord  # noqa: E402
 from starbreaker_addon.runtime import (  # noqa: E402
-    material_handoff, package_ops, paint_table, skybox_world, source_mesh, transparent_depth,
+    material_handoff, package_ops, paint_build, paint_table, skybox_world, source_mesh, transparent_depth,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
@@ -67,7 +67,7 @@ def make_table_file() -> None:
         helper[HIDDEN] = hidden
         helper.hide_viewport = helper.hide_render = bool(hidden[0])
     header = json.loads(root[PAINTS])
-    header.update(objects=header["objects"] + 2, hosts=True)  # no relief decal lies over another object
+    header.update(objects=header["objects"] + 2, hosts=True, sheets=True)  # no relief decal over another object, no sheet
     root[PAINTS], root["starbreaker_paint_decals"] = json.dumps(header), 1  # and no projector
     root[ship.READY] = json.dumps(DONE)
     bpy.ops.wm.save_as_mainfile(filepath=str(TABLE))
@@ -423,13 +423,17 @@ class UnfinishedSlotTests(UnfinishedCase):
                 self.assertEqual(self.colours()[:2], [COLOURS[paint]] * 2)
                 self.assertEqual(bind.call_count, number)
 
-    def test_a_table_slot_that_a_pass_changed_runs_the_passes_again(self) -> None:
+    def test_a_table_slot_that_something_changed_runs_the_closing_passes_again(self) -> None:
         for number in range(3):  # each slot is finished
             self.mesh[ROW + str(number)] = [self.mesh[ROW + str(number)][0]] * 2
-        self.mesh.material_slots[0].material = self.mesh.material_slots[0].material.copy()
-        with mock.patch.object(PackageImporter, "apply_raised_sheet_shadows") as sheets:
-            self.swap("variant")
-        self.assertEqual(sheets.call_count, 1)
+        for has_sheets in (True, False):
+            with self.subTest(has_sheets=has_sheets):
+                self.root[PAINTS] = json.dumps({**json.loads(self.root[PAINTS]), "sheets": has_sheets})
+                self.mesh.material_slots[0].material = self.mesh.material_slots[0].material.copy()
+                with mock.patch.object(PackageImporter, "apply_raised_sheet_shadows") as sheets, \
+                        mock.patch.object(paint_build.PaintBuilder, "finish", autospec=True, side_effect=paint_build.PaintBuilder.finish) as finish:
+                    self.swap("variant" if has_sheets else "authored")
+                self.assertEqual((finish.call_count, sheets.call_count), (1, 0 if has_sheets else 1))
 
     def test_an_added_slot_that_no_pass_recorded_is_damage(self) -> None:
         self.mesh.data.materials.append(None)
@@ -767,6 +771,49 @@ class DecalTests(Case):
                 with self.assertRaisesRegex(paint_table.PaintTableError, "Nothing was changed"):
                     self.swap("variant")
                 self.assertEqual(self.look(), before)
+
+
+class SheetTests(Case):
+    """Slot 1 is a raised sheet in ``variant`` and slot 0 in ``other`` (WOR-3914)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.rows = [list(self.mesh[ROW + str(number)]) for number in range(3)]
+        self.copies = {}
+        for paint, slot in ((1, 1), (2, 0)):
+            copy = self.root[REGISTRY][str(self.rows[paint][slot])].copy()
+            copy["starbreaker_raised_sheet_source"] = "its material"
+            self.root[REGISTRY][str(90 + paint)] = self.copies[paint, slot] = copy
+            self.mesh[f"starbreaker_paint_sheets_{paint}"] = [90 + paint if index == slot else paint_table.EMPTY_SLOT for index in range(2)]
+
+    def wanted(self, paint: int) -> list:
+        return [self.copies.get((paint, slot), self.root[REGISTRY][str(number)]) for slot, number in enumerate(self.rows[paint])]
+
+    def shown(self) -> list:
+        return [slot.material for slot in self.mesh.material_slots]
+
+    def test_each_paint_shows_its_copies_and_no_pass_runs(self) -> None:
+        self.no_builder()
+        for number, paint in ((1, "variant"), (2, "other"), (1, "variant"), (0, "authored")):
+            with self.subTest(paint):
+                self.assertEqual(self.swap(paint), 2)
+                self.assertEqual(self.shown(), self.wanted(number))
+        self.assertEqual(self.swap("authored"), 0)
+
+    def test_with_no_sheets_of_the_exporter_the_pass_gets_the_originals(self) -> None:
+        self.mesh["starbreaker_scene_child"] = -1
+        self.root[PAINTS] = json.dumps({**json.loads(self.root[PAINTS]), "sheets": False})
+        seen = []
+        with mock.patch.object(PackageImporter, "apply_raised_sheet_shadows", side_effect=lambda *_: seen.append(self.shown())):
+            self.swap("variant")
+        self.assertEqual(seen, [[self.root[REGISTRY][str(number)] for number in self.rows[1]]])
+
+    def test_a_missing_copy_changes_nothing(self) -> None:
+        self.root[REGISTRY].pop("91")
+        before = self.shown()
+        with self.assertRaisesRegex(paint_table.PaintTableError, "a raised sheet of .* needs a material that is missing"):
+            self.swap("other")
+        self.assertEqual(self.shown(), before)
 
 
 class PaintPartsTests(unittest.TestCase):

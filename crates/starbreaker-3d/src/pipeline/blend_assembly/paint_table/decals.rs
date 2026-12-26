@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use starbreaker_blend::IdPropValue;
 use starbreaker_nodes::to_python_json;
 
-use super::{PaintTable, EMPTY_SLOT, NO_RECORD};
+use super::{PaintTable, EMPTY_SLOT, NO_RECORD, SHEETS};
 
 pub(super) const HAS_DECALS: &str = "starbreaker_paint_decals";
 
@@ -49,7 +49,7 @@ impl PaintTable {
             properties.push(property(format!("starbreaker_paint_slots_{paint}"), numbers));
             if let Some(row) = row.as_ref().filter(|row| row.copies.iter().any(Option::is_some)) {
                 let numbers = row.copies.iter().map(|copy| copy.as_ref().map_or(EMPTY_SLOT, |name| self.registry.number(name))).collect();
-                properties.push(property(format!("starbreaker_paint_sheets_{paint}"), numbers));
+                properties.push(property(format!("{SHEETS}{paint}"), numbers));
             }
         }
         properties.push(property("starbreaker_paint_meshes".into(), paints.iter().map(|row| row.as_ref().map_or(0, |row| row.mesh) as i32).collect()));

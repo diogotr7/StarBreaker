@@ -13,9 +13,10 @@
 //! any paint has [`NO_RECORD`]: there is nothing to build.
 //!
 //! [`PaintTable::add_hosts`] adds the meshes of the relief decals over other objects (`foreign_meshes.rs`)
-//! and a number for each slot that they add. The projected decals of every paint are in `paint_table/decals.rs`.
+//! and a number for each slot that they add. [`PaintTable::add_sheets`] adds the copies in the raised sheets
+//! (`raised_sheets.rs`). The projected decals of every paint are in `paint_table/decals.rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 use starbreaker_blend::{IdPropValue, PtrAlloc};
@@ -24,6 +25,7 @@ use starbreaker_nodes::to_python_json;
 use super::foreign_meshes::ObjectMeshes;
 use super::material_registry::MaterialRegistry;
 use super::package_files::{text, Package};
+use super::raised_sheets::SheetSlots;
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
 use crate::error::Error;
@@ -40,6 +42,8 @@ const NO_RECORD: i32 = -3;
 /// The place of an object in `scene.json`: its index in `children`, or [`HULL`].
 const SCENE_CHILD: &str = "starbreaker_scene_child";
 const HULL: i32 = -1;
+/// The copies in the raised sheets of an object, before the number of the paint.
+const SHEETS: &str = "starbreaker_paint_sheets_";
 /// The ID of the paint of the export, when the ship has no palette or a paint has its ID.
 const AS_EXPORTED: &str = "as_exported";
 
@@ -163,6 +167,10 @@ pub(super) struct PaintTable {
     has_hosts: bool,
     /// The file has the projected decals in every paint.
     has_decals: bool,
+    /// Instance -> for each paint the number of the copy in each slot that is a raised sheet; none when no slot is one.
+    sheets: HashMap<usize, Vec<Option<Vec<i32>>>>,
+    /// The table has the raised sheets in every paint.
+    has_sheets: bool,
     /// The different sidecars and palettes of the objects.
     looks: Vec<(Option<String>, Option<String>)>,
     /// Instance -> for each paint the place in `looks`.
@@ -262,6 +270,29 @@ impl PaintTable {
         );
     }
 
+    /// The raised sheets of the objects in each paint. Their rows keep the materials from before the pass. An object
+    /// with no row has the same sheets in every paint.
+    pub(super) fn add_sheets(&mut self, paints: &[SheetSlots]) {
+        self.has_sheets = !self.is_empty() && paints.len() == self.paints.len();
+        if !self.has_sheets {
+            return;
+        }
+        // In the order of the objects: two exports give the same numbers.
+        for (instance, rows) in self.rows.iter().collect::<BTreeMap<_, _>>() {
+            let sheets: Vec<_> = paints.iter().zip(rows).map(|(paint, row)| {
+                let copies = paint.get(instance)?;
+                let mut numbers = vec![EMPTY_SLOT; row.len()];
+                for (slot, _, copy) in copies {
+                    numbers[*slot] = self.registry.number(copy);
+                }
+                Some(numbers)
+            }).collect();
+            if sheets.iter().any(Option::is_some) {
+                self.sheets.insert(*instance, sheets);
+            }
+        }
+    }
+
     /// The package has one look: no paint changes an object.
     pub(super) fn is_empty(&self) -> bool {
         self.paints.is_empty()
@@ -277,6 +308,8 @@ impl PaintTable {
         let Some(rows) = self.rows.get(&instance) else { return Vec::new() };
         let row = |(paint, row): (usize, &Vec<i32>)| (format!("starbreaker_paint_slots_{paint}"), IdPropValue::IntArray(row.clone()));
         let mut properties: Vec<_> = rows.iter().enumerate().map(row).collect();
+        let sheets = self.sheets.get(&instance).into_iter().flatten().enumerate();
+        properties.extend(sheets.filter_map(|(paint, row)| Some((format!("{SHEETS}{paint}"), IdPropValue::IntArray(row.clone()?)))));
         properties.push(("starbreaker_paint_looks".to_string(), IdPropValue::IntArray(self.look_places[&instance].clone())));
         if let Some(places) = self.meshes.get(&instance) {
             properties.push(("starbreaker_paint_meshes".to_string(), IdPropValue::IntArray(places.clone())));
@@ -296,7 +329,7 @@ impl PaintTable {
         };
         let paints: Vec<_> = self.paints.iter().enumerate().map(paint).collect();
         let slots: usize = self.rows.values().filter_map(|rows| rows.first()).map(Vec::len).sum();
-        let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "objects": self.rows.len(), "slots": slots});
+        let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "sheets": self.has_sheets, "objects": self.rows.len(), "slots": slots});
         let mut properties = vec![
             ("starbreaker_paints".to_string(), IdPropValue::String(to_python_json(&header))),
             self.registry.property("starbreaker_paint_registry", blocks)?,

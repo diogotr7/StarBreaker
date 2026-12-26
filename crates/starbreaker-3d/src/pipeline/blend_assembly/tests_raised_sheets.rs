@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{ptr_at, BlendFile};
 
+use super::tests_paint_table::{object_with, Properties};
 use super::tests_scene_materials::{file, finished, instance, package_files, record, slot, slot_materials, GRAPH};
 use super::tests_scene_state::passes;
 use super::*;
@@ -39,10 +40,14 @@ fn object(name: &str, slots: [&str; 2]) -> LinkedMeshInstance {
 fn scene(height: f32, stripe: Value, objects: &[LinkedMeshInstance]) -> Vec<u8> {
     let mut files = package_files(GRAPH, vec![record("hull", 1), stripe]);
     files.push(file(HULL, hull(height)));
+    write(&files, objects)
+}
+
+fn write(files: &[ExportedFile], objects: &[LinkedMeshInstance]) -> Vec<u8> {
     let refs = HashSet::from([(HULL.to_ascii_lowercase(), "Hull".to_string())]);
     create_scene_blend_package_with_instances_and_decal_offsets(
         "Seat", "Seat", objects, &[], &HashMap::new(), &HashSet::new(), &refs, LARGE_HULL_DECAL_LIFT, None,
-        Some(&package_files::PackageFiles::new(&files, None, None, None)),
+        Some(&package_files::PackageFiles::new(files, None, None, None)),
     )
     .unwrap()
 }
@@ -82,4 +87,68 @@ fn a_stripe_that_the_add_on_builds_leaves_the_pass_to_it() {
     let bytes = scene(0.006, open, &[object("Hull", ["stripe", "hull"])]);
     assert_eq!(passes(&bytes)["raised_sheets"], 1);
     assert!(finished(&bytes).contains(&"seat:hull__raised_sheet".to_string()));
+}
+
+/// The hull with a stripe of its own in the paint `red`. That paint has another sidecar, so its panel is another material.
+fn painted(stripe: Value, red: Value) -> Vec<u8> {
+    const RED: &str = "Data/Objects/hull_red.materials.json";
+    let mut files = package_files(GRAPH, vec![record("hull", 1), stripe]);
+    files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
+    let mut panel = record("hull", 1);
+    panel["blender_material_name"] = json!("seat:red hull");
+    let paint = json!({"palette_id": "palette/red", "equipped": false, "parts": [], "exterior_material_sidecar": RED});
+    files.extend([
+        file(HULL, hull(0.006)),
+        file("Packages/Seat/scene.json", json!({"root_entity": {"mesh_asset": HULL, "palette_id": null}}).to_string()),
+        file("Packages/Seat/paints.json", json!({"version": 1, "paint_variants": [paint]}).to_string()),
+        file(RED, json!({"normalized_export_relative_path": RED, "submaterials": [panel, red]}).to_string()),
+    ]);
+    write(&files, &[object("Hull", ["hull", "stripe"])])
+}
+
+/// The stripe with another name, and in another family.
+fn stripe(name: &str, family: &str) -> Value {
+    let mut stripe = record("stripe", 2);
+    stripe["blender_material_name"] = json!(name);
+    stripe["shader_family"] = json!(family);
+    stripe
+}
+
+fn sheets(bytes: &[u8]) -> (bool, [Vec<Option<String>>; 2], [Option<Vec<Option<String>>>; 2]) {
+    let blend = BlendFile::parse(bytes).unwrap();
+    let properties = Properties { blend: &blend };
+    let root = object_with(&blend, "starbreaker_paints").unwrap();
+    let header: Value = serde_json::from_str(&properties.text(&root, "starbreaker_paints").unwrap()).unwrap();
+    let row = |name: &str, paint: usize| properties.row(&root, "starbreaker_paint_registry", "Hull", &format!("starbreaker_paint_{name}_{paint}"));
+    (header["sheets"] == true, [0, 1].map(|paint| row("slots", paint).unwrap()), [0, 1].map(|paint| row("sheets", paint)))
+}
+
+#[test]
+fn the_table_has_the_sheets_of_each_paint() {
+    let some = |name: &str| Some(name.to_string());
+    let (blue, red, nothing) = (stripe("seat:stripe", "Illum"), stripe("seat:red", "Illum"), stripe("seat:nothing", "NoDraw"));
+    let rows = |own: &str, red: &str| [vec![some("seat:hull"), some(own)], vec![some("seat:red hull"), some(red)]];
+    let (copy, red_copy) = (Some(vec![None, some(COPY)]), Some(vec![None, some("seat:red__raised_sheet")]));
+
+    let bytes = painted(blue.clone(), red.clone());
+    assert_eq!(sheets(&bytes), (true, rows("seat:stripe", "seat:red"), [copy.clone(), red_copy.clone()]));
+    assert_eq!(slot_materials(&bytes), [["seat:hull", COPY]]);
+    assert_eq!(finished(&bytes), ["seat:hull", "seat:red", "seat:red hull", "seat:red__raised_sheet", "seat:stripe", COPY], "the table keeps the originals");
+    // Only one of the paints has a sheet.
+    assert_eq!(sheets(&painted(blue, nothing.clone())), (true, rows("seat:stripe", "seat:nothing"), [copy, None]));
+    let bytes = painted(nothing, red);
+    assert_eq!(sheets(&bytes), (true, rows("seat:nothing", "seat:red"), [None, red_copy]));
+    assert_eq!(slot_materials(&bytes), [["seat:hull", "seat:nothing"]]);
+}
+
+/// The file still opens with the sheets of its own paint.
+#[test]
+fn a_paint_whose_stripe_the_add_on_builds_leaves_the_sheets_of_the_others_to_it() {
+    let mut open = stripe("seat:red", "Illum");
+    open["record_key"] = json!("");
+    let bytes = painted(record("stripe", 2), open);
+    assert_eq!(passes(&bytes)["raised_sheets"], 1);
+    assert_eq!(slot_materials(&bytes), [["seat:hull", COPY]]);
+    let (has_sheets, _, rows) = sheets(&bytes);
+    assert_eq!((has_sheets, rows), (false, [None, None]));
 }

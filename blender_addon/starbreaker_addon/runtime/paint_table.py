@@ -4,7 +4,8 @@ The exporter writes the finished materials of every paint and, for each paint, w
 in which slot. A swap sets the slots and shows or hides helper objects. It builds nothing, and it
 needs no package file on disk, except for the slots that the exporter could not finish (number -2):
 ``paint_build.py`` builds those, in this paint, as the load does. When a slot does not show its table
-material (a closing pass of the load raised the sheet), the swap also runs those passes again.
+material, or the table does not have the result of one of the three passes below, the swap also runs the
+closing passes of the load.
 
 **Relief decals over another object** (WOR-2528). Their pass cuts the mesh of the decal and gives it more
 slots, and the result depends on the paint. With ``hosts`` in the header the exporter did that for every
@@ -19,12 +20,15 @@ every paint. All slots of such an object belong to its mesh. A swap sets its mes
 paint with no decal there, and the pass does not run. When the add-on makes the decals itself it takes that mark
 off (``importer/projected_decals.py``), and each later swap runs the pass, as does one on the slow way.
 
+**Raised sheets** (WOR-3914). With ``sheets`` in the header the table has the copies that cast no shadow
+(``importer/raised_sheets.py``) of every paint. The slot rows keep the materials from before that pass, for the slow way.
+
 What the file holds:
 
 - On the package root ``starbreaker_paints``, a JSON text::
 
       {"schema": 2, "paints": [{"id", "name", "authored", "palette", "counts"}], "looks": [[<sidecar>, <palette>]],
-       "hosts": <bool>, "objects": <count>, "slots": <count>}
+       "hosts": <bool>, "sheets": <bool>, "objects": <count>, "slots": <count>}
 
   The place in ``paints`` is the paint number. ``counts`` (optional) has the finished materials of the
   paint as the translation report counts them: ``{"translated": <count>, "missing_data": {<cause>: <count>}}``. ``palette`` (optional) is the palette of the
@@ -40,8 +44,9 @@ What the file holds:
 - On such an object ``starbreaker_paint_looks`` (optional): for each paint the place in ``looks`` of its
   material sidecar and palette, for a later build of the object.
 - On a decal object that a paint changes: the slot rows, the meshes and the hidden list, as below. The counts of
-  ``starbreaker_paints`` do not have these objects. ``starbreaker_paint_sheets_<paint number>`` (optional): for each
-  slot the number of the copy that the object draws when the slot is a raised sheet, else -1.
+  ``starbreaker_paints`` do not have these objects.
+- On an object with slot rows ``starbreaker_paint_sheets_<paint number>`` (optional): for each slot the number of the
+  copy that the object draws when the slot is a raised sheet, else -1. No list: that paint has no sheet there.
 - On the root and the empties of the projectors ``starbreaker_paint_texts`` (optional), a JSON text: the name of a
   property -> its text in each paint.
 - On a decal object, and on an object whose mesh the pass over other objects changed in some paint:
@@ -93,7 +98,7 @@ from .constants import (
     PROP_UI_PILOT_VIEW_HIDDEN,
 )
 from .lighting_mode import sync_game_match_flag
-from .material_handoff import POM_FOREIGN_HOSTS, PROJECTED_DECALS, is_finished_material, with_paint_counts
+from .material_handoff import POM_FOREIGN_HOSTS, PROJECTED_DECALS, RAISED_SHEETS, is_finished_material, with_paint_counts
 from .paint_changes import Changes
 from .source_mesh import has_source, is_edited, put_back_sources
 
@@ -124,6 +129,7 @@ class _Header(NamedTuple):
     paints: list[Paint]
     looks: list[tuple[str | None, str | None]]  # (material sidecar, palette)
     has_hosts: bool
+    has_sheets: bool
     objects: int
     slots: int
 
@@ -221,6 +227,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     objects = own_objects(package_root)
     has_meshes = _shows_the_meshes_of_the_table(table, objects)
     has_decals = has_meshes and package_root.get(PROP_PAINT_DECALS) is not None
+    has_sheets = has_decals and table.header.has_sheets  # each pass draws on the result of the one before
     # The pass takes the decal objects away and makes new ones.
     parts = [part for part in table.parts if has_decals or not part.is_decal]
     to_build = [part.obj for part in table.parts if part.slots is not None and ADD_ON_BUILDS in part.slots[target]]
@@ -234,7 +241,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         take_off_glow(package_root, changes.set_slot)
         for part in parts:
             _show_pilot_view_screen(changes, part.obj)
-        if to_build or not has_decals or any(_changed_by_the_load(part, table, has_meshes) for part in parts):
+        if to_build or not has_sheets or any(_changed_by_the_load(part, table) for part in parts):
             from .paint_build import PaintBuilder
 
             builder = PaintBuilder(context, package_root)  # before the paint changes: it needs the package files
@@ -256,11 +263,11 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
                     material = part.obj.material_slots[index].material
                     if number == NO_RECORD:
                         continue
+                    shown = part.number(target, index) if has_sheets else number  # else the pass makes the copies
                     if index >= part.own_slots:
-                        sheet = part.number(target, index)
-                        slots += changes.set_mesh_slot(part.obj, index, table.registry.get(number), table.registry.get(sheet) if sheet != number else None)
+                        slots += changes.set_mesh_slot(part.obj, index, table.registry.get(number), table.registry[shown] if shown != number else None)
                     elif number != ADD_ON_BUILDS:
-                        slots += changes.set_slot(part.obj, index, table.registry.get(number))
+                        slots += changes.set_slot(part.obj, index, table.registry.get(shown))
                     elif material is not None and (material.as_pointer() in in_table or is_finished_material(material)):
                         changes.set_slot(part.obj, index, None)  # else the builder keeps it, in the old paint
                     else:
@@ -286,7 +293,8 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         raise
     forget_shared_glow_targets(package_root)
     if builder is not None:
-        builder.finish(({POM_FOREIGN_HOSTS} if has_meshes else set()) | ({PROJECTED_DECALS} if has_decals else set()))
+        in_file = ((POM_FOREIGN_HOSTS, has_meshes), (PROJECTED_DECALS, has_decals), (RAISED_SHEETS, has_sheets))
+        builder.finish({name for name, is_there in in_file if is_there})
     else:
         sync_glow(package_root)
         sync_game_match_flag(context)  # a glow is a mesh light by the faces that show it: a hidden paint had none
@@ -337,13 +345,13 @@ def _count_paint(changes: Changes, package_root: Any, old: dict[str, Any] | None
         changes.set_property(package_root, PROP_TRANSLATION_REPORT, json.dumps(report, sort_keys=True))
 
 
-def _changed_by_the_load(part: _Part, table: _Table, has_meshes: bool) -> bool:
+def _changed_by_the_load(part: _Part, table: _Table) -> bool:
     """True when ``part`` has a slot that the exporter did not write, or one that does not show the
-    material of the table for the paint of now."""
+    material of the table for the paint of now. For a table with the result of each pass."""
     if part.slots is None:
         return False
     row, shown = part.slots[table.active], part.obj.material_slots
-    if has_meshes and part.meshes is not None and part.obj.data != part.meshes[table.active]:
+    if part.meshes is not None and part.obj.data != part.meshes[table.active]:
         row = row[:part.own_slots]  # a copy that the user or the pass made: the mesh of the table replaces it
     elif len(shown) > len(row):
         return True
@@ -406,7 +414,7 @@ def _header(package_root: Any) -> _Header:
         paints = [Paint(entry["id"], entry["name"], entry["authored"], entry.get("counts"), entry.get("palette"), "palette" in entry)
                   for entry in raw["paints"]]
         looks = [(sidecar, palette) for sidecar, palette in raw.get("looks", [])]
-        header = _Header(paints, looks, raw.get("hosts") is True, raw["objects"], raw["slots"])
+        header = _Header(paints, looks, raw.get("hosts") is True, raw.get("sheets") is True, raw["objects"], raw["slots"])
     except (TypeError, ValueError, KeyError):
         raise PaintTableError("its paint list is not complete") from None
     ids = [paint.id for paint in paints]

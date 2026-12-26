@@ -133,7 +133,7 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     let counts = |translated: usize| json!({"translated": translated, "missing_data": {}});
     assert_eq!(
         list,
-        json!({"schema": 2, "hosts": false, "objects": 2, "slots": 2, "looks": list["looks"], "paints": [
+        json!({"schema": 2, "hosts": false, "sheets": false, "objects": 2, "slots": 2, "looks": list["looks"], "paints": [
             {"id": "as_exported", "name": "as_exported", "authored": true, "palette": null, "counts": counts(1)},
             {"id": "palette/blue", "name": "palette/blue", "authored": false, "palette": "palette/blue", "counts": counts(2)},
             {"id": "palette/red", "name": "palette/red", "authored": false, "palette": null, "counts": counts(2)},

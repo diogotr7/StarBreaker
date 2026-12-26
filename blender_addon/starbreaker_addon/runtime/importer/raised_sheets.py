@@ -5,7 +5,8 @@ not decals, so a ray tracer draws the shadow of that step: a thin dark line alon
 which the game does not show. The surface under the sheet still casts the sheet's shadow on
 everything else, as the receiver does under a projected decal (``projected_decal_meshes.py``).
 
-The exporter does the same in ``scene.blend`` (``raised_sheets.rs``, WOR-3850): change both.
+The exporter does the same in ``scene.blend`` (``raised_sheets.rs``, WOR-3850), for every paint: change both.
+A paint change takes the copies from the paint table (``paint_table.py``) and does not run this pass.
 
 The rule is geometric and works per material slot of a mesh: a slot is a raised sheet when at
 least ``RAISED_SHEET_MIN_COVER`` of its area lies ``RAISED_SHEET_GAP_M`` above another opaque

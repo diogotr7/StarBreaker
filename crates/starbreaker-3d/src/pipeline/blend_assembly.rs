@@ -5119,10 +5119,12 @@ fn create_scene_blend_and_materials(
                 let anchor = |name: &str| parent_empty_ptr_by_name.get(name).copied();
                 match projected_decals::FoundDecals::find(&scene_materials, &painted, scene, anchor) {
                     Ok(found) => {
-                        let sheets = match raised_sheets::FoundSheets::find(&scene_materials, scene_materials.slots(), &scene(0), &found[0]) {
+                        let sheets = match raised_sheets::FoundSheets::find(&scene_materials, &painted, scene, &found) {
                             Ok(sheets) => {
-                                raised_sheets = Some(scene_materials.make_raised_sheets(&mut ptrs, &sheets));
-                                vec![sheets.pieces]
+                                let made = scene_materials.make_raised_sheets(&mut ptrs, &sheets);
+                                paint_table.add_sheets(&made.paints);
+                                raised_sheets = Some(made);
+                                sheets.into_iter().map(|sheets| sheets.pieces).collect()
                             }
                             Err(reason) => {
                                 log::info!("[blend] the add-on raises the sheets: {reason}");
@@ -5231,7 +5233,7 @@ fn create_scene_blend_and_materials(
     }
     if let Some(sheets) = &raised_sheets {
         for (entry, (.., slots, links)) in local_mesh_object_data.iter_mut().enumerate() {
-            let sheets = sheets.slots.get(&local_mesh_object_entries[entry].3).into_iter().flatten();
+            let sheets = sheets.paints[0].get(&local_mesh_object_entries[entry].3).into_iter().flatten();
             let copies: Vec<_> = sheets.map(|(slot, _, copy)| (*slot, material_block(&mut ptrs, &mut scene_material_order, copy))).collect();
             raised_sheets::show_copies((slots, links), &copies);
         }
@@ -5239,7 +5241,7 @@ fn create_scene_blend_and_materials(
         let shown: HashSet<u64> = local_mesh_object_data.iter().flat_map(|(_, _, slots, _)| slots.as_chunks().0).map(|ptr| u64::from_le_bytes(*ptr)).collect();
         let kept: HashSet<&String> = changed_objects().flat_map(|object| object.paints.iter().flat_map(|paint| paint.added.iter().flatten()))
             .chain(paint_table.materials()).chain(choice_table.materials()).collect();
-        let raised: HashSet<&String> = sheets.slots.values().flatten().map(|(_, name, _)| name).collect();
+        let raised: HashSet<&String> = sheets.paints[0].values().flatten().map(|(_, name, _)| name).collect();
         scene_material_order.retain(|(ptr, name)| !raised.contains(name) || shown.contains(ptr) || kept.contains(name));
     }
     for (entry, (_, object, ..)) in local_mesh_object_data.iter_mut().enumerate() {

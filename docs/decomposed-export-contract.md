@@ -766,7 +766,7 @@ panel, in the same mesh. Its shadow would be a dark line that the game does not 
 - **The original material** is in the file only when another slot or the paint table uses it.
 
 The pass draws on the result of `projected_decals`. When the add-on makes that one, or the material of a sheet, the
-file has nothing of this pass and no mark. This is the paint of the export: a paint change does the pass again.
+file has nothing of this pass and no mark. The sheets of the other paints are in the paint table.
 
 The state of the lamps (`area_lights`, WOR-3851). A new scene is in the Realistic lighting mode, and the file has the
 lamps as the add-on sets them in that mode:
@@ -2164,9 +2164,13 @@ has no `paints.json`.
   `starbreaker_paint_slots_<paint>`, `starbreaker_paint_meshes` and `starbreaker_paint_mesh_<k>` as above; all its slots
   belong to its mesh. `starbreaker_paint_hidden` (0 or 1 for each paint) is there when a paint has no decal there, and that
   paint has -3 in the slots. `objects` and `slots` in `starbreaker_paints` do not count the decal objects.
-  `starbreaker_paint_sheets_<paint>` has for each slot the number of the copy that the object draws when the slot is a raised
-  sheet, else -1. With no mark, only the paint of the export has its decals, and the add-on does the pass at a paint change.
+  With no mark, only the paint of the export has its decals, and the add-on does the pass at a paint change.
   The add-on takes the mark off when it makes the decals itself.
+- `starbreaker_paint_sheets_<paint>` on an object with slot rows, also a decal object (WOR-3914): for each slot the number of
+  the copy that the object draws when the slot is a raised sheet, else -1. The slot rows keep the original materials. A paint
+  with no sheet on the object has no such list, and an object with no slot rows has the same sheets in every paint. `sheets`
+  in `starbreaker_paints` is true when every paint has this result. Else only the paint of the export has it, and the add-on
+  does the pass at a paint change.
 - `starbreaker_paint_texts` on the package root and on the empties of the projectors: a JSON text, the name of a property ->
   its text in each paint. It has only the texts that differ (the report, the receivers and their notes).
 - A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
