@@ -4,8 +4,8 @@
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
 //! An item's SubGeometry variant comes from its port; the tags of the entity it
 //! is attached to can select a variant's paint (`parent_tag_variant`), and the
-//! ship's equipped paint ([`equipped_paint`]) repaints the parts that inherit its
-//! model tag (`host_paint_variant`).
+//! ship's equipped paint ([`equipped_paint`]) repaints the parts that have a
+//! variant for its tag (`host_paint_variant`).
 //! An attached item keeps its own class default loadout on each port that the
 //! entry attaching it does not name (`collect_default_entries`). A port that no
 //! loadout names holds the port's own default item (`default_item_loadout`).
@@ -308,19 +308,19 @@ fn parent_tag_variant(components: &[Value], parent_tags: &str) -> Option<ParentT
 
 /// The paint item in a `paint` port of `children`, with its `@Tag` (`None` when it
 /// authors none). The tag names an entry of the ship's `SubGeometry` or
-/// `materialVariants`, and of each attached part that inherits the model tag.
+/// `materialVariants`, and of each attached part that has a variant for the paint.
 pub fn equipped_paint<'n>(db: &Database, children: &'n [LoadoutNode]) -> Option<(&'n LoadoutNode, Option<String>)> {
     let paint = children.iter().find(|c| c.item_port_name.to_ascii_lowercase().contains("paint"))?;
     let tags = attach_def_tags(db, &paint.record);
     Some((paint, tags.split_whitespace().find_map(|t| t.strip_prefix('@')).map(str::to_owned)))
 }
 
-/// The variant that the host's paint tag selects on an attached part: only with
-/// `inheritModelTagFromHost`, from `SubGeometry`, else from `materialVariants`.
+/// The variant that the host's paint tag selects on an attached part: from
+/// `SubGeometry`, else from `materialVariants`. A paint tag names one paint, so a
+/// part that lists it has a variant for that paint, with or without
+/// `inheritModelTagFromHost`: the Idris nose weapons list every Idris paint and
+/// do not set the flag.
 fn host_paint_variant(components: &[Value], paint_tag: &str) -> Option<ParentTagVariant> {
-    if !inherits_model_tag(components) {
-        return None;
-    }
     parent_tag_variant(components, paint_tag).or_else(|| {
         components
             .iter()
@@ -338,14 +338,11 @@ fn inherits_model_tag(components: &[Value]) -> bool {
     components.iter().any(|c| get_bool_field(c, "inheritModelTagFromHost") == Some(true))
 }
 
-/// Repaint the attached parts that inherit the host's model tag. A part that does
-/// not inherit it has no tag to give to its own parts.
+/// Repaint the attached parts that have a variant for the host's paint tag. Only a
+/// part that inherits the host's model tag gives it to its own parts.
 fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], paint_tag: &str) {
     for child in children {
         let components = geometry_components(db, &child.record);
-        if !inherits_model_tag(&components) {
-            continue;
-        }
         if let Some(variant) = host_paint_variant(&components, paint_tag) {
             log::info!(
                 "  host paint '{paint_tag}': {} material {:?} -> {:?}",
@@ -354,7 +351,9 @@ fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], paint_tag: &str
             child.material_path = variant.material_path.or(child.material_path.take());
             child.geometry_tag = Some(variant.tag);
         }
-        apply_host_paint(db, &mut child.children, paint_tag);
+        if inherits_model_tag(&components) {
+            apply_host_paint(db, &mut child.children, paint_tag);
+        }
     }
 }
 
@@ -1349,9 +1348,25 @@ mod tests {
         let fin = part(true, vec![]);
         assert_eq!(pick(&fin, "350R_base"), Some(("350r_Base".into(), Some("350r.mtl".into()))));
         assert_eq!(pick(&fin, "350r"), None, "whole tags only");
-        assert_eq!(pick(&part(false, vec![]), "350r_Base"), None, "the part does not inherit");
         let both = part(true, vec![geometry_node("350r_Base", "fin.cga", vec![])]);
         assert_eq!(pick(&both, "350r_Base"), Some(("350r_Base".into(), None)), "SubGeometry goes first");
+    }
+
+    /// The Idris nose weapons: they do not inherit the model tag, yet each lists a
+    /// variant for the tag of each Idris paint. One paint brings a palette only.
+    #[test]
+    fn host_paint_repaints_a_part_that_lists_the_paint_tag_itself() {
+        let gun = [object("SGeometryResourceParams", vec![
+            ("Geometry", geometry_node("", "gun.cga", vec![
+                geometry_node("Paint_Idris_Camo", "gun.cga", vec![]),
+                geometry_node("Paint_Idris_Shark", "gun.cga", vec![]),
+            ])),
+            ("inheritModelTagFromHost", Value::Bool(false)),
+        ])];
+        let pick = |tag| host_paint_variant(&gun, tag).map(|v| (v.tag, v.material_path));
+        assert_eq!(pick("paint_idris_shark"), Some(("Paint_Idris_Shark".into(), None)));
+        assert_eq!(pick("Paint_Idris"), None, "whole tags only");
+        assert_eq!(pick("Paint_Sabre"), None, "a paint the gun does not list");
     }
 
     fn attach_impl(type_name: &'static str, helper_name: &'static str) -> Value<'static> {
