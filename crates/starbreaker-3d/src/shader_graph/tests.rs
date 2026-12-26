@@ -649,6 +649,22 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert!(!t.sizes.contains_key("Base_Height"));
 }
 
+/// The encoding is that of the file, not of the slot: the sampler gives the
+/// linear value of an sRGB image in a normal slot too (WOR-3984).
+#[test]
+fn a_normal_slot_reads_a_file_with_the_encoding_of_the_file() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    for (source, encoding) in [
+        ("tex/paint_ddna.tif", Encoding::Signed),
+        ("tex/paint_diff.tif", Encoding::Srgb),
+        ("tex/paint_spec.tif", Encoding::Linear),
+    ] {
+        let record = record_with(slot("TexSlot2", "normal_gloss", source, Some("Data/tex/paint_TEX0.png")));
+        let t = textures_no_slot(&table, &record, &mut info);
+        assert_eq!(t.inputs["Base_Normal"].encoding, encoding, "{source}");
+    }
+}
+
 #[test]
 fn hard_surface_animated_glow_reads_the_authored_texture_slots() {
     let table = starbreaker_shadergraph::binding::tables()

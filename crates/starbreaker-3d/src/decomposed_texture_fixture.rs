@@ -7,7 +7,7 @@ fn put32(bytes: &mut [u8], offset: usize, v: u32) {
 fn put16(bytes: &mut [u8], offset: usize, v: u16) {
     bytes[offset..offset + 2].copy_from_slice(&v.to_le_bytes());
 }
-fn synthetic_dds(format: u32, payload: &[u8]) -> Vec<u8> {
+pub(super) fn synthetic_dds(format: u32, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 148];
     bytes[..4].copy_from_slice(b"DDS ");
     for (o, v) in [
