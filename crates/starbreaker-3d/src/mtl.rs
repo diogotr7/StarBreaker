@@ -65,6 +65,8 @@ pub struct PaintVariant {
     pub materials: Option<MtlFile>,
     /// The attached parts that look different from the exported scene.
     pub parts: Vec<PartPaint>,
+    /// The exported scene wears this paint.
+    pub is_equipped: bool,
 }
 
 /// An attached part in one [`PaintVariant`].

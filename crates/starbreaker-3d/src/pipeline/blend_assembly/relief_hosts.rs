@@ -14,7 +14,7 @@ use starbreaker_blend::{IdPropValue, Properties, PtrAlloc};
 
 use super::decal_rules::Role;
 use super::material_source::{IDENTITY, SOURCE, VARIANT};
-use super::scene_materials::{Counted, PaintedSlots, SceneMaterial, SceneMaterials, MATERIAL_MODE};
+use super::scene_materials::{Counted, PaintedSlots, SceneMaterial, SceneMaterials, Unbound, MATERIAL_MODE};
 use super::LinkedMeshInstance;
 
 /// The version of the copy (`RELIEF_POM_HOST_MODE`).
@@ -47,18 +47,22 @@ impl SceneMaterials {
                 match self.materials[&decal].role {
                     Role::Relief => {}
                     Role::HostTinted => {
+                        slots.host_tinted.insert((instance_index, slot_index));
                         self.bindings.count(format!("the add-on binds decal {decal}: it takes the colour of its host"));
+                        slots.unbound.insert((instance_index, slot_index), Unbound::HostColour);
                         continue;
                     }
                     Role::Host | Role::Other => continue,
                 }
                 let Some(host_slot) = slot.host_slot else {
                     self.bindings.count(format!("the exporter draws relief {decal} as a multiply: no host in its object"));
+                    slots.unbound.insert((instance_index, slot_index), Unbound::OtherObject);
                     continue;
                 };
                 let Some(host) = slots.names.get(&(instance_index, host_slot)).cloned() else {
                     let host = instance.material_slots.get(host_slot).map_or("no slot", |slot| &slot.name);
                     self.bindings.count(format!("the add-on binds relief {decal}: its host {host} is not finished"));
+                    slots.unbound.insert((instance_index, slot_index), Unbound::HostNotWritten);
                     continue;
                 };
                 match self.host_copy(ptrs, &decal, &host) {

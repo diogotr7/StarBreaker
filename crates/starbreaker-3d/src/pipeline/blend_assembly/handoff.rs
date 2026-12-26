@@ -15,6 +15,8 @@ const READY_SCHEMA: u32 = 1;
 /// The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on).
 const HOLO_VOLUMES: (&str, u32) = ("holo_volumes", 1);
 const FOG_VOLUMES: (&str, u32) = ("fog_volumes", 1);
+/// In the Realistic mode there is no probe box. `game_match.rs` has the materials of the other mode.
+const ENVIRONMENT_PROBES: (&str, u32) = ("environment_probes", 1);
 const SKIN_MEDIA: (&str, u32) = ("skin_media", 1);
 const GAME_MATCH: (&str, u32) = ("game_match", 1);
 const WORLD: (&str, u32) = ("world", 1);
@@ -33,6 +35,7 @@ pub(super) fn root_properties(
     let cards = holo.map_or(0, |holo| holo.objects.len());
     let has_materials = !materials.is_empty() || cards > 0;
     let passes = [
+        Some(ENVIRONMENT_PROBES),
         Some(FOG_VOLUMES),
         holo.map(|_| HOLO_VOLUMES),
         skin_media.is_finished().then_some(SKIN_MEDIA),

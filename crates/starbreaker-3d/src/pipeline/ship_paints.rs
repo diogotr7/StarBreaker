@@ -382,6 +382,7 @@ impl ShipPainter<'_> {
                     material_path: authored_file
                         .or_else(|| Some(materials.as_ref()?.source_path.as_ref()?.replace('\\', "/"))),
                     parts: gears.chain(parts).collect(),
+                    is_equipped: scene.equipped.is_some_and(|equipped| equipped.eq_ignore_ascii_case(&paint.tag)),
                     subgeometry_tag: paint.tag,
                     palette,
                     materials,

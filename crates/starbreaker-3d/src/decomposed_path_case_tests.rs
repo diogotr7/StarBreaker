@@ -119,3 +119,31 @@ fn a_material_sidecar_names_itself_as_it_is_stored() {
     assert_eq!(path, "Data/test/part_TEX0.materials.json");
     assert_eq!(stored["normalized_export_relative_path"], path);
 }
+
+/// A mesh with a slot past its source `.mtl` gets its sidecar made again, also in an outfit export.
+#[test]
+fn a_sidecar_that_is_made_again_keeps_its_name_on_disk() {
+    let source = crate::test_xml::encode(
+        r#"<Material MtlFlags="256"><SubMaterials><Material Name="own" Shader="Illum"/></SubMaterials></Material>"#,
+    );
+    let fixture = archive_with_extra(vec![(r"Data\Test\part.mtl", source)]);
+    let mut mtl_cache = MtlCache::new();
+    let own = load_mtl_cached(&fixture.p4k, &mut mtl_cache, "Data/Test/part.mtl").unwrap();
+    let mut with_default = (*own).clone();
+    with_default.materials.push(own.materials[0].clone());
+    let existing = on_disk("Data/TEST/part_TEX0.materials.json");
+    let mut sidecar = |materials: &MtlFile, indices: &[u32], reuse: bool| {
+        let mut files = OutputFiles::new();
+        let path = write_material_sidecar(
+            &mut files, &fixture.p4k, &mut PngCache::new(), &mut HashMap::new(), &mut HashMap::new(),
+            &mut RoughnessCache::new(), "Packages/P/palettes.json", "part", "Data/Test/part.cgf", "Data/Test/part.mtl",
+            materials, indices, 0, Some(&existing), &mut mtl_cache, TextureContainer::Png, None, reuse,
+        );
+        let is_written = files.contains_key(&path);
+        (path, is_written)
+    };
+    let name = "Data/TEST/part_TEX0.materials.json".to_string();
+    assert_eq!(sidecar(&own, &[0], true), (name.clone(), false), "named, not made again");
+    assert_eq!(sidecar(&with_default, &[0, 1], true), (name, true));
+    assert_eq!(sidecar(&own, &[0], false), ("Data/Test/part_TEX0.materials.json".to_string(), true), "a full export");
+}

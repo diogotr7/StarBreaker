@@ -7,6 +7,7 @@
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
+//! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
@@ -50,6 +51,7 @@ mod names;
 mod palette;
 pub mod plan;
 mod print;
+mod probe;
 mod python_json;
 mod relief;
 mod skin_medium;
@@ -57,6 +59,7 @@ mod skybox;
 mod support;
 mod surface;
 
+pub use builder::is_set_to as has_setting;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
@@ -67,6 +70,7 @@ pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::DecalSurface;
 pub use palette::Palette;
+pub use probe::{probe_tree, AmbientLight, BoxProbe, FogProbe, ProbeFrame};
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use python_json::{to_compact_python_json, to_python_json};

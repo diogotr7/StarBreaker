@@ -20,6 +20,17 @@ struct Field {
     size: usize,
     /// The DNA type name, `"*"` for every pointer.
     kind: &'static str,
+    /// A pointer to a block of pointers (`T **`).
+    to_addresses: bool,
+}
+
+/// A pointer in a struct, also inside a nested one.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PointerField {
+    pub(crate) offset: usize,
+    pub(crate) name: &'static str,
+    /// It points at a block of pointers.
+    pub(crate) to_addresses: bool,
 }
 
 /// The layout of one DNA struct.
@@ -40,7 +51,29 @@ pub fn layout(name: &str) -> &'static StructLayout {
     LAYOUTS.get(name).unwrap_or_else(|| panic!("no DNA struct {name}"))
 }
 
+/// The layout with this struct number.
+pub(crate) fn layout_at(sdna_index: u32) -> Option<&'static StructLayout> {
+    LAYOUTS.values().find(|layout| layout.sdna_index == sdna_index)
+}
+
 impl StructLayout {
+    /// Every pointer of the struct, in no order.
+    pub(crate) fn pointers(&self) -> Vec<PointerField> {
+        let mut out = Vec::new();
+        for (&name, field) in &self.fields {
+            if field.kind == "*" {
+                let elements = (field.offset..field.offset + field.size).step_by(8);
+                out.extend(elements.map(|offset| PointerField { offset, name, to_addresses: field.to_addresses }));
+            } else if let Some(nested) = LAYOUTS.get(field.kind) {
+                let inner = nested.pointers();
+                for element in (field.offset..field.offset + field.size).step_by(nested.size) {
+                    out.extend(inner.iter().map(|pointer| PointerField { offset: element + pointer.offset, ..*pointer }));
+                }
+            }
+        }
+        out
+    }
+
     fn field(&self, path: &str) -> Field {
         let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
         let (head, element) = match head.strip_suffix(']').and_then(|h| h.split_once('[')) {
@@ -225,7 +258,7 @@ fn parse(dna: &'static [u8]) -> Option<FxHashMap<&'static str, StructLayout>> {
             let count: usize = dims.split(['[', ']']).filter_map(|n| n.parse::<usize>().ok()).product();
             let size = count * if pointer { 8 } else { *sizes.get(field_type)? };
             let kind = if pointer { "*" } else { types.get(field_type)? };
-            fields.insert(name.trim_start_matches(['*', '(']), Field { offset, size, kind });
+            fields.insert(name.trim_start_matches(['*', '(']), Field { offset, size, kind, to_addresses: raw.starts_with("**") });
             offset += size;
         }
         let name = *types.get(type_index)?;

@@ -52,6 +52,7 @@ fn family() -> (MtlFile, crate::mtl::PaintVariant) {
         material_path: paint.source_path.clone(),
         materials: Some(paint),
         parts: Vec::new(),
+        is_equipped: false,
     };
     (default, variant)
 }

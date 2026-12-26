@@ -31,7 +31,7 @@ fn sky(strength: Value) -> Value {
 
 /// The marks of a file in which the add-on has no pass to do that the exporter can do.
 pub(super) fn every_pass() -> Value {
-    json!({"fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
+    json!({"environment_probes": 1, "fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
 }
 
 pub(super) fn passes(bytes: &[u8]) -> Value {
@@ -52,7 +52,7 @@ fn scene_world(bytes: &[u8]) -> String {
 }
 
 /// The number property with this name.
-fn number(bytes: &[u8], name: &str) -> Option<i32> {
+pub(super) fn number(bytes: &[u8], name: &str) -> Option<i32> {
     let blend = BlendFile::parse(bytes).unwrap();
     let properties = blend.blocks().filter(|block| block.sdna == SDNA_IDX_IDPROPERTY);
     let mut found = properties.filter(|property| cstr(property.data, layout("IDProperty").offset("name"), 64) == name);
@@ -130,6 +130,13 @@ fn glowing_panel(width: f32, change: impl Fn(&mut Vec<ExportedFile>)) -> Vec<u8>
 
 /// As [`glowing_panel`], for a panel with these slots. Its faces are in the first one.
 fn glowing_panel_of(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f32, change: impl Fn(&mut Vec<ExportedFile>)) -> Vec<u8> {
+    let (mut files, panel) = glowing_panel_files(records, slots, width);
+    change(&mut files);
+    write_scene_of(&PackageFiles::new(&files, None, None, None), &[panel])
+}
+
+/// The files of the package of [`glowing_panel_of`], and the panel.
+pub(super) fn glowing_panel_files(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f32) -> (Vec<ExportedFile>, LinkedMeshInstance) {
     let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
     graph["outputs"]["emission"] = json!({"op": "colour", "output": "color"});
     let mut files = package_files(&graph.to_string(), records);
@@ -152,8 +159,7 @@ fn glowing_panel_of(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f
     let mesh_name = mesh_object_refs_from_blend_bytes(&asset)[0].mesh_name.clone();
     let panel = LinkedMeshInstance { mesh_name, ..instance(slots) };
     files.push(file(&panel.mesh_asset, asset));
-    change(&mut files);
-    write_scene_of(&PackageFiles::new(&files, None, None, None), &[panel])
+    (files, panel)
 }
 
 /// `NONE` of Cycles is 0. A material with `AUTO` has no setting.
@@ -189,6 +195,25 @@ fn a_relief_on_a_glow_has_the_sampling_of_its_own_faces() {
         assert!(!is_sampled("seat:hull"), "it has no faces");
         assert_eq!(passes(&bytes), every_pass());
     }
+}
+
+/// The other paint has a glow of its own, which no slot shows: the add-on samples it at a paint change.
+#[test]
+fn a_glow_of_another_paint_is_not_judged_by_the_faces_that_it_does_not_have() {
+    const PAINTED: &str = "Data/Objects/seat_red.materials.json";
+    let bytes = glowing_panel(0.1, |files| {
+        let hull = json!({"palette_id": null, "mesh_asset": "Data/Objects/hull.blend"});
+        files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
+        let red = json!({"palette_id": "palette/red", "display_name": null, "equipped": false, "exterior_material_sidecar": PAINTED, "parts": []});
+        files.extend([
+            file("Packages/Seat/scene.json", json!({"root_entity": hull}).to_string()),
+            file("Packages/Seat/paints.json", json!({"version": 1, "paint_variants": [red]}).to_string()),
+            file(PAINTED, json!({"normalized_export_relative_path": PAINTED, "submaterials": [record("red leather", 1)]}).to_string()),
+        ]);
+    });
+    assert_eq!(super::tests_scene_materials::finished(&bytes), ["seat:leather", "seat:red leather"]);
+    assert_eq!(number(&bytes, "emission_sampling"), None);
+    assert_eq!(passes(&bytes), every_pass());
 }
 
 #[test]

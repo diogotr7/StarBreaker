@@ -645,7 +645,7 @@ So each kind of record has a path. A slot stays for the add-on only when its dat
 that the record names is not in the export, a graph that the exporter refuses, a value that is no number, a record
 with no name, key or cause, or a screen whose UI only another object with the same mesh has.
 A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
-mode changes.
+mode or the paint changes. A material that only another paint shows has no such setting yet (WOR-3853).
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
@@ -666,7 +666,7 @@ cases in `crates/starbreaker-3d/tests/fixtures/palette_resolution.json` test bot
 The colours of a palette are in one node group, `StarBreaker Palette <package> <scope>`, which all materials of
 that palette read. The scope is in `starbreaker_palette_scope_map` on the package root, by palette ID.
 `starbreaker_palette_signature` on the group is `palette_group_v<n>:<SHA-256 of the palette record>`; the add-on
-makes the group again when it differs. A paint change builds all slots in the add-on.
+makes the group again when it differs. A paint change sets the slots from the table of paints below.
 
 The exporter also makes the scene content of closing passes of the add-on (WOR-3712, WOR-3846), and marks each
 finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volumes": 1, ...}`):
@@ -674,6 +674,8 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
 - **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record that
   the add-on would build, with the volume material of the Realistic lighting mode. The package root has
   `starbreaker_fog_volume_report`. The add-on makes the fog again when the lighting mode changes.
+- **Environment probes** (`environment_probes`, WOR-3857): always marked, because the Realistic lighting mode has no
+  probe boxes. The materials of the Game match lighting mode are in the file, see below.
 - **Radar holograms:** `holo_<helper_name>` under the empty of the helper, for each `Sphere3D` binding, with the
   material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
   sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the
@@ -686,6 +688,22 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
   (`emission_sampling` `NONE`). An object whose UI shows only from the pilot's seat has
   `starbreaker_ui_pilot_view_only`. No mark when the exporter cannot read the texture or the faces of a glow.
   The add-on does the pass again after a pass that it needs and that is not finished (`needs` in `PACKAGE_PASSES`).
+
+Materials of the Game match lighting mode (WOR-3857). No object uses them in the state of the file; the package root
+keeps them in it with two custom properties:
+
+- `starbreaker_game_match_materials`: a JSON text, `{"environment_probes": [[<id>, <number>], ...], "fog_volumes":
+  [[<id>, <number>], ...], "schema": 1}`. The ID is that of the add-on's object (`starbreaker_env_probe_id`,
+  `starbreaker_fog_volume_id`): `<index of the interior>:<entity_id, or name>`. The probes are in the engine's order.
+  A fog volume that no probe reaches is not in the list: its material is the same in both modes.
+- `starbreaker_game_match_registry`: a group, number as text -> pointer to the material.
+
+`SB Env Probe Fill <name>` is the material of a probe's box, `SB Fog Volume <name>.001` the fog with the light of the
+probes. Their images are packed in the file: half-float EXR, `Linear Rec.709`, `SB Env Probe <cube> probe_axes
+<diffuse|specular|fog>`, with the source, the convention, the kind and the size in `starbreaker_env_probe_source`, by
+which the add-on finds them. The materials hold places in the world, so they are right only while each interior
+is where the exporter put it. When one cube cannot be read, or the place of one interior is not known, the file has
+neither property and the add-on makes all of these materials.
 
 What a relief decal adds (WOR-3845). A relief decal (`_mesh_decal_pom_is_control_only` in the add-on) has no
 colour of its own:
@@ -2053,6 +2071,8 @@ has no `paints.json`.
 - `palette_id`: `palette/` and the tag in lower case, without `Paint_`. It is in
   `palettes.json` when the entry or, failing that, the ship has a palette.
 - `display_name`: the localized name of the paint item, or `null`.
+- `equipped` (additive): `true` in the row of the paint that `scene.json` and `scene.blend` show. No row has
+  it when the ship wears its own look.
 - `exterior_material_sidecar`: the material file of the hull. `null` when the hull keeps
   the file of `scene.json`. A paint without a file of its own names the ship's own file
   here when the equipped paint brought another one to the scene.
@@ -2062,6 +2082,26 @@ has no `paints.json`.
   `palette_id`. `material_sidecar` `null`: the part keeps its file from `scene.json`.
   `palette_id` `null`: the part draws with the `DefaultPalette` of its file. A part that is
   in no row looks as in `scene.json`.
+
+### Paint Table
+
+`scene.blend` has the finished materials of every paint, and a table that names the material of each slot
+(`pipeline/blend_assembly/paint_table.rs`, WOR-3853). The add-on changes the paint with it; the format is in the module doc of
+`blender_addon/starbreaker_addon/runtime/paint_table.py`. All of it is additive:
+
+- On the package root: `starbreaker_paints`, `starbreaker_paint_registry` and `starbreaker_active_paint`. Paint 0 is the
+  look of the export. Its ID is the palette of the root entity, else the ID of the equipped row, else `as_exported`.
+- On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
+  that the exporter cannot finish, or a decal that takes the colour of its host: the add-on builds it at a paint change.
+  An object with no row looks the same in each paint.
+- A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
+  the export in every paint: a part in no row, and each object of `interiors`. That holds too for an object with no
+  palette whose file has no `DefaultPalette`: it does not take the palette of the new paint. A copy of a relief decal
+  changes with its host.
+- On each object of the hull and of `children`: `starbreaker_scene_child`, its index in `children` of `scene.json`, or -1
+  for the hull.
+
+A package whose paints change no object has no table.
 
 ## Shader Graphs
 
@@ -3273,7 +3313,9 @@ request's, not stored: the record does not name it.
   again, so `scene.json` keeps the outfit it was made with. One exception: the
   tint palettes of new pieces are added to the package's `palettes.json`
   (records already there stay as they are), as the pieces' `palette_id` names
-  them (WOR-1915).
+  them (WOR-1915). The other files that a swap adds to the package are the
+  finished materials of its items (`item_<mesh>_<hash>.blend`, "Finished
+  materials of an outfit" below, WOR-3856).
   The add-on applies the `outfit` of the result (`character/armour_scene.py`:
   items by `mesh_asset`, new bones, zones, covered objects). A swap to a piece that is not
   in the export root adds files only; no file that exists changes but
@@ -3282,7 +3324,7 @@ request's, not stored: the record does not name it.
   mesh, material sidecar and the shader graphs and textures each sidecar
   names), the swap skips the export pass and computes only the `outfit` block,
   from the rig's skeleton and the existing files (`character::outfit_change`,
-  WOR-1984): the same result, in about 3 s against 10-11 s for a swap that
+  WOR-1984), with the finished materials of its items: the same result, in about 3 s against 10-11 s for a swap that
   exports (dev-profile CLI, `--texture-mip 4`, LIVE data). The block then names each file by
   its path on disk.
 - `--outfit`: the `--wear` list is the whole outfit. An existing package is
@@ -3429,7 +3471,10 @@ time (`cli/src/character_serve.rs`).
   options, or an outfit change whose assets are all in the export root (the
   fast path above). Any other request (a new package, a piece whose files
   are not there yet) fails with the code `needs_export` and writes no package
-  file; the caller runs `character build` with the same arguments. An export
+  file. An outfit change that it answers writes what a swap adds to the package
+  (the materials files of the items, new rows of `palettes.json`), under the
+  lock of the export root and after the record is checked again. On
+  `needs_export` the caller runs `character build` with the same arguments. An export
   in the `serve` process could not be cancelled, and a `character build`
   process can be.
 
@@ -3593,6 +3638,35 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide, and the head item meshes that the worn head wear does not draw (below) |
 | `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). When several worn parts have a bone of one name at different places (a port helper of the undersuit and of the core over it), the part deepest in the item tree gives it, as the engine finds a port's helper on the item that owns the port (WOR-2119). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks, and puts a bone it has at another rest at this one. |
+
+**Finished materials of an outfit** (WOR-3856, `pipeline::blend_assembly::item_materials`).
+A swap writes no `scene.blend`, so the materials of its items are in small files
+of their own. Each `pieces[]`, `rigid[]` and `loadout[]` entry whose object is in
+the package has `finished`:
+
+| Field | Meaning |
+|---|---|
+| `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
+| `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. `null`: the add-on builds the slot |
+| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_colour`: the material is there, and the decal takes the colour of its host. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it |
+| `skin` | A material of the item scatters light by random walk (it is part of the skin medium). `null`: a slot in `left` can change the answer |
+
+`outfit.finished` is `{schema, palette_scope, palette_scopes}`: the version of
+these fields (1), and the scope that the materials of one palette share, as the
+package root of `scene.blend` has them (`starbreaker_palette_scope`,
+`starbreaker_palette_scope_map`). Without `outfit.finished` (an older exporter,
+or a character whose materials the exporter cannot finish) the add-on builds
+each material. The body has no `finished`: it never leaves the scene.
+
+The materials are planned for the whole character, by the rules of `scene.blend`,
+and against the slots of the mesh files on disk. So a swap gives the files that a
+new package in that outfit has. The name of a material can differ from the name
+that the same surface has in `scene.blend` or in another outfit (a hash after it):
+find it by its name in its own file. Files of earlier outfits stay in the package.
+
+A glow in these files has the emission sampling of the Realistic lighting mode, and the result does not
+say when the exporter could not read the texture or the faces of one. So the add-on does the
+`game_match` pass after each swap.
 
 - `object` is the name of the part's object in the package (`children[].entity_name`).
   A rigid item that is not armour (a carried item) is `<class>@<port>`: the same

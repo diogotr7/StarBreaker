@@ -19,6 +19,7 @@ pub mod action;
 pub mod armature;
 pub mod constraint;
 pub mod custom_normals;
+pub mod datablock_file;
 pub mod dna;
 pub mod node_tree;
 pub mod reader;

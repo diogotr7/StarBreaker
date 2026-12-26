@@ -56,9 +56,9 @@ pub(crate) struct DecomposedInput {
     pub landing: Option<serde_json::Value>,
     /// Longest side of the vehicle in metres (see `pipeline::vehicle::query_vehicle_length`); vehicles only.
     pub vehicle_length: Option<f32>,
-    /// `root_entity.character.controls`; characters only. The writer of `scene.blend` reads it, and
-    /// `character::package` adds the rest of `character` to the finished export.
-    pub character_controls: Option<serde_json::Value>,
+    /// What the writer of `scene.blend` reads of `root_entity.character` (`controls`, `outfit`);
+    /// characters only. `character::package` adds the rest to the finished export.
+    pub character: Option<serde_json::Value>,
 }
 
 /// The files already in the export folder that this export may reuse:
@@ -1486,6 +1486,7 @@ pub(crate) fn write_decomposed_export(
             "subgeometry_tag": variant.subgeometry_tag,
             "palette_id": palette_id,
             "display_name": variant.display_name,
+            "equipped": variant.is_equipped,
             "exterior_material_sidecar": hull_sidecar,
             "parts": rows
                 .into_iter()
@@ -2336,8 +2337,8 @@ pub(crate) fn write_decomposed_export(
     if let Some(landing) = &input.landing {
         scene_manifest["root_entity"]["landing"] = landing.clone();
     }
-    if let Some(controls) = &input.character_controls {
-        scene_manifest["root_entity"]["character"] = serde_json::json!({ "controls": controls });
+    if let Some(character) = &input.character {
+        scene_manifest["root_entity"]["character"] = character.clone();
     }
     for child in scene_manifest["children"].as_array_mut().expect("children array") {
         let name = child["entity_name"].as_str().expect("child name").to_owned();
@@ -2967,14 +2968,13 @@ fn write_material_sidecar_with(
     // `insert_canonical` gives it its own path.
     let past_source = load_mtl_cached(p4k, mtl_cache, &source_material_path)
         .is_some_and(|source| sidecar_original_indices.iter().any(|&i| i as usize >= source.materials.len()));
+    let on_disk = existing_asset(existing_asset_paths, &relative_path).filter(|_| reuse_existing);
     let reusable = if past_source {
         None
     } else if files.contains_key(&relative_path) {
         Some(relative_path.clone())
-    } else if reuse_existing {
-        existing_asset(existing_asset_paths, &relative_path)
     } else {
-        None
+        on_disk.clone()
     };
     if let Some(path) = reusable {
         files.material_sidecar_sources.insert(path.clone(), source_material_path);
@@ -3015,7 +3015,8 @@ fn write_material_sidecar_with(
         add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
         shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
     }
-    insert_material_sidecar(files, relative_path, source_material_path, value)
+    // One made again takes the name that it has on disk: in another case it would be a second file.
+    insert_material_sidecar(files, on_disk.unwrap_or(relative_path), source_material_path, value)
 }
 
 fn insert_material_sidecar(
@@ -4953,6 +4954,11 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
 /// Encode interleaved float RGB as a lossless, byte-stable EXR; `half` stores
 /// 16-bit floats (lossless for a BC6H source, which decodes from halves).
 pub(crate) fn float_rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half: bool) -> Option<Vec<u8>> {
+    rgb_to_exr(width, height, float_rgb, half, exr::prelude::Encoding::FAST_LOSSLESS)
+}
+
+/// [`float_rgb_to_exr`] with a compression of its own.
+pub(crate) fn rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half: bool, encoding: exr::prelude::Encoding) -> Option<Vec<u8>> {
     // Build EXR image from float RGB data using the exr crate API.
     use exr::prelude::*;
     use std::io::Cursor;
@@ -4985,7 +4991,7 @@ pub(crate) fn float_rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half:
     let layer = Layer::new(
         Vec2(width as usize, height as usize),
         LayerAttributes::default(),
-        Encoding::FAST_LOSSLESS,
+        encoding,
         channels,
     );
 
@@ -8605,6 +8611,7 @@ mod tests {
             material_path: None,
             materials: None,
             parts: Vec::new(),
+            is_equipped: false,
         };
 
         let palette_id = register_paint_variant_palette(&mut records, &variant)
@@ -10155,7 +10162,7 @@ mod holo_card;
 mod record_key;
 
 #[path = "decomposed_env_probes.rs"]
-mod env_probes;
+pub(crate) mod env_probes;
 
 #[path = "decomposed_projector_texture.rs"]
 mod projector_texture;

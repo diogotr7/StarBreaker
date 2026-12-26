@@ -4,6 +4,8 @@
 //! writes them after the materials are known, without those that no material uses: the
 //! tree of a hologram card has copies of its groups (`card.rs`), and so has a relief decal (`group_copy.rs`).
 
+use std::collections::VecDeque;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError};
@@ -217,6 +219,22 @@ impl Library {
         self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, kind, fake_user: false, packed })
     }
 
+    /// Add an image whose file is in the `.blend` file and that no graph reads. Gives its address.
+    /// The caller calls [`Library::use_tree`] with each tree that reads it.
+    pub fn add_packed_image(
+        &mut self, ptrs: &mut PtrAlloc, name: &str, file: Vec<u8>, color_space: &'static str, properties: Vec<(String, IdPropValue)>,
+    ) -> u64 {
+        let packed = Some(PackedFile { ptrs: std::array::from_fn(|_| ptrs.alloc()), bytes: file });
+        let properties = allocate_idprop_blocks(ptrs, properties);
+        let name = free_name(name, |name| self.images.iter().any(|image| image.name == name));
+        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, kind: ImageKind::Color, fake_user: false, packed })
+    }
+
+    /// Write what `tree` reads: it is the finished tree of a material that this crate did not finish.
+    pub fn use_tree(&mut self, tree: &NodeTree) {
+        self.mark_used(tree);
+    }
+
     /// Give the image its addresses.
     fn push_image(&mut self, ptrs: &mut PtrAlloc, image: Image) -> u64 {
         let ptr = ptrs.alloc();
@@ -229,6 +247,29 @@ impl Library {
     pub fn write(&self, out: &mut Vec<u8>) -> Result<(), NodeTreeError> {
         self.images().for_each(|image| image.write(out));
         self.groups().try_for_each(|group| group.write(out))
+    }
+
+    /// Write the groups and images that `trees` use, as [`write`](Self::write). Their order comes
+    /// from the trees alone, not from the other materials of the library.
+    pub fn write_used_by<'t>(&self, out: &mut Vec<u8>, trees: impl IntoIterator<Item = &'t NodeTree>) -> Result<(), NodeTreeError> {
+        let (mut seen, mut images, mut groups) = (FxHashSet::default(), Vec::new(), Vec::new());
+        let mut todo: VecDeque<&NodeTree> = trees.into_iter().collect();
+        while let Some(tree) = todo.pop_front() {
+            for ptr in tree.nodes().iter().map(|node| node.id_ptr).filter(|&ptr| ptr != 0) {
+                if !seen.insert(ptr) {
+                    continue;
+                }
+                match self.with_ptr(ptr) {
+                    Some(group) => {
+                        groups.push(&self.groups[group]);
+                        todo.push_back(&self.groups[group].tree);
+                    }
+                    None => images.extend(self.images.iter().find(|image| image.ptr == ptr)),
+                }
+            }
+        }
+        images.into_iter().for_each(|image| image.write(out));
+        groups.into_iter().try_for_each(|group| group.write(out))
     }
 }
 

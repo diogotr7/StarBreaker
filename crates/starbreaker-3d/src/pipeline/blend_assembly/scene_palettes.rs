@@ -45,27 +45,32 @@ impl Palettes {
     /// The palette of a surface that asks for `request`, on a ship with the paint `paint`.
     /// `None`: the package has no palette for it.
     pub(super) fn resolve(&self, request: Option<&str>, paint: Option<&str>) -> Option<&str> {
-        for request in [request, paint].into_iter().flatten().filter(|id| !id.is_empty()) {
-            for candidate in candidates(request) {
-                let exact = self.find(&candidate).filter(|(_, record)| candidate == request || !is_exact_id_only(record));
-                if let Some((id, _)) = exact {
-                    return Some(id);
-                }
-                if let Some(alias) = self.similar(&candidate) {
-                    return Some(alias);
-                }
-            }
-        }
-        self.default()
+        [request, paint].into_iter().flatten().find_map(|request| self.named(request)).or_else(|| self.default())
+    }
+
+    /// As [`Self::resolve`], on a ship whose paint has no palette: the one that the ship has in the
+    /// export belongs to another paint.
+    pub(super) fn resolve_with_no_paint(&self, request: Option<&str>) -> Option<&str> {
+        request.and_then(|request| self.named(request)).or_else(|| self.no_palette())
+    }
+
+    fn named(&self, request: &str) -> Option<&str> {
+        let candidates = candidates(request).into_iter().filter(|_| !request.is_empty());
+        candidates.into_iter().find_map(|candidate| {
+            let exact = self.find(&candidate).filter(|(_, record)| candidate == request || !is_exact_id_only(record));
+            exact.map(|(id, _)| id).or_else(|| self.similar(&candidate))
+        })
     }
 
     /// The ship's own palette, else the game's palette for "no palette" (`default_palette_id`).
     fn default(&self) -> Option<&str> {
         let own = self.equipped().and_then(|id| self.find(id)).filter(|(_, record)| !is_exact_id_only(record));
-        own.map(|(id, _)| id).or_else(|| {
-            let default = self.records.iter().find(|(_, record)| role(record) == Some(NO_PALETTE_ROLE));
-            default.map(|(id, _)| &**id)
-        })
+        own.map(|(id, _)| id).or_else(|| self.no_palette())
+    }
+
+    fn no_palette(&self) -> Option<&str> {
+        let default = self.records.iter().find(|(_, record)| role(record) == Some(NO_PALETTE_ROLE));
+        default.map(|(id, _)| &**id)
     }
 
     /// The palette whose name is most similar to `candidate` (`_resolve_palette_alias`).

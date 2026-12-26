@@ -311,6 +311,10 @@ pub enum ExportedFileKind {
     /// Its name is a hash of what it holds, so it is shared like a mesh or a
     /// texture. The graph index (`index.json`) is a manifest.
     ShaderGraph,
+    /// The finished materials of one part of a character's outfit
+    /// (`Packages/<name>/item_<mesh>_<hash>.blend`). Its name is a hash of its
+    /// bytes. It is of its package, so it is no shared asset.
+    ItemMaterials,
 }
 
 impl ExportedFileKind {
@@ -712,7 +716,7 @@ where
         physics_grid: None,
         landing: None,
         vehicle_length: None,
-        character_controls: None,
+        character: None,
     };
 
     write_decomposed_export_blend(

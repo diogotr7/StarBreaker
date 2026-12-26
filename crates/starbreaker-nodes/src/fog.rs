@@ -1,15 +1,16 @@
 //! The material of a fog volume: [`fog_tree`], the port of `_fog_material` in the add-on's
-//! `importer/fog_volumes.py` for the Realistic lighting mode. The add-on's
-//! `fog_volume_utils.py` has the engine's rule for the density.
+//! `importer/fog_volumes.py`. The add-on's `fog_volume_utils.py` has the engine's rule for the
+//! density.
 //!
-//! In Game match the fog also has the light of the environment probes. The add-on makes the
-//! fog again when the mode changes.
+//! In the Game match lighting mode the fog also has the light of the environment probes
+//! ([`crate::probe`]).
 
 use starbreaker_blend::node_tree::{NodeTree, SocketRef, SocketValue, NODE_DO_OUTPUT};
 use starbreaker_blend::PtrAlloc;
 
 use crate::builder::{Builder, Constant, Setting};
 use crate::layout::arrange;
+use crate::probe::{fog_ambient, tint, AmbientLight, FogProbe};
 
 /// The shape of a fog volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,25 +30,34 @@ pub struct FogMedium {
 }
 
 /// A Principled Volume of `color`. The density is
-/// `noise_offset * density * max(soft edge - offset, 0)`.
-pub fn fog_tree(ptrs: &mut PtrAlloc, shape: FogShape, color: [f64; 3], medium: &FogMedium) -> NodeTree {
+/// `noise_offset * density * max(soft edge - offset, 0)`. With `probes` (Game match) it also sends
+/// out their light, which the lights in `ambient` scale.
+pub fn fog_tree(
+    ptrs: &mut PtrAlloc, shape: FogShape, color: [f64; 3], medium: &FogMedium, probes: &[FogProbe], ambient: &[AmbientLight],
+) -> NodeTree {
     let mut tree = NodeTree::default();
     let mut fog = Fog(Builder { ptrs, tree: &mut tree });
     let volume = fog.0.add("ShaderNodeVolumePrincipled");
     let [r, g, b] = color.map(|value| value as f32);
-    let color = fog.0.input(volume, "Color");
-    fog.0.tree.set_input(color, SocketValue::Color([r, g, b, 1.0])).expect("the colour of a volume");
+    let color_input = fog.0.input(volume, "Color");
+    fog.0.tree.set_input(color_input, SocketValue::Color([r, g, b, 1.0])).expect("the colour of a volume");
     let density = fog.0.input(volume, "Density");
     let scale = medium.noise_offset * medium.density;
-    match medium.inv_soft_edge {
-        None => fog.0.set_input(density, Constant::Float((scale * (1.0 - medium.offset)).max(0.0))),
+    let value = match medium.inv_soft_edge {
+        None => Operand::Number((scale * (1.0 - medium.offset)).max(0.0)),
         Some(inv_soft_edge) => {
             let soft = fog.soft_edge(shape, inv_soft_edge);
             let above = fog.math("SUBTRACT", soft, medium.offset);
             let above = fog.math("MAXIMUM", above, 0.0);
-            let value = fog.math("MULTIPLY", above, scale);
-            fog.0.link(value, density);
+            fog.math("MULTIPLY", above, scale).into()
         }
+    };
+    fog.feed(density, value);
+    if let Some(light) = fog_ambient(fog.builder(), probes, ambient) {
+        let light = tint(fog.builder(), light, color);
+        let [emission, strength] = ["Emission Color", "Emission Strength"].map(|name| fog.0.input(volume, name));
+        fog.0.link(light, emission);
+        fog.feed(strength, value);
     }
     let output = fog.0.add("ShaderNodeOutputMaterial");
     fog.0.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
@@ -57,6 +67,7 @@ pub fn fog_tree(ptrs: &mut PtrAlloc, shape: FogShape, color: [f64; 3], medium: &
     tree
 }
 
+#[derive(Clone, Copy)]
 enum Operand {
     Socket(SocketRef),
     Number(f64),
@@ -78,15 +89,23 @@ impl From<f64> for Operand {
 struct Fog<'a>(Builder<'a>);
 
 impl Fog<'_> {
+    fn builder(&mut self) -> Builder<'_> {
+        Builder { ptrs: self.0.ptrs, tree: self.0.tree }
+    }
+
+    fn feed(&mut self, to: SocketRef, operand: Operand) {
+        match operand {
+            Operand::Socket(from) => self.0.link(from, to),
+            Operand::Number(value) => self.0.set_input(to, Constant::Float(value)),
+        }
+    }
+
     fn math_node(&mut self, operation: &str, a: impl Into<Operand>, b: impl Into<Operand>) -> usize {
         let node = self.0.add("ShaderNodeMath");
         self.0.set(node, "operation", Setting::Text(operation));
         self.0.use_sockets(node, &[0, 1], &[0]);
         for (index, operand) in [a.into(), b.into()].into_iter().enumerate() {
-            match operand {
-                Operand::Socket(from) => self.0.link(from, (node, index)),
-                Operand::Number(value) => self.0.set_input((node, index), Constant::Float(value)),
-            }
+            self.feed((node, index), operand);
         }
         node
     }
@@ -139,7 +158,7 @@ mod tests {
 
     fn tree(shape: FogShape, inv_soft_edge: Option<f64>) -> NodeTree {
         let medium = FogMedium { density: 0.1, offset: 0.25, inv_soft_edge, noise_offset: 0.5 };
-        fog_tree(&mut PtrAlloc::new(0x1000), shape, [0.25, 0.5, 1.0], &medium)
+        fog_tree(&mut PtrAlloc::new(0x1000), shape, [0.25, 0.5, 1.0], &medium, &[], &[])
     }
 
     /// The value of an output of the tree at a point, by the operations of the nodes.

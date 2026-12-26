@@ -1753,7 +1753,7 @@ pub fn write_decomposed_export_blend(
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
         .collect();
-    let scene_blend_bytes = create_scene_blend_package_with_instances_and_decal_offsets(
+    let (scene_blend_bytes, scene_materials) = create_scene_blend_and_materials(
         &scene_package_name,
         &scene_entity_name,
         &scene_mesh_instances,
@@ -1777,11 +1777,16 @@ pub fn write_decomposed_export_blend(
     log::info!("[blend-debug] First 20 bytes of compressed: {:?}", &compressed_scene[..20.min(compressed_scene.len())]);
     log::info!("[timing][blend] scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
+
+    let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, &mut manifest_files)?;
+    log::info!("[timing][blend] item_materials: {:.2}s", phase_start.elapsed().as_secs_f32());
+    phase_start = Instant::now();
     
     // Combine blend mesh files with other files (NOT including base_export.scene.blend)
     let mut all_files = blend_files;
     all_files.extend(manifest_files);
     all_files.extend(other_files);
+    all_files.extend(item_files);
     
     // Determine package_name from first mesh if available
     let package_name = format!("Packages/{scene_package_name}");
@@ -4116,7 +4121,29 @@ fn create_scene_blend_package_with_instances(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_scene_blend_package_with_instances_and_decal_offsets(
+    package_name: &str,
+    root_entity_name: &str,
+    mesh_instances_input: &[LinkedMeshInstance],
+    lights: &[ExtractedLight],
+    light_projector_texture_map: &HashMap<String, String>,
+    decal_mesh_refs: &HashSet<(String, String)>,
+    custom_normal_mesh_refs: &HashSet<(String, String)>,
+    hull_decal_lift: f64,
+    rig: Option<&SceneRig<'_>>,
+    package_files: Option<&package_files::PackageFiles<'_>>,
+) -> Result<Vec<u8>, Error> {
+    let scene = create_scene_blend_and_materials(
+        package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
+        custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
+    );
+    scene.map(|(bytes, _)| bytes)
+}
+
+/// The bytes of `scene.blend`, and its finished materials.
+#[allow(clippy::too_many_arguments)]
+fn create_scene_blend_and_materials(
     package_name: &str,
     root_entity_name: &str,
     mesh_instances_input: &[LinkedMeshInstance],
@@ -4130,7 +4157,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(Vec<u8>, scene_materials::SceneMaterials), Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
     let mut light_source_names = HashMap::new();
@@ -4161,6 +4188,13 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         .as_ref()
         .map(|package| scene_materials::SceneMaterials::plan(&mut ptrs, package, mesh_instances_input))
         .unwrap_or_default();
+    // Before the other paints: no slot shows their glows yet. The add-on samples them at a paint change.
+    let glows_sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
+    let paint_table = package
+        .as_ref()
+        .map(|package| paint_table::PaintTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
+        .unwrap_or_default();
+    let scene_places = package.as_ref().map(|package| paint_table::scene_places(&package.scene)).unwrap_or_default();
     // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
@@ -4176,6 +4210,21 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         });
         slot_material_ptrs.push(slots.collect());
     }
+    // The materials of the paints that the ship does not have in the export.
+    for name in paint_table.materials() {
+        scene_material_blocks.entry(name.clone()).or_insert_with(|| {
+            let material_ptr = ptrs.alloc();
+            scene_material_order.push((material_ptr, name.clone()));
+            material_ptr
+        });
+    }
+    let mesh_object_properties = |idx: usize| {
+        let instance = &mesh_instances_input[idx];
+        let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);
+        properties.extend(paint_table::place_property(&scene_places, instance));
+        properties.extend(paint_table.object_properties(idx));
+        properties
+    };
     let base_ptr = ptrs.alloc();
     let root_collection_ptr = ptrs.alloc();
     let root_collection_object_ptr = ptrs.alloc();
@@ -4327,7 +4376,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let local_object_ptr = preallocated_local_object_ptrs[idx];
         let local_object_mat_ptr = ptrs.alloc();
         let local_object_matbits_ptr = ptrs.alloc();
-        let local_object_idprops = allocate_idprop_blocks(&mut ptrs, local_mesh_properties(package_name, instance, hull_decal_lift));
+        let local_object_idprops = allocate_idprop_blocks(&mut ptrs, mesh_object_properties(idx));
         parts.place(instance, anchor_ptr);
         let node_of_part = |id: usize, name: &str| {
             source_node_ptrs_by_scene_instance
@@ -4500,8 +4549,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         modifiers.skin_medium = skin_media.modifier(entry);
         if let Some(host) = skin_media.host_of(entry) {
             let (_, _, _, idx, idprops, _, _) = &mut local_mesh_object_entries[entry];
-            let instance = &mesh_instances_input[*idx];
-            let mut props = local_mesh_properties(package_name, instance, hull_decal_lift);
+            let mut props = mesh_object_properties(*idx);
             props.push((skin_media::HOST_PROPERTY.to_string(), IdPropValue::String(host.to_string())));
             *idprops = allocate_idprop_blocks(&mut ptrs, props);
         }
@@ -4560,12 +4608,11 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let world = package.as_ref().map(|package| scene_world::SceneWorld::plan(&mut ptrs, package));
     let mut root_properties = package_root_properties(package_name);
     if let Some(world) = &world {
-        let sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
-        let sampled = sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        let sampled = glows_sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
         root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled));
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
-    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
+    root_properties.extend(paint_table.root_properties(&scene_material_order)?);
 
     // Allocate pointers for light instances
     let mut light_instances = Vec::new();
@@ -4688,13 +4735,13 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     );
 
     // Build addon-style package and entity root empties at origin.
-    let package_root_data = build_empty_object_with_properties(
+    let mut package_root_data = build_empty_object_with_properties(
         &format!("StarBreaker {package_name}"),
         [0.0, 0.0, 0.0],  // position
         [1.0, 0.0, 0.0, 0.0],  // quaternion
         [1.0, 1.0, 1.0],  // scale
         0,
-        package_root_idprops.as_ref().map(|props| props.root_ptr).unwrap_or(0),
+        0,
     );
     let entity_root_data = build_empty_object_with_properties(
         root_entity_name,
@@ -4879,6 +4926,23 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             build_mat_ptr_array_from_ptrs(material_ptrs),
             vec![1u8; material_ptrs.len()],
         ));
+    }
+
+    // The materials of the Game match mode hold places in the world, so each object has its place now.
+    let game_match = match &package {
+        Some(package) => {
+            let roots = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)];
+            let empties = parent_empty_data.iter().chain(&instance_anchor_data).chain(&source_empty_data).map(|(ptr, data)| (*ptr, data));
+            let meshes = local_mesh_object_data.iter().map(|(ptr, data, _, _)| (*ptr, data));
+            let placements = blender_matrix::Placements::new(roots.into_iter().chain(empties).chain(meshes).map(|(ptr, data)| (ptr, &**data)));
+            game_match::GameMatch::plan(&mut ptrs, package, &fog_volumes, &placements, |name| parent_empty_ptr_by_name.get(name).copied())?
+        }
+        None => Default::default(),
+    };
+    root_properties.extend(game_match.root_properties()?);
+    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
+    if let Some(properties) = &package_root_idprops {
+        starbreaker_blend::write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, properties.root_ptr);
     }
     
     // Allocate string data for library filenames (uses entity name, not scene name)
@@ -5163,6 +5227,8 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     if let Some(holo_volumes) = &holo_volumes {
         out.extend_from_slice(&holo_volumes.blocks);
     }
+    out.extend_from_slice(&game_match.blocks);
+    game_match.write_images(&mut out)?;
     scene_materials.write_library(&mut out)?;
     skin_media.write_groups(&mut out)?;
     
@@ -5222,7 +5288,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
     
     // Return uncompressed for now (Phase 2 will handle compression)
-    Ok(out)
+    Ok((out, scene_materials))
 }
 
 fn linked_collection_object_data(entries: &[(u64, u64)]) -> Vec<(u64, Vec<u8>)> {
@@ -5404,12 +5470,14 @@ mod light_power;
 mod tests_light_power;
 mod slot_ids;
 mod instance_glow;
+pub(crate) mod item_materials;
 mod engine_glow_root;
 mod decal_rules;
 mod hand_made;
 mod material_source;
 mod material_template;
 mod package_files;
+mod paint_table;
 mod relief_hosts;
 mod scene_materials;
 mod scene_palettes;
@@ -5422,12 +5490,21 @@ mod tests_scene_materials;
 #[cfg(test)]
 mod tests_hand_made;
 #[cfg(test)]
+mod tests_paint_table;
+#[cfg(test)]
+mod tests_item_materials;
+#[cfg(test)]
 mod tests_relief_hosts;
 mod object_frame;
+mod blender_matrix;
 mod fog_volumes;
+mod game_match;
+mod probe_image;
 mod holo_volumes;
 #[cfg(test)]
 mod tests_scene_state;
+#[cfg(test)]
+mod tests_game_match;
 #[cfg(test)]
 mod tests_scene_volumes;
 mod handoff;

@@ -5,7 +5,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
 - **Finished by the exporter** (`runtime/material_handoff.py`, WOR-3217; format in its module doc). The
   load refresh keeps a slot whose material has `starbreaker_material_writer` = `exporter:<n>`, and with a
   `starbreaker_ready` root mark it runs only the open closing passes and the passes that need them. A
-  paint change and a manual refresh keep nothing. When you change what a closing pass writes, raise its
+  paint change and a manual refresh keep nothing (a package with a paint table keeps its slots). A pass that
+  writes the scene, not the package, also goes in `SCENE_STEPS`: an append brings the mark without the scene. When you change what a closing pass writes, raise its
   version in `PACKAGE_PASSES`; a new pass goes in that table and in `package_ops._PACKAGE_PASS_CALLS`.
   A versioned node group that the exporter also writes belongs in `material_handoff._has_old_group`.
   Ask `exporter_material_is_stale` before you reuse a material that you found by its name: the groups of
@@ -43,6 +44,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   sockets of a group that you found by name, call `tree_to_rebuild` (or `graph_emit.stale_tree`). A group
   that a table uses gets the name `<name>.001` and you make a new one. So compare the name of a group that
   a material uses with `group_base_name`, never with the bare name.
+  A slot with the number -2 is one that the exporter could not finish (a decal, today): `runtime/paint_build.py`
+  builds only those slots at a swap, with the look from `paints.json` (`parts`) and `starbreaker_scene_child`. A swap also
+  sets the NoDraw and the glass pane modifiers again.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.

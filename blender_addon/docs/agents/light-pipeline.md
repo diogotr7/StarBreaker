@@ -113,7 +113,11 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   (engine clip-volume weight; WOR-1956): it no longer lights the hull or the next room. Engine Ambient lights (any container) whose radius
   reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
   `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The fill is built in Game match only. Probe: `tests/test_environment_probe_blender.py`.
-  `scene.blend` is not written with the boxes: the add-on refresh builds them.
+  `scene.blend` has no boxes, but it has their materials and images, and those of the lit fog, in a table on the
+  package root (WOR-3857, `docs/decomposed-export-contract.md`): `blend_assembly/game_match.rs`,
+  `crates/starbreaker-nodes/src/probe.rs` and `fog.rs` make a second time what `environment_probes.py`,
+  `environment_probe_nodes.py` and `fog_ambient_nodes.py` make. Change both, then write the shared fixture again with
+  `tests/test_probe_materials_blender.py --write` (needs Blender).
 - Fog volumes (`interiors[].fog_volumes[]`, WOR-1957, `importer/fog_volumes.py`, bpy-free
   `runtime/fog_volume_utils.py`): a unit box/sphere (`size / 2` in the matrix) with a Principled
   Volume whose density is the engine's `InjectFogDensityCS` function, read from a RenderDoc capture:

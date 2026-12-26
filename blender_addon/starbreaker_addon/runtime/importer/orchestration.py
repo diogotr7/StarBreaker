@@ -742,6 +742,40 @@ class OrchestrationMixin:
             separate_glass_panes(obj)
         return applied
 
+    def _slot_mapping(
+        self, obj: bpy.types.Object, source_sidecar_path: str, source_sidecar: MaterialSidecar
+    ) -> tuple[list[int | None] | None, bool]:
+        """The submaterial index of each slot, and whether the mesh itself names them."""
+        data = getattr(obj, "data", None)
+        data_pointer = data.as_pointer() if data is not None else 0
+        if data_pointer not in self.slot_mapping_cache:
+            self.slot_mapping_cache[data_pointer] = _slot_mapping_for_object(obj)
+        authored_mapping = authored_slot_ids(obj)
+        if authored_mapping is not None:
+            return authored_mapping, True
+        slot_mapping = self.slot_mapping_cache[data_pointer]
+        if slot_mapping is None:
+            mesh_materials = getattr(data, "materials", None)
+            slot_mapping = slot_mtl_ids(
+                [slot.material for slot in obj.material_slots],
+                list(mesh_materials) if mesh_materials is not None else None,
+                _slot_names_for_object(obj),
+                self._submaterials_by_unique_name(source_sidecar_path, source_sidecar),
+                self._submaterials_by_name_all(source_sidecar_path, source_sidecar),
+            )
+        return slot_mapping, False
+
+    def derive_decal_host_route(self, obj: bpy.types.Object) -> None:
+        """Store the host colour of the decals of ``obj`` as its rebuild does, without a build (WOR-3853).
+        A stored one wins: after a paint change, first remove it from every object of the package."""
+        sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
+        sidecar = self.package.load_material_sidecar(sidecar_path) if sidecar_path is not None else None
+        if sidecar is not None:
+            source_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
+            source = self.package.load_material_sidecar(source_path) or sidecar
+            slot_mapping, _authored = self._slot_mapping(obj, source_path, source)
+            self._precomputed_decal_host_route(obj, sidecar_path, sidecar, slot_mapping)
+
     def _rebuild_object_slots(self, obj: bpy.types.Object, palette_id: str | None) -> int:
         self._ensure_runtime_shared_groups()
         if obj.type != "MESH":
@@ -759,29 +793,12 @@ class OrchestrationMixin:
         mesh_materials = getattr(obj.data, "materials", None)
         data = getattr(obj, "data", None)
         data_pointer = data.as_pointer() if data is not None else 0
-        slot_mapping = self.slot_mapping_cache.get(data_pointer)
-        if data_pointer not in self.slot_mapping_cache:
-            slot_mapping = _slot_mapping_for_object(obj)
-            self.slot_mapping_cache[data_pointer] = slot_mapping
-        authored_mapping = authored_slot_ids(obj)
         source_sidecar_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
-        source_sidecar = self.package.load_material_sidecar(source_sidecar_path)
-        if source_sidecar is None:
-            source_sidecar = sidecar
-        has_unresolved_slots = False
-        if authored_mapping is not None:
-            slot_mapping = authored_mapping
-            has_unresolved_slots = report_unresolved_slots(
-                obj, self.package.scene.root_entity.entity_name, authored_mapping
-            )
-        elif slot_mapping is None:
-            slot_mapping = slot_mtl_ids(
-                [slot.material for slot in obj.material_slots],
-                list(mesh_materials) if mesh_materials is not None else None,
-                _slot_names_for_object(obj),
-                self._submaterials_by_unique_name(source_sidecar_path, source_sidecar),
-                self._submaterials_by_name_all(source_sidecar_path, source_sidecar),
-            )
+        source_sidecar = self.package.load_material_sidecar(source_sidecar_path) or sidecar
+        slot_mapping, authored = self._slot_mapping(obj, source_sidecar_path, source_sidecar)
+        has_unresolved_slots = authored and report_unresolved_slots(
+            obj, self.package.scene.root_entity.entity_name, slot_mapping
+        )
         precomputed_host_channel, precomputed_host_rgb = self._precomputed_decal_host_route(
             obj,
             sidecar_path,
@@ -858,14 +875,14 @@ class OrchestrationMixin:
                     return cached_applied
             source_submaterials_by_index = self._submaterials_by_index(source_sidecar_path, source_sidecar)
             target_submaterials_by_index = self._submaterials_by_index(sidecar_path, sidecar)
-            if authored_mapping is None:
+            if not authored:
                 target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
                 target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
             for slot_index, mapped_index in enumerate(slot_mapping):
                 if slot_index in finished_slots:
                     continue
                 if mapped_index is None:
-                    if authored_mapping is not None:
+                    if authored:
                         continue
                     # No .mtl ID for this slot: never guess one from its position.
                     slot_material = (
@@ -893,7 +910,7 @@ class OrchestrationMixin:
                     )
                 else:
                     source_submaterial = source_submaterials_by_index.get(mapped_index)
-                    if authored_mapping is not None:
+                    if authored:
                         submaterial = target_submaterials_by_index.get(mapped_index)
                     else:
                         submaterial = _remapped_submaterial_for_slot(

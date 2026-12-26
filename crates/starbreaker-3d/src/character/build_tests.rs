@@ -120,6 +120,20 @@ fn write_missing_writes_a_sidecar_with_other_content_again() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// The name of an item's materials file is a hash of its bytes: other bytes are a damaged file.
+#[test]
+fn write_missing_repairs_a_damaged_materials_file() {
+    let root = scratch("item-materials");
+    let path = "Packages/P/item_vial_00.blend";
+    let files = [file(path, b"whole", ExportedFileKind::ItemMaterials)];
+    assert_eq!(write_missing(&root, &files).unwrap().written, [path]);
+    assert_eq!(write_missing(&root, &files).unwrap().kept, [path]);
+    fs::write(root.join(path), b"wh").unwrap();
+    assert_eq!(write_missing(&root, &files).unwrap().written, [path]);
+    assert_eq!(fs::read(root.join(path)).unwrap(), b"whole");
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// A `.blend` holding one `Attribute` array with these names.
 fn blend_with_attributes(names: &[&str]) -> Vec<u8> {
     use starbreaker_blend::{

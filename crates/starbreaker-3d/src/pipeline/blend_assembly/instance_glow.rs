@@ -134,7 +134,7 @@ fn link_colour(colour: Rgb, grey: bool) -> Rgb {
 /// Colour x `intensity_raw` of one light state, or `None` if the state lacks
 /// either. A state with `use_temperature` has the colour of its temperature,
 /// as the light itself (`socpak::temperature_rgb`).
-fn state_glow(state: &Value) -> Option<Rgb> {
+pub(super) fn state_glow(state: &Value) -> Option<Rgb> {
     let intensity = state.get("intensity_raw")?.as_f64()?;
     let temperature = state.get("temperature").and_then(Value::as_f64);
     let colour = match (state.get("use_temperature").and_then(Value::as_bool), temperature) {

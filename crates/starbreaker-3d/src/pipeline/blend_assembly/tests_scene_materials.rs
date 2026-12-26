@@ -6,8 +6,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 
-use super::package_files::{Package, PackageFiles};
-use super::scene_materials::SceneMaterials;
+use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
 use super::tests_scene_state::every_pass;
 use super::*;
@@ -60,7 +59,7 @@ pub(super) fn package_files(graph: &str, records: Vec<Value>) -> Vec<ExportedFil
     files
 }
 
-fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_root: Option<&std::path::Path>) -> Vec<u8> {
+pub(super) fn write_scene(files: &[ExportedFile], instances: &[LinkedMeshInstance], export_root: Option<&std::path::Path>) -> Vec<u8> {
     write_scene_of(&PackageFiles::new(files, None, None, export_root), instances)
 }
 
@@ -468,7 +467,7 @@ fn a_file_of_an_earlier_export_counts() {
 }
 
 /// The test graph with the first colour of the palette in place of `Tint`.
-fn palette_graph() -> String {
+pub(super) fn palette_graph() -> String {
     let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
     let input = json!({"name": "Paint", "class": "palette_entry", "type": "vector", "entry": 1, "part": "diffuse"});
     graph["inputs"].as_array_mut().unwrap().push(input);
@@ -507,25 +506,6 @@ fn a_package_in_a_subfolder_has_the_palette_group_of_the_add_on() {
     assert_eq!(finished(&bytes), ["seat:leather"]);
     let blend = BlendFile::parse(&bytes).unwrap();
     assert!(blend.ids(b"NT").any(|block| block.id_name().starts_with("StarBreaker Palette Seat ")));
-}
-
-/// A slot with a palette of its own keeps its material in each paint, and the other slot gets one more.
-#[test]
-fn a_second_paint_makes_only_the_materials_that_it_changes() {
-    let files = package_files(GRAPH, vec![record("leather", 1)]);
-    let files = PackageFiles::new(&files, None, None, None);
-    let ship = instance(vec![slot("leather", 1)]);
-    let own = LinkedMeshInstance { name: "Second".into(), palette_id: Some("palette/neutral".into()), ..ship.clone() };
-    let package = Package::read("Seat", &files).unwrap();
-    let mut ptrs = PtrAlloc::new(0x1000);
-    let mut made = SceneMaterials::plan(&mut ptrs, &package, &[ship.clone(), own.clone()]);
-    let first = [0, 1].map(|instance| made.datablock_name(instance, 0).map(str::to_string));
-    assert_eq!(first, [Some("seat:leather".into()), Some("seat:leather".into())]);
-
-    let blue = made.paint_again(&mut ptrs, &package, &[ship.clone(), own.clone()], "palette/blue");
-    assert_eq!(blue[&(1, 0)], "seat:leather");
-    assert_ne!(blue[&(0, 0)], "seat:leather");
-    assert_eq!(made.paint_again(&mut ptrs, &package, &[ship, own], "palette/blue"), blue);
 }
 
 /// The exporter writes a texture to disk as soon as it has it, and keeps an empty file for it.
