@@ -17,7 +17,7 @@ use crate::relief_hosts::part::{all_edges, corner_mesh};
 /// The most that the Displace modifier moves a vertex (`displaceModifier_do_task`).
 const MOST_DISPLACED: f32 = 10000.0;
 /// How far each glass pane moves along its normal, in the space of the object (`GLASS_PANE_OFFSET`).
-const GLASS_PANE_OFFSET: f32 = 0.0005;
+pub const GLASS_PANE_OFFSET: f32 = 0.0005;
 
 /// The decal offset modifier of an object: along the normals, with no texture and a middle level of 0.
 #[derive(Debug, Clone, Copy, PartialEq)]

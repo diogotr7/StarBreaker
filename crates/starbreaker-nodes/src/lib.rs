@@ -11,6 +11,7 @@
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
 //! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
 //! - [`Glows`]: the textures that a glow reads.
+//! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
@@ -37,6 +38,7 @@ mod card;
 mod controls;
 mod data;
 mod emit;
+mod face_modifiers;
 mod fixed;
 mod fixed_material;
 mod fog;
@@ -67,6 +69,7 @@ pub use builder::is_set_to as has_setting;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
+pub use face_modifiers::{glass_panes_group, nodraw_faces_group, GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER};
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use glow::{GlowTexture, Glows};
 pub use glow_surface::{GlowKind, GlowSurface};

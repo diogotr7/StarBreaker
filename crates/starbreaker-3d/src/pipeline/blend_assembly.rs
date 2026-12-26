@@ -254,6 +254,9 @@ fn scene_library_blend_path(package_name: &str, mesh_asset: &str) -> String {
     relative
 }
 
+/// The palette of the package or of an object (`PROP_PALETTE_ID` in the add-on).
+const PALETTE_PROPERTY: &str = "starbreaker_palette_id";
+
 fn package_root_properties(entity_name: &str) -> Vec<(String, IdPropValue)> {
     vec![
         ("starbreaker_package_root".to_string(), IdPropValue::Int(1)),
@@ -261,7 +264,7 @@ fn package_root_properties(entity_name: &str) -> Vec<(String, IdPropValue)> {
         ("starbreaker_export_root".to_string(), IdPropValue::String(String::new())),
         ("starbreaker_package_name".to_string(), IdPropValue::String(entity_name.to_string())),
         ("starbreaker_entity_name".to_string(), IdPropValue::String(entity_name.to_string())),
-        ("starbreaker_palette_id".to_string(), IdPropValue::String(String::new())),
+        (PALETTE_PROPERTY.to_string(), IdPropValue::String(String::new())),
     ]
 }
 
@@ -318,10 +321,7 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, h
         ));
     }
     if let Some(palette_id) = &instance.palette_id {
-        props.push((
-            "starbreaker_palette_id".to_string(),
-            IdPropValue::String(palette_id.clone()),
-        ));
+        props.push((PALETTE_PROPERTY.to_string(), IdPropValue::String(palette_id.clone())));
     }
     props.extend(instance_glow::object_properties(instance.instance_glow.as_deref()));
     props
@@ -3986,8 +3986,13 @@ pub struct LinkedMeshInstance {
 fn local_mesh_properties(package_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
     let mut properties = scene_instance_properties(package_name, instance, hull_decal_lift);
     properties.extend(slot_ids::object_property(&instance.material_slots));
-    if scene_ui::is_pilot_view_only(instance) {
-        properties.push((scene_ui::PILOT_VIEW_PROPERTY.to_string(), IdPropValue::Bool(true)));
+    for (is_set, property) in [
+        (scene_ui::is_off(instance), scene_ui::OFF_PROPERTY),
+        (scene_ui::is_pilot_view_only(instance), scene_ui::PILOT_VIEW_PROPERTY),
+    ] {
+        if is_set {
+            properties.push((property.to_string(), IdPropValue::Bool(true)));
+        }
     }
     properties
 }
@@ -4208,9 +4213,16 @@ fn create_scene_blend_and_materials(
     for name in paint_table.materials().iter().chain(choice_table.materials()) {
         material_block(&mut ptrs, &mut scene_material_order, name);
     }
+    // The palette that the object wears: its own one, or else that of its material file or of the ship.
+    let object_palettes: HashMap<usize, String> =
+        scene_materials.slots().looks.iter().filter_map(|(idx, (sidecar, palette))| sidecar.as_ref().and(palette.clone()).map(|palette| (*idx, palette))).collect();
     let mesh_object_properties = |idx: usize| {
         let instance = &mesh_instances_input[idx];
         let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);
+        if let Some(palette) = object_palettes.get(&idx) {
+            properties.retain(|(name, _)| name != PALETTE_PROPERTY);
+            properties.push((PALETTE_PROPERTY.to_string(), IdPropValue::String(palette.clone())));
+        }
         properties.extend(paint_table::place_property(&scene_places, instance));
         properties.extend(choice_table.object_properties(idx, instance));
         properties
@@ -5280,6 +5292,37 @@ fn create_scene_blend_and_materials(
         write_ptr(object, starbreaker_blend::ID_PROPERTIES_OFFSET, blocks.as_ref().map_or(0, |blocks| blocks.root_ptr));
         local_mesh_object_entries[entry].4 = blocks;
     }
+    // Each slot and each mesh is as the file shows it now.
+    let mut face_modifiers = face_modifiers::FaceModifiers::default();
+    if let Some(package) = &package {
+        let names: HashMap<u64, &String> = scene_material_order.iter().map(|(ptr, name)| (*ptr, name)).collect();
+        let new_meshes: HashMap<usize, _> = changed_objects().filter_map(|object| Some((object.instance, object.exported()?))).collect();
+        let shown = local_mesh_object_data.iter().zip(&local_mesh_object_entries).enumerate().map(|(entry, ((_, _, slots, _), object))| {
+            let instance = &mesh_instances_input[object.3];
+            let (own, new) = (object.6.len(), new_meshes.get(&object.3));
+            let linked = || foreign_hosts.as_ref()?.1.meshes.get(&(instance.mesh_asset.clone(), instance.mesh_name.clone())).map(|mesh| &mesh.0);
+            // An added slot has its material in the mesh.
+            let name = |(slot, ptr): (usize, &[u8; 8])| match new {
+                Some((_, added)) if slot >= own => added[slot - own].as_ref(),
+                _ => names.get(&u64::from_le_bytes(*ptr)).copied(),
+            };
+            face_modifiers::ShownObject {
+                entry,
+                instance,
+                mesh: new.map(|(mesh, _)| &mesh.mesh).or_else(linked),
+                materials: slots.as_chunks().0.iter().enumerate().map(|slot| scene_materials.materials.get(name(slot)?)).collect(),
+            }
+        });
+        match face_modifiers::FaceModifiers::plan(&mut ptrs, package.files, shown.collect()) {
+            Ok(made) => face_modifiers = made,
+            Err(reason) => log::info!("[blend] the add-on hides the NoDraw faces and moves the glass panes: {reason}"),
+        }
+    }
+    for (&entry, &(nodraw_faces, glass_panes)) in &face_modifiers.objects {
+        let modifiers = &mut local_mesh_modifier_ptrs[entry];
+        (modifiers.nodraw_faces, modifiers.glass_panes) = (nodraw_faces, glass_panes);
+        set_object_modifiers_listbase(&mut local_mesh_object_data[entry].1, modifiers.first(), modifiers.last());
+    }
     let mut root_properties = package_root_properties(package_name);
     let engine_glow = package_files.and_then(|files| engine_glow_root::root_properties(package_name, files));
     if let Some(world) = &world {
@@ -5459,6 +5502,7 @@ fn create_scene_blend_and_materials(
     game_match.write_images(&mut out)?;
     scene_materials.write_library(&mut out)?;
     skin_media.write_groups(&mut out)?;
+    face_modifiers.write_groups(&mut out)?;
     
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
@@ -5689,6 +5733,7 @@ mod decal_rules;
 mod hand_made;
 mod foreign_hosts;
 mod decal_receiver;
+mod face_modifiers;
 mod foreign_meshes;
 mod projected_decal_material;
 mod projected_decal_objects;
@@ -5749,6 +5794,8 @@ mod tests_scene_volumes;
 mod handoff;
 #[cfg(test)]
 mod tests_skin_media;
+#[cfg(test)]
+mod tests_object_step;
 #[cfg(test)]
 mod tests_instance_glow;
 #[cfg(test)]

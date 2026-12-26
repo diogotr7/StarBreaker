@@ -51,8 +51,8 @@ applies:
   builder makes it (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
   what it cannot write yet), of the relief decals (`relief.rs`), of the projected decals
   (`projector.rs`), of the families with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar
-  holograms (`fog.rs`, `card.rs`, `mesh_object.rs`). `starbreaker-3d` puts them into `scene.blend`
-  (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`). `data/` is written by
+  holograms (`fog.rs`, `card.rs`, `mesh_object.rs`), and the modifiers for NoDraw faces and glass panes (`face_modifiers.rs`). `starbreaker-3d` puts them into `scene.blend`
+  (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`, `face_modifiers.rs`). `data/` is written by
   `blender_addon/scripts/dump_node_data.py` with Blender 5.1: never edit it by hand.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).

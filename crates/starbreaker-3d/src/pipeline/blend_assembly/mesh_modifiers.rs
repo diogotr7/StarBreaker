@@ -1,4 +1,5 @@
 //! The modifier stack the `.blend` writers give a mesh object, in order:
+//! two Geometry Nodes modifiers for the NoDraw faces and the glass panes (see `face_modifiers`),
 //! Armature (skinned meshes), Weld + Weighted Normal (meshes without authored
 //! normals), Displace (decal-offset meshes), Geometry Nodes (the host of a skin medium,
 //! see `skin_media`). [`MeshModifiers`] holds one
@@ -21,7 +22,7 @@ use starbreaker_blend::{
     SDNA_IDX_DISPLACE_MODIFIER, SDNA_IDX_WEIGHTED_NORMAL_MODIFIER, SDNA_IDX_WELD_MODIFIER,
 };
 
-use starbreaker_nodes::SKIN_MEDIUM_MODIFIER;
+use starbreaker_nodes::{GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, SKIN_MEDIUM_MODIFIER};
 
 use super::{rig, DECAL_OFFSET_GROUP_NAME, DECAL_OFFSET_MIDLEVEL, DECAL_OFFSET_MODIFIER_NAME};
 use crate::types::Mesh;
@@ -41,6 +42,9 @@ pub(super) fn writes_normal_modifiers(mesh: &Mesh) -> bool {
 /// One mesh object's modifier pointers, in stack order; 0 = absent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct MeshModifiers {
+    /// Before each modifier that adds faces with slot numbers of its own.
+    pub nodraw_faces: Option<NodesModifier>,
+    pub glass_panes: Option<NodesModifier>,
     pub armature: u64,
     pub weld: u64,
     pub weighted_normal: u64,
@@ -52,20 +56,23 @@ pub(super) struct MeshModifiers {
 impl MeshModifiers {
     /// Allocate the modifiers that depend on the mesh alone: Weld + Weighted Normal when
     /// `normal_modifiers`, Displace when `decal_offset`. Set `armature` and `skin_medium`
-    /// separately for a skinned mesh.
+    /// separately for a skinned mesh, and the first two when the slots of the object are known.
     pub fn allocate(ptrs: &mut PtrAlloc, normal_modifiers: bool, decal_offset: bool) -> Self {
         let (weld, weighted_normal) = if normal_modifiers { (ptrs.alloc(), ptrs.alloc()) } else { (0, 0) };
         let decal_offset = if decal_offset { ptrs.alloc() } else { 0 };
-        Self { armature: 0, weld, weighted_normal, decal_offset, skin_medium: None }
+        Self { weld, weighted_normal, decal_offset, ..Self::default() }
     }
 
-    /// It has a modifier that only Blender can apply: each one but the decal offset.
+    /// It has a modifier that only Blender can apply: each one but the decal offset and the two that
+    /// the exporter applies itself (`decal_receiver.rs`).
     pub fn needs_blender(&self) -> bool {
         self.armature != 0 || self.weld != 0 || self.weighted_normal != 0 || self.skin_medium.is_some()
     }
 
     fn present(&self) -> Vec<u64> {
-        [self.armature, self.weld, self.weighted_normal, self.decal_offset, self.skin_medium.map_or(0, |modifier| modifier.ptr)]
+        let nodes = |modifier: Option<NodesModifier>| modifier.map_or(0, |modifier| modifier.ptr);
+        let [nodraw_faces, glass_panes, skin_medium] = [self.nodraw_faces, self.glass_panes, self.skin_medium].map(nodes);
+        [nodraw_faces, glass_panes, self.armature, self.weld, self.weighted_normal, self.decal_offset, skin_medium]
             .into_iter()
             .filter(|&ptr| ptr != 0)
             .collect()
@@ -126,9 +133,11 @@ impl MeshModifiers {
                     DECAL_OFFSET_MIDLEVEL,
                 ));
         }
-        if let Some(modifier) = &self.skin_medium {
-            let (next, prev) = self.neighbours(modifier.ptr);
-            modifier.write(out, SKIN_MEDIUM_MODIFIER, next, prev);
+        // In the order in which the add-on adds them to a file with none of them.
+        let nodes = [(self.skin_medium, SKIN_MEDIUM_MODIFIER), (self.nodraw_faces, NODRAW_FACES_MODIFIER), (self.glass_panes, GLASS_PANES_MODIFIER)];
+        let nodes: Vec<_> = (1..).zip(nodes).filter_map(|(uid, (modifier, name))| Some((uid, modifier?, name))).collect();
+        for (place, (uid, modifier, name)) in nodes.iter().enumerate() {
+            modifier.write(out, name, self.neighbours(modifier.ptr), *uid, place + 1 == nodes.len());
         }
     }
 }
@@ -158,15 +167,25 @@ mod tests {
     #[test]
     fn full_stack_links_in_order() {
         let skin_medium = Some(NodesModifier::new(&mut PtrAlloc::new(0x50), 0x900));
-        let m = MeshModifiers { armature: 0x10, weld: 0x20, weighted_normal: 0x30, decal_offset: 0x40, skin_medium };
+        let m = MeshModifiers { armature: 0x10, weld: 0x20, weighted_normal: 0x30, decal_offset: 0x40, skin_medium, ..MeshModifiers::default() };
         let last = m.last();
         assert_eq!(m.first(), 0x10);
         assert_eq!(links(&m), vec![(0x10, 0x20, 0), (0x20, 0x30, 0x10), (0x30, 0x40, 0x20), (0x40, last, 0x30), (last, 0, 0x40)]);
     }
 
     #[test]
+    fn nodraw_faces_and_glass_panes_come_first() {
+        let mut ptrs = PtrAlloc::new(0x50);
+        let (nodraw, glass) = (NodesModifier::new(&mut ptrs, 0x900), NodesModifier::new(&mut ptrs, 0x900));
+        let m = MeshModifiers { nodraw_faces: Some(nodraw), glass_panes: Some(glass), armature: 0x10, ..MeshModifiers::default() };
+        assert_eq!((m.first(), m.last()), (nodraw.ptr, 0x10));
+        assert_eq!(links(&m), vec![(0x10, 0, glass.ptr), (nodraw.ptr, glass.ptr, 0), (glass.ptr, 0x10, nodraw.ptr)]);
+        assert!(!MeshModifiers { armature: 0, ..m }.needs_blender());
+    }
+
+    #[test]
     fn absent_modifiers_are_skipped_in_the_links() {
-        let m = MeshModifiers { armature: 0x10, weld: 0, weighted_normal: 0, decal_offset: 0x40, skin_medium: None };
+        let m = MeshModifiers { armature: 0x10, decal_offset: 0x40, ..MeshModifiers::default() };
         assert_eq!((m.first(), m.last()), (0x10, 0x40));
         assert_eq!(links(&m), vec![(0x10, 0x40, 0), (0x40, 0, 0x10)]);
     }

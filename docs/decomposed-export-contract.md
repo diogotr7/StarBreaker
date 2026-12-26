@@ -785,6 +785,20 @@ does one of the passes that make meshes, the file has no collection and no mark,
 the result in the first load only while it also keeps `pom_foreign_hosts` and `projected_decals`. A change to Game
 match and back makes the collections again. The blockers of the other paints are in the paint table.
 
+What the per-object step of the add-on leaves on a mesh object (WOR-4029). The file has it already, so the step
+changes nothing on an object whose slots are all finished:
+
+- **`StarBreaker NoDraw Faces`**, first in the modifier stack: it deletes the faces of the slots whose material the
+  game does not draw. **`StarBreaker Glass Panes`**, next in the stack: it moves the faces of each `GlassPBR` slot with
+  `alpha_config.cull_back` 0.5 mm along their normals. An object has one only when a face of its mesh has such a slot.
+- **Their node groups** have the name of the modifier and the slots (`StarBreaker Glass Panes 0,3`). Objects with the
+  same slots share one. The slots and the faces are those of the paint of the export: the add-on sets both modifiers
+  again at a paint change.
+- **`starbreaker_palette_id`** is the palette that the object wears: its own one or that of its material file, else the
+  one of the ship, else the record for "no palette". The anchor of the object has only its own one.
+- **`starbreaker_ui_default_state_is_off`** (`true`) is on an object whose own UI binding has `default_state_is_off`.
+  An object whose UI only another object with the same mesh has gets this mark from the add-on.
+
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 
@@ -813,7 +827,7 @@ armature is `<root entity>_armature` and carries the root's clips; a child's is
 armature only when something below binds or links to it:
 
 - A skinned mesh object gets an Armature modifier (`StarBreaker Armature`,
-  first in the stack) to the armature, of the root entity or of its own entity,
+  after the modifiers for NoDraw faces and glass panes) to the armature, of the root entity or of its own entity,
   that holds the most of its joint names; the root wins a tie. A character's
   clothing binds to the body; a ship's skinned thruster or landing gear binds
   to its own skeleton.

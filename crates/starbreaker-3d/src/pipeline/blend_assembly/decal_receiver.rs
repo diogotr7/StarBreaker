@@ -1,10 +1,10 @@
-//! What the add-on does to a mesh object before the projected decals draw on it, as `scene.blend` does
-//! not have it: [`Preparation`].
+//! What a mesh object is before the projected decals draw on it: [`Preparation`] and [`modifiers`].
 //!
 //! The add-on's per-object step (`importer/orchestration.py`) runs first in each load. It takes the NoDraw
-//! faces out (`nodraw_faces.py`), moves the glass panes apart (`glass_panes.py`), and gives the
-//! mesh of a painted interior the coordinates of its decals (`layer_blend_decals.py`). The decal meshes
-//! come from the result.
+//! faces out (`nodraw_faces.py`) and moves the glass panes apart (`glass_panes.py`): `scene.blend` has these
+//! modifiers (`face_modifiers.rs`), and [`modifiers`] says for which slots. It also gives the mesh of a painted
+//! interior the coordinates of its decals (`layer_blend_decals.py`), which `scene.blend` does not have. The decal
+//! meshes come from the result.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

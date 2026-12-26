@@ -7,17 +7,15 @@ use crate::PtrAlloc;
 /// `eModifierType_Nodes`; `eModifierMode_Realtime | Render | Editmode`.
 const MODIFIER_TYPE_NODES: i32 = 57;
 const MODE: i32 = 1 | 2 | 4;
-/// `eModifierFlag_OverrideLibrary_Local | eModifierFlag_Active`: the last new modifier is active.
-const FLAG: i16 = 1 | 4;
+/// `eModifierFlag_OverrideLibrary_Local`.
+const LOCAL: i16 = 1;
+/// `eModifierFlag_Active`: the last new modifier is active.
+const ACTIVE: i16 = 4;
 /// The panel is open, and in it the warnings (`NODES_MODIFIER_PANEL_WARNINGS`).
 const PANEL_OPEN: i16 = 1;
 const WARNINGS_OPEN: f64 = 32.0;
 /// `NODES_MODIFIER_BAKE_TARGET_PACKED`.
 const BAKE_PACKED: i8 = 1;
-/// Blender takes a random number that no other modifier of the object has. The other
-/// modifiers of the exporter have 0.
-const PERSISTENT_UID: i32 = 1;
-
 /// A Geometry Nodes modifier of an object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodesModifier {
@@ -32,17 +30,19 @@ impl NodesModifier {
     }
 
     /// Write the block among the data of the object, between the modifiers `next` and `prev`.
-    pub fn write(&self, out: &mut Vec<u8>, name: &str, next: u64, prev: u64) {
+    /// `uid`: a number that no other modifier of the object has; Blender takes a random one, and the
+    /// other types of modifier of the exporter have 0. `is_active`: it is the last one that was added.
+    pub fn write(&self, out: &mut Vec<u8>, name: &str, (next, prev): (u64, u64), uid: i32, is_active: bool) {
         let mut modifier = Record::new("NodesModifierData");
         modifier
             .ptr("modifier.next", next)
             .ptr("modifier.prev", prev)
             .i32("modifier.type", MODIFIER_TYPE_NODES)
             .i32("modifier.mode", MODE)
-            .i16("modifier.flag", FLAG)
+            .i16("modifier.flag", if is_active { LOCAL | ACTIVE } else { LOCAL })
             .i16("modifier.ui_expand_flag", PANEL_OPEN)
             .number("modifier.layout_panel_open_flag", WARNINGS_OPEN)
-            .i32("modifier.persistent_uid", PERSISTENT_UID)
+            .i32("modifier.persistent_uid", uid)
             .text("modifier.name", name)
             .ptr("node_group", self.group)
             .i8("bake_target", BAKE_PACKED);

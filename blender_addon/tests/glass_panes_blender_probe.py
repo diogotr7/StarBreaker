@@ -18,7 +18,8 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from node_group_report import described  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SHADER_FAMILY,
     PROP_SUBMATERIAL_JSON,
@@ -101,6 +102,8 @@ scene.render.resolution_x = scene.render.resolution_y = 48
 scene.render.image_settings.file_format = "OPEN_EXR"
 
 report: dict = {"blender": bpy.app.version_string}
+report["groups"] = [described(group(slots)) for slots in ((3,), (0, 2, 21))
+                    for group in (nodraw_faces._delete_group, glass_panes._offset_group)]
 
 
 def state(tag: str) -> None:

@@ -21,7 +21,7 @@ use super::package_files::Package;
 use super::scene_library_blend_path;
 use super::material_source::CardSource;
 use super::scene_materials::SceneMaterials;
-use super::scene_ui::{has_pilot_view_owner, PILOT_VIEW_PROPERTY};
+use super::scene_ui::{has_pilot_view_owner, OFF_PROPERTY, PILOT_VIEW_PROPERTY};
 use crate::error::Error;
 
 const SPHERE3D: &str = "Sphere3D";
@@ -122,7 +122,7 @@ impl HoloVolumes {
             material.write(&mut made.blocks, &format!("SB Holo Volume {name}"), material_ptr)?;
             let mut properties = vec![(PROP_HOLO_VOLUME_ID.to_string(), IdPropValue::String(card.helper_name.clone()))];
             for (set, property) in [
-                (card.is_off, "starbreaker_ui_default_state_is_off"),
+                (card.is_off, OFF_PROPERTY),
                 (card.pilot_view_only, PILOT_VIEW_PROPERTY),
             ] {
                 if set {

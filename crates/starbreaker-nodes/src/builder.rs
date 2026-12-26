@@ -66,7 +66,13 @@ pub fn is_set_to(node: &Node, name: &str, value: &str) -> bool {
     let field = storage_field(idname, name);
     let is_stored = entry.node.storage.as_ref().is_some_and(|fields| fields.contains_key(field));
     let stored = node.storage().filter(|_| is_stored).map(|storage| storage.whole_number(field));
-    stored.unwrap_or(node.custom1.into()) == i64::from(*number)
+    let custom = if is_second_setting(idname, name) { node.custom2 } else { node.custom1 };
+    stored.unwrap_or(custom.into()) == i64::from(*number)
+}
+
+/// A node with two enum settings and no storage has the second one in `custom2`.
+fn is_second_setting(idname: &str, setting: &str) -> bool {
+    (idname, setting) == ("GeometryNodeFieldOnDomain", "data_type")
 }
 
 /// The storage field of a setting, where Blender names the two differently.
@@ -93,7 +99,8 @@ impl Builder<'_> {
     }
 
     /// Set `name`, a setting of the node's Python type. It is a field of the storage
-    /// ([`storage_field`]). A node with no such field keeps an enum in `custom1` and a switch in `custom2`.
+    /// ([`storage_field`]). A node with no such field keeps an enum in `custom1`
+    /// ([`is_second_setting`] is the exception) and a switch in `custom2`.
     pub fn set(&mut self, node: usize, name: &str, value: Setting) {
         let (idname, entry) = entry(self.tree.node_ref(node).idname());
         let setting = entry.settings.get(name).unwrap_or_else(|| panic!("{idname} has no setting {name}"));
@@ -111,6 +118,7 @@ impl Builder<'_> {
         match (node.storage_mut().filter(|_| stored), value) {
             (Some(storage), _) => _ = storage.number(field, f64::from(number)),
             (None, Setting::Bool(_)) => node.custom2 = number as i16,
+            (None, Setting::Text(_)) if is_second_setting(idname, name) => node.custom2 = number as i16,
             (None, Setting::Text(_)) => node.custom1 = number as i16,
         }
     }

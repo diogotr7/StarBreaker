@@ -12,6 +12,9 @@ As in ``nodraw_faces.py`` the library mesh stays as it is: the object carries a 
 Nodes modifier that moves the vertices of the glass slots. A vertex that a frame face shares
 with the glass moves too, so no gap opens there. ``separate_glass_panes`` runs after each
 slot rebuild (import, refresh, paint switch) and is idempotent.
+
+The exporter writes the same modifier and node group (``crates/starbreaker-nodes/src/face_modifiers.rs``). Change both
+sides together.
 """
 
 from __future__ import annotations

@@ -1,0 +1,1162 @@
+[
+ {
+  "name": "StarBreaker NoDraw Faces 3",
+  "interface": [
+   [
+    "OUTPUT",
+    "Socket_1",
+    "Geometry",
+    "NodeSocketGeometry"
+   ],
+   [
+    "INPUT",
+    "Socket_0",
+    "Geometry",
+    "NodeSocketGeometry"
+   ]
+  ],
+  "nodes": [
+   {
+    "name": "Group Input",
+    "type": "NodeGroupInput",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ],
+     [
+      "",
+      "NodeSocketVirtual"
+     ]
+    ]
+   },
+   {
+    "name": "Material Index",
+    "type": "GeometryNodeInputMaterialIndex",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Material Index",
+      "NodeSocketInt"
+     ]
+    ]
+   },
+   {
+    "name": "Compare",
+    "type": "FunctionNodeCompare",
+    "location": [
+     200.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      3
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Delete Geometry",
+    "type": "GeometryNodeDeleteGeometry",
+    "location": [
+     200.0,
+     0.0
+    ],
+    "settings": {
+     "domain": "FACE"
+    },
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "Selection",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ]
+    ]
+   },
+   {
+    "name": "Group Output",
+    "type": "NodeGroupOutput",
+    "location": [
+     400.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "",
+      "NodeSocketVirtual",
+      null
+     ]
+    ],
+    "outputs": []
+   }
+  ],
+  "links": [
+   [
+    "Material Index",
+    "Material Index",
+    "Compare",
+    "A"
+   ],
+   [
+    "Group Input",
+    "Geometry",
+    "Delete Geometry",
+    "Geometry"
+   ],
+   [
+    "Compare",
+    "Result",
+    "Delete Geometry",
+    "Selection"
+   ],
+   [
+    "Delete Geometry",
+    "Geometry",
+    "Group Output",
+    "Geometry"
+   ]
+  ],
+  "drivers": []
+ },
+ {
+  "name": "StarBreaker Glass Panes 3",
+  "interface": [
+   [
+    "OUTPUT",
+    "Socket_1",
+    "Geometry",
+    "NodeSocketGeometry"
+   ],
+   [
+    "INPUT",
+    "Socket_0",
+    "Geometry",
+    "NodeSocketGeometry"
+   ]
+  ],
+  "nodes": [
+   {
+    "name": "Material Index",
+    "type": "GeometryNodeInputMaterialIndex",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Material Index",
+      "NodeSocketInt"
+     ]
+    ]
+   },
+   {
+    "name": "Compare",
+    "type": "FunctionNodeCompare",
+    "location": [
+     200.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      3
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Evaluate on Domain",
+    "type": "GeometryNodeFieldOnDomain",
+    "location": [
+     600.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "BOOLEAN",
+     "domain": "FACE"
+    },
+    "inputs": [
+     [
+      "Value",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Value",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Normal",
+    "type": "GeometryNodeInputNormal",
+    "location": [
+     400.0,
+     200.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Normal",
+      "NodeSocketVector"
+     ],
+     [
+      "True Normal",
+      "NodeSocketVector"
+     ]
+    ]
+   },
+   {
+    "name": "Vector Math",
+    "type": "ShaderNodeVectorMath",
+    "location": [
+     600.0,
+     200.0
+    ],
+    "settings": {
+     "operation": "SCALE"
+    },
+    "inputs": [
+     [
+      "Vector",
+      "NodeSocketVector",
+      null
+     ],
+     [
+      "Scale",
+      "NodeSocketFloat",
+      0.0005000000237487257
+     ]
+    ],
+    "outputs": [
+     [
+      "Vector",
+      "NodeSocketVector"
+     ]
+    ]
+   },
+   {
+    "name": "Set Position",
+    "type": "GeometryNodeSetPosition",
+    "location": [
+     800.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "Selection",
+      "NodeSocketBool",
+      null
+     ],
+     [
+      "Position",
+      "NodeSocketVector",
+      null
+     ],
+     [
+      "Offset",
+      "NodeSocketVectorTranslation",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ]
+    ]
+   },
+   {
+    "name": "Group Input",
+    "type": "NodeGroupInput",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ],
+     [
+      "",
+      "NodeSocketVirtual"
+     ]
+    ]
+   },
+   {
+    "name": "Group Output",
+    "type": "NodeGroupOutput",
+    "location": [
+     1000.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "",
+      "NodeSocketVirtual",
+      null
+     ]
+    ],
+    "outputs": []
+   }
+  ],
+  "links": [
+   [
+    "Material Index",
+    "Material Index",
+    "Compare",
+    "A"
+   ],
+   [
+    "Compare",
+    "Result",
+    "Evaluate on Domain",
+    "Value"
+   ],
+   [
+    "Normal",
+    "Normal",
+    "Vector Math",
+    "Vector"
+   ],
+   [
+    "Group Input",
+    "Geometry",
+    "Set Position",
+    "Geometry"
+   ],
+   [
+    "Evaluate on Domain",
+    "Value",
+    "Set Position",
+    "Selection"
+   ],
+   [
+    "Vector Math",
+    "Vector",
+    "Set Position",
+    "Offset"
+   ],
+   [
+    "Set Position",
+    "Geometry",
+    "Group Output",
+    "Geometry"
+   ]
+  ],
+  "drivers": []
+ },
+ {
+  "name": "StarBreaker NoDraw Faces 0,2,21",
+  "interface": [
+   [
+    "OUTPUT",
+    "Socket_1",
+    "Geometry",
+    "NodeSocketGeometry"
+   ],
+   [
+    "INPUT",
+    "Socket_0",
+    "Geometry",
+    "NodeSocketGeometry"
+   ]
+  ],
+  "nodes": [
+   {
+    "name": "Group Input",
+    "type": "NodeGroupInput",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ],
+     [
+      "",
+      "NodeSocketVirtual"
+     ]
+    ]
+   },
+   {
+    "name": "Material Index",
+    "type": "GeometryNodeInputMaterialIndex",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Material Index",
+      "NodeSocketInt"
+     ]
+    ]
+   },
+   {
+    "name": "Compare",
+    "type": "FunctionNodeCompare",
+    "location": [
+     200.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      0
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Delete Geometry",
+    "type": "GeometryNodeDeleteGeometry",
+    "location": [
+     200.0,
+     0.0
+    ],
+    "settings": {
+     "domain": "FACE"
+    },
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "Selection",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ]
+    ]
+   },
+   {
+    "name": "Compare.001",
+    "type": "FunctionNodeCompare",
+    "location": [
+     400.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      2
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Delete Geometry.001",
+    "type": "GeometryNodeDeleteGeometry",
+    "location": [
+     400.0,
+     0.0
+    ],
+    "settings": {
+     "domain": "FACE"
+    },
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "Selection",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ]
+    ]
+   },
+   {
+    "name": "Compare.002",
+    "type": "FunctionNodeCompare",
+    "location": [
+     600.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      21
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Delete Geometry.002",
+    "type": "GeometryNodeDeleteGeometry",
+    "location": [
+     600.0,
+     0.0
+    ],
+    "settings": {
+     "domain": "FACE"
+    },
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "Selection",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ]
+    ]
+   },
+   {
+    "name": "Group Output",
+    "type": "NodeGroupOutput",
+    "location": [
+     800.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "",
+      "NodeSocketVirtual",
+      null
+     ]
+    ],
+    "outputs": []
+   }
+  ],
+  "links": [
+   [
+    "Material Index",
+    "Material Index",
+    "Compare",
+    "A"
+   ],
+   [
+    "Group Input",
+    "Geometry",
+    "Delete Geometry",
+    "Geometry"
+   ],
+   [
+    "Compare",
+    "Result",
+    "Delete Geometry",
+    "Selection"
+   ],
+   [
+    "Material Index",
+    "Material Index",
+    "Compare.001",
+    "A"
+   ],
+   [
+    "Delete Geometry",
+    "Geometry",
+    "Delete Geometry.001",
+    "Geometry"
+   ],
+   [
+    "Compare.001",
+    "Result",
+    "Delete Geometry.001",
+    "Selection"
+   ],
+   [
+    "Material Index",
+    "Material Index",
+    "Compare.002",
+    "A"
+   ],
+   [
+    "Delete Geometry.001",
+    "Geometry",
+    "Delete Geometry.002",
+    "Geometry"
+   ],
+   [
+    "Compare.002",
+    "Result",
+    "Delete Geometry.002",
+    "Selection"
+   ],
+   [
+    "Delete Geometry.002",
+    "Geometry",
+    "Group Output",
+    "Geometry"
+   ]
+  ],
+  "drivers": []
+ },
+ {
+  "name": "StarBreaker Glass Panes 0,2,21",
+  "interface": [
+   [
+    "OUTPUT",
+    "Socket_1",
+    "Geometry",
+    "NodeSocketGeometry"
+   ],
+   [
+    "INPUT",
+    "Socket_0",
+    "Geometry",
+    "NodeSocketGeometry"
+   ]
+  ],
+  "nodes": [
+   {
+    "name": "Material Index",
+    "type": "GeometryNodeInputMaterialIndex",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Material Index",
+      "NodeSocketInt"
+     ]
+    ]
+   },
+   {
+    "name": "Compare",
+    "type": "FunctionNodeCompare",
+    "location": [
+     200.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      0
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Compare.001",
+    "type": "FunctionNodeCompare",
+    "location": [
+     200.0,
+     -400.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      2
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Boolean Math",
+    "type": "FunctionNodeBooleanMath",
+    "location": [
+     400.0,
+     -400.0
+    ],
+    "settings": {
+     "operation": "OR"
+    },
+    "inputs": [
+     [
+      "Boolean",
+      "NodeSocketBool",
+      null
+     ],
+     [
+      "Boolean",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Boolean",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Compare.002",
+    "type": "FunctionNodeCompare",
+    "location": [
+     200.0,
+     -600.0
+    ],
+    "settings": {
+     "data_type": "INT",
+     "operation": "EQUAL"
+    },
+    "inputs": [
+     [
+      "A",
+      "NodeSocketInt",
+      null
+     ],
+     [
+      "B",
+      "NodeSocketInt",
+      21
+     ]
+    ],
+    "outputs": [
+     [
+      "Result",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Boolean Math.001",
+    "type": "FunctionNodeBooleanMath",
+    "location": [
+     400.0,
+     -600.0
+    ],
+    "settings": {
+     "operation": "OR"
+    },
+    "inputs": [
+     [
+      "Boolean",
+      "NodeSocketBool",
+      null
+     ],
+     [
+      "Boolean",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Boolean",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Evaluate on Domain",
+    "type": "GeometryNodeFieldOnDomain",
+    "location": [
+     600.0,
+     -200.0
+    ],
+    "settings": {
+     "data_type": "BOOLEAN",
+     "domain": "FACE"
+    },
+    "inputs": [
+     [
+      "Value",
+      "NodeSocketBool",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Value",
+      "NodeSocketBool"
+     ]
+    ]
+   },
+   {
+    "name": "Normal",
+    "type": "GeometryNodeInputNormal",
+    "location": [
+     400.0,
+     200.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Normal",
+      "NodeSocketVector"
+     ],
+     [
+      "True Normal",
+      "NodeSocketVector"
+     ]
+    ]
+   },
+   {
+    "name": "Vector Math",
+    "type": "ShaderNodeVectorMath",
+    "location": [
+     600.0,
+     200.0
+    ],
+    "settings": {
+     "operation": "SCALE"
+    },
+    "inputs": [
+     [
+      "Vector",
+      "NodeSocketVector",
+      null
+     ],
+     [
+      "Scale",
+      "NodeSocketFloat",
+      0.0005000000237487257
+     ]
+    ],
+    "outputs": [
+     [
+      "Vector",
+      "NodeSocketVector"
+     ]
+    ]
+   },
+   {
+    "name": "Set Position",
+    "type": "GeometryNodeSetPosition",
+    "location": [
+     800.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "Selection",
+      "NodeSocketBool",
+      null
+     ],
+     [
+      "Position",
+      "NodeSocketVector",
+      null
+     ],
+     [
+      "Offset",
+      "NodeSocketVectorTranslation",
+      null
+     ]
+    ],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ]
+    ]
+   },
+   {
+    "name": "Group Input",
+    "type": "NodeGroupInput",
+    "location": [
+     0.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [],
+    "outputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry"
+     ],
+     [
+      "",
+      "NodeSocketVirtual"
+     ]
+    ]
+   },
+   {
+    "name": "Group Output",
+    "type": "NodeGroupOutput",
+    "location": [
+     1000.0,
+     0.0
+    ],
+    "settings": {},
+    "inputs": [
+     [
+      "Geometry",
+      "NodeSocketGeometry",
+      null
+     ],
+     [
+      "",
+      "NodeSocketVirtual",
+      null
+     ]
+    ],
+    "outputs": []
+   }
+  ],
+  "links": [
+   [
+    "Material Index",
+    "Material Index",
+    "Compare",
+    "A"
+   ],
+   [
+    "Material Index",
+    "Material Index",
+    "Compare.001",
+    "A"
+   ],
+   [
+    "Compare",
+    "Result",
+    "Boolean Math",
+    "Boolean"
+   ],
+   [
+    "Compare.001",
+    "Result",
+    "Boolean Math",
+    "Boolean"
+   ],
+   [
+    "Material Index",
+    "Material Index",
+    "Compare.002",
+    "A"
+   ],
+   [
+    "Boolean Math",
+    "Boolean",
+    "Boolean Math.001",
+    "Boolean"
+   ],
+   [
+    "Compare.002",
+    "Result",
+    "Boolean Math.001",
+    "Boolean"
+   ],
+   [
+    "Boolean Math.001",
+    "Boolean",
+    "Evaluate on Domain",
+    "Value"
+   ],
+   [
+    "Normal",
+    "Normal",
+    "Vector Math",
+    "Vector"
+   ],
+   [
+    "Group Input",
+    "Geometry",
+    "Set Position",
+    "Geometry"
+   ],
+   [
+    "Evaluate on Domain",
+    "Value",
+    "Set Position",
+    "Selection"
+   ],
+   [
+    "Vector Math",
+    "Vector",
+    "Set Position",
+    "Offset"
+   ],
+   [
+    "Set Position",
+    "Geometry",
+    "Group Output",
+    "Geometry"
+   ]
+  ],
+  "drivers": []
+ }
+]

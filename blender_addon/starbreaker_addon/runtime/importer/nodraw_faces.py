@@ -9,6 +9,9 @@ The library mesh stays as it is (``scene.blend`` links it, and another paint can
 same slot): the object carries a Geometry Nodes modifier, first in its stack, that
 deletes the faces by slot index. ``hide_nodraw_faces`` runs after each visit of an object
 (import, refresh, paint switch), also when the exporter finished all its slots, and is idempotent.
+
+The exporter writes the same modifier and node group (``crates/starbreaker-nodes/src/face_modifiers.rs``). Change both
+sides together.
 """
 
 from __future__ import annotations

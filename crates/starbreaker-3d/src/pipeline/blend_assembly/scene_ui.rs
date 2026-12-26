@@ -3,7 +3,7 @@
 //! The port of `_ui_binding_for_object` and `_object_can_show_ui` in the add-on's
 //! `importer/orchestration.py`. [`MaterialUi::new`] says what of it changes the look of one
 //! record, and is a part of the key of a finished material. [`is_pilot_view_only`] says which
-//! objects Game match hides.
+//! objects Game match hides, and [`is_off`] which screens the game shows only after a start.
 
 use std::collections::HashSet;
 
@@ -16,6 +16,8 @@ use crate::shader_graph::missing_data::UI_SIDECAR_FIELD;
 /// The mark of an object that Game match hides from the render (`PROP_UI_PILOT_VIEW_ONLY` in the
 /// add-on).
 pub(super) const PILOT_VIEW_PROPERTY: &str = "starbreaker_ui_pilot_view_only";
+/// The mark of an object whose screen is off until the ship starts (`PROP_UI_DEFAULT_STATE_IS_OFF`).
+pub(super) const OFF_PROPERTY: &str = "starbreaker_ui_default_state_is_off";
 /// `PILOT_VIEW_OWNER_TAGS` in the add-on's `constants.py`: the engine shows a UI with this owner
 /// tag only from the pilot's seat.
 const PILOT_VIEW_OWNER_TAG: &str = "Vehicle";
@@ -71,6 +73,11 @@ pub(super) fn has_pilot_view_owner<'t>(mut tags: impl Iterator<Item = &'t str>) 
 pub(super) fn is_pilot_view_only(instance: &LinkedMeshInstance) -> bool {
     let tags = binding(instance).and_then(|binding| binding.get("owner_visibility_tags")).and_then(Value::as_array);
     instance.material_sidecar.is_some() && has_pilot_view_owner(tags.into_iter().flatten().filter_map(Value::as_str))
+}
+
+/// The UI of the object is off in the state of the export. The same limits as for [`is_pilot_view_only`].
+pub(super) fn is_off(instance: &LinkedMeshInstance) -> bool {
+    instance.material_sidecar.is_some() && binding(instance).is_some_and(|binding| binding.get("default_state_is_off") == Some(&Value::Bool(true)))
 }
 
 fn filled<'a>(binding: &'a Value, field: &str) -> Option<&'a str> {
@@ -167,6 +174,19 @@ mod tests {
         assert!(!is_pilot_view_only(&own(json!(["Seat"]))), "the UI of another helper is not of this object");
         assert!(!is_pilot_view_only(&own(Value::Null)));
         assert!(!is_pilot_view_only(&LinkedMeshInstance { material_sidecar: None, ..own(json!(["Vehicle"])) }));
+    }
+
+    #[test]
+    fn a_screen_that_is_off_is_marked() {
+        let own = |is_off: Value| {
+            let hud = json!({"helper_name": "Screen_L", "generated_image_path": "a", "default_state_is_off": is_off});
+            let other = json!({"helper_name": "Screen_R", "generated_image_path": "b", "default_state_is_off": true});
+            LinkedMeshInstance { ui_bindings: vec![other, hud], material_sidecar: Some("own".into()), ..with_ui(&[]) }
+        };
+        assert!(is_off(&own(json!(true))));
+        assert!(!is_off(&own(json!(false))), "the UI of another helper is not of this object");
+        assert!(!is_off(&own(Value::Null)));
+        assert!(!is_off(&LinkedMeshInstance { material_sidecar: None, ..own(json!(true)) }));
     }
 
     #[test]
