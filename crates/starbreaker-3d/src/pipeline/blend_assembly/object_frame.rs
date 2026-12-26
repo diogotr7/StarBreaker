@@ -10,8 +10,9 @@ use std::f64::consts::SQRT_2;
 
 use glam::{DMat3, DMat4, DVec3, Mat3, Quat, Vec3};
 
-/// Below this the Y rotation is a quarter turn, and X and Z turn about one axis.
-const QUARTER_TURN_LIMIT: f32 = 16.0 * f32::EPSILON;
+/// Up to this the Y rotation is a quarter turn, and X and Z turn about one axis (`EULER_HYPOT_EPSILON`).
+/// With a smaller limit the angles of X and Z are rounding errors, and the object turns by degrees.
+const QUARTER_TURN_LIMIT: f32 = 0.0000375;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ObjectFrame {
@@ -125,6 +126,7 @@ mod tests {
 
     /// Rows of Blender 5.1.2: a matrix by rows, and the angles and the size that `Object.matrix_local` stores for it.
     /// The numbers are equal to the last bit: a quarter turn times a large size shows an error of one bit.
+    /// The last rows are just off a quarter turn of Y, on both sides of the limit.
     #[test]
     fn the_angles_have_the_bits_of_blender() {
         let rows: Vec<([f64; 9], [f32; 3], [f32; 3])> =
