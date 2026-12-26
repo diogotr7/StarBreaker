@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -174,6 +176,31 @@ class FleetCompareTests(unittest.TestCase):
             before = (folder / "ran").read_text()
             fleet_compare.main(command)
             self.assertEqual((folder / "ran").read_text(), before, "a ship that is done is not done twice")
+
+    def test_paint_parts_that_were_not_chosen_are_not_missing_and_never_read_same(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "paint-ships").write_text("A\n")
+            commit = sources.git("rev-parse", "HEAD").decode().strip()
+            (folder / "ships" / "B").mkdir(parents=True)  # the part 'own' wrote which paints the ship has
+            (folder / "ships" / "B" / "state.json").write_text(json.dumps({"parts": {}, "compare": {}, "paints": {"paint_mtl": {"id": "palette/c", "named": []}}}))
+            command = [str(folder), "--commit", commit, "--approved", commit, "--ships", "A,B", "--paint-ships", str(folder / "paint-ships"), "--table"]
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                fleet_compare.main(command)
+            rows = {line.split(" | ")[0].strip("| "): line.strip("| ").split(" | ") for line in output.getvalue().splitlines() if line.startswith(("| A ", "| B "))}
+            choice = "not run, the owner's choice"
+            self.assertEqual(rows["A"], ["A"] + ["not run"] * 7)
+            self.assertEqual(rows["B"], ["B", "not run", choice, choice, "not run", choice, choice, choice])
+            args = argparse.Namespace(folder=folder, parts=list(fleet_compare.PARTS), paint_ships={"A"}, same={}, commit_from={}, approved_from={})
+            self.assertEqual(fleet_compare.Ship(args, "A").missing(), ["own", "paints", "approved", "new"])
+            ship = fleet_compare.Ship(args, "B")
+            self.assertEqual(ship.missing(), ["own", "new"])
+            ship.exports["new"] = (folder / "scene.blend", 0.0)
+            with mock.patch.object(ship, "finish", return_value={}) as finish:
+                ship.state["parts"]["new"] = {"seconds": {}}
+                ship.new()
+            self.assertEqual(finish.call_args.args[-1], {}, "the new way changes to no paint")
 
 
 if __name__ == "__main__":

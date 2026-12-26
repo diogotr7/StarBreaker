@@ -1,7 +1,7 @@
 """Every ship, the old way (the add-on builds all materials) against the new way (the exporter does). WOR-4017, WOR-3923
 
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> [--approved <sha>] \
-        --ships <A,B or a file> [--parts own,paints,approved,new] [--export-slot "<command> --"] [--slot "<command> --"] \
+        --ships <A,B or a file> [--parts own,paints,approved,new] [--paint-ships <file>] [--export-slot "<command> --"] [--slot "<command> --"] \
         [--p4k <Data.p4k>] [--blender <program>]
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --table
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --ships <A,B> --accept <other folder>
@@ -49,6 +49,7 @@ from fleet_compare_sources import accept, accepted, addon_folder, made_from, sti
 
 PARTS = ("own", "paints", "approved", "new")
 PAINT_PORT = "hardpoint_paint"
+NOT_CHOSEN = "not run, the owner's choice"
 
 
 # -- the paints --------------------------------------------------------------------
@@ -113,6 +114,7 @@ def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict],
 class Ship:
     def __init__(self, args: argparse.Namespace, name: str) -> None:
         self.args, self.name = args, name
+        self.not_chosen = {"paints", "approved"} if args.paint_ships is not None and name not in args.paint_ships else set()
         self.folder = args.folder / "ships" / name
         self.work = args.folder / "work" / name  # the exports and .blend files: deleted at the end
         self.logs = args.folder / "logs" / "ships" / name
@@ -134,7 +136,7 @@ class Ship:
         names = {"own": ["own"], "approved": ["approved"], "new": ["new"], "paints": list(paints) if paints is not None else ["?"]}
         now = {part: self.args.approved_from if part == "approved" else self.args.commit_from for part in PARTS}
         return [part for part in self.args.parts
-                if not all(still_counts(self.state["parts"].get(name), now[part], part, self.args.same) for name in names[part])]
+                if part not in self.not_chosen and not all(still_counts(self.state["parts"].get(name), now[part], part, self.args.same) for name in names[part])]
 
     def run(self, label: str, command: list, **environment: str) -> float:
         """Run a program, its output in a log. Returns the seconds."""
@@ -229,7 +231,7 @@ class Ship:
         self.finish(label, self.exports[label][0], source)
 
     def new(self) -> None:
-        paints = self.state["paints"] or {}
+        paints = {} if self.not_chosen else self.state["paints"] or {}
         found = self.finish("new", self.exports["new"][0], self.args.commit_from, {name: paint["id"] for name, paint in paints.items()})
         start = time.time()
         for state, snapshot in found.items():
@@ -298,10 +300,11 @@ def table(args: argparse.Namespace) -> int:
     for name in args.ships:
         ship = Ship(args, name)
         parts, compare = ship.state["parts"], ship.state["compare"]
-        cell = lambda part: "not run" if part not in parts else parts[part].get("why") or "saved"
+        not_run = NOT_CHOSEN if ship.not_chosen else "not run"  # for what only the ships of --paint-ships do
+        cell = lambda part, absent=not_run: absent if part not in parts else parts[part].get("why") or "saved"
         paints = ship.state["paints"]
         result = [compare[s]["verdict"] + (f" ({compare[s]['differences']})" if compare[s].get("differences") else "") if s in compare
-                  else "no such paint" if paints is not None and s.startswith("paint_") and s not in paints else parts.get("new", {}).get("why", "not run")
+                  else "no such paint" if paints is not None and not ship.not_chosen and s.startswith("paint_") and s not in paints else parts.get("new", {}).get("why", "not run" if s == "own" else not_run)
                   for s in ("own", "paint_mtl", "paint_colours", "back")]
         good = not ship.missing() and all(row["verdict"] == "SAME" for row in compare.values())
         bad += not good
@@ -311,7 +314,7 @@ def table(args: argparse.Namespace) -> int:
             for step, took in row.get("seconds", {}).items():
                 if step != "steps":
                     seconds[f"{part} {step}"] += took
-        print(f"| {name} | {cell('own')} | " + ("not run" if paints is None else ", ".join(cell(p) for p in paints) or "no such paint") + f" | {cell('approved')} | " + " | ".join(result) + " |")
+        print(f"| {name} | {cell('own', 'not run')} | " + (not_run if paints is None or ship.not_chosen and not set(paints) & set(parts) else ", ".join(cell(p) for p in paints) or "no such paint") + f" | {cell('approved')} | " + " | ".join(result) + " |")
     print(f"\n{len(args.ships) - bad} of {len(args.ships)} ships good; {dict(verdicts)}; snapshots {size / 1e6:.0f} MB; hours: "
           + ", ".join(f"{step} {took / 3600:.2f}" for step, took in seconds.most_common()))
     return bad
@@ -355,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--approved", help="the commit of the approved renders, for the part of that name")
     parser.add_argument("--ships", required=True, help="entity names, comma separated, or a file with one on each line")
     parser.add_argument("--parts", default=",".join(PARTS))
+    parser.add_argument("--paint-ships", type=Path, help="a file with the only ships that do 'paints' and 'approved'; without it all do")
     parser.add_argument("--export-slot", default="", help="put before the command that exports a ship")
     parser.add_argument("--slot", default="", help="put before the command that does the Blender work of a ship")
     parser.add_argument("--inside", choices=("exports", "blender"), help=argparse.SUPPRESS)  # this call has the turn
@@ -369,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     args.folder, args.parts = args.folder.resolve(), args.parts.split(",")
     listed = Path(args.ships)
     args.ships = listed.read_text().split() if listed.is_file() else args.ships.split(",")
+    args.paint_ships = set(args.paint_ships.read_text().split()) if args.paint_ships else None
     if set(args.parts) - set(PARTS) or "approved" in args.parts and not args.approved:
         parser.error(f"--parts takes {', '.join(PARTS)}; 'approved' needs --approved")
     if args.accept:
