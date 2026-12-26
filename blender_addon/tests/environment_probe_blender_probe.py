@@ -447,4 +447,5 @@ def main() -> None:
     result_path.write_text(json.dumps({"blender": bpy.app.version_string, "checks": checks, "rows": rows}, indent=1))
 
 
-main()
+if __name__ == "__main__":
+    main()

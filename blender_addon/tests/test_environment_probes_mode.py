@@ -34,6 +34,7 @@ def _load_environment_probes():
     constants.PROP_UI_PILOT_VIEW_HIDDEN = "PROP_UI_PILOT_VIEW_HIDDEN"
     stubs = {
         package.__name__ + ".env_probe_utils": ModuleType("epu"),
+        package.__name__ + ".game_match_table": SimpleNamespace(PROBES=None, stored_materials=None),
         package.__name__ + ".instance_glow": SimpleNamespace(state_glow=None),
         importer.__name__ + ".light_power": SimpleNamespace(affects_surfaces=None, is_ambient=None),
         importer.__name__ + ".environment_probe_nodes": SimpleNamespace(build_fill_material=None),

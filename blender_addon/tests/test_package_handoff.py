@@ -74,11 +74,12 @@ class PackageHandoffTests(unittest.TestCase):
             root.children.append(mesh)
         return root
 
-    def load(self, root, palette_id=None, **kwargs):
+    def load(self, root, palette_id=None, mode="REALISTIC", **kwargs):
         """As the load timer: the objects with an empty slot are the target."""
         targets = [obj for obj in root.children if obj["dirty"]]
         return self.ops.refresh_materials_for_package_root(
-            types.SimpleNamespace(view_layer=base.FakeViewLayer()), root, palette_id,
+            types.SimpleNamespace(view_layer=base.FakeViewLayer(), scene=types.SimpleNamespace(starbreaker_lighting_mode=mode)),
+            root, palette_id,
             only_unloaded=True, target_objects=targets, **kwargs)
 
     def ready(self, *passes, materials=1):
@@ -108,6 +109,19 @@ class PackageHandoffTests(unittest.TestCase):
         self.assertEqual(self.reports, [], "the exporter's report stays")
         self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
         self.assertFalse(self.ops.package_root_needs_material_refresh(root))
+
+    def test_a_package_in_a_scene_of_the_other_lighting_mode_has_open_steps(self) -> None:
+        # WOR-3858: appended into the scene, so no switch of the mode gave it its probe boxes.
+        handoff = __import__("sys").modules["sb_pkg_test_runtime.material_handoff"]
+        root = self.root(self.ready(*ALL_PASSES))
+        for mode in ("GAME_MATCH", "REALISTIC"):
+            with self.subTest(mode=mode):
+                self.ran.clear()
+                self.assertTrue(handoff.has_unfinished_steps(root, mode))
+                self.load(root, mode=mode)
+                self.assertEqual(self.ran, ["game_match", "environment_probes", "fog_volumes", "area_lights"])
+                self.assertFalse(handoff.has_unfinished_steps(root, mode))
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
 
     def test_a_pass_that_runs_runs_the_finished_ones_that_need_it(self) -> None:
         self.load(self.root(self.ready(*(ALL_PASSES - {"pom_foreign_hosts"}))))
