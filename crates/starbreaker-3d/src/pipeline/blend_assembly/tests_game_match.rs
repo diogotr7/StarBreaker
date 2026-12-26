@@ -108,8 +108,12 @@ fn the_file_has_a_table_of_the_materials_that_no_object_uses() {
     let bytes = write(room, &[(CUBE, cube()), (DIFFUSE_CUBE, cube())]);
     // The probe with the highest priority is first. The fog is from -0.5 to 0.5, so of the two near
     // boxes only the front one reaches it. No probe reaches the other fog.
-    assert_eq!(table(&bytes).unwrap(), json!({
-        "schema": 1, "environment_probes": [["0:id of front", 0], ["0:id of back", 1], ["0:id of far", 2]], "fog_volumes": [["0:id of mist", 3]],
+    let mut table = table(&bytes).unwrap();
+    let places = table.as_object_mut().unwrap().remove("places").unwrap();
+    assert_eq!((places.as_array().unwrap().len(), &places[0][0]), (1, &json!(0)), "one interior: {places}");
+    assert_eq!(places[0][1].as_array().unwrap().len(), 12);
+    assert_eq!(table, json!({
+        "schema": 2, "environment_probes": [["0:id of front", 0], ["0:id of back", 1], ["0:id of far", 2]], "fog_volumes": [["0:id of mist", 3]],
     }));
     let wanted = ["SB Env Probe Fill front", "SB Env Probe Fill back", "SB Env Probe Fill far", "SB Fog Volume mist.001"];
     assert_eq!(registry(&bytes), (0..).zip(wanted).map(|(number, name): (usize, _)| (number.to_string(), name.to_string())).collect::<Vec<_>>());

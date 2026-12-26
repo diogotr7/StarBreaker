@@ -6,13 +6,14 @@
 //! a table of them, whose pointers keep them in the file:
 //!
 //! - `starbreaker_game_match_materials`, a JSON text: `{"environment_probes": [[<id>, <number>], ...],
-//!   "fog_volumes": [...], "schema": 1}`. The IDs are those of the add-on's objects
+//!   "fog_volumes": [...], "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`. The IDs are those of the add-on's objects
 //!   (`starbreaker_env_probe_id`, `starbreaker_fog_volume_id`), the probes in the engine's order.
 //!   A fog volume that no probe reaches is not in the list: its material is the same in both modes.
 //! - `starbreaker_game_match_registry`: number as text -> pointer to the material.
 //!
-//! The materials hold places in the world, so [`Placements`] must know where each interior is. When
-//! one part cannot be made, the file has no table: the add-on then makes them all.
+//! The materials hold places in the world, so [`Placements`] must know where each interior is.
+//! `places` has the first three rows of each one's world matrix: the add-on uses the materials only
+//! while the interiors are there. When one part cannot be made, the file has no table: the add-on then makes them all.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -34,7 +35,7 @@ use super::{interior_parent_empty_name, scene_axis_matrix};
 use crate::decomposed::env_probes::CUBE_LAYOUT;
 use crate::error::Error;
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const TABLE: &str = "starbreaker_game_match_materials";
 const REGISTRY: &str = "starbreaker_game_match_registry";
 /// The property by which the add-on finds an image of a cube, and how it reads the faces
@@ -146,6 +147,8 @@ pub(super) struct GameMatch {
     materials: Vec<(String, u64)>,
     probes: Vec<(String, usize)>,
     fog: Vec<(String, usize)>,
+    /// The index of each interior, and the first three rows of its world matrix.
+    places: Vec<(usize, Vec<f32>)>,
 }
 
 impl GameMatch {
@@ -159,9 +162,13 @@ impl GameMatch {
             .zip(&interiors)
             .map(|(index, interior)| anchor(&interior_parent_empty_name(&interior.name, interior.parent_entity_name.as_deref(), Some(index))))
             .collect();
+        let places = anchors.iter().enumerate().filter_map(|(index, anchor)| {
+            let world = placements.world((*anchor)?)?;
+            Some((index, world.0[..3].as_flattened().to_vec()))
+        });
         let made = match place(package, &interiors, &anchors, placements) {
             Ok((probes, _)) if probes.is_empty() => Ok(Self::default()),
-            Ok((probes, lights)) => Self::make(ptrs, package, fog, placements, &probes, &lights)?,
+            Ok((probes, lights)) => Self::make(ptrs, package, fog, placements, &probes, &lights)?.map(|made| Self { places: places.collect(), ..made }),
             Err(reason) => Err(reason),
         };
         Ok(made.unwrap_or_else(|reason| {
@@ -304,7 +311,7 @@ impl GameMatch {
         let pointers = MaterialPointers::new(&blocks).map_err(pointer_error)?;
         let registry: Result<Vec<_>, _> =
             self.materials.iter().enumerate().map(|(number, (name, _))| Ok((number.to_string(), pointers.value(name)?))).collect();
-        let table = json!({"schema": SCHEMA, "environment_probes": self.probes, "fog_volumes": self.fog});
+        let table = json!({"schema": SCHEMA, "environment_probes": self.probes, "fog_volumes": self.fog, "places": self.places});
         Ok(vec![
             (TABLE.to_string(), IdPropValue::String(to_python_json(&table))),
             (REGISTRY.to_string(), IdPropValue::Group(registry.map_err(pointer_error)?)),
