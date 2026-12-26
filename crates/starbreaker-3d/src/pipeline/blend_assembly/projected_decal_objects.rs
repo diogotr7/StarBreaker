@@ -38,6 +38,8 @@ pub(super) struct ProjectedDecals {
     pub(super) materials: Vec<(u64, String)>,
     /// `starbreaker_projector_report` in each paint. Empty: the scene has no projector.
     pub(super) reports: Vec<String>,
+    /// A decal object that is not the same in each paint -> the address of its mesh in each paint. `None`: it is not there.
+    pub(super) in_paints: HashMap<u64, Vec<Option<u64>>>,
     /// A copy of a glow draws in a decal mesh, and `sample_glows` did not see it.
     pub(super) has_new_glow: bool,
 }
@@ -196,6 +198,7 @@ impl Maker<'_> {
         let mut properties = vec![text(PROP_DECAL_PROJECTOR, &self.projectors[projector].key)];
         properties.extend(instance_glow::object_properties(instance.instance_glow.as_deref()));
         properties.extend(table.decal_properties(&rows, &addresses));
+        let meshes: Vec<Option<u64>> = object.paints.iter().map(|shown| shown.map(|(mesh, ..)| addresses[mesh])).collect();
         let hidden = if rows[0].is_none() { HIDE_VIEWPORT | HIDE_RENDER } else { 0 };
         // It stands on the object under it.
         let object = SceneObject {
@@ -212,6 +215,9 @@ impl Maker<'_> {
         };
         let ptr = object.write(self.ptrs, &mut self.made.blocks);
         self.made.objects.push((ptr, instance.is_interior));
+        if meshes.iter().any(|mesh| *mesh != meshes[0]) {
+            self.made.in_paints.insert(ptr, meshes);
+        }
         Ok(())
     }
 }

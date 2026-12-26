@@ -4,7 +4,7 @@ A paint table (``paint_table.py``) has the finished material of each slot. A slo
 cannot write yet, such as a decal, has the number -2 there. A swap then builds that slot in the new
 paint with the code of the load, and keeps every finished slot. After it, the closing passes that
 follow the materials run as after a load: they copy or move what the slots show. The passes for relief decals
-over other objects, projected decals and raised sheets run only when the table does not have their result. A package with no
+over other objects, projected decals, raised sheets and the lamps run only when the table does not have their result. A package with no
 such slot, and with no slot that a pass changed, does not come here and needs no package file.
 """
 

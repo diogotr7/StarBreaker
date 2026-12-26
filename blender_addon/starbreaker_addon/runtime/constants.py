@@ -312,6 +312,8 @@ PROP_PAINT_HIDDEN = "starbreaker_paint_hidden"
 PROP_PAINT_SHEETS_PREFIX = "starbreaker_paint_sheets_"
 PROP_PAINT_DECALS = "starbreaker_paint_decals"
 PROP_PAINT_TEXTS = "starbreaker_paint_texts"
+PROP_PAINT_BLOCKERS = "starbreaker_paint_blockers"
+PROP_PAINT_BLOCKER_PREFIX = "starbreaker_paint_blocker_"
 PROP_PAINT_USER_HIDDEN = "starbreaker_paint_user_hidden"
 # The object in scene.json: its index in `children`, -1 for the hull. An interior part has none.
 PROP_SCENE_CHILD = "starbreaker_scene_child"

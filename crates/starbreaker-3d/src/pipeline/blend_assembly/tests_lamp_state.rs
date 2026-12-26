@@ -13,7 +13,7 @@ use super::tests_scene_state::passes;
 use super::*;
 
 /// A lamp of the room, `height` metres above its hull. The hull is in the plane z = 0.
-fn lamp(name: &str, height: f32) -> ExtractedLight {
+pub(super) fn lamp(name: &str, height: f32) -> ExtractedLight {
     ExtractedLight { parent_empty_name: Some("interior_cabin_000".into()), position_blend: [0.1, 0.2, height], ..test_light(name) }
 }
 
@@ -29,7 +29,7 @@ fn field(name: &str, field: &str) -> usize {
 }
 
 /// The blocker collection of a lamp: its name, and each object in it with its state.
-fn blockers(blend: &BlendFile, lamp: &str) -> Option<(String, Vec<(String, u8)>)> {
+pub(super) fn blockers(blend: &BlendFile, lamp: &str) -> Option<(String, Vec<(String, u8)>)> {
     let linking = ptr_at(object(blend, lamp).data, field("Object", "light_linking"));
     let linking = blend.block(linking)?;
     let collection: Block = blend.block(ptr_at(linking.data, field("LightLinking", "blocker_collection"))).expect("a collection");

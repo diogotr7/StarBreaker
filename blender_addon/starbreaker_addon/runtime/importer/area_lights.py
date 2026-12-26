@@ -37,7 +37,8 @@ Cycles allows 64 receiver collections and 64 light sets in a whole scene, all pa
 scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
 unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``).
 
-Each run first removes the receiver and blocker collections of the last run.
+Each run first removes the receiver and blocker collections of the last run, but not the blocker collections of the
+paint table: a paint change in the Realistic mode takes those and does not run this pass (``paint_lamps.py``, WOR-3916).
 The package root holds the report (``starbreaker_area_light_report``).
 
 Not modelled: a mesh that spans two rooms is lit by the lamps of its centre's room only (as an object
@@ -61,6 +62,7 @@ from .. import room_containment as rooms
 from ..lamp_camera_fade import apply_camera_fade
 from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
+from ..paint_lamps import table_collections
 from .lamp_blockers import link_local_blockers
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
@@ -78,15 +80,18 @@ OUTSIDE = "outside"
 UNRESOLVED = "unresolved"
 
 
-def remove_area_lights(package_root: Any) -> None:
-    """Remove the last run's receiver and blocker collections and clear receiver marks."""
+def remove_area_lights(package_root: Any, keep: Any = frozenset()) -> None:
+    """Remove the last run's receiver and blocker collections and clear receiver marks. The lamps leave the
+    collections in ``keep``, which stay in the file."""
     for obj in package_root.children_recursive:
+        if keep and obj.type == "LIGHT" and obj.light_linking.blocker_collection in keep:
+            obj.light_linking.blocker_collection = None
         if PROP_AREA_LIGHT_ROOM in obj:
             obj.light_linking.receiver_collection = None
             del obj[PROP_AREA_LIGHT_ROOM]
     # Prototype scenes recorded the package name. An object reference also survives renames.
     owners = (package_root, package_root.name)
-    owned_collections = [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) in owners]
+    owned_collections = [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) in owners and c not in keep]
     for collection in owned_collections:
         empty_receiver = collection.get(PROP_AREA_EMPTY_RECEIVER)
         if empty_receiver is not None:
@@ -110,7 +115,7 @@ class AreaLightsMixin:
         package_root = package_root or self.package_root
         if package_root is None:
             return {}
-        remove_area_lights(package_root)
+        remove_area_lights(package_root, keep=table_collections(package_root.children_recursive))
         game_match = is_game_match(self.context)
         lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
         game_terms = apply_lamp_game_terms(lamps, game_match)

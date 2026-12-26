@@ -48,6 +48,12 @@ impl<'a> Properties<'a> {
         Some((0..len).map(|index| i32_at(data, 4 * index)).collect())
     }
 
+    /// The name of the datablock that the property points at.
+    pub(super) fn pointed(&self, object: &str, name: &str) -> Option<String> {
+        let property = self.get(object, name)?;
+        Some(self.blend.block(ptr_at(property.data, field("data.pointer"))).expect("a datablock").id_name().to_string())
+    }
+
     /// The names of the materials in the slots of `object` in a paint; `None`: the add-on builds it.
     fn slots(&self, root: &str, object: &str, paint: usize) -> Vec<Option<String>> {
         self.row(root, "starbreaker_paint_registry", object, &format!("starbreaker_paint_slots_{paint}")).expect("the row")
@@ -133,7 +139,7 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     let counts = |translated: usize| json!({"translated": translated, "missing_data": {}});
     assert_eq!(
         list,
-        json!({"schema": 2, "hosts": false, "sheets": false, "objects": 2, "slots": 2, "looks": list["looks"], "paints": [
+        json!({"schema": 2, "hosts": false, "sheets": false, "blockers": false, "objects": 2, "slots": 2, "looks": list["looks"], "paints": [
             {"id": "as_exported", "name": "as_exported", "authored": true, "palette": null, "counts": counts(1)},
             {"id": "palette/blue", "name": "palette/blue", "authored": false, "palette": "palette/blue", "counts": counts(2)},
             {"id": "palette/red", "name": "palette/red", "authored": false, "palette": null, "counts": counts(2)},

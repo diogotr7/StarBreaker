@@ -26,11 +26,13 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle, PaintVariantRecord  # noqa: E402
 from starbreaker_addon.runtime import (  # noqa: E402
-    material_handoff, package_ops, paint_build, paint_table, skybox_world, source_mesh, transparent_depth,
+    constants, material_handoff, package_ops, paint_build, paint_table, skybox_world, source_mesh, transparent_depth,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime.importer.area_lights import remove_area_lights  # noqa: E402
 from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
 from starbreaker_addon.runtime.paint_build import object_look  # noqa: E402
+from starbreaker_addon.runtime.paint_lamps import table_collections  # noqa: E402
 
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 TABLE = FOLDER / "export/Packages/ship/table.blend"
@@ -67,7 +69,7 @@ def make_table_file() -> None:
         helper[HIDDEN] = hidden
         helper.hide_viewport = helper.hide_render = bool(hidden[0])
     header = json.loads(root[PAINTS])
-    header.update(objects=header["objects"] + 2, hosts=True, sheets=True)  # no relief decal over another object, no sheet
+    header.update(objects=header["objects"] + 2, hosts=True, sheets=True, blockers=True)  # no relief decal over another object, no sheet, no lamp
     root[PAINTS], root["starbreaker_paint_decals"] = json.dumps(header), 1  # and no projector
     root[ship.READY] = json.dumps(DONE)
     bpy.ops.wm.save_as_mainfile(filepath=str(TABLE))
@@ -762,6 +764,122 @@ class DecalTests(Case):
             "sheet missing": lambda: self.root[REGISTRY].pop("90"),
             "a text too few": lambda: self.root.__setitem__("starbreaker_paint_texts", json.dumps({"x": ["a", "b"]})),
             "text": lambda: self.root.__setitem__("starbreaker_paint_texts", "{"),
+        }
+        for name, damage in faults.items():
+            with self.subTest(fault=name):
+                self.setUp()
+                damage()
+                before = self.look()
+                with self.assertRaisesRegex(paint_table.PaintTableError, "Nothing was changed"):
+                    self.swap("variant")
+                self.assertEqual(self.look(), before)
+
+
+class LampTests(Case):
+    """The exporter wrote the blockers of the lamps of every paint (WOR-3916). ``authored`` and ``variant`` have other
+    ones, and ``other`` has none. The second lamp has the same ones in each paint, and no list."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.first, self.second, self.fixed = (self.collection(name) for name in ("first", "second", "fixed"))
+        self.lamp, self.steady = self.new_lamp("lamp", self.first), self.new_lamp("steady", self.fixed)
+        self.lamp["starbreaker_paint_blocker_0"], self.lamp["starbreaker_paint_blocker_1"] = self.first, self.second
+        self.lamp["starbreaker_paint_blockers"] = [0, 1, -1]
+        self.root["starbreaker_area_light_report"] = json.dumps({"lighting_mode": "REALISTIC", "lamps_with_shadow_exclusions": 2})
+        self.wanted = {"authored": (self.first, self.fixed, 2), "variant": (self.second, self.fixed, 2), "other": (None, self.fixed, 1)}
+
+    def collection(self, name: str):
+        collection = bpy.data.collections.new(name)
+        collection["starbreaker_area_receivers"] = self.root
+        collection.objects.link(self.mesh)
+        return collection
+
+    def new_lamp(self, name: str, blockers):
+        lamp = bpy.data.objects.new(name, bpy.data.lights.new(name, "POINT"))
+        self.root.users_collection[0].objects.link(lamp)
+        lamp.parent = self.root
+        lamp.light_linking.blocker_collection = blockers
+        return lamp
+
+    def look(self) -> tuple:
+        report = json.loads(self.root["starbreaker_area_light_report"])
+        return (*(lamp.light_linking.blocker_collection for lamp in (self.lamp, self.steady)), report["lamps_with_shadow_exclusions"])
+
+    def no_pass(self):
+        return mock.patch.object(PackageImporter, "apply_area_lights", side_effect=AssertionError("the pass"))
+
+    def set_mode(self, mode: str) -> None:
+        setattr(bpy.context.scene, constants.SCENE_LIGHTING_MODE_PROP, mode)
+
+    def test_each_paint_shows_its_blockers_and_no_pass_runs(self) -> None:
+        self.no_builder()
+        with self.no_pass():
+            for paint in ("variant", "other", "variant", "authored", "other", "authored"):
+                with self.subTest(paint):
+                    self.swap(paint)
+                    self.assertEqual(self.look(), self.wanted[paint])
+
+    def test_the_blockers_of_hidden_paints_survive_a_saved_file(self) -> None:
+        self.swap("other")
+        bpy.ops.wm.save_as_mainfile(filepath=str(FOLDER / "lamps.blend"))
+        bpy.ops.wm.open_mainfile(filepath=str(FOLDER / "lamps.blend"))
+        self.root, self.mesh = ship.package()
+        self.lamp = bpy.data.objects["lamp"]
+        for paint, name in (("variant", "second"), ("authored", "first")):
+            self.swap(paint)
+            self.assertEqual(self.lamp.light_linking.blocker_collection, bpy.data.collections[name])
+
+    def test_a_failed_swap_puts_the_blockers_back(self) -> None:
+        self.no_builder()
+        for paint, target in (("authored", "variant"), ("variant", "other"), ("other", "authored")):
+            with self.subTest(paint=paint, target=target):
+                self.swap(paint)
+                with mock.patch.object(paint_table, "_count_paint", side_effect=RuntimeError("synthetic")):
+                    with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                        self.swap(target)
+                self.assertEqual(self.look(), self.wanted[paint])
+
+    def test_a_collection_of_the_user_stays(self) -> None:
+        self.no_builder()
+        own = bpy.data.collections.new("own")
+        self.lamp.light_linking.blocker_collection = own
+        self.swap("variant")
+        self.assertEqual(self.look(), (own, self.fixed, 1))
+
+    def test_a_change_of_the_lighting_mode_keeps_the_table(self) -> None:
+        """The pass takes its own collections away, and the lamps leave those of the table. A later swap takes the table
+        again, and removes the collection that the pass made for the lamp in between."""
+        remove_area_lights(self.root, keep=table_collections(self.root.children_recursive))
+        self.assertEqual([lamp.light_linking.blocker_collection for lamp in (self.lamp, self.steady)], [None, None])
+        self.assertNotIn("fixed", bpy.data.collections)
+        self.set_mode("GAME_MATCH")
+        self.no_builder()
+        self.swap("variant")
+        self.assertIsNone(self.lamp.light_linking.blocker_collection, "the game has no such blockers")
+        self.set_mode("REALISTIC")
+        self.lamp.light_linking.blocker_collection = self.collection("of the pass")
+        self.fixed = None
+        with self.no_pass():
+            self.swap("authored")
+        self.assertEqual(self.lamp.light_linking.blocker_collection, self.first)
+        self.assertNotIn("of the pass", bpy.data.collections)
+
+    def test_with_no_result_of_the_exporter_each_swap_runs_the_pass(self) -> None:
+        self.root[PAINTS] = json.dumps({**json.loads(self.root[PAINTS]), "blockers": False})
+        self.mesh["starbreaker_scene_child"] = -1
+        with mock.patch.object(PackageImporter, "apply_area_lights", return_value={}) as run:
+            for number, paint in enumerate(("variant", "authored"), 1):
+                self.swap(paint)
+                self.assertEqual((run.call_count, self.lamp.light_linking.blocker_collection), (number, self.first))
+
+    def test_a_removed_package_takes_its_collections_along(self) -> None:
+        remove_area_lights(self.root)
+        self.assertFalse({"first", "second", "fixed"} & set(bpy.data.collections.keys()))
+
+    def test_a_damaged_list_changes_nothing(self) -> None:
+        faults = {
+            "a number too few": lambda: self.lamp.__setitem__("starbreaker_paint_blockers", [0, 1]),
+            "no collection": lambda: bpy.data.collections.remove(self.second),
         }
         for name, damage in faults.items():
             with self.subTest(fault=name):

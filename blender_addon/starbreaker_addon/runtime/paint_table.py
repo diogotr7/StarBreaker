@@ -53,6 +53,11 @@ What the file holds:
   ``starbreaker_paint_mesh_<k>``, a pointer to each of its meshes, and ``starbreaker_paint_meshes``, the ``k`` for each paint.
 - On an object that a paint hides ``starbreaker_paint_hidden``: 0 or 1 for each paint.
 
+- On a lamp whose shadow blockers are not the same in each paint (WOR-3916): ``starbreaker_paint_blocker_<k>``, a pointer to
+  each of its collections, and ``starbreaker_paint_blockers``, the ``k`` for each paint, -1 for no collection.
+  ``blockers`` in the header says that the exporter found them in every paint. Else a swap in the Realistic mode runs
+  their pass (``area_lights``). ``paint_lamps.py`` sets them.
+
 The paint hides an object with ``hide_viewport`` and ``hide_render``. What the user had set there is
 kept in ``starbreaker_paint_user_hidden`` ([viewport, render]) until a paint shows the object again.
 With no such record the user hid nothing, which is also what the exporter means. The eye icon
@@ -81,6 +86,7 @@ from .constants import (
     PROP_DECAL_PROJECTOR,
     PROP_MATERIAL_SIDECAR,
     PROP_PACKAGE_ROOT,
+    PROP_PAINT_BLOCKERS,
     PROP_PAINT_DECALS,
     PROP_PAINT_HIDDEN,
     PROP_PAINT_LOOKS,
@@ -97,9 +103,10 @@ from .constants import (
     PROP_TRANSLATION_REPORT,
     PROP_UI_PILOT_VIEW_HIDDEN,
 )
-from .lighting_mode import sync_game_match_flag
-from .material_handoff import POM_FOREIGN_HOSTS, PROJECTED_DECALS, RAISED_SHEETS, is_finished_material, with_paint_counts
+from .lighting_mode import is_game_match, sync_game_match_flag
+from .material_handoff import AREA_LIGHTS, POM_FOREIGN_HOSTS, PROJECTED_DECALS, RAISED_SHEETS, is_finished_material, with_paint_counts
 from .paint_changes import Changes
+from .paint_lamps import LampRow, lamp_row, show_blockers
 from .source_mesh import has_source, is_edited, put_back_sources
 
 PAINT_TABLE_SCHEMA = 2
@@ -130,6 +137,7 @@ class _Header(NamedTuple):
     looks: list[tuple[str | None, str | None]]  # (material sidecar, palette)
     has_hosts: bool
     has_sheets: bool
+    has_blockers: bool
     objects: int
     slots: int
 
@@ -156,6 +164,7 @@ class _Table(NamedTuple):
     registry: dict[int, Any]
     parts: list[_Part]
     texts: list[tuple[Any, dict[str, list[str]]]]  # object -> property -> [paint number]
+    lamps: list[LampRow]
 
     @property
     def paints(self) -> list[Paint]:
@@ -228,6 +237,8 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     has_meshes = _shows_the_meshes_of_the_table(table, objects)
     has_decals = has_meshes and package_root.get(PROP_PAINT_DECALS) is not None
     has_sheets = has_decals and table.header.has_sheets  # each pass draws on the result of the one before
+    is_realistic = not is_game_match(context)
+    has_blockers = has_decals and table.header.has_blockers
     # The pass takes the decal objects away and makes new ones.
     parts = [part for part in table.parts if has_decals or not part.is_decal]
     to_build = [part.obj for part in table.parts if part.slots is not None and ADD_ON_BUILDS in part.slots[target]]
@@ -241,7 +252,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         take_off_glow(package_root, changes.set_slot)
         for part in parts:
             _show_pilot_view_screen(changes, part.obj)
-        if to_build or not has_sheets or any(_changed_by_the_load(part, table) for part in parts):
+        if to_build or not has_sheets or (is_realistic and not has_blockers) or any(_changed_by_the_load(part, table) for part in parts):
             from .paint_build import PaintBuilder
 
             builder = PaintBuilder(context, package_root)  # before the paint changes: it needs the package files
@@ -284,6 +295,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         for obj, texts in table.texts if has_decals else ():
             for name, values in texts.items():
                 changes.set_property(obj, name, values[target])
+        old_blockers = show_blockers(changes, package_root, objects, table.lamps, target) if is_realistic and has_blockers else []
         _sync_face_modifiers(changed)
         _count_paint(changes, package_root, table.paints[table.active].counts, paint.counts)
         changes.set_property(package_root, PROP_ACTIVE_PAINT, paint_id)
@@ -293,7 +305,8 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         raise
     forget_shared_glow_targets(package_root)
     if builder is not None:
-        in_file = ((POM_FOREIGN_HOSTS, has_meshes), (PROJECTED_DECALS, has_decals), (RAISED_SHEETS, has_sheets))
+        in_file = ((POM_FOREIGN_HOSTS, has_meshes), (PROJECTED_DECALS, has_decals), (RAISED_SHEETS, has_sheets),
+                   (AREA_LIGHTS, is_realistic and has_blockers))
         builder.finish({name for name, is_there in in_file if is_there})
     else:
         sync_glow(package_root)
@@ -301,6 +314,9 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     for mesh in replaced:
         if mesh.users == 0:
             bpy.data.meshes.remove(mesh)
+    for collection in set(old_blockers):  # those that the pass made after a change of the lighting mode
+        if collection.users == 0:
+            bpy.data.collections.remove(collection)
     context.view_layer.update()
     return slots
 
@@ -414,7 +430,8 @@ def _header(package_root: Any) -> _Header:
         paints = [Paint(entry["id"], entry["name"], entry["authored"], entry.get("counts"), entry.get("palette"), "palette" in entry)
                   for entry in raw["paints"]]
         looks = [(sidecar, palette) for sidecar, palette in raw.get("looks", [])]
-        header = _Header(paints, looks, raw.get("hosts") is True, raw.get("sheets") is True, raw["objects"], raw["slots"])
+        header = _Header(paints, looks, raw.get("hosts") is True, raw.get("sheets") is True,
+                         raw.get("blockers") is True, raw["objects"], raw["slots"])
     except (TypeError, ValueError, KeyError):
         raise PaintTableError("its paint list is not complete") from None
     ids = [paint.id for paint in paints]
@@ -549,6 +566,16 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
     return _Part(obj, slots, own, meshes, looks, hidden, sheets, is_decal)
 
 
+def _lamp(obj: Any, paint_count: int) -> LampRow:
+    places = _numbers(obj, PROP_PAINT_BLOCKERS)
+    if len(places) != paint_count:
+        raise PaintTableError(f"{PROP_PAINT_BLOCKERS} of {obj.name!r} does not have a number for each paint")
+    row = lamp_row(obj, places)
+    if row is None:
+        raise PaintTableError(f"a blocker collection of {obj.name!r} is missing")
+    return row
+
+
 def _read(package_root: Any) -> _Table:
     header = _header(package_root)
     active = next((n for n, paint in enumerate(header.paints) if paint.id == active_paint_id(package_root)), None)
@@ -565,4 +592,5 @@ def _read(package_root: Any) -> _Table:
         raise PaintTableError(f"it is for {header.objects} objects with {header.slots} slots, but only "
                               f"{len(counted)} objects with {slots} slots are here (was a part deleted?)")
     texts = [(obj, _texts(obj, len(header.paints))) for obj in objects if PROP_PAINT_TEXTS in obj.keys()]
-    return _Table(header, active, registry, parts, texts)
+    lamps = [_lamp(obj, len(header.paints)) for obj in objects if PROP_PAINT_BLOCKERS in obj.keys()]
+    return _Table(header, active, registry, parts, texts, lamps)

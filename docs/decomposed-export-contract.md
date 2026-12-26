@@ -782,7 +782,7 @@ lamps as the add-on sets them in that mode:
 When such a lamp is near an object that has other modifiers, or a material that the add-on builds, or when the add-on
 does one of the passes that make meshes, the file has no collection and no mark, and the add-on does the pass. It keeps
 the result in the first load only while it also keeps `pom_foreign_hosts` and `projected_decals`. A change to Game
-match and back makes the collections again.
+match and back makes the collections again. The blockers of the other paints are in the paint table.
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
@@ -2171,6 +2171,11 @@ has no `paints.json`.
   with no sheet on the object has no such list, and an object with no slot rows has the same sheets in every paint. `sheets`
   in `starbreaker_paints` is true when every paint has this result. Else only the paint of the export has it, and the add-on
   does the pass at a paint change.
+- `starbreaker_paint_blocker_<k>` on a lamp whose blockers are not the same in each paint (WOR-3916): a pointer to each of its
+  collections `SB Shadow Exclusions <lamp>`. `starbreaker_paint_blockers` has the `k` for each paint, -1 for no collection.
+  A paint changes them when it changes which faces near the lamp are drawn. A lamp with no such list has the same blockers
+  in every paint. `blockers` in `starbreaker_paints` is true when every paint has this result. Else only the paint of the
+  export has it, and the add-on does the pass at a paint change in the Realistic mode.
 - `starbreaker_paint_texts` on the package root and on the empties of the projectors: a JSON text, the name of a property ->
   its text in each paint. It has only the texts that differ (the report, the receivers and their notes).
 - A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from

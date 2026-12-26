@@ -14,7 +14,8 @@
 //!
 //! [`PaintTable::add_hosts`] adds the meshes of the relief decals over other objects (`foreign_meshes.rs`)
 //! and a number for each slot that they add. [`PaintTable::add_sheets`] adds the copies in the raised sheets
-//! (`raised_sheets.rs`). The projected decals of every paint are in `paint_table/decals.rs`.
+//! (`raised_sheets.rs`). The projected decals of every paint are in `paint_table/decals.rs`, and
+//! the blockers of the lamps in `paint_table/lamps.rs`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -31,6 +32,7 @@ use super::LinkedMeshInstance;
 use crate::error::Error;
 
 mod decals;
+mod lamps;
 pub(super) use decals::DecalRow;
 
 const SCHEMA: u32 = 2;
@@ -171,6 +173,8 @@ pub(super) struct PaintTable {
     sheets: HashMap<usize, Vec<Option<Vec<i32>>>>,
     /// The table has the raised sheets in every paint.
     has_sheets: bool,
+    /// The file has the blockers of the lamps in every paint.
+    has_blockers: bool,
     /// The different sidecars and palettes of the objects.
     looks: Vec<(Option<String>, Option<String>)>,
     /// Instance -> for each paint the place in `looks`.
@@ -329,7 +333,7 @@ impl PaintTable {
         };
         let paints: Vec<_> = self.paints.iter().enumerate().map(paint).collect();
         let slots: usize = self.rows.values().filter_map(|rows| rows.first()).map(Vec::len).sum();
-        let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "sheets": self.has_sheets, "objects": self.rows.len(), "slots": slots});
+        let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "sheets": self.has_sheets, "blockers": self.has_blockers, "objects": self.rows.len(), "slots": slots});
         let mut properties = vec![
             ("starbreaker_paints".to_string(), IdPropValue::String(to_python_json(&header))),
             self.registry.property("starbreaker_paint_registry", blocks)?,

@@ -16,13 +16,13 @@ const REGISTRY: &str = "starbreaker_paint_registry";
 const HIDDEN: &str = "starbreaker_paint_hidden";
 const HAS_DECALS: &str = "starbreaker_paint_decals";
 
-fn named(name: &str) -> Value {
+pub(super) fn named(name: &str) -> Value {
     let mut hull = record("hull", 1);
     hull["blender_material_name"] = json!(name);
     hull
 }
 
-fn not_drawn() -> Value {
+pub(super) fn not_drawn() -> Value {
     let mut hull = named("seat:nothing");
     hull["shader_family"] = json!("NoDraw");
     hull
@@ -30,12 +30,17 @@ fn not_drawn() -> Value {
 
 /// The room of `tests_projected_decals.rs` with a hull of its own material file in the paint `red`.
 fn painted(hull: Value, red: Value) -> Vec<u8> {
+    painted_with(hull, red, vec![projector(16, json!(1.0))], &[], Vec::new())
+}
+
+/// As [`painted`], with these projectors, and these lamps and their records.
+pub(super) fn painted_with(hull: Value, red: Value, projectors: Vec<Value>, lamps: &[ExtractedLight], records: Vec<Value>) -> Vec<u8> {
     let paint = json!({"palette_id": "palette/red", "equipped": false, "parts": [], "exterior_material_sidecar": RED});
     let more = vec![
         file("Packages/Seat/paints.json", json!({"version": 1, "paint_variants": [paint]}).to_string()),
         file(RED, json!({"normalized_export_relative_path": RED, "submaterials": [red]}).to_string()),
     ];
-    room_in(json!({"mesh_asset": HULL, "palette_id": null}), hull, vec![projector(16, json!(1.0))], true, &[], Vec::new(), more)
+    room_in(json!({"mesh_asset": HULL, "palette_id": null}), hull, projectors, true, lamps, records, more)
 }
 
 fn meshes(blend: &BlendFile) -> usize {

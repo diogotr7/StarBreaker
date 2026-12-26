@@ -4894,6 +4894,7 @@ fn create_scene_blend_and_materials(
     let mut light_blocks: Vec<Vec<u8>> = Vec::new();
     let mut lamp_states = lamp_state::LampStates::default();
     let mut light_object_data = Vec::new();
+    let mut light_properties = Vec::new();
     let mut light_object_idprops = Vec::new();
     let mut light_object_mat_arrays = Vec::new();
     let mut light_object_matbits = Vec::new();
@@ -5014,6 +5015,7 @@ fn create_scene_blend_and_materials(
         let mut light_props = light_object_properties(package_name, source_light_name, light.radius_source);
         // Without a manifest the add-on does all of its passes.
         let hidden_rays = if package.is_some() { lamp_states.show(light, &mut light_props) } else { light.hidden_rays };
+        light_properties.push(light_props.clone());
         let light_props = allocate_idprop_blocks(&mut ptrs, light_props);
         let light_props_ptr = light_props.as_ref().map(|props| props.root_ptr).unwrap_or(0);
         
@@ -5157,25 +5159,45 @@ fn create_scene_blend_and_materials(
             })
             .collect();
         let is_complete = projected_decals.is_some() && holo_volumes.is_some();
-        let scene = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| is_complete).map(|((blocks, hosts), foreign)| projected_decals::Scene {
-            package, instances: mesh_instances_input, blocks, hosts, foreign, paint: 0, preparation: decal_receiver::Preparation::new(package.files),
+        let passes = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| is_complete);
+        let scene = |paint: usize| passes.map(|((blocks, hosts), foreign)| projected_decals::Scene {
+            package, instances: mesh_instances_input, blocks, hosts, foreign, paint, preparation: decal_receiver::Preparation::new(package.files),
         });
+        // The other paints need the decal meshes too.
+        let others = if paint_table.has_decals() { paint_table.other_paints() } else { &[] };
+        let painted: Vec<_> = std::iter::once(scene_materials.slots()).chain(others).collect();
+        let no_decals = HashMap::new();
         let finished = lamp_blockers::Finished {
             lamps: &lamps,
-            scene,
             added_blocks: projected_decals.as_ref().map_or(&[], |decals| &decals.blocks),
+            decals: projected_decals.as_ref().map_or(&no_decals, |decals| &decals.in_paints),
             // A child collection comes before the objects of its parent.
             view_layer: &interior_coll_obj_ptrs.iter().chain(&package_coll_obj_ptrs).map(|entry| entry.1).collect::<Vec<_>>(),
             assets: &instance_anchor_entries.iter().map(|entry| (entry.0, &*mesh_instances_input[entry.1].mesh_asset)).collect(),
         };
         let anchor = |name: &str| parent_empty_ptr_by_name.get(name).copied();
-        let found = lamp_blockers::Exclusions::find(&scene_materials, scene_materials.slots(), &package.scene, &finished, anchor);
+        let found = lamp_blockers::Exclusions::find(&scene_materials, &painted, scene, &package.scene, &finished, anchor);
         found.inspect_err(|reason| log::info!("[blend] the add-on finds the blockers of the lamps: {reason}")).ok()
     });
     let mut exclusion_blocks = Vec::new();
     if let Some(exclusions) = &exclusions {
-        let collections = exclusions.write(&mut ptrs, &mut exclusion_blocks, package_root_ptr, |lamp| &lights[light_instances[lamp].4].name);
-        lamp_states.link(&mut ptrs, &collections, &mut light_object_data);
+        let name = |lamp: usize| &*lights[light_instances[lamp].4].name;
+        let collections = lamp_blockers::Exclusions::write(exclusions, &mut ptrs, &mut exclusion_blocks, package_root_ptr, name);
+        lamp_states.link(&mut ptrs, &collections[0], &mut light_object_data);
+        paint_table.add_blockers(collections.len());
+        let mut changing = 0;
+        for (lamp, mut properties) in light_properties.into_iter().enumerate() {
+            let rows = paint_table.lamp_properties(lamp, &collections);
+            if rows.is_empty() {
+                continue;
+            }
+            changing += 1;
+            properties.extend(rows);
+            let blocks = allocate_idprop_blocks(&mut ptrs, properties);
+            write_ptr(&mut light_object_data[lamp], starbreaker_blend::ID_PROPERTIES_OFFSET, blocks.as_ref().map_or(0, |blocks| blocks.root_ptr));
+            light_object_idprops[lamp] = blocks;
+        }
+        log::info!("[blend] {changing} lamps have other blockers in some paint");
     }
 
     let package_collection_head = package_coll_obj_ptrs.first().map(|entry| entry.0).unwrap_or(0);
@@ -5268,7 +5290,7 @@ fn create_scene_blend_and_materials(
             && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
         root_properties.extend(handoff::root_properties(
             &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
-            raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions.lamp_count())),
+            raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
             engine_glow.is_some(), !paint_table.is_empty(),
         ));
     }
@@ -5692,6 +5714,8 @@ mod tests_paint_decals;
 
 #[cfg(test)]
 mod tests_paint_table;
+#[cfg(test)]
+mod tests_paint_lamps;
 #[cfg(test)]
 mod tests_choice_table;
 #[cfg(test)]

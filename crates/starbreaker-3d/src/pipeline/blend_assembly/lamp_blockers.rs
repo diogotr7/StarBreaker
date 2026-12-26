@@ -9,7 +9,11 @@
 //!
 //! The rays see the objects as the add-on has them at the end of a load, so also the decal meshes. An
 //! error is the reason why the add-on must do the pass: a lamp is near an object whose shape or material
-//! only Blender or the add-on makes. The function takes the slots of one paint.
+//! only Blender or the add-on makes.
+//!
+//! A paint changes what a ray meets when it gives an object another mesh, other faces that are not drawn or move, or
+//! another decal. So the pass finds the blockers in each paint. Paints with the same objects near the lamps share the
+//! result, and lists with the same objects share a collection ([`Exclusions::write`], `paint_table/lamps.rs`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -23,6 +27,7 @@ use starbreaker_blend::dna::{layout, Record};
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::projected_decals::{safe_bounds, Displace, Modifiers};
 use starbreaker_blend::reader::{i16_at, ptr_at, Block, BlendFile};
+use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_blend::scene_matrices::world_matrices;
 use starbreaker_blend::scene_rays::{ray_cast, RayMesh, RayObject};
 use starbreaker_blend::{build_collection, IdPropValue, Properties, PtrAlloc};
@@ -61,6 +66,7 @@ pub(super) struct Lamp<'a> {
 }
 
 /// The lamps that share a collection, and the objects in it.
+#[derive(Clone)]
 pub(super) struct Exclusion {
     /// The places in the list of lamps, in the order of the scene.
     pub(super) lamps: Vec<usize>,
@@ -68,17 +74,17 @@ pub(super) struct Exclusion {
     objects: Vec<u64>,
 }
 
-/// The collections of the pass.
-#[derive(Default)]
+/// The collections of the pass in one paint.
+#[derive(Clone, Default)]
 pub(super) struct Exclusions(pub(super) Vec<Exclusion>);
 
 /// The lamps and the objects of the finished scene.
 pub(super) struct Finished<'a> {
     pub(super) lamps: &'a [Lamp<'a>],
-    /// What the relief pass over other objects and the projected decals gave. `None`: the add-on does one of them.
-    pub(super) scene: Option<Scene<'a>>,
     /// The blocks of the objects that the scene has beside [`super::foreign_hosts::ObjectBlocks::file`].
     pub(super) added_blocks: &'a [u8],
+    /// `ProjectedDecals::in_paints`.
+    pub(super) decals: &'a HashMap<u64, Vec<Option<u64>>>,
     /// The address of each object, in the order of the view layer.
     pub(super) view_layer: &'a [u64],
     /// The anchor of each instance -> the asset of the instance.
@@ -208,13 +214,26 @@ impl Tree {
     fn visibility(&self, object: u64) -> i16 {
         i16_at(self.object(object).data, layout("Object").offset("restrictflag"))
     }
+
+    /// The address of the mesh that the viewport shows, and `Scene.ray_cast` sees. `decals`: [`Finished::decals`].
+    fn shown_mesh(&self, object: u64, decals: &HashMap<u64, Vec<Option<u64>>>, paint: usize) -> Option<u64> {
+        match decals.get(&object) {
+            Some(meshes) => meshes[paint],
+            None => (self.is_mesh(object) && self.visibility(object) & HIDE_VIEWPORT == 0).then(|| ptr_at(self.object(object).data, layout("Object").offset("data"))),
+        }
+    }
 }
 
 impl Exclusions {
-    /// `slots`: the materials of the paint. `anchor` gives the address of the empty of an interior by its name.
-    pub(super) fn find(
-        materials: &SceneMaterials, slots: &PaintedSlots, manifest: &serde_json::Value, finished: &Finished, anchor: impl Fn(&str) -> Option<u64>,
-    ) -> Result<Self, String> {
+    /// The collections in each paint, or only in the first one when the add-on must do the pass in another.
+    ///
+    /// `paints`: the materials of each paint, first the one of the export. `scene`: what the relief pass over other objects
+    /// and the projected decals gave in a paint; `None`: the add-on does one of them. `anchor` gives the address of the
+    /// empty of an interior by its name.
+    pub(super) fn find<'a>(
+        materials: &SceneMaterials, paints: &[&PaintedSlots], scene: impl Fn(usize) -> Option<Scene<'a>>, manifest: &serde_json::Value, finished: &Finished,
+        anchor: impl Fn(&str) -> Option<u64>,
+    ) -> Result<Vec<Self>, String> {
         let manifest = Manifest::deserialize(manifest).map_err(|error| format!("the lights of scene.json: {error}"))?;
         let records = Records::new(&manifest);
         // The parent of the lamp decides which record is its own, so each record with its name counts here.
@@ -224,10 +243,10 @@ impl Exclusions {
         };
         let numbers: Vec<usize> = finished.lamps.iter().enumerate().filter(|(_, lamp)| has_no_shadow(lamp)).map(|(number, _)| number).collect();
         if numbers.is_empty() {
-            return Ok(Self::default());
+            return Ok(vec![Self::default(); paints.len()]);
         }
-        let scene = finished.scene.as_ref().ok_or("the add-on makes meshes that a lamp can be in")?;
-        let mut file = scene.blocks.file.clone();
+        let exported = scene(0).ok_or("the add-on makes meshes that a lamp can be in")?;
+        let mut file = exported.blocks.file.clone();
         file.extend_from_slice(finished.added_blocks);
         for &number in &numbers {
             let Lamp { object, data, .. } = finished.lamps[number];
@@ -244,7 +263,7 @@ impl Exclusions {
             anchor.map(|anchor| interior_of.entry(anchor).or_insert(index));
         }
         let number_of: HashMap<u64, usize> = numbers.iter().map(|&number| (finished.lamps[number].object, number)).collect();
-        let in_order = tree.below(scene.blocks.package_root).into_iter().filter_map(|object| number_of.get(&object).copied());
+        let in_order = tree.below(exported.blocks.package_root).into_iter().filter_map(|object| number_of.get(&object).copied());
         let lamps: Vec<(usize, Option<usize>, &Light)> = in_order
             .filter_map(|number| {
                 let owner = tree.above(finished.lamps[number].object, &interior_of);
@@ -257,46 +276,80 @@ impl Exclusions {
         // A lamp has no faces, and the file has only those of `numbers`.
         let all_lamps: HashSet<u64> = finished.lamps.iter().map(|lamp| lamp.object).collect();
         let others: Vec<u64> = finished.view_layer.iter().copied().filter(|object| !all_lamps.contains(object)).collect();
-        let near = near_objects(materials, slots, scene, &tree, &worlds, &others, &origins)?;
-        let blockers_of = |(&(number, owner, record), &origin): (&(usize, Option<usize>, &Light), &[f32; 3])| {
-            let container = record.source_container_index.unwrap_or(owner);
-            let brush = record.geom_link_brush_key.as_deref().zip(container.filter(|&index| index < anchors.len()));
-            let mut blockers = brush.map_or_else(BTreeSet::new, |(key, container)| {
-                brush_meshes(&tree, &worlds, finished.assets, &manifest.interiors[container].placements, anchors[container], key)
-            });
-            let around: Vec<&(u64, RayObject)> = near.iter().filter(|(_, object)| object.is_near(origin, ORIGIN_TOLERANCE as f32)).collect();
-            for direction in directions(&worlds[&finished.lamps[number].object]) {
-                let hit = ray_cast(around.iter().map(|(_, object)| object), origin, direction, ORIGIN_TOLERANCE as f32);
-                let Some((place, _)) = hit.filter(|(_, location)| distance(*location, origin) < ORIGIN_TOLERANCE) else { continue };
-                // The nearest one can hide a blocker behind it: a decal mesh throws no shadow itself.
-                if tree.visibility(around[place].0) & (HIDE_SHADOW | HIDE_RENDER) == 0 {
-                    blockers.insert(around[place].0);
+        let stored = stored_meshes(&tree, &exported, finished.decals, &others, paints.len())?;
+        let search = Search { tree: &tree, worlds: &worlds, decals: finished.decals, view_layer: &others, origins: &origins, stored };
+        let find = |shapes: &[(u64, Shape)], absent: &BTreeSet<u64>| -> Result<Self, String> {
+            let near = ray_objects(shapes, &worlds)?;
+            let blockers_of = |(&(number, owner, record), &origin): (&(usize, Option<usize>, &Light), &[f32; 3])| {
+                let container = record.source_container_index.unwrap_or(owner);
+                let brush = record.geom_link_brush_key.as_deref().zip(container.filter(|&index| index < anchors.len()));
+                let mut blockers = brush.map_or_else(BTreeSet::new, |(key, container)| {
+                    brush_meshes(&tree, &worlds, finished.assets, &manifest.interiors[container].placements, anchors[container], key)
+                });
+                blockers.retain(|object| !absent.contains(object));
+                let around: Vec<&(u64, RayObject)> = near.iter().filter(|(_, object)| object.is_near(origin, ORIGIN_TOLERANCE as f32)).collect();
+                for direction in directions(&worlds[&finished.lamps[number].object]) {
+                    let hit = ray_cast(around.iter().map(|(_, object)| object), origin, direction, ORIGIN_TOLERANCE as f32);
+                    let Some((place, _)) = hit.filter(|(_, location)| distance(*location, origin) < ORIGIN_TOLERANCE) else { continue };
+                    // The nearest one can hide a blocker behind it: a decal mesh throws no shadow itself.
+                    if tree.visibility(around[place].0) & (HIDE_SHADOW | HIDE_RENDER) == 0 {
+                        blockers.insert(around[place].0);
+                    }
+                }
+                blockers
+            };
+            let blockers: Vec<BTreeSet<u64>> = lamps.par_iter().zip(&origins).map(blockers_of).collect();
+
+            // The sets in the order of their first lamp.
+            let (mut sets, mut place_of): (Vec<(BTreeSet<u64>, Vec<usize>)>, HashMap<BTreeSet<u64>, usize>) = Default::default();
+            for ((number, ..), blockers) in lamps.iter().zip(blockers).filter(|(_, blockers)| !blockers.is_empty()) {
+                let place = *place_of.entry(blockers.clone()).or_insert(sets.len());
+                if place == sets.len() {
+                    sets.push((blockers, Vec::new()));
+                }
+                sets[place].1.push(*number);
+            }
+            let granted = grant(finished.view_layer.len() - absent.len(), sets.iter().map(|(blockers, _)| blockers));
+            log::info!(
+                "[blend] {} of {} lamps cast no shadow in the game, {} sets of blockers, {} have a collection",
+                lamps.len(), finished.lamps.len(), sets.len(), granted.iter().filter(|granted| **granted).count(),
+            );
+            let exclusion = |(blockers, lamps): (BTreeSet<u64>, Vec<usize>)| {
+                let mut objects: Vec<u64> = blockers.into_iter().collect();
+                objects.sort_by_key(|&object| tree.object(object).id_name().to_string());
+                Exclusion { lamps, objects }
+            };
+            Ok(Self(sets.into_iter().zip(granted).filter(|(_, granted)| *granted).map(|(set, _)| exclusion(set)).collect()))
+        };
+        // The objects near the lamps and the decal objects that are not there -> the result.
+        let mut done: HashMap<(Vec<(u64, ShapeKey)>, BTreeSet<u64>), Self> = HashMap::new();
+        let mut found: Vec<Self> = Vec::new();
+        for (paint, slots) in paints.iter().enumerate() {
+            let mut in_paint = || -> Result<Self, String> {
+                let scene = scene(paint).expect("the scene of each paint");
+                let shapes = search.near_shapes(materials, slots, &scene, paint)?;
+                let absent: BTreeSet<u64> = finished.decals.iter().filter(|(_, meshes)| meshes[paint].is_none()).map(|(object, _)| *object).collect();
+                let near: Vec<(u64, ShapeKey)> = shapes.iter().map(|(object, shape)| (*object, shape.key())).collect();
+                let input = (near, absent);
+                if let Some(known) = done.get(&input) {
+                    return Ok(known.clone());
+                }
+                let exclusions = find(&shapes, &input.1)?;
+                done.insert(input, exclusions.clone());
+                Ok(exclusions)
+            };
+            match in_paint() {
+                Ok(exclusions) => found.push(exclusions),
+                Err(reason) if paint == 0 => return Err(reason),
+                Err(reason) => {
+                    log::info!("[blend] at a paint change the add-on finds the blockers of the lamps: {reason}");
+                    found.truncate(1);
+                    break;
                 }
             }
-            blockers
-        };
-        let blockers: Vec<BTreeSet<u64>> = lamps.par_iter().zip(&origins).map(blockers_of).collect();
-
-        // The sets in the order of their first lamp.
-        let (mut sets, mut place_of): (Vec<(BTreeSet<u64>, Vec<usize>)>, HashMap<BTreeSet<u64>, usize>) = Default::default();
-        for ((number, ..), blockers) in lamps.iter().zip(blockers).filter(|(_, blockers)| !blockers.is_empty()) {
-            let place = *place_of.entry(blockers.clone()).or_insert(sets.len());
-            if place == sets.len() {
-                sets.push((blockers, Vec::new()));
-            }
-            sets[place].1.push(*number);
         }
-        let granted = grant(finished.view_layer.len(), sets.iter().map(|(blockers, _)| blockers));
-        log::info!(
-            "[blend] {} of {} lamps cast no shadow in the game, {} sets of blockers, {} have a collection",
-            lamps.len(), finished.lamps.len(), sets.len(), granted.iter().filter(|granted| **granted).count(),
-        );
-        let exclusion = |(blockers, lamps): (BTreeSet<u64>, Vec<usize>)| {
-            let mut objects: Vec<u64> = blockers.into_iter().collect();
-            objects.sort_by_key(|&object| tree.object(object).id_name().to_string());
-            Exclusion { lamps, objects }
-        };
-        Ok(Self(sets.into_iter().zip(granted).filter(|(_, granted)| *granted).map(|(set, _)| exclusion(set)).collect()))
+        log::info!("[blend] blockers of the lamps: {} paints with {} different surroundings", found.len(), done.len());
+        Ok(found)
     }
 
     /// The number of lamps that have a collection.
@@ -304,28 +357,46 @@ impl Exclusions {
         self.0.iter().map(|exclusion| exclusion.lamps.len()).sum()
     }
 
-    /// Write the collections. Gives lamp -> the address of its collection. `name`: the name of a lamp.
-    pub(super) fn write<'n>(&self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>, package_root: u64, name: impl Fn(usize) -> &'n str) -> HashMap<usize, u64> {
-        let mut collections = HashMap::new();
-        for Exclusion { lamps, objects } in &self.0 {
-            let collection = ptrs.alloc();
-            let entries: Vec<u64> = objects.iter().map(|_| ptrs.alloc()).collect();
-            let properties = Properties::new(ptrs, vec![(OWNER_PROPERTY.to_string(), IdPropValue::Object(package_root))]);
-            let mut block = Record::from_bytes("Collection", build_collection(&format!("SB Shadow Exclusions {}", name(lamps[0])), 0, 0, 0, 0));
-            block.list("gobject", &entries).ptr("id.properties", properties.root_ptr()).i8("color_tag", NO_COLOR);
-            block.write(out, b"GR\0\0", collection);
-            properties.blocks().into_iter().for_each(|blocks| starbreaker_blend::write_idprop_blocks(out, blocks));
-            for (place, (&entry, &object)) in entries.iter().zip(objects).enumerate() {
-                let neighbour = |place: Option<usize>| place.and_then(|place| entries.get(place)).copied().unwrap_or(0);
-                let mut block = Record::new("CollectionObject");
-                block.ptr("next", neighbour(Some(place + 1))).ptr("prev", neighbour(place.checked_sub(1))).ptr("ob", object);
-                block.i8("light_linking.link_state", EXCLUDE);
-                block.write(out, b"DATA", entry);
+    /// Write the collections of all `paints`, each one once. Gives for each paint: lamp -> the address of its collection.
+    /// `name`: the name of a lamp.
+    pub(super) fn write<'n>(paints: &[Self], ptrs: &mut PtrAlloc, out: &mut Vec<u8>, package_root: u64, name: impl Fn(usize) -> &'n str) -> Vec<HashMap<usize, u64>> {
+        // Its objects -> its address; and how many collections have a name.
+        let (mut written, mut names): (HashMap<&[u64], u64>, HashMap<&str, usize>) = Default::default();
+        let mut of_paints = Vec::new();
+        for exclusions in paints {
+            let mut collections = HashMap::new();
+            for Exclusion { lamps, objects } in &exclusions.0 {
+                let collection = *written.entry(objects.as_slice()).or_insert_with(|| {
+                    let name = name(lamps[0]);
+                    let count = names.entry(name).or_default();
+                    let suffix = if *count == 0 { String::new() } else { format!(".{count:03}") };
+                    *count += 1;
+                    write_collection(ptrs, out, package_root, &format!("SB Shadow Exclusions {name}{suffix}"), objects)
+                });
+                collections.extend(lamps.iter().map(|&lamp| (lamp, collection)));
             }
-            collections.extend(lamps.iter().map(|&lamp| (lamp, collection)));
+            of_paints.push(collections);
         }
-        collections
+        of_paints
     }
+}
+
+fn write_collection(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, package_root: u64, name: &str, objects: &[u64]) -> u64 {
+    let collection = ptrs.alloc();
+    let entries: Vec<u64> = objects.iter().map(|_| ptrs.alloc()).collect();
+    let properties = Properties::new(ptrs, vec![(OWNER_PROPERTY.to_string(), IdPropValue::Object(package_root))]);
+    let mut block = Record::from_bytes("Collection", build_collection(name, 0, 0, 0, 0));
+    block.list("gobject", &entries).ptr("id.properties", properties.root_ptr()).i8("color_tag", NO_COLOR);
+    block.write(out, b"GR\0\0", collection);
+    properties.blocks().into_iter().for_each(|blocks| starbreaker_blend::write_idprop_blocks(out, blocks));
+    for (place, (&entry, &object)) in entries.iter().zip(objects).enumerate() {
+        let neighbour = |place: Option<usize>| place.and_then(|place| entries.get(place)).copied().unwrap_or(0);
+        let mut block = Record::new("CollectionObject");
+        block.ptr("next", neighbour(Some(place + 1))).ptr("prev", neighbour(place.checked_sub(1))).ptr("ob", object);
+        block.i8("light_linking.link_state", EXCLUDE);
+        block.write(out, b"DATA", entry);
+    }
+    collection
 }
 
 /// `grant_receivers`: which of the `sets` get a collection, in their order, while Cycles has room for the
@@ -380,49 +451,71 @@ fn brush_meshes(
     brushes.flat_map(|&brush| tree.below(brush)).filter(|&object| tree.is_mesh(object)).collect()
 }
 
-/// The objects that a ray from one of the `origins` can meet, in the order of `view_layer`.
-fn near_objects(
-    materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, tree: &Tree, worlds: &HashMap<u64, Mat4>, view_layer: &[u64], origins: &[[f32; 3]],
-) -> Result<Vec<(u64, RayObject)>, String> {
-    let changed = scene.changed_meshes();
-    let is_near = |bounds: Option<([f64; 3], [f64; 3])>| {
+/// The meshes of the objects that no instance of the scene has (the decal objects), by their addresses, in each paint.
+fn stored_meshes(
+    tree: &Tree, scene: &Scene, decals: &HashMap<u64, Vec<Option<u64>>>, view_layer: &[u64], paints: usize,
+) -> Result<HashMap<u64, Arc<Mesh>>, String> {
+    let own = view_layer.iter().copied().filter(|object| !scene.blocks.meshes.contains_key(object));
+    let meshes: BTreeSet<u64> = own.flat_map(|object| (0..paints).filter_map(move |paint| tree.shown_mesh(object, decals, paint))).collect();
+    let read = |mesh: u64| -> Result<(u64, Arc<Mesh>), String> { Ok((mesh, Arc::new(StoredMesh::read_at(&tree.file, mesh)?.mesh))) };
+    meshes.into_par_iter().map(read).collect()
+}
+
+/// What is the same in each paint when the pass looks for the objects near the lamps.
+struct Search<'a> {
+    tree: &'a Tree,
+    worlds: &'a HashMap<u64, Mat4>,
+    decals: &'a HashMap<u64, Vec<Option<u64>>>,
+    view_layer: &'a [u64],
+    origins: &'a [[f32; 3]],
+    stored: HashMap<u64, Arc<Mesh>>,
+}
+
+impl Search<'_> {
+    fn is_near(&self, bounds: Option<([f64; 3], [f64; 3])>) -> bool {
         // Room for the rounding of the bounds.
         let reach = 2.0 * ORIGIN_TOLERANCE;
-        bounds.is_some_and(|(low, high)| origins.iter().any(|origin| (0..3).all(|i| (low[i] - reach..=high[i] + reach).contains(&f64::from(origin[i])))))
-    };
-    let shape = |&object: &u64| -> Result<Option<(u64, Shape)>, String> {
-        // `Scene.ray_cast` sees what the viewport shows.
-        if !tree.is_mesh(object) || tree.visibility(object) & HIDE_VIEWPORT != 0 {
-            return Ok(None);
-        }
-        let block = tree.object(object);
-        let name = block.id_name();
-        let world = &worlds[&object];
-        let Some(&(instance, lift)) = scene.blocks.meshes.get(&object) else {
-            let data = block.data;
-            if ptr_at(data, layout("Object").offset("modifiers")) != 0 {
-                return Err(format!("{name}: only Blender can apply its modifiers"));
+        let is_in = |low: &[f64; 3], high: &[f64; 3], origin: &[f32; 3]| (0..3).all(|i| (low[i] - reach..=high[i] + reach).contains(&f64::from(origin[i])));
+        bounds.is_some_and(|(low, high)| self.origins.iter().any(|origin| is_in(&low, &high, origin)))
+    }
+
+    /// The objects that a ray from one of the origins can meet in a paint, in the order of the view layer.
+    fn near_shapes(&self, materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, paint: usize) -> Result<Vec<(u64, Shape)>, String> {
+        let changed = scene.changed_meshes();
+        let shape = |&object: &u64| -> Result<Option<(u64, Shape)>, String> {
+            let Some(shown) = self.tree.shown_mesh(object, self.decals, paint) else { return Ok(None) };
+            let block = self.tree.object(object);
+            let name = block.id_name();
+            let world = &self.worlds[&object];
+            let Some(&(instance, lift)) = scene.blocks.meshes.get(&object) else {
+                if ptr_at(block.data, layout("Object").offset("modifiers")) != 0 {
+                    return Err(format!("{name}: only Blender can apply its modifiers"));
+                }
+                let mesh = &self.stored[&shown];
+                let is_near = self.is_near(safe_bounds(mesh, world, &Modifiers::default()));
+                return Ok(is_near.then(|| (object, Shape { mesh: mesh.clone(), modifiers: Modifiers::default() })));
+            };
+            let (mesh, stored, added) = scene.mesh_of(instance, &changed).ok_or_else(|| format!("{name}: only the viewport shows it"))?;
+            let group = || stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32);
+            let displace = lift.map(|strength| Displace { strength, group: group() });
+            // Most objects are near no lamp, and then their materials do not matter. Any slot can be a pane.
+            if !self.is_near(safe_bounds(mesh, world, &Modifiers { removed: Vec::new(), panes: vec![0], displace })) {
+                return Ok(None);
             }
-            let mesh = StoredMesh::read_at(&tree.file, ptr_at(data, layout("Object").offset("data")))?.mesh;
-            let is_near = is_near(safe_bounds(&mesh, world, &Modifiers::default()));
-            return Ok(is_near.then(|| (object, Shape { mesh: Arc::new(mesh), modifiers: Modifiers::default() })));
+            if scene.blocks.evaluated.contains(&object) {
+                return Err(format!("{name}: a lamp is near it, and only Blender can apply its modifiers"));
+            }
+            let slots = slots_of(materials, slots, &scene.instances[instance], instance, added).map_err(|error| format!("{name}: a lamp is near it, and {error}"))?;
+            let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
+            Ok(Some((object, Shape { mesh: mesh.clone(), modifiers: modifiers(&of_slots, displace) })))
         };
-        let (mesh, stored, added) = scene.mesh_of(instance, &changed).ok_or_else(|| format!("{name}: only the viewport shows it"))?;
-        let group = || stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32);
-        let displace = lift.map(|strength| Displace { strength, group: group() });
-        // Most objects are near no lamp, and then their materials do not matter. Any slot can be a pane.
-        if !is_near(safe_bounds(mesh, world, &Modifiers { removed: Vec::new(), panes: vec![0], displace })) {
-            return Ok(None);
-        }
-        if scene.blocks.evaluated.contains(&object) {
-            return Err(format!("{name}: a lamp is near it, and only Blender can apply its modifiers"));
-        }
-        let slots = slots_of(materials, slots, &scene.instances[instance], instance, added).map_err(|error| format!("{name}: a lamp is near it, and {error}"))?;
-        let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
-        Ok(Some((object, Shape { mesh: mesh.clone(), modifiers: modifiers(&of_slots, displace) })))
-    };
-    let shapes = view_layer.par_iter().map(shape).collect::<Result<Vec<_>, String>>()?;
-    let shapes: Vec<(u64, Shape)> = shapes.into_iter().flatten().collect();
+        let shapes = self.view_layer.par_iter().map(shape).collect::<Result<Vec<_>, String>>()?;
+        Ok(shapes.into_iter().flatten().collect())
+    }
+}
+
+/// The objects as the rays see them.
+fn ray_objects(shapes: &[(u64, Shape)], worlds: &HashMap<u64, Mat4>) -> Result<Vec<(u64, RayObject)>, String> {
     // Many lamps have the same fixture: objects with one shape share its triangles.
     let mut meshes: BTreeMap<ShapeKey, Option<Arc<RayMesh>>> = shapes.iter().map(|(_, shape)| (shape.key(), None)).collect();
     let first: HashMap<ShapeKey, &Shape> = shapes.iter().rev().map(|(_, shape)| (shape.key(), shape)).collect();
@@ -438,11 +531,11 @@ fn near_objects(
 
 /// A mesh and what its modifiers do to it.
 struct Shape {
-    mesh: Arc<starbreaker_blend::relief_hosts::Mesh>,
+    mesh: Arc<Mesh>,
     modifiers: Modifiers,
 }
 
-/// The address of the mesh, and the modifiers.
+/// The address of the mesh, and the modifiers. The scene and [`Search`] keep each mesh as long as the pass runs.
 type ShapeKey = (usize, Vec<u32>, Vec<u32>, Option<(u32, Option<u32>)>);
 
 impl Shape {
