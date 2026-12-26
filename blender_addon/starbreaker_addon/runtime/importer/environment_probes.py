@@ -330,9 +330,10 @@ class EnvironmentProbesMixin:
 
     def _build_probe_box(self, item: dict[str, Any], baked: list[dict[str, Any]], convention: str,
                          ambient: list[dict[str, Any]], material: Any = None) -> Any:
-        """The box of one probe. ``material``: the finished one of the file, else it is built. It blends every probe whose box overlaps it (any
-        container: the frames meet in world space), in the engine order of ``baked``, times the
-        gains of the Ambient lights that reach it (``ambient``)."""
+        """The box of one probe. ``material`` is the finished one of the file; without it one is built.
+        The material blends every probe whose box overlaps it (any container: the frames meet in
+        world space), in the engine order of ``baked``, times the gains of the Ambient lights that
+        reach it (``ambient``)."""
         probe, anchor, frame = item["probe"], item["anchor"], item["frame"]
         blended = [other for other in baked if epu.aabbs_overlap(*item["aabb"], *other["aabb"])]
         name = f"env_probe_{probe.name}"

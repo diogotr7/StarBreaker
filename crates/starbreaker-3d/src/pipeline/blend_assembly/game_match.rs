@@ -6,14 +6,16 @@
 //! a table of them, whose pointers keep them in the file:
 //!
 //! - `starbreaker_game_match_materials`, a JSON text: `{"environment_probes": [[<id>, <number>], ...],
-//!   "fog_volumes": [...], "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`. The IDs are those of the add-on's objects
-//!   (`starbreaker_env_probe_id`, `starbreaker_fog_volume_id`), the probes in the engine's order.
+//!   "fog_volumes": [...], "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`.
+//!   The IDs are those of the add-on's objects (`starbreaker_env_probe_id`,
+//!   `starbreaker_fog_volume_id`), the probes in the engine's order.
 //!   A fog volume that no probe reaches is not in the list: its material is the same in both modes.
 //! - `starbreaker_game_match_registry`: number as text -> pointer to the material.
 //!
 //! The materials hold places in the world, so [`Placements`] must know where each interior is.
 //! `places` has the first three rows of each one's world matrix: the add-on uses the materials only
-//! while the interiors are there. When one part cannot be made, the file has no table: the add-on then makes them all.
+//! while the interiors are there. When one part cannot be made, the file has no table: the add-on
+//! then makes them all.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
