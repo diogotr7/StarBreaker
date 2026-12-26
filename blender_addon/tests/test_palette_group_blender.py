@@ -3,11 +3,6 @@
 Runs the add-on's real palette group builder in headless Blender (skipped when
 ``BLENDER_BIN`` does not name it). A palette of an older exporter has a null
 gloss, or the DataCore byte: the group must not put a number in its place.
-
-An output with no value node still gives a number to a material that links it:
-the default of the interface socket (0.0, black). So each material that links
-it must be in the report. The second test checks this for the mesh-decal host
-clone, which is made after the report on its base material.
 """
 
 from __future__ import annotations
@@ -58,33 +53,6 @@ SCRIPT = textwrap.dedent(
     """
 )
 
-CLONE_SCRIPT = textwrap.dedent(
-    """
-    import bpy, json, sys, types
-    sys.path.insert(0, {addon!r})
-    from starbreaker_addon.manifest import PaletteRecord
-    from starbreaker_addon.runtime.constants import PROP_PALETTE_FINISH_REPORT
-    from starbreaker_addon.runtime.importer import PackageImporter
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    importer = object.__new__(PackageImporter)
-    importer.package = types.SimpleNamespace(package_name="test", resolve_path=lambda path: None)
-    importer.package_root = bpy.data.objects.new("root", None)
-    decal_tree = bpy.data.node_groups.new("SB_MeshDecal_test", "ShaderNodeTree")
-    for name, kind in (("Host Tint", "Color"), ("Host Specular Tint", "Color"), ("Host Roughness", "Float")):
-        decal_tree.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocket" + kind)
-    decal = bpy.data.materials.new("decal")
-    decal.use_nodes = True
-    decal.node_tree.nodes.new("ShaderNodeGroup").node_tree = decal_tree
-    result = {{}}
-    for channel in ("primary", "secondary", "tertiary"):
-        clone = importer._ensure_mesh_decal_host_variant(decal, channel, PaletteRecord.from_value({palette!r}))
-        node = next(n for n in clone.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree == decal_tree)
-        result[clone.name] = [name for name in ("Host Specular Tint", "Host Roughness") if node.inputs[name].is_linked]
-    result["report"] = json.loads(importer.package_root.get(PROP_PALETTE_FINISH_REPORT) or "{{}}")
-    print("RESULT " + json.dumps(result))
-    """
-)
-
 
 def run_blender(script: str) -> tuple[str | None, str]:
     done = subprocess.run(
@@ -118,21 +86,6 @@ class PaletteGroupBlenderTests(unittest.TestCase):
                 "Decal Red": [0.75, 0.25, 0.5],
                 "Decal Green": None,
                 "Decal Blue": [0.125, 0.25, 1.0],
-            },
-        )
-
-    def test_a_mesh_decal_host_clone_that_reads_a_missing_finish_is_reported(self) -> None:
-        line, output = run_blender(CLONE_SCRIPT.format(addon=str(ADDON_ROOT), palette=PALETTE))
-        self.assertIsNotNone(line, output)
-        result = json.loads(line[len("RESULT "):])
-        # Each clone links the finish of its channel, with or without a value in the package.
-        for channel in ("primary", "secondary", "tertiary"):
-            self.assertEqual(result[f"decal__host_{channel}"], ["Host Specular Tint", "Host Roughness"])
-        self.assertEqual(
-            result["report"],
-            {
-                "decal__host_secondary": {"palette": "palette/test", "missing": ["secondary gloss", "secondary specular"]},
-                "decal__host_tertiary": {"palette": "palette/test", "missing": ["tertiary gloss"]},
             },
         )
 

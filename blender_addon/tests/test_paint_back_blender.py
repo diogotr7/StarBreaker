@@ -32,8 +32,8 @@ class PaintBackBlenderTests(unittest.TestCase):
             )
             self.assertTrue(result.is_file(), run.stdout[-3000:] + run.stderr[-3000:])
             report = json.loads(result.read_text(encoding="utf-8"))
-        self.assertEqual(report["clones"], 2, "the decal of each part is a clone bound to its hull")
-        # The surface and the decal clone of each part; the first also has a projected decal.
+        self.assertEqual(report["clones"], 0, "a decal with its own surface needs no copy per host colour (WOR-3904)")
+        # The surface and the decal of each part; the first also has a projected decal.
         authored = ["a", "a", "a", "b", "b"]
         self.assertEqual(report["steps"], {
             "import": authored,

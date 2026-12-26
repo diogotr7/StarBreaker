@@ -108,35 +108,6 @@ def _identity_conflicts(material: bpy.types.Material, material_identity: str) ->
     return isinstance(existing_identity, str) and existing_identity != material_identity
 
 
-def _illum_payload_is_local_opacity_decal(payload: dict[str, Any]) -> bool:
-    if str(payload.get("shader_family", "")).strip() != "Illum":
-        return False
-    flags = payload.get("decoded_feature_flags") or {}
-    tokens = {
-        str(token).strip().upper()
-        for token in flags.get("tokens", []) or []
-        if str(token).strip()
-    }
-    if not bool(flags.get("has_decal")) or "DECAL_OPACITY_MAP" not in tokens:
-        return False
-    if bool(flags.get("has_parallax_occlusion_mapping")):
-        return False
-    virtual_inputs = {
-        str(value).strip().lower()
-        for value in payload.get("virtual_inputs", []) or []
-        if str(value).strip()
-    }
-    if virtual_inputs.intersection({"$tintpalettedecal", "$rendertotexture"}):
-        return False
-    for texture in payload.get("texture_slots", []) or []:
-        if not isinstance(texture, dict):
-            continue
-        role = str(texture.get("role", "")).strip().lower()
-        if role == "tint_palette_decal" and bool(texture.get("is_virtual")):
-            return False
-    return True
-
-
 def _texture_reference_uses_packed_roughness_green(texture: Any) -> bool:
     """Return true when a sidecar texture stores roughness in glTF MR green."""
 

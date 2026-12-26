@@ -9,8 +9,7 @@
 //! equipped paint. An object that no paint changes has no row.
 //!
 //! A slot that the exporter cannot finish has the number [`ADD_ON_BUILDS`] in each paint: the add-on
-//! builds it at a paint change, as it does when it opens the file. So has a decal in the colour of its
-//! host, which the add-on makes from both (`relief_hosts.rs`).
+//! builds it at a paint change, as it does when it opens the file.
 
 use std::collections::HashMap;
 
@@ -158,8 +157,7 @@ impl PaintTable {
             }
             let mut number = |name: &String| table.registry.number(name);
             let row = |paint: &&PaintedSlots| {
-                let finished = |slot| paint.names.get(&slot).filter(|_| !paint.host_tinted.contains(&slot));
-                slots().map(|slot| finished(slot).map_or(ADD_ON_BUILDS, &mut number)).collect::<Vec<_>>()
+                slots().map(|slot| paint.names.get(&slot).map_or(ADD_ON_BUILDS, &mut number)).collect::<Vec<_>>()
             };
             let rows: Vec<_> = painted.iter().map(row).collect();
             unfinished += rows.iter().flatten().filter(|number| **number == ADD_ON_BUILDS).count();

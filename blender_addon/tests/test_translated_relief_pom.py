@@ -3,7 +3,7 @@
 In the game a relief-only POM decal shows the host's colour times its own diffuse, with the
 host's texture, gloss and reflection. The translated decal is a camera-ray Transparent BSDF
 tinted by its diffuse (``relief_pom_multiply_overlay``), so the host face under it renders
-through it, and no host input is copied into the decal (no per-host clone). Stub suite (no
+through it, and no host input is copied into the decal. Stub suite (no
 Blender): the translated material is built by the real translated builder, the host routes
 by the real ``BuildersMixin`` methods. The Cycles result: ``test_relief_pom_overlay_blender.py``.
 """
@@ -11,7 +11,6 @@ by the real ``BuildersMixin`` methods. The Cycles result: ``test_relief_pom_over
 from __future__ import annotations
 
 import json
-import sys
 import types
 import unittest
 from unittest import mock
@@ -48,7 +47,6 @@ from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E40
     relief_pom_multiply_overlay,
 )
 
-TINT = "SB_ReliefPOMHostTint"  # the node of the retired host-tint rule (WOR-854)
 CONTROL_JSON = json.dumps(
     {
         "shader_family": "MeshDecal",
@@ -155,15 +153,6 @@ def uv_albedo_graph() -> dict:
 class Importer(base.Importer, BuildersMixin):
     """The translated importer with the real host-variant methods of the builders."""
 
-    def _palette_group_node(self, nodes, links, palette, *, x: int, y: int):
-        node = nodes.new("ShaderNodeGroup")
-        tree = fake_nodes.Tree("StarBreaker Palette test")
-        for name in ("Primary", "Secondary", "Tertiary", "Glass Color"):
-            tree.interface.new_socket(name, "OUTPUT", "NodeSocketColor")
-        node.node_tree = tree
-        node.name = "Palette"
-        return node
-
     def _report_missing_palette_finish(self, material, palette) -> None:
         pass
 
@@ -234,10 +223,6 @@ class ReliefPomTintTests(base.TranslatedCase):
             n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled")
         )
 
-    @staticmethod
-    def tints(material):
-        return [n for n in material.node_tree.nodes if n.name == TINT]
-
     def test_a_relief_only_pom_multiplies_the_surface_below(self) -> None:
         _, material = self.relief_material()
         albedo = self.surface(material).inputs["Albedo"].links[0].from_socket
@@ -281,136 +266,6 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(coverage.inputs[0].default_value, 0.25)
         self.assertEqual(keep.inputs[1].default_value, 0.0)
 
-    def test_no_host_input_reaches_a_translated_relief_pom(self) -> None:
-        # The host renders through the decal: no palette channel, fixed colour or copy of
-        # the host's colour chain goes into the decal, and no per-host clone is made. A
-        # black channel no longer turns into a white tint (WOR-1378: too-light decals).
-        for black in (False, True):
-            with self.subTest(black_channel=black):
-                if black:
-                    self.palette.secondary = (0.0, 0.0, 0.0)
-                importer, material = self.relief_material()
-                host = self.copy_of(material)
-                host.name = "synthetic host"
-                host["starbreaker_material_identity"] = "synthetic host identity"
-                count = len(material.node_tree.nodes)
-                routes = (
-                    importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette),
-                    importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75)),
-                    importer._ensure_mesh_decal_host_material_variant(material, host),
-                )
-                for variant in routes:
-                    self.assertIs(variant, material)
-                self.assertEqual(len(material.node_tree.nodes), count)
-                self.assertEqual(self.tints(material), [])
-                self.assertFalse(
-                    any(
-                        n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("StarBreaker Palette")
-                        for n in material.node_tree.nodes
-                    )
-                )
-                self.assertEqual(set(self.materials), {material.name})
-
-    def test_an_old_host_variant_of_the_exporter_is_copied_again(self) -> None:
-        # Found by its name, with the nodes of an older writer (WOR-3217).
-        for route in ("channel", "host", "mesh_rgb"):
-            with self.subTest(route=route):
-                self.materials.clear()
-                importer, material = self.relief_material(translated=False)
-                host = self.copy_of(material)
-                host["starbreaker_material_identity"] = "synthetic host identity"
-
-                def variant():
-                    if route == "channel":
-                        return importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-                    if route == "host":
-                        return importer._ensure_mesh_decal_host_material_variant(material, host)
-                    return importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-
-                old = variant()
-                name = old.name
-                self.materials[name] = old
-                old["starbreaker_material_writer"] = "exporter:0"
-                remapped = []
-                old.user_remap = remapped.append
-                importer._issued_decal_host_variants = set()  # another load
-                new = variant()
-                self.assertIsNot(new, old)
-                self.assertEqual(new.name, name)
-                self.assertEqual([id(item) for item in remapped], [id(new)])
-                self.assertNotIn("starbreaker_material_writer", new)
-
-    def test_a_new_host_variant_does_not_take_the_mark_of_the_exporter(self) -> None:
-        # The add-on made the copy: with the mark, a later load would keep it as finished (WOR-3709).
-        for route in ("channel", "host", "mesh_rgb"):
-            with self.subTest(route=route):
-                self.materials.clear()
-                importer, material = self.relief_material(translated=False)
-                host = self.copy_of(material)
-                host["starbreaker_material_identity"] = "synthetic host identity"
-                for source in (material, host):
-                    source["starbreaker_material_writer"] = "exporter:1"
-                if route == "channel":
-                    variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-                elif route == "host":
-                    variant = importer._ensure_mesh_decal_host_material_variant(material, host)
-                else:
-                    variant = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-                self.assertNotIn("starbreaker_material_writer", variant)
-                self.assertEqual(material["starbreaker_material_writer"], "exporter:1")
-                self.assertEqual(host["starbreaker_material_writer"], "exporter:1")
-
-    def test_a_reused_channel_clone_is_reported_for_the_new_import(self) -> None:
-        importer, material = self.relief_material(translated=False)
-        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        self.materials[variant.name] = variant
-        reported = []
-        importer._report_missing_palette_finish = lambda clone, palette: reported.append(clone)
-        self.assertIs(importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette), variant)
-        self.assertEqual(reported, [variant])
-
-    def test_host_variant_identity_survives_a_base_display_name_change(self) -> None:
-        # Refresh can add or remove Blender's numeric name suffix while the
-        # managed base identity stays the same. Names must not enter its clones' identities.
-        for route in ("channel", "host", "mesh_rgb", "illum_rgb", "illum_composite"):
-            with self.subTest(route=route):
-                importer, material = self.relief_material()
-                material["starbreaker_material_identity"] = "synthetic stable decal identity"
-                host = self.copy_of(material)
-                host["starbreaker_material_identity"] = "synthetic stable host identity"
-
-                def variant():
-                    if route == "channel":
-                        return importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-                    if route == "host":
-                        return importer._ensure_mesh_decal_host_material_variant(material, host)
-                    if route == "mesh_rgb":
-                        return importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-                    if route == "illum_rgb":
-                        return importer._ensure_illum_pom_host_rgb_variant(material, (0.25, 0.5, 0.75))
-                    return importer._ensure_illum_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-
-                first = variant()["starbreaker_material_identity"]
-                material.name += ".001"
-                self.assertEqual(variant()["starbreaker_material_identity"], first)
-
-    def test_reused_channel_clone_updates_an_older_display_name_identity(self) -> None:
-        importer, material = self.relief_material(translated=False)
-        material["starbreaker_material_identity"] = "synthetic stable decal identity"
-        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        expected = variant["starbreaker_material_identity"]
-        variant["starbreaker_material_identity"] = "synthetic older identity"
-        self.materials[variant.name] = variant
-        reused = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        self.assertIs(reused, variant)
-        self.assertEqual(reused["starbreaker_material_identity"], expected)
-
-    def test_the_hand_port_variant_keeps_its_own_mode_and_gets_no_tint_node(self) -> None:
-        importer, material = self.relief_material(translated=False)
-        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        self.assertEqual(variant["starbreaker_mesh_decal_variant_mode"], "control_only_pom_host_tinted_v8")
-        self.assertEqual(self.tints(variant), [])
-
     def test_a_missing_data_decal_keeps_its_material_on_every_object(self) -> None:
         # WOR-1320: an export with no graph for a relief-only POM decal gives it
         # SB_MissingData. The host pass treated it as a hand port, found the hand-port
@@ -423,39 +278,21 @@ class ReliefPomTintTests(base.TranslatedCase):
         base.bpy.data.materials.remove = lambda m, do_unlink=True: removed.append(m)
         objects = [types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)]) for _ in range(2)]
         for obj in objects:
-            importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="secondary")
+            importer._rebind_mesh_decal_for_host(obj)
         self.assertEqual(removed, [])
         self.assertEqual([obj.material_slots[0].material for obj in objects], [material, material])
 
-    def test_a_shared_host_clone_is_not_freed_by_the_next_object(self) -> None:
-        # WOR-1323: a hand-port decal whose host clone keeps a required input unlinked
-        # (here TexSlot1_DecalSource, which a rebuild cannot link either) failed the reuse
-        # check on every call, so each next object removed the clone the objects before it
-        # still used: a freed material in the slot-layout cache (ReferenceError).
-        importer, material = self.relief_material(translated=False)
-        material[PROP_SUBMATERIAL_JSON] = CONTROL_WITH_SOURCE_JSON
-        made, removed = [material], []
-        base.bpy.data.materials = types.SimpleNamespace(  # Blender's registry: by current name
-            get=lambda name: next((m for m in made if m.name == name and m not in removed), None),
-            remove=lambda m, do_unlink=True: removed.append(m),
-        )
-        copy_of = self.copy_of
-        self.copy_of = lambda m: made.append(copy_of(m)) or made[-1]
-        objects = [types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)]) for _ in range(2)]
-        for obj in objects:
-            importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="secondary")
-        first, second = (obj.material_slots[0].material for obj in objects)
-        self.assertIsNot(first, material)
-        self.assertNotIn(first, removed)
-        self.assertIs(second, first)
-
-    def test_a_translated_decal_that_is_not_relief_only_gets_no_tint(self) -> None:
-        importer, material = self.relief_material(payload=VISIBLE_JSON)
-        self.assertFalse(importer._mesh_decal_pom_is_control_only(material))
-        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        self.assertEqual(self.tints(variant), [])
-        rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-        self.assertEqual(self.tints(rgb), [])
+    def test_a_decal_with_its_own_surface_keeps_its_material_on_any_host(self) -> None:
+        # WOR-3904: its material has no input for the colour of its host. A clone per host
+        # colour (``__host_primary``, ``__host_rgb_<key>``) was the same material again.
+        for source in (MATERIAL_BUILT_TRANSLATED, MATERIAL_BUILT_HAND_PORT):  # the second: a NoDraw
+            with self.subTest(source=source):
+                importer, material = self.relief_material(payload=VISIBLE_JSON)
+                material[PROP_MATERIAL_SOURCE] = source
+                slots, count, (host, _) = self.rebind_split(material, importer)
+                self.assertEqual(count, 0)
+                self.assertEqual([id(slot) for slot in slots], [id(host), id(material), id(material)])
+                self.assertEqual(set(self.materials), {material.name})
 
     def test_a_tint_mask_relief_pom_decal_multiplies_the_host(self) -> None:
         # WOR-3325: the gimbal bands between gun and mount drew as solid white. The relief bit
@@ -474,16 +311,14 @@ class ReliefPomTintTests(base.TranslatedCase):
                 self.assertFalse(importer._relief_pom_multiplies_host(material))
 
     def test_the_reuse_check_knows_a_tint_mask_relief_pom_decal(self) -> None:
-        # WOR-3366: the reuse check of a sidecar record and of a built material had its own copy
-        # of the relief rule, so it asked for no texture of the gimbals' decal.
+        # WOR-3366: the reuse check of a sidecar record had its own copy of the relief rule, so it
+        # asked for no texture of the gimbals' decal.
         payload = json.loads(tint_mask_pom_json(0x20000000))
         for texture in payload["texture_slots"]:
             texture["export_path"] = "Data/synthetic/%s.png" % texture["slot"]
         wanted = {"TexSlot1_DecalSource", "TexSlot3_NormalGloss", "TexSlot4_Height"}
         record = SubmaterialRecord.from_value(payload)
         self.assertEqual(MaterialsMixin._mesh_decal_pom_required_texture_inputs(record), wanted)
-        _importer, material = self.relief_material(payload=json.dumps(payload))
-        self.assertEqual(BuildersMixin._mesh_decal_pom_required_material_texture_inputs(material), wanted)
 
     def test_an_illum_relief_pom_decal_multiplies_the_host(self) -> None:
         # WOR-2435: the Vulture's Illum POM decals drew their own grey, non-metallic surface
@@ -623,7 +458,7 @@ class ReliefPomTintTests(base.TranslatedCase):
         obj = types.SimpleNamespace(material_slots=slots, data=types.SimpleNamespace(get=props.get, polygons=polygons))
         importer._material_is_mesh_decal_host_candidate = lambda m: m is host
         with mock.patch.object(builders, "ensure_relief_pom_host_clone", lambda imp, decal, h: clone):
-            count = importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="primary")
+            count = importer._rebind_mesh_decal_for_host(obj)
         return [slot.material for slot in slots], count, (host, clone)
 
     def test_an_illum_relief_decal_draws_a_clone_of_its_host(self) -> None:
@@ -647,34 +482,6 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(count, 0)
         self.assertIs(slots[2], material)
         self.assertIsNone(_relief_decal(importer, material))
-
-    def test_a_missing_data_relief_pom_keeps_its_material_and_removes_none(self) -> None:
-        # WOR-1342: the SB_MissingData tree has no host inputs, so a clone of it could
-        # never pass the variant check. Each object removed the clone (unlinking it from
-        # the objects already refreshed, and freeing it in the slot-layout cache) and made it again.
-        removed = []
-        remove = base.bpy.data.materials.remove
-        base.bpy.data.materials.remove = lambda material, do_unlink=True: removed.append(material) or remove(material)
-        for route in ("channel", "host", "mesh_rgb"):
-            with self.subTest(route=route):
-                importer, material = self.relief_material()
-                material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_MISSING_DATA
-                host = self.copy_of(material)
-                host["starbreaker_material_identity"] = "synthetic host identity"
-
-                def variant():
-                    if route == "channel":
-                        result = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-                    elif route == "mesh_rgb":
-                        result = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-                    else:
-                        result = importer._ensure_mesh_decal_host_material_variant(material, host)
-                    self.materials[result.name] = result
-                    return result
-
-                self.assertIs(variant(), material)
-                self.assertIs(variant(), material)
-                self.assertEqual(removed, [])
 
 
 class ReliefHostCloneReflectionTests(unittest.TestCase):

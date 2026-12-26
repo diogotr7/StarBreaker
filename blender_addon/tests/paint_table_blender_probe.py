@@ -420,34 +420,6 @@ class UnfinishedSlotTests(UnfinishedCase):
         with self.assertRaisesRegex(paint_table.PaintTableError, "has 3 slots, but a row of 2"):
             self.swap("variant")
 
-    def test_the_host_colour_of_the_decals_follows_the_paint(self) -> None:
-        """The load stores it on each object, and a build reads the stored one first. ``child`` has no
-        surface of its own and takes the one of its parent; the swap builds none of its slots."""
-        def derive(_importer, obj, _submaterials):
-            if obj == child:
-                return None, None
-            return (None, (0.5, 0.25, 0.75)) if obj[ship.SIDECAR] == "Data/paint.materials.json" else ("primary", None)
-
-        def routes() -> list:
-            return [(o.get(CHANNEL), o.get(RGB) and list(o[RGB])) for o in (self.mesh, child)]
-
-        CHANNEL, RGB = "starbreaker_decal_host_channel", "starbreaker_decal_host_rgb"
-        child = self.mesh.copy()
-        self.root.users_collection[0].objects.link(child)
-        child.parent = self.mesh
-        for number in range(3):
-            child[ROW + str(number)] = [child[ROW + str(number)][0]] * 2
-        for obj in (self.mesh, child):
-            obj[CHANNEL] = "primary"
-        with mock.patch.object(PackageImporter, "_derive_decal_host_route_from_submaterials", derive):
-            for paint, route in (("variant", (None, [0.5, 0.25, 0.75])), ("other", ("primary", None)), ("authored", ("primary", None))):
-                self.swap(paint)
-                self.assertEqual(routes(), [route] * 2, paint)
-            with mock.patch.object(PackageImporter, "rebuild_object_materials", side_effect=RuntimeError("synthetic")):
-                with self.assertRaisesRegex(RuntimeError, "synthetic"):
-                    self.swap("variant")
-            self.assertEqual(routes(), [("primary", None)] * 2, "a failed swap puts it back")
-
     def test_a_failed_build_puts_the_old_paint_back(self) -> None:
         before = state(self.root)
         properties = [self.mesh.get(name) for name in (ship.SIDECAR, "starbreaker_palette_id")]
@@ -824,24 +796,6 @@ class SharedGroupTests(Case):
                         self.assertTrue(node.inputs[0].is_linked)
                         self.assertTrue(self.is_old(node.node_tree))
                     self.assertEqual(ensure(importer), new, "it is made once")
-
-    def test_host_colour_clones_of_the_table_stay(self) -> None:
-        rgb = (0.25, 0.5, 0.75)
-        for function in ("_ensure_illum_pom_host_rgb_variant", "_ensure_illum_decal_host_rgb_variant",
-                         "_ensure_mesh_decal_host_rgb_variant"):
-            for same_key in (True, False):
-                with self.subTest(function=function, same_key=same_key):
-                    Case.setUp(self)
-                    base = bpy.data.materials.new("decal")
-                    base.node_tree.nodes.clear()
-                    key = PackageImporter._rgb_variant_key(rgb)
-                    clone = self.registry()[1].copy()
-                    clone.name = f"decal__host_rgb_{key}"
-                    clone["starbreaker_decal_host_rgb_key"] = key if same_key else "old"
-                    self.root[REGISTRY]["99"] = clone
-                    before = maker.digest(clone), {k: str(v) for k, v in clone.items()}
-                    self.assertEqual(getattr(self.importer(), function)(base, rgb), clone)
-                    self.assertEqual((maker.digest(clone), {k: str(v) for k, v in clone.items()}), before)
 
 
 class NoTableTests(Case):

@@ -33,8 +33,6 @@ from ..render_rule import match_viewport_denoise
 from ..constants import (
     PACKAGE_ROOT_PREFIX,
     PROP_ASSEMBLY_KIND,
-    PROP_DECAL_HOST_CHANNEL,
-    PROP_DECAL_HOST_RGB,
     PROP_ENGINE_GLOW_CONTROL_JSON,
     PROP_ENGINE_GLOW_STRENGTH,
     PROP_ATTACHMENT_NODE,
@@ -157,9 +155,6 @@ class OrchestrationMixin:
             tuple[int, str, str, str | None, tuple[int | None, ...], object | None],
             tuple[tuple[bpy.types.Material | None, ...], int],
         ] = {}
-        self.host_channel_cache: dict[tuple[int, tuple[int, ...]], str | None] = {}
-        self.host_rgb_cache: dict[tuple[int, tuple[int, ...]], tuple[float, float, float] | None] = {}
-        self.mesh_polygon_counts_cache: dict[int, dict[int, int]] = {}
         self.progress_callback = progress_callback
         self._progress_total_steps = 1
         self._progress_completed_steps = 0
@@ -276,87 +271,6 @@ class OrchestrationMixin:
             grouped.setdefault(submaterial_name, []).append(submaterial)
         self.sidecar_submaterials_by_name_all[cache_key] = grouped
         return grouped
-
-    def _slot_submaterials_for_object(
-        self,
-        obj: bpy.types.Object,
-        sidecar_path: str,
-        sidecar: MaterialSidecar,
-        slot_mapping: list[int | None] | None,
-    ) -> list[SubmaterialRecord | None]:
-        slot_count = len(getattr(obj, "material_slots", []) or [])
-        if slot_mapping is not None:
-            slot_count = max(slot_count, len(slot_mapping))
-        by_index = self._submaterials_by_index(sidecar_path, sidecar)
-        slot_submaterials: list[SubmaterialRecord | None] = []
-        for slot_index in range(slot_count):
-            mapped_index = (
-                slot_mapping[slot_index]
-                if slot_mapping is not None and slot_index < len(slot_mapping)
-                else slot_index
-            )
-            slot_submaterials.append(
-                by_index.get(mapped_index) if mapped_index is not None else None
-            )
-        return slot_submaterials
-
-    def _store_object_decal_host_route(
-        self,
-        obj: bpy.types.Object,
-        channel: str | None,
-        rgb: tuple[float, float, float] | None,
-    ) -> None:
-        try:
-            if channel:
-                obj[PROP_DECAL_HOST_CHANNEL] = channel
-            elif PROP_DECAL_HOST_CHANNEL in obj:
-                del obj[PROP_DECAL_HOST_CHANNEL]
-        except Exception:
-            pass
-        try:
-            if rgb is not None:
-                obj[PROP_DECAL_HOST_RGB] = [float(rgb[0]), float(rgb[1]), float(rgb[2])]
-            elif PROP_DECAL_HOST_RGB in obj:
-                del obj[PROP_DECAL_HOST_RGB]
-        except Exception:
-            pass
-
-    def _precomputed_decal_host_route(
-        self,
-        obj: bpy.types.Object,
-        sidecar_path: str,
-        sidecar: MaterialSidecar,
-        slot_mapping: list[int | None] | None,
-    ) -> tuple[str | None, tuple[float, float, float] | None]:
-        stored_channel = self._stored_decal_host_channel(obj)
-        stored_rgb = self._stored_decal_host_rgb(obj)
-        if stored_channel is not None or stored_rgb is not None:
-            return stored_channel, stored_rgb
-
-        channel, rgb = self._derive_decal_host_route_from_submaterials(
-            obj,
-            self._slot_submaterials_for_object(obj, sidecar_path, sidecar, slot_mapping),
-        )
-        if channel is None and rgb is None:
-            parent = getattr(obj, "parent", None)
-            parent_sidecar_path = _string_prop(parent, PROP_MATERIAL_SIDECAR) if parent is not None else None
-            if parent is not None and getattr(parent, "type", None) == "MESH" and parent_sidecar_path is not None:
-                parent_sidecar = self.package.load_material_sidecar(parent_sidecar_path)
-                if parent_sidecar is not None:
-                    parent_data = getattr(parent, "data", None)
-                    parent_pointer = parent_data.as_pointer() if parent_data is not None else 0
-                    parent_slot_mapping = self.slot_mapping_cache.get(parent_pointer)
-                    if parent_pointer not in self.slot_mapping_cache:
-                        parent_slot_mapping = _slot_mapping_for_object(parent)
-                        self.slot_mapping_cache[parent_pointer] = parent_slot_mapping
-                    channel, rgb = self._precomputed_decal_host_route(
-                        parent,
-                        parent_sidecar_path,
-                        parent_sidecar,
-                        parent_slot_mapping,
-                    )
-        self._store_object_decal_host_route(obj, channel, rgb)
-        return channel, rgb
 
     def _effective_palette_id(self, palette_id: str | None) -> str | None:
         inherited_palette_id = None
@@ -765,17 +679,6 @@ class OrchestrationMixin:
             )
         return slot_mapping, False
 
-    def derive_decal_host_route(self, obj: bpy.types.Object) -> None:
-        """Store the host colour of the decals of ``obj`` as its rebuild does, without a build (WOR-3853).
-        A stored one wins: after a paint change, first remove it from every object of the package."""
-        sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-        sidecar = self.package.load_material_sidecar(sidecar_path) if sidecar_path is not None else None
-        if sidecar is not None:
-            source_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
-            source = self.package.load_material_sidecar(source_path) or sidecar
-            slot_mapping, _authored = self._slot_mapping(obj, source_path, source)
-            self._precomputed_decal_host_route(obj, sidecar_path, sidecar, slot_mapping)
-
     def _rebuild_object_slots(self, obj: bpy.types.Object, palette_id: str | None) -> int:
         self._ensure_runtime_shared_groups()
         if obj.type != "MESH":
@@ -798,12 +701,6 @@ class OrchestrationMixin:
         slot_mapping, authored = self._slot_mapping(obj, source_sidecar_path, source_sidecar)
         has_unresolved_slots = authored and report_unresolved_slots(
             obj, self.package.scene.root_entity.entity_name, slot_mapping
-        )
-        precomputed_host_channel, precomputed_host_rgb = self._precomputed_decal_host_route(
-            obj,
-            sidecar_path,
-            sidecar,
-            slot_mapping,
         )
         can_show_ui = self._object_can_show_ui(obj)
         ui_binding = self._ui_binding_for_object(obj)
@@ -840,11 +737,6 @@ class OrchestrationMixin:
                 ui_image_path,
                 can_show_ui,
                 tuple(slot_mapping),
-                ("channel", precomputed_host_channel)
-                if precomputed_host_channel is not None
-                else ("rgb", tuple(round(component, 6) for component in precomputed_host_rgb))
-                if precomputed_host_rgb is not None
-                else None,
                 # The finished slots belong to this object, not to the mesh.
                 tuple((index, obj.material_slots[index].material.name) for index in sorted(finished_slots)),
             )
@@ -949,16 +841,7 @@ class OrchestrationMixin:
                 protected_slot_count=min(len(slot_mapping), len(obj.material_slots)),
                 finished_slots=finished_slots,
             )
-            # Option E2-Lite: after every slot is assigned, rebind decal
-            # slots to per-host-channel clones so each decal picks up the
-            # palette colour of the nearest paint material on the mesh.
-            self._rebind_mesh_decal_for_host(
-                obj,
-                palette,
-                host_channel=precomputed_host_channel,
-                fallback_rgb=precomputed_host_rgb,
-                finished_slots=finished_slots,
-            )
+            self._rebind_mesh_decal_for_host(obj, finished_slots=finished_slots)
             if not has_unresolved_slots:
                 material_slot_layout_cache[layout_key] = (
                     tuple(
@@ -1003,16 +886,7 @@ class OrchestrationMixin:
             protected_slot_count=assigned_slot_count,
             finished_slots=finished_slots,
         )
-        # Option E2-Lite: after every slot is assigned, rebind decal
-        # slots to per-host-channel clones so each decal picks up the
-        # palette colour of the nearest paint material on the mesh.
-        self._rebind_mesh_decal_for_host(
-            obj,
-            palette,
-            host_channel=precomputed_host_channel,
-            fallback_rgb=precomputed_host_rgb,
-            finished_slots=finished_slots,
-        )
+        self._rebind_mesh_decal_for_host(obj, finished_slots=finished_slots)
         return applied
 
     def apply_palette_to_package_root(self, package_root: bpy.types.Object, palette_id: str | None) -> int:
@@ -1182,23 +1056,8 @@ class OrchestrationMixin:
             # it overrides the container's palette so each gadget tints from
             # its own palette record.
             placement_palette_id = None
-            placement_decal_host_channel = None
-            placement_decal_host_rgb = None
             if isinstance(placement.raw, dict):
                 placement_palette_id = placement.raw.get("palette_id")
-                channel_value = placement.raw.get("decal_host_channel")
-                if channel_value:
-                    placement_decal_host_channel = str(channel_value)
-                rgb_value = placement.raw.get("decal_host_rgb")
-                if isinstance(rgb_value, (list, tuple)) and len(rgb_value) >= 3:
-                    try:
-                        placement_decal_host_rgb = (
-                            float(rgb_value[0]),
-                            float(rgb_value[1]),
-                            float(rgb_value[2]),
-                        )
-                    except (TypeError, ValueError):
-                        placement_decal_host_rgb = None
             effective_placement_palette = placement_palette_id or interior.palette_id
 
             instance = SceneInstanceRecord(
@@ -1209,8 +1068,6 @@ class OrchestrationMixin:
                 mesh_asset=placement.mesh_asset,
                 palette_id=effective_placement_palette,
                 ui_bindings=list(placement.ui_bindings),
-                decal_host_channel=placement_decal_host_channel,
-                decal_host_rgb=placement_decal_host_rgb,
                 raw=placement.raw,
             )
             palette_request = instance.palette_id
@@ -1655,8 +1512,6 @@ class OrchestrationMixin:
             "mesh_asset": record.mesh_asset,
             "material_sidecar": effective_material_sidecar,
             "palette_id": record.palette_id,
-            "decal_host_channel": record.decal_host_channel,
-            "decal_host_rgb": record.decal_host_rgb,
         }, sort_keys=True)
         port_flags = {part.strip().lower() for part in record.port_flags.split() if part.strip()}
         hidden_by_port = "invisible" in port_flags
@@ -1671,10 +1526,6 @@ class OrchestrationMixin:
                 obj[PROP_MATERIAL_SIDECAR] = effective_material_sidecar
             if effective_palette_id is not None:
                 obj[PROP_PALETTE_ID] = effective_palette_id
-            if record.decal_host_channel:
-                obj[PROP_DECAL_HOST_CHANNEL] = record.decal_host_channel
-            if record.decal_host_rgb is not None:
-                obj[PROP_DECAL_HOST_RGB] = [float(component) for component in record.decal_host_rgb]
             obj[PROP_INSTANCE_JSON] = serialized
         if hidden_by_port:
             self._hide_objects(objects)

@@ -1,8 +1,8 @@
 """The palette colour that each part reads after each paint switch (WOR-3588).
 
 Run in Blender with ``-- <result.json>``. Two parts share one synthetic material file and
-have different authored palettes. Each has a hull surface and a POM decal, which the
-importer binds to the hull through a clone (``__host_primary``). One part also has a
+have different authored palettes. Each has a hull surface and a POM decal with a surface of
+its own, which keeps its material (no ``__host_primary`` clone, WOR-3904). One part also has a
 projected-decal mesh, whose material is a copy of the hull's. ``synthetic-c`` and ``synthetic-d`` are colour-only paints
 (no material file of their own). ``foreign_host_steps``: the wing has its own material file,
 which no paint rebuilds, and its decal lies on the hull. Test: ``test_paint_back_blender.py``.
@@ -180,7 +180,7 @@ def main(result: Path) -> None:
     package_ops.refresh_materials_for_package_root(bpy.context, root)
     steps["refresh under d"] = colors(root)
     paint("authored after refresh", "a")
-    clones = sum("__host_primary" in slot.material.name for obj in root.children_recursive for slot in obj.material_slots)
+    clones = sum("__host_" in slot.material.name for obj in root.children_recursive for slot in obj.material_slots)
     write_json(result, {"blender": bpy.app.version_string, "steps": steps, "clones": clones,
                         "materials": materials, "foreign_host": foreign_host_steps(result.parent / "foreign")})
 

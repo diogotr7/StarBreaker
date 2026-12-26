@@ -4,8 +4,8 @@
 //! The port of `_bind_split_pom_decal_slots` in the add-on's `importer/builders.py` and
 //! `ensure_relief_pom_host_clone` in `importer/relief_pom_host_binding.py`. A relief with no host,
 //! or whose host is no solid surface, keeps the multiply that it has. The add-on binds what is
-//! left: a decal that takes only the colour of its host, a host that is not finished, and a decal
-//! whose host is in another object.
+//! left: a host that is not finished, and a decal whose host is in another object. A decal with a
+//! surface of its own needs no host: it blends over what is under it (WOR-3904).
 
 use std::collections::BTreeMap;
 
@@ -44,15 +44,8 @@ impl SceneMaterials {
         for (instance_index, instance) in instances.iter().enumerate() {
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
                 let Some(decal) = slots.names.get(&(instance_index, slot_index)).cloned() else { continue };
-                match self.materials[&decal].role {
-                    Role::Relief => {}
-                    Role::HostTinted => {
-                        slots.host_tinted.insert((instance_index, slot_index));
-                        self.bindings.count(format!("the add-on binds decal {decal}: it takes the colour of its host"));
-                        slots.unbound.insert((instance_index, slot_index), Unbound::HostColour);
-                        continue;
-                    }
-                    Role::Host | Role::Other => continue,
+                if self.materials[&decal].role != Role::Relief {
+                    continue;
                 }
                 let Some(host_slot) = slot.host_slot else {
                     self.bindings.count(format!("the exporter draws relief {decal} as a multiply: no host in its object"));

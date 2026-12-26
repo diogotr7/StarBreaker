@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from ..palette import is_no_palette_id, resolved_palette_id
-from .constants import PROP_DECAL_HOST_CHANNEL, PROP_DECAL_HOST_RGB, PROP_MATERIAL_SIDECAR, PROP_PALETTE_ID, PROP_SCENE_CHILD
+from .constants import PROP_MATERIAL_SIDECAR, PROP_PALETTE_ID, PROP_SCENE_CHILD
 from .material_handoff import MATERIALS, PACKAGE_PASSES, set_steps_finished, steps_to_run
 
 HULL = -1
@@ -82,24 +82,11 @@ class PaintBuilder:
             for obj, look in looks:
                 changes.set_property(obj, PROP_MATERIAL_SIDECAR, look.sidecar)
                 changes.set_property(obj, PROP_PALETTE_ID, self.importer._effective_palette_id(look.palette_id))
-            self._renew_host_routes(changes)
             for obj, look in looks:
                 if obj in unfinished:
                     applied += self.importer.rebuild_object_materials(obj, look.palette_id)
             self.importer.repaint_decal_copies(self.root, self.host_slots)
         return applied
-
-    def _renew_host_routes(self, changes: Any) -> None:
-        """The host colour that the load stored on each object is of the old paint, and a build reads it
-        before it looks at the materials. An object with none of its own has the one of its parent, so
-        all go before the first is found again."""
-        meshes = [obj for obj in self.root.children_recursive if obj.type == "MESH" and obj.get(PROP_MATERIAL_SIDECAR)]
-        for obj in meshes:
-            for name in (PROP_DECAL_HOST_CHANNEL, PROP_DECAL_HOST_RGB):
-                changes.remember_property(obj, name)
-                obj.pop(name, None)
-        for obj in meshes:
-            self.importer.derive_decal_host_route(obj)
 
     def finish(self) -> None:
         """After the last change: nothing can be put back from here. A pass that fails stays open,
