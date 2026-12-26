@@ -42,7 +42,7 @@ pub(super) fn template(record: &Map<String, Value>) -> Option<Template> {
     let is_active = is_active(record);
 
     // `stencil_only`: the pass only marks the stencil buffer.
-    let is_hidden = family == "NoDraw" || record.contains_key("stencil_only") || is_empty_livery_decal(record, is_active);
+    let is_hidden = family == "NoDraw" || record.contains_key("stencil_only") || is_empty_livery_decal(record);
     if is_hidden || (!is_active && !is_decal) {
         return None;
     }
@@ -68,12 +68,12 @@ pub(super) fn template(record: &Map<String, Value>) -> Option<Template> {
     }
 }
 
-/// `_is_empty_livery_decal`: the place of a livery decal, with no texture in this material.
-fn is_empty_livery_decal(record: &Map<String, Value>, is_active: bool) -> bool {
+/// `_is_empty_livery_decal`: a livery decal with no picture at all. One with `$TintPaletteDecal`
+/// is not empty: the palette names its picture, or it draws nothing (WOR-3873).
+fn is_empty_livery_decal(record: &Map<String, Value>) -> bool {
     let is_livery = record.get("submaterial_name").and_then(Value::as_str).is_some_and(|name| name.eq_ignore_ascii_case("livery_decal"));
-    let reason = record.get("activation_state").and_then(|state| state.get("reason")).and_then(Value::as_str);
     let has_texture = TEXTURE_LISTS.iter().any(|list| record.get(*list).and_then(Value::as_array).is_some_and(|items| !items.is_empty()));
-    is_livery && (!has_texture || (!is_active && reason == Some("missing_base_color_texture")))
+    is_livery && !has_texture
 }
 
 #[cfg(test)]
