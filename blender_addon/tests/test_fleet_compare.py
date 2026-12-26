@@ -2,20 +2,55 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from fleet_compare import named_children, paint_classes, paint_rows, source_groups, still_counts, test_paints  # noqa: E402
+from fleet_compare import named_children, paint_classes, paint_rows, test_paints  # noqa: E402
+import fleet_compare  # noqa: E402
+import fleet_compare_sources as sources  # noqa: E402
+from fleet_compare_sources import still_counts  # noqa: E402
+from ready_file_check import save_snapshot  # noqa: E402
 
 test_paints.__test__ = False  # not a test
 
+ADDON = Path(sources.__file__).resolve().parents[1] / "starbreaker_addon"
 VARIANTS = [
     {"palette_id": "palette/a", "subgeometry_tag": "Paint_A", "equipped": True, "exterior_material_sidecar": "a.json"},
     {"palette_id": "palette/b", "subgeometry_tag": "Paint_B", "equipped": False, "exterior_material_sidecar": None, "parts": [{"children": [1, 2]}, {"children": [5]}]},
     {"palette_id": "palette/c", "subgeometry_tag": "Paint_C", "equipped": False, "exterior_material_sidecar": "c.json"},
 ]
+
+EXPORTER = """#!{python}
+import json, os, pathlib, sys
+folder, words = pathlib.Path("{folder}"), sys.argv
+if "query" in words:
+    print("EntityClassDefinition.Class_B\\tx @Paint_B\\nEntityClassDefinition.Class_C\\tx @Paint_C"); sys.exit()
+print(words[3], bool(os.environ.get("SB_PLACEHOLDERS_ONLY")), file=open(folder / "ran", "a"))
+rows, root = json.loads((folder / "variants.json").read_text()), pathlib.Path(words[4])
+if "--loadout-aliases" in words:
+    paint = json.loads(pathlib.Path(words[words.index("--loadout-aliases") + 1]).read_text())["additions"][0]["class"]
+    for row in rows: row["equipped"] = row["palette_id"] == "palette/" + paint[-1].lower()
+for file, text in (("Packages/x/scene.blend", ""), ("Packages/x/paints.json", json.dumps({{"paint_variants": rows}})), ("Data/a.png", "")):
+    if (root / file).exists(): continue
+    (root / file).parent.mkdir(parents=True, exist_ok=True); (root / file).write_text(text)
+"""
+BLENDER = """#!{python}
+import json, pathlib, sys
+job = json.loads(sys.argv[-1])
+if job["do"] == "build":
+    assert pathlib.Path(job["scene"]).is_file()
+    print('RAN ["starbreaker_addon/ui.py", "starbreaker_addon/manifest.py"]'); print("TIMES {{}}")
+else:
+    for target in job["files"].values(): pathlib.Path(target).write_text(pathlib.Path("{folder}/snapshot.json").read_text())
+"""
 
 
 def snapshot(colour: float, material: str, palette: str) -> dict:
@@ -30,6 +65,10 @@ def snapshot(colour: float, material: str, palette: str) -> dict:
 
 
 class FleetCompareTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.modules = sources.build_modules(ADDON)
+
     def test_one_paint_with_its_own_mtl_and_one_with_colours_only(self) -> None:
         self.assertEqual({name: row["palette_id"] for name, row in test_paints(VARIANTS).items()},
                          {"paint_mtl": "palette/c", "paint_colours": "palette/b"})
@@ -46,20 +85,95 @@ class FleetCompareTests(unittest.TestCase):
         rows, kept = paint_rows(fresh, snapshot(0.2, "Paint", "palette/a"), {1})
         self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["hull", "wing"], 1))
 
-    def test_a_change_of_the_new_way_only_keeps_the_old_snapshots(self) -> None:
-        old = {"made_from": {"commit": "1", "addon": "a", "exporter": "e", "writer": "w"}}
-        now = {"commit": "2", "addon": "a", "exporter": "e", "writer": "x"}
-        self.assertTrue(still_counts(old, now, "own"))
-        self.assertFalse(still_counts(old, now, "new"))
-        self.assertFalse(still_counts(old, now | {"addon": "b"}, "paints"))
-        self.assertFalse(still_counts(old | {"why": "the export failed"}, now, "own"))
-        self.assertFalse(still_counts(None, now, "own"))
+    def digests(self, **changed: str) -> dict[str, str]:
+        """``made_from`` of the add-on in this checkout, with one file changed for each name in ``changed``."""
+        files = {sources.ADDON + path.relative_to(ADDON).as_posix(): "0" for path in ADDON.rglob("*.*") if "__pycache__" not in path.parts}
+        files |= {f"crates/{name}": "0" for name in ("starbreaker-3d/src/pipeline/blend_assembly/rig.rs", "a/tests/b.rs")}
+        for path in changed.values():
+            self.assertIn(path, files)
+            files[path] = "1"
+        groups = sources.source_groups("\n".join(f"100644 blob {digest}\t{path}" for path, digest in sorted(files.items())), self.modules)
+        return {"commit": json.dumps(changed)} | {name: json.dumps(group) for name, group in groups.items()}
 
-    def test_each_source_file_is_in_one_group_and_tests_in_none(self) -> None:
-        tree = "\n".join(f"100644 blob {number}\t{path}" for number, path in enumerate((
-            "blender_addon/starbreaker_addon/palette.py", "blender_addon/tests/test_a.py", "crates/starbreaker-nodes/src/emit.rs",
-            "crates/starbreaker-3d/src/pipeline/blend_assembly/rig.rs", "crates/starbreaker-3d/src/pipeline/blend_assembly.rs", "docs/a.md")))
-        self.assertEqual({name: len(files) for name, files in source_groups(tree).items()}, {"addon": 1, "writer": 2, "exporter": 1})
+    def test_only_a_file_that_makes_the_old_way_drops_a_snapshot(self) -> None:
+        old = {"made_from": self.digests()}
+        for path in ("ui.py", "preferences.py", "character/operators.py", "character/finished_items.py"):
+            self.assertTrue(still_counts(old, self.digests(file=sources.ADDON + path), "own"), path)
+        for path in ("runtime/importer/builders.py", "runtime/importer/raised_sheets.py", "runtime/constants.py", "manifest.py"):
+            self.assertFalse(still_counts(old, self.digests(file=sources.ADDON + path), "own"), path)
+        self.assertTrue(still_counts(old, self.digests(file="crates/a/tests/b.rs"), "own"))
+        self.assertFalse(still_counts(old, self.digests(file="crates/starbreaker-3d/src/pipeline/blend_assembly/rig.rs"), "paints"))
+        self.assertFalse(still_counts(old, self.digests(file=sources.ADDON + "ui.py"), "new"))
+        self.assertFalse(still_counts(old | {"why": "the export failed"}, self.digests(), "own"))
+        self.assertFalse(still_counts(None, self.digests(), "own"))
+
+    def test_new_code_is_accepted_only_when_the_old_way_of_the_seen_ships_is_the_same(self) -> None:
+        def write(root: Path, code: str, colour: float) -> None:
+            folder = root / "ships" / "A"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "state.json").write_text(json.dumps({"parts": {"own": {"made_from": {"commit": code, "addon": code, "exporter": code}}}}))
+            save_snapshot(snapshot(colour, "Paint", "palette/a"), folder / "own.json.gz")
+        with tempfile.TemporaryDirectory() as folder:
+            saved, fresh = Path(folder, "saved"), Path(folder, "fresh")
+            write(saved, "1", 0.1)
+            old, now = {"made_from": {"commit": "1", "addon": "1", "exporter": "1"}}, {"commit": "2", "addon": "2", "exporter": "2"}
+            write(fresh, "2", 0.2)
+            self.assertFalse(sources.accept(saved, fresh, ["A"]))
+            self.assertFalse(still_counts(old, now, "own", sources.accepted(saved)))
+            write(fresh, "2", 0.1)
+            self.assertTrue(sources.accept(saved, fresh, ["A"]))
+            self.assertTrue(still_counts(old, now, "own", sources.accepted(saved)))
+            self.assertFalse(still_counts(old, now | {"addon": "3"}, "own", sources.accepted(saved)))
+
+    def test_the_next_ship_exports_while_one_is_in_blender_and_two_are_on_the_disk(self) -> None:
+        log, lock, on_disk, most = [], threading.Lock(), set(), []
+
+        def run(command, check):
+            name, inside = command[command.index("--ships", command.index("last")) + 1], command[-1]
+            with lock:
+                log.append((command[0], inside, name, "start"))
+                on_disk.add(name)
+                most.append(len(on_disk))
+            time.sleep(0.02 if inside == "exports" else 0.1)
+            with lock:
+                log.append((command[0], inside, name, "end"))
+                if inside == "blender" or name == "B":
+                    on_disk.discard(name)
+            return argparse.Namespace(returncode=int(name == "B"))  # the exports of B fail
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(fleet_compare.subprocess, "run", run), \
+                mock.patch.object(fleet_compare, "Ship", lambda args, name: argparse.Namespace(missing=lambda: name != "done")):
+            args = argparse.Namespace(folder=Path(folder), ships=["A", "B", "C", "done", "D", "E"], free=0, slot="blender-slot --", export_slot="cargo-slot --")
+            fleet_compare.fleet(args, ["last"])
+        self.assertEqual([row[2] for row in log if row[1:2] + row[3:] == ("exports", "end")], ["A", "B", "C", "D", "E"])
+        self.assertEqual([row[2] for row in log if row[1:2] + row[3:] == ("blender", "end")], ["A", "C", "D", "E"])
+        self.assertEqual({(row[0], row[1]) for row in log}, {("cargo-slot", "exports"), ("blender-slot", "blender")})
+        self.assertEqual(max(most), 2)
+        self.assertLess(log.index(("cargo-slot", "exports", "C", "start")), log.index(("blender-slot", "blender", "A", "end")))
+
+    def test_a_ship_goes_through_both_turns_with_a_stand_in_exporter_and_blender(self) -> None:
+        commit = sources.git("rev-parse", "HEAD").decode().strip()
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "bin").mkdir()
+            (folder / "archive-id").write_text("x")
+            (folder / "variants.json").write_text(json.dumps(VARIANTS))
+            (folder / "snapshot.json").write_text(json.dumps(snapshot(0.1, "Paint", "palette/a") | {"features": {"built_slots": 3}, "problems": []}))
+            exporter, blender = folder / "bin" / f"starbreaker-{commit}", folder / "blender"
+            exporter.write_text(EXPORTER.format(python=sys.executable, folder=folder))
+            blender.write_text(BLENDER.format(python=sys.executable, folder=folder))
+            for program in (exporter, blender):
+                program.chmod(0o755)
+            command = [str(folder), "--commit", commit, "--ships", "A,B", "--parts", "own,paints,new", "--p4k", "x", "--blender", str(blender), "--free", "0"]
+            fleet_compare.main(command)
+            for ship in ("A", "B"):
+                state = json.loads((folder / "ships" / ship / "state.json").read_text())
+                self.assertEqual({part: row.get("why") for part, row in state["parts"].items()}, dict.fromkeys(("own", "paint_mtl", "paint_colours", "new")))
+                self.assertEqual(state["parts"]["own"]["not_in_sources"], ["starbreaker_addon/ui.py"])
+                self.assertEqual({name: row["differences"] for name, row in state["compare"].items()}, dict.fromkeys(("own", "paint_mtl", "paint_colours", "back"), 0))
+                self.assertFalse((folder / "work" / ship).exists())
+            before = (folder / "ran").read_text()
+            fleet_compare.main(command)
+            self.assertEqual((folder / "ran").read_text(), before, "a ship that is done is not done twice")
 
 
 if __name__ == "__main__":

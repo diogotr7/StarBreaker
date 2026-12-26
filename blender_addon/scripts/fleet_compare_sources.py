@@ -1,0 +1,139 @@
+"""What a snapshot of ``fleet_compare.py`` was made from, and when a saved one still counts (WOR-4017).
+
+The old way of a ship comes from two groups of files:
+
+- ``addon``: the modules that the material build can reach (``BUILD``, then each import, also one inside a function) and every
+  file that is not Python, such as a node library. The panels are not in it, so a change in ``ui.py`` keeps a snapshot.
+- ``exporter``: all Rust code. The code for finished materials is in files that the old way uses too
+  (``blend_assembly.rs``), so no file is known to be for the new way only.
+
+When a file of a group changed, the snapshots made before do not count. They count again when ``accept`` has seen that the
+new code makes the same old way of some ships: ``<folder>/same.json`` has the two codes and the names of these ships.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+
+from ready_file_check import Comparison, read_snapshot
+
+SCRIPTS = Path(__file__).resolve().parent
+ADDON = "blender_addon/starbreaker_addon/"
+BUILD = "runtime/package_ops.py"
+GROUPS = ("addon", "exporter")
+
+
+def git(*arguments: str) -> bytes:
+    return subprocess.run(["git", "-C", str(SCRIPTS.parents[1]), *arguments], check=True, capture_output=True).stdout
+
+
+def addon_folder(folder: Path, commit: str) -> Path:
+    """The ``blender_addon`` folder of a commit."""
+    target = folder / "addon" / commit
+    if not target.is_dir():
+        part = target.with_name(f"{commit}.{os.getpid()}.part")
+        archive = git("archive", f"{commit}:blender_addon", "starbreaker_addon")
+        tarfile.open(fileobj=io.BytesIO(archive)).extractall(part, filter="data")
+        part.rename(target)
+    return target
+
+
+def build_modules(addon: Path) -> set[str]:
+    """The files that ``BUILD`` can reach by the relative imports of the add-on, with ``/`` from the add-on folder."""
+    found, todo = set(), [addon / BUILD]
+    while todo:
+        path = todo.pop()
+        name = path.relative_to(addon).as_posix()
+        if name in found:
+            continue
+        found.add(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                base = path.parents[node.level - 1].joinpath(*(node.module or "").split("."))
+                modules = [_module(base / alias.name) for alias in node.names]
+                todo += [module or _module(base) for module in modules if module or _module(base)]
+    return found
+
+
+def _module(path: Path) -> Path | None:
+    return next((file for file in (path.with_name(f"{path.name}.py"), path / "__init__.py") if file.is_file()), None)
+
+
+def source_groups(tree: str, modules: set[str]) -> dict[str, dict[str, str]]:
+    """``git ls-tree -r`` as group -> file -> digest, with only the files that make the old way."""
+    groups: dict[str, dict[str, str]] = {name: {} for name in GROUPS}
+    for line in tree.splitlines():
+        about, path = line.split("\t")
+        if path.startswith(ADDON):
+            group = "addon" if not path.endswith((".py", ".md")) or path.removeprefix(ADDON) in modules else None
+        elif "/tests" in path or "/examples/" in path or path.endswith((".md", "_tests.rs")):
+            group = None
+        else:
+            group = "exporter" if path.startswith(("crates/", "cli/", "Cargo.lock")) else None
+        if group:
+            groups[group][path] = about.split()[2]
+    return groups
+
+
+def made_from(folder: Path, commit: str) -> dict[str, str]:
+    """The commit and a digest of each group of its files. ``<folder>/sources/<sha>.json`` gets the files."""
+    commit = git("rev-parse", commit).decode().strip()
+    groups = source_groups(git("ls-tree", "-r", commit).decode(), build_modules(addon_folder(folder, commit) / "starbreaker_addon"))
+    target = folder / "sources" / f"{commit}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_suffix(f".{os.getpid()}.part")  # two turns of the queue can write it at the same time
+    part.write_text(json.dumps(groups, indent=1), encoding="utf-8")
+    part.replace(target)
+    return {"commit": commit} | {name: hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]
+                                 for name, files in groups.items()}
+
+
+def _codes(source: dict) -> list[str]:
+    return [source[name] for name in GROUPS]
+
+
+def accepted(folder: Path) -> list[dict]:
+    path = folder / "same.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+def still_counts(old: dict | None, now: dict, part: str, same: list[dict] = ()) -> bool:
+    """Is a snapshot made from ``old`` the same with the code of ``now``? ``same``: what ``accept`` wrote."""
+    if old is None or "why" in old:
+        return False
+    if part == "new":
+        return old["made_from"]["commit"] == now["commit"]
+    before, after = _codes(old["made_from"]), _codes(now)
+    return before == after or any([row["from"], row["to"]] == [before, after] for row in same)
+
+
+def accept(folder: Path, fresh: Path, ships: list[str]) -> bool:
+    """Compare the old way of ``ships`` in the folder ``fresh``, made with new code, with the saved one. When all are the
+    same, the snapshots of the old code count for the new code too."""
+    pairs, bad = set(), 0
+    for ship in ships:
+        old, new = (json.loads((root / "ships" / ship / "state.json").read_text())["parts"] for root in (folder, fresh))
+        parts = [part for part in new if part not in ("new", "approved")]
+        for part in parts:
+            why = new[part].get("why") or old.get(part, {"why": "not saved"}).get("why")
+            rows = [] if why else Comparison(*(read_snapshot(root / "ships" / ship / f"{part}.json.gz") for root in (folder, fresh))).rows
+            bad += bool(why or rows)
+            print(f"{ship} {part}: {why or (f'{len(rows)} differences, first {rows[0]}' if rows else 'the same')}", flush=True)
+            if not why:
+                pairs.add((*_codes(old[part]["made_from"]), *_codes(new[part]["made_from"])))
+        bad += not parts
+    if bad or len(pairs) != 1:
+        print(f"not accepted: {bad} not the same, {len(pairs)} pairs of codes")
+        return False
+    pair, = pairs
+    rows = accepted(folder) + [{"from": list(pair[:2]), "to": list(pair[2:]), "ships": ships}]
+    (folder / "same.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    print(f"accepted for {pair[2:]}: seen on {', '.join(ships)}")
+    return True

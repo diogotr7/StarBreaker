@@ -52,6 +52,22 @@ def save(path: Path) -> None:
         owner[name] = value
 
 
+def note_files(addon: str) -> set[str]:
+    """From now on, the files of the add-on that have a function that runs (``starbreaker_addon/...``)."""
+    ran, monitoring, root = set(), sys.monitoring, Path(addon)
+
+    def started(code, _offset):
+        path = Path(code.co_filename)
+        if path.is_relative_to(root):
+            ran.add(path.relative_to(root).as_posix())
+        return monitoring.DISABLE  # once for each function: no cost after that
+
+    monitoring.use_tool_id(monitoring.PROFILER_ID, "fleet_compare")
+    monitoring.register_callback(monitoring.PROFILER_ID, monitoring.events.PY_START, started)
+    monitoring.set_events(monitoring.PROFILER_ID, monitoring.events.PY_START)
+    return ran
+
+
 def build(job: dict) -> None:
     sys.path.insert(0, job["addon"])
     out = Path(job["out"])
@@ -64,7 +80,7 @@ def build(job: dict) -> None:
     written = sum(material.get(WRITER) is not None for material in bpy.data.materials)
     if (bool(written), READY in root) != (job["finished"],) * 2:
         raise RuntimeError(f"{written} materials of the exporter, pass marks {READY in root}: expected finished = {job['finished']}")
-    times = {}
+    times, ran = {}, note_files(job["addon"])
 
     def step(name: str, call) -> None:
         start = time.time()
@@ -79,6 +95,7 @@ def build(job: dict) -> None:
         own = paint_table.active_paint_id(root)
         for name, paint in (*job["paints"].items(), ("back", own)):
             step(name, lambda: package_ops.apply_paint_to_package_root(bpy.context, root, paint))
+    print("RAN", json.dumps(sorted(ran)))
     print("TIMES", json.dumps(times))
 
 

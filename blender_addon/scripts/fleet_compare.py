@@ -1,8 +1,10 @@
 """Every ship, the old way (the add-on builds all materials) against the new way (the exporter does). WOR-4017, WOR-3923
 
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> [--approved <sha>] \
-        --ships <A,B or a file> [--parts own,paints,approved,new] [--slot "<command> --"] [--p4k <Data.p4k>] [--blender <program>]
+        --ships <A,B or a file> [--parts own,paints,approved,new] [--export-slot "<command> --"] [--slot "<command> --"] \
+        [--p4k <Data.p4k>] [--blender <program>]
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --table
+    uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --ships <A,B> --accept <other folder>
 
 One ship after the other: export, finish in Blender, save what is in the files, compare, delete the export. The exports of
 one commit share the pictures and meshes that do not change (``--skip-existing-assets``; ``--full-exports`` does not). The parts:
@@ -16,9 +18,12 @@ one commit share the pictures and meshes that do not change (``--skip-existing-a
 from git. Results: ``<folder>/ships/<ship>/<part>.json.gz`` (``ready_file_check.py`` reads them) and ``state.json``
 with the times, the reasons and what each snapshot was made from.
 
-A part that is there is not made again, unless the add-on or the exporter code behind its records and meshes changed:
-``made_from`` has a digest for each, and ``<folder>/sources/<sha>.json`` the files. A stopped run goes on where it was.
-``--slot`` is put before the command of each ship, so that a queue gives one turn for each ship.
+A part that is there is not made again, unless a file that makes the old way changed (``fleet_compare_sources.py``). When one
+changed: make the old way of a few ships with the new commit in another folder, then ``--accept`` that folder. When they are
+the same, all saved ones stay. A stopped run goes on where it was.
+
+``--export-slot`` and ``--slot`` are put before the two commands of each ship, its exports and its work in Blender, so that a
+queue gives a turn for each. The next ship exports while this one is in Blender; at most two ships are on the disk.
 Exit code: 0 every part is there and SAME, 1 not.
 """
 
@@ -26,8 +31,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-import hashlib
-import io
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -35,72 +39,16 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
+import threading
 import time
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
+from fleet_compare_sources import accept, accepted, addon_folder, made_from, still_counts  # noqa: E402
 
 PARTS = ("own", "paints", "approved", "new")
 PAINT_PORT = "hardpoint_paint"
-#: The files that make the old way. ``writer`` has what only the finished materials need, and is not part of it.
-SOURCES = {
-    "addon": lambda path: path.startswith("blender_addon/starbreaker_addon/"),
-    "writer": lambda path: path.startswith(("crates/starbreaker-nodes/", "crates/starbreaker-3d/src/pipeline/blend_assembly/")),
-    "exporter": lambda path: path.startswith(("crates/", "cli/", "Cargo.lock")),
-}
-
-
-# -- what a snapshot was made from -------------------------------------------------
-
-
-def source_groups(tree: str) -> dict[str, dict[str, str]]:
-    """``git ls-tree -r`` as group -> file -> digest. A file is in the first group that takes it; tests are in none."""
-    groups: dict[str, dict[str, str]] = {name: {} for name in SOURCES}
-    for line in tree.splitlines():
-        about, path = line.split("\t")
-        if "/tests" in path or path.endswith((".md", "_tests.rs")):
-            continue
-        group = next((name for name, takes in SOURCES.items() if takes(path)), None)
-        if group:
-            groups[group][path] = about.split()[2]
-    return groups
-
-
-def made_from(folder: Path, commit: str) -> dict[str, str]:
-    """The commit and a digest of each group of its files."""
-    commit = git("rev-parse", commit).decode().strip()
-    groups = source_groups(git("ls-tree", "-r", commit).decode())
-    target = folder / "sources" / f"{commit}.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(groups, indent=1), encoding="utf-8")
-    return {"commit": commit} | {name: hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]
-                                 for name, files in groups.items()}
-
-
-def still_counts(old: dict | None, now: dict, part: str) -> bool:
-    """Is a snapshot made from ``old`` the same with the code of ``now``?"""
-    if old is None or "why" in old:
-        return False
-    if part == "new":
-        return old["made_from"]["commit"] == now["commit"]
-    return all(old["made_from"][name] == now[name] for name in ("addon", "exporter"))
-
-
-def git(*arguments: str) -> bytes:
-    return subprocess.run(["git", "-C", str(SCRIPTS.parents[1]), *arguments], check=True, capture_output=True).stdout
-
-
-def addon_folder(folder: Path, commit: str) -> Path:
-    """The ``blender_addon`` folder of a commit."""
-    target = folder / "addon" / commit
-    if not target.is_dir():
-        part = target.with_name(f"{commit}.{os.getpid()}.part")
-        archive = git("archive", f"{commit}:blender_addon", "starbreaker_addon")
-        tarfile.open(fileobj=io.BytesIO(archive)).extractall(part, filter="data")
-        part.rename(target)
-    return target
 
 
 # -- the paints --------------------------------------------------------------------
@@ -186,7 +134,7 @@ class Ship:
         names = {"own": ["own"], "approved": ["approved"], "new": ["new"], "paints": list(paints) if paints is not None else ["?"]}
         now = {part: self.args.approved_from if part == "approved" else self.args.commit_from for part in PARTS}
         return [part for part in self.args.parts
-                if not all(still_counts(self.state["parts"].get(name), now[part], part) for name in names[part])]
+                if not all(still_counts(self.state["parts"].get(name), now[part], part, self.args.same) for name in names[part])]
 
     def run(self, label: str, command: list, **environment: str) -> float:
         """Run a program, its output in a log. Returns the seconds."""
@@ -247,14 +195,20 @@ class Ship:
         self.state["parts"][label] = {
             "made_from": source, "seconds": {"export": self.exports[label][1], "build": build, "read": read, "save": round(time.time() - start, 1), "steps": times},
             "bytes": sum((self.folder / f"{label if s == 'own' else f'{label}-{s}'}.json.gz").stat().st_size for s in states),
-            "features": found["own"]["features"], "problems": file_problems(found["own"], [])[:20]}
+            "features": found["own"]["features"], "not_in_sources": self.not_in_sources(label, source), "problems": file_problems(found["own"], [])[:20]}
         return found
+
+    def not_in_sources(self, label: str, source: dict) -> list[str]:
+        """The add-on files that ran in the build and are not in ``sources``: a change in one of them would go unseen."""
+        ran = next(json.loads(line[4:]) for line in (self.logs / f"build-{label}.log").read_text(errors="replace").splitlines() if line.startswith("RAN "))
+        listed = json.loads((self.args.folder / "sources" / f"{source['commit']}.json").read_text())["addon"]
+        return sorted(name for name in ran if f"blender_addon/{name}" not in listed)
 
     def attempt(self, label: str, call) -> None:
         """Do one part. A part that fails has its reason in the state, and the others go on."""
         try:
             call()
-        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        except Exception as error:  # noqa: BLE001  the reason is in the table, and the part is still to do
             self.state["parts"][label] = {"why": f"{type(error).__name__}: {error}"[:600]}
             print(f"{self.name} {label}: FAILED {error}", flush=True)
         self.store()
@@ -297,37 +251,41 @@ class Ship:
                 "nodes": sum(ref.startswith("@Node:") for ref in snapshot["table"])}
         self.state["parts"]["new"]["seconds"]["compare"] = round(time.time() - start, 1)
 
-    def do(self) -> None:
+    def do_exports(self) -> None:
+        """All exports of the ship. ``exports.json`` in its work folder says what the Blender turn has to do."""
         shutil.rmtree(self.work, ignore_errors=True)  # what a stopped run left
         self.work.mkdir(parents=True)
         todo, start = self.missing(), time.time()
         if "paints" in todo and self.state["paints"] is None and "own" not in todo:
             todo.insert(0, "own")  # the old way of the ship says which paints it has
         release, bare = self.args.commit_from, {"SB_PLACEHOLDERS_ONLY": "1"}
-        try:
-            # All exports first: the time of a file tells the exporter that it can stay.
-            if "own" in todo:
-                self.attempt("own", lambda: self.export_old("own", release, **bare))
-            paints = {name: paint for name, paint in (self.state["paints"] or {}).items()
-                      if "paints" in todo and not still_counts(self.state["parts"].get(name), release, "paints")}
-            for name, paint in paints.items():
-                self.attempt(name, lambda: self.export_old(name, release, paint, **bare))
-            if "new" in todo:
-                self.attempt("new", lambda: self.exports.update(new=self.export("new", release["commit"])))
-            if "approved" in todo:
-                self.attempt("approved", lambda: self.export_old("approved", self.args.approved_from))
-            # The add-on writes the time of a picture into the material file. An export at another moment must give the same.
-            for file in self.work.glob("*/Data/**/*"):
-                os.utime(file, (0, 0))
-            for label in self.exports:
-                source = self.args.approved_from if label == "approved" else release
-                if label != "new":
-                    self.attempt(label, lambda: self.finish_old(label, source))
-            if "new" in self.exports:
-                self.attempt("new", self.new)
-        finally:
-            shutil.rmtree(self.work, ignore_errors=True)
-        print(f"{self.name}: {time.time() - start:.0f} s; {json.dumps({k: v['verdict'] for k, v in self.state['compare'].items()})}", flush=True)
+        # All exports first: the time of a file tells the exporter that it can stay.
+        if "own" in todo:
+            self.attempt("own", lambda: self.export_old("own", release, **bare))
+        paints = {name: paint for name, paint in (self.state["paints"] or {}).items()
+                  if "paints" in todo and not still_counts(self.state["parts"].get(name), release, "paints", self.args.same)}
+        for name, paint in paints.items():
+            self.attempt(name, lambda: self.export_old(name, release, paint, **bare))
+        if "new" in todo:
+            self.attempt("new", lambda: self.exports.update(new=self.export("new", release["commit"])))
+        if "approved" in todo:
+            self.attempt("approved", lambda: self.export_old("approved", self.args.approved_from))
+        # The add-on writes the time of a picture into the material file. An export at another moment must give the same.
+        for file in self.work.glob("*/Data/**/*"):
+            os.utime(file, (0, 0))
+        (self.work / "exports.json").write_text(json.dumps({label: [str(scene), seconds] for label, (scene, seconds) in self.exports.items()}))
+        print(f"{self.name}: exports {', '.join(self.exports) or 'none'} in {time.time() - start:.0f} s", flush=True)
+
+    def do_blender(self) -> None:
+        start = time.time()
+        self.exports = {label: (Path(scene), seconds) for label, (scene, seconds) in json.loads((self.work / "exports.json").read_text()).items()}
+        for label in self.exports:
+            source = self.args.approved_from if label == "approved" else self.args.commit_from
+            if label != "new":
+                self.attempt(label, lambda: self.finish_old(label, source))
+        if "new" in self.exports:
+            self.attempt("new", self.new)
+        print(f"{self.name}: Blender {time.time() - start:.0f} s; {json.dumps({k: v['verdict'] for k, v in self.state['compare'].items()})}", flush=True)
 
 
 # -- the fleet ---------------------------------------------------------------------
@@ -340,10 +298,10 @@ def table(args: argparse.Namespace) -> int:
     for name in args.ships:
         ship = Ship(args, name)
         parts, compare = ship.state["parts"], ship.state["compare"]
-        cell = lambda part: "-" if part not in parts else parts[part].get("why") or "saved"
+        cell = lambda part: "not run" if part not in parts else parts[part].get("why") or "saved"
         paints = ship.state["paints"]
         result = [compare[s]["verdict"] + (f" ({compare[s]['differences']})" if compare[s].get("differences") else "") if s in compare
-                  else "no such paint" if paints is not None and s.startswith("paint_") and s not in paints else parts.get("new", {}).get("why", "-")
+                  else "no such paint" if paints is not None and s.startswith("paint_") and s not in paints else parts.get("new", {}).get("why", "not run")
                   for s in ("own", "paint_mtl", "paint_colours", "back")]
         good = not ship.missing() and all(row["verdict"] == "SAME" for row in compare.values())
         bad += not good
@@ -353,10 +311,41 @@ def table(args: argparse.Namespace) -> int:
             for step, took in row.get("seconds", {}).items():
                 if step != "steps":
                     seconds[f"{part} {step}"] += took
-        print(f"| {name} | {cell('own')} | " + ("-" if paints is None else ", ".join(cell(p) for p in paints) or "none") + f" | {cell('approved')} | " + " | ".join(result) + " |")
+        print(f"| {name} | {cell('own')} | " + ("not run" if paints is None else ", ".join(cell(p) for p in paints) or "no such paint") + f" | {cell('approved')} | " + " | ".join(result) + " |")
     print(f"\n{len(args.ships) - bad} of {len(args.ships)} ships good; {dict(verdicts)}; snapshots {size / 1e6:.0f} MB; hours: "
           + ", ".join(f"{step} {took / 3600:.2f}" for step, took in seconds.most_common()))
     return bad
+
+
+def fleet(args: argparse.Namespace, arguments: list[str]) -> None:
+    """Two turns of the queue for each ship that has work: its exports, then Blender beside the exports of the next ship."""
+    room = threading.Semaphore(2)  # ships on the disk
+
+    def turn(name: str, inside: str, slot: str) -> int:
+        # The last --ships counts.
+        return subprocess.run([*shlex.split(slot), sys.executable, str(Path(__file__).resolve()), *arguments, "--ships", name, "--inside", inside], check=False).returncode
+
+    def in_blender(name: str) -> None:
+        try:
+            turn(name, "blender", args.slot)
+        finally:
+            shutil.rmtree(args.folder / "work" / name, ignore_errors=True)
+            room.release()
+
+    with ThreadPoolExecutor(1) as pool:
+        for name in args.ships:
+            if not Ship(args, name).missing():
+                continue
+            room.acquire()
+            while shutil.disk_usage(args.folder).free < args.free * 2**30:
+                print(f"{name}: waits, less than {args.free} GiB free", flush=True)
+                time.sleep(600)
+            if turn(name, "exports", args.export_slot):
+                print(f"{name}: the exports did not run", flush=True)
+                shutil.rmtree(args.folder / "work" / name, ignore_errors=True)
+                room.release()
+            else:
+                pool.submit(in_blender, name)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -366,13 +355,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--approved", help="the commit of the approved renders, for the part of that name")
     parser.add_argument("--ships", required=True, help="entity names, comma separated, or a file with one on each line")
     parser.add_argument("--parts", default=",".join(PARTS))
-    parser.add_argument("--slot", default="", help="put before the command of each ship")
-    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)  # this call has the turn
+    parser.add_argument("--export-slot", default="", help="put before the command that exports a ship")
+    parser.add_argument("--slot", default="", help="put before the command that does the Blender work of a ship")
+    parser.add_argument("--inside", choices=("exports", "blender"), help=argparse.SUPPRESS)  # this call has the turn
     parser.add_argument("--p4k", type=Path)
     parser.add_argument("--blender", default=os.environ.get("BLENDER_BIN") or shutil.which("blender"))
     parser.add_argument("--full-exports", action="store_true", help="share no file between the exports of a ship")
     parser.add_argument("--free", type=int, default=75, help="GiB that the disk must have free before a ship")
     parser.add_argument("--table", action="store_true", help="only print the table")
+    parser.add_argument("--accept", type=Path, help="a folder with the old way of --ships from new code: when it is the same as here, all saved ones count")
     arguments = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(arguments)
     args.folder, args.parts = args.folder.resolve(), args.parts.split(",")
@@ -380,6 +371,9 @@ def main(argv: list[str] | None = None) -> int:
     args.ships = listed.read_text().split() if listed.is_file() else args.ships.split(",")
     if set(args.parts) - set(PARTS) or "approved" in args.parts and not args.approved:
         parser.error(f"--parts takes {', '.join(PARTS)}; 'approved' needs --approved")
+    if args.accept:
+        return not accept(args.folder, args.accept.resolve(), args.ships)
+    args.same = accepted(args.folder)
     args.commit_from = made_from(args.folder, args.commit)
     args.approved_from = made_from(args.folder, args.approved) if args.approved else None
     if args.table:
@@ -387,22 +381,19 @@ def main(argv: list[str] | None = None) -> int:
     if not args.blender or not args.p4k:
         parser.error("give --blender and --p4k")
     if not args.inside:
-        for name in args.ships:
-            if not Ship(args, name).missing():
-                continue
-            # The last --ships counts.
-            subprocess.run([*shlex.split(args.slot), sys.executable, str(Path(__file__).resolve()), *arguments, "--ships", name, "--inside"], check=False)
+        fleet(args, arguments)
         return bool(table(args))
-    if shutil.disk_usage(args.folder).free < args.free * 2**30:
-        print(f"{args.ships[0]}: not started, less than {args.free} GiB free", flush=True)
-        return 1
+    if args.inside == "blender":
+        for name in args.ships:
+            Ship(args, name).do_blender()
+        return 0
     exporter = args.folder / "bin" / f"starbreaker-{args.commit_from['commit']}"
     query = subprocess.run([exporter, "dcb", "query", "--p4k", args.p4k, "--filter", "*Paint_*",
                             "EntityClassDefinition.Components[SAttachableComponentParams].AttachDef.Tags"], check=True, capture_output=True, text=True)
     args.paint_classes = paint_classes(query.stdout)
     args.archive_id = (args.folder / "archive-id").read_text().strip()
     for name in args.ships:
-        Ship(args, name).do()
+        Ship(args, name).do_exports()
     return 0
 
 
