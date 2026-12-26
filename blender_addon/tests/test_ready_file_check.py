@@ -3,12 +3,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import ready_file_check  # noqa: E402
 from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
 
 
@@ -73,6 +78,49 @@ class ReadyFileCheckTests(unittest.TestCase):
         a = snapshot({"root": "/x/Packages/Ship/scene.json"})
         b = snapshot({"root": "/y/z/Packages/Ship/scene.json"}, blend="/y/z/Packages/Ship/scene.blend")
         self.assertEqual(rows(a, b), [])
+
+    def _run(self, folder: Path, *arguments) -> tuple[int, list[str]]:
+        """The exit code, and the files that Blender opened. The text of a .blend is what it holds."""
+        opened = []
+
+        def take(_blender, blend, _folder, _label):
+            opened.append(blend.name)
+            picture = folder / "hull.png"
+            return snapshot({"objects": {}, "text": blend.read_text(), "f": {"path": str(picture), "bytes": os.path.getsize(picture)}},
+                            blend=str(blend)) | {"libraries": [str(folder / "lib.blend")], "saved_by": "", "blender": ""}
+        with mock.patch.object(ready_file_check, "take_snapshot", take), contextlib.redirect_stdout(io.StringIO()):
+            code = ready_file_check.main([*map(str, arguments), "--blender", "/bin/true", "--cache", str(folder / "cache")])
+        return code, opened
+
+    def test_the_cache_opens_each_file_once_until_something_behind_it_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            a, b, c = (folder / f"{label}.blend" for label in "abc")
+            for path, text in ((a, "same"), (b, "same"), (c, "diff"), (folder / "hull.png", "x"), (folder / "lib.blend", "1")):
+                path.write_text(text)
+            later = ready_file_check.time.time_ns() + 10**10  # the files are older than the read
+            with mock.patch.object(ready_file_check.time, "time_ns", return_value=later):
+                self.assertEqual(self._run(folder, a, b), (0, ["a.blend", "b.blend"]))
+                self.assertEqual(self._run(folder, a, b), (0, []))
+                self.assertEqual(self._run(folder, a, c), (1, ["c.blend"]))
+                self.assertEqual(self._run(folder, a, b, a, c), (1, []))
+                # Another library at the same path, with the same size and the same time.
+                library, other = folder / "lib.blend", folder / "other"
+                other.write_text("2")
+                os.utime(other, ns=(library.stat().st_atime_ns, library.stat().st_mtime_ns))
+                other.replace(library)
+                self.assertEqual(self._run(folder, a, b), (0, ["a.blend", "b.blend"]))
+                a.write_text("diff")
+                self.assertEqual(self._run(folder, a, b), (1, ["a.blend"]))
+
+    def test_the_cache_keeps_nothing_that_changed_during_the_read(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for file in ("a.blend", "hull.png", "lib.blend"):
+                (folder / file).write_text("x")
+            with mock.patch.object(ready_file_check.time, "time_ns", return_value=0):  # the pictures are newer than the start
+                for _ in range(2):
+                    self.assertEqual(self._run(folder, folder / "a.blend", "--read"), (0, ["a.blend"]))
 
     def test_an_empty_or_unbuilt_file_is_not_ready(self) -> None:
         empty = snapshot({}) | {"features": {"unbuilt_slots": 3}}

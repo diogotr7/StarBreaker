@@ -22,6 +22,7 @@ slower, so measure open time and block counts apart from this check.
 from __future__ import annotations
 
 from collections import Counter
+import functools
 import hashlib
 import json
 import os
@@ -42,15 +43,15 @@ PER_RUN_PROPS = {
     "starbreaker_decal_host_material_key",
     "starbreaker_decal_host_base_key",
 }
-NODE_LAYOUT = {
+NODE_LAYOUT = frozenset({
     "name", "inputs", "outputs", "internal_links", "parent", "location", "location_absolute",
     "width", "width_hidden", "height", "dimensions", "color", "color_tag", "use_custom_color",
     "select", "show_options", "show_preview", "show_texture", "hide", "warning_propagation",
-}
+})
 # Lists of what is NOT read, so that a setting nobody thought of is compared.
-BLOCK_STATE = {
+BLOCK_STATE = frozenset({
     "name", "tag", "use_fake_user", "use_extra_user", "is_runtime_data", "asset_data",
-}
+})
 OBJECT_ELSEWHERE = BLOCK_STATE | {
     # The two matrices and the parent row hold these.
     "location", "rotation_quaternion", "rotation_axis_angle", "rotation_euler", "scale",
@@ -63,10 +64,21 @@ OBJECT_ELSEWHERE = BLOCK_STATE | {
 MATERIAL_EDITOR = BLOCK_STATE | {
     "preview_render_type", "use_preview_world", "paint_active_slot", "paint_clone_slot",
 }
-CURVE_EDITOR = {
+CURVE_EDITOR = frozenset({
     "data_path", "array_index", "driver", "keyframe_points", "group", "color_mode", "color",
     "select", "lock", "hide", "is_valid",
-}
+})
+LIGHT_ELSEWHERE = frozenset({
+    "name", "name_full", "animation_data", "preview", "asset_data", "library", "library_weak_reference",
+    "override_library", "original", "users", "tag", "session_uid", "use_fake_user",
+})
+COLLECTION_EDITOR = BLOCK_STATE | {"color_tag", "active_exporter_index"}
+MODIFIER_STATE = frozenset({
+    "execution_time", "persistent_uid", "is_active", "show_expanded", "bakes", "panels", "node_warnings",
+})
+INTERFACE_LAYOUT = frozenset({"parent", "interface_items", "index", "position", "default_closed"})
+DRIVER_ELSEWHERE = frozenset({"variables", "is_valid"})
+TARGET_ELSEWHERE = frozenset({"id"})
 FILE_SOURCES = {"FILE", "MOVIE", "SEQUENCE", "TILED"}
 MAX_DEPTH = 6
 
@@ -104,25 +116,39 @@ def palette_scopes(objects) -> dict[str, str]:
     return scopes
 
 
-def name_scopes(content, scopes: dict[str, str]):
-    """``content`` with every palette scope in its text, keys too, replaced by its name."""
-    if not scopes:
-        return content
-    pattern = re.compile("|".join(map(re.escape, scopes)), re.IGNORECASE)
+class ScopeNames:
+    """Replaces every palette scope in a text, keys too, by its name."""
 
-    def replace(value):
+    def __init__(self, scopes: dict[str, str]) -> None:
+        self.scopes = scopes
+        self.pattern = re.compile("|".join(map(re.escape, scopes)), re.IGNORECASE) if scopes else None
+        # JSON writes such a scope as it is, so a search in the JSON text finds it.
+        self.plain = all(re.fullmatch(r"[0-9a-z_-]+", scope) for scope in scopes)
+        self.text = functools.lru_cache(maxsize=None)(self._text)
+
+    def _text(self, value: str) -> str:
+        return self.pattern.sub(lambda match: self.scopes[match.group().lower()], value)
+
+    def in_json(self, text: str) -> bool:
+        """False only when no scope is in this JSON text."""
+        if not self.plain:
+            return True
+        text = text.lower()
+        return any(scope in text for scope in self.scopes)
+
+    def replace(self, value):
+        if self.pattern is None:
+            return value
         if isinstance(value, str):
-            return pattern.sub(lambda match: scopes[match.group().lower()], value)
+            return self.text(value)
         if isinstance(value, dict):
-            out = {replace(key): replace(item) for key, item in value.items()}
+            out = {self.replace(key): self.replace(item) for key, item in value.items()}
             if len(out) != len(value):
                 raise ValueError(f"two names became one without their palette scope: {sorted(value)}")
             return out
         if isinstance(value, (list, tuple)):
-            return [replace(item) for item in value]
+            return [self.replace(item) for item in value]
         return value
-
-    return replace(content)
 
 
 def missing_library(block) -> bool:
@@ -136,13 +162,16 @@ class Snapshot:
         self.reached: set[int] = set()
         self.problems: list[str] = []
         self.features: Counter = Counter()
-        self.scopes = palette_scopes(bpy.data.objects)
+        self.scopes = ScopeNames(palette_scopes(bpy.data.objects))
+        self.names: dict[tuple, tuple] = {}  # RNA type and what to skip -> what to read
 
     # -- plain values --------------------------------------------------------------
 
     def intern(self, kind: str, content) -> str:
-        content = name_scopes(content, self.scopes)
         text = json.dumps(content, sort_keys=True)
+        if self.scopes.in_json(text):
+            content = self.scopes.replace(content)
+            text = json.dumps(content, sort_keys=True)
         ref = f"@{kind}:{hashlib.sha256(text.encode()).hexdigest()[:24]}"
         self.table.setdefault(ref, content)
         return ref
@@ -189,22 +218,38 @@ class Snapshot:
             return [self.value(item, depth + 1) for item in value]
         return str(value)
 
-    def settings(self, struct_, skip=frozenset(), depth: int = 0) -> dict:
+    def _names(self, struct_, skip: frozenset, nested: bool) -> tuple:
+        """The settings to read of a struct, each with True when its value is a plain one."""
+        rna = struct_.bl_rna
+        key = (rna.as_pointer(), skip, nested)
+        names = self.names.get(key)
+        if names is None:
+            names = tuple(
+                (prop.identifier, prop.type not in {"POINTER", "COLLECTION"}
+                 and not getattr(prop, "is_array", False) and not getattr(prop, "is_enum_flag", False))
+                for prop in rna.properties
+                if prop.identifier not in skip and prop.identifier not in {"rna_type", "id_data"}
+                and not prop.identifier.startswith("bl_")
+                and (prop.type in {"POINTER", "COLLECTION"} if prop.is_readonly else True)
+                and (nested or prop.type not in {"POINTER", "COLLECTION"})
+            )
+            # Only a type of Blender itself: one that is made for a node group can go, and its address be used again.
+            known = getattr(bpy.types, rna.identifier, None)
+            if known is not None and known.bl_rna.as_pointer() == key[0]:
+                self.names[key] = names
+        return names
+
+    def settings(self, struct_, skip=frozenset(), depth: int = 0, nested: bool = True) -> dict:
         """Every setting of an RNA struct. Read-only plain values are derived, so left out."""
         out = {}
-        for prop in struct_.bl_rna.properties:
-            name = prop.identifier
-            if name in skip or name in {"rna_type", "id_data"} or name.startswith("bl_"):
-                continue
-            if prop.is_readonly and prop.type not in {"POINTER", "COLLECTION"}:
-                continue
-            out[name] = self.value(getattr(struct_, name, None), depth)
+        for name, is_plain in self._names(struct_, skip, nested):
+            value = getattr(struct_, name, None)
+            out[name] = value if is_plain else self.value(value, depth)
         return out
 
     def plain(self, struct_, skip) -> dict:
         """The settings that are values, not pointers or lists of other structs."""
-        nested = {p.identifier for p in struct_.bl_rna.properties if p.type in {"POINTER", "COLLECTION"}}
-        return self.settings(struct_, nested | skip)
+        return self.settings(struct_, skip, nested=False)
 
     def custom(self, block) -> dict:
         """Custom properties, and the registered ones (saved apart from them in Blender 5)."""
@@ -278,7 +323,7 @@ class Snapshot:
                 f"{link.from_node.name} [{link.from_socket.identifier}]" + (" (muted)" if link.is_muted else ""),
             ))
         interface = [
-            self.settings(item, {"parent", "interface_items", "index", "position", "default_closed"})
+            self.settings(item, INTERFACE_LAYOUT)
             | {"kind": item.item_type, "identifier": getattr(item, "identifier", None)}
             for item in tree.interface.items_tree
         ]
@@ -314,10 +359,7 @@ class Snapshot:
         }
 
     def _light(self, light) -> dict:
-        settings = self.settings(light, {"name", "name_full", "animation_data", "preview", "asset_data",
-                                         "library", "library_weak_reference", "override_library", "original",
-                                         "users", "tag", "session_uid", "use_fake_user"})
-        return {"settings": settings, "drivers": self._drivers(light), "custom": self.custom(light)}
+        return {"settings": self.settings(light, LIGHT_ELSEWHERE), "drivers": self._drivers(light), "custom": self.custom(light)}
 
     def _mesh(self, mesh) -> dict:
         if mesh.get("starbreaker_decal_host_slots") is not None:
@@ -339,7 +381,7 @@ class Snapshot:
                 "curve": self.settings(curve, CURVE_EDITOR),
                 "keys": [[list(key.co), key.interpolation] for key in curve.keyframe_points],
                 # ``is_valid`` is the result of the last evaluation.
-                "driver": self.settings(curve.driver, {"variables", "is_valid"}),
+                "driver": self.settings(curve.driver, DRIVER_ELSEWHERE),
                 "variables": [
                     {"name": v.name, "type": v.type, "targets": [self._driver_target(t) for t in v.targets]}
                     for v in curve.driver.variables
@@ -354,7 +396,7 @@ class Snapshot:
         name = target.id and target.id.name
         if name and not isinstance(target.id, (bpy.types.Object, bpy.types.Collection)):
             name = stable_name(name)
-        return self.settings(target, {"id"}) | {"id": name}
+        return self.settings(target, TARGET_ELSEWHERE) | {"id": name}
 
     def _linking(self, obj) -> dict:
         out = {}
@@ -438,8 +480,7 @@ class Snapshot:
         }
 
     def _modifier(self, modifier) -> dict:
-        skip = {"execution_time", "persistent_uid", "is_active", "show_expanded", "bakes", "panels", "node_warnings"}
-        out = self.settings(modifier, skip) | {"type": modifier.type}
+        out = self.settings(modifier, MODIFIER_STATE) | {"type": modifier.type}
         # Blender 5.3 has the node group inputs in ``properties``, a setting like any other. Older
         # versions keep them as custom properties, which no other modifier type can have.
         if modifier.type == "NODES" and not hasattr(modifier, "properties"):
@@ -462,7 +503,7 @@ class Snapshot:
 
     def _collection(self, collection) -> dict:
         return {
-            "settings": self.plain(collection, BLOCK_STATE | {"color_tag", "active_exporter_index"}),
+            "settings": self.plain(collection, COLLECTION_EDITOR),
             "children": sorted(child.name for child in collection.children),
             "custom": self.custom(collection),
         }
@@ -520,9 +561,11 @@ class Snapshot:
         return {
             "blend": bpy.data.filepath, "blender": bpy.app.version_string,
             "saved_by": ".".join(map(str, bpy.data.version)),
-            "content": name_scopes({"objects": objects, "collections": collections, "scenes": scenes,
-                                    "unused": unused}, self.scopes),
+            "content": self.scopes.replace({"objects": objects, "collections": collections, "scenes": scenes,
+                                            "unused": unused}),
             "table": self.table, "problems": sorted(set(self.problems)), "features": dict(self.features),
+            "libraries": sorted({os.path.normpath(bpy.path.abspath(library.filepath, library=library.parent))
+                                 for library in bpy.data.libraries}),
         }
 
 

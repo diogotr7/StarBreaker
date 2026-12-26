@@ -3,6 +3,7 @@
     uv run python blender_addon/scripts/ready_file_check.py <a.blend> <b.blend> \
         [--require pom,skin] [--blender <program>] [--parallel] [--report <file.json>]
     uv run python blender_addon/scripts/ready_file_check.py <a.blend> --save <a.json.gz>
+    uv run python blender_addon/scripts/ready_file_check.py <a1> <b1> <a2> <b2> ... --cache <folder> --slot "<command> --"
 
 Opens each file in a new background Blender (``ready_file_snapshot.py``, which lists what
 is read) and compares objects, slots in order, face-to-slot indices, node trees, links,
@@ -19,6 +20,12 @@ differ when the file behind them is the same, so a copied export tree still comp
 
 ``--save`` writes what the check read, with a digest of each picture. Such a file can stand for
 its .blend in a later check, also when the .blend and its export are gone (WOR-4017).
+
+``--cache`` (or ``READY_CHECK_CACHE``) keeps what was read of each file, so that a file in more than
+one compare, or in a second round, is opened once (WOR-4008). An entry counts only for the same
+content at the same path, read by the same Blender and the same scripts, while each picture and
+library behind it is untouched. ``--slot`` is put before the one command that opens files, so that a
+queue gives one turn for all of them, and none when nothing has to be opened.
 """
 
 from __future__ import annotations
@@ -31,16 +38,19 @@ import json
 import math
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SNAPSHOT = Path(__file__).resolve().with_name("ready_file_snapshot.py")
 REL_TOLERANCE = 1e-6
 ABS_TOLERANCE = 1e-7
 MISSING = "<absent>"
 SAVED = ".json.gz"
+CACHE_DAYS = 3  # an entry that nobody used for so long is deleted
 
 
 def take_snapshot(blender: str, blend: Path, folder: Path, label: str) -> dict:
@@ -95,6 +105,75 @@ def save_snapshot(snapshot: dict, path: Path) -> None:
 def read_snapshot(path: Path) -> dict:
     with gzip.open(path, "rt", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+# -- the cache ---------------------------------------------------------------------
+
+
+def _identity(path) -> list[int] | None:
+    """Changes when a file is written, replaced or touched, also when its size and time are set back."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def _program(blender: str) -> list:
+    path = Path(shutil.which(blender) or blender).resolve()
+    if path.name == "snap":  # every snap is a link to one launcher: take the version behind it
+        path = Path("/snap", Path(blender).name, "current").resolve()
+    return [str(path), _identity(path)]
+
+
+class Cache:
+    """What was read of each .blend, one file for each content, path, Blender and version of the scripts."""
+
+    def __init__(self, folder: Path, blender: str) -> None:
+        self.folder, self.blender = folder, blender
+        folder.mkdir(parents=True, exist_ok=True)
+        for entry in folder.iterdir():
+            if time.time() - entry.stat().st_mtime > CACHE_DAYS * 86400:
+                entry.unlink(missing_ok=True)
+        scripts = sorted(SNAPSHOT.parent.glob("ready_file_*.py"))
+        self.reader = [_program(blender), [_file_digest(str(script)) for script in scripts if script != Path(__file__).resolve()]]
+
+    def entry(self, blend: Path) -> Path:
+        if not blend.is_file():
+            raise RuntimeError(f"no such file: {blend}")
+        key = json.dumps([str(blend.resolve()), _file_digest(str(blend)), self.reader])
+        return self.folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}{SAVED}"
+
+    def get(self, blend: Path, only_look: bool = False):
+        """The snapshot, or None. ``only_look``: True when it is there."""
+        entry = self.entry(blend)
+        if not entry.is_file():
+            return None
+        with gzip.open(entry, "rt", encoding="utf-8") as handle:  # two lines, so that a look is cheap
+            if any(_identity(path) != identity for path, identity in json.loads(handle.readline())):
+                return None
+            os.utime(entry)
+            return True if only_look else json.loads(handle.readline())
+
+    def read(self, blend: Path, folder: Path, label: str) -> dict:
+        """What is in ``blend``, from the cache or from Blender."""
+        if blend.name.endswith(SAVED):
+            return read_snapshot(blend)
+        found = self.get(blend)
+        if found is not None:
+            return found
+        entry, before, start = self.entry(blend), _identity(blend), time.time_ns()
+        snapshot = take_snapshot(self.blender, blend, folder, label)
+        paths = {file["path"] for file in _files([snapshot["table"], snapshot["content"]])} | set(snapshot["libraries"])
+        files = [[path, _identity(path)] for path in sorted(paths)]
+        # Not when something changed while Blender read it.
+        if _identity(blend) == before and all(identity is None or identity[4] < start for _, identity in files):
+            partial = entry.with_name(f"{entry.name}.{os.getpid()}.{label}.part")
+            with gzip.open(partial, "wt", encoding="utf-8", compresslevel=1) as handle:
+                handle.write(json.dumps(files) + "\n")
+                json.dump(snapshot, handle)
+            partial.replace(entry)
+        return snapshot
 
 
 class Comparison:
@@ -207,47 +286,79 @@ def print_report(a: dict, b: dict, rows: list[dict], problems: dict[str, list[st
         print(f"... {len(rows) - limit} more (--report writes all)")
 
 
+def compare(a: dict, b: dict, required: list[str], limit: int, report: Path | None) -> bool:
+    """Print what differs. True when both are the same and ready."""
+    rows = Comparison(a, b).rows
+    problems = {"A": file_problems(a, required), "B": file_problems(b, required)}
+    print_report(a, b, rows, problems, limit)
+    if report:
+        report.write_text(json.dumps({"differences": rows, "problems": problems,
+                                      "features": {"A": a["features"], "B": b["features"]}}, indent=1), encoding="utf-8")
+    bad = sum(map(len, problems.values()))
+    verdict = "NOT THE SAME" if rows else "SAME, BUT NOT READY" if bad else "SAME"
+    print(f"{verdict}: {len(rows)} differences, {bad} problems", flush=True)
+    return not rows and not bad
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("a", type=Path)
-    parser.add_argument("b", type=Path, nargs="?")
+    parser.add_argument("files", type=Path, nargs="+", metavar="a b", help="two files, or more pairs of files")
     parser.add_argument("--save", type=Path, metavar="FILE.json.gz", help="write what is in <a> to this file, and compare nothing")
     parser.add_argument("--require", default="", help="features that both files must have, comma separated")
     parser.add_argument("--blender", default=os.environ.get("BLENDER_BIN") or shutil.which("blender"))
     parser.add_argument("--parallel", action="store_true", help="read both files at once (twice the memory)")
-    parser.add_argument("--report", type=Path, help="write every difference to this JSON file")
-    parser.add_argument("--limit", type=int, default=40, help="rows to print")
+    parser.add_argument("--report", type=Path, help="write every difference to this JSON file (one pair)")
+    parser.add_argument("--limit", type=int, default=40, help="rows to print for each pair")
+    parser.add_argument("--cache", type=Path, default=os.environ.get("READY_CHECK_CACHE") or None, help="keep what was read here")
+    parser.add_argument("--slot", help="command to put before the one that opens files (needs --cache)")
+    parser.add_argument("--read", action="store_true", help="only read the files into the cache")
     args = parser.parse_args(argv)
     if not args.blender:
         parser.error("no Blender found: give --blender or set BLENDER_BIN")
-    if (args.b is None) == (args.save is None):
-        parser.error("give a second file, or --save")
+    if args.save and len(args.files) != 1:
+        parser.error("--save takes one file")
     if args.save and not args.save.name.endswith(SAVED):
         parser.error(f"--save needs a name that ends in {SAVED}")
+    if not args.save and not args.read and len(args.files) % 2:
+        parser.error("give a second file, or --save")
+    if args.report and len(args.files) != 2:
+        parser.error("--report takes one pair")
+    if (args.slot or args.read) and not args.cache:
+        parser.error("--slot and --read need --cache")
     required = [name for name in args.require.split(",") if name]
     # TMPDIR decides the folder: a snap Blender cannot see the host's /tmp.
     with tempfile.TemporaryDirectory(prefix="ready_file_check_") as folder:
         try:
+            cache = Cache(args.cache, args.blender) if args.cache else None
+
+            def read(job) -> dict:
+                path, label = job
+                return cache.read(path, Path(folder), label) if cache else take_snapshot(args.blender, path, Path(folder), label)
+
+            if args.slot:
+                missing = [path for path in dict.fromkeys(args.files) if not path.name.endswith(SAVED) and not cache.get(path, only_look=True)]
+                if missing:
+                    run = subprocess.run([*shlex.split(args.slot), sys.executable, __file__, *map(str, missing), "--read",
+                                          "--cache", str(args.cache), "--blender", args.blender, *["--parallel"] * args.parallel])
+                    if run.returncode:
+                        raise RuntimeError(f"the command that opens the files ended with {run.returncode}")
             if args.save:
-                save_snapshot(take_snapshot(args.blender, args.a, Path(folder), "a"), args.save)
+                save_snapshot(read((args.files[0], "a")), args.save)
                 print(f"SAVED {args.save}")
                 return 0
+            same = True
             with ThreadPoolExecutor(2 if args.parallel else 1) as pool:
-                a, b = pool.map(lambda job: take_snapshot(args.blender, job[0], Path(folder), job[1]),
-                                ((args.a, "a"), (args.b, "b")))
+                if args.read:
+                    for path, _ in zip(args.files, pool.map(read, [(path, str(n)) for n, path in enumerate(args.files)])):
+                        print(f"READ {path}", flush=True)
+                    return 0
+                for index in range(0, len(args.files), 2):
+                    a, b = pool.map(read, zip(args.files[index:index + 2], "ab"))
+                    same &= compare(a, b, required, args.limit, args.report)
         except RuntimeError as error:
             print(f"NOT CHECKED: {error}", file=sys.stderr)
             return 2
-    rows = Comparison(a, b).rows
-    problems = {"A": file_problems(a, required), "B": file_problems(b, required)}
-    print_report(a, b, rows, problems, args.limit)
-    if args.report:
-        args.report.write_text(json.dumps({"differences": rows, "problems": problems,
-                                           "features": {"A": a["features"], "B": b["features"]}}, indent=1), encoding="utf-8")
-    bad = sum(map(len, problems.values()))
-    verdict = "NOT THE SAME" if rows else "SAME, BUT NOT READY" if bad else "SAME"
-    print(f"{verdict}: {len(rows)} differences, {bad} problems")
-    return 1 if rows or bad else 0
+    return 0 if same else 1
 
 
 if __name__ == "__main__":
