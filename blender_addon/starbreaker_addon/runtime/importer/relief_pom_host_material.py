@@ -36,7 +36,7 @@ from typing import Any, Iterable
 
 import bpy
 
-from ..node_utils import _output_socket
+from ..node_utils import _output_socket, new_node
 from .graph_emit import COLOR_ATTRIBUTE, UV_LAYERS
 from .layer_group_copy import layer_group_copy
 from .relief_pom_game_tangent import use_game_tangent
@@ -211,7 +211,7 @@ def _blend_decal_normal(nodes: Any, links: Any, normal_in: Any, decal_normal: An
     host_normal = _source(normal_in)
     if host_normal is None:
         host_normal = _output_socket(nodes.new("ShaderNodeNewGeometry"), "Normal")
-    blend = nodes.new("ShaderNodeMix")
+    blend = new_node(nodes, "ShaderNodeMix")
     blend.data_type, blend.factor_mode, blend.label = "VECTOR", "UNIFORM", "Decal normal over host"
     links.new(coverage.outputs[0], blend.inputs[0])
     links.new(host_normal, blend.inputs[4])
@@ -255,7 +255,7 @@ def build_relief_pom_host_material(clone: bpy.types.Material, decal: bpy.types.M
 
     # Albedo and reflectance: the host's, times the decal's diffuse where the decal covers, so
     # its dark slots stay dark on a host that is nearly all reflection (WOR-3690).
-    tint = nodes.new("ShaderNodeMix")
+    tint = new_node(nodes, "ShaderNodeMix")
     tint.data_type, tint.factor_mode, tint.label = "VECTOR", "UNIFORM", "Decal diffuse"
     links.new(coverage.outputs[0], tint.inputs[0])
     tint.inputs[4].default_value = (1.0, 1.0, 1.0)

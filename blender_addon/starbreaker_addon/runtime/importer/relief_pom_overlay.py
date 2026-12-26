@@ -37,7 +37,7 @@ from typing import Any
 import bpy
 
 from ..constants import PROP_SHADER_FAMILY
-from ..node_utils import _output_socket
+from ..node_utils import _output_socket, new_node
 from .graph_emit import COLOR_ATTRIBUTE
 from .layer_group_copy import layer_group_copy
 from .to_principled import TO_PRINCIPLED_PREFIX
@@ -136,7 +136,7 @@ def relief_pom_multiply_overlay(material: bpy.types.Material) -> bool:
     links.new(keep.outputs[0], coverage.inputs[1])
 
     # The multiplier: white outside the decal, the decal's diffuse inside it.
-    tint = nodes.new("ShaderNodeMix")
+    tint = new_node(nodes, "ShaderNodeMix")
     tint.data_type, tint.factor_mode = "VECTOR", "UNIFORM"
     tint.label = "Decal diffuse over the host"
     links.new(coverage.outputs[0], tint.inputs[0])
