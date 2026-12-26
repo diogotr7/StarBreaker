@@ -719,9 +719,11 @@ colour of its own:
   a copy of the host's material with the relief in it, `<decal>__host_relief_<key>`: one material for each pair
   of decal and host. Its host nodes read the `starbreaker_decal_host_*` layers.
 - **With no host, or on glass:** the slot has the decal's own material, a multiply over what is under it.
-- **Left to the add-on:** the copy when the host is not finished; the copy of a decal that takes the colour of
-  its host (`__host_<channel>`, `__host_rgb_<key>`); and each decal over another object. The slot has the
-  finished decal until the add-on binds it.
+- **Left to the add-on:** the copy when the host is not finished, and each decal over another object. The slot
+  has the finished decal until the add-on binds it.
+
+A `MeshDecal` with parallax that is no relief has a surface of its own, and its material blends over what is
+under it. It takes nothing from its host, so its material is the last one, on each host (WOR-3904).
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
@@ -1045,15 +1047,6 @@ There is no invented input-parameter domain or display cap; very
 large authored clamp maxima are preserved verbatim. Importers must handle null
 bounds and must not sum mutually exclusive effects just because both are listed.
 Evaluating game tags and their input parameters remains runtime behaviour.
-
-### Importer-only decal-host fields
-
-`decal_host_channel` (a palette channel hint such as `primary`, `secondary`,
-`tertiary`, or `glass`) and `decal_host_rgb` (a fixed linear RGB host colour)
-are read from scene instances by `manifest.py` (`SceneInstanceRecord`), but the
-exporter **never emits them**. They are reserved: the addon resolves MeshDecal
-`Host Tint` routing itself (and, for FPS weapons, by local spatial
-host-material matching) when they are absent, which is always today.
 
 ### Decal texture coordinates from LOD1 (WOR-3616)
 
@@ -1923,17 +1916,12 @@ Blender importer note:
   decals. When they have POM enabled but no structural decal/stencil/tint-mask
   signals, `TexSlot1` is used as a coverage alpha mask, `TexSlot3` as
   normal-gloss input, and `TexSlot4` as height.
-- For FPS weapon packages (`assembly_kind = "fps_weapon"`), Blender represents
-  the game-style GBuffer overlay by cloning the matched host material and
-  injecting only the POM alpha/normal/height into that clone, so the host
-  material remains the owner of base colour, roughness, metallic, and specular
-  response.
-- For non-FPS packages, the importer keeps the authored `SB_MeshDecal_v1`
-  material and applies the `Host Tint` channel/RGB rebind for each connected
-  POM decal island, from the host face nearest it (the engine blends a
-  MeshDecal over the surface under each pixel). The object-wide
-  `decal_host_channel` / `decal_host_rgb` route covers only islands without
-  such a host.
+- Blender represents the game-style GBuffer overlay by cloning the host
+  material and putting the decal's relief into that clone, so the host material
+  remains the owner of base colour, roughness, metallic, and specular response.
+- A `MeshDecal` POM with a surface of its own keeps its material: the engine
+  blends a MeshDecal over the surface under each pixel, and so does the
+  material. It takes no colour from its host (WOR-3904, WOR-3911).
 
 The current sidecar contract is now substantially closer to the raw `.mtl` XML surface, but it is still intentionally split into two layers:
 
@@ -2102,7 +2090,7 @@ has no `paints.json`.
 - On the package root: `starbreaker_paints`, `starbreaker_paint_registry` and `starbreaker_active_paint`. Paint 0 is the
   look of the export. Its ID is the palette of the root entity, else the ID of the equipped row, else `as_exported`.
 - On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
-  that the exporter cannot finish, or a decal that takes the colour of its host: the add-on builds it at a paint change.
+  that the exporter cannot finish: the add-on builds it at a paint change.
   An object with no row looks the same in each paint.
 - A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
   the export in every paint: a part in no row, and each object of `interiors`. That holds too for an object with no
@@ -3354,8 +3342,8 @@ request's, not stored: the record does not name it.
   mesh, material sidecar and the shader graphs and textures each sidecar
   names), the swap skips the export pass and computes only the `outfit` block,
   from the rig's skeleton and the existing files (`character::outfit_change`,
-  WOR-1984), with the finished materials of its items: the same result, in about 3 s against 10-11 s for a swap that
-  exports (dev-profile CLI, `--texture-mip 4`, LIVE data). The block then names each file by
+  WOR-1984), with the finished materials of its items: the same result, in about 8 s against 15 s for a swap that
+  exports (WOR-3856, dev-profile CLI, `--texture-mip 4`, LIVE data). The block then names each file by
   its path on disk.
 - `--outfit`: the `--wear` list is the whole outfit. An existing package is
   exported again in it (missing assets only, as above) also when there is no
@@ -3678,7 +3666,7 @@ the package has `finished`:
 |---|---|
 | `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
 | `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. `null`: the add-on builds the slot |
-| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_colour`: the material is there, and the decal takes the colour of its host. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it |
+| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it |
 | `skin` | A material of the item scatters light by random walk (it is part of the skin medium). `null`: a slot in `left` can change the answer |
 
 `outfit.finished` is `{schema, palette_scope, palette_scopes}`: the version of

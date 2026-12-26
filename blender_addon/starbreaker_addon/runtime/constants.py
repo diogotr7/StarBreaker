@@ -47,8 +47,6 @@ PROP_PAINT_VARIANT_SIDECAR = "starbreaker_paint_variant_sidecar"
 PROP_SOURCE_NODE_NAME = "starbreaker_source_node_name"
 PROP_MISSING_ASSET = "starbreaker_missing_asset"
 PROP_SURFACE_SHADER_MODE = "starbreaker_surface_shader_mode"
-PROP_DECAL_HOST_CHANNEL = "starbreaker_decal_host_channel"
-PROP_DECAL_HOST_RGB = "starbreaker_decal_host_rgb"
 # On a decal clone made for one host material: the name of that material.
 PROP_DECAL_HOST_MATERIAL_NAME = "starbreaker_decal_host_material_name"
 # Mesh property the exporter writes on a mesh with a POM decal face: the host slot of

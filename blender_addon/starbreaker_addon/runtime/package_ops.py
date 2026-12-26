@@ -223,21 +223,20 @@ def _sequence_matches(value: Any, expected: tuple[float, ...], *, epsilon: float
 
 
 def _exterior_material_sidecars(package: PackageBundle) -> set[str] | None:
-    """Return the set of material sidecar paths from the exterior livery group.
+    """Return the material sidecar paths that a paint change may touch.
 
-    The exterior group is the one whose material_sidecars include the root
-    entity's sidecar.  Returns None if livery data is absent or unresolvable
-    (caller falls back to applying to all materials).
+    That is the livery group with the root entity's sidecar. The groups are by
+    palette, so a hull with no palette is in none: then it is the sidecar of the
+    hull alone, never the interior's (WOR-3854). Returns None if the root entity
+    has no sidecar (caller falls back to applying to all materials).
     """
-    if not package.liveries:
-        return None
     root_sidecar = package.scene.root_entity.material_sidecar
     if not root_sidecar:
         return None
     for livery in package.liveries.values():
         if root_sidecar in livery.material_sidecars:
             return set(livery.material_sidecars)
-    return None
+    return {root_sidecar}
 
 
 def _effective_exterior_material_sidecars(
@@ -273,6 +272,9 @@ def exterior_palette_ids(package: PackageBundle) -> list[str]:
         return sorted(all_ids)
     exterior_sidecars = _exterior_material_sidecars(package)
     if exterior_sidecars is None:
+        return sorted(all_ids)
+    if not any(exterior_sidecars.intersection(livery.material_sidecars) for livery in package.liveries.values()):
+        # The hull has no palette. One of the others is the only way back from a paint to its own file.
         return sorted(all_ids)
     interior_only_palette_ids: set[str] = set()
     for livery in package.liveries.values():
@@ -312,6 +314,30 @@ def _restore_paint_object_sidecar(instance: SceneInstanceRecord | None, target_s
         return None
     sidecar = getattr(instance, "material_sidecar", None)
     return sidecar if isinstance(sidecar, str) and sidecar else None
+
+
+def _look_a_paint_replaced(
+    package: PackageBundle,
+    obj: bpy.types.Object,
+    instance: SceneInstanceRecord,
+) -> tuple[str, str | None] | None:
+    """The own (material file, palette) of an object that wears another one, else None.
+
+    For an object outside the hull: an older add-on put the paint of a hull with no palette
+    on every object, and a saved file keeps that (WOR-3854).
+    """
+    own_sidecar = instance.material_sidecar
+    own_palette = resolved_palette_id(
+        package,
+        instance.palette_id or _sidecar_default_palette_id(package, own_sidecar),
+        package.scene.root_entity.palette_id,
+    )
+    if _string_prop(obj, PROP_MATERIAL_SIDECAR) != own_sidecar:
+        return own_sidecar, own_palette
+    worn_palette = _string_prop(obj, PROP_PALETTE_ID)
+    if worn_palette is None or own_palette is None or resolved_palette_id(package, worn_palette) == own_palette:
+        return None
+    return own_sidecar, own_palette
 
 
 def apply_palette_to_selected_package(context: bpy.types.Context, palette_id: str) -> int:
@@ -1091,9 +1117,7 @@ def iter_apply_paint_to_package_root(
     restoring_authored = palette_id == package.scene.root_entity.palette_id and target_sidecar is None
 
     active_paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR)
-    if target_sidecar is None and active_paint_sidecar is None and not restoring_authored:
-        # No paint-variant sidecar is active or requested: fast palette-only path.
-        return apply_palette_to_package_root(context, package_root, palette_id)
+    palette_only = target_sidecar is None and active_paint_sidecar is None and not restoring_authored
 
     # Determine which objects are currently exterior so we know what to rebuild.
     # We check against both the original livery sidecars AND any previously-active
@@ -1106,26 +1130,41 @@ def iter_apply_paint_to_package_root(
     # their authored material and palette (WOR-2032, container_scope).
     container_members = container_member_names(package_root, package.scene.interiors)
 
-    work_items: list[tuple[bpy.types.Object, str | None]] = []
+    work_items: list[tuple[bpy.types.Object, str, str | None]] = []
+    repairs = 0
     for obj in _iter_package_objects(package_root):
         if obj.type != "MESH" or obj.name in container_members:
             continue
-        obj_sidecar = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-        if check_sidecars is not None and (obj_sidecar is None or obj_sidecar not in check_sidecars):
-            continue
         instance = _scene_instance_from_object(obj)
+        # Its file in scene.json decides, when known: a paint can give the hull the file that
+        # the cockpit has of its own, and the file on the object no longer tells them apart.
+        own_sidecar = getattr(instance, "material_sidecar", None)
+        obj_sidecar = own_sidecar or _string_prop(obj, PROP_MATERIAL_SIDECAR)
+        object_sidecars = base_exterior if own_sidecar and base_exterior is not None else check_sidecars
+        if object_sidecars is not None and obj_sidecar not in object_sidecars:
+            own_look = _look_a_paint_replaced(package, obj, instance) if own_sidecar else None
+            if own_look is not None:
+                work_items.append((obj, *own_look))
+                repairs += 1
+            continue
         restored_sidecar = _restore_paint_object_sidecar(instance, target_sidecar)
         if restored_sidecar is None:
             continue
-        # Point the object at the target sidecar (or restore its original
-        # per-instance sidecar when leaving a variant paint), then rebuild.
-        obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
         # The unpainted package can have distinct authored palettes on
         # exterior components. Reset the override as well as the sidecar.
         restored_palette = palette_id
         if restoring_authored and instance is not None:
             restored_palette = instance.palette_id or _sidecar_default_palette_id(package, restored_sidecar) or palette_id
-        work_items.append((obj, restored_palette))
+        work_items.append((obj, restored_sidecar, restored_palette))
+
+    if palette_only and not repairs:
+        # No paint-variant sidecar is active or requested: fast palette-only path.
+        return apply_palette_to_package_root(context, package_root, palette_id)
+
+    # Point each object at the target sidecar (or restore its original
+    # per-instance sidecar when leaving a variant paint), then rebuild.
+    for obj, sidecar, _palette in work_items:
+        obj[PROP_MATERIAL_SIDECAR] = sidecar
 
     # Record the active paint variant sidecar so palette-only changes still work.
     # Leaving a variant paint drops the record only once every object is
@@ -1141,7 +1180,7 @@ def iter_apply_paint_to_package_root(
     total = len(work_items)
     yield 0.0, f"Painting 0/{total} objects", True
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        for index, (obj, restored_palette) in enumerate(work_items, start=1):
+        for index, (obj, _sidecar, restored_palette) in enumerate(work_items, start=1):
             if should_stop is not None and should_stop():
                 break
             applied += importer.rebuild_object_materials(obj, restored_palette)

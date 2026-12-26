@@ -238,12 +238,12 @@ fn a_relief_decal_has_the_copy_of_its_host_in_each_paint() {
     assert_ne!(copies[0], copies[1]);
 }
 
-/// The add-on makes its copy from the decal and the colour of the host.
+/// WOR-3904: it blends over the host, whatever paint that has.
 #[test]
-fn a_decal_in_the_colour_of_its_host_is_for_the_add_on_in_each_paint() {
-    for row in decal_rows(json!(["PARALLAX_OCCLUSION_MAPPING", "DISABLE_ALPHA_BLEND"])) {
-        assert!(row[0].is_some() && row[1].is_none(), "{row:?}");
-    }
+fn a_decal_with_a_surface_of_its_own_is_finished_in_each_paint() {
+    let rows = decal_rows(json!(["PARALLAX_OCCLUSION_MAPPING", "DISABLE_ALPHA_BLEND"]));
+    let decals = rows.map(|row| row[1].clone().expect("the exporter finishes it"));
+    assert!(decals.iter().all(|decal| !decal.contains("__host_")), "{decals:?}");
 }
 
 /// `paints.json` lists the paint that the ship has in the export too.

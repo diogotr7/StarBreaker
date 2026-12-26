@@ -26,7 +26,7 @@ SIDECAR = "Data/synthetic/hull_TEX0.materials.json"
 class _Importer(slots_base._Importer):
     """The real rebuild; the decal host binding is recorded (it has its own tests)."""
 
-    def _rebind_mesh_decal_for_host(self, obj, palette, **kwargs):
+    def _rebind_mesh_decal_for_host(self, obj, **kwargs):
         self.bound = getattr(self, "bound", []) + [(obj.name, set(kwargs.get("finished_slots", ())))]
         return 0
 

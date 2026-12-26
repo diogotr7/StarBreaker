@@ -89,7 +89,6 @@ impl<'a> PartSlots<'a> {
                 let name = materials.datablock_name(index, slot);
                 let reason = match (name, materials.unbound(index, slot)) {
                     (None, _) => Some("not_written"),
-                    (_, Some(Unbound::HostColour)) => Some("host_colour"),
                     (_, Some(Unbound::HostNotWritten)) => Some("host_not_written"),
                     (_, Some(Unbound::OtherObject)) => Some("other_object"),
                     (_, None) => None,
