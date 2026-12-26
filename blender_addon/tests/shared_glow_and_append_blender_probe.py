@@ -23,7 +23,6 @@ from starbreaker_addon.runtime import package_ops  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.decals import BACKFACE_CULL_GROUP, DecalsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.graph_emit_mip import ensure_mip_group  # noqa: E402
-from starbreaker_addon.runtime.importer.groups import GroupsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.shared_groups import merge_double_groups  # noqa: E402
 
 SLIDER = "starbreaker_shared_glow_strength"
@@ -130,7 +129,10 @@ def append_textures(folder: Path) -> dict:
             mip = ensure_mip_group(image)
             outer = group(f"SB Reads {name}", {"starbreaker_graph_emitter_version": 7})
             outer.nodes.new("ShaderNodeGroup").node_tree = mip
-            relief = GroupsMixin()._ensure_runtime_parallax_group(image, sampler_extension="REPEAT")
+            # As an older add-on made it (removed in WOR-3992): a saved file can still have one.
+            relief = group(f"StarBreaker POM [{image.name}] [REPEAT]",
+                           {"starbreaker_pom_sampler_signature": f"{image.name}|REPEAT"})
+            relief.nodes.new("ShaderNodeTexImage").image = image
             for kind, tree in (("mip", mip), ("outer", outer), ("relief", relief)):
                 node = material.node_tree.nodes.new("ShaderNodeGroup")
                 node.node_tree, node.name = tree, f"{kind} {name}"

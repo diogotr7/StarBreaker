@@ -121,21 +121,6 @@ DECAL_OFFSET_TEMPLATE_CAP = 0.0005
 # Metres (a Blender setting, not game data): any surface behind a decal counts, so longer than any ship.
 DECAL_CARD_RAY_LENGTH = 10000.0
 
-# Parallax-occlusion calibration. The bundled POM_Vector (original StarFab
-# pipeline) is driven from game data: Scale (parallax depth) from the authored
-# CryEngine PomDisplacement times POM_SCALE_MULTIPLIER, clamped into the
-# proven-good [MIN, MAX] range so relief is always visible (floor) but never
-# swims (cap) -- the reference pom.blend reads at ~1.5. Bias (the reference
-# plane) is set per-material to the height-map background so the mid-level sits
-# flush and Scale can grow independently (see ``_resolve_parallax_bias``); this
-# is the functional compensation that the earlier runtime POM_Vector
-# modification (Layers->UV Scale) had broken. POM_VECTOR_LAYERS is the ray-march
-# resolution; the reference uses 40.
-POM_SCALE_MULTIPLIER = 30.0
-POM_SCALE_MIN = 1.5
-POM_SCALE_MAX = 3.0
-POM_VECTOR_LAYERS = 40
-
 # Translated shaders (shader graphs from the exporter, ``importer/translated.py``).
 # A material uses the graph of its variant when the package has one and each input
 # has a value; if not, it gets the missing-data group (or, for an excluded family,

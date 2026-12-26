@@ -74,7 +74,7 @@ if "numpy" not in sys.modules:
 
 from starbreaker_addon.runtime.constants import (PROP_HAS_POM, PROP_MATERIAL_IDENTITY, PROP_MATERIAL_SIDECAR, PROP_PALETTE_SCOPE, PROP_SUBMATERIAL_JSON, PROP_TEMPLATE_KEY)
 from starbreaker_addon.manifest import MaterialSidecar, SceneInstanceRecord, SubmaterialRecord
-from starbreaker_addon.runtime.importer.builders import (BuildersMixin, _parallax_height_sampler_extension)
+from starbreaker_addon.runtime.importer.builders import BuildersMixin
 from starbreaker_addon.runtime.importer.decals import DecalsMixin
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
 from starbreaker_addon.runtime.importer.materials import (
@@ -1027,16 +1027,6 @@ class DecalOffsetTests(unittest.TestCase):
 
         self.assertEqual(changed, 1)
         self.assertEqual([polygon.material_index for polygon in mesh.polygons], [0, 1])
-
-    def test_parallax_height_sampler_extension_always_repeats(self) -> None:
-        # The POM ray-march walks the UV across the height field, so the height
-        # sampler must REPEAT regardless of authored tiling. CLIP returns black
-        # outside the 0-1 range and collapses the march (the reference plane
-        # goes inert and the parallax degenerates to a constant UV shift, so a
-        # decal like "SEMI" renders offset as "EMI-F").
-        self.assertEqual(_parallax_height_sampler_extension(1.0), "REPEAT")
-        self.assertEqual(_parallax_height_sampler_extension(0.75), "REPEAT")
-        self.assertEqual(_parallax_height_sampler_extension(3.0), "REPEAT")
 
     def test_missing_mesh_decal_texture_defaults_alpha_to_zero(self) -> None:
         submaterial = SubmaterialRecord.from_value({"shader_family": "MeshDecal"})

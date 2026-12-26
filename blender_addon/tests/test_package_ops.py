@@ -294,9 +294,6 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         def _flush_pending_orphan_materials(self):
             importer_stub.flush_calls += 1
 
-        def _apply_deferred_pom_background_bias(self):
-            importer_stub.pom_bias_calls += 1
-
         def apply_projected_decals(self, package_root):
             importer_stub.projector_calls.append(package_root.name)
             return []
@@ -330,7 +327,6 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
     sys.modules["sb_pkg_test_runtime.importer.shared_groups"] = groups_stub
     importer_stub.merged_before = []
     importer_stub.flush_calls = 0
-    importer_stub.pom_bias_calls = 0
     importer_stub.projector_calls = []
     importer_stub.env_probe_calls = []
     importer_stub.area_light_calls = []
@@ -914,10 +910,8 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(package_root["starbreaker_palette_id"], "palette/root")
         self.assertEqual(mesh["starbreaker_palette_id"], "palette/interior")
 
-    def test_refresh_materials_reapplies_pom_bias_and_flushes_orphans(self) -> None:
-        # The blocking refresh path must run the deferred POM background-bias
-        # pass (B3a: otherwise Bias stays at the 0.5 fallback on file-open) and
-        # flush the importer's pending-orphan-material queue (A7: previously
+    def test_refresh_materials_flushes_orphans_and_runs_the_passes(self) -> None:
+        # The blocking refresh path must flush the importer's pending-orphan-material queue (A7: previously
         # only MaterialRefreshSession._finish_objects did).
         @contextmanager
         def _no_suspend(_context):
@@ -943,7 +937,6 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         importer_stub.events = []
         importer_stub.flush_calls = 0
-        importer_stub.pom_bias_calls = 0
         importer_stub.projector_calls = []
         importer_stub.env_probe_calls = []
         importer_stub.area_light_calls = []
@@ -960,7 +953,6 @@ class PackageOpsTests(unittest.TestCase):
             self.package_ops._suspend_heavy_viewports = original_suspend
             self.package_ops._temporary_object_mode = original_mode
 
-        self.assertEqual(importer_stub.pom_bias_calls, 1)
         self.assertEqual(importer_stub.flush_calls, 1)
         # A rebuilt material lost its projector composition: the refresh puts it back.
         self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
@@ -969,7 +961,7 @@ class PackageOpsTests(unittest.TestCase):
         # The skin meshes of a skeleton scatter as one medium after every refresh (WOR-2292).
         self.assertEqual(importer_stub.skin_media_calls, ["StarBreaker RSI Aurora"])
 
-    def test_session_finish_reapplies_pom_bias(self) -> None:
+    def test_session_finish_runs_the_passes(self) -> None:
         @contextmanager
         def _no_suspend(_context):
             yield
@@ -985,7 +977,6 @@ class PackageOpsTests(unittest.TestCase):
         )
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.pom_bias_calls = 0
         importer_stub.projector_calls = []
         importer_stub.env_probe_calls = []
         importer_stub.area_light_calls = []
@@ -1006,7 +997,6 @@ class PackageOpsTests(unittest.TestCase):
             self.package_ops._suspend_heavy_viewports = original_suspend
             self.package_ops._temporary_object_mode = original_mode
 
-        self.assertEqual(importer_stub.pom_bias_calls, 1)
         self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
         self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
         self.assertEqual(importer_stub.area_light_calls, ["StarBreaker RSI Aurora"])

@@ -1,7 +1,7 @@
 """Group-builder mixin for :class:`PackageImporter`.
 
-Extracted in Phase 7.5 from ``runtime/_legacy.py``. Contains the 16
-``_ensure_runtime_*_group`` methods plus the two helpers that manage the
+Extracted in Phase 7.5 from ``runtime/_legacy.py``. Contains the
+``_ensure_runtime_*_group`` methods and the two helpers that manage the
 lifecycle of shared runtime shader groups (``_begin_runtime_shared_group``,
 ``_invalidate_runtime_group_if_unexpected``).
 
@@ -14,7 +14,6 @@ initialises (``runtime_shared_groups_ready`` etc.).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import bpy
@@ -25,21 +24,6 @@ from ..constants import DECAL_CARD_RAY_LENGTH
 from ..node_utils import (
     _output_socket,
     _set_group_input_default,
-)
-
-_POM_LIBRARY_PATH = Path(__file__).resolve().parent.parent.parent / "resources" / "pom_library.blend"
-#: Stamped on an appended POM root group with the ``(height image, sampler
-#: extension)`` its internal samplers were last bound to, so a cache hit can
-#: skip the whole-chain re-walk.
-_POM_SAMPLER_SIGNATURE_PROP = "starbreaker_pom_sampler_signature"
-_POM_LIBRARY_ROOT_GROUPS = (
-    "POM_Vector",
-    "POM_10x_Layer_Steps",
-    "POM_parallax",
-    "POM_disp",
-    "HeightMap",
-    "Clamp",
-    "tangent_space",
 )
 
 
@@ -406,217 +390,6 @@ class GroupsMixin:
         links.new(mix_shader.outputs[0], group_output.inputs["Shader"])
         group_tree["starbreaker_runtime_built_signature"] = signature
         return group_tree
-
-    def _ensure_runtime_parallax_group(
-        self,
-        height_image: bpy.types.Image | None = None,
-        sampler_extension: str = "CLIP",
-    ) -> bpy.types.ShaderNodeTree | None:
-        """Phase 12 (POM plan, Phase 1 — revised): return a per-height-image
-        copy of the production-quality POM pipeline authored in
-        ``docs/StarBreaker/POM-test.blend``.
-
-        A true parallax-occlusion effect requires a ray-march over the
-        height field, which Blender's shader graph cannot express as a
-        runtime loop — the reference file unrolls it as ~30 sampling
-        steps via nested ``POM_Vector`` → ``POM_10x_Layer_Steps`` →
-        ``POM_parallax`` → ``POM_disp`` groups. Because ``POM_disp``
-        contains a ``ShaderNodeTexImage`` sampler and Blender shader
-        groups cannot accept a sampler datablock as an *input*, every
-        material that uses a different height map needs its own copy of
-        ``POM_disp`` — and, transitively, its own copies of every group
-        that references ``POM_disp`` up the chain.
-
-        This helper appends the bundled ``POM_Vector`` + dependencies
-        from ``starbreaker_addon/resources/pom_library.blend`` once per
-        *(height image, wrap mode)* pair, renames the appended chain
-        with a stable ``StarBreaker POM …`` prefix that encodes the
-        image name plus sampler extension, and patches the embedded
-        ``HeightMap`` / ``POM_disp`` tex samplers to point at that
-        image. Subsequent calls with the same image and wrap mode
-        return the cached copy.
-
-        Returns ``None`` when no height image is supplied (single-sample
-        offset mapping is no longer used — silent no-op signals the
-        caller to skip parallax wiring).
-        """
-        if height_image is None:
-            return None
-        image_key = height_image.name
-        sampler_extension = "REPEAT" if str(sampler_extension).upper() == "REPEAT" else "CLIP"
-        cached_name = f"StarBreaker POM [{image_key}] [{sampler_extension}]"
-        cached = bpy.data.node_groups.get(cached_name)
-
-        def _configure_pom_sampler_nodes(root_tree: bpy.types.ShaderNodeTree) -> None:
-            """Bind the cached height image and set the sampler wrap mode.
-
-            The POM ray-march walks the UV across the height field, so the
-            height sampler must wrap (``REPEAT`` — see
-            ``_parallax_height_sampler_extension``). CLIP returns black outside
-            0-1 and collapses the march (inert reference plane + constant UV
-            shift), so callers always pass REPEAT here.
-            """
-
-            # The DFS below touches every node of every group in the POM chain.
-            # Stamp what it configured on the root so a cache hit that would
-            # re-assign the identical image/extension can skip the walk.
-            signature = f"{height_image.name}|{sampler_extension}"
-            if root_tree.get(_POM_SAMPLER_SIGNATURE_PROP) == signature:
-                return
-
-            seen: set[int] = set()
-            stack: list[bpy.types.ShaderNodeTree] = [root_tree]
-            while stack:
-                tree = stack.pop()
-                pointer = tree.as_pointer()
-                if pointer in seen:
-                    continue
-                seen.add(pointer)
-                for node in tree.nodes:
-                    if node.bl_idname == "ShaderNodeTexImage":
-                        node.image = height_image
-                        node.extension = sampler_extension
-                    elif node.bl_idname == "ShaderNodeGroup" and node.node_tree is not None:
-                        stack.append(node.node_tree)
-            try:
-                root_tree[_POM_SAMPLER_SIGNATURE_PROP] = signature
-            except Exception:
-                pass
-
-        if cached is not None:
-            _configure_pom_sampler_nodes(cached)
-            return cached
-
-        library_path = _POM_LIBRARY_PATH
-        if not library_path.is_file():
-            return None
-
-        # Snapshot existing group names so we can tell which ones were
-        # created by this append (Blender auto-suffixes duplicates).
-        before = {g.name for g in bpy.data.node_groups}
-        with bpy.data.libraries.load(str(library_path), link=False) as (src, dst):
-            # Appending the root also pulls in every group it references
-            # transitively; request the full set explicitly so the
-            # reference graph stays intact even when ``POM_Vector`` has
-            # already been appended previously.
-            dst.node_groups = [name for name in _POM_LIBRARY_ROOT_GROUPS if name in src.node_groups]
-        added = [g for g in bpy.data.node_groups if g.name not in before]
-
-        # Find the newly-appended ``POM_Vector`` — Blender will have
-        # renamed it to ``POM_Vector.001`` etc. if the name collided.
-        pom_vector_new = None
-        for g in added:
-            if g.name.startswith("POM_Vector"):
-                pom_vector_new = g
-                break
-        if pom_vector_new is None:
-            # No ``POM_Vector`` appended — treat as silent failure so
-            # the caller falls back to no parallax wiring.
-            for g in added:
-                g.use_fake_user = False
-                if g.users == 0:
-                    bpy.data.node_groups.remove(g, do_unlink=True)
-            return None
-
-        # Patch every internal sampler in the newly-appended chain.
-        _configure_pom_sampler_nodes(pom_vector_new)
-
-        # Phase 17 — share samplerless, reference-less helpers across
-        # every POM instance. Blender shader groups cannot accept an
-        # ImageTexture datablock as a socket input, so groups that
-        # contain a sampler (``POM_disp``) — and any group that
-        # references them transitively (``POM_parallax``,
-        # ``POM_10x_Layer_Steps``, ``POM_Vector``) — must remain
-        # per-image. Pure-math helpers like ``tangent_space`` and
-        # ``Clamp`` hold no sampler and reference no other groups, so
-        # we can collapse every copy back onto a canonical shared
-        # version, dropping ~one node group per POM-using material.
-        _CANONICAL_SHARED = {"tangent_space", "Clamp"}
-        # The eligibility scan reads every node of every group in the file, and
-        # this runs once per POM material while ``bpy.data.node_groups`` grows
-        # with each append. Nothing but this function creates or removes the
-        # shared helpers, so scan once per importer and carry the map (plus the
-        # canonicals promoted below) across subsequent appends.
-        canonical_by_base = getattr(self, "_pom_canonical_by_base", None)
-        if canonical_by_base is None:
-            canonical_by_base = {}
-            for existing in bpy.data.node_groups:
-                base = existing.name.rsplit(".", 1)[0]
-                if (
-                    base in _CANONICAL_SHARED
-                    and existing not in added
-                    and not any(n.bl_idname == "ShaderNodeTexImage" for n in existing.nodes)
-                    and not any(
-                        n.bl_idname == "ShaderNodeGroup" and n.node_tree is not None
-                        for n in existing.nodes
-                    )
-                ):
-                    canonical_by_base.setdefault(base, existing)
-            self._pom_canonical_by_base = canonical_by_base
-
-        redundant: list[bpy.types.ShaderNodeTree] = []
-        promoted: list[bpy.types.ShaderNodeTree] = []
-        for new_group in list(added):
-            base = new_group.name.rsplit(".", 1)[0]
-            if base not in _CANONICAL_SHARED:
-                continue
-            if any(n.bl_idname == "ShaderNodeTexImage" for n in new_group.nodes):
-                continue
-            if any(
-                n.bl_idname == "ShaderNodeGroup" and n.node_tree is not None
-                for n in new_group.nodes
-            ):
-                continue
-            canonical = canonical_by_base.get(base)
-            if canonical is None:
-                # First time we've seen this helper — promote the
-                # newly-appended copy to the canonical and keep it
-                # under its bare name (no ``StarBreaker POM [...]``
-                # prefix) so subsequent imports find it on sight.
-                new_group.name = base
-                new_group.use_fake_user = True
-                canonical_by_base[base] = new_group
-                promoted.append(new_group)
-                continue
-            # Rewire every reference from the redundant copy to the
-            # canonical, then mark it for removal.
-            for g in added:
-                for n in g.nodes:
-                    if (
-                        n.bl_idname == "ShaderNodeGroup"
-                        and n.node_tree is new_group
-                    ):
-                        n.node_tree = canonical
-            redundant.append(new_group)
-
-        for new_group in redundant:
-            added.remove(new_group)
-            if new_group.users == 0:
-                bpy.data.node_groups.remove(new_group, do_unlink=True)
-        # Promoted canonicals keep their bare base name and must not be
-        # rewritten by the prefix rename below.
-        for new_group in promoted:
-            if new_group in added:
-                added.remove(new_group)
-
-        # Rename the root (and keep the internal chain under a prefix
-        # so it's obvious in the node-group browser which copies belong
-        # to which image).
-        pom_vector_new.name = cached_name
-        pom_vector_new.use_fake_user = False
-        prefix = f"StarBreaker POM [{image_key}] / "
-        for g in added:
-            if g is pom_vector_new:
-                continue
-            # Strip any ``.001``-style suffix Blender added.
-            base = g.name.rsplit(".", 1)[0]
-            # Only prefix copies we appended as part of the POM chain;
-            # shared helpers that happened to already exist would have
-            # been excluded by the ``before`` snapshot above.
-            g.name = f"{prefix}{base}"
-            g.use_fake_user = False
-
-        return pom_vector_new
 
     def _ensure_runtime_gobo_group(self) -> bpy.types.ShaderNodeTree:
         """Shared shader group for spot-light gobo (projector) textures.

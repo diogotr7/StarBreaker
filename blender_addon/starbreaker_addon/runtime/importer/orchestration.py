@@ -99,7 +99,7 @@ from .slot_ids import (
     unresolved_placeholder_submaterial,
 )
 from .translated import TranslatedMixin
-from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
+from .types import ImportedTemplate
 from .utils import (
     _canonical_material_sidecar_path,
     _canonical_source_name,
@@ -555,15 +555,6 @@ class OrchestrationMixin:
             anchor = self.import_interior_container(interior, scene_root_parent, interior_index)
             anchor[PROP_INTERIOR_INDEX] = interior_index
 
-        # POM tangent_space reads a per-corner bitangent sign to correct
-        # UV-mirrored faces (where parallax otherwise marches the wrong way
-        # vertically). The per-template bake covers shared templates, but
-        # instantiated meshes that bypass the template loader still need it.
-        self._bake_pom_mesh_bitangent_signs(package_root)
-        # Re-resolve POM Bias from the height-map background now that image
-        # buffers load reliably (the build-time read races buffer eviction).
-        self._apply_deferred_pom_background_bias()
-
         # Final flush in case anything else deferred a depsgraph update.
         self._flush_pending_view_layer_update()
         # Relief POM decal faces over another object take its host (WOR-2528).
@@ -596,47 +587,6 @@ class OrchestrationMixin:
         if sidecar_path in self.exterior_material_sidecars:
             return self.import_paint_variant_sidecar
         return sidecar_path
-
-    def _bake_pom_mesh_bitangent_signs(self, package_root: bpy.types.Object) -> None:
-        """Bake ``starbreaker_bitangent_sign`` on every POM-bearing mesh under
-        ``package_root`` that lacks it.
-
-        The POM ``tangent_space`` group multiplies its bitangent by this
-        per-corner sign so UV-mirrored faces parallax-march in the correct
-        vertical direction. Only meshes whose materials use a runtime POM group
-        are baked, and meshes that already carry the attribute (e.g. inherited
-        from a baked template) are skipped.
-        """
-        seen: set[int] = set()
-        # ``Object.children`` costs O(len(bpy.data.objects)) per access, so the
-        # old stack walk was quadratic in scene size. ``children_recursive``
-        # builds the parent -> children map in a single pass.
-        for obj in [package_root, *package_root.children_recursive]:
-            if getattr(obj, "type", None) != "MESH":
-                continue
-            mesh = getattr(obj, "data", None)
-            if mesh is None or mesh.as_pointer() in seen:
-                continue
-            seen.add(mesh.as_pointer())
-            if mesh.attributes.get(BITANGENT_SIGN_ATTRIBUTE) is not None:
-                continue
-            if self._object_uses_runtime_pom(obj):
-                _bake_bitangent_sign_attribute(mesh)
-
-    @staticmethod
-    def _object_uses_runtime_pom(obj: bpy.types.Object) -> bool:
-        for slot in obj.material_slots:
-            mat = slot.material
-            if mat is None or mat.node_tree is None:
-                continue
-            for node in mat.node_tree.nodes:
-                if (
-                    node.bl_idname == "ShaderNodeGroup"
-                    and node.node_tree is not None
-                    and node.node_tree.name.startswith("StarBreaker POM [")
-                ):
-                    return True
-        return False
 
     def _linked_instance_glows(self) -> dict[tuple[int, str], str]:
         """``starbreaker_instance_glow`` by (interior index, brush key), from scene.json."""
@@ -1379,14 +1329,6 @@ class OrchestrationMixin:
 
         self._clear_template_material_bindings(imported)
         self._purge_unused_materials(imported_materials)
-
-        baked_meshes: set[int] = set()
-        for obj in imported:
-            mesh = obj.data if getattr(obj, "type", None) == "MESH" else None
-            if mesh is None or mesh.as_pointer() in baked_meshes:
-                continue
-            if _bake_bitangent_sign_attribute(mesh):
-                baked_meshes.add(mesh.as_pointer())
 
         template = ImportedTemplate(mesh_asset=mesh_asset, root_names=[obj.name for obj in root_objects])
         self.template_cache[asset_key] = template

@@ -9,9 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import bpy
-import numpy as np
-
 
 @dataclass(frozen=True)
 class ImportedTemplate:
@@ -39,39 +36,3 @@ class MaterialNodeLayout:
 
 
 MATERIAL_NODE_LAYOUT = MaterialNodeLayout()
-
-
-BITANGENT_SIGN_ATTRIBUTE = "starbreaker_bitangent_sign"
-
-
-def _bake_bitangent_sign_attribute(mesh: bpy.types.Mesh) -> bool:
-    """Bake per-corner MikkTSpace bitangent sign into a float attribute.
-
-    The POM ``tangent_space`` group multiplies its bitangent projection by
-    this attribute to compensate for UV-mirrored regions, where a shared
-    tangent direction produces an inverted bitangent. Meshes without a UV
-    map, or without loops, are skipped silently.
-    """
-    if mesh is None or not getattr(mesh, "loops", None):
-        return False
-    if not mesh.uv_layers:
-        return False
-    try:
-        mesh.calc_tangents()
-    except Exception:
-        return False
-    existing = mesh.attributes.get(BITANGENT_SIGN_ATTRIBUTE)
-    if existing is not None:
-        mesh.attributes.remove(existing)
-    attr = mesh.attributes.new(BITANGENT_SIGN_ATTRIBUTE, "FLOAT", "CORNER")
-    # Vectorised path: foreach_get/foreach_set are ~50\u00d7 faster than the
-    # equivalent Python loop over mesh.loops, which dominated the import
-    # profile (629 calls / 11.7s self time on the Clipper).
-    sign = np.empty(len(mesh.loops), dtype=np.float32)
-    mesh.loops.foreach_get("bitangent_sign", sign)
-    attr.data.foreach_set("value", sign)
-    try:
-        mesh.free_tangents()
-    except Exception:
-        pass
-    return True

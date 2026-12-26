@@ -4,7 +4,6 @@ from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import Mock, patch
 
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
@@ -58,10 +57,6 @@ if "numpy" not in sys.modules:
     sys.modules["numpy"] = numpy
 
 
-from starbreaker_addon.runtime.importer import builders
-from starbreaker_addon.runtime.importer.builders import (
-    _height_image_background_bias,
-)
 from starbreaker_addon.runtime.importer.layers import (_stencil_override_selection)
 from starbreaker_addon.runtime.importer.materials import _texture_reference_uses_packed_roughness_green
 
@@ -138,94 +133,6 @@ class LayerDetailTests(unittest.TestCase):
         self.assertTrue(_texture_reference_uses_packed_roughness_green(roughness_texture))
         self.assertFalse(_texture_reference_uses_packed_roughness_green(smoothness_texture))
         self.assertFalse(_texture_reference_uses_packed_roughness_green(grayscale_roughness))
-
-
-class PomBiasSliceTests(unittest.TestCase):
-    class _SliceGuardImage:
-        """pixels[:] raises; only pixels[0:4] is allowed — proves the fix
-        reads four floats, not the whole buffer."""
-
-        def __init__(self, head):
-            self._head = list(head)  # four RGBA floats
-
-        @property
-        def pixels(self):
-            return self
-
-        def __getitem__(self, key):
-            if key == slice(0, 4):
-                return self._head
-            raise AssertionError(
-                f"POM bias must read pixels[0:4], not {key!r}"
-            )
-
-        def get(self, key):  # cache lookup at top of the fn
-            return None
-
-        def __setitem__(self, key, value):  # cache write at the end
-            pass
-
-    def test_fallback_reads_only_first_pixel(self) -> None:
-        # No .filepath → the temp-load branch is skipped, exercising the
-        # image.pixels fallback (builders.py:333).
-        image = self._SliceGuardImage([0.2, 0.4, 0.6, 1.0])
-        bias = _height_image_background_bias(image)
-        self.assertIsNotNone(bias)
-        self.assertAlmostEqual(
-            bias, 0.299 * 0.2 + 0.587 * 0.4 + 0.114 * 0.6, places=6
-        )
-
-    class _UnreadableImage(dict):
-        filepath = "height.png"
-
-        @property
-        def pixels(self):
-            raise RuntimeError("buffer evicted")
-
-    class _PomNode(dict):
-        bl_idname = "ShaderNodeGroup"
-
-    def test_deferred_pass_retries_shared_unreadable_image_once(self) -> None:
-        cache_key = "starbreaker_pom_bg_bias"
-        for legacy_cache in (False, True):
-            with self.subTest(legacy_cache=legacy_cache):
-                image = self._UnreadableImage()
-                if legacy_cache:
-                    image[cache_key] = -1.0
-                load = Mock(side_effect=RuntimeError("image unavailable"))
-                images = types.SimpleNamespace(
-                    load=load, remove=Mock(), get={"height": image}.get,
-                )
-                materials = []
-                bpy = types.SimpleNamespace(
-                    path=types.SimpleNamespace(abspath=str),
-                    data=types.SimpleNamespace(materials=materials, images=images),
-                )
-                importer = builders.BuildersMixin()
-                height_node = types.SimpleNamespace(image=image)
-                nodes = []
-                with patch.object(builders, "bpy", bpy):
-                    for _ in range(3):
-                        bias = importer._resolve_parallax_bias(None, height_node)
-                        self.assertEqual(bias, 0.5)
-                        node = self._PomNode(sb_pom_height_image="height")
-                        node.inputs = {"Bias": types.SimpleNamespace(default_value=bias)}
-                        nodes.append(node)
-                        tree = types.SimpleNamespace(nodes=[node])
-                        materials.append(types.SimpleNamespace(node_tree=tree))
-                    self.assertEqual(load.call_count, 0 if legacy_cache else 1)
-
-                    load.reset_mock(side_effect=True)
-                    load.return_value = types.SimpleNamespace(pixels=[0.25, 0.25, 0.25, 1.0])
-                    importer._apply_deferred_pom_background_bias()
-                    load.assert_called_once_with(image.filepath, check_existing=False)
-                    images.remove.assert_called_once_with(load.return_value)
-
-                    for node in nodes:
-                        self.assertAlmostEqual(node.inputs["Bias"].default_value, 0.25)
-                        self.assertNotIn("sb_pom_height_image", node)
-                    self.assertAlmostEqual(importer._resolve_parallax_bias(None, height_node), 0.25)
-                    self.assertEqual(load.call_count, 1)
 
 
 if __name__ == "__main__":

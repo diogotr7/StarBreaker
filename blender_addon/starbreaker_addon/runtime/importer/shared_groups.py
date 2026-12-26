@@ -25,7 +25,7 @@ from .graph_emit_mip import PROP_MIP_LEVEL
 TINT_DECAL_ADAPTOR_GROUP = "SB_Tint_Decal_Adaptor"
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
 #: The suffix of a group, or of the image in ``SB Mip <image>``, ``StarBreaker POM [<image>] [REPEAT]`` and
-#: the stamp ``<image>|REPEAT``. The number of an image depends on what else its file has.
+#: the stamp ``<image>|REPEAT`` (the parallax groups in a file of an older add-on). The number of an image depends on what else its file has.
 _INNER_SUFFIX = re.compile(r"\.\d{3,}(?=$|[\]|])")
 
 

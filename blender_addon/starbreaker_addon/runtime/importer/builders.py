@@ -4,9 +4,8 @@ Shared lifecycle and identity are in ``material_build.py``. Contains the hand-ma
 builder ``_build_principled_material``: only the families excluded from the shader
 retirement reach it (``missing_data.EXCLUDED_FAMILIES``), but for the glow surfaces
 (``glow_surfaces.py``).
-The rest of the mixin is the POM wiring (``_wire_runtime_parallax``), the
-unreachable-node sweep, and the relief decals: a slot that the exporter split per host draws
-a clone of its host's material with the relief in it (``_bind_split_pom_decal_slots``,
+The rest of the mixin is the unreachable-node sweep, and the relief decals: a slot that
+the exporter split per host draws a clone of its host's material with the relief in it (``_bind_split_pom_decal_slots``,
 WOR-2511; ``relief_pom_host_binding.py``, WOR-1388). Any other decal keeps its material.
 It depends on the group mixin (:class:`GroupsMixin`) for the shared
 ``_ensure_runtime_*_group`` node trees.
@@ -30,10 +29,6 @@ from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_SOURCE,
-    POM_SCALE_MAX,
-    POM_SCALE_MIN,
-    POM_SCALE_MULTIPLIER,
-    POM_VECTOR_LAYERS,
     PROP_ASSEMBLY_KIND,
     PROP_MATERIAL_IDENTITY,
     PROP_PACKAGE_ROOT,
@@ -43,7 +38,7 @@ from ..constants import (
     PROP_TEMPLATE_KEY,
     PROP_HAS_POM,
 )
-from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
+from ..node_utils import _input_socket, _output_socket
 from ..paint_table import is_table_material
 from ..source_mesh import keeps_shape
 from .slot_ids import DECAL_HOST_VARIANT_MARKERS, is_decal_host_variant
@@ -61,82 +56,6 @@ from .relief_pom_kind import (
     illum_pom_payload_is_relief_only,
     mesh_decal_pom_payload_is_control_only,
 )
-
-
-def _parallax_height_sampler_extension(uv_tile: float) -> str:
-    """Wrap mode for the runtime POM height sampler — always ``REPEAT``.
-
-    The POM ray-march walks the UV across the height field, so the height
-    sampler must wrap. With ``CLIP``, samples that step outside the 0-1 range
-    return transparent black, which collapses the march: the reference plane
-    (Bias) goes inert and the parallax degenerates to a constant UV shift
-    (decals render offset, e.g. "SEMI" reads as "EMI-F"). ``REPEAT`` matches the
-    original StarFab / reference ``pom.blend`` behaviour. Cross-cell bleed on
-    atlas decals is prevented instead by the background-referenced Bias keeping
-    the parallax offset small (see ``_resolve_parallax_bias``), not by clamping
-    the height sampler. ``uv_tile`` is retained for call-site compatibility.
-    """
-
-    return "REPEAT"
-
-
-def _height_image_background_bias(
-    image: Any, *, retry_failed: bool = False,
-) -> float | None:
-    """Luminance of a height image's top-left pixel — its atlas background.
-
-    Used as the POM reference plane (``Bias``) when no authored ``HeightBias``
-    exists: a decal atlas's corner is the flat surface level, so referencing
-    the parallax to it keeps the mid-level flush. Returns ``None`` when the
-    image has no readable pixel data.
-    """
-    if image is None:
-        return None
-    cache_key = "starbreaker_pom_bg_bias"
-    # Cache unreadable images as a negative value so shared materials skip
-    # repeated source loads. Only the deferred pass retries failed reads.
-    try:
-        cached = image.get(cache_key)
-        if cached is not None:
-            cached = float(cached)
-            if cached >= 0.0:
-                return cached
-            if cached < 0.0 and not retry_failed:
-                return None
-    except Exception:
-        pass
-
-    def _luma(buf) -> float | None:
-        if buf is None or len(buf) < 4:
-            return None
-        return float(0.299 * buf[0] + 0.587 * buf[1] + 0.114 * buf[2])
-
-    # Reading the existing datablock's ``pixels`` is unreliable during a full
-    # import — Blender evicts image buffers under load pressure, so the read
-    # returns empty and Bias falls back to 0.5. A fresh temporary load straight
-    # from the source file decodes reliably; fall back to the shared buffer only
-    # if the file can't be loaded.
-    bias = None
-    try:
-        path = bpy.path.abspath(getattr(image, "filepath", "") or "")
-        if path:
-            tmp = bpy.data.images.load(path, check_existing=False)
-            try:
-                bias = _luma(tmp.pixels[0:4])
-            finally:
-                bpy.data.images.remove(tmp)
-    except Exception:
-        bias = None
-    if bias is None:
-        try:
-            bias = _luma(image.pixels[0:4])
-        except Exception:
-            bias = None
-    try:
-        image[cache_key] = -1.0 if bias is None else bias
-    except Exception:
-        pass
-    return bias
 
 
 class BuildersMixin(MaterialBuildMixin):
@@ -191,171 +110,6 @@ class BuildersMixin(MaterialBuildMixin):
             # Frame nodes hold no logic but parent other nodes visually;
             # preserving them would anchor removed children, so drop them too.
             nodes.remove(node)
-
-    def _wire_runtime_parallax(
-        self,
-        material: bpy.types.Material,
-        height_node: bpy.types.Node,
-        target_image_nodes: list[bpy.types.Node],
-        scale_value: float,
-        bias_value: float | None = None,
-        location: tuple[float, float] = (-1280, 720),
-        uv_tile: float = 1.0,
-    ) -> bpy.types.Node | None:
-        """Insert the bundled ``POM_Vector`` production POM pipeline
-        (30-step ray-march, authored in ``docs/StarBreaker/POM-test.blend``
-        and bundled as ``resources/pom_library.blend``) between the
-        material's UV source and ``target_image_nodes``' ``Vector``
-        inputs.
-
-        ``height_node`` must be a ``ShaderNodeTexImage`` whose ``image``
-        slot holds the authored displacement map — its pixels drive the
-        ray-march. Because ``POM_Vector``'s internal ``POM_disp`` /
-        ``HeightMap`` groups contain sampler datablocks that Blender
-        cannot override from outside the group, each unique displacement
-        image gets its own appended copy of the whole POM chain (cached
-        by image name, see ``_ensure_runtime_parallax_group``).
-
-        Returns the newly-created parallax group node, or ``None`` if the
-        material has no node tree, no height image is available, or the
-        POM library could not be appended.
-
-        ``scale_value`` is the authored ``PomDisplacement`` public param
-        (typically 0.02–0.1 in CryEngine's units). It is scaled up to
-        POM-test's ``Scale`` range (≈1.0–3.0) so a 0.05 PomDisplacement
-        reads as ≈1.5 POM scale — the reference file's hand-tuned
-        default. ``Layers`` is fixed at 40 and ``Bias`` defaults to 0.5,
-        but authored height-bias overrides are preserved when available.
-
-        ``uv_tile`` is the layer's UVTiling factor (default 1.0 = no
-        tiling). The POM group incorporates the scale internally via its
-        ``UV Scale X`` / ``UV Scale Y`` inputs so that both the starting
-        UV and the ray-march delta are scaled consistently. Height-sampler
-        wrap mode also mirrors this authored repeat intent: explicit tiling
-        uses ``REPEAT`` while default UVs stay on ``CLIP`` to avoid atlas
-        bleed. Any pre-existing Mapping chain on a target's Vector
-        socket is removed before POM wiring so the orphaned nodes can be
-        swept later by ``_sweep_unreachable_nodes``.
-        """
-        node_tree = material.node_tree
-        if node_tree is None or height_node is None:
-            return None
-        if height_node.bl_idname != "ShaderNodeTexImage" or getattr(height_node, "image", None) is None:
-            return None
-
-        pom_tree = self._ensure_runtime_parallax_group(
-            height_image=height_node.image,
-            sampler_extension=_parallax_height_sampler_extension(uv_tile),
-        )
-        if pom_tree is None:
-            return None
-
-        nodes = node_tree.nodes
-        links = node_tree.links
-        parallax_node = nodes.new("ShaderNodeGroup")
-        parallax_node.node_tree = pom_tree
-        _refresh_group_node_sockets(parallax_node)
-        parallax_node.location = (location[0], location[1])
-        parallax_node.label = "StarBreaker POM"
-
-        # POM_Vector inputs (original StarFab pipeline): Layers, Scale, Bias,
-        # Non-planar. Layers is the ray-march resolution (reference = 40). Scale
-        # is the parallax depth from the authored PomDisplacement, clamped into
-        # the visible-but-stable range. Bias is the reference plane = the
-        # height-map background so the mid-level renders flush and Scale stays
-        # independent of depth (the compensation the broken UV-Scale variant
-        # lost). See constants.py and ``_resolve_parallax_bias``.
-        self._set_socket_default(_input_socket(parallax_node, "Layers"), POM_VECTOR_LAYERS)
-        self._set_socket_default(
-            _input_socket(parallax_node, "Scale"),
-            max(POM_SCALE_MIN, min(POM_SCALE_MAX, scale_value * POM_SCALE_MULTIPLIER)),
-        )
-        self._set_socket_default(
-            _input_socket(parallax_node, "Bias"),
-            self._resolve_parallax_bias(bias_value, height_node),
-        )
-        # The background-bias read can fail at build time — Blender frees image
-        # buffers under a full import's load pressure, so the top-left read
-        # returns empty and Bias falls back to 0.5. Tag nodes that depend on the
-        # background so a deferred post-import pass (when buffers reliably load)
-        # can re-resolve them. See ``_apply_deferred_pom_background_bias``.
-        _bg_image = getattr(height_node, "image", None)
-        if (bias_value is None or bias_value <= 0.0) and _bg_image is not None:
-            parallax_node["sb_pom_height_image"] = _bg_image.name
-        self._set_socket_default(_input_socket(parallax_node, "Non-planar"), True)
-
-        offset_vec = _output_socket(parallax_node, "Vector")
-        if offset_vec is None:
-            return parallax_node
-        for tex_node in target_image_nodes:
-            if tex_node is None:
-                continue
-            vector_input = tex_node.inputs.get("Vector")
-            if vector_input is None:
-                continue
-            # Remove any existing link on the Vector socket so POM can take over.  UV scaling is
-            # incorporated by the POM group internally via UV Scale X/Y;
-            # orphaned Mapping nodes are swept by _sweep_unreachable_nodes.
-            for existing_link in list(links):
-                if existing_link.to_socket == vector_input:
-                    links.remove(existing_link)
-            links.new(offset_vec, vector_input)
-        return parallax_node
-
-    def _resolve_parallax_bias(
-        self,
-        bias_value: float | None,
-        height_node: bpy.types.Node | None,
-    ) -> float:
-        """Resolve the POM reference plane (POM_Vector ``Bias``).
-
-        Game-authored ``HeightBias`` wins when present; otherwise derive it from
-        the height map's background — the top-left pixel luminance, which for a
-        decal atlas is the flat surface level — so the mid-level sits flush
-        (matching the original StarFab POM). Falls back to 0.5 if no pixels are
-        readable.
-        """
-        if bias_value is not None and bias_value > 0.0:
-            return max(0.0, min(1.0, bias_value))
-        background = _height_image_background_bias(getattr(height_node, "image", None))
-        if background is not None:
-            return max(0.0, min(1.0, background))
-        return 0.5
-
-    def _apply_deferred_pom_background_bias(self) -> None:
-        """Re-resolve POM ``Bias`` from the height-map background post-import.
-
-        The build-time top-left read can return an empty buffer (Blender frees
-        image buffers under the load pressure of a full import), leaving Bias at
-        the 0.5 fallback. ``_wire_runtime_parallax`` tags every background-driven
-        POM node with ``sb_pom_height_image``; by now the buffers load reliably,
-        so recompute each tagged node's background and update its Bias once.
-        """
-        background_by_image: dict[str, float | None] = {}
-        for material in bpy.data.materials:
-            tree = getattr(material, "node_tree", None)
-            if tree is None:
-                continue
-            for node in tree.nodes:
-                if node.bl_idname != "ShaderNodeGroup":
-                    continue
-                image_name = node.get("sb_pom_height_image")
-                if not image_name:
-                    continue
-                if image_name not in background_by_image:
-                    background_by_image[image_name] = _height_image_background_bias(
-                        bpy.data.images.get(image_name), retry_failed=True,
-                    )
-                background = background_by_image[image_name]
-                if background is not None:
-                    socket = _input_socket(node, "Bias")
-                    if socket is not None and hasattr(socket, "default_value"):
-                        socket.default_value = max(0.0, min(1.0, background))
-                try:
-                    del node["sb_pom_height_image"]
-                except Exception:
-                    pass
-
 
     @legacy_builder
     # TODO(WOR-1049, Radagast): prove the retained fallback constants from

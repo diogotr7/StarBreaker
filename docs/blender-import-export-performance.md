@@ -213,32 +213,10 @@ placements or repeated components.
 
 Risk: medium.
 
-### 5. POM and Template Group Appends
+### 5. POM and Template Group Appends (gone)
 
-POM materials are expensive because the importer appends and patches
-bundled POM node groups per height image:
-
-- `runtime/importer/groups.py::_ensure_runtime_parallax_group`
-
-This is correct for editability and visual fidelity, but expensive for
-interactive loading. Blender shader groups cannot accept an image
-datablock as a normal socket input, so per-height-image copies are
-currently required for the authored POM chain.
-
-Recommended change: add material quality tiers.
-
-Suggested tiers:
-
-- `Proxy`: simple Principled material, palette/base color only, no POM.
-- `Preview`: main textures and major shader groups, no full POM.
-- `Final`: current full material graph.
-
-Default file-open should use `Proxy` or `Preview`; users can upgrade to
-`Final` for inspection/rendering.
-
-Expected impact: high on POM-heavy scenes.
-
-Risk: medium, because visual results differ until upgraded.
+The importer appended a parallax node group per height image. WOR-3992 removed
+that code: parallax comes from the translated game shader.
 
 ### 6. glTF Import Path Still Exists
 

@@ -106,7 +106,6 @@ class PaintBuilder:
         for step in PACKAGE_PASSES:
             if step.name in steps:
                 _PACKAGE_PASS_CALLS[step.name](self.context, self.package, self.importer, self.root)
-        self.importer._apply_deferred_pom_background_bias()
         self.importer._flush_pending_orphan_materials()
         # Not the translation report of this run, which built only a few materials (``paint_table._count_paint``).
         set_steps_finished(self.root, steps, True)

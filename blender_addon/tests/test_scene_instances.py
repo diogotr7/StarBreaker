@@ -147,8 +147,6 @@ def _load_orchestration() -> types.ModuleType:
 
     types_stub = types.ModuleType("sb_scene_test_runtime.importer.types")
     types_stub.ImportedTemplate = type("ImportedTemplate", (), {})
-    types_stub._bake_bitangent_sign_attribute = lambda *args, **kwargs: None
-    types_stub.BITANGENT_SIGN_ATTRIBUTE = "starbreaker_bitangent_sign"
     sys.modules["sb_scene_test_runtime.importer.types"] = types_stub
 
     slot_ids_stub = types.ModuleType("sb_scene_test_runtime.importer.slot_ids")
@@ -351,7 +349,6 @@ class ParentPartFallbackTests(unittest.TestCase):
 
         hidden = self.hidden
         for step in ("_advance_progress", "_emit_progress", "_start_progress", "_ensure_runtime_shared_groups",
-                     "_bake_pom_mesh_bitangent_signs", "_apply_deferred_pom_background_bias",
                      "_flush_pending_view_layer_update", "_flush_pending_orphan_materials"):
             setattr(_Importer, step, lambda self, *args, **kwargs: None)
         _Importer._create_package_root = lambda self, palette_id=None: _FakeObject("package", None)
@@ -492,7 +489,6 @@ class EntityLightImportTests(unittest.TestCase):
             apply_holo_volumes=lambda root: calls.append(f"holo:{root.name}"),
             apply_area_lights=lambda root: calls.append(f"area_lights:{root.name}"),
             apply_skin_media=lambda root: calls.append(f"skin_media:{root.name}"),
-            _bake_pom_mesh_bitangent_signs=noop, _apply_deferred_pom_background_bias=noop,
             _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop,
             context=SimpleNamespace(scene={}))
         module.OrchestrationMixin.import_scene(importer, prefer_cycles=False)

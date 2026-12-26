@@ -13,11 +13,8 @@ contract, naming rules or UI process for the area you are changing.
   families and slots are named and reconstructed.
 - `docs/blender-material-slot-evidence.md` — evidence dumps used to
   derive the naming rules.
-- `docs/blender-pom-parallax-occlusion.md` — POM (parallax-occlusion)
-  relief runbook: the `POM_Vector` ray-march pipeline, its
-  `Scale`/`Bias`/`Layers` parameters, and the failure modes (REPEAT vs
-  CLIP, background-referenced reference plane, mirrored-UV bitangent
-  sign). Read before changing POM.
+- `docs/blender-pom-parallax-occlusion.md` — relief decals and parallax in
+  the add-on: the code map and the known faults. Read before changing POM.
 - `docs/blender-shader-family-inventory.json` — a generated snapshot of
   shader-family usage across one export root's material sidecars,
   written by `blender_addon/starbreaker_addon/shader_inventory.py`. Not

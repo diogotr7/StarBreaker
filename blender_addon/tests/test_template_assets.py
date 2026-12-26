@@ -132,7 +132,6 @@ class TemplateAssetTests(unittest.TestCase):
             mesh_asset=mesh_asset,
             root_names=root_names,
         )
-        self.orchestration._bake_bitangent_sign_attribute = lambda _mesh: False
 
         class _Package:
             def resolve_path(self, mesh_asset):
