@@ -100,8 +100,14 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   Numbering of faces and edges, and the random palette scopes, are not a difference.
   Nor is the number of equal copies of a material: measure open time and block counts apart.
   `--require probes,fog` also fails a file that has none of a feature (the report prints the counts).
-  Run it through `aqua-slot run blender`. `tests/test_ready_file_check_blender.py` proves that it
+  Run it through `aqua-slot run blender`. More pairs in one call: `<a1> <b1> <a2> <b2>`. With `--cache <folder>`
+  a file that was read before is not opened again, and `--slot "<command> --"` asks the queue for one turn
+  only when a file must be opened (WOR-4008). On the shared machine use `ready-check`, which sets both. `tests/test_ready_file_check_blender.py` proves that it
   catches each fault; a new kind of saved state needs a fault there and a row in `EXPECTED`.
+- Old way against new way in one command (WOR-4017): `scripts/fleet_compare.py <folder> --commit <sha> --ships <A,B>`
+  exports each ship both ways, lets the add-on finish them, changes to two test paints and back, compares with
+  fresh exports, and prints a table. A name with `.socpak` in it is a room (WOR-4008). A stopped run goes on
+  where it was. Use it before you write a proof script. For Blender 5.3 give another `<folder>` and `--blender`.
 - Paint table test file (WOR-3618): `scripts/paint_table_from_addon.py -- <finished.blend> <out.blend>
   [paint id ...]` writes the table of `runtime/paint_table.py` from the add-on's own materials.
   `tests/paint_table_blender_probe.py` is a unittest that runs inside Blender. Refresh a source file that an
