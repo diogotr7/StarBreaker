@@ -13,7 +13,11 @@ use super::scene_world::SceneWorld;
 use super::skin_media::SkinMedia;
 
 const READY_SCHEMA: u32 = 1;
-/// The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on).
+// The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on).
+/// The file has the engines off, and the root has the control (`engine_glow_root.rs`).
+const ENGINE_GLOW: (&str, u32) = ("engine_glow", 1);
+/// The file has the slider at 0, so no slot shows a glow copy.
+const SHARED_GLOW: (&str, u32) = ("shared_glow", 1);
 const POM_FOREIGN_HOSTS: (&str, u32) = ("pom_foreign_hosts", 1);
 const PROJECTED_DECALS: (&str, u32) = ("projected_decals", 1);
 const RAISED_SHEETS: (&str, u32) = ("raised_sheets", 1);
@@ -34,15 +38,20 @@ const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 /// part of the Game match pass for the Realistic mode. `foreign_hosts_bound`: the relief decals over other
 /// objects have their hosts. `decals`: `None` when the add-on makes the projected decals. `sheets_raised`: the raised
 /// sheets cast no shadow. `area_lights`: the report of the lamps, `None` when the add-on finds their blockers.
+/// `engine_glow`: the root has the control, or there is none. `paint_table`: the package has one. Without it the
+/// shared glow pass still lists its targets on the root.
 /// The caller does not call it for a package
 /// whose files cannot be read: the add-on opens a file with no mark as an old one.
 pub(super) fn root_properties(
     materials: &SceneMaterials, fog: &FogVolumes, holo: Option<&HoloVolumes>, skin_media: &SkinMedia, world: &SceneWorld,
     glows_sampled: bool, foreign_hosts_bound: bool, decals: Option<&ProjectedDecals>, sheets_raised: bool, area_lights: Option<String>,
+    engine_glow: bool, paint_table: bool,
 ) -> Vec<(String, IdPropValue)> {
     let cards = holo.map_or(0, |holo| holo.objects.len());
     let has_materials = !materials.is_empty() || cards > 0;
     let passes = [
+        engine_glow.then_some(ENGINE_GLOW),
+        paint_table.then_some(SHARED_GLOW),
         foreign_hosts_bound.then_some(POM_FOREIGN_HOSTS),
         decals.map(|_| PROJECTED_DECALS),
         sheets_raised.then_some(RAISED_SHEETS),

@@ -32,7 +32,7 @@ fn sky(strength: Value) -> Value {
 /// The marks of a file in which the add-on has no pass to do that the exporter can do, for a package with no
 /// mesh files: the add-on finds the hosts over other objects.
 pub(super) fn every_pass() -> Value {
-    json!({"area_lights": 1, "environment_probes": 1, "fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
+    json!({"area_lights": 1, "engine_glow": 1, "environment_probes": 1, "fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
 }
 
 /// As [`every_pass`], for a package with its mesh files.
@@ -223,7 +223,9 @@ fn a_glow_of_another_paint_is_not_judged_by_the_faces_that_it_does_not_have() {
     });
     assert_eq!(super::tests_scene_materials::finished(&bytes), ["seat:leather", "seat:red leather"]);
     assert_eq!(number(&bytes, "emission_sampling"), None);
-    assert_eq!(passes(&bytes), every_pass_with_meshes());
+    let mut marks = every_pass_with_meshes();
+    marks["shared_glow"] = json!(1); // The package has a table of paints.
+    assert_eq!(passes(&bytes), marks);
 }
 
 #[test]

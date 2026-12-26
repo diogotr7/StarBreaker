@@ -10,11 +10,12 @@ use starbreaker_nodes::to_compact_python_json;
 
 use super::package_files::PackageFiles;
 
-/// Empty for a package with no engine glow.
-pub(super) fn root_properties(package_name: &str, files: &PackageFiles) -> Vec<(String, IdPropValue)> {
+/// Empty for a package with no engine glow. `None` for a control that this cannot write (`default_strength` is null
+/// when no glow link has a bound): the add-on then does its pass.
+pub(super) fn root_properties(package_name: &str, files: &PackageFiles) -> Option<Vec<(String, IdPropValue)>> {
     let scene = files.json(&format!("Packages/{package_name}/scene.json"));
     let control = scene.as_ref().and_then(|scene| scene.pointer("/controls/engine_glow"));
-    control.and_then(of_control).unwrap_or_default()
+    control.map_or(Some(Vec::new()), of_control)
 }
 
 fn of_control(control: &Value) -> Option<Vec<(String, IdPropValue)>> {
@@ -37,7 +38,7 @@ mod tests {
     use super::*;
     use crate::pipeline::{ExportedFile, ExportedFileKind};
 
-    fn of_scene(scene: Value) -> Vec<(String, IdPropValue)> {
+    fn of_scene(scene: Value) -> Option<Vec<(String, IdPropValue)>> {
         let file = ExportedFile {
             relative_path: "Packages/Ship/scene.json".into(),
             bytes: scene.to_string().into_bytes(),
@@ -52,7 +53,7 @@ mod tests {
         let made = of_scene(json!({"controls": {"engine_glow": control}}));
         let text = r#"{"default_strength":1.5,"targets":[{"material_sidecar":"Data/a.materials.json","static_glow":0.0}]}"#;
         assert_eq!(
-            made,
+            made.unwrap(),
             [
                 ("starbreaker_engine_glow_control".to_string(), IdPropValue::String(text.into())),
                 ("starbreaker_engine_glow_strength".to_string(), IdPropValue::Double(1.5)),
@@ -63,12 +64,17 @@ mod tests {
 
     #[test]
     fn a_ship_with_no_engine_glow_has_nothing() {
-        for scene in [
-            json!({}),
-            json!({"controls": {"engine_glow": {"targets": [], "default_strength": 1.5}}}),
-            json!({"controls": {"engine_glow": {"targets": [{"material_sidecar": null}], "default_strength": 1.5}}}),
+        assert_eq!(of_scene(json!({})), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_control_that_is_not_complete_is_for_the_add_on() {
+        for control in [
+            json!({"targets": [], "default_strength": 1.5}),
+            json!({"targets": [{"material_sidecar": null}], "default_strength": 1.5}),
+            json!({"targets": [{"material_sidecar": "Data/a.materials.json"}], "default_strength": null}),
         ] {
-            assert!(of_scene(scene.clone()).is_empty(), "{scene}");
+            assert_eq!(of_scene(json!({"controls": {"engine_glow": control}})), None, "{control}");
         }
     }
 }

@@ -5248,6 +5248,7 @@ fn create_scene_blend_and_materials(
         local_mesh_object_entries[entry].4 = blocks;
     }
     let mut root_properties = package_root_properties(package_name);
+    let engine_glow = package_files.and_then(|files| engine_glow_root::root_properties(package_name, files));
     if let Some(world) = &world {
         let sampled = glows_sampled
             && !foreign_meshes.as_ref().is_some_and(|found| found.has_new_glow)
@@ -5257,9 +5258,10 @@ fn create_scene_blend_and_materials(
         root_properties.extend(handoff::root_properties(
             &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
             raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions.lamp_count())),
+            engine_glow.is_some(), !paint_table.is_empty(),
         ));
     }
-    root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
+    root_properties.extend(engine_glow.unwrap_or_default());
     root_properties.extend(paint_table.root_properties(&scene_material_order)?);
     root_properties.extend(choice_table.root_properties(&scene_material_order)?);
 

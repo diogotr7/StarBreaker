@@ -7,6 +7,7 @@ use starbreaker_blend::reader::{cstr, i32_at, ptr_at, Block, BlendFile};
 
 use super::package_files::PackageFiles;
 use super::tests_scene_materials::{file, finished, instance, package_files, palette_graph, record, slot, text_with, write_scene, SIDECAR};
+use super::tests_scene_state::passes;
 use super::*;
 
 const PAINTED: &str = "Data/Objects/seat_red.materials.json";
@@ -123,6 +124,8 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     let blend = BlendFile::parse(&bytes).unwrap();
     let properties = Properties { blend: &blend };
     let root = root_name(&blend).expect("a paint list");
+    let passes = passes(&bytes);
+    assert_eq!([&passes["engine_glow"], &passes["shared_glow"]], [1, 1], "no slot shows a glow copy");
 
     let list: Value = serde_json::from_str(&properties.text(&root, "starbreaker_paints").unwrap()).unwrap();
     // The second child keeps the neutral leather: in the other paints the ship has two materials.
@@ -300,4 +303,7 @@ fn a_package_with_no_paint_list_has_no_table() {
     )
     .unwrap();
     assert_eq!(root_name(&BlendFile::parse(&bytes).unwrap()), None);
+    let passes = passes(&bytes);
+    assert_eq!(passes["engine_glow"], 1);
+    assert_eq!(passes.get("shared_glow"), None, "the add-on lists the targets on the root");
 }
