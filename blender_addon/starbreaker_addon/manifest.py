@@ -782,8 +782,6 @@ class SceneInstanceRecord:
     palette_id: str | None
     lights: list[LightRecord] = field(default_factory=list)
     ui_bindings: list[JsonDict] = field(default_factory=list)
-    decal_host_channel: str | None = None
-    decal_host_rgb: Color3 | None = None
     parent_entity_name: str | None = None
     parent_node_name: str | None = None
     source_transform_basis: str | None = None
@@ -808,10 +806,6 @@ class SceneInstanceRecord:
             palette_id=_as_str(data.get("palette_id")),
             lights=[LightRecord.from_value(item) for item in data.get("lights", [])],
             ui_bindings=[_as_dict(item) for item in data.get("ui_bindings", []) if _as_dict(item)],
-            decal_host_channel=_as_str(data.get("decal_host_channel")),
-            decal_host_rgb=_float_tuple(data.get("decal_host_rgb"), 3)
-            if data.get("decal_host_rgb") is not None
-            else None,  # type: ignore[arg-type]
             parent_entity_name=_as_str(data.get("parent_entity_name")),
             parent_node_name=_as_str(data.get("parent_node_name")),
             source_transform_basis=_as_str(data.get("source_transform_basis")),

@@ -60,7 +60,6 @@ if "numpy" not in sys.modules:
 
 from starbreaker_addon.runtime.importer import builders
 from starbreaker_addon.runtime.importer.builders import (
-    _clamp_unit_float,
     _height_image_background_bias,
 )
 from starbreaker_addon.runtime.importer.layers import (_stencil_override_selection)
@@ -118,11 +117,6 @@ class LayerDetailTests(unittest.TestCase):
         self.assertIsNone(specular)
         self.assertEqual(color_enable, 1.0)
         self.assertEqual(tone_mode, 0.0)
-
-    def test_clamp_unit_float(self) -> None:
-        self.assertEqual(_clamp_unit_float(-0.5), 0.0)
-        self.assertEqual(_clamp_unit_float(0.25), 0.25)
-        self.assertEqual(_clamp_unit_float(2.0), 1.0)
 
     def test_packed_mr_roughness_reference_uses_green_channel(self) -> None:
         roughness_texture = types.SimpleNamespace(

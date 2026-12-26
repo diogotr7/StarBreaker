@@ -119,9 +119,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   (`slot_ids.is_decal_host_variant`), or a repaint draws the plain host there (WOR-1549).
   Clones sit on the SHARED mesh, named per (decal, host): a stale one is rebuilt with `user_remap`,
   never removed under another mesh's faces; a refresh returns old object overrides of clone slots to
-  `DATA` (`slot_ids.release_generated_slot_overrides`, WOR-1580). A stale `__host_<channel>` /
-  `__host_<key>` clone is retired, never removed mid-rebind: the rebind still holds it
-  (`_retire_stale_decal_host_variant`: rename, `user_remap`, orphan queue; WOR-1585).
+  `DATA` (`slot_ids.release_generated_slot_overrides`, WOR-1580). Files of an older add-on
+  also have clones per host colour (`__host_<channel>`, `__host_rgb_<key>`, `__host_<key>`). Nothing
+  makes them now; `slot_ids.is_decal_host_variant` must still know them (WOR-3911).
 - An inactive decal (`activation_state`, base colour only at run time: a render target,
   the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
   (`missing_data.hidden_when_untranslated`, WOR-1395).

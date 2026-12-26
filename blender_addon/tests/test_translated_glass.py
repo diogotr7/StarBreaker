@@ -237,25 +237,6 @@ class GlassLitMaterialTests(base.TranslatedCase):
         self.assertEqual(tuple(group.inputs["Refraction"].default_value), (0.25, 0.25, 0.125))
         self.assertEqual(tuple(group.inputs["Transmission"].default_value), (0.2, 0.3, 0.4))
 
-    def test_a_decal_on_translated_glass_has_no_host_colour(self) -> None:
-        # Parity: the hand port's glass (group SB_GlassPBR_v1) gives a decal no host colour.
-        from starbreaker_addon.runtime.importer.builders import BuildersMixin
-
-        document = glass_graph()
-        document["outputs"] = {**lit_glass_graph()["outputs"], "transmission": {"op": "n1"}}
-        palette = palette_with(raw=self.palette.raw | {"glass": [0.5, 0.6, 0.7]})
-        material, built = self.build(base.Importer(self.root), self.record(document), palette=palette)
-        self.assertTrue(built)
-        self.assertIsNone(BuildersMixin._host_material_color_socket(material))
-        self.assertEqual(BuildersMixin._host_material_color_target(material), (None, None))
-
-    def test_other_translated_groups_give_the_albedo_as_host_colour(self) -> None:
-        from starbreaker_addon.runtime.importer.builders import BuildersMixin
-
-        self.assertEqual(BuildersMixin._translated_host_color_input("SB To Principled Standard"), "Albedo")
-        self.assertIsNone(BuildersMixin._translated_host_color_input("SB To Principled Glass"))
-
-
 PROBE = Path(__file__).resolve().parent / "translated_glass_blender_probe.py"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
 

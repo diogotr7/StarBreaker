@@ -1042,16 +1042,6 @@ large authored clamp maxima are preserved verbatim. Importers must handle null
 bounds and must not sum mutually exclusive effects just because both are listed.
 Evaluating game tags and their input parameters remains runtime behaviour.
 
-### Importer-only decal-host fields
-
-`decal_host_channel` (a palette channel hint such as `primary`, `secondary`,
-`tertiary`, or `glass`) and `decal_host_rgb` (a fixed linear RGB host colour)
-are read from scene instances by `manifest.py` (`SceneInstanceRecord`), but the
-exporter **never emits them**. They are reserved: the addon resolves MeshDecal
-`Host Tint` routing itself (and, for FPS weapons, by local spatial
-host-material matching) when they are absent, which is always today. Only an old
-hand-made decal material has that input: no material built today reads it (WOR-3904).
-
 ### Decal texture coordinates from LOD1 (WOR-3616)
 
 A decal's `UVMap` holds the LOD0 coordinates of the game file, with one
@@ -1920,15 +1910,12 @@ Blender importer note:
   decals. When they have POM enabled but no structural decal/stencil/tint-mask
   signals, `TexSlot1` is used as a coverage alpha mask, `TexSlot3` as
   normal-gloss input, and `TexSlot4` as height.
-- For FPS weapon packages (`assembly_kind = "fps_weapon"`), Blender represents
-  the game-style GBuffer overlay by cloning the matched host material and
-  injecting only the POM alpha/normal/height into that clone, so the host
-  material remains the owner of base colour, roughness, metallic, and specular
-  response.
+- Blender represents the game-style GBuffer overlay by cloning the host
+  material and putting the decal's relief into that clone, so the host material
+  remains the owner of base colour, roughness, metallic, and specular response.
 - A `MeshDecal` POM with a surface of its own keeps its material: the engine
   blends a MeshDecal over the surface under each pixel, and so does the
-  material. The `Host Tint` channel/RGB clones were for the hand-made
-  `SB_MeshDecal_v1` material, which nothing builds today (WOR-3904).
+  material. It takes no colour from its host (WOR-3904, WOR-3911).
 
 The current sidecar contract is now substantially closer to the raw `.mtl` XML surface, but it is still intentionally split into two layers:
 
