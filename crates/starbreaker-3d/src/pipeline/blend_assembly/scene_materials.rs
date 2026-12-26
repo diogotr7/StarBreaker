@@ -172,8 +172,6 @@ pub(super) struct PaintedSlots {
     /// The number of the [`MaterialKey`]: slots with another number look different, also when the
     /// add-on builds them.
     pub(super) keys: HashMap<(usize, usize), usize>,
-    /// The slots with a finished decal that the add-on replaces with a copy in the colour of its host.
-    pub(super) host_tinted: HashSet<(usize, usize)>,
     /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
     plain: HashSet<(usize, usize)>,
     /// The decal slots whose material is not the last one: the add-on must still bind their host.
@@ -183,8 +181,6 @@ pub(super) struct PaintedSlots {
 /// What a decal slot still needs from the add-on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unbound {
-    /// The colour of its host.
-    HostColour,
     /// Its host is in the object, and the add-on builds the material of it.
     HostNotWritten,
     /// Its object has no host: another one can have it.

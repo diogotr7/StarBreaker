@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use starbreaker_blend::reader::BlendFile;
 
 use super::package_files::PackageFiles;
+use super::tests_relief_hosts::relief;
 use super::tests_scene_state::{glowing_panel_files, number};
 use super::tests_scene_materials::{finished, instance, package_files, record, slot, GRAPH};
 use super::*;
@@ -75,6 +76,23 @@ fn each_item_gets_its_finished_materials_and_the_rest_is_named() {
     let scopes = &outfit["finished"];
     assert_eq!(scopes["schema"], 1);
     assert_eq!(scopes["palette_scopes"]["palette/neutral"].as_str().unwrap().len(), 32);
+}
+
+/// WOR-3904: it blends over the surface under it, with or without a host in its object.
+#[test]
+fn a_decal_with_a_surface_of_its_own_is_finished() {
+    let mut decal = relief();
+    let slots = || vec![slot("leather", 1), slot("relief", 2), BlendMaterialSlot { host_slot: Some(0), ..slot("relief", 2) }];
+    let finished = |decal: Value| {
+        let (outfit, _) = dress(vec![record("leather", 1), decal], json!({"pieces": [{"object": "vest"}]}), &[part("vest", slots())]);
+        outfit["pieces"][0]["finished"].clone()
+    };
+    assert_eq!(finished(decal.clone())["left"][0]["reason"], "other_object", "a relief needs a host");
+    decal["decoded_feature_flags"]["tokens"] = json!(["PARALLAX_OCCLUSION_MAPPING", "DISABLE_ALPHA_BLEND"]);
+    let vest = finished(decal);
+    assert_eq!(vest["left"], json!([]));
+    assert_eq!(vest["skin"], json!(false));
+    assert_eq!(vest["material_slots"]["vest_mesh"], json!(["seat:leather", "seat:relief", "seat:relief"]));
 }
 
 #[test]

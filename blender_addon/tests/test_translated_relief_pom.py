@@ -441,10 +441,7 @@ class ReliefPomTintTests(base.TranslatedCase):
         )
         copy_of = self.copy_of
         self.copy_of = lambda m: made.append(copy_of(m)) or made[-1]
-        objects = [types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)]) for _ in range(2)]
-        for obj in objects:
-            importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="secondary")
-        first, second = (obj.material_slots[0].material for obj in objects)
+        first, second = (importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette) for _ in range(2))
         self.assertIsNot(first, material)
         self.assertNotIn(first, removed)
         self.assertIs(second, first)
@@ -456,6 +453,19 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(self.tints(variant), [])
         rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
         self.assertEqual(self.tints(rgb), [])
+
+    def test_a_decal_with_its_own_surface_keeps_its_material_on_any_host(self) -> None:
+        # WOR-3904: its material has no input for the colour of its host. A clone per host
+        # colour (``__host_primary``, ``__host_rgb_<key>``) was the same material again.
+        for source in (MATERIAL_BUILT_TRANSLATED, MATERIAL_BUILT_HAND_PORT):  # the second: a NoDraw
+            for colour in ({"host_channel": "primary"}, {"fallback_rgb": (0.25, 0.5, 0.75)}):
+                with self.subTest(source=source, colour=colour):
+                    importer, material = self.relief_material(payload=VISIBLE_JSON)
+                    material[PROP_MATERIAL_SOURCE] = source
+                    slots, count, (host, _) = self.rebind_split(material, importer, **colour)
+                    self.assertEqual(count, 0)
+                    self.assertEqual([id(slot) for slot in slots], [id(host), id(material), id(material)])
+                    self.assertEqual(set(self.materials), {material.name})
 
     def test_a_tint_mask_relief_pom_decal_multiplies_the_host(self) -> None:
         # WOR-3325: the gimbal bands between gun and mount drew as solid white. The relief bit
@@ -613,7 +623,7 @@ class ReliefPomTintTests(base.TranslatedCase):
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON, translated=False)
         self.assertFalse(importer._relief_pom_multiplies_host(material))
 
-    def rebind_split(self, material, importer):
+    def rebind_split(self, material, importer, **colour):
         """Rebind an object whose slots 1 and 2 are the decal: 1 with no host, 2 over slot 0."""
         host = types.SimpleNamespace(name="ship:paint", get=lambda key, default=None: default)
         clone = types.SimpleNamespace(name="clone", get=lambda key, default=None: default)
@@ -623,7 +633,7 @@ class ReliefPomTintTests(base.TranslatedCase):
         obj = types.SimpleNamespace(material_slots=slots, data=types.SimpleNamespace(get=props.get, polygons=polygons))
         importer._material_is_mesh_decal_host_candidate = lambda m: m is host
         with mock.patch.object(builders, "ensure_relief_pom_host_clone", lambda imp, decal, h: clone):
-            count = importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="primary")
+            count = importer._rebind_mesh_decal_for_host(obj, self.palette, **(colour or {"host_channel": "primary"}))
         return [slot.material for slot in slots], count, (host, clone)
 
     def test_an_illum_relief_decal_draws_a_clone_of_its_host(self) -> None:

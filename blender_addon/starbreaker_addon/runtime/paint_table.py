@@ -3,8 +3,7 @@
 The exporter writes the finished materials of every paint and, for each paint, which material goes
 in which slot. A swap sets the slots and shows or hides helper objects. It builds nothing, and it
 needs no package file on disk, except for the slots that the exporter could not finish (number -2):
-``paint_build.py`` builds those, in this paint, as the load does. A finished decal that takes the colour of its host has that number
-too: the add-on makes its copy (``_bind_split_pom_decal_slots``). The closing passes of the load can
+``paint_build.py`` builds those, in this paint, as the load does. The closing passes of the load can
 also change slots: a slot shows a copy of its table material (a raised sheet), or the mesh gets slots
 after the ones of the exporter (``PROP_DECAL_FOREIGN_HOST_SLOTS``: clones of the surface under a decal,
 WOR-2528). A row has no number for such an added slot. When a slot is changed or added, the swap runs

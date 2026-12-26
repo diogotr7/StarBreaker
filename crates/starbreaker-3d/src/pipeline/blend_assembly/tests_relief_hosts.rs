@@ -74,7 +74,7 @@ fn a_relief_over_no_solid_surface_keeps_its_multiply() {
     assert_eq!(slots(missing, relief())[1..], ["seat:relief", "seat:relief"]);
 }
 
-/// A decal that shows more than a relief takes the colour of its host from the add-on.
+/// A decal that shows more than a relief blends over its host.
 #[test]
 fn a_visible_decal_gets_no_copy() {
     let mut visible = relief();

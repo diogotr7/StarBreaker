@@ -2671,6 +2671,11 @@ class BuildersMixin(MaterialBuildMixin):
             # colour and must not be retinted by the host.
             if not has_pom:
                 continue
+            if mat.get(PROP_MATERIAL_SOURCE) and not self._relief_pom_multiplies_host(mat):
+                # The game blends a MeshDecal over the surface under it, and so does its material:
+                # no material built today has an input for a host colour, and a clone per colour
+                # would be the same material again (WOR-3904). Only an old hand port has the input.
+                continue
             kind = "mesh"
             # A MeshDecal blends over the G-buffer of the surface under each pixel
             # (MeshDecalZPassPS -> SetGBufferBlending), so each POM face takes the

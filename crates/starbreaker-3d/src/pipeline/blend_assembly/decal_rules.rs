@@ -30,8 +30,6 @@ const TINT_MASK_SLOT: &str = "texslot6";
 pub(super) enum Role {
     /// A relief decal: it draws in a copy of its host.
     Relief,
-    /// A `MeshDecal` with parallax and its own surface. The add-on gives it the colour of its host.
-    HostTinted,
     /// A surface that such a decal draws on.
     Host,
     Other,
@@ -44,7 +42,6 @@ impl Role {
             return Self::Relief;
         }
         match family {
-            "MeshDecal" if has_feature(record, "has_parallax_occlusion_mapping") => Self::HostTinted,
             "MeshDecal" => Self::Other,
             "Illum" if draws_blended(record) => Self::Other,
             family if FORWARD_TRANSPARENT_FAMILIES.contains(&family) => Self::Other,
@@ -170,8 +167,8 @@ mod tests {
             ("Illum", RELIEF_DECAL, &["DECAL", "STENCIL_MAP"], Role::Other),
             ("MeshDecal", 0, &[POM], Role::Relief),
             ("MeshDecal", 0, &[], Role::Other),
-            ("MeshDecal", 0, &[POM, "DISABLE_ALPHA_BLEND"], Role::HostTinted),
-            ("MeshDecal", 0, &[POM, "DECAL_OPACITY_MAP"], Role::HostTinted),
+            ("MeshDecal", 0, &[POM, "DISABLE_ALPHA_BLEND"], Role::Other),
+            ("MeshDecal", 0, &[POM, "DECAL_OPACITY_MAP"], Role::Other),
         ] {
             assert_eq!(role(family, flags, tokens), wanted, "{family} {flags:x} {tokens:?}");
         }
@@ -186,10 +183,10 @@ mod tests {
 
         let slot = |slot: &str| json!({"texture_slots": [{"slot": slot, "role": "pattern"}]});
         assert_eq!(Role::of(&record("MeshDecal", RELIEF_DECAL, &[POM], slot("TexSlot6"))), Role::Relief);
-        assert_eq!(Role::of(&record("MeshDecal", 0, &[POM], slot("TexSlot6"))), Role::HostTinted);
-        assert_eq!(Role::of(&record("MeshDecal", RELIEF_DECAL, &[POM], slot("TexSlot7"))), Role::HostTinted);
+        assert_eq!(Role::of(&record("MeshDecal", 0, &[POM], slot("TexSlot6"))), Role::Other);
+        assert_eq!(Role::of(&record("MeshDecal", RELIEF_DECAL, &[POM], slot("TexSlot7"))), Role::Other);
         let palette = json!({"virtual_inputs": ["$TintPaletteDecal"]});
-        assert_eq!(Role::of(&record("MeshDecal", 0, &[POM], palette)), Role::HostTinted);
+        assert_eq!(Role::of(&record("MeshDecal", 0, &[POM], palette)), Role::Other);
     }
 
     #[test]
