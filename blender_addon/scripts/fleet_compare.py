@@ -4,7 +4,8 @@
         --ships <A,B or a file> [--parts own,paints,approved,new] [--slot "<command> --"] [--p4k <Data.p4k>] [--blender <program>]
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --table
 
-One ship after the other: export, finish in Blender, save what is in the files, compare, delete the export. The parts:
+One ship after the other: export, finish in Blender, save what is in the files, compare, delete the export. The exports of
+one commit share the pictures and meshes that do not change (``--skip-existing-assets``; ``--full-exports`` does not). The parts:
 
 - ``own``: the old way of the ship as it is. - ``paints``: the old way of two test paints, each a fresh export with that
   paint on the ship: the first with its own ``.mtl`` and the first with colours only. - ``approved``: ``own`` with the
@@ -169,6 +170,8 @@ class Ship:
         self.logs = args.folder / "logs" / "ships" / name
         for folder in (self.folder, self.logs):
             folder.mkdir(parents=True, exist_ok=True)
+        self.bases: dict[str, Path] = {}  # commit -> its first export
+        self.exports: dict[str, tuple[Path, float]] = {}  # part -> scene.blend, seconds
         self.path = self.folder / "state.json"
         self.state = json.loads(self.path.read_text()) if self.path.is_file() else {"parts": {}, "compare": {}, "paints": None}
 
@@ -195,13 +198,14 @@ class Ship:
             code = subprocess.run([str(part) for part in command], stdout=handle, stderr=subprocess.STDOUT, timeout=4 * 3600,
                                   env={**os.environ, "TMPDIR": str(temporary), **environment}).returncode
         if code:
-            last = [line for line in log.read_text(errors="replace").splitlines() if line.strip()][-1:]
-            raise RuntimeError(f"{label}: exit {code}: {' '.join(last)[:300]}")
+            lines = [line.strip() for line in log.read_text(errors="replace").splitlines() if line.strip()]
+            last = [line for line in lines if "Error" in line or line.startswith("error")] or lines
+            raise RuntimeError(f"{label}: exit {code}: {' '.join(last[-1:])[:300]}")
         return round(time.time() - start, 1)
 
     def export(self, label: str, commit: str, paint: str | None = None, **environment: str) -> tuple[Path, float]:
         """Export the ship. Returns its scene.blend and the seconds."""
-        root = self.work / label
+        root, base = self.work / label, self.bases.get(commit)
         command = [self.args.folder / "bin" / f"starbreaker-{commit}", "entity", "export", self.name, root, "--p4k", self.args.p4k,
                    "--kind", "decomposed", "--lod", "0", "--mip", "4", "--materials", "all"]
         if paint:
@@ -210,11 +214,13 @@ class Ship:
                 "entity": f"EntityClassDefinition.{self.name}", "archive_build_id": self.args.archive_id, "aliases": [],
                 "additions": [{"port": PAINT_PORT, "class": paint, "evidence": "fleet_compare.py: the test paint is on the ship"}]}))
             command += ["--loadout-aliases", aliases]
+        if base and not self.args.full_exports:
+            # Hard links: the exporter puts a new file in place of an old one and never writes into it.
+            shutil.copytree(base / "Data", root / "Data", copy_function=os.link)
+            command += ["--skip-existing-assets"]
         seconds = self.run(f"export-{label}", command, **environment)
+        self.bases.setdefault(commit, root)
         scene, = root.glob("Packages/*/scene.blend")
-        # The add-on writes the time of a picture into the material file. An export at another moment must give the same.
-        for file in (root / "Data").rglob("*"):
-            os.utime(file, (0, 0))
         return scene, seconds
 
     def blender(self, label: str, job: dict) -> float:
@@ -225,7 +231,7 @@ class Ship:
         """The add-on finishes the scene. Returns the row and the snapshot of each state, the snapshots saved."""
         out = self.work / f"{label}-out"
         out.mkdir()
-        states = ["own", *paints, "back"] if paints is not None else ["own"]
+        states = ["own", *paints, "back"] if paints else ["own"]
         build = self.blender(f"build-{label}", {"do": "build", "addon": str(addon_folder(self.args.folder, source["commit"])), "scene": str(scene),
                                                 "out": str(out), "finished": paints is not None, "paints": paints or {}})
         times = next(json.loads(line[6:]) for line in reversed((self.logs / f"build-{label}.log").read_text(errors="replace").splitlines())
@@ -237,8 +243,9 @@ class Ship:
             snapshot = json.loads((out / f"{state}.json").read_text(encoding="utf-8"))
             save_snapshot(snapshot, self.folder / f"{name}.json.gz")
             found[state] = snapshot
+        shutil.rmtree(out)
         self.state["parts"][label] = {
-            "made_from": source, "seconds": {"build": build, "read": read, "save": round(time.time() - start, 1), "steps": times},
+            "made_from": source, "seconds": {"export": self.exports[label][1], "build": build, "read": read, "save": round(time.time() - start, 1), "steps": times},
             "bytes": sum((self.folder / f"{label if s == 'own' else f'{label}-{s}'}.json.gz").stat().st_size for s in states),
             "features": found["own"]["features"], "problems": file_problems(found["own"], [])[:20]}
         return found
@@ -252,7 +259,7 @@ class Ship:
             print(f"{self.name} {label}: FAILED {error}", flush=True)
         self.store()
 
-    def old(self, label: str, source: dict, paint: dict | None = None, **environment: str) -> None:
+    def export_old(self, label: str, source: dict, paint: dict | None = None, **environment: str) -> None:
         scene, seconds = self.export(label, source["commit"], paint and paint["class"], **environment)
         rows = scene.with_name("paints.json")
         variants = json.loads(rows.read_text())["paint_variants"] if rows.is_file() else []
@@ -262,16 +269,14 @@ class Ship:
             self.state["paints"] = {name: {"id": row["palette_id"], "class": self.args.paint_classes.get(row["subgeometry_tag"].lower()),
                                            "named": sorted(named_children(variants, row["palette_id"]))}
                                     for name, row in test_paints(variants).items()}
-        self.finish(label, scene, source)
-        self.state["parts"][label]["seconds"]["export"] = seconds
-        shutil.rmtree(self.work / label)
-        shutil.rmtree(self.work / f"{label}-out")
+        self.exports[label] = scene, seconds
+
+    def finish_old(self, label: str, source: dict) -> None:
+        self.finish(label, self.exports[label][0], source)
 
     def new(self) -> None:
-        scene, seconds = self.export("new", self.args.commit_from["commit"])
         paints = self.state["paints"] or {}
-        found = self.finish("new", scene, self.args.commit_from, {name: paint["id"] for name, paint in paints.items()})
-        self.state["parts"]["new"]["seconds"]["export"] = seconds
+        found = self.finish("new", self.exports["new"][0], self.args.commit_from, {name: paint["id"] for name, paint in paints.items()})
         start = time.time()
         for state, snapshot in found.items():
             reference = self.folder / f"{'own' if state == 'back' else state}.json.gz"
@@ -300,14 +305,25 @@ class Ship:
             todo.insert(0, "own")  # the old way of the ship says which paints it has
         release, bare = self.args.commit_from, {"SB_PLACEHOLDERS_ONLY": "1"}
         try:
+            # All exports first: the time of a file tells the exporter that it can stay.
             if "own" in todo:
-                self.attempt("own", lambda: self.old("own", release, **bare))
-            for name, paint in (self.state["paints"] or {}).items() if "paints" in todo else ():
-                if not still_counts(self.state["parts"].get(name), release, "paints"):
-                    self.attempt(name, lambda: self.old(name, release, paint, **bare))
-            if "approved" in todo:
-                self.attempt("approved", lambda: self.old("approved", self.args.approved_from))
+                self.attempt("own", lambda: self.export_old("own", release, **bare))
+            paints = {name: paint for name, paint in (self.state["paints"] or {}).items()
+                      if "paints" in todo and not still_counts(self.state["parts"].get(name), release, "paints")}
+            for name, paint in paints.items():
+                self.attempt(name, lambda: self.export_old(name, release, paint, **bare))
             if "new" in todo:
+                self.attempt("new", lambda: self.exports.update(new=self.export("new", release["commit"])))
+            if "approved" in todo:
+                self.attempt("approved", lambda: self.export_old("approved", self.args.approved_from))
+            # The add-on writes the time of a picture into the material file. An export at another moment must give the same.
+            for file in self.work.glob("*/Data/**/*"):
+                os.utime(file, (0, 0))
+            for label in self.exports:
+                source = self.args.approved_from if label == "approved" else release
+                if label != "new":
+                    self.attempt(label, lambda: self.finish_old(label, source))
+            if "new" in self.exports:
                 self.attempt("new", self.new)
         finally:
             shutil.rmtree(self.work, ignore_errors=True)
@@ -354,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)  # this call has the turn
     parser.add_argument("--p4k", type=Path)
     parser.add_argument("--blender", default=os.environ.get("BLENDER_BIN") or shutil.which("blender"))
+    parser.add_argument("--full-exports", action="store_true", help="share no file between the exports of a ship")
     parser.add_argument("--free", type=int, default=75, help="GiB that the disk must have free before a ship")
     parser.add_argument("--table", action="store_true", help="only print the table")
     arguments = sys.argv[1:] if argv is None else argv
