@@ -468,6 +468,9 @@ class BuildersMixin(MaterialBuildMixin):
     def apply_raised_sheet_shadows(self, package_root: bpy.types.Object) -> int:
         """Opaque sheets a few millimetres above a panel cast no shadow; return the slots
         cleared (``raised_sheets.py``, WOR-3324). Idempotent."""
+        view_layer = getattr(self.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()  # the scale of the new decal meshes: without it Blender gives 1
         return clear_raised_sheet_shadows(self, package_root)
 
     def _relief_pom_multiplies_host(self, material: bpy.types.Material | None) -> bool:

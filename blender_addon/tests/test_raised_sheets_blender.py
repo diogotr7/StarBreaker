@@ -44,6 +44,7 @@ class RaisedSheetTests(unittest.TestCase):
         self.assertTrue(report["mesh_materials_kept"])
         self.assertTrue(report["ground_kept"])
         self.assertIsNone(report["copy_identity"])
+        self.assertEqual(report["new_small_object"], [1], "a new object is read in its own scale")
 
 
 if __name__ == "__main__":

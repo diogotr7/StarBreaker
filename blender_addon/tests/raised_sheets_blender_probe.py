@@ -4,6 +4,9 @@ A panel 0.3 m above the ground carries a sheet 6 mm above it and a plate 50 mm a
 material slots of one mesh). One low sun shines along +X, so every step throws a shadow ten times
 its height. The probe renders before and after ``clear_raised_sheet_shadows`` and writes the pixel
 values, and the slot materials, to the JSON file named after ``--``. All values are synthetic.
+
+At the end it adds a small object, as the pass of the projected decals does just before this pass:
+Blender has not made its world matrix yet, and its sheet is 6 mm high only in the scale of its parent.
 """
 
 import json
@@ -105,4 +108,12 @@ report["changed_slots"] = [i for i, m in enumerate((paint, stripe, plate)) if sh
 report["mesh_materials_kept"] = list(ship.data.materials) == [paint, stripe, plate]
 report["ground_kept"] = ground.material_slots[0].material == stripe
 report["copy_identity"] = ship.material_slots[1].material.get(PROP_MATERIAL_IDENTITY)
+small = add("small", [(-1, 1, -1, 1, 0), (-0.2, 0.2, -0.2, 0.2, 0.03)], [paint, stripe])
+holder = bpy.data.objects.new("holder", None)
+scene.collection.objects.link(holder)
+holder.parent, holder.location, holder.scale = root, (100.0, 0.0, 0.0), (0.2,) * 3
+small.parent = holder
+importer.context = bpy.context
+importer.apply_raised_sheet_shadows(root)
+report["new_small_object"] = [i for i, m in enumerate((paint, stripe)) if small.material_slots[i].material != m]
 result_path.write_text(json.dumps(report), encoding="utf-8")
