@@ -181,11 +181,11 @@ fn a_paint_does_not_change_an_object_that_it_does_not_name() {
     }
 }
 
-/// The exporter does not finish a record with no graph: the row says so, and does not call the slot empty.
+/// The exporter does not finish a record with no key: the row says so, and does not call the slot empty.
 #[test]
 fn a_slot_that_the_exporter_cannot_finish_is_for_the_add_on_in_each_paint() {
     let mut decal = record("decal", 3);
-    decal["shader_graph"] = Value::Null;
+    decal["record_key"] = json!("");
     let paints = json!([row("palette/blue", None, json!([]))]);
     let slots = vec![slot("leather", 1), slot("decal", 3)];
     let bytes = write_scene(&files(vec![record("leather", 1), decal.clone()], Value::Null, paints.clone()), &ship(slots), None);

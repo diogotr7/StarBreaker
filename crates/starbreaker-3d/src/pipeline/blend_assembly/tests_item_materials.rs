@@ -39,7 +39,7 @@ fn part(name: &str, slots: Vec<BlendMaterialSlot>) -> LinkedMeshInstance {
 #[test]
 fn each_item_gets_its_finished_materials_and_the_rest_is_named() {
     let mut left = record("left", 3);
-    left["shader_graph"] = Value::Null;
+    left["record_key"] = json!("");
     let records = vec![record("leather", 1), record("steel", 2), left];
     let outfit = json!({
         "body": {"object": "body"},

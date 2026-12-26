@@ -19,7 +19,7 @@ fn head(options: Value) -> (Vec<ExportedFile>, Vec<LinkedMeshInstance>) {
     let slots = json!([{"id": "Hair", "options": options}, {"id": "Makeup", "options": [{"id": "red", "image": null}]}]);
     files[0].bytes = json!({"root_entity": {"palette_id": null, "character": {"choices": {"slots": slots}}}}).to_string().into_bytes();
     let mut broken = record("broken cap", 2);
-    broken["shader_graph"] = Value::Null;
+    broken["record_key"] = json!("");
     for (path, records) in [(LONG, [record("long", 1), record("long cap", 2)]), (BROKEN, [record("broken", 1), broken])] {
         files.push(file(path, json!({"normalized_export_relative_path": path, "submaterials": records}).to_string()));
     }
