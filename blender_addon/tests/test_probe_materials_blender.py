@@ -6,7 +6,7 @@ installed; ``BLENDER_BIN`` names the program).
 The exporter makes the same nodes (``crates/starbreaker-nodes/src/probe.rs``). Both sides must give
 ``tests/fixtures/probe_materials.json`` of that crate. After a change to
 ``environment_probe_nodes.py``, ``fog_ambient_nodes.py`` or ``fog_volumes.py`` write it again with
-``python3 tests/test_probe_materials_blender.py --write`` and port the change.
+``python3 tests/test_probe_materials_blender.py --write`` in Blender 5.1 and port the change.
 """
 
 from __future__ import annotations
@@ -38,10 +38,23 @@ def probe() -> dict:
         return json.loads(result.read_text(encoding="utf-8"))
 
 
+def drop_new_inputs(made: dict, wanted: dict) -> None:
+    """Remove from ``made`` the switched-off inputs that ``wanted`` does not have: a newer Blender
+    adds them to its nodes (5.3: ``LightIndex`` of Vector Transform). A new input that is on stays."""
+    for name, material in made.items():
+        known = {node["name"]: {row[0] for row in node["inputs"]} for node in wanted.get(name, {"nodes": []})["nodes"]}
+        for node in material["nodes"]:
+            if node["name"] in known:
+                node["inputs"] = [row for row in node["inputs"] if row[1] or row[0] in known[node["name"]]]
+
+
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class ProbeMaterialsBlenderTests(unittest.TestCase):
     def test_the_materials_are_the_ones_that_the_exporter_makes(self) -> None:
-        self.assertEqual(probe(), json.loads(MATERIALS.read_text(encoding="utf-8")))
+        self.maxDiff = None
+        made, wanted = probe(), json.loads(MATERIALS.read_text(encoding="utf-8"))
+        drop_new_inputs(made, wanted)
+        self.assertEqual(made, wanted)
 
 
 if __name__ == "__main__":
