@@ -107,7 +107,8 @@ def make_file() -> dict:
     switch(GAME_MATCH)
     built[GAME_MATCH] = look(root)
     assert len(objects(root, PROBE_ID)) == 2, built[GAME_MATCH]
-    assert [bool(obj.get(LIT)) for obj in objects(root, FOG_ID).values()] == [True, False]
+    lit = {key: bool(obj.get(LIT)) for key, obj in objects(root, FOG_ID).items()}
+    assert lit == {"0:id-mist": True, "0:id-dry": False}, lit
     finish(root)
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE))
     return built
