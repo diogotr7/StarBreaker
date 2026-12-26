@@ -8,7 +8,10 @@ graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
 `SB To Principled <type>` in `importer/to_principled.py`. A material with no
 graph gets `SB_MissingData` (`importer/missing_data.py`); only a family in
 `EXCLUDED_FAMILIES` (sky, water, planet, beams, particles, clouds, Ping, debug/tool shaders)
-still gets the hand-made `_build_principled_material` (`importer/builders.py`).
+still gets the hand-made `_build_principled_material` (`importer/builders.py`), or
+`importer/glow_surfaces.py` for `Ping` and `VFX_Transparent`. The exporter has a port of both and of the
+family list (`blend_assembly/hand_made.rs`, `starbreaker-nodes/src/surface.rs`, `glow_surface.rs`): change both
+sides, then compare them with `scripts/ready_file_check.py`.
 The scene setting `starbreaker_translated_parallax` (default on) selects the
 graph of a material with parallax: off uses its `without_parallax` record,
 a smaller graph. A material records its graph (`starbreaker_translated_variant`);

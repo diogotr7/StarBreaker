@@ -19,7 +19,8 @@
 //! ([`material`], [`print`]), `importer/palette.py` ([`palette`]), `importer/graph_emit_mip.py` with
 //! `mip_chain.py` ([`mip`], [`mip_chain`]). The decals are in [`relief`] and [`group_copy`].
 //! A surface with no graph is `_build_principled_material` in `importer/builders.py` ([`surface`]) or
-//! `importer/glow_surfaces.py` ([`glow_surface`]). For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
+//! `importer/glow_surfaces.py` ([`glow_surface`]).
+//! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
 //! and `importer/skin_medium.py` ([`skin_medium`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
 //! compares the two.
@@ -59,10 +60,9 @@ mod surface;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
-pub use glow_surface::{GlowKind, GlowSurface};
-pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use glow::{GlowTexture, Glows};
+pub use glow_surface::{GlowKind, GlowSurface};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::DecalSurface;
@@ -73,3 +73,4 @@ pub use python_json::{to_compact_python_json, to_python_json};
 pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
 pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};
+pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};

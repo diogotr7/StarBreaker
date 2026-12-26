@@ -634,10 +634,16 @@ the add-on gives a ship with its engines off: `starbreaker_engine_glow_control` 
 ### Finished materials in `scene.blend`
 
 The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710, WOR-3711,
-WOR-3791, WOR-3792, WOR-3845): each translated surface, layered, relief (POM), glass, cloth or glow, with all
+WOR-3791, WOR-3792, WOR-3845, WOR-3855): each translated surface, layered, relief (POM), glass, cloth or glow, with all
 graph operations, mesh attributes, paint colours and the picture of a screen, also of a character; a decal; a
-surface that the game does not draw (NoDraw); and a record with `missing_data` and no graph.
-Not yet: a screen whose UI only another object with the same mesh has.
+surface that the game does not draw (NoDraw); a record with `missing_data` and no graph; and a record with no
+graph and no `missing_data`. The last kind has two forms. A family that has no graph by design (`EXCLUDED_FAMILIES`
+in the add-on's `importer/missing_data.py`: sky, water, planet, beams, particles, clouds, `Ping`, debug shaders) is
+made by hand from the textures, the palette and the values of the record. Any other family gets the missing-data
+group, with the cause `refused`.
+So each kind of record has a path. A slot stays for the add-on only when its data is not complete: a file or a graph
+that the record names is not in the export, a graph that the exporter refuses, a value that is no number, a record
+with no name, key or cause, or a screen whose UI only another object with the same mesh has.
 A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
 mode changes.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
@@ -693,7 +699,7 @@ colour of its own:
   finished decal until the add-on binds it.
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
-cards included.
+cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 
 What a character adds (WOR-3711):
 
