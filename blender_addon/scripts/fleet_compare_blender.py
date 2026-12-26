@@ -25,11 +25,12 @@ import bpy
 
 READY, WRITER = "starbreaker_ready", "starbreaker_material_writer"
 MARKS = {READY, WRITER, "starbreaker_source_mesh", "starbreaker_source_mesh_shape", "starbreaker_active_paint"}
-REGISTRY = "starbreaker_paint_registry"
 
 
 def plain(value):
     """A custom property that can be written back once its owner lost it."""
+    if isinstance(value, bpy.types.ID):  # a pointer has items() too: the properties of what it points to
+        return value
     if hasattr(value, "items"):
         return dict(value.items())
     return list(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
@@ -92,5 +93,6 @@ def read(job: dict) -> None:
             json.dump(Snapshot().take(), handle)
 
 
-task = json.loads(sys.argv[sys.argv.index("--") + 1])
-{"build": build, "read": read}[task["do"]](task)
+if __name__ == "__main__":
+    task = json.loads(sys.argv[sys.argv.index("--") + 1])
+    {"build": build, "read": read}[task["do"]](task)
