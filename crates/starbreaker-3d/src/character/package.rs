@@ -73,7 +73,7 @@ use super::customization::{
     with_linked_parameters,
 };
 use super::choices::{ChoiceSet, customizer_choices};
-use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, option_ports, plan_items, stamp_order};
+use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, linked_materials, option_ports, plan_items, stamp_order};
 use super::face_controls::{self, ControlSet, customizer_controls};
 use super::face_shape::{FaceShapeInput, DATA_FILE as FACE_SHAPE_FILE};
 use super::rig_materials::{Customizer, customize_rig};
@@ -273,7 +273,7 @@ fn export_package(
     // Each part's `.mtl` before the merge: a linked port's choice names it.
     let source_mtl: Vec<Option<String>> =
         rig.parts.iter().map(|p| p.source.materials.as_ref().and_then(|m| m.source_path.clone())).collect();
-    customize_rig(p4k, name, &mut rig, assets.head_skin_path(), &items, &ports, &mut customization, &data, &mut controls)?;
+    customize_rig(p4k, name, &mut rig, assets.head_skin_path(), &items, &ports, &linked_materials(&item_slots), &mut customization, &data, &mut controls)?;
     // Before the export: the finished materials of `scene.blend` have the control nodes.
     let mut controls_json = controls.scene_block(&control_defs, &localization);
     let mut root_mesh = rig.head_mesh()?;
@@ -316,6 +316,10 @@ fn export_package(
     let mut character = json!({"controls": controls_json});
     if let Some(block) = outfit_block {
         character["outfit"] = block;
+    }
+    if !outfit_only {
+        // The finished materials of a linked object follow the options. The full block comes later.
+        character["choices"] = json!({"slots": choice_slots});
     }
     let input = DecomposedInput {
         entity_name: name.to_owned(),

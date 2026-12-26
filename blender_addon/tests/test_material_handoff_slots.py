@@ -177,6 +177,16 @@ class FinishedSlotTests(base.TranslatedCase):
         importer.repaint_decal_copies(types.SimpleNamespace(children_recursive=[obj]), {})
         self.assertEqual(painted, ["ship:own__host_primary"])
 
+    def test_the_materials_of_the_paints_and_of_the_character_options_are_protected(self) -> None:
+        from starbreaker_addon.runtime import paint_table
+
+        paint, option, other = (self.finished() for _ in range(3))
+        for material in (paint, option, other):
+            material.as_pointer = lambda material=material: id(material)
+        root = {"starbreaker_paint_registry": {"0": paint}, "starbreaker_choice_registry": {"0": option}}
+        with mock.patch.object(paint_table, "_is_finished", lambda material: True):
+            self.assertEqual(paint_table.table_materials([root, {"mesh": other}]), {id(paint), id(option)})
+
     def test_every_old_material_is_built_again_when_they_share_a_group(self) -> None:
         # The first build makes the shared group current in place: the others keep old nodes round it.
         from starbreaker_addon.runtime import material_handoff

@@ -315,6 +315,9 @@ PROP_PAINT_HIDDEN = "starbreaker_paint_hidden"
 PROP_PAINT_USER_HIDDEN = "starbreaker_paint_user_hidden"
 # The object in scene.json: its index in `children`, -1 for the hull. An interior part has none.
 PROP_SCENE_CHILD = "starbreaker_scene_child"
+# On the package root of a character: number as text -> pointer to a material that an option of the hair,
+# beard or brows gives a linked object ("Choice Table" in ``docs/decomposed-export-contract.md``, WOR-3903).
+PROP_CHOICE_REGISTRY = "starbreaker_choice_registry"
 # On a package root: JSON report of the last material build (see ``translation_report``).
 PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
 # On a package root: JSON, by material name: the palette finish parts that the material

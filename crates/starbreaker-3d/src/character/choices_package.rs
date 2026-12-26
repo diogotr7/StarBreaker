@@ -17,7 +17,7 @@
 //! `exported: false`. [`place_in_groups`] gives each slot its panel group:
 //! the control group of its feature or of a sub-feature. [`choices_block`]
 //! makes the whole block; [`option_ports`] gives the ports of the options'
-//! parts. [`stamp_order`] gives each control and slot the customizer place of
+//! parts, and [`linked_materials`] what the linked ports can take. [`stamp_order`] gives each control and slot the customizer place of
 //! its panel group (`order`), so the panel shows the game's order.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -347,6 +347,11 @@ pub(crate) fn option_ports(slots: &[ItemSlot<'_>]) -> Vec<(String, Vec<String>)>
         .map(|slot| (slot.feature.port.clone(), slot.extra_items().flat_map(item_geometry).collect::<Vec<_>>()))
         .filter(|(_, geometry)| !geometry.is_empty())
         .collect()
+}
+
+/// The `.mtl` that each linked port takes with an option of `slots` that the package has.
+pub(crate) fn linked_materials(slots: &[ItemSlot<'_>]) -> Vec<(String, String)> {
+    slots.iter().flat_map(|slot| &slot.options).flat_map(|option| option.linked.iter().cloned()).collect()
 }
 
 /// The `character.choices` block: the choice set, the item slots

@@ -15,9 +15,10 @@
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
-use starbreaker_blend::{build_material_with_node_tree_and_properties, IdPropValue, MaterialPointers, PtrAlloc};
+use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_nodes::to_python_json;
 
+use super::material_registry::MaterialRegistry;
 use super::package_files::{text, Package};
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
@@ -134,8 +135,7 @@ fn read_paints(package: &Package) -> Option<((String, String), Vec<PaintLook>)> 
 pub(super) struct PaintTable {
     /// The ID, the name and the material counts of each paint. Empty: no paint changes an object.
     paints: Vec<(String, String, Counts)>,
-    /// The materials by their number.
-    registry: Vec<String>,
+    registry: MaterialRegistry,
     /// Instance -> the number of each slot, for each paint.
     rows: HashMap<usize, Vec<Vec<i32>>>,
 }
@@ -148,7 +148,6 @@ impl PaintTable {
         let Some((authored, looks)) = read_paints(package).filter(|(_, looks)| !looks.is_empty()) else { return table };
         let others = materials.paint_all(ptrs, package, &looks, instances);
         let painted: Vec<_> = std::iter::once(materials.slots()).chain(&others).collect();
-        let mut numbers = HashMap::new();
         let mut unfinished = 0;
         for (index, instance) in instances.iter().enumerate() {
             let slots = || (0..instance.material_slots.len()).map(move |slot| (index, slot));
@@ -157,12 +156,7 @@ impl PaintTable {
             if slots().all(|slot| painted.iter().all(|paint| look(paint, slot) == look(painted[0], slot))) {
                 continue;
             }
-            let mut number = |name: &String| {
-                *numbers.entry(name.clone()).or_insert_with(|| {
-                    table.registry.push(name.clone());
-                    table.registry.len() as i32 - 1
-                })
-            };
+            let mut number = |name: &String| table.registry.number(name);
             let row = |paint: &&PaintedSlots| {
                 let finished = |slot| paint.names.get(&slot).filter(|_| !paint.host_tinted.contains(&slot));
                 slots().map(|slot| finished(slot).map_or(ADD_ON_BUILDS, &mut number)).collect::<Vec<_>>()
@@ -177,14 +171,14 @@ impl PaintTable {
         }
         log::info!(
             "[blend] {} paints change {} objects with {} materials; the add-on builds {unfinished} slots at a paint change",
-            table.paints.len(), table.rows.len(), table.registry.len(),
+            table.paints.len(), table.rows.len(), table.registry.names().len(),
         );
         table
     }
 
     /// The names of the materials that the table points at.
     pub(super) fn materials(&self) -> &[String] {
-        &self.registry
+        self.registry.names()
     }
 
     /// The rows of an object: one for each paint.
@@ -197,12 +191,6 @@ impl PaintTable {
     /// material of the file.
     pub(super) fn root_properties(&self, blocks: &[(u64, String)]) -> Result<Vec<(String, IdPropValue)>, Error> {
         let Some((active, ..)) = self.paints.first() else { return Ok(Vec::new()) };
-        let error = |error| Error::Other(format!("the paint table of scene.blend: {error}"));
-        let blocks: Vec<_> =
-            blocks.iter().map(|(ptr, name)| (*ptr, build_material_with_node_tree_and_properties(name, 0, 0))).collect();
-        let pointers = MaterialPointers::new(&blocks).map_err(error)?;
-        let registry: Result<Vec<_>, _> =
-            self.registry.iter().enumerate().map(|(number, name)| Ok((number.to_string(), pointers.value(name)?))).collect();
         let paint = |(number, (id, name, counts)): (usize, &(String, String, Counts))| {
             let counts = json!({"translated": counts.translated, "missing_data": counts.missing_data});
             json!({"id": id, "name": name, "authored": number == 0, "counts": counts})
@@ -212,7 +200,7 @@ impl PaintTable {
         let header = json!({"schema": SCHEMA, "paints": paints, "objects": self.rows.len(), "slots": slots});
         Ok(vec![
             ("starbreaker_paints".to_string(), IdPropValue::String(to_python_json(&header))),
-            ("starbreaker_paint_registry".to_string(), IdPropValue::Group(registry.map_err(error)?)),
+            self.registry.property("starbreaker_paint_registry", blocks)?,
             ("starbreaker_active_paint".to_string(), IdPropValue::String(active.clone())),
         ])
     }

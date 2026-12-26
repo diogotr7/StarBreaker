@@ -121,6 +121,13 @@ fn a_selected_style_is_in_the_package_and_follows_head_wear() {
     assert_eq!(option("hair_44")["exported"], false, "a style the set does not name is listed, not written");
     // The scalp follows the style's material.
     assert_eq!(chosen["linked"][0]["material_from"], "m_hair_33");
+    // The scalp of the export has the material file that a choice of the file's style gives it.
+    let sidecar = |name: &str| {
+        let child = scene["children"].as_array().unwrap().iter().find(|c| c["entity_name"] == name).unwrap_or_else(|| panic!("{name}"));
+        child["material_sidecar"].as_str().expect("a sidecar").to_owned()
+    };
+    let current = option("hair_31")["linked"][0].clone();
+    assert_eq!(sidecar(current["objects"][0].as_str().unwrap()), sidecar(current["material_from"].as_str().unwrap()));
     // The hair dye of the file reaches the new style.
     let dye: Vec<String> = character["controls"]
         .as_array()
