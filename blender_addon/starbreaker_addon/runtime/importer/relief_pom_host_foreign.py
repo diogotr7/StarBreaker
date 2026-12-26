@@ -49,7 +49,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Any
 
-from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS
+from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS, PROP_HOLO_VOLUME_ID
 from ..relief_pom_host import host_corner_values
 from . import relief_pom_host_binding as binding
 from .graph_emit import COLOR_ATTRIBUTE
@@ -77,7 +77,10 @@ _LARGEST_DECAL_LIFT = 0.005
 
 
 def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
-    """Slot index -> material, for the slots of ``obj`` that a mesh decal can blend over."""
+    """Slot index -> material, for the slots of ``obj`` that a mesh decal can blend over. The card of
+    a radar is light in the air, no surface; the exporter's are already here (WOR-3845)."""
+    if obj.get(PROP_HOLO_VOLUME_ID):
+        return {}
     return {
         index: slot.material
         for index, slot in enumerate(obj.material_slots)

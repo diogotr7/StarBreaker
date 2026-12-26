@@ -13,11 +13,13 @@ it is not a host either (WOR-3705). Stub suite (no Blender).
 from __future__ import annotations
 
 import json
+import types
 import unittest
 
 import test_translated  # noqa: F401  (installs the bpy stub)
 
-from starbreaker_addon.runtime.constants import PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON, PROP_TEMPLATE_KEY
+from starbreaker_addon.runtime.constants import PROP_HOLO_VOLUME_ID, PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON, PROP_TEMPLATE_KEY
+from starbreaker_addon.runtime.importer import relief_pom_host_foreign
 from starbreaker_addon.runtime.importer.builders import BuildersMixin
 from starbreaker_addon.templates import FORWARD_TRANSPARENT_FAMILIES
 
@@ -89,6 +91,17 @@ class MeshDecalHostCandidateTests(unittest.TestCase):
 
     def test_an_illum_without_its_record_is_not_a_host(self) -> None:
         self.assertFalse(self.candidate("Illum"))
+
+    def test_a_radar_card_has_no_host(self) -> None:
+        # The exporter's cards are in the file when the hosts of the decals are looked for, the
+        # add-on's come later: the button decals beside the radar must not change (WOR-3845).
+        def hosts(**properties):
+            slot = types.SimpleNamespace(material=_Material("SB Holo Volume radar", "UIPlane"))
+            obj = types.SimpleNamespace(material_slots=[slot], get=properties.get)
+            return list(relief_pom_host_foreign._host_slots(_Importer(), obj))
+
+        self.assertEqual(hosts(), [0])
+        self.assertEqual(hosts(**{PROP_HOLO_VOLUME_ID: "radar"}), [])
 
 
 if __name__ == "__main__":
