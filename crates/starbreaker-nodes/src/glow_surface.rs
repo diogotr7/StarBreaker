@@ -82,7 +82,7 @@ impl GlowSurface<'_> {
 impl Library {
     pub fn glow_surface_tree(&mut self, ptrs: &mut PtrAlloc, surface: &GlowSurface) -> NodeTree {
         let mut tree = NodeTree::default();
-        let mut body = Body { builder: Builder { ptrs: &mut *ptrs, tree: &mut tree }, library: &mut *self, surface, uv: None };
+        let mut body = Body { builder: Builder { ptrs: &mut *ptrs, tree: &mut tree }, library: &mut *self, surface };
         let (light, behind) = match surface.kind {
             GlowKind::Ping => (body.ping(), None),
             GlowKind::VfxTransparent { is_additive } => body.vfx_transparent(is_additive),
@@ -103,18 +103,32 @@ impl Library {
         builder.link((transparent, 0), (sum, 1));
         self.surface_output(ptrs, &mut tree, (sum, 0), surface.casts_no_shadow, surface.cull_back);
         arrange(&mut tree);
+        remove_unused(&mut tree);
         self.mark_used(&tree);
         tree
     }
 }
 
-/// The tree while it is made.
+/// Remove the nodes that reach no output (`_sweep_unreachable_nodes`).
+fn remove_unused(tree: &mut NodeTree) {
+    let mut used: Vec<bool> = tree.nodes().iter().map(|node| node.idname() == "ShaderNodeOutputMaterial").collect();
+    let mut todo: Vec<usize> = (0..used.len()).filter(|node| used[*node]).collect();
+    while let Some(node) = todo.pop() {
+        for ((from, _), _) in tree.links().filter(|(_, (to, _))| *to == node) {
+            if !std::mem::replace(&mut used[from], true) {
+                todo.push(from);
+            }
+        }
+    }
+    (0..used.len()).rev().filter(|node| !used[*node]).for_each(|node| tree.remove(node));
+}
+
+/// The tree while it is made. Blender numbers the nodes of a type as they are made, so they are made
+/// in the add-on's order, also those that a surface with no such texture does not use.
 struct Body<'a, 's> {
     builder: Builder<'a>,
     library: &'a mut Library,
     surface: &'s GlowSurface<'s>,
-    /// The UV map node, from the first read on: a surface with no texture has none.
-    uv: Option<usize>,
 }
 
 impl<'s> Body<'_, 's> {
@@ -131,12 +145,8 @@ impl<'s> Body<'_, 's> {
     }
 
     fn uv(&mut self) -> SocketRef {
-        if let Some(node) = self.uv {
-            return (node, 0);
-        }
         let node = self.builder.add("ShaderNodeUVMap");
         self.builder.set(node, "uv_map", Setting::Text(uv_layer(MeshAttribute::Uv)));
-        self.uv = Some(node);
         (node, 0)
     }
 
@@ -194,8 +204,9 @@ impl<'s> Body<'_, 's> {
     /// `PingPS`: a ring gradient and a rim gradient, each times its own noise.
     fn ping(&mut self) -> SocketRef {
         let surface = self.surface;
-        let ring = self.ping_part("TexSlot1", "TexSlot3", "Diffuse", surface.diffuse.unwrap_or([1.0; 3]), |_| 0.0.into());
-        let rim = self.ping_part("TexSlot4", "TexSlot11", "Specular", surface.specular.unwrap_or([0.04; 3]), Self::ping_edge);
+        let (edge, uv) = (self.ping_edge(), self.uv());
+        let ring = self.ping_part(uv, ["TexSlot1", "TexSlot3"], "Diffuse", surface.diffuse.unwrap_or([1.0; 3]), 0.0.into());
+        let rim = self.ping_part(uv, ["TexSlot4", "TexSlot11"], "Specular", surface.specular.unwrap_or([0.04; 3]), edge.into());
         let strength = surface.linear_glow().max(1.0) * surface.opacity.unwrap_or(1.0).min(0.99);
         let emissive = surface.emissive.unwrap_or_default().map(|channel| strength * channel);
         let sum = self.vector("ADD", &[ring.into(), rim.into()], "");
@@ -203,7 +214,7 @@ impl<'s> Body<'_, 's> {
     }
 
     /// `ComputeRim`, with the surface behind out of reach (`ComputeDepthIntersection`).
-    fn ping_edge(&mut self) -> Operand {
+    fn ping_edge(&mut self) -> SocketRef {
         let [intersection, softening, weight, outer, inner] =
             ["IntersectionWeight", "IntersectionRimSoftening", "RimWeight", "OuterRimPower", "InnerRimPower"].map(|name| self.surface.value(name));
         let depth = intersection / softening.max(1.0).powi(2);
@@ -212,28 +223,24 @@ impl<'s> Body<'_, 's> {
         let outer = self.number("POWER", &[away.into(), outer.into()], "");
         let inner = self.number("POWER", &[facing.into(), inner.into()], "");
         let sum = self.number("MULTIPLY_ADD", &[outer.into(), (10.0 * weight).into(), inner.into()], "");
-        self.number("MULTIPLY", &[sum.into(), (0.1 * weight * depth).into()], "Rim").into()
+        self.number("MULTIPLY", &[sum.into(), (0.1 * weight * depth).into()], "Rim")
     }
 
     /// The gradient at `position`, times the tint and the noise.
-    fn ping_part(
-        &mut self, noise: &str, gradient: &str, name: &str, tint: [f64; 3], position: impl FnOnce(&mut Self) -> Operand,
-    ) -> SocketRef {
+    fn ping_part(&mut self, uv: SocketRef, [noise, gradient]: [&str; 2], name: &str, tint: [f64; 3], position: Operand) -> SocketRef {
         let mut color: Operand = tint.into();
+        let at = self.combined(&[position]);
         if let Some(file) = self.file(gradient) {
-            let at = position(self);
-            let at = self.combined(&[at]);
             let texture = self.texture(file, true, at);
             self.builder.set(texture, "extension", Setting::Text("EXTEND"));
             color = self.vector("MULTIPLY", &[(texture, 0).into(), color], name).into();
         }
         // A white texture gives 1 for each of the three reads.
-        let strength = self.file(noise).map_or(3.0.into(), |file| self.ping_noise(file).into());
+        let strength = self.ping_noise(uv, self.file(noise)).map_or(3.0.into(), Operand::from);
         self.builder.scaled(color, strength, "")
     }
 
-    fn ping_noise(&mut self, file: &TextureFile) -> SocketRef {
-        let uv = self.uv();
+    fn ping_noise(&mut self, uv: SocketRef, file: Option<&TextureFile>) -> Option<SocketRef> {
         let small = [self.surface.value("NoiseOctave0"), self.surface.value("NoiseOctave1")];
         let large = [4.0 * small[0], 2.0 * small[1]];
         let mut total: Option<SocketRef> = None;
@@ -246,13 +253,13 @@ impl<'s> Body<'_, 's> {
                 let shift = self.combined(&shift);
                 at = self.vector("ADD", &[at.into(), shift.into()], "");
             }
-            let texture = self.texture(file, false, at);
+            let texture = self.texture(file?, false, at);
             let red = self.channels((texture, 0));
             let sharp = self.clamped("MULTIPLY_ADD", &[(red, 0).into(), 2.0.into(), (-1.0).into()]);
             let sharp = self.number("POWER", &[sharp.into(), 8.0.into()], "");
             total = Some(total.map_or(sharp, |total| self.number("ADD", &[sharp.into(), total.into()], "Noise")));
         }
-        total.expect("there are three reads")
+        total
     }
 
     /// `VfxTransparentPS`: the light (colour times alpha), and what stays of the picture behind it
@@ -260,18 +267,16 @@ impl<'s> Body<'_, 's> {
     fn vfx_transparent(&mut self, is_additive: bool) -> (SocketRef, Option<SocketRef>) {
         let surface = self.surface;
         let value = |name: &str| surface.value(name);
-        let mut factors = Vec::new();
+        let (uv, mut factors) = (self.uv(), Vec::new());
         let mut color: Operand = [1.0; 3].into();
         if let Some(file) = self.file("TexSlot1") {
-            let uv = self.uv();
             let texture = self.texture(file, true, uv);
             color = (texture, 0).into();
             factors.push((texture, 1));
         }
+        let tile = value("StaticAlphaTileScale");
+        let at = self.vector("MULTIPLY_ADD", &[uv.into(), [tile, tile, 0.0].into(), [0.0, 1.0 - tile, 0.0].into()], "");
         if let Some(file) = self.file("TexSlot3") {
-            let uv = self.uv();
-            let tile = value("StaticAlphaTileScale");
-            let at = self.vector("MULTIPLY_ADD", &[uv.into(), [tile, tile, 0.0].into(), [0.0, 1.0 - tile, 0.0].into()], "");
             factors.push((self.texture(file, false, at), 1));
         }
 

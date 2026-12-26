@@ -78,6 +78,11 @@ class NewNodeDefaultsTests(unittest.TestCase):
                 source = (ADDON_ROOT / "starbreaker_addon" / "runtime" / "importer" / f"{name}.py").read_text(encoding="utf-8")
                 self.assertEqual(plain.findall(source), [])
 
+    def test_no_material_makes_a_plain_principled_node(self) -> None:
+        for path in (ADDON_ROOT / "starbreaker_addon" / "runtime" / "importer").glob("*.py"):
+            with self.subTest(module=path.stem):
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"nodes\.new\(\s*\"ShaderNodeBsdfPrincipled\"")
+
 
 if __name__ == "__main__":
     unittest.main()

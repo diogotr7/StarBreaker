@@ -152,3 +152,17 @@ fn a_glow_has_only_the_nodes_that_it_uses() {
         }
     }
 }
+
+/// Blender numbers the nodes of one type as they are made. The add-on makes each node of the shader
+/// and then removes those with no use, so a name can be left out. The names here are the add-on's.
+#[test]
+fn the_nodes_of_a_glow_have_the_names_of_the_add_on() {
+    let name = |tree: &NodeTree, label: &str| tree.nodes().iter().find(|node| node.label == label).unwrap_or_else(|| panic!("no {label}")).name().to_string();
+    // "Vector Math" is the position on the mask, which has no file.
+    let (_, tree) = glow(GlowKind::VfxTransparent { is_additive: false }, &["TexSlot1"], &[]);
+    assert_eq!(name(&tree, "Diffuse and Glow"), "Vector Math.002");
+    assert_eq!([name(&tree, "View Through Glass"), name(&tree, "First Reflection")], ["Math.010", "Math.012"]);
+    // The rim is made before the ring.
+    let (_, tree) = glow(GlowKind::Ping, GlowKind::Ping.slots(), &[]);
+    assert_eq!([name(&tree, "Facing"), name(&tree, "Rim")], ["Math", "Math.005"]);
+}

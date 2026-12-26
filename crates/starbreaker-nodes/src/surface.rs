@@ -248,15 +248,19 @@ impl Builder<'_> {
         let flag = self.labelled("ShaderNodeAttribute", "Game Match");
         self.set(flag, "attribute_type", Setting::Text("VIEW_LAYER"));
         self.set(flag, "attribute_name", Setting::Text(GAME_MATCH_FLAG));
-        // A ray of this kind with fewer than `limit` diffuse and glossy bounces.
-        let near = |builder: &mut Self, kind: &str, limit: f64, text: &str| {
-            let [kind, diffuse, glossy] = [kind, "Diffuse Depth", "Glossy Depth"].map(|name| builder.output(path, name));
-            let bounces = builder.number("ADD", &[diffuse.into(), glossy.into()], "");
+        // The diffuse and glossy bounces of the ray, for each of its two readers.
+        let [of_reflected, of_glass] = [(), ()].map(|()| {
+            let [diffuse, glossy] = ["Diffuse Depth", "Glossy Depth"].map(|name| self.output(path, name));
+            self.number("ADD", &[diffuse.into(), glossy.into()], "")
+        });
+        // A ray of this kind with fewer than `limit` bounces.
+        let near = |builder: &mut Self, kind: &str, bounces: SocketRef, limit: f64, text: &str| {
+            let kind = builder.output(path, kind);
             let is_near = builder.number("LESS_THAN", &[bounces.into(), limit.into()], "");
             builder.number("MULTIPLY", &[kind.into(), is_near.into()], text)
         };
-        let through_glass = near(self, "Is Transmission Ray", 0.5, "View Through Glass");
-        let reflected = near(self, "Is Glossy Ray", 1.5, "First Reflection");
+        let through_glass = near(self, "Is Transmission Ray", of_glass, 0.5, "View Through Glass");
+        let reflected = near(self, "Is Glossy Ray", of_reflected, 1.5, "First Reflection");
         let (camera, game_match) = (self.output(path, "Is Camera Ray"), self.output(flag, "Fac"));
         let seen = self.number("MAXIMUM", &[camera.into(), through_glass.into()], "");
         let seen = self.number("MAXIMUM", &[seen.into(), reflected.into()], "");

@@ -59,7 +59,7 @@ from ..constants import (
     PROP_TEMPLATE_KEY,
     STORED_VALUES_IMAGE_SUFFIX,
 )
-from ..node_utils import _output_socket
+from ..node_utils import _output_socket, new_node
 from ..paint_table import is_table_material
 from ..record_utils import (
     _submaterial_texture_reference,
@@ -774,7 +774,7 @@ class MaterialsMixin:
 
 
     def _create_surface_bsdf(self, nodes: bpy.types.Nodes) -> bpy.types.ShaderNodeBsdfPrincipled:
-        principled = nodes.new("ShaderNodeBsdfPrincipled")
+        principled = new_node(nodes, "ShaderNodeBsdfPrincipled")
         principled.location = (420, 0)
         principled.label = "StarBreaker Surface"
         return principled
