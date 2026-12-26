@@ -25,6 +25,7 @@ import hashlib
 from typing import Any, Iterable, Iterator
 
 import bpy
+import numpy as np
 
 from .constants import PROP_PAINTS, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE
 
@@ -142,9 +143,9 @@ def _shape(mesh: Any) -> str:
     for colour in sorted(mesh.color_attributes, key=lambda colour: colour.name):
         digest.update(colour.name.encode())
         if colour.data_type == "BYTE_COLOR":
-            values = array("f", bytes(16 * len(colour.data)))
+            values = np.empty(4 * len(colour.data), np.float32)
             colour.data.foreach_get("color_srgb", values)
-            digest.update(bytes(round(255.0 * value) for value in values))
+            digest.update(np.rint(255.0 * values.astype(np.float64)).astype(np.uint8).tobytes())
         else:
             add(colour.data, "color", 4, "f")
     return digest.hexdigest()

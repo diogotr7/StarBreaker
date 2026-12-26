@@ -1119,6 +1119,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject("Root", starbreaker_package_root=True)
         mesh = FakeObject("mesh", starbreaker_material_sidecar="mesh.materials.json")
         mesh.type = "MESH"
+        mesh.data = FakeMeshData(vertex_count=3, polygon_count=1)
         mesh.parent = package_root
         package_root.children.append(mesh)
         sidecar = types.SimpleNamespace(
@@ -2344,6 +2345,17 @@ class PackageOpsTests(unittest.TestCase):
             po._canonical_source_name("rtt_comms_opaque_hightech_mtl__00"), ""
         )
         self.assertTrue(po._material_slot_can_refresh(obj, 0, material, sidecar))
+        self.assertTrue(po._object_needs_material_refresh(obj, sidecar))
+
+    def test_mesh_without_slots_needs_a_refresh_only_with_faces(self) -> None:
+        """The exporter gives a mesh with no faces no slot (WOR-4003): there is nothing to build."""
+        po = self.package_ops
+        sidecar = types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0)])
+        obj = FakeObject("wheel_invisible")
+        obj.type = "MESH"
+        obj.data = FakeMeshData()
+        self.assertFalse(po._object_needs_material_refresh(obj, sidecar))
+        obj.data = FakeMeshData(vertex_count=3, polygon_count=1)
         self.assertTrue(po._object_needs_material_refresh(obj, sidecar))
 
     def test_unnamed_submaterial_without_matching_index_is_not_refreshable(self) -> None:

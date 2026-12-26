@@ -1806,15 +1806,8 @@ pub fn write_decomposed_export_blend(
     Ok(DecomposedExport { files: all_files, streamed_paths })
 }
 
-/// Convert a mesh to `.blend` file bytes (uncompressed).
-///
-/// Produces a .blend containing a single OB_MESH object with:
-/// - Position vertices (POINT / FLOAT3)
-/// - Corner vertices (.corner_vert, CORNER / INT)
-/// - Material index per face (FACE / INT)
-/// - UVMap (CORNER / FLOAT2) — when mesh.uvs is Some
-/// - Color (CORNER / BYTE_COLOR) — when mesh.colors is Some
-/// - Vertex groups — when vertex_groups is Some
+/// The slots of a mesh, and the slot of each submesh. A mesh with no submesh has no faces and gets
+/// no slot: a slot there is one that nothing can finish (WOR-4003).
 fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::MtlFile>) -> (Vec<BlendMaterialSlot>, Vec<usize>) {
     let source_stem = materials
         .as_ref()
@@ -1825,13 +1818,6 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
                 .and_then(|file| file.rsplit_once('.').map(|(stem, _)| stem).or(Some(file)))
         })
         .unwrap_or(name);
-
-    if mesh.submeshes.is_empty() {
-        return (
-            vec![BlendMaterialSlot { name: format!("{source_stem}_mtl_material_0_00"), source_id: None, host_slot: None }],
-            Vec::new(),
-        );
-    }
 
     let mut slot_by_material_id: HashMap<u32, usize> = HashMap::new();
     let mut material_slots = Vec::new();
@@ -1872,6 +1858,16 @@ fn material_slot_name(source_stem: &str, material: &str, material_id: u32) -> St
     format!("{source_stem}_mtl_{material}_0{material_id}")
 }
 
+/// Convert a mesh to `.blend` file bytes (uncompressed).
+///
+/// Produces a .blend containing a single OB_MESH object with:
+/// - Position vertices (POINT / FLOAT3)
+/// - Corner vertices (.corner_vert, CORNER / INT)
+/// - Material index per face (FACE / INT)
+/// - UVMap (CORNER / FLOAT2) — when mesh.uvs is Some
+/// - Color (CORNER / BYTE_COLOR) — when mesh.colors is Some
+/// - Vertex groups — when vertex_groups is Some
+///
 /// `bones` is the mesh's skeleton (bind pose): on the flat path it becomes an
 /// armature object, and a skinned mesh gets an Armature modifier bound to it.
 pub(crate) fn mesh_to_blend(
@@ -3246,9 +3242,6 @@ fn local_material_slot_map(
         let local_slot = global_slot_indices.len();
         local_slot_by_material_id.insert(submesh.material_id, local_slot);
         global_slot_indices.push(global_slot);
-    }
-    if global_slot_indices.is_empty() {
-        global_slot_indices.push(0);
     }
     (local_slot_by_material_id, global_slot_indices)
 }
