@@ -47,6 +47,7 @@ impl SceneMaterials {
                 match self.materials[&decal].role {
                     Role::Relief => {}
                     Role::HostTinted => {
+                        slots.host_tinted.insert((instance_index, slot_index));
                         self.bindings.count(format!("the add-on binds decal {decal}: it takes the colour of its host"));
                         slots.unbound.insert((instance_index, slot_index), Unbound::HostColour);
                         continue;

@@ -13,7 +13,7 @@ use starbreaker_nodes::{refusal, type_scatters, FaceControls, TextureSlot};
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
 
 use super::holo_volumes::PngImage;
-use super::scene_library_blend_path;
+use super::{scene_library_blend_path, sidecar_default_palette_id};
 use super::scene_palettes::Palettes;
 use crate::decomposed::ExistingAssetPaths;
 use crate::pipeline::ExportedFile;
@@ -103,6 +103,8 @@ pub(super) struct Sidecar {
     pub(super) path: String,
     /// The game's material file.
     pub(super) material: Option<String>,
+    /// The palette ID of its `DefaultPalette`.
+    pub(super) default_palette: Option<String>,
     pub(super) records: Vec<Map<String, Value>>,
 }
 
@@ -138,12 +140,14 @@ impl PackageFiles<'_> {
     }
 
     pub(super) fn sidecar(&self, path: &str) -> Option<Sidecar> {
-        let Value::Object(mut root) = self.json(path)? else { return None };
+        let root = self.json(path)?;
+        let default_palette = sidecar_default_palette_id(&root);
+        let Value::Object(mut root) = root else { return None };
         let canonical = text(&root, "normalized_export_relative_path").filter(|path| !path.is_empty()).unwrap_or(path).to_string();
         let material = text(&root, "source_material_path").map(str::to_string);
         let Some(Value::Array(records)) = root.remove("submaterials") else { return None };
         let records = records.into_iter().filter_map(|record| if let Value::Object(record) = record { Some(record) } else { None });
-        Some(Sidecar { path: canonical, material, records: records.collect() })
+        Some(Sidecar { path: canonical, material, default_palette, records: records.collect() })
     }
 }
 

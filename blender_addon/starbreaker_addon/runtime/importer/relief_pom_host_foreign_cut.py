@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from ..relief_pom_host_cut_path import Run, border_chains, cut_runs, fold_back_tracks
+from ..source_mesh import own_mesh
 
 #: A chain point nearer than this to a decal face's boundary counts as on it, relative to the
 #: size of the decal face (so a second run does not cut slivers along the first cut).
@@ -293,8 +294,7 @@ def cut_at_foreign_borders(obj: Any, across: dict[int, tuple[set[int], float]], 
             else:
                 pending.pop(0)
     if cuts:
-        if mesh.library is not None or mesh.users > 1:  # the edit reaches this object only (WOR-1367)
-            obj.data = mesh = mesh.copy()
+        mesh = own_mesh(obj)
         bm.to_mesh(mesh)
         mesh.update()
         if layer is not None:

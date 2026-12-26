@@ -32,6 +32,8 @@ faces back to the first slot of the decal, and E2-Lite can give that slot an obj
 variant. So the pass finds a relief face in any slot that draws the decal or a variant of it,
 and puts each new clone in an added slot that holds no clone wanted now; an added slot left
 with no face is emptied. Idempotent: the slot count stays the same over palette changes.
+A cut and an overwritten host value cannot go back, so a swap from a paint table runs this pass on
+the mesh from before it (``source_mesh.py``, WOR-3853).
 
 A clone is opaque, so it hides a light or a painted marking between the decal and its host. A
 stamp that would do so takes no clone: its faces go to the slot of the decal itself, which
@@ -51,6 +53,7 @@ from typing import Any
 
 from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS, PROP_HOLO_VOLUME_ID
 from ..relief_pom_host import host_corner_values
+from ..source_mesh import forget_edited, own_mesh, record_shapes
 from . import relief_pom_host_binding as binding
 from .graph_emit import COLOR_ATTRIBUTE
 from .relief_pom_host_foreign_cover import SAME_PLANE, Covers, grid_weights, light_lifts
@@ -411,15 +414,6 @@ def _corner_values(mesh: Any, name: str, prop: str, width: int) -> list[float]:
     return _read(layer, prop, width)
 
 
-def _own_mesh(obj: Any) -> Any:
-    """The mesh of ``obj``, copied first when it is linked or shared: the edit must reach
-    this object only, and be saved (WOR-1367)."""
-    mesh = obj.data
-    if mesh.library is not None or mesh.users > 1:
-        obj.data = mesh.copy()
-    return obj.data
-
-
 def _faces_by_mode(obj: Any, mode: str) -> set[int]:
     """The faces of ``obj`` that draw a generated decal variant of ``mode``."""
     slots = {
@@ -484,7 +478,7 @@ def _bind_object(
             plan.append((face, clone, other, triangle))
     if not plan:
         return 0
-    mesh = _own_mesh(obj)
+    mesh = own_mesh(obj)
     layers = _layers(mesh)
     data = {name: _read(_collection(mesh, prop)[HOST_LAYER_NAMES[name]], prop, width) for name, prop, width in layers}
     byte_color = (
@@ -538,7 +532,7 @@ def _unbind(importer: Any, obj: Any, faces: set[int], decal_of: dict[int, Any]) 
     clones = {i for i, slot in enumerate(slots) if slot.material and importer._material_is_decal_host_variant(slot.material)}
     bound = [face for face in sorted(faces) if obj.data.polygons[face].material_index in clones]
     if bound:
-        mesh = _own_mesh(obj)
+        mesh = own_mesh(obj)
         for face in bound:
             mesh.polygons[face].material_index = _slot_for(obj, mesh, decal_of[face], [], [])
 
@@ -569,7 +563,7 @@ def _clear_over_lights(
     _unbind(importer, obj, was_clear - over, decal_of)
     if not over - was_clear:
         return
-    mesh = _own_mesh(obj)
+    mesh = own_mesh(obj)
     used = {polygon.material_index for polygon in mesh.polygons}
     free = [index for index in mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, []) if index not in used]
     replaced: list[Any] = []
@@ -603,6 +597,7 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         obj for obj in [package_root, *package_root.children_recursive]
         if getattr(obj, "type", None) == "MESH" and not obj.hide_render
     ]
+    forget_edited(meshes)
     host_slots = [_host_slots(importer, obj) for obj in meshes]
     relief = _relief_faces(importer, meshes)
     if not relief:
@@ -641,4 +636,5 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         if over:
             bound += _bind_object(importer, obj, over, decal_of, meshes, host_slots)
         _clear_over_lights(importer, obj, decal_of, tree, owners, lights, blended)
+    record_shapes(meshes)
     return bound

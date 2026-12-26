@@ -2,25 +2,37 @@
 
 The exporter writes the finished materials of every paint and, for each paint, which material goes
 in which slot. A swap sets the slots and shows or hides helper objects. It builds nothing, and it
-needs no package file on disk. What the file holds:
+needs no package file on disk, except for the slots that the exporter could not finish (number -2):
+``paint_build.py`` builds those, in this paint, as the load does. A finished decal that takes the colour of its host has that number
+too: the add-on makes its copy (``_bind_split_pom_decal_slots``). The closing passes of the load can
+also change slots: a slot shows a copy of its table material (a raised sheet), or the mesh gets slots
+after the ones of the exporter (``PROP_DECAL_FOREIGN_HOST_SLOTS``: clones of the surface under a decal,
+WOR-2528). A row has no number for such an added slot. When a slot is changed or added, the swap runs
+those passes again, in the new paint and on the mesh from before them (``source_mesh.py``). What the
+file holds:
 
 - On the package root ``starbreaker_paints``, a JSON text::
 
-      {"schema": 1, "paints": [{"id", "name", "authored"}], "objects": <count>, "slots": <count>}
+      {"schema": 1, "paints": [{"id", "name", "authored", "counts"}], "objects": <count>, "slots": <count>}
 
-  The place in ``paints`` is the paint number. ``objects`` counts the objects with a slot row or a
+  The place in ``paints`` is the paint number. ``counts`` (optional) has the finished materials of the
+  paint as the translation report counts them: ``{"translated": <count>, "missing_data": {<cause>: <count>}}``. ``objects`` counts the objects with a slot row or a
   hidden list, ``slots`` the numbers in the slot rows of one paint.
 - On the root ``starbreaker_paint_registry``: number as text -> pointer to a material. The pointers
   are users, so Blender keeps the materials of hidden paints on save, clean-up and append.
 - On the root ``starbreaker_active_paint``: the id of the paint that the slots show now.
 - On an object that a paint changes ``starbreaker_paint_slots_<paint number>``, one for each paint:
-  the registry number of each slot, -1 for an empty slot.
+  the registry number of each slot, -1 for an empty slot, -2 for a slot that the add-on builds.
 - On an object that a paint hides ``starbreaker_paint_hidden``: 0 or 1 for each paint.
 
 The paint hides an object with ``hide_viewport`` and ``hide_render``. What the user had set there is
 kept in ``starbreaker_paint_user_hidden`` ([viewport, render]) until a paint shows the object again.
 With no such record the user hid nothing, which is also what the exporter means. The eye icon
 (``hide_set``) belongs to the user: a swap never touches it.
+
+Two modifiers of an object follow its materials, so a swap sets them again: the one that takes out
+the NoDraw faces and the one that moves the glass panes apart (WOR-3495, WOR-3667). So does the
+emission sampling of the glows (``emission_gate.sync_emission_sampling``).
 
 Any part of a table makes the package a table package: a broken one is an error, never a reason to
 go back to the material builder.
@@ -35,6 +47,7 @@ import bpy
 
 from .constants import (
     PROP_ACTIVE_PAINT,
+    PROP_DECAL_FOREIGN_HOST_SLOTS,
     PROP_PACKAGE_ROOT,
     PROP_PAINT_HIDDEN,
     PROP_PAINT_REGISTRY,
@@ -42,10 +55,15 @@ from .constants import (
     PROP_PAINT_USER_HIDDEN,
     PROP_PAINTS,
     PROP_PALETTE_ID,
+    PROP_TRANSLATION_REPORT,
 )
+from .lighting_mode import sync_game_match_flag
+from .material_handoff import is_finished_material, with_paint_counts
+from .source_mesh import has_source, put_back_sources
 
 PAINT_TABLE_SCHEMA = 1
 EMPTY_SLOT = -1
+ADD_ON_BUILDS = -2
 
 
 class PaintTableError(RuntimeError):
@@ -60,6 +78,7 @@ class Paint(NamedTuple):
     id: str
     name: str
     authored: bool
+    counts: dict[str, Any] | None = None
 
 
 class _Part(NamedTuple):
@@ -133,23 +152,84 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     target = next((number for number, paint in enumerate(table.paints) if paint.id == paint_id), None)
     if target is None:
         raise RuntimeError(f"This package has no paint {paint_id!r}")
+    objects = _own_objects(package_root)
+    to_build = [part.obj for part in table.parts if part.slots is not None and ADD_ON_BUILDS in part.slots[target]]
+    builder = None
+    if to_build or any(map(has_source, objects)) or any(_changed_by_the_load(part, table) for part in table.parts):
+        from .paint_build import PaintBuilder
+
+        builder = PaintBuilder(context, package_root)  # before the first change: it needs the package files
+    in_table = {material.as_pointer() for material in table.registry.values()}
     changes = _Changes()
+    changed: list[Any] = []
+    replaced: list[Any] = []
     slots = 0
     try:
+        if builder is not None:
+            replaced = put_back_sources(changes, objects)
         for part in table.parts:
             if part.slots is not None:
-                for slot, number in zip(part.obj.material_slots, part.slots[target]):
-                    slots += changes.set_attribute(slot, "material", table.registry.get(number))
+                before = slots
+                for index, number in enumerate(part.slots[target]):
+                    material = part.obj.material_slots[index].material
+                    if number != ADD_ON_BUILDS:
+                        slots += changes.set_slot(part.obj, index, table.registry.get(number))
+                    elif material is not None and (material.as_pointer() in in_table or is_finished_material(material)):
+                        changes.set_slot(part.obj, index, None)  # else the builder keeps it, in the old paint
+                    else:
+                        changes.remember_slot(part.obj, index)
+                if slots != before:
+                    changed.append(part.obj)
             if part.hidden is not None:
                 _set_hidden(changes, part.obj, part.hidden[table.active], part.hidden[target])
         if package_root.get(PROP_PALETTE_ID) == table.paints[table.active].id:
             changes.set_property(package_root, PROP_PALETTE_ID, paint_id)
+        if builder is not None:
+            slots += builder.build(changes, table.paints[target], [p.obj for p in table.parts if p.slots is not None], to_build)
+        _sync_face_modifiers(changed)
+        _count_paint(changes, package_root, table.paints[table.active].counts, table.paints[target].counts)
         changes.set_property(package_root, PROP_ACTIVE_PAINT, paint_id)
     except BaseException:
         changes.put_back()
+        _sync_face_modifiers([*changed, *to_build])
         raise
+    if builder is not None:
+        builder.finish()
+    else:
+        sync_game_match_flag(context)  # a glow is a mesh light by the faces that show it: a hidden paint had none
+    for mesh in replaced:
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
     context.view_layer.update()
     return slots
+
+
+def _count_paint(changes: _Changes, package_root: Any, old: dict[str, Any] | None, new: dict[str, Any] | None) -> None:
+    report = package_root.get(PROP_TRANSLATION_REPORT)
+    if report and old and new:
+        report = with_paint_counts(json.loads(report), old, new)
+        changes.set_property(package_root, PROP_TRANSLATION_REPORT, json.dumps(report, sort_keys=True))
+
+
+def _changed_by_the_load(part: _Part, table: _Table) -> bool:
+    """True when ``part`` has a slot that the exporter did not write, or one that does not show the
+    material of the table for the paint of now."""
+    if part.slots is None:
+        return False
+    row, shown = part.slots[table.active], part.obj.material_slots
+    return len(shown) > len(row) or any(
+        number != ADD_ON_BUILDS and slot.material != table.registry.get(number) for slot, number in zip(shown, row))
+
+
+def _sync_face_modifiers(objects: Iterable[Any]) -> None:
+    """The faces that leave the mesh and the ones that move, for the materials in the slots now."""
+    from .importer.glass_panes import separate_glass_panes
+    from .importer.nodraw_faces import hide_nodraw_faces
+
+    for obj in objects:
+        if obj.type == "MESH":
+            hide_nodraw_faces(obj)
+            separate_glass_panes(obj)
 
 
 class _Changes:
@@ -157,6 +237,9 @@ class _Changes:
 
     def __init__(self) -> None:
         self._undo: list[Any] = []
+
+    def on_undo(self, undo: Any) -> None:
+        self._undo.append(undo)
 
     def set_attribute(self, owner: Any, name: str, value: Any) -> bool:
         old = getattr(owner, name)
@@ -166,14 +249,34 @@ class _Changes:
         setattr(owner, name, value)
         return True
 
+    def set_slot(self, obj: Any, index: int, material: Any) -> bool:
+        if obj.material_slots[index].material == material:
+            return False
+        self.remember_slot(obj, index)
+        obj.material_slots[index].material = material
+        return True
+
+    def remember_slot(self, obj: Any, index: int) -> None:
+        """Something else sets the slot. By index: a new slot moves the others in memory."""
+        old = obj.material_slots[index].material
+        self._undo.append(lambda: setattr(obj.material_slots[index], "material", old))
+
     def set_property(self, owner: Any, name: str, value: Any) -> None:
         """``None`` removes the property."""
-        old = owner.get(name)
-        old = list(old) if hasattr(old, "__len__") and not isinstance(old, str) else old
-        if old == value:
+        if self._value(owner, name) == value:
             return
-        self._undo.append(lambda: self._write(owner, name, old))
+        self.remember_property(owner, name)
         self._write(owner, name, value)
+
+    def remember_property(self, owner: Any, name: str) -> None:
+        """Something else sets the property."""
+        old = self._value(owner, name)
+        self._undo.append(lambda: self._write(owner, name, old))
+
+    @staticmethod
+    def _value(owner: Any, name: str) -> Any:
+        value = owner.get(name)
+        return list(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
 
     @staticmethod
     def _write(owner: Any, name: str, value: Any) -> None:
@@ -220,7 +323,7 @@ def _header(package_root: Any) -> tuple[list[Paint], int, int]:
     if schema != PAINT_TABLE_SCHEMA:
         raise PaintTableError(f"this add-on cannot read version {schema!r} of it")
     try:
-        paints = [Paint(entry["id"], entry["name"], entry["authored"]) for entry in raw["paints"]]
+        paints = [Paint(entry["id"], entry["name"], entry["authored"], entry.get("counts")) for entry in raw["paints"]]
         counts = raw["objects"], raw["slots"]
     except (TypeError, KeyError):
         raise PaintTableError("its paint list is not complete") from None
@@ -278,13 +381,14 @@ def _part(obj: Any, paint_count: int, registry: dict[int, Any]) -> _Part | None:
         if names - set(wanted):
             raise PaintTableError(f"{obj.name!r} has a row for a paint that is not in the list")
         slots = [_numbers(obj, name) for name in wanted]
+        added = set(obj.data.get(PROP_DECAL_FOREIGN_HOST_SLOTS, ())) if obj.type == "MESH" else set()
         for row in slots:
-            if len(row) != len(obj.material_slots):
+            if set(range(len(obj.material_slots))) - added != set(range(len(row))):
                 raise PaintTableError(f"{obj.name!r} has {len(obj.material_slots)} slots, but a row of {len(row)}")
             for number in row:
-                if number != EMPTY_SLOT and number not in registry:
+                if number not in (EMPTY_SLOT, ADD_ON_BUILDS) and number not in registry:
                     raise PaintTableError(f"{obj.name!r} needs material number {number}, which is missing")
-        if any(slot.link != "OBJECT" for slot in obj.material_slots):
+        if any(slot.link != "OBJECT" for slot in obj.material_slots[:len(slots[0])]):
             raise PaintTableError(f"a slot of {obj.name!r} belongs to the shared mesh, not to the object")
     if has_hidden:
         hidden = _numbers(obj, PROP_PAINT_HIDDEN)

@@ -988,12 +988,33 @@ def infer_export_root(scene_path: Path, package_dir: str) -> Path:
 
 
 @dataclass(frozen=True)
+class PaintPartRecord:
+    """The attached parts of the ship that share one file and one palette in a paint."""
+    #: Indices in ``children`` of scene.json.
+    children: tuple[int, ...]
+    #: ``None``: the parts keep their file from scene.json.
+    material_sidecar: str | None
+    #: ``None``: the parts draw with the ``DefaultPalette`` of their file.
+    palette_id: str | None
+
+    @classmethod
+    def from_value(cls, value: Any) -> PaintPartRecord:
+        data = _as_dict(value)
+        return cls(
+            children=tuple(child for child in data.get("children") or () if type(child) is int),
+            material_sidecar=_normalize_relative_path(_as_str(data.get("material_sidecar"))),
+            palette_id=_as_str(data.get("palette_id")) or None,
+        )
+
+
+@dataclass(frozen=True)
 class PaintVariantRecord:
     """One paint cosmetic variant exported from a SubGeometry entry."""
     palette_id: str
     exterior_material_sidecar: str | None
     subgeometry_tag: str | None = None
     display_name: str | None = None
+    parts: tuple[PaintPartRecord, ...] = ()
 
     @classmethod
     def from_value(cls, value: Any) -> PaintVariantRecord | None:
@@ -1006,6 +1027,7 @@ class PaintVariantRecord:
             exterior_material_sidecar=_normalize_relative_path(_as_str(data.get("exterior_material_sidecar"))),
             subgeometry_tag=_as_str(data.get("subgeometry_tag")),
             display_name=_as_str(data.get("display_name")),
+            parts=tuple(PaintPartRecord.from_value(part) for part in data.get("parts") or ()),
         )
 
 

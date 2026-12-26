@@ -197,6 +197,25 @@ fn a_relief_on_a_glow_has_the_sampling_of_its_own_faces() {
     }
 }
 
+/// The other paint has a glow of its own, which no slot shows: the add-on samples it at a paint change.
+#[test]
+fn a_glow_of_another_paint_is_not_judged_by_the_faces_that_it_does_not_have() {
+    const PAINTED: &str = "Data/Objects/seat_red.materials.json";
+    let bytes = glowing_panel(0.1, |files| {
+        let hull = json!({"palette_id": null, "mesh_asset": "Data/Objects/hull.blend"});
+        files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
+        let red = json!({"palette_id": "palette/red", "display_name": null, "equipped": false, "exterior_material_sidecar": PAINTED, "parts": []});
+        files.extend([
+            file("Packages/Seat/scene.json", json!({"root_entity": hull}).to_string()),
+            file("Packages/Seat/paints.json", json!({"version": 1, "paint_variants": [red]}).to_string()),
+            file(PAINTED, json!({"normalized_export_relative_path": PAINTED, "submaterials": [record("red leather", 1)]}).to_string()),
+        ]);
+    });
+    assert_eq!(super::tests_scene_materials::finished(&bytes), ["seat:leather", "seat:red leather"]);
+    assert_eq!(number(&bytes, "emission_sampling"), None);
+    assert_eq!(passes(&bytes), every_pass());
+}
+
 #[test]
 fn a_glow_that_cannot_be_read_leaves_the_game_match_pass_open() {
     let replace = |path: &'static str, bytes: Vec<u8>| {

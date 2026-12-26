@@ -43,6 +43,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   sockets of a group that you found by name, call `tree_to_rebuild` (or `graph_emit.stale_tree`). A group
   that a table uses gets the name `<name>.001` and you make a new one. So compare the name of a group that
   a material uses with `group_base_name`, never with the bare name.
+  A slot with the number -2 is one that the exporter could not finish (a decal, today): `runtime/paint_build.py`
+  builds only those slots at a swap, with the look from `paints.json` (`parts`) and `starbreaker_scene_child`. A swap also
+  sets the NoDraw and the glass pane modifiers again.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.

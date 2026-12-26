@@ -13,6 +13,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import bpy
@@ -23,9 +24,11 @@ import material_handoff_blender_probe as ship  # noqa: E402
 import paint_table_from_addon as maker  # noqa: E402
 import starbreaker_addon  # noqa: E402
 from starbreaker_addon import ui  # noqa: E402
-from starbreaker_addon.manifest import PackageBundle  # noqa: E402
-from starbreaker_addon.runtime import package_ops, paint_table  # noqa: E402
+from starbreaker_addon.manifest import PackageBundle, PaintVariantRecord  # noqa: E402
+from starbreaker_addon.runtime import material_handoff, package_ops, paint_table, source_mesh  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
+from starbreaker_addon.runtime.paint_build import object_look  # noqa: E402
 
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 TABLE = FOLDER / "export/Packages/ship/table.blend"
@@ -106,6 +109,15 @@ class SwapTests(Case):
                 self.assertEqual(state(self.root)["materials"], materials, "a swap changes no material")
         self.assertEqual(state(self.root), start)
         self.assertEqual(self.swap("authored"), 0)
+
+    def test_a_glow_of_the_paint_gets_its_emission_sampling(self) -> None:
+        # The lighting mode was changed while the paint was hidden: its glow had no faces, so it was off.
+        glows = [self.root[REGISTRY][str(number)] for number in self.mesh[f"{ROW}1"]]
+        for glow in glows:
+            glow.node_tree.nodes.new("ShaderNodeMath").label = GATE_LABEL
+            glow.cycles.emission_sampling = "NONE"
+        self.swap("variant")
+        self.assertEqual([glow.cycles.emission_sampling for glow in glows], ["AUTO"] * 2)
 
     def test_a_swap_needs_no_package_folder(self) -> None:
         self.root["starbreaker_scene_path"] = "/nowhere/scene.json"
@@ -227,6 +239,19 @@ class SwapTests(Case):
         self.assertEqual(self.swap("variant"), 4)
         self.assertEqual(self.colours(copy), [COLOURS["variant"]] * 2)
 
+    def test_the_translation_report_counts_the_paint_that_shows(self) -> None:
+        header = json.loads(self.root[PAINTS])
+        for paint, counts in zip(header["paints"], ((5, {}), (4, {"retired": 2}), (7, {}))):
+            paint["counts"] = {"translated": counts[0], "missing_data": counts[1]}
+        self.root[PAINTS] = json.dumps(header)
+        # The load built two more materials.
+        start = {"translated": 7, "fallbacks": [], "missing_data": {"file": 1}, "missing_data_examples": {"file": "a"}}
+        self.root["starbreaker_translation_report"] = json.dumps(start, sort_keys=True)
+        ids = [paint["id"] for paint in header["paints"]]
+        for paint, translated, missing in ((ids[1], 6, {"file": 1, "retired": 2}), (ids[2], 9, {"file": 1}), (ids[0], 7, {"file": 1})):
+            self.swap(paint)
+            self.assertEqual(json.loads(self.root["starbreaker_translation_report"]), {**start, "translated": translated, "missing_data": missing})
+
     def test_palette_and_livery_are_refused(self) -> None:
         before = state(self.root)
         for change in (package_ops.apply_palette_to_package_root, package_ops.apply_livery_to_package_root):
@@ -289,6 +314,247 @@ class OperatorTests(Case):
         self.assertEqual(look(), start, "one undo step puts everything back")
         bpy.ops.ed.redo()
         self.assertEqual(look(), swapped)
+
+
+class UnfinishedCase(Case):
+    """The exporter could not finish the second slot: its number is -2 in each paint."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for number in range(3):
+            self.mesh[ROW + str(number)] = [self.mesh[ROW + str(number)][0], paint_table.ADD_ON_BUILDS]
+        self.mesh["starbreaker_scene_child"] = -1
+        # What the load leaves there: the add-on's own material, not one of the table.
+        own = self.mesh.material_slots[1].material.copy()
+        own.pop(ship.WRITER, None)
+        self.mesh.material_slots[1].material = own
+
+
+class UnfinishedSlotTests(UnfinishedCase):
+    def test_only_that_slot_is_built_in_each_paint_and_back(self) -> None:
+        table = {m.name: maker.digest(m) for m in self.root[REGISTRY].values()}
+        real, built = PackageImporter._build_managed_material, []
+
+        def build(importer, material, *args, **kwargs):
+            built.append(material.name)
+            return real(importer, material, *args, **kwargs)
+
+        sidecars = {"authored": "Data/ship.materials.json", "variant": "Data/paint.materials.json", "other": "Data/ship.materials.json"}
+        with mock.patch.object(PackageImporter, "_build_managed_material", build):
+            for paint in ("variant", "other", "authored"):
+                with self.subTest(paint=paint):
+                    self.swap(paint)
+                    self.assertEqual(self.colours(), [COLOURS[paint]] * 2)
+                    first = self.mesh.material_slots[0].material
+                    self.assertEqual(first, self.root[REGISTRY][str(self.mesh[ROW + str(list(COLOURS).index(paint))][0])])
+                    self.assertEqual(self.mesh[ship.SIDECAR], sidecars[paint])
+                    self.assertEqual({m.name: maker.digest(m) for m in self.root[REGISTRY].values()}, table)
+        self.assertFalse(set(built) & set(table), "a material of the table was built again")
+
+    def test_a_finished_decal_of_the_old_paint_does_not_stay(self) -> None:
+        """The exporter finished it, but the add-on found no colour of a host for it."""
+        self.mesh.material_slots[1].material[ship.WRITER] = "exporter:1"
+        self.assertTrue(material_handoff.is_finished_material(self.mesh.material_slots[1].material))
+        for paint in ("variant", "authored"):
+            self.swap(paint)
+            self.assertEqual(self.colours(), [COLOURS[paint]] * 2)
+
+    def test_without_the_package_folder_nothing_changes(self) -> None:
+        self.root["starbreaker_scene_path"] = "/nowhere/scene.json"
+        before = state(self.root)
+        with self.assertRaisesRegex(RuntimeError, "needs the files of the package.*Nothing was changed"):
+            self.swap("variant")
+        self.assertEqual(state(self.root), before)
+
+    def add_slot(self, material) -> None:
+        """As the foreign-host pass does (``relief_pom_host_foreign._slot_for``)."""
+        self.mesh.data.materials.append(material)
+        self.mesh.data["starbreaker_decal_foreign_host_slots"] = [2]
+
+    def test_a_slot_that_the_load_added_is_no_damage_and_its_pass_runs_again(self) -> None:
+        self.add_slot(self.mesh.material_slots[1].material.copy())
+        with mock.patch.object(PackageImporter, "apply_relief_pom_foreign_hosts") as bind:
+            for number, paint in enumerate(("variant", "authored"), 1):
+                self.swap(paint)
+                self.assertEqual(self.colours()[:2], [COLOURS[paint]] * 2)
+                self.assertEqual(bind.call_count, number)
+
+    def test_a_table_slot_that_a_pass_changed_runs_the_passes_again(self) -> None:
+        for number in range(3):  # each slot is finished
+            self.mesh[ROW + str(number)] = [self.mesh[ROW + str(number)][0]] * 2
+        self.mesh.material_slots[0].material = self.mesh.material_slots[0].material.copy()
+        with mock.patch.object(PackageImporter, "apply_raised_sheet_shadows") as sheets:
+            self.swap("variant")
+        self.assertEqual(sheets.call_count, 1)
+
+    def test_an_added_slot_that_no_pass_recorded_is_damage(self) -> None:
+        self.mesh.data.materials.append(None)
+        with self.assertRaisesRegex(paint_table.PaintTableError, "has 3 slots, but a row of 2"):
+            self.swap("variant")
+
+    def test_the_host_colour_of_the_decals_follows_the_paint(self) -> None:
+        """The load stores it on each object, and a build reads the stored one first. ``child`` has no
+        surface of its own and takes the one of its parent; the swap builds none of its slots."""
+        def derive(_importer, obj, _submaterials):
+            if obj == child:
+                return None, None
+            return (None, (0.5, 0.25, 0.75)) if obj[ship.SIDECAR] == "Data/paint.materials.json" else ("primary", None)
+
+        def routes() -> list:
+            return [(o.get(CHANNEL), o.get(RGB) and list(o[RGB])) for o in (self.mesh, child)]
+
+        CHANNEL, RGB = "starbreaker_decal_host_channel", "starbreaker_decal_host_rgb"
+        child = self.mesh.copy()
+        self.root.users_collection[0].objects.link(child)
+        child.parent = self.mesh
+        for number in range(3):
+            child[ROW + str(number)] = [child[ROW + str(number)][0]] * 2
+        for obj in (self.mesh, child):
+            obj[CHANNEL] = "primary"
+        with mock.patch.object(PackageImporter, "_derive_decal_host_route_from_submaterials", derive):
+            for paint, route in (("variant", (None, [0.5, 0.25, 0.75])), ("other", ("primary", None)), ("authored", ("primary", None))):
+                self.swap(paint)
+                self.assertEqual(routes(), [route] * 2, paint)
+            with mock.patch.object(PackageImporter, "rebuild_object_materials", side_effect=RuntimeError("synthetic")):
+                with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                    self.swap("variant")
+            self.assertEqual(routes(), [("primary", None)] * 2, "a failed swap puts it back")
+
+    def test_a_failed_build_puts_the_old_paint_back(self) -> None:
+        before = state(self.root)
+        properties = [self.mesh.get(name) for name in (ship.SIDECAR, "starbreaker_palette_id")]
+        with mock.patch.object(PackageImporter, "rebuild_object_materials", side_effect=RuntimeError("synthetic")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                self.swap("variant")
+        after = state(self.root)
+        self.assertEqual((after["slots"], after["root"]), (before["slots"], before["root"]))
+        self.assertEqual([self.mesh.get(name) for name in (ship.SIDECAR, "starbreaker_palette_id")], properties)
+
+
+class SourceMeshTests(UnfinishedCase):
+    """A pass that cuts faces and adds a slot starts from the mesh of the exporter in each swap."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(PackageImporter, "apply_relief_pom_foreign_hosts", self.run_pass)
+        patch.start()
+        self.addCleanup(patch.stop)
+        _name, self.points, self.count = self.look()
+        self.run_pass(self.root)
+        self.name = self.mesh.data.name
+
+    def run_pass(self, root) -> int:
+        """As the foreign-host pass: one more slot for each run, and a changed point."""
+        objects = [obj for obj in root.children_recursive if obj.type == "MESH"]
+        source_mesh.forget_edited(objects)
+        mesh = source_mesh.own_mesh(self.mesh)
+        mesh.materials.append(self.mesh.material_slots[1].material.copy())
+        added = list(mesh.get("starbreaker_decal_foreign_host_slots", []))
+        mesh["starbreaker_decal_foreign_host_slots"] = [*added, len(mesh.materials) - 1]
+        mesh.vertices[0].co.x += 1.0
+        source_mesh.record_shapes(objects)
+        return 1
+
+    def look(self) -> tuple:
+        mesh = self.mesh.data
+        return mesh.name, [tuple(v.co) for v in mesh.vertices], len(self.mesh.material_slots)
+
+    def once(self) -> tuple:
+        return self.name, [(self.points[0][0] + 1.0, *self.points[0][1:]), *self.points[1:]], self.count + 1
+
+    def test_each_swap_gives_the_mesh_of_a_load(self) -> None:
+        self.assertEqual(self.look(), self.once())
+        count = len(bpy.data.meshes)
+        for paint in ("variant", "other", "authored"):
+            self.swap(paint)
+            self.assertEqual(self.look(), self.once())
+            self.assertEqual(self.colours()[:2], [COLOURS[paint]] * 2)
+            self.assertEqual(len(bpy.data.meshes), count, "a replaced mesh stays in the file")
+
+    def test_an_edit_of_the_user_is_never_lost(self) -> None:
+        self.mesh.data.vertices[1].co.z = 7.0
+        for number, paint in enumerate(("variant", "other", "authored"), 1):
+            self.swap(paint)
+            self.mesh.data.vertices[1 + number].co.z = 7.0
+            self.assertEqual([v.co.z for v in self.mesh.data.vertices][1:2 + number], [7.0] * (1 + number))
+
+    def test_a_failed_swap_puts_the_changed_mesh_back(self) -> None:
+        before, mesh, count = self.look(), self.mesh.data, len(bpy.data.meshes)
+        with mock.patch.object(PackageImporter, "rebuild_object_materials", side_effect=RuntimeError("synthetic")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                self.swap("variant")
+        self.assertEqual((self.look(), self.mesh.data, len(bpy.data.meshes)), (before, mesh, count))
+
+    def test_a_package_with_no_table_keeps_no_source(self) -> None:
+        for name in (PAINTS, REGISTRY, ACTIVE):
+            del self.root[name]
+        del self.mesh.data["starbreaker_source_mesh"]
+        mesh = source_mesh.own_mesh(self.mesh)
+        self.assertEqual((mesh, mesh.get("starbreaker_source_mesh")), (self.mesh.data, None))
+
+
+class PaintPartsTests(unittest.TestCase):
+    """The look of an object in a paint, from ``parts`` of paints.json."""
+
+    def setUp(self) -> None:
+        record = PaintVariantRecord.from_value({
+            "palette_id": "palette/red", "exterior_material_sidecar": "Data/red.materials.json",
+            "parts": [
+                {"children": [0, 2], "material_sidecar": None, "palette_id": "palette/red"},
+                {"children": [1], "material_sidecar": "Data/part_red.materials.json", "palette_id": None},
+            ]})
+        attributes = [{"name": "DefaultPalette", "value": "Libs/Palettes/Part_Default"}]
+        sidecar = SimpleNamespace(raw={"authored_material_set": {"attributes": attributes}})
+        self.package = SimpleNamespace(
+            paints={"palette/red": record}, palettes={"palette/red": object()},
+            load_material_sidecar=lambda path: sidecar if path == "Data/part_red.materials.json" else None)
+
+    def look(self, child: int | None, palette: str | None = None, authored: bool = False) -> tuple:
+        instance = {"entity_name": "part", "mesh_asset": "Data/part.blend", "material_sidecar": "Data/own.materials.json", "palette_id": palette}
+        obj = {"starbreaker_instance_json": json.dumps(instance), "starbreaker_scene_child": child}
+        return tuple(object_look(self.package, paint_table.Paint("palette/red", "Red", authored), obj))
+
+    def test_the_hull_and_the_parts_of_the_paint(self) -> None:
+        self.assertEqual(self.look(-1), ("Data/red.materials.json", "palette/red"))
+        self.assertEqual(self.look(2), ("Data/own.materials.json", "palette/red"))
+        self.assertEqual(self.look(1), ("Data/part_red.materials.json", "palette/part_default"))
+
+    def test_every_other_object_looks_as_in_the_scene(self) -> None:
+        for child in (3, None):
+            self.assertEqual(self.look(child, "palette/cabin"), ("Data/own.materials.json", "palette/cabin"))
+        self.assertEqual(self.look(-1, authored=True), ("Data/own.materials.json", None))
+
+    def test_a_paint_with_no_palette_record_names_none(self) -> None:
+        self.package.palettes.clear()
+        self.assertEqual(self.look(-1), ("Data/red.materials.json", None))
+
+
+class FaceModifierTests(Case):
+    """The NoDraw faces and the glass panes follow the paint (WOR-3495, WOR-3667)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.no_builder()
+
+    def modifiers(self) -> dict:
+        return {m.name: m.node_group.name.rsplit(" ", 1)[1] for m in self.mesh.modifiers if m.type == "NODES" and m.node_group}
+
+    def test_a_paint_with_other_nodraw_and_glass_slots_and_back(self) -> None:
+        names = ("StarBreaker NoDraw Faces", "StarBreaker Glass Panes")
+        rows = [list(self.mesh[ROW + str(number)]) for number in range(3)]
+        registry = self.root[REGISTRY]
+        nodraw, glass = registry[str(rows[1][1])], registry[str(rows[2][0])]
+        nodraw["starbreaker_template_key"] = "nodraw"
+        glass["starbreaker_shader_family"] = "GlassPBR"
+        glass["starbreaker_submaterial_json"] = json.dumps({"alpha_config": {"cull_back": True}})
+        faces = lambda: len(self.mesh.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.polygons)  # noqa: E731
+        whole = faces()
+        for paint, wanted, left in (("variant", {names[0]: "1"}, whole // 2), ("other", {names[1]: "0"}, whole),
+                                    ("variant", {names[0]: "1"}, whole // 2), ("authored", {}, whole)):
+            with self.subTest(paint=paint):
+                self.swap(paint)
+                self.assertEqual({k: v for k, v in self.modifiers().items() if k in names}, wanted)
+                self.assertEqual(faces(), left)
 
 
 class LoadTests(Case):

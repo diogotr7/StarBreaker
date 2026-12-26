@@ -229,6 +229,17 @@ def _ready(package_root: Any) -> dict[str, Any] | None:
 # -- the report ----------------------------------------------------------------------
 
 
+def with_paint_counts(report: dict[str, Any], old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """``report`` after a swap from a paint with the ``old`` counts of the exporter to one with the ``new``."""
+    causes = {*report["missing_data"], *old["missing_data"], *new["missing_data"]}
+    missing = {cause: report["missing_data"].get(cause, 0) - old["missing_data"].get(cause, 0) + new["missing_data"].get(cause, 0)
+               for cause in sorted(causes)}
+    missing = {cause: count for cause, count in missing.items() if count}
+    examples = {cause: text for cause, text in report["missing_data_examples"].items() if cause in missing}
+    return {**report, "translated": report["translated"] - old["translated"] + new["translated"],
+            "missing_data": missing, "missing_data_examples": examples}
+
+
 def with_exporter_report(exporter: dict[str, Any] | None, built: dict[str, Any]) -> dict[str, Any]:
     """The translation report of the kept materials (the exporter's) and of the ones built now."""
     if not exporter:

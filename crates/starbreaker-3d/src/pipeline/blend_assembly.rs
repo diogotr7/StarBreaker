@@ -4188,6 +4188,13 @@ fn create_scene_blend_and_materials(
         .as_ref()
         .map(|package| scene_materials::SceneMaterials::plan(&mut ptrs, package, mesh_instances_input))
         .unwrap_or_default();
+    // Before the other paints: no slot shows their glows yet. The add-on samples them at a paint change.
+    let glows_sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
+    let paint_table = package
+        .as_ref()
+        .map(|package| paint_table::PaintTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
+        .unwrap_or_default();
+    let scene_places = package.as_ref().map(|package| paint_table::scene_places(&package.scene)).unwrap_or_default();
     // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
@@ -4203,6 +4210,21 @@ fn create_scene_blend_and_materials(
         });
         slot_material_ptrs.push(slots.collect());
     }
+    // The materials of the paints that the ship does not have in the export.
+    for name in paint_table.materials() {
+        scene_material_blocks.entry(name.clone()).or_insert_with(|| {
+            let material_ptr = ptrs.alloc();
+            scene_material_order.push((material_ptr, name.clone()));
+            material_ptr
+        });
+    }
+    let mesh_object_properties = |idx: usize| {
+        let instance = &mesh_instances_input[idx];
+        let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);
+        properties.extend(paint_table::place_property(&scene_places, instance));
+        properties.extend(paint_table.object_properties(idx));
+        properties
+    };
     let base_ptr = ptrs.alloc();
     let root_collection_ptr = ptrs.alloc();
     let root_collection_object_ptr = ptrs.alloc();
@@ -4354,7 +4376,7 @@ fn create_scene_blend_and_materials(
         let local_object_ptr = preallocated_local_object_ptrs[idx];
         let local_object_mat_ptr = ptrs.alloc();
         let local_object_matbits_ptr = ptrs.alloc();
-        let local_object_idprops = allocate_idprop_blocks(&mut ptrs, local_mesh_properties(package_name, instance, hull_decal_lift));
+        let local_object_idprops = allocate_idprop_blocks(&mut ptrs, mesh_object_properties(idx));
         parts.place(instance, anchor_ptr);
         let node_of_part = |id: usize, name: &str| {
             source_node_ptrs_by_scene_instance
@@ -4527,8 +4549,7 @@ fn create_scene_blend_and_materials(
         modifiers.skin_medium = skin_media.modifier(entry);
         if let Some(host) = skin_media.host_of(entry) {
             let (_, _, _, idx, idprops, _, _) = &mut local_mesh_object_entries[entry];
-            let instance = &mesh_instances_input[*idx];
-            let mut props = local_mesh_properties(package_name, instance, hull_decal_lift);
+            let mut props = mesh_object_properties(*idx);
             props.push((skin_media::HOST_PROPERTY.to_string(), IdPropValue::String(host.to_string())));
             *idprops = allocate_idprop_blocks(&mut ptrs, props);
         }
@@ -4587,11 +4608,11 @@ fn create_scene_blend_and_materials(
     let world = package.as_ref().map(|package| scene_world::SceneWorld::plan(&mut ptrs, package));
     let mut root_properties = package_root_properties(package_name);
     if let Some(world) = &world {
-        let sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
-        let sampled = sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        let sampled = glows_sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
         root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled));
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
+    root_properties.extend(paint_table.root_properties(&scene_material_order)?);
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
 
     // Allocate pointers for light instances
@@ -5437,6 +5458,7 @@ mod decal_rules;
 mod material_source;
 mod material_template;
 mod package_files;
+mod paint_table;
 mod relief_hosts;
 mod scene_materials;
 mod scene_palettes;
@@ -5446,6 +5468,8 @@ mod glow_sampling;
 mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;
+#[cfg(test)]
+mod tests_paint_table;
 #[cfg(test)]
 mod tests_item_materials;
 #[cfg(test)]

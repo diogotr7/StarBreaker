@@ -1486,6 +1486,7 @@ pub(crate) fn write_decomposed_export(
             "subgeometry_tag": variant.subgeometry_tag,
             "palette_id": palette_id,
             "display_name": variant.display_name,
+            "equipped": variant.is_equipped,
             "exterior_material_sidecar": hull_sidecar,
             "parts": rows
                 .into_iter()
@@ -8605,6 +8606,7 @@ mod tests {
             material_path: None,
             materials: None,
             parts: Vec::new(),
+            is_equipped: false,
         };
 
         let palette_id = register_paint_variant_palette(&mut records, &variant)

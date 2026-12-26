@@ -639,7 +639,7 @@ graph operations, mesh attributes, paint colours and the picture of a screen, al
 surface that the game does not draw (NoDraw); and a record with `missing_data` and no graph.
 Not yet: a screen whose UI only another object with the same mesh has.
 A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
-mode changes.
+mode or the paint changes. A material that only another paint shows has no such setting yet (WOR-3853).
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
@@ -660,7 +660,7 @@ cases in `crates/starbreaker-3d/tests/fixtures/palette_resolution.json` test bot
 The colours of a palette are in one node group, `StarBreaker Palette <package> <scope>`, which all materials of
 that palette read. The scope is in `starbreaker_palette_scope_map` on the package root, by palette ID.
 `starbreaker_palette_signature` on the group is `palette_group_v<n>:<SHA-256 of the palette record>`; the add-on
-makes the group again when it differs. A paint change builds all slots in the add-on.
+makes the group again when it differs. A paint change sets the slots from the table of paints below.
 
 The exporter also makes the scene content of closing passes of the add-on (WOR-3712, WOR-3846), and marks each
 finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volumes": 1, ...}`):
@@ -2047,6 +2047,8 @@ has no `paints.json`.
 - `palette_id`: `palette/` and the tag in lower case, without `Paint_`. It is in
   `palettes.json` when the entry or, failing that, the ship has a palette.
 - `display_name`: the localized name of the paint item, or `null`.
+- `equipped` (additive): `true` in the row of the paint that `scene.json` and `scene.blend` show. No row has
+  it when the ship wears its own look.
 - `exterior_material_sidecar`: the material file of the hull. `null` when the hull keeps
   the file of `scene.json`. A paint without a file of its own names the ship's own file
   here when the equipped paint brought another one to the scene.
@@ -2056,6 +2058,22 @@ has no `paints.json`.
   `palette_id`. `material_sidecar` `null`: the part keeps its file from `scene.json`.
   `palette_id` `null`: the part draws with the `DefaultPalette` of its file. A part that is
   in no row looks as in `scene.json`.
+
+### Paint Table
+
+`scene.blend` has the finished materials of every paint, and a table that names the material of each slot
+(`pipeline/blend_assembly/paint_table.rs`, WOR-3853). The add-on changes the paint with it; the format is in the module doc of
+`blender_addon/starbreaker_addon/runtime/paint_table.py`. All of it is additive:
+
+- On the package root: `starbreaker_paints`, `starbreaker_paint_registry` and `starbreaker_active_paint`. Paint 0 is the
+  look of the export. Its ID is the palette of the root entity, else the ID of the equipped row, else `as_exported`.
+- On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
+  that the exporter cannot finish, or a decal that takes the colour of its host: the add-on builds it at a paint change.
+  An object with no row looks the same in each paint.
+- On each object of the hull and of `children`: `starbreaker_scene_child`, its index in `children` of `scene.json`, or -1
+  for the hull.
+
+A package whose paints change no object has no table.
 
 ## Shader Graphs
 

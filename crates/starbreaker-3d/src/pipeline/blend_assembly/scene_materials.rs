@@ -14,7 +14,8 @@
 //! [`MaterialKey`] says which slots share a material. Its palette comes from the object and
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
 //! object (`scene_ui.rs`). The files of the export come from `package_files.rs`, and what a
-//! record gives from `material_source.rs`.
+//! record gives from `material_source.rs`. The other paints of the ship go through the same code
+//! (`paint_table.rs`).
 //!
 //! [`SceneMaterials::sample_glows`] gives each glow its emission sampling in the Realistic lighting
 //! mode (`glow_sampling.rs`). The add-on changes it when the mode changes (`sync_emission_sampling`).
@@ -36,6 +37,7 @@ use super::glow_sampling::{are_even, mesh_points, Glow, Points};
 use super::material_source::{shader, About, CardSource, Translation};
 use super::material_template::{is_active, template, Template};
 use super::package_files::{lacks_palette_decal, text, Package, ReadFiles};
+use super::paint_table::PaintLook;
 use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::LinkedMeshInstance;
@@ -167,6 +169,11 @@ pub(super) struct SceneMaterials {
 pub(super) struct PaintedSlots {
     /// The name of the finished material.
     pub(super) names: HashMap<(usize, usize), String>,
+    /// The number of the [`MaterialKey`]: slots with another number look different, also when the
+    /// add-on builds them.
+    pub(super) keys: HashMap<(usize, usize), usize>,
+    /// The slots with a finished decal that the add-on replaces with a copy in the colour of its host.
+    pub(super) host_tinted: HashSet<(usize, usize)>,
     /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
     plain: HashSet<(usize, usize)>,
     /// The decal slots whose material is not the last one: the add-on must still bind their host.
@@ -197,6 +204,8 @@ struct MaterialKey {
 
 /// What became of the slots of one [`MaterialKey`].
 struct Planned {
+    /// The place of its key in the order of planning.
+    number: usize,
     /// The name in the record, the family and the variant, for the log.
     about: String,
     /// The name of the material, or why the add-on builds it.
@@ -221,27 +230,53 @@ impl SceneMaterials {
     /// has in the export.
     pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> Self {
         let mut made = Self::default();
-        made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), package.palettes.equipped(), instances);
-        let mut lines: Vec<_> = made.planned.values().map(Planned::log_line).chain(made.bindings.log_lines()).collect();
-        lines.sort();
-        lines.iter().for_each(|line| log::debug!("[blend] {line}"));
+        made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), None, instances);
+        made.log_planned(0);
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());
         made
     }
 
-    /// The finished materials of the slots in one paint of the ship.
-    /// `paint` is its palette. `instances` are the objects in that paint: a paint change of the add-on
-    /// gives an exterior object another sidecar and palette, so the caller changes them first.
+    /// One line for each key from number `first` on, and for the decals since the last call.
+    fn log_planned(&mut self, first: usize) {
+        let mut lines: Vec<_> = self.planned.values().filter(|planned| planned.number >= first).map(Planned::log_line).collect();
+        lines.extend(std::mem::take(&mut self.bindings).log_lines());
+        lines.sort();
+        lines.iter().for_each(|line| log::debug!("[blend] {line}"));
+    }
+
+    /// The slots of the ship in the paint of the export.
+    pub(super) fn slots(&self) -> &PaintedSlots {
+        &self.slots
+    }
+
+    /// The slots of the ship in each of the `looks`, which are other paints of it.
+    pub(super) fn paint_all(
+        &mut self, ptrs: &mut PtrAlloc, package: &Package, looks: &[PaintLook], instances: &[LinkedMeshInstance],
+    ) -> Vec<PaintedSlots> {
+        let (first, mut read) = (self.planned.len(), ReadFiles::default());
+        let painted = looks.iter().map(|look| self.paint(ptrs, package, &mut read, Some(look), instances)).collect();
+        self.log_planned(first);
+        painted
+    }
+
+    /// The finished materials of the slots in one paint of the ship. `look`: `None` is the paint
+    /// that the ship has in the export.
     fn paint(
-        &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, paint: Option<&str>, instances: &[LinkedMeshInstance],
+        &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, look: Option<&PaintLook>, instances: &[LinkedMeshInstance],
     ) -> PaintedSlots {
         let placeholders: HashSet<&str> = instances.iter().flat_map(|i| &i.material_slots).map(|slot| &*slot.name).collect();
         let mut slots = PaintedSlots::default();
         let uis = ObjectUis::new(instances);
         for (instance_index, instance) in instances.iter().enumerate() {
-            let palette = package.palettes.resolve(instance.palette_id.as_deref(), paint);
+            let worn = (instance.material_sidecar.as_deref(), instance.palette_id.as_deref());
+            let (worn_sidecar, worn_palette) = look.and_then(|look| look.of(instance)).unwrap_or(worn);
+            let palette = match look.map(|look| look.palette.as_deref()) {
+                None => package.palettes.resolve(worn_palette, package.palettes.equipped()),
+                Some(None) => package.palettes.resolve_with_no_paint(worn_palette),
+                Some(paint) => package.palettes.resolve(worn_palette, paint),
+            };
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
-                let Some((path, source_id)) = instance.material_sidecar.as_deref().zip(slot.source_id) else {
+                let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {
                     log::debug!("[blend] the add-on builds slot {}: no record", slot.name);
                     continue;
                 };
@@ -261,10 +296,11 @@ impl SceneMaterials {
                         name
                     });
                     let is_plain = made.is_err() && read.scatters(package, path, source_id) == Some(false);
-                    self.planned.insert(key.clone(), Planned { about, made, is_plain, slots: 0 });
+                    self.planned.insert(key.clone(), Planned { number: self.planned.len(), about, made, is_plain, slots: 0 });
                 }
                 let planned = self.planned.get_mut(&key).expect("the key is in the map");
                 planned.slots += 1;
+                slots.keys.insert((instance_index, slot_index), planned.number);
                 match &planned.made {
                     Ok(name) => {
                         slots.names.insert((instance_index, slot_index), name.clone());
@@ -278,14 +314,6 @@ impl SceneMaterials {
         }
         self.bind_relief_hosts(ptrs, instances, &mut slots);
         slots
-    }
-
-    /// The slots of one more paint, for the tests.
-    #[cfg(test)]
-    pub(super) fn paint_again(
-        &mut self, ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance], paint: &str,
-    ) -> HashMap<(usize, usize), String> {
-        self.paint(ptrs, package, &mut ReadFiles::default(), Some(paint), instances).names
     }
 
     /// As the add-on's `_material_name`: the first material of a record has the name in the
@@ -429,9 +457,17 @@ impl SceneMaterials {
         self.materials.is_empty()
     }
 
+    /// The materials of the paint of the export: the add-on counts no hidden paint.
     pub(super) fn counts(&self) -> Counts {
+        self.counts_of(&self.slots)
+    }
+
+    /// The materials that the slots of one paint are made from. A decal counts, and its copy does not.
+    pub(super) fn counts_of(&self, slots: &PaintedSlots) -> Counts {
         let mut counts = Counts::default();
-        let mut materials: Vec<_> = self.materials.iter().collect();
+        let used: HashSet<usize> = slots.keys.values().copied().collect();
+        let names = self.planned.values().filter(|planned| used.contains(&planned.number)).filter_map(|planned| planned.made.as_ref().ok());
+        let mut materials: Vec<_> = names.map(|name| (name, &self.materials[name])).collect();
         materials.sort_by_key(|(name, _)| *name);
         for (_, material) in materials {
             match &material.counted {
