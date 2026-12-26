@@ -264,7 +264,10 @@ assets (`decomposed_physics.rs`):
   of that port's CHF slot (body skin tone, hair, brow and beard dye, the
   universal scalp's tint, the iris colour) and the customizer's flags, at
   `Characters/<name>/<file>.mtl`. Parts that share a `.mtl` (a hair and the
-  universal scalp) share one merged copy. The entry's
+  universal scalp) share one merged copy, also when the CHF has no values
+  for one of them. A `.mtl` that a `linked` port takes with an option of
+  `character.choices` gets the overrides of that port too, as in an export
+  with that option. The entry's
   `applies_to.mtl_path` names this path and `applies_to.submaterials` the
   submaterial indices that got the entry's overrides, in the order of its
   `submaterials` (the customizer's `submaterialsToEdit`); an entry that
@@ -2091,10 +2094,34 @@ has no `paints.json`.
 - On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
   that the exporter cannot finish, or a decal that takes the colour of its host: the add-on builds it at a paint change.
   An object with no row looks the same in each paint.
+- A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
+  the export in every paint: a part in no row, and each object of `interiors`. That holds too for an object with no
+  palette whose file has no `DefaultPalette`: it does not take the palette of the new paint. A copy of a relief decal
+  changes with its host.
 - On each object of the hull and of `children`: `starbreaker_scene_child`, its index in `children` of `scene.json`, or -1
   for the hull.
 
 A package whose paints change no object has no table.
+
+### Choice Table
+
+`scene.blend` of a character has the finished materials that each hair, beard and brow option gives the objects linked to it
+(`character.choices`, `linked`: the scalp takes the material file of the hair), and a table that names the material of each
+slot (`pipeline/blend_assembly/choice_table.rs`, WOR-3903). The object of an option has its own finished materials, so it is
+not in the table. All of it is additive:
+
+- On the package root `starbreaker_choice_materials`, a JSON text:
+  `{"schema": 1, "rows": [{"slot": "HairSelect", "option": "hair_10", "object": "m_universal_scalp", "row": 1}]}`. `slot`,
+  `option` and `object` (the `entity_name`) are the ones of `character.choices`. An option with more than one linked object has
+  one entry for each. The option of the export has entries too, so the way back is the same.
+- On the package root `starbreaker_choice_registry`: number as text -> pointer to a material. The pointers are users, so
+  Blender keeps the materials that no slot shows.
+- On each mesh of the object: `starbreaker_choice_slots_<row>`, the registry number of each slot, in slot order. Options with
+  the same materials share a row.
+
+An option with a slot that the exporter cannot finish has no entry: the add-on builds it from `material_from`. A character
+whose options change no linked object has no table: for example a package that has only the options of the file.
+A chosen option that has no `linked` (no hair) changes no material.
 
 ## Shader Graphs
 

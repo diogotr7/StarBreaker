@@ -47,6 +47,7 @@ import bpy
 
 from .constants import (
     PROP_ACTIVE_PAINT,
+    PROP_CHOICE_REGISTRY,
     PROP_DECAL_FOREIGN_HOST_SLOTS,
     PROP_PACKAGE_ROOT,
     PROP_PAINT_HIDDEN,
@@ -109,16 +110,17 @@ def active_paint_id(package_root: Any) -> str:
 
 
 def table_materials(objects: Iterable[Any]) -> frozenset[int]:
-    """The addresses of the finished materials in the registry of each package root in ``objects``.
+    """The addresses of the finished materials in the registries (the paints, the hair, beard and brow
+    options of a character) of each package root in ``objects``.
     No refresh builds, changes or removes one of these, whatever its slot or its version."""
     return frozenset(m.as_pointer() for m in _finished_materials(objects))
 
 
 def _finished_materials(objects: Iterable[Any]) -> Iterator[Any]:
     for obj in objects:
-        registry = obj.get(PROP_PAINT_REGISTRY)
-        if hasattr(registry, "values"):
-            yield from (m for m in registry.values() if _is_finished(m))
+        for registry in (obj.get(PROP_PAINT_REGISTRY), obj.get(PROP_CHOICE_REGISTRY)):
+            if hasattr(registry, "values"):
+                yield from (m for m in registry.values() if _is_finished(m))
 
 
 def table_uses_group(group: Any) -> bool:

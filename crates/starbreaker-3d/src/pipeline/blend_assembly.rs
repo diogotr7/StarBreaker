@@ -4194,6 +4194,10 @@ fn create_scene_blend_and_materials(
         .as_ref()
         .map(|package| paint_table::PaintTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
         .unwrap_or_default();
+    let choice_table = package
+        .as_ref()
+        .map(|package| choice_table::ChoiceTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
+        .unwrap_or_default();
     let scene_places = package.as_ref().map(|package| paint_table::scene_places(&package.scene)).unwrap_or_default();
     // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
@@ -4210,8 +4214,8 @@ fn create_scene_blend_and_materials(
         });
         slot_material_ptrs.push(slots.collect());
     }
-    // The materials of the paints that the ship does not have in the export.
-    for name in paint_table.materials() {
+    // The materials of the paints and the choices that the export does not show.
+    for name in paint_table.materials().iter().chain(choice_table.materials()) {
         scene_material_blocks.entry(name.clone()).or_insert_with(|| {
             let material_ptr = ptrs.alloc();
             scene_material_order.push((material_ptr, name.clone()));
@@ -4223,6 +4227,7 @@ fn create_scene_blend_and_materials(
         let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);
         properties.extend(paint_table::place_property(&scene_places, instance));
         properties.extend(paint_table.object_properties(idx));
+        properties.extend(choice_table.object_properties(idx, instance));
         properties
     };
     let base_ptr = ptrs.alloc();
@@ -4613,6 +4618,7 @@ fn create_scene_blend_and_materials(
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     root_properties.extend(paint_table.root_properties(&scene_material_order)?);
+    root_properties.extend(choice_table.root_properties(&scene_material_order)?);
 
     // Allocate pointers for light instances
     let mut light_instances = Vec::new();
@@ -5476,6 +5482,8 @@ mod decal_rules;
 mod material_source;
 mod material_template;
 mod package_files;
+mod choice_table;
+mod material_registry;
 mod paint_table;
 mod relief_hosts;
 mod scene_materials;
@@ -5488,6 +5496,8 @@ mod skin_media;
 mod tests_scene_materials;
 #[cfg(test)]
 mod tests_paint_table;
+#[cfg(test)]
+mod tests_choice_table;
 #[cfg(test)]
 mod tests_item_materials;
 #[cfg(test)]

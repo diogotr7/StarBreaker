@@ -15,7 +15,7 @@
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
 //! object (`scene_ui.rs`). The files of the export come from `package_files.rs`, and what a
 //! record gives from `material_source.rs`. The other paints of the ship go through the same code
-//! (`paint_table.rs`).
+//! (`paint_table.rs`), and so do the hair, beard and brow options of a character (`choice_table.rs`).
 //!
 //! [`SceneMaterials::sample_glows`] gives each glow its emission sampling in the Realistic lighting
 //! mode (`glow_sampling.rs`). The add-on changes it when the mode changes (`sync_emission_sampling`).
@@ -259,6 +259,16 @@ impl SceneMaterials {
         painted
     }
 
+    /// The slots of the scene with each of these lists of its objects, which differ in their material files.
+    pub(super) fn wear_all(
+        &mut self, ptrs: &mut PtrAlloc, package: &Package, worn: impl Iterator<Item = Vec<LinkedMeshInstance>>,
+    ) -> Vec<PaintedSlots> {
+        let (first, mut read) = (self.planned.len(), ReadFiles::default());
+        let painted = worn.map(|instances| self.paint(ptrs, package, &mut read, None, &instances)).collect();
+        self.log_planned(first);
+        painted
+    }
+
     /// The finished materials of the slots in one paint of the ship. `look`: `None` is the paint
     /// that the ship has in the export.
     fn paint(
@@ -268,12 +278,16 @@ impl SceneMaterials {
         let mut slots = PaintedSlots::default();
         let uis = ObjectUis::new(instances);
         for (instance_index, instance) in instances.iter().enumerate() {
-            let worn = (instance.material_sidecar.as_deref(), instance.palette_id.as_deref());
-            let (worn_sidecar, worn_palette) = look.and_then(|look| look.of(instance)).unwrap_or(worn);
-            let palette = match look.map(|look| look.palette.as_deref()) {
-                None => package.palettes.resolve(worn_palette, package.palettes.equipped()),
-                Some(None) => package.palettes.resolve_with_no_paint(worn_palette),
-                Some(paint) => package.palettes.resolve(worn_palette, paint),
+            // An object that the paint does not name keeps the look of the export.
+            let (worn_sidecar, palette) = match look.and_then(|look| Some((look, look.of(instance)?))) {
+                None => (
+                    instance.material_sidecar.as_deref(),
+                    package.palettes.resolve(instance.palette_id.as_deref(), package.palettes.equipped()),
+                ),
+                Some((look, (sidecar, palette))) => (sidecar, match look.palette.as_deref() {
+                    None => package.palettes.resolve_with_no_paint(palette),
+                    paint => package.palettes.resolve(palette, paint),
+                }),
             };
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
                 let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {
