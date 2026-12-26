@@ -1,0 +1,426 @@
+//! The relief decals of a ship that lie over another object: [`SceneMaterials::find_foreign_hosts`]
+//! makes the input of `starbreaker_blend::relief_hosts` from the scene and runs it.
+//!
+//! The port of the start of `bind_relief_pom_foreign_hosts` in the add-on's
+//! `importer/relief_pom_host_foreign.py`. The objects come from [`ObjectBlocks`], the object blocks of
+//! `scene.blend` before the file is complete, so the matrices and the order are those that Blender
+//! gives. What a material is comes from its record (`relief_facts.rs`), also for one that the add-on
+//! builds. An error is the reason why the add-on must do the pass.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+use rayon::prelude::*;
+use starbreaker_blend::mesh_file::StoredMesh;
+use starbreaker_blend::reader::{i16_at, ptr_at, BlendFile};
+use starbreaker_blend::relief_hosts::{self, AlphaMap, Answer, HostLayer, Material, Object, Slot, Variant};
+use starbreaker_blend::scene_matrices::world_matrices;
+
+use super::decal_host::{HOST_COLOR_LAYER, HOST_UV2_LAYER, HOST_UV_LAYER};
+use super::decal_rules::Role;
+use super::package_files::{Package, PackageFiles};
+use super::scene_materials::{PaintedSlots, SceneMaterials, Unbound};
+use super::{LinkedMeshInstance, DECAL_OFFSET_GROUP_NAME};
+
+/// The layers that the graphs of a host read, and the ones beside them (`HOST_LAYER_NAMES`).
+const LAYERS: [HostLayer<'static>; 3] = [
+    HostLayer { graph: "UVMap", host: HOST_UV_LAYER, is_color: false },
+    HostLayer { graph: "UVMap.001", host: HOST_UV2_LAYER, is_color: false },
+    HostLayer { graph: "Color", host: HOST_COLOR_LAYER, is_color: true },
+];
+/// `Object.type`, `Object.parent` and `Object.visibility_flag`.
+const OBJECT_TYPE: usize = 416;
+const OBJECT_PARENT: usize = 496;
+const OBJECT_VISIBILITY: usize = 1082;
+const OB_MESH: i16 = 1;
+const OB_HIDE_RENDER: i16 = 4;
+
+/// The objects of the scene.
+pub(super) struct ObjectBlocks {
+    /// A `.blend` with only the object blocks, in the order of the scene file, and what they stand on.
+    pub(super) file: Vec<u8>,
+    pub(super) package_root: u64,
+    /// Object -> its instance, and the strength of its decal offset modifier when it has one.
+    pub(super) meshes: HashMap<u64, (usize, Option<f32>)>,
+    /// Anchor of an item -> the number of the item.
+    pub(super) items: HashMap<u64, u32>,
+}
+
+/// What the pass gives.
+pub(super) struct ForeignHosts {
+    /// The instance of each object of the answers.
+    pub(super) instances: Vec<usize>,
+    /// The meshes by asset and name, without their arrays.
+    pub(super) stored: HashMap<(String, String), Arc<StoredMesh>>,
+    /// For each paint. Only the one of the export when the add-on must do the pass in another paint.
+    pub(super) paints: Vec<PaintAnswer>,
+}
+
+/// What the pass gives for one paint.
+pub(super) struct PaintAnswer {
+    /// The number of the material in the slots ([`PaintedSlots::keys`]) of each number in the answer.
+    pub(super) keys: Vec<Option<usize>>,
+    /// Paints with equal input share it.
+    pub(super) answer: Arc<Answer>,
+}
+
+/// All of the input that a paint can change.
+#[derive(PartialEq)]
+struct PaintInput {
+    slots: Vec<Vec<Slot>>,
+    materials: Vec<Material>,
+    refused: BTreeSet<(u32, u32)>,
+}
+
+/// The number of each material in the pass, in the order of its first slot. Two paints of the same
+/// surfaces give the same numbers.
+#[derive(Default)]
+struct Numbers {
+    /// [`PaintedSlots::keys`]; `None`: a slot with no record.
+    keys: Vec<Option<usize>>,
+    of_key: HashMap<Option<usize>, u32>,
+}
+
+impl Numbers {
+    fn of(&mut self, key: Option<usize>) -> u32 {
+        *self.of_key.entry(key).or_insert_with(|| {
+            self.keys.push(key);
+            self.keys.len() as u32 - 1
+        })
+    }
+}
+
+impl SceneMaterials {
+    /// `paints`: the materials of each paint, first the one of the export. An error is for that one.
+    pub(super) fn find_foreign_hosts(
+        &self, package: &Package, instances: &[LinkedMeshInstance], paints: &[&PaintedSlots], blocks: &ObjectBlocks,
+    ) -> Result<ForeignHosts, String> {
+        let scene = BlendFile::parse(&blocks.file)?;
+        let drawn = drawn_meshes(&scene, blocks.package_root);
+        if self.has_card_cover && drawn.iter().any(|object| !blocks.meshes.contains_key(object)) {
+            return Err("a hologram card can cover a relief".into());
+        }
+        let drawn: Vec<_> = drawn.into_iter().filter(|object| blocks.meshes.contains_key(object)).collect();
+        let worlds = world_matrices(&scene)?;
+        let meshes = read_meshes(package.files, drawn.iter().map(|object| &instances[blocks.meshes[object].0]))?;
+
+        let mut objects = Vec::new();
+        for object in &drawn {
+            let (index, lift) = blocks.meshes[object];
+            let instance = &instances[index];
+            let (mesh, stored) = &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)];
+            let lift_group = lift.and_then(|_| stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME));
+            objects.push(Object {
+                mesh: mesh.clone(),
+                matrix: worlds[object],
+                is_drawn: true,
+                takes_decals: true,
+                decal_lift: lift.unwrap_or(0.0),
+                lift_group: lift_group.map(|group| group as u32),
+                items: items(&scene, *object, &blocks.items),
+                slots: Vec::new(),
+                added_slots: Vec::new(),
+            });
+        }
+
+        let shown: Vec<usize> = drawn.iter().map(|object| blocks.meshes[object].0).collect();
+        let mut maps = AlphaMaps { files: package.files, maps: Vec::new() };
+        let mut done: Vec<(PaintInput, Arc<Answer>)> = Vec::new();
+        let mut answers = Vec::new();
+        for slots in paints {
+            match self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done) {
+                Ok(answer) => answers.push(answer),
+                Err(reason) if answers.is_empty() => return Err(reason),
+                Err(reason) => {
+                    log::info!("[blend] at a paint change the add-on finds the hosts of relief over other objects: {reason}");
+                    answers.truncate(1);
+                    break;
+                }
+            }
+        }
+        log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.len());
+        Ok(ForeignHosts {
+            instances: shown,
+            stored: meshes.into_iter().map(|((asset, name), (_, stored))| ((asset.to_string(), name.to_string()), stored)).collect(),
+            paints: answers,
+        })
+    }
+
+    /// `shown`: the instance of each of the `objects`, which get their slots here. `done`: the runs of the pass.
+    fn hosts_in_paint(
+        &self, instances: &[LinkedMeshInstance], shown: &[usize], slots: &PaintedSlots, objects: &mut [Object], maps: &mut AlphaMaps,
+        done: &mut Vec<(PaintInput, Arc<Answer>)>,
+    ) -> Result<PaintAnswer, String> {
+        let start = Instant::now();
+        let mut numbers = Numbers::default();
+        let slots_of = |&index: &usize| {
+            let instance = &instances[index];
+            (0..instance.material_slots.len()).map(|slot| self.slot(instance, slots, (index, slot), &mut numbers)).collect()
+        };
+        let slots = shown.iter().map(slots_of).collect::<Result<Vec<Vec<Slot>>, String>>()?;
+        let materials = self.materials_of(&numbers, maps)?;
+        let refused = self.refused(&numbers, &materials);
+        let input = PaintInput { slots, materials, refused };
+        let known = done.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
+        let answer = match known {
+            Some(answer) => answer,
+            None => {
+                for (object, slots) in objects.iter_mut().zip(&input.slots) {
+                    object.slots.clone_from(slots);
+                }
+                let answer = relief_hosts::find_foreign_hosts(&relief_hosts::Scene {
+                    objects,
+                    materials: &input.materials,
+                    refused: &input.refused,
+                    alpha_map: &|number| maps.read(number),
+                    layers: &LAYERS,
+                })?;
+                maps.error()?;
+                log_counts(&answer, objects.len(), start);
+                let answer = Arc::new(answer);
+                done.push((input, answer.clone()));
+                answer
+            }
+        };
+        self.check_hosts(&numbers, &answer)?;
+        Ok(PaintAnswer { keys: numbers.keys, answer })
+    }
+
+    fn slot(&self, instance: &LinkedMeshInstance, slots: &PaintedSlots, place: (usize, usize), numbers: &mut Numbers) -> Result<Slot, String> {
+        let key = slots.keys.get(&place).copied();
+        let number = numbers.of(key);
+        if slots.unbound.get(&place) == Some(&Unbound::HostNotWritten) {
+            return Err(format!("the add-on builds the host of slot {} in {}", instance.material_slots[place.1].name, instance.name));
+        }
+        let own = key.and_then(|key| self.finished(key));
+        if slots.names.get(&place).map(String::as_str) == own {
+            return Ok(Slot::Material(number));
+        }
+        // Its name is that of a copy of its host (`relief_hosts.rs`).
+        let host = instance.material_slots[place.1].host_slot.ok_or("a copy of a host with no host slot")?;
+        let host = numbers.of(slots.keys.get(&(place.0, host)).copied());
+        Ok(Slot::Variant { decal: number, variant: Variant::Host(host) })
+    }
+
+    fn materials_of(&self, numbers: &Numbers, maps: &mut AlphaMaps) -> Result<Vec<Material>, String> {
+        let material = |key: &Option<usize>| {
+            let Some(planned) = key.and_then(|key| self.planned(key)) else { return Ok(Material::default()) };
+            let mut material = planned.facts.material;
+            // A decal whose graph the game does not have draws no relief.
+            material.is_relief &= match &planned.made {
+                Ok(name) => self.materials[name].role == Role::Relief,
+                Err(reason) if material.is_relief => return Err(format!("the add-on builds the relief {}): {reason}", planned.about)),
+                Err(_) => false,
+            };
+            material.alpha_map = planned.facts.alpha_map.as_ref().map(|path| maps.number(path));
+            Ok(material)
+        };
+        numbers.keys.iter().map(material).collect()
+    }
+
+    /// The pairs of which no copy can be made: one of the two is not made from a graph that lights it.
+    fn refused(&self, numbers: &Numbers, materials: &[Material]) -> BTreeSet<(u32, u32)> {
+        let takes = |number: u32, is_taken: &dyn Fn(&str) -> bool| numbers.keys[number as usize].and_then(|key| self.finished(key)).is_none_or(is_taken);
+        let all = |is: fn(&Material) -> bool| (0..).zip(materials).filter(move |(_, material)| is(material)).map(|(number, _)| number);
+        let hosts: Vec<(u32, bool)> = all(|material| material.is_host).map(|host| (host, takes(host, &|name| self.can_host(name)))).collect();
+        let mut refused = BTreeSet::new();
+        for decal in all(|material| material.is_relief) {
+            let shows = takes(decal, &|name| self.library.has_relief(&self.materials[name].tree));
+            refused.extend(hosts.iter().filter(|(_, takes)| !(shows && *takes)).map(|(host, _)| (decal, *host)));
+        }
+        refused
+    }
+
+    /// Each host that a decal got must be a material that the exporter has.
+    fn check_hosts(&self, numbers: &Numbers, answer: &Answer) -> Result<(), String> {
+        for slot in answer.objects.iter().flat_map(|object| &object.slots) {
+            let Slot::Variant { variant: Variant::Host(host), .. } = slot else { continue };
+            let planned = numbers.keys[*host as usize].and_then(|key| self.planned(key)).ok_or("a decal lies over a material with no record")?;
+            if let Err(reason) = &planned.made {
+                return Err(format!("the add-on builds the host {}): {reason}", planned.about));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn log_counts(answer: &Answer, objects: usize, start: Instant) {
+    let sum = |count: fn(&relief_hosts::ObjectAnswer) -> usize| answer.objects.iter().map(count).sum::<usize>();
+    log::info!(
+        "[blend] relief over other objects: {} cuts, {} faces over others, {} hidden, {} clear, {} bound; {objects} objects, {:.1} s",
+        answer.rounds.iter().map(|round| round.cuts).sum::<usize>(),
+        sum(|object| object.over.len()), sum(|object| object.hidden.len()), sum(|object| object.clear.len()), sum(|object| object.bound),
+        start.elapsed().as_secs_f64(),
+    );
+}
+
+/// The mesh objects below `root` that the render shows, in the order of `Object.children_recursive`.
+fn drawn_meshes(scene: &BlendFile, root: u64) -> Vec<u64> {
+    let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut is_drawn = BTreeSet::new();
+    for object in scene.ids(b"OB") {
+        children.entry(ptr_at(object.data, OBJECT_PARENT)).or_default().push(object.old_ptr);
+        if i16_at(object.data, OBJECT_TYPE) == OB_MESH && i16_at(object.data, OBJECT_VISIBILITY) & OB_HIDE_RENDER == 0 {
+            is_drawn.insert(object.old_ptr);
+        }
+    }
+    let (mut out, mut open) = (Vec::new(), vec![root]);
+    while let Some(object) = open.pop() {
+        if is_drawn.contains(&object) {
+            out.push(object);
+        }
+        open.extend(children.remove(&object).into_iter().flatten().rev());
+    }
+    out
+}
+
+/// The item that the object belongs to, then the item that one is mounted on, and so on.
+fn items(scene: &BlendFile, object: u64, items: &HashMap<u64, u32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut next = scene.block(object);
+    while let Some(object) = next {
+        out.extend(items.get(&object.old_ptr).copied().filter(|item| !out.contains(item)));
+        next = scene.block(ptr_at(object.data, OBJECT_PARENT));
+    }
+    out
+}
+
+type Meshes<'a> = HashMap<(&'a str, &'a str), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>;
+
+/// The arrays of the mesh of each instance and the rest of its datablock, by asset and name.
+fn read_meshes<'a>(files: &PackageFiles, instances: impl Iterator<Item = &'a LinkedMeshInstance>) -> Result<Meshes<'a>, String> {
+    let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for instance in instances {
+        wanted.entry(&instance.mesh_asset).or_default().insert(&instance.mesh_name);
+    }
+    let wanted: Vec<_> = wanted.into_iter().collect();
+    let read = wanted.par_iter().map(|(path, names)| {
+        let bytes = files.bytes(path).ok_or_else(|| format!("{path} is not in the export"))?;
+        let blend = BlendFile::parse(&bytes).map_err(|error| format!("{path}: {error}"))?;
+        let mesh = |name: &&'a str| {
+            let mut stored = StoredMesh::read(&blend, name).map_err(|error| format!("{path}: {error}"))?;
+            let arrays = std::mem::take(&mut stored.mesh);
+            Ok(((*path, *name), (Arc::new(arrays), Arc::new(stored))))
+        };
+        names.iter().map(mesh).collect::<Result<Vec<_>, String>>()
+    });
+    Ok(read.collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect())
+}
+
+type ReadMap = Result<Option<Arc<AlphaMap>>, String>;
+
+/// The alpha maps by number. Each is read once, when the pass asks for it.
+struct AlphaMaps<'a> {
+    files: &'a PackageFiles<'a>,
+    maps: Vec<(String, OnceLock<ReadMap>)>,
+}
+
+impl AlphaMaps<'_> {
+    fn number(&mut self, path: &str) -> u32 {
+        let number = self.maps.iter().position(|(own, _)| own == path).unwrap_or_else(|| {
+            self.maps.push((path.to_string(), OnceLock::new()));
+            self.maps.len() - 1
+        });
+        number as u32
+    }
+
+    fn read(&self, number: u32) -> Option<Arc<AlphaMap>> {
+        let (path, map) = &self.maps[number as usize];
+        map.get_or_init(|| alpha_map(self.files, path)).as_ref().ok()?.clone()
+    }
+
+    fn error(&self) -> Result<(), String> {
+        let error = self.maps.iter().find_map(|(_, map)| map.get()?.as_ref().err());
+        error.map_or(Ok(()), |error| Err(error.clone()))
+    }
+}
+
+/// `_read_map`. `None`: the file is not in the export, or it is empty.
+fn alpha_map(files: &PackageFiles, path: &str) -> ReadMap {
+    let Some(png) = files.bytes(path) else { return Ok(None) };
+    let picture = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|error| format!("the decal map {path}: {error}"))?;
+    let colour = picture.color();
+    if colour.bytes_per_pixel() != colour.channel_count() {
+        return Err(format!("the decal map {path} has not 8 bits per channel"));
+    }
+    let (width, height) = (picture.width() as usize, picture.height() as usize);
+    let alpha = colour.has_alpha().then(|| {
+        let pixels = picture.into_rgba8();
+        // Blender has the bottom row first.
+        let rows = pixels.rows().rev().flat_map(|row| row.map(|pixel| f32::from(pixel.0[3]) * (1.0 / 255.0)));
+        rows.collect()
+    });
+    Ok(AlphaMap::new(width, height, alpha).map(Arc::new))
+}
+
+#[cfg(test)]
+mod tests {
+    use starbreaker_blend::{build_empty_object, build_object, write_block, write_i16, write_ptr, BLEND_MAGIC, SDNA_IDX_OBJECT};
+
+    use super::super::package_files::PackageFiles;
+    use super::super::tests_scene_materials::file;
+    use super::*;
+
+    const ROOT: u64 = 0x10;
+
+    /// (address, parent, is a mesh, is hidden), in the order of the file.
+    fn scene(objects: &[(u64, u64, bool, bool)]) -> BlendFile {
+        let mut bytes = BLEND_MAGIC.to_vec();
+        for &(ptr, parent, is_mesh, is_hidden) in objects {
+            let name = format!("object {ptr:x}");
+            let mut data = if is_mesh { build_object(&name, 0, 0, 0, 0, 0) } else { build_empty_object(&name, [0.0; 3], [1.0, 0.0, 0.0, 0.0], [1.0; 3], parent) };
+            write_ptr(&mut data, OBJECT_PARENT, parent);
+            write_i16(&mut data, OBJECT_VISIBILITY, if is_hidden { 5 } else { 0 });
+            write_block(&mut bytes, b"OB\0\0", SDNA_IDX_OBJECT, ptr, 1, &data);
+        }
+        BlendFile::parse(&bytes).unwrap()
+    }
+
+    /// `Object.children_recursive`: each child, then all below it, in the order of the file.
+    #[test]
+    fn the_drawn_meshes_come_depth_first() {
+        let scene = scene(&[
+            (ROOT, 0, false, false),
+            (0x20, ROOT, false, false),
+            (0x30, ROOT, true, false),
+            (0x40, 0x20, true, false),
+            (0x50, 0x20, true, true),
+            (0x60, 0x50, true, false), // below a hidden object, and drawn itself
+            (0x70, 0, true, false),    // not below the root
+            (0x80, 0x40, true, false),
+        ]);
+        assert_eq!(drawn_meshes(&scene, ROOT), [0x40, 0x80, 0x60, 0x30]);
+    }
+
+    #[test]
+    fn an_object_belongs_to_its_item_and_to_what_that_one_is_mounted_on() {
+        let scene = scene(&[(ROOT, 0, false, false), (0x20, ROOT, false, false), (0x30, 0x20, false, false), (0x40, 0x30, false, false), (0x50, 0x40, true, false)]);
+        // One item can have more than one anchor in the chain.
+        let anchors = HashMap::from([(0x20, 7), (0x30, 9), (0x40, 9)]);
+        assert_eq!(items(&scene, 0x50, &anchors), [9, 7]);
+        assert_eq!(items(&scene, ROOT, &anchors), [0u32; 0]);
+    }
+
+    fn png(picture: image::DynamicImage) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn a_map_is_read_as_blender_reads_it() {
+        let rows = image::RgbaImage::from_fn(1, 2, |_, y| image::Rgba([0, 0, 0, if y == 0 { 255 } else { 51 }]));
+        let files = [
+            file("alpha.png", png(rows.into())),
+            file("opaque.png", png(image::RgbImage::new(1, 1).into())),
+            file("deep.png", png(image::DynamicImage::new_rgba16(1, 1))),
+        ];
+        let files = PackageFiles::new(&files, None, None, None);
+        let same = |path: &str, wanted: Option<AlphaMap>| assert_eq!(format!("{:?}", alpha_map(&files, path).unwrap()), format!("{:?}", wanted.map(Arc::new)), "{path}");
+        same("alpha.png", AlphaMap::new(1, 2, Some(vec![51.0 * (1.0 / 255.0), 255.0 * (1.0 / 255.0)])));
+        same("opaque.png", AlphaMap::new(1, 1, None));
+        same("missing.png", None);
+        assert!(alpha_map(&files, "deep.png").unwrap_err().contains("8 bits"));
+    }
+}

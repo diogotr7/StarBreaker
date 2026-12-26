@@ -29,9 +29,17 @@ fn sky(strength: Value) -> Value {
     json!({"kind": "skybox", "projection": "equirectangular", "environment": SKY, "strength": strength})
 }
 
-/// The marks of a file in which the add-on has no pass to do that the exporter can do.
+/// The marks of a file in which the add-on has no pass to do that the exporter can do, for a package with no
+/// mesh files: the add-on finds the hosts over other objects.
 pub(super) fn every_pass() -> Value {
     json!({"environment_probes": 1, "fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
+}
+
+/// As [`every_pass`], for a package with its mesh files.
+fn every_pass_with_meshes() -> Value {
+    let mut passes = every_pass();
+    passes["pom_foreign_hosts"] = json!(1);
+    passes
 }
 
 pub(super) fn passes(bytes: &[u8]) -> Value {
@@ -168,7 +176,7 @@ fn a_mostly_dark_glow_is_no_mesh_light() {
     for (width, sampling) in [(0.1, None), (1.0, Some(0))] {
         let bytes = glowing_panel(width, |_| {});
         assert_eq!(number(&bytes, "emission_sampling"), sampling, "the panel shows {width} of the texture");
-        assert_eq!(passes(&bytes), every_pass());
+        assert_eq!(passes(&bytes), every_pass_with_meshes());
     }
     let blend = glowing_panel(1.0, |_| {});
     let blend = BlendFile::parse(&blend).unwrap();
@@ -193,7 +201,7 @@ fn a_relief_on_a_glow_has_the_sampling_of_its_own_faces() {
         };
         assert_eq!(is_sampled("seat:relief__host_relief_"), is_light, "the panel shows {width} of the texture");
         assert!(!is_sampled("seat:hull"), "it has no faces");
-        assert_eq!(passes(&bytes), every_pass());
+        assert_eq!(passes(&bytes), every_pass_with_meshes());
     }
 }
 
@@ -213,7 +221,7 @@ fn a_glow_of_another_paint_is_not_judged_by_the_faces_that_it_does_not_have() {
     });
     assert_eq!(super::tests_scene_materials::finished(&bytes), ["seat:leather", "seat:red leather"]);
     assert_eq!(number(&bytes, "emission_sampling"), None);
-    assert_eq!(passes(&bytes), every_pass());
+    assert_eq!(passes(&bytes), every_pass_with_meshes());
 }
 
 #[test]
@@ -221,13 +229,12 @@ fn a_glow_that_cannot_be_read_leaves_the_game_match_pass_open() {
     let replace = |path: &'static str, bytes: Vec<u8>| {
         move |files: &mut Vec<ExportedFile>| files.iter_mut().find(|file| file.relative_path == path).unwrap().bytes = bytes.clone()
     };
-    for bytes in [
-        glowing_panel(1.0, replace("Data/Colour.png", Vec::new())),
-        glowing_panel(1.0, replace("Data/Objects/hull.blend", Vec::new())),
-        glowing_panel(1.0, |files| files.retain(|file| file.relative_path != "Data/Objects/hull.blend")),
+    for (bytes, mut others) in [
+        (glowing_panel(1.0, replace("Data/Colour.png", Vec::new())), every_pass_with_meshes()),
+        (glowing_panel(1.0, replace("Data/Objects/hull.blend", Vec::new())), every_pass()),
+        (glowing_panel(1.0, |files| files.retain(|file| file.relative_path != "Data/Objects/hull.blend")), every_pass()),
     ] {
         assert_eq!(number(&bytes, "emission_sampling"), None);
-        let mut others = every_pass();
         others.as_object_mut().unwrap().remove("game_match");
         assert_eq!(passes(&bytes), others);
     }

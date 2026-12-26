@@ -67,7 +67,7 @@ def make_table_file() -> None:
         helper[HIDDEN] = hidden
         helper.hide_viewport = helper.hide_render = bool(hidden[0])
     header = json.loads(root[PAINTS])
-    header["objects"] += 2
+    header.update(objects=header["objects"] + 2, hosts=True)  # no relief decal lies over another object
     root[PAINTS] = json.dumps(header)
     root[ship.READY] = json.dumps(DONE)
     bpy.ops.wm.save_as_mainfile(filepath=str(TABLE))
@@ -190,7 +190,7 @@ class SwapTests(Case):
         faults = {
             "text": lambda: self.root.__setitem__(PAINTS, "{"),
             "no list": lambda: self.root.pop(PAINTS),
-            "version": lambda: paints(schema=2),
+            "version": lambda: paints(schema=1),
             "no paint": lambda: paints(paints=[]),
             "no name": lambda: paints(paints=[{"id": "authored"}]),
             "same id": lambda: paints(paints=[header["paints"][0]] * 3),
@@ -394,6 +394,21 @@ class UnfinishedSlotTests(UnfinishedCase):
             self.swap("variant")
         self.assertEqual(state(self.root), before)
 
+    def no_hosts(self) -> None:
+        """The exporter could not do the pass over other objects."""
+        self.root[PAINTS] = json.dumps({**json.loads(self.root[PAINTS]), "hosts": False})
+
+    def test_with_no_result_of_the_exporter_the_pass_runs_also_when_all_slots_are_finished(self) -> None:
+        for number in range(3):
+            self.mesh[ROW + str(number)] = [self.mesh[ROW + str(number)][0]] * 2
+        self.mesh.material_slots[1].material = self.mesh.material_slots[0].material
+        self.no_hosts()
+        with mock.patch.object(PackageImporter, "apply_relief_pom_foreign_hosts") as bind:
+            for number, paint in enumerate(("variant", "authored"), 1):
+                self.swap(paint)
+                self.assertEqual(self.colours(), [COLOURS[paint]] * 2)
+                self.assertEqual(bind.call_count, number)
+
     def add_slot(self, material) -> None:
         """As the foreign-host pass does (``relief_pom_host_foreign._slot_for``)."""
         self.mesh.data.materials.append(material)
@@ -401,6 +416,7 @@ class UnfinishedSlotTests(UnfinishedCase):
 
     def test_a_slot_that_the_load_added_is_no_damage_and_its_pass_runs_again(self) -> None:
         self.add_slot(self.mesh.material_slots[1].material.copy())
+        self.no_hosts()
         with mock.patch.object(PackageImporter, "apply_relief_pom_foreign_hosts") as bind:
             for number, paint in enumerate(("variant", "authored"), 1):
                 self.swap(paint)
@@ -491,6 +507,162 @@ class SourceMeshTests(UnfinishedCase):
         del self.mesh.data["starbreaker_source_mesh"]
         mesh = source_mesh.own_mesh(self.mesh)
         self.assertEqual((mesh, mesh.get("starbreaker_source_mesh")), (self.mesh.data, None))
+
+
+class ShapeTests(UnfinishedCase):
+    """``source_mesh.is_edited`` finds each thing that a user can edit in the mesh of a pass."""
+
+    def test_each_edit_is_found(self) -> None:
+        mesh = self.mesh.data.copy()
+        mesh.color_attributes.new("Color", "BYTE_COLOR", "CORNER")
+        mesh.color_attributes.new("Glow", "FLOAT_COLOR", "POINT")
+        up = [(0.0, 0.0, 1.0)] * len(mesh.loops)
+        mesh.normals_split_custom_set(up)
+        mesh["starbreaker_source_mesh"] = self.mesh.data
+
+        def slot() -> None:
+            mesh.polygons[0].material_index = 1 - mesh.polygons[0].material_index
+
+        edits = {
+            "point": lambda: setattr(mesh.vertices[0], "co", (3.0, 1.0, 2.0)),
+            "UV map": lambda: setattr(mesh.uv_layers[0].data[0], "uv", (0.25, 7.0)),
+            "byte colour": lambda: setattr(mesh.color_attributes["Color"].data[1], "color_srgb", (0.2, 0.4, 0.6, 1.0)),
+            "float colour": lambda: setattr(mesh.color_attributes["Glow"].data[1], "color", (0.2, 0.4, 0.6, 1.0)),
+            "normal": lambda: mesh.normals_split_custom_set([(0.6, 0.0, 0.8), *up[1:]]),
+            "shading": lambda: setattr(mesh.polygons[0], "use_smooth", not mesh.polygons[0].use_smooth),
+            "sharp edge": lambda: setattr(mesh.edges[0], "use_edge_sharp", not mesh.edges[0].use_edge_sharp),
+            "slot of a face": slot,
+        }
+        user = SimpleNamespace(type="MESH", data=mesh)
+        source_mesh.record_shapes([user])
+        for name, edit in edits.items():
+            with self.subTest(name):
+                self.assertFalse(source_mesh.is_edited(mesh))
+                edit()
+                self.assertTrue(source_mesh.is_edited(mesh))
+            source_mesh.record_shapes([user])
+        with source_mesh.keeps_shape(mesh):
+            slot()
+        self.assertFalse(source_mesh.is_edited(mesh), "a change of the add-on is no edit of the user")
+
+
+class TableMeshTests(Case):
+    """The exporter ran the pass over other objects for every paint. The mesh of ``other`` is that of the mesh
+    file; the other two paints share a cut one, with one more slot."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        library = FOLDER / "mesh.blend"
+        bpy.data.libraries.write(str(library), {self.mesh.data})
+        with bpy.data.libraries.load(str(library), link=True) as (_there, here):
+            here.meshes = [self.mesh.data.name]
+        (self.linked,) = here.meshes
+        self.cut = self.linked.copy()
+        self.cut["starbreaker_source_mesh"] = self.linked
+        self.cut["starbreaker_decal_foreign_host_slots"] = [2]
+        self.cut.vertices[0].co.x += 1.0
+        rows = [list(self.mesh[ROW + str(number)]) for number in range(3)]
+        self.cut.materials.append(self.root[REGISTRY][str(rows[0][0])])
+        self.mesh.data = self.cut
+        for number, added in enumerate(([rows[0][0]], [rows[1][1]], [])):
+            self.mesh[ROW + str(number)] = [*rows[number], *added]
+        self.mesh["starbreaker_paint_mesh_0"], self.mesh["starbreaker_paint_mesh_1"] = self.cut, self.linked
+        self.mesh["starbreaker_paint_meshes"] = [0, 0, 1]
+        self.mesh["starbreaker_paint_looks"] = [0, 1, 0]
+        self.mesh["starbreaker_scene_child"] = -1
+        source_mesh.record_shapes([self.mesh])
+        header = json.loads(self.root[PAINTS])
+        header.update(hosts=True, slots=3, looks=[["Data/ship.materials.json", "authored"], ["Data/paint.materials.json", "variant"]])
+        for paint in header["paints"]:
+            paint["palette"] = None if paint["authored"] else paint["id"]
+        self.root[PAINTS] = json.dumps(header)
+
+    def look(self) -> tuple:
+        return self.mesh.data, [(slot.link, slot.material) for slot in self.mesh.material_slots]
+
+    def wanted(self, number: int) -> tuple:
+        links = ["OBJECT", "OBJECT", "DATA"]
+        materials = [self.root[REGISTRY][str(n)] for n in self.mesh[ROW + str(number)]]
+        return (self.cut, self.cut, self.linked)[number], list(zip(links, materials))
+
+    def test_a_swap_takes_the_mesh_and_the_slots_of_the_paint_and_builds_nothing(self) -> None:
+        self.no_builder()
+        self.root["starbreaker_scene_path"] = "/nowhere/scene.json"
+        start, count = state(self.root), len(bpy.data.meshes)
+        self.assertEqual(self.look(), self.wanted(0))
+        for number, paint in ((2, "other"), (1, "variant"), (2, "other"), (0, "authored")):
+            with self.subTest(paint):
+                self.assertGreater(self.swap(paint), 0)
+                self.assertEqual(self.look(), self.wanted(number))
+                self.assertEqual((self.mesh[ship.SIDECAR], self.mesh["starbreaker_palette_id"]),
+                                 (("Data/paint.materials.json", "variant") if number == 1 else ("Data/ship.materials.json", "authored")))
+                self.assertEqual(self.root["starbreaker_palette_id"], "" if paint == "authored" else paint)
+        after = state(self.root)
+        self.assertEqual((after["slots"], after["materials"]), (start["slots"], start["materials"]))
+        self.assertEqual(len(bpy.data.meshes), count)
+
+    def test_a_later_build_of_the_object_has_the_new_paint(self) -> None:
+        self.swap("variant")
+        package = package_ops._load_package_from_root(self.root)
+        importer = PackageImporter(bpy.context, package, package_root=self.root, create_template_collection=False)
+        self.mesh.material_slots[0].material = None
+        importer.rebuild_object_materials(self.mesh, None)
+        self.assertEqual(self.colours()[0], COLOURS["variant"])
+
+    def test_a_failed_swap_puts_the_mesh_back(self) -> None:
+        self.no_builder()
+        before = state(self.root), self.look()
+        with mock.patch.object(paint_table, "_count_paint", side_effect=RuntimeError("synthetic")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                self.swap("other")
+        self.assertEqual((state(self.root), self.look()), before)
+
+    def test_a_slot_that_the_add_on_builds_does_not_run_the_pass(self) -> None:
+        for number in range(3):
+            row = list(self.mesh[ROW + str(number)])
+            self.mesh[ROW + str(number)] = [row[0], paint_table.ADD_ON_BUILDS, *row[2:]]
+        own = self.mesh.material_slots[1].material.copy()
+        own.pop(ship.WRITER, None)
+        self.mesh.material_slots[1].material = own
+        with mock.patch.object(PackageImporter, "apply_relief_pom_foreign_hosts", side_effect=AssertionError("the pass")):
+            for number, paint in ((2, "other"), (1, "variant"), (0, "authored")):
+                self.swap(paint)
+                self.assertEqual(self.mesh.data, (self.cut, self.cut, self.linked)[number])
+                self.assertEqual(self.colours()[:2], [COLOURS[paint]] * 2)
+
+    def test_a_mesh_that_the_user_edited_stays_and_the_pass_runs(self) -> None:
+        def bind(_root) -> int:  # as the pass: it changes the mesh of the object
+            source_mesh.forget_edited([self.mesh])
+            source_mesh.own_mesh(self.mesh).vertices[2].co.x += 1.0
+            source_mesh.record_shapes([self.mesh])
+            return 1
+
+        self.cut.vertices[1].co.z = 7.0
+        with mock.patch.object(PackageImporter, "apply_relief_pom_foreign_hosts", side_effect=bind) as run:
+            for number, paint in enumerate(("other", "variant", "other", "authored"), 1):
+                self.swap(paint)
+                self.assertEqual(self.mesh.data.vertices[1].co.z, 7.0, paint)
+                self.assertEqual(self.colours()[:2], [COLOURS[paint]] * 2)
+                self.assertEqual(run.call_count, number)
+
+    def test_a_slot_with_no_record_stays_as_it_is(self) -> None:
+        self.no_builder()
+        plain = bpy.data.materials.new("placeholder")
+        self.mesh.material_slots[1].material = plain
+        for number in range(3):
+            row = list(self.mesh[ROW + str(number)])
+            self.mesh[ROW + str(number)] = [row[0], paint_table.NO_RECORD, *row[2:]]
+        for number, paint in ((2, "other"), (1, "variant"), (0, "authored")):
+            self.swap(paint)
+            first = self.root[REGISTRY][str(self.mesh[ROW + str(number)][0])]
+            self.assertEqual([slot.material for slot in self.mesh.material_slots][:2], [first, plain])
+
+    def test_a_table_with_a_mesh_missing_changes_nothing(self) -> None:
+        del self.mesh["starbreaker_paint_mesh_1"]
+        before = state(self.root)
+        with self.assertRaisesRegex(paint_table.PaintTableError, "does not have a number below 1 for each paint"):
+            self.swap("other")
+        self.assertEqual(state(self.root), before)
 
 
 class PaintPartsTests(unittest.TestCase):

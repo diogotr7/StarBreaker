@@ -17,7 +17,10 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
   the decal host binding, the instance glow colour and the screen marks. Without it, each object is visited once; its finished
   slots are still kept. ``passes`` has the closing passes by the names in ``PACKAGE_PASSES``. A step
   runs when it is absent, when its number is lower than the add-on's, or when a step that it needs
-  runs (``steps_to_run``). ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
+  runs (``steps_to_run``). One exception: the exporter binds the decals that lie over another object
+  (``pom_foreign_hosts``, WOR-3848) from the records of all materials, also of those that it leaves to the
+  add-on. So the first load does the per-object step and keeps that result (``kept_passes``).
+  ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
   absent for Realistic, the mode of the exporter. In a scene of the other mode those steps are not finished:
   the package was appended into it, with no switch of the mode since then (WOR-3858).
 
@@ -46,6 +49,7 @@ WRITER_PREFIX = "exporter:"
 #: The mark of a stale material: older than every version of the writer.
 STALE_WRITER = f"{WRITER_PREFIX}0"
 MATERIALS = "materials"
+POM_FOREIGN_HOSTS = "pom_foreign_hosts"
 HOLO_VOLUMES = "holo_volumes"
 LIGHTING_MODE = "lighting_mode"
 
@@ -62,8 +66,8 @@ MATERIALS_STEP = PackageStep(MATERIALS, 1)
 PACKAGE_PASSES = (
     PackageStep("engine_glow", 1, (MATERIALS,)),
     PackageStep("shared_glow", 1, (MATERIALS,)),
-    PackageStep("pom_foreign_hosts", 1, (MATERIALS,)),
-    PackageStep("projected_decals", 1, (MATERIALS, "pom_foreign_hosts")),
+    PackageStep(POM_FOREIGN_HOSTS, 1, (MATERIALS,)),
+    PackageStep("projected_decals", 1, (MATERIALS, POM_FOREIGN_HOSTS)),
     # Copies the materials that the steps above left in the slots.
     PackageStep("raised_sheets", 1, (MATERIALS, "pom_foreign_hosts", "projected_decals")),
     # Makes each card from its own sidecar and canvas: it reads no slot. ``finished_steps`` opens it
@@ -195,12 +199,24 @@ def _has_stale_card(package_root: Any) -> bool:
     )
 
 
-def steps_to_run(finished: dict[str, int], *, materials: bool = False) -> set[str]:
-    """The steps that are not finished, and each finished one that needs a step that runs.
-    ``materials``: slots are built now, so the per-object step runs."""
+def kept_passes(package_root: Any, finished: dict[str, int]) -> frozenset[str]:
+    """The finished passes that stay as they are although slots are built now: the exporter's hosts of the
+    decals over other objects, in the first load of its file. Not when a slot has a stale material: the
+    per-object step then takes the faces out of the clones, and builds the hosts again."""
+    if MATERIALS in finished or POM_FOREIGN_HOSTS not in finished:
+        return frozenset()
+    slots = (slot for obj in package_root.children_recursive if obj.type == "MESH" for slot in obj.material_slots)
+    materials = {slot.material.name: slot.material for slot in slots if slot.material is not None}
+    return frozenset() if any(map(exporter_material_is_stale, materials.values())) else frozenset({POM_FOREIGN_HOSTS})
+
+
+def steps_to_run(finished: dict[str, int], *, materials: bool = False, keep: frozenset[str] = frozenset()) -> set[str]:
+    """The steps that are not finished, and each finished one that needs a step that runs, except those
+    of ``keep``. ``materials``: slots are built now, so the per-object step runs."""
     run: set[str] = {MATERIALS} if materials else set()
     for step in STEPS:
-        if finished.get(step.name, 0) < step.version or run.intersection(step.needs):
+        needs = () if step.name in keep else step.needs
+        if finished.get(step.name, 0) < step.version or run.intersection(needs):
             run.add(step.name)
     return run
 

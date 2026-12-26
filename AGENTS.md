@@ -23,6 +23,19 @@ applies:
   A file of datablocks only, for append (the finished materials of an outfit): `src/datablock_file.rs`.
   Shader node trees and shared groups go through `src/node_tree/`; check a change in
   Blender with `tests/data/node_tree_roundtrip.py`.
+  Blender's own geometry arithmetic, bit for bit (ray tree, tessellation, edge and face splits,
+  corner normals): `src/blender_{bvh,mesh,bmesh}.rs`, `src/custom_normals/corner.rs`; the fixtures in
+  `tests/data/*.txt` come from the `*_fixture.py` beside them.
+  World matrices of the objects of a `scene.blend`, also bit for bit: `src/scene_matrices.rs`
+  (arithmetic: `src/blender_matrix.rs`; ships only, a character is an error).
+  The hosts and cuts of relief decals over another object, a port of the add-on's
+  `relief_pom_host_foreign*.py`: `src/relief_hosts.rs` (plain data of one paint in, new meshes and
+  slots out). `starbreaker-3d` makes the input (`pipeline/blend_assembly/foreign_hosts.rs`,
+  `relief_facts.rs`) and writes the answer to `scene.blend` (`foreign_meshes.rs`), for every
+  paint; the add-on does the pass only when the user edited such a mesh, or when it builds a relief
+  decal or its host itself. Change both sides together and record `tests/data/relief_hosts.*`
+  again with `relief_hosts_fixture.py`.
+  A mesh datablock as arrays and back: `src/mesh_file.rs`.
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
   Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — writes the Blender node tree of a translated material as the add-on's

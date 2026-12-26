@@ -1,0 +1,327 @@
+//! A mesh datablock of a `.blend` file as arrays, and back: [`StoredMesh`].
+//!
+//! [`StoredMesh::read`] takes a mesh from a mesh asset of the exporter, and [`StoredMesh::write`] writes a
+//! changed copy of it into another file, as `Mesh.copy()` of a linked mesh does: the settings of the
+//! datablock, the vertex groups, the materials and the custom properties stay. The caller gives the
+//! addresses of the materials ([`StoredMesh::materials`] has their names) and the custom properties
+//! ([`StoredMesh::int_properties`]).
+//!
+//! It knows the attributes that the exporter writes. Another one is an error, never left out.
+
+use crate::blender_bmesh::{Layer, VertexGroups};
+use crate::dna::Record;
+use crate::reader::{cstr, i16_at, i32_at, ptr_at, Block, BlendFile};
+use crate::relief_hosts::Mesh;
+use crate::{
+    build_attribute, build_attribute_array, build_bdeformgroup, build_custom_data_layer_mdeformvert, build_mat_ptr_array_from_ptrs,
+    build_mdeformvert_array, build_mdeformweight_array, dna::layout, write_block, write_id_name, write_idprop_blocks, IdPropValue, Properties, PtrAlloc,
+    ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3,
+    ATTR_TYPE_FLOAT_COLOR, ATTR_TYPE_INT, ATTR_TYPE_INT16_2D, ATTR_TYPE_INT32_2D, IDP_ARRAY, IDP_INT, SDNA_IDX_ATTRIBUTE,
+    SDNA_IDX_ATTRIBUTE_ARRAY, SDNA_IDX_BDEFORMGROUP, SDNA_IDX_MDEFORMVERT,
+};
+
+const ATTR_TYPE_BOOL: i16 = 0;
+const ATTR_TYPE_FLOAT: i16 = 5;
+const POSITION: &str = "position";
+const EDGE_VERTS: &str = ".edge_verts";
+const CORNER_VERT: &str = ".corner_vert";
+const CORNER_EDGE: &str = ".corner_edge";
+const MATERIAL_INDEX: &str = "material_index";
+const SHARP_FACE: &str = "sharp_face";
+const SHARP_EDGE: &str = "sharp_edge";
+const UV_SEAM: &str = "uv_seam";
+
+/// A mesh datablock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredMesh {
+    pub name: String,
+    pub mesh: Mesh,
+    /// The names of `mesh.arrays.edge_layers` and `mesh.arrays.face_layers`.
+    edge_names: Vec<String>,
+    face_names: Vec<String>,
+    /// The vertex groups by their number.
+    pub group_names: Vec<String>,
+    /// The name of the material in each slot of the mesh; `None` for an empty slot.
+    pub materials: Vec<Option<String>>,
+    /// The custom properties: whole numbers and lists of them.
+    pub int_properties: Vec<(String, IdPropValue)>,
+    /// The bytes of the `Mesh` block, for its settings.
+    block: Vec<u8>,
+    active_uv: Option<String>,
+    default_uv: Option<String>,
+}
+
+fn rows<const N: usize, const W: usize, T: Copy + Default>(data: &[u8], read: fn([u8; N]) -> T) -> Vec<[T; W]> {
+    let row = |row: &[u8]| std::array::from_fn(|i| read(row[N * i..N * (i + 1)].try_into().expect("N bytes")));
+    data.chunks_exact(N * W).map(row).collect()
+}
+
+fn single<const N: usize, T: Copy + Default>(data: &[u8], read: fn([u8; N]) -> T) -> Vec<T> {
+    data.chunks_exact(N).map(|bytes| read(bytes.try_into().expect("N bytes"))).collect()
+}
+
+fn flags(data: &[u8]) -> Vec<bool> {
+    data.iter().map(|&byte| byte != 0).collect()
+}
+
+fn bytes<const N: usize, T: Copy>(values: impl IntoIterator<Item = T>, write: fn(T) -> [u8; N]) -> Vec<u8> {
+    values.into_iter().flat_map(write).collect()
+}
+
+fn layer_from(kind: i16, data: &[u8]) -> Option<Layer> {
+    Some(match kind {
+        ATTR_TYPE_FLOAT => Layer::Float(single(data, f32::from_le_bytes)),
+        ATTR_TYPE_FLOAT2 => Layer::Float2(rows(data, f32::from_le_bytes)),
+        ATTR_TYPE_FLOAT3 => Layer::Float3(rows(data, f32::from_le_bytes)),
+        ATTR_TYPE_FLOAT_COLOR => Layer::FloatColor(rows(data, f32::from_le_bytes)),
+        ATTR_TYPE_BYTE_COLOR => Layer::ByteColor(rows(data, u8::from_le_bytes)),
+        ATTR_TYPE_INT16_2D => Layer::Short2(rows(data, i16::from_le_bytes)),
+        ATTR_TYPE_INT => Layer::Int(single(data, i32::from_le_bytes)),
+        ATTR_TYPE_BOOL => Layer::Bool(flags(data)),
+        _ => return None,
+    })
+}
+
+fn layer_data(layer: &Layer) -> (i16, Vec<u8>) {
+    match layer {
+        Layer::Float(values) => (ATTR_TYPE_FLOAT, bytes(values.iter().copied(), f32::to_le_bytes)),
+        Layer::Float2(values) => (ATTR_TYPE_FLOAT2, bytes(values.iter().flatten().copied(), f32::to_le_bytes)),
+        Layer::Float3(values) => (ATTR_TYPE_FLOAT3, bytes(values.iter().flatten().copied(), f32::to_le_bytes)),
+        Layer::FloatColor(values) => (ATTR_TYPE_FLOAT_COLOR, bytes(values.iter().flatten().copied(), f32::to_le_bytes)),
+        Layer::ByteColor(values) => (ATTR_TYPE_BYTE_COLOR, values.concat()),
+        Layer::Short2(values) => (ATTR_TYPE_INT16_2D, bytes(values.iter().flatten().copied(), i16::to_le_bytes)),
+        Layer::Int(values) => (ATTR_TYPE_INT, bytes(values.iter().copied(), i32::to_le_bytes)),
+        Layer::Bool(values) => (ATTR_TYPE_BOOL, values.iter().map(|&value| value.into()).collect()),
+    }
+}
+
+impl StoredMesh {
+    /// The mesh `name` of `file`.
+    pub fn read(file: &BlendFile, name: &str) -> Result<Self, String> {
+        let block = file.ids(b"ME").find(|mesh| mesh.id_name() == name).ok_or_else(|| format!("there is no mesh {name}"))?;
+        Self::from_block(file, &block).map_err(|error| format!("mesh {name}: {error}"))
+    }
+
+    fn from_block(file: &BlendFile, block: &Block) -> Result<Self, String> {
+        let data = block.data;
+        let field = |path: &str| layout("Mesh").offset(path);
+        let text = |ptr: u64| file.block(ptr).map(|block| cstr(block.data, 0, block.data.len()).to_string());
+        let mut stored = Self {
+            name: block.id_name().to_string(),
+            mesh: Mesh::default(),
+            edge_names: Vec::new(),
+            face_names: Vec::new(),
+            group_names: file.list(data, field("vertex_group_names")).iter().map(|group| cstr(group.data, 16, 64).to_string()).collect(),
+            materials: Vec::new(),
+            int_properties: int_properties(file, ptr_at(data, crate::ID_PROPERTIES_OFFSET))?,
+            block: data.to_vec(),
+            active_uv: text(ptr_at(data, field("active_uv_map_attribute"))),
+            default_uv: text(ptr_at(data, field("default_uv_map_attribute"))),
+        };
+        let slots = usize::try_from(i16_at(data, field("totcol"))).map_err(|_| "a negative number of slots")?;
+        let pointers = file.ptr_array(ptr_at(data, field("mat")));
+        if pointers.len() < slots {
+            return Err("it has no material list".into());
+        }
+        stored.materials = pointers[..slots].iter().map(|&ptr| file.block(ptr).map(|material| material.id_name().to_string())).collect();
+
+        let count = |path: &str| usize::try_from(i32_at(data, field(path))).map_err(|_| format!("a negative {path}"));
+        let (points, edges, faces, corners) = (count("totvert")?, count("totedge")?, count("totpoly")?, count("totloop")?);
+        let arrays = &mut stored.mesh.arrays;
+        arrays.face_offsets = match file.block(ptr_at(data, field("poly_offset_indices"))) {
+            Some(offsets) => single(offsets.data, i32::from_le_bytes),
+            None if faces == 0 => vec![0],
+            None => return Err("it has no faces".into()),
+        };
+        if count("attribute_storage.dna_attributes_num")? > 0 {
+            let heads = file.block(ptr_at(data, field("attribute_storage.dna_attributes"))).ok_or("it has no attributes")?;
+            for head in heads.data.chunks_exact(crate::ATTRIBUTE_SIZE) {
+                let name = text(ptr_at(head, 0)).ok_or("an attribute has no name")?;
+                let (kind, domain) = (i16_at(head, 8), head[10]);
+                let array = file.block(ptr_at(head, 16)).ok_or_else(|| format!("attribute {name} has no array"))?;
+                let values = file.block(ptr_at(array.data, 0)).map_or(&[][..], |values| values.data);
+                let arrays = &mut stored.mesh.arrays;
+                match &*name {
+                    POSITION => arrays.positions = rows(values, f32::from_le_bytes),
+                    EDGE_VERTS => arrays.edges = rows(values, u32::from_le_bytes),
+                    CORNER_VERT => arrays.corner_verts = single(values, u32::from_le_bytes),
+                    CORNER_EDGE => arrays.corner_edges = single(values, u32::from_le_bytes),
+                    MATERIAL_INDEX => arrays.material_index = single(values, i32::from_le_bytes),
+                    SHARP_FACE => arrays.sharp_face = flags(values),
+                    SHARP_EDGE => arrays.sharp_edge = flags(values),
+                    UV_SEAM => arrays.uv_seam = flags(values),
+                    _ => {
+                        let layer = layer_from(kind, values).ok_or_else(|| format!("attribute {name} has the unknown type {kind}"))?;
+                        let (names, layers, wanted) = match domain {
+                            ATTR_DOMAIN_POINT => (&mut stored.mesh.vert_names, &mut arrays.vert_layers, points),
+                            ATTR_DOMAIN_EDGE => (&mut stored.edge_names, &mut arrays.edge_layers, edges),
+                            ATTR_DOMAIN_FACE => (&mut stored.face_names, &mut arrays.face_layers, faces),
+                            ATTR_DOMAIN_CORNER => (&mut stored.mesh.corner_names, &mut arrays.corner_layers, corners),
+                            _ => return Err(format!("attribute {name} has the unknown domain {domain}")),
+                        };
+                        if layer.len() != wanted {
+                            return Err(format!("attribute {name} has {} values, not {wanted}", layer.len()));
+                        }
+                        names.push(name);
+                        layers.push(layer);
+                    }
+                }
+            }
+        }
+        let arrays = &mut stored.mesh.arrays;
+        let sizes = [(arrays.positions.len(), points), (arrays.edges.len(), edges), (arrays.corner_verts.len(), corners), (arrays.corner_edges.len(), corners), (arrays.face_offsets.len(), faces + 1)];
+        if sizes.iter().any(|(have, wanted)| have != wanted) {
+            return Err("its arrays do not fit its counts".into());
+        }
+        arrays.vertex_groups = vertex_groups(file, data, points)?;
+        Ok(stored)
+    }
+
+    /// Write the datablock at `ptr` with the name `name` and the arrays of `mesh`, which came from this
+    /// one. `materials`: the address of the material in each slot, 0 for none.
+    pub fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, ptr: u64, name: &str, mesh: &Mesh, materials: &[u64], properties: &Properties) -> Result<(), String> {
+        let arrays = &mesh.arrays;
+        let mut attributes = Vec::new();
+        let mut add = |name: &str, kind: i16, domain: u8, size: usize, data: Vec<u8>| {
+            attributes.push((name.to_string(), kind, domain, size, data));
+        };
+        add(POSITION, ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, arrays.positions.len(), bytes(arrays.positions.iter().flatten().copied(), f32::to_le_bytes));
+        add(EDGE_VERTS, ATTR_TYPE_INT32_2D, ATTR_DOMAIN_EDGE, arrays.edges.len(), bytes(arrays.edges.iter().flatten().copied(), u32::to_le_bytes));
+        add(CORNER_VERT, ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, arrays.corner_verts.len(), bytes(arrays.corner_verts.iter().copied(), u32::to_le_bytes));
+        add(CORNER_EDGE, ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, arrays.corner_edges.len(), bytes(arrays.corner_edges.iter().copied(), u32::to_le_bytes));
+        if !arrays.material_index.is_empty() {
+            add(MATERIAL_INDEX, ATTR_TYPE_INT, ATTR_DOMAIN_FACE, arrays.material_index.len(), bytes(arrays.material_index.iter().copied(), i32::to_le_bytes));
+        }
+        for (name, domain, values) in
+            [(SHARP_FACE, ATTR_DOMAIN_FACE, &arrays.sharp_face), (SHARP_EDGE, ATTR_DOMAIN_EDGE, &arrays.sharp_edge), (UV_SEAM, ATTR_DOMAIN_EDGE, &arrays.uv_seam)]
+        {
+            if !values.is_empty() {
+                add(name, ATTR_TYPE_BOOL, domain, values.len(), values.iter().map(|&value| value.into()).collect());
+            }
+        }
+        for (domain, names, layers) in [
+            (ATTR_DOMAIN_POINT, &mesh.vert_names, &arrays.vert_layers),
+            (ATTR_DOMAIN_EDGE, &self.edge_names, &arrays.edge_layers),
+            (ATTR_DOMAIN_FACE, &self.face_names, &arrays.face_layers),
+            (ATTR_DOMAIN_CORNER, &mesh.corner_names, &arrays.corner_layers),
+        ] {
+            if names.len() != layers.len() {
+                return Err(format!("mesh {name}: {} names for {} attributes", names.len(), layers.len()));
+            }
+            for (name, layer) in names.iter().zip(layers) {
+                let (kind, data) = layer_data(layer);
+                add(name, kind, domain, layer.len(), data);
+            }
+        }
+
+        let heads: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
+        let (heads_ptr, offsets_ptr) = (ptrs.alloc(), ptrs.alloc());
+        let materials_ptr = if materials.is_empty() { 0 } else { ptrs.alloc() };
+        let name_ptr = |ptrs: &mut PtrAlloc, name: &Option<String>| if name.is_some() { ptrs.alloc() } else { 0 };
+        let (active_uv_ptr, default_uv_ptr) = (name_ptr(ptrs, &self.active_uv), name_ptr(ptrs, &self.default_uv));
+        let group_ptrs: Vec<u64> = self.group_names.iter().map(|_| ptrs.alloc()).collect();
+        let weights = arrays.vertex_groups.as_ref().map(|groups| {
+            let of_vertex: Vec<u64> = groups.iter().map(|groups| if groups.is_empty() { 0 } else { ptrs.alloc() }).collect();
+            (groups, of_vertex, ptrs.alloc(), ptrs.alloc())
+        });
+
+        let faces = arrays.face_offsets.len() - 1;
+        let whole = |count: usize| i32::try_from(count).map_err(|_| format!("mesh {name} is too large"));
+        let mut data = self.block.clone();
+        write_id_name(&mut data, "ME", name);
+        let mut block = Record::from_bytes("Mesh", data);
+        block
+            .ptr("id.properties", properties.root_ptr())
+            .ptr("id.lib", 0)
+            .i32("totvert", whole(arrays.positions.len())?)
+            .i32("totedge", whole(arrays.edges.len())?)
+            .i32("totpoly", whole(faces)?)
+            .i32("totloop", whole(arrays.corner_verts.len())?)
+            .ptr("mat", materials_ptr)
+            .i16("totcol", i16::try_from(materials.len()).map_err(|_| format!("mesh {name} has too many slots"))?)
+            .ptr("poly_offset_indices", if faces == 0 { 0 } else { offsets_ptr })
+            .ptr("attribute_storage.dna_attributes", heads_ptr)
+            .i32("attribute_storage.dna_attributes_num", whole(attributes.len())?)
+            .ptr("active_uv_map_attribute", active_uv_ptr)
+            .ptr("default_uv_map_attribute", default_uv_ptr)
+            .list("vertex_group_names", &group_ptrs)
+            .ptr("vdata.layers", weights.as_ref().map_or(0, |(.., layer)| *layer))
+            .write(out, b"ME\0\0", ptr);
+        if let Some(blocks) = properties.blocks() {
+            write_idprop_blocks(out, blocks);
+        }
+        if materials_ptr != 0 {
+            write_block(out, b"DATA", 0, materials_ptr, 1, &build_mat_ptr_array_from_ptrs(materials));
+        }
+        let table: Vec<u8> =
+            attributes.iter().zip(&heads).flat_map(|((_, kind, domain, ..), [name, array, _])| build_attribute(*name, *kind, *domain, *array)).collect();
+        write_block(out, b"DATA", SDNA_IDX_ATTRIBUTE, heads_ptr, attributes.len() as u32, &table);
+        for ((name, _, _, size, data), [name_ptr, array_ptr, raw_ptr]) in attributes.iter().zip(&heads) {
+            write_text(out, *name_ptr, name);
+            write_block(out, b"DATA", SDNA_IDX_ATTRIBUTE_ARRAY, *array_ptr, 1, &build_attribute_array(*raw_ptr, *size as i64));
+            write_block(out, b"DATA", 0, *raw_ptr, 1, data);
+        }
+        for (ptr, name) in [(active_uv_ptr, &self.active_uv), (default_uv_ptr, &self.default_uv)] {
+            if let Some(name) = name {
+                write_text(out, ptr, name);
+            }
+        }
+        if faces > 0 {
+            write_block(out, b"DATA", 0, offsets_ptr, 1, &bytes(arrays.face_offsets.iter().copied(), i32::to_le_bytes));
+        }
+        for (index, name) in self.group_names.iter().enumerate() {
+            let next = group_ptrs.get(index + 1).copied().unwrap_or(0);
+            let previous = index.checked_sub(1).map_or(0, |index| group_ptrs[index]);
+            write_block(out, b"DATA", SDNA_IDX_BDEFORMGROUP, group_ptrs[index], 1, &build_bdeformgroup(name, next, previous));
+        }
+        if let Some((groups, of_vertex, verts_ptr, layer_ptr)) = weights {
+            let verts: Vec<_> = groups.iter().zip(&of_vertex).map(|(groups, ptr)| (*ptr, groups.len() as u32)).collect();
+            write_block(out, b"DATA", 0, layer_ptr, 1, &build_custom_data_layer_mdeformvert(verts_ptr));
+            write_block(out, b"DATA", SDNA_IDX_MDEFORMVERT, verts_ptr, verts.len() as u32, &build_mdeformvert_array(&verts));
+            for (groups, ptr) in groups.iter().zip(of_vertex).filter(|(_, ptr)| *ptr != 0) {
+                write_block(out, b"DATA", 0, ptr, 1, &build_mdeformweight_array(groups));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_text(out: &mut Vec<u8>, ptr: u64, text: &str) {
+    write_block(out, b"DATA", 0, ptr, 1, format!("{text}\0").as_bytes());
+}
+
+fn vertex_groups(file: &BlendFile, mesh: &[u8], points: usize) -> Result<Option<Vec<VertexGroups>>, String> {
+    let layer = file.block(ptr_at(mesh, layout("Mesh").offset("vdata.layers")));
+    let Some(verts) = layer.and_then(|layer| file.block(ptr_at(layer.data, 96))) else { return Ok(None) };
+    let of_vertex = |vert: &[u8]| {
+        let count = usize::try_from(i32_at(vert, 8)).ok()?;
+        if count == 0 {
+            return Some(VertexGroups::default());
+        }
+        let weights = file.block(ptr_at(vert, 0))?.data.get(..count * crate::MDEFORMWEIGHT_SIZE)?;
+        Some(weights.chunks_exact(crate::MDEFORMWEIGHT_SIZE).map(|weight| (i32_at(weight, 0) as u32, crate::reader::f32_at(weight, 4))).collect())
+    };
+    let groups: Option<Vec<VertexGroups>> = verts.data.chunks_exact(crate::MDEFORMVERT_SIZE).map(of_vertex).collect();
+    groups.filter(|groups| groups.len() == points).map(Some).ok_or_else(|| "its vertex groups are damaged".into())
+}
+
+/// The custom properties at `root`. Offsets: `build_idproperty`.
+fn int_properties(file: &BlendFile, root: u64) -> Result<Vec<(String, IdPropValue)>, String> {
+    let Some(root) = file.block(root) else { return Ok(Vec::new()) };
+    file.list(root.data, 96)
+        .iter()
+        .map(|property| {
+            let name = cstr(property.data, 20, 64).to_string();
+            let value = match property.data[16] {
+                IDP_INT => Some(IdPropValue::Int(i32_at(property.data, 120))),
+                IDP_ARRAY if property.data[17] == IDP_INT => {
+                    let count = usize::try_from(i32_at(property.data, 128)).ok();
+                    let values = file.block(ptr_at(property.data, 88)).map(|values| single(values.data, i32::from_le_bytes)).unwrap_or_default();
+                    count.and_then(|count| values.get(..count).map(<[i32]>::to_vec)).map(IdPropValue::IntArray)
+                }
+                _ => None,
+            };
+            value.map(|value| (name.clone(), value)).ok_or_else(|| format!("the custom property {name} is no whole number"))
+        })
+        .collect()
+}
