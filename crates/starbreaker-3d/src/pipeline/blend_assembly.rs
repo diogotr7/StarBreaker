@@ -4613,7 +4613,6 @@ fn create_scene_blend_and_materials(
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     root_properties.extend(paint_table.root_properties(&scene_material_order)?);
-    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
 
     // Allocate pointers for light instances
     let mut light_instances = Vec::new();
@@ -4736,13 +4735,13 @@ fn create_scene_blend_and_materials(
     );
 
     // Build addon-style package and entity root empties at origin.
-    let package_root_data = build_empty_object_with_properties(
+    let mut package_root_data = build_empty_object_with_properties(
         &format!("StarBreaker {package_name}"),
         [0.0, 0.0, 0.0],  // position
         [1.0, 0.0, 0.0, 0.0],  // quaternion
         [1.0, 1.0, 1.0],  // scale
         0,
-        package_root_idprops.as_ref().map(|props| props.root_ptr).unwrap_or(0),
+        0,
     );
     let entity_root_data = build_empty_object_with_properties(
         root_entity_name,
@@ -4927,6 +4926,23 @@ fn create_scene_blend_and_materials(
             build_mat_ptr_array_from_ptrs(material_ptrs),
             vec![1u8; material_ptrs.len()],
         ));
+    }
+
+    // The materials of the Game match mode hold places in the world, so each object has its place now.
+    let game_match = match &package {
+        Some(package) => {
+            let roots = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)];
+            let empties = parent_empty_data.iter().chain(&instance_anchor_data).chain(&source_empty_data).map(|(ptr, data)| (*ptr, data));
+            let meshes = local_mesh_object_data.iter().map(|(ptr, data, _, _)| (*ptr, data));
+            let placements = blender_matrix::Placements::new(roots.into_iter().chain(empties).chain(meshes).map(|(ptr, data)| (ptr, &**data)));
+            game_match::GameMatch::plan(&mut ptrs, package, &fog_volumes, &placements, |name| parent_empty_ptr_by_name.get(name).copied())?
+        }
+        None => Default::default(),
+    };
+    root_properties.extend(game_match.root_properties()?);
+    let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
+    if let Some(properties) = &package_root_idprops {
+        starbreaker_blend::write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, properties.root_ptr);
     }
     
     // Allocate string data for library filenames (uses entity name, not scene name)
@@ -5211,6 +5227,8 @@ fn create_scene_blend_and_materials(
     if let Some(holo_volumes) = &holo_volumes {
         out.extend_from_slice(&holo_volumes.blocks);
     }
+    out.extend_from_slice(&game_match.blocks);
+    game_match.write_images(&mut out)?;
     scene_materials.write_library(&mut out)?;
     skin_media.write_groups(&mut out)?;
     
@@ -5475,10 +5493,15 @@ mod tests_item_materials;
 #[cfg(test)]
 mod tests_relief_hosts;
 mod object_frame;
+mod blender_matrix;
 mod fog_volumes;
+mod game_match;
+mod probe_image;
 mod holo_volumes;
 #[cfg(test)]
 mod tests_scene_state;
+#[cfg(test)]
+mod tests_game_match;
 #[cfg(test)]
 mod tests_scene_volumes;
 mod handoff;

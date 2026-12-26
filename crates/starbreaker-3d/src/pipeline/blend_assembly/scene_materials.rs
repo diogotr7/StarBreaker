@@ -126,7 +126,7 @@ impl SceneMaterial {
     }
 
     /// Cycles does not send light samples to the glow.
-    fn hide_from_light_samples(&mut self, ptrs: &mut PtrAlloc) {
+    pub(super) fn hide_from_light_samples(&mut self, ptrs: &mut PtrAlloc) {
         let sampling = ("emission_sampling".to_string(), IdPropValue::Int(NO_EMISSION_SAMPLING));
         self.cycles = Properties::new(ptrs, vec![("cycles".to_string(), IdPropValue::Group(vec![sampling]))]);
     }

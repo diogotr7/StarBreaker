@@ -668,6 +668,8 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
 - **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record that
   the add-on would build, with the volume material of the Realistic lighting mode. The package root has
   `starbreaker_fog_volume_report`. The add-on makes the fog again when the lighting mode changes.
+- **Environment probes** (`environment_probes`, WOR-3857): always marked, because the Realistic lighting mode has no
+  probe boxes. The materials of the Game match lighting mode are in the file, see below.
 - **Radar holograms:** `holo_<helper_name>` under the empty of the helper, for each `Sphere3D` binding, with the
   material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
   sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the
@@ -680,6 +682,22 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
   (`emission_sampling` `NONE`). An object whose UI shows only from the pilot's seat has
   `starbreaker_ui_pilot_view_only`. No mark when the exporter cannot read the texture or the faces of a glow.
   The add-on does the pass again after a pass that it needs and that is not finished (`needs` in `PACKAGE_PASSES`).
+
+Materials of the Game match lighting mode (WOR-3857). No object uses them in the state of the file; the package root
+keeps them in it with two custom properties:
+
+- `starbreaker_game_match_materials`: a JSON text, `{"environment_probes": [[<id>, <number>], ...], "fog_volumes":
+  [[<id>, <number>], ...], "schema": 1}`. The ID is that of the add-on's object (`starbreaker_env_probe_id`,
+  `starbreaker_fog_volume_id`): `<index of the interior>:<entity_id, or name>`. The probes are in the engine's order.
+  A fog volume that no probe reaches is not in the list: its material is the same in both modes.
+- `starbreaker_game_match_registry`: a group, number as text -> pointer to the material.
+
+`SB Env Probe Fill <name>` is the material of a probe's box, `SB Fog Volume <name>.001` the fog with the light of the
+probes. Their images are packed in the file: half-float EXR, `Linear Rec.709`, `SB Env Probe <cube> probe_axes
+<diffuse|specular|fog>`, with the source, the convention, the kind and the size in `starbreaker_env_probe_source`, by
+which the add-on finds them. The materials hold places in the world, so they are right only while each interior
+is where the exporter put it. When one cube cannot be read, or the place of one interior is not known, the file has
+neither property and the add-on makes all of these materials.
 
 What a relief decal adds (WOR-3845). A relief decal (`_mesh_decal_pom_is_control_only` in the add-on) has no
 colour of its own:

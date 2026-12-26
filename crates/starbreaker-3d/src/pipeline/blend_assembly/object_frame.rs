@@ -72,7 +72,8 @@ fn quaternion(axes: Mat3) -> Quat {
     }
 }
 
-fn euler(axes: Mat3) -> [f32; 3] {
+/// `mat3_normalized_to_eul`.
+pub(super) fn euler(axes: Mat3) -> [f32; 3] {
     let [x, y, z] = [axes.x_axis, axes.y_axis, axes.z_axis];
     let cos_y = x.x.hypot(x.y);
     if cos_y <= QUARTER_TURN_LIMIT {

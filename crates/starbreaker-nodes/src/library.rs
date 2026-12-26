@@ -212,6 +212,22 @@ impl Library {
         self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, kind, fake_user: false, packed })
     }
 
+    /// Add an image whose file is in the `.blend` file and that no graph reads. Gives its address.
+    /// The caller calls [`Library::use_tree`] with each tree that reads it.
+    pub fn add_packed_image(
+        &mut self, ptrs: &mut PtrAlloc, name: &str, file: Vec<u8>, color_space: &'static str, properties: Vec<(String, IdPropValue)>,
+    ) -> u64 {
+        let packed = Some(PackedFile { ptrs: std::array::from_fn(|_| ptrs.alloc()), bytes: file });
+        let properties = allocate_idprop_blocks(ptrs, properties);
+        let name = free_name(name, |name| self.images.iter().any(|image| image.name == name));
+        self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: String::new(), color_space, kind: ImageKind::Color, fake_user: false, packed })
+    }
+
+    /// Write what `tree` reads: it is the finished tree of a material that this crate did not finish.
+    pub fn use_tree(&mut self, tree: &NodeTree) {
+        self.mark_used(tree);
+    }
+
     /// Give the image its addresses.
     fn push_image(&mut self, ptrs: &mut PtrAlloc, image: Image) -> u64 {
         let ptr = ptrs.alloc();

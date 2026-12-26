@@ -4954,6 +4954,11 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
 /// Encode interleaved float RGB as a lossless, byte-stable EXR; `half` stores
 /// 16-bit floats (lossless for a BC6H source, which decodes from halves).
 pub(crate) fn float_rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half: bool) -> Option<Vec<u8>> {
+    rgb_to_exr(width, height, float_rgb, half, exr::prelude::Encoding::FAST_LOSSLESS)
+}
+
+/// [`float_rgb_to_exr`] with a compression of its own.
+pub(crate) fn rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half: bool, encoding: exr::prelude::Encoding) -> Option<Vec<u8>> {
     // Build EXR image from float RGB data using the exr crate API.
     use exr::prelude::*;
     use std::io::Cursor;
@@ -4986,7 +4991,7 @@ pub(crate) fn float_rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half:
     let layer = Layer::new(
         Vec2(width as usize, height as usize),
         LayerAttributes::default(),
-        Encoding::FAST_LOSSLESS,
+        encoding,
         channels,
     );
 
@@ -10157,7 +10162,7 @@ mod holo_card;
 mod record_key;
 
 #[path = "decomposed_env_probes.rs"]
-mod env_probes;
+pub(crate) mod env_probes;
 
 #[path = "decomposed_projector_texture.rs"]
 mod projector_texture;

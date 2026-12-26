@@ -5,8 +5,8 @@
 //! box or an ellipsoid with a volume material, under the empty of its interior. The package root
 //! gets the add-on's report of the built and the skipped ones.
 //!
-//! The materials are those of the Realistic lighting mode, the mode of a new scene. The add-on
-//! makes them again when the mode changes.
+//! The materials are those of the Realistic lighting mode, the mode of a new scene.
+//! [`FogVolumes::volumes`] has what `game_match.rs` needs for those of the Game match mode.
 
 use std::collections::HashSet;
 
@@ -72,6 +72,23 @@ pub(super) struct FogVolumes {
     pub(super) objects: Vec<u64>,
     /// `starbreaker_fog_volume_report`. `None`: the package has no fog record.
     pub(super) report: Option<String>,
+    pub(super) volumes: Vec<Volume>,
+    /// The names that the materials have, without the prefix.
+    pub(super) names: HashSet<String>,
+}
+
+/// A fog volume that is in the file.
+pub(super) struct Volume {
+    /// `starbreaker_fog_volume_id`.
+    pub(super) id: String,
+    /// The name of its record.
+    pub(super) name: String,
+    pub(super) shape: FogShape,
+    pub(super) color: [f64; 3],
+    pub(super) medium: FogMedium,
+    /// The unit shape under `parent`, the address of the empty of the interior.
+    pub(super) frame: DMat4,
+    pub(super) parent: u64,
 }
 
 impl FogVolumes {
@@ -80,7 +97,6 @@ impl FogVolumes {
         let mut made = Self::default();
         let Some(interiors) = package.scene.get("interiors") else { return Ok(made) };
         let interiors = Vec::<Interior>::deserialize(interiors).map_err(|error| Error::Other(format!("interiors of scene.json: {error}")))?;
-        let mut names = HashSet::new();
         let (mut rows, mut skipped) = (Vec::new(), Map::new());
         for (index, interior) in interiors.iter().enumerate() {
             let anchor = anchor(&interior_parent_empty_name(&interior.name, interior.parent_entity_name.as_deref(), Some(index)));
@@ -89,7 +105,7 @@ impl FogVolumes {
                 let mut row = record.report_row(&interior.name);
                 match built {
                     Ok((fog, anchor)) => {
-                        let name = free_name(&mut names, &record.name);
+                        let name = free_name(&mut made.names, &record.name);
                         row["object"] = json!(format!("fog_{name}"));
                         made.write(ptrs, record, &fog, index, &name, anchor)?;
                     }
@@ -117,10 +133,13 @@ impl FogVolumes {
 
     fn write(&mut self, ptrs: &mut PtrAlloc, record: &Record, fog: &Fog, interior: usize, name: &str, parent: u64) -> Result<(), Error> {
         let material_ptr = ptrs.alloc();
-        let tree = fog_tree(ptrs, fog.shape, fog.color, &record.medium());
+        let medium = record.medium();
+        let tree = fog_tree(ptrs, fog.shape, fog.color, &medium, &[], &[]);
         SceneMaterial::plain(ptrs, tree).write(&mut self.blocks, &format!("SB Fog Volume {name}"), material_ptr)?;
-        let frame = ObjectFrame::from_matrix(record.frame(fog.size));
+        let matrix = record.frame(fog.size);
+        let frame = ObjectFrame::from_matrix(matrix);
         let id = record.entity_id.as_deref().filter(|id| !id.is_empty()).unwrap_or(&record.name);
+        let id = format!("{interior}:{id}");
         let object = MeshObject {
             name: &format!("fog_{name}"),
             shape: match fog.shape {
@@ -137,11 +156,12 @@ impl FogVolumes {
             hidden_from: HIDE_DIFFUSE | HIDE_GLOSSY | HIDE_SHADOW,
             wire: true,
             properties: vec![
-                ("starbreaker_fog_volume_id".into(), IdPropValue::String(format!("{interior}:{id}"))),
+                ("starbreaker_fog_volume_id".into(), IdPropValue::String(id.clone())),
                 ("starbreaker_fog_volume_params".into(), IdPropValue::String(to_python_json(&Value::Object(record.params.clone())))),
             ],
         };
         self.objects.push(object.write(ptrs, &mut self.blocks));
+        self.volumes.push(Volume { id, name: record.name.clone(), shape: fog.shape, color: fog.color, medium, frame: matrix, parent });
         Ok(())
     }
 }
