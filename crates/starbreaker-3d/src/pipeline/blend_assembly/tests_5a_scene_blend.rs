@@ -700,6 +700,18 @@ fn test_blend_material_slots_use_glb_style_names_and_deduplicate_ids() {
 }
 
 #[test]
+fn a_mesh_with_no_faces_gets_no_material_slot() {
+    let (slots, submesh_slots) = blend_material_slots("fallback", &empty_anchor_mesh(), &None);
+    assert!(slots.is_empty() && submesh_slots.is_empty(), "{slots:?}");
+
+    let flat = mesh_to_blend("Invisible_LOD0", &empty_anchor_mesh(), &None, None, None, &[], &[]).unwrap();
+    assert_eq!(parse_blend_blocks(&flat).iter().filter(|block| block.code == b"MA\0\0").count(), 0);
+    let (linked_refs, _) = blend_link_data_from_bytes(&flat);
+    assert_eq!(linked_refs.len(), 1, "the object stays");
+    assert!(linked_refs[0].material_slots.is_empty(), "{:?}", linked_refs[0].material_slots);
+}
+
+#[test]
 fn test_mesh_blend_with_nmc_writes_hierarchy_objects() {
     let mesh = Mesh {
         positions: vec![
@@ -885,6 +897,7 @@ fn empty_only_nmc_asset_writes_linkable_anchor_mesh() {
     let (linked_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     assert_eq!(linked_refs.len(), 1);
     assert_eq!(linked_refs[0].mesh_name, "EmptyHelper_LOD0");
+    assert!(linked_refs[0].material_slots.is_empty(), "{:?}", linked_refs[0].material_slots);
     assert!(
         source_nodes.iter().any(|node| node.name == "IP_child"),
         "the helper source-empty tree must still be available for child parenting"

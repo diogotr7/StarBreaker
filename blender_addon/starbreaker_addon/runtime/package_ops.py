@@ -903,7 +903,8 @@ def _object_needs_material_refresh(
     """``in_table``: the materials of the paint table, which count as finished (``paint_table.py``)."""
     material_slots = getattr(obj, "material_slots", ())
     if len(material_slots) == 0:
-        return _sidecar_has_submaterial_index(sidecar, 0)
+        # The exporter gives a mesh with no faces no slot (WOR-4003): nothing to build.
+        return len(obj.data.polygons) > 0 and _sidecar_has_submaterial_index(sidecar, 0)
     for slot_index, slot in enumerate(material_slots):
         material = getattr(slot, "material", None)
         if material is None or (in_table and material.as_pointer() in in_table):
