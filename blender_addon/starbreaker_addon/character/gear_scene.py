@@ -87,7 +87,7 @@ def objects_of(top: bpy.types.Object) -> list[bpy.types.Object]:
     return found
 
 
-def _base(name: str) -> str:
+def base_name(name: str) -> str:
     return _COPY_SUFFIX.sub("", name)
 
 
@@ -95,7 +95,7 @@ def _node_name(obj: bpy.types.Object, instances: list[str]) -> str:
     """The node name of an object of a package object: the name the writer gave it
     (`<instance>_<index>_<node>`, `<instance>` an anchor's name less `_anchor`) or
     the asset's (`<node>`; a second copy `<node>.001`)."""
-    name = _base(obj.name)
+    name = base_name(obj.name)
     for instance in instances:
         if name.startswith(f"{instance}_"):
             index, _, node = name[len(instance) + 1:].partition("_")
@@ -106,7 +106,7 @@ def _node_name(obj: bpy.types.Object, instances: list[str]) -> str:
 
 def find_node(tops: list[bpy.types.Object], node: str) -> bpy.types.Object | None:
     """The object of node `node` among the objects of one package object (its anchors `tops`); any letter case."""
-    instances = [_base(t.name).removesuffix("_anchor") for t in tops]
+    instances = [base_name(t.name).removesuffix("_anchor") for t in tops]
     objects = [o for top in tops for o in objects_of(top)]
     exact = [o for o in objects if _node_name(o, instances) == node]
     if exact:

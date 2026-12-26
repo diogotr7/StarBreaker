@@ -59,6 +59,8 @@ PROP_DECAL_FOREIGN_HOST_SLOTS = "starbreaker_decal_foreign_host_slots"
 # before that pass changed it, and a digest of all that the pass left and a user can edit.
 PROP_SOURCE_MESH = "starbreaker_source_mesh"
 PROP_SOURCE_MESH_SHAPE = "starbreaker_source_mesh_shape"
+# On the package root of a character: keep the source meshes, as a package with a paint table does.
+PROP_KEEP_SOURCE_MESHES = "starbreaker_keep_source_meshes"
 # True when the source submaterial's StringGenMask decoded to
 # ``has_parallax_occlusion_mapping``. Used by the MeshDecal host-tint
 # rebinder to keep host tint on POM decals only (phases 10+11).
@@ -313,6 +315,9 @@ PROP_SCENE_CHILD = "starbreaker_scene_child"
 # On the package root of a character: number as text -> pointer to a material that an option of the hair,
 # beard or brows gives a linked object ("Choice Table" in ``docs/decomposed-export-contract.md``, WOR-3903).
 PROP_CHOICE_REGISTRY = "starbreaker_choice_registry"
+# The rest of that table: ``character/choice_table.py`` (WOR-3920).
+PROP_CHOICE_MATERIALS = "starbreaker_choice_materials"
+PROP_CHOICE_SLOTS_PREFIX = "starbreaker_choice_slots_"
 # On a package root: JSON report of the last material build (see ``translation_report``).
 PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
 # On a package root: JSON, by material name: the palette finish parts that the material

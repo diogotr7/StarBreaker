@@ -8,8 +8,9 @@ stores the choice and changes the scene:
 - An item option (a hair, beard or brow style): the objects of the slot are
   hidden or shown again by the one path of the outfit
   (`armour_scene.refresh_visibility`), and each `linked` object (the scalp)
-  takes the material file of its `material_from` object and gets its materials
-  built again (`refresh_materials_for_package_root`).
+  takes the material file of its `material_from` object and the finished materials
+  of the table in the file (`choice_table`, WOR-3920). An option that the table does not
+  have gets its materials built (`refresh_materials_for_package_root`).
 - A pattern option (makeup, tattoo, blemish): each sample node of the slot's
   texture slot (`choices.PROP_TEXTURE_SLOT`, set by `importer/translated.py`
   from the record's `slot_defaults`) in the target submaterials gets the
@@ -37,7 +38,7 @@ from ..runtime.constants import (
     PROP_SCENE_PATH,
     PROP_SUBMATERIAL_JSON,
 )
-from . import armour, armour_scene, choices, face_nodes
+from . import armour, armour_scene, choice_table, choices, face_nodes
 from .choices import ITEM, PROP_TEXTURE_SLOT, Choices, Slot
 
 _scenes: dict[str, tuple[float, dict, Choices | None]] = {}
@@ -194,10 +195,16 @@ def choose(context: bpy.types.Context, root: bpy.types.Object, slot_id: str, opt
     chosen = choices.chosen_options(block, root.get(armour_scene.PROP_CHOICES))
     chosen[slot.id] = option.id
     if slot.kind == ITEM:
+        try:
+            finished = choice_table.read(root, slot.id, option.id)  # before the first change
+        except choice_table.ChoiceTableError as exc:
+            raise ChoiceError(str(exc)) from exc
         rebuild = _linked(root, scene, slot, option.id)
         root[armour_scene.PROP_CHOICES] = choices.stored_text(chosen)
         armour_scene.refresh_visibility(root)
-        if rebuild:
+        if rebuild and all(obj in finished for obj in rebuild):
+            choice_table.apply(context, root, {obj: finished[obj] for obj in rebuild})
+        elif rebuild:
             from ..runtime.package_ops import refresh_materials_for_package_root
 
             refresh_materials_for_package_root(context, root, target_objects=rebuild)

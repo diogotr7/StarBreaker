@@ -33,7 +33,7 @@ variant. So the pass finds a relief face in any slot that draws the decal or a v
 and puts each new clone in an added slot that holds no clone wanted now; an added slot left
 with no face is emptied. Idempotent: the slot count stays the same over palette changes.
 A cut and an overwritten host value cannot go back, so a swap from a paint table runs this pass on
-the mesh from before it (``source_mesh.py``, WOR-3853).
+the mesh from before it (``source_mesh.py``, WOR-3853). So does a change of a character's outfit (WOR-3920).
 
 A clone is opaque, so it hides a light or a painted marking between the decal and its host. A
 stamp that would do so takes no clone: its faces go to the slot of the decal itself, which
@@ -51,7 +51,10 @@ from __future__ import annotations
 from functools import partial
 from typing import Any
 
-from ..constants import DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS, PROP_HOLO_VOLUME_ID
+from ..constants import (
+    DECAL_OFFSET_MODIFIER_NAME, PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS, PROP_HOLO_VOLUME_ID,
+    PROP_KEEP_SOURCE_MESHES,
+)
 from ..relief_pom_host import host_corner_values
 from ..source_mesh import forget_edited, own_mesh, record_shapes
 from . import relief_pom_host_binding as binding
@@ -526,6 +529,11 @@ def _bind_object(
     return bound
 
 
+def _is_character(importer: Any) -> bool:
+    scene = getattr(getattr(getattr(importer, "package", None), "scene", None), "raw", None) or {}
+    return bool((scene.get("root_entity") or {}).get("character"))
+
+
 def _unbind(importer: Any, obj: Any, faces: set[int], decal_of: dict[int, Any]) -> None:
     """Move the ``faces`` that draw a host clone to the slot of their decal."""
     slots = obj.material_slots
@@ -597,6 +605,8 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         obj for obj in [package_root, *package_root.children_recursive]
         if getattr(obj, "type", None) == "MESH" and not obj.hide_render
     ]
+    if _is_character(importer):
+        package_root[PROP_KEEP_SOURCE_MESHES] = True
     forget_edited(meshes)
     host_slots = [_host_slots(importer, obj) for obj in meshes]
     relief = _relief_faces(importer, meshes)

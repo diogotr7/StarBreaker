@@ -9,15 +9,18 @@ it never builds the materials of a paint table (``runtime/paint_table.py``).
   in with an appended package, has a Blender suffix.
 - ``merge_double_groups()``: call it after an append, before a build. The builders look for a shared
   group by its exact name, so a second ``SB To Principled Standard.001`` is one they do not know.
+- ``merge_double_images(loaded)``: call it after a load of materials from a file of this package.
 """
 
 from __future__ import annotations
 
+import os
 import re
-from typing import Any
+from typing import Any, Iterable
 
 import bpy
 
+from ..constants import PROP_IMAGE_STORED_VALUES
 from ..paint_table import table_uses_group
 from .graph_emit_mip import PROP_MIP_LEVEL
 
@@ -64,6 +67,34 @@ def merge_double_groups() -> int:
     if doubles:
         bpy.data.batch_remove([tree for tree, _first in doubles])
     return len(doubles)
+
+
+def merge_double_images(loaded: Iterable[Any]) -> int:
+    """Move the users of each image in ``loaded`` to an older image of the same file, colour space, alpha mode
+    and decode, and remove it. Returns the number of removed images."""
+    loaded = set(loaded)
+    if not loaded:
+        return 0
+    keys = {image: _shared_image_key(image) for image in bpy.data.images}  # once: a real path is slow to find
+    loaded = {image for image in loaded if keys[image] is not None}
+    kept = {key: image for image, key in keys.items() if image not in loaded}
+    doubles = []
+    for image in sorted(loaded, key=lambda i: (len(i.name), i.name)):
+        first = kept.setdefault(keys[image], image)
+        if first != image:
+            image.user_remap(first)
+            doubles.append(image)
+    if doubles:
+        bpy.data.batch_remove(doubles)
+    return len(doubles)
+
+
+def _shared_image_key(image: Any) -> Any:
+    """``None``: not a plain picture file of this ``.blend``."""
+    if image.library is not None or image.source != "FILE" or not image.filepath or image.packed_file or image.is_dirty:
+        return None
+    path = os.path.realpath(bpy.path.abspath(image.filepath))
+    return path, image.colorspace_settings.name, image.alpha_mode, bool(image.get(PROP_IMAGE_STORED_VALUES))
 
 
 def _signature(tree: Any, known: dict[Any, Any]) -> Any:

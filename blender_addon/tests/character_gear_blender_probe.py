@@ -160,9 +160,9 @@ out["rifle_at_bone_head_times_local"] = close(world("rifle@chest"), bone_world("
 out["two_rifles_apart"] = not close(world("rifle@chest"), world("rifle@hips"))
 mag_top = gear_scene.entity_tops(root)["mag@rifle@chest"][0]
 sight_top = gear_scene.entity_tops(root)["sight@rifle@chest"][0]
-out["mag_parent"] = gear_scene._base(mag_top.parent.name)
-out["sight_parent"] = gear_scene._base(sight_top.parent.name)  # the rifle's node, not the rail
-out["refreshed"] = sorted(gear_scene._base(n) for n in refreshed)
+out["mag_parent"] = gear_scene.base_name(mag_top.parent.name)
+out["sight_parent"] = gear_scene.base_name(sight_top.parent.name)  # the rifle's node, not the rail
+out["refreshed"] = sorted(gear_scene.base_name(n) for n in refreshed)
 
 # (2) The rifle follows its bone in a pose.
 before = bone_world("Chest", True).inverted() @ world("rifle@chest")
@@ -183,10 +183,10 @@ armour_scene.apply_outfit(bpy.context, root, outfit(moved_rifle, pack, rifle("ri
 tops = gear_scene.entity_tops(root)
 first = tops["rifle@chest"][0]
 out["rifle_kept"] = first.name == rifle_object and len(tops["rifle@chest"]) == 1
-out["rifle_on_pack"] = [gear_scene._base(first.parent.name), first.parent_type]
-node = next(o for o in gear_scene.objects_of(tops["pack"][0]) if gear_scene._base(o.name) == "wep_node")
+out["rifle_on_pack"] = [gear_scene.base_name(first.parent.name), first.parent_type]
+node = next(o for o in gear_scene.objects_of(tops["pack"][0]) if gear_scene.base_name(o.name) == "wep_node")
 out["rifle_at_node_times_local"] = close(world("rifle@chest"), node.matrix_world @ LOCAL)
-out["mag_still_on_rifle"] = gear_scene._base(gear_scene.entity_tops(root)["mag@rifle@chest"][0].parent.name)
+out["mag_still_on_rifle"] = gear_scene.base_name(gear_scene.entity_tops(root)["mag@rifle@chest"][0].parent.name)
 
 # (4) The rifles come off: their objects and parts go, nothing is left behind.
 count = len(bpy.data.objects)

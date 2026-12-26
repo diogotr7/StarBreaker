@@ -17,7 +17,9 @@ writer did for a fresh package:
   Armature modifier: its vertex groups are bone names).
 - Rigid items (a backpack, carried items and their loadout parts): by object
   name, placed on their port as the writer places them (`gear_scene.apply_rigid`).
-- The materials of each new object are built (`refresh_materials_for_package_root`).
+- The materials come from the item files that the exporter wrote (`finished_items`, WOR-3920); the
+  add-on builds only the slots that the exporter could not finish. An outfit of an older exporter
+  names no such file: the materials of each new object are built (`refresh_materials_for_package_root`).
 - Zones: each piece with the `starbreaker_zone` face attribute gets the Geometry
   Nodes modifier `StarBreaker Zones`, which deletes the faces of its
   `covered_zones` (step C1's measured choice); none when nothing is covered.
@@ -55,7 +57,7 @@ from ..runtime.constants import (
     PROP_SCENE_PATH,
 )
 from ..runtime.decal_offset import limit_template_decal_offset
-from . import armour, body_shape_scene, choices, gear_scene, picture
+from . import armour, body_shape_scene, choices, finished_items, gear_scene, picture
 
 PROP_OUTFIT = "starbreaker_character_outfit"
 PROP_CHOICES = choices.PROP_CHOICES
@@ -189,14 +191,15 @@ def _add_bones(context: bpy.types.Context, armature: bpy.types.Object, bones: li
 # --- items ---------------------------------------------------------------
 
 
-def _link_asset_objects(path: Path) -> list[bpy.types.Object]:
-    """The objects of a mesh asset `.blend` as local objects; their data stays linked."""
+def _link_asset_objects(path: Path) -> dict[bpy.types.Object, str]:
+    """The objects of a mesh asset `.blend` as local objects, each with its name in that file; their data stays linked."""
     if not path.is_file():
         raise OutfitError(f"The piece file does not exist: {path}.")
     with bpy.data.libraries.load(str(path), link=True, relative=bool(bpy.data.filepath)) as (src, dst):
         dst.objects = list(src.objects)
     linked = [o for o in dst.objects if o is not None]
     copies = {o.as_pointer(): o.copy() for o in linked}
+    names = {copies[o.as_pointer()]: o.name for o in linked}
     for obj in linked:
         copy = copies[obj.as_pointer()]
         parent = copies.get(obj.parent.as_pointer()) if obj.parent is not None else None
@@ -205,10 +208,12 @@ def _link_asset_objects(path: Path) -> list[bpy.types.Object]:
         copy.matrix_basis = obj.matrix_basis.copy()
     for obj in linked:
         bpy.data.objects.remove(obj)
-    return list(copies.values())
+    return names
 
 
-def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
+def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict, source_name: str | None = None) -> None:
+    """`source_name`: the name of the object in its mesh asset; without it a stored one stays."""
+    source_name = source_name or finished_items.source_object_name(obj)
     sidecar = str(item.get("material_sidecar") or "")
     # The piece's tint palette in the package's palettes.json (WOR-1915). The material refresh
     # reads the property, as the exporter writes it.
@@ -223,12 +228,15 @@ def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
     obj[PROP_ENTITY_NAME] = str(item.get("object") or "")
     obj[PROP_MESH_ASSET] = str(item["mesh_asset"])
     obj[PROP_MATERIAL_SIDECAR] = sidecar
-    obj[PROP_INSTANCE_JSON] = json.dumps({
+    record = {
         "entity_name": str(item.get("object") or ""),
         "mesh_asset": str(item["mesh_asset"]),
         "material_sidecar": sidecar,
         "palette_id": palette_id,
-    }, sort_keys=True)
+    }
+    if source_name:
+        record["source_object_name"] = source_name  # as the exporter writes it
+    obj[PROP_INSTANCE_JSON] = json.dumps(record, sort_keys=True)
 
 
 def link_item(
@@ -250,7 +258,7 @@ def link_item(
     for obj in meshes:
         limit_template_decal_offset(obj)  # as the ship importer does (WOR-2310)
     for obj in [anchor, *meshes]:
-        _stamp(obj, root, item)
+        _stamp(obj, root, item, objects.get(obj))
     return anchor, meshes
 
 
@@ -382,6 +390,10 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
     present = {asset: str(a.get(PROP_MATERIAL_SIDECAR) or "") for asset, a in anchors.items()}
     change = armour.plan_change(previous, outfit, present)
     new_items = armour.garments(outfit)
+    try:
+        finished = finished_items.plan(root, _export_root(root), previous, outfit)  # before the first change
+    except finished_items.ItemFileError as exc:
+        raise OutfitError(str(exc)) from exc
 
     for asset in change.remove:
         _remove(anchors.pop(asset))
@@ -404,7 +416,12 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
             _set_zones(obj, list(item.get("covered_zones") or []))
     set_visibility(root, outfit, scene)
 
-    if refresh:
+    if finished is not None:
+        try:
+            finished_items.apply(context, root, finished, refresh)
+        except finished_items.ItemFileError as exc:
+            raise OutfitError(str(exc)) from exc
+    elif refresh:
         from ..runtime.package_ops import refresh_materials_for_package_root
 
         refresh_materials_for_package_root(context, root, target_objects=refresh)

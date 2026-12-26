@@ -12,6 +12,12 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   remove the linked objects. Probe `tests/character_armour_swap_probe.py` checks a swap against a fresh export.
   A pick and most clears start a build; `armour_ops.apply_outfit` changes the block and pushes the undo step
   when the result arrives: `tests/character_apply_outfit_probe.py` checks it (synthetic, WOR-1723).
+- The materials of a change come from the export (WOR-3920): `character/finished_items.py` loads the item files
+  that `outfit.finished` names, `character/choice_table.py` reads the hair table of `scene.blend`. The add-on builds only
+  a slot that the exporter left (`null`), a style with no row, or an outfit of an exporter without these fields. Each part
+  of the plan is checked before the first change. A change that touches no material still runs the passes that read
+  the whole outfit (decals over another item, the skin medium). The mesh of a decal over another item keeps its source
+  (`runtime/source_mesh.py`), so the pass can start again. Test: `tests/test_finished_items_blender.py` (synthetic).
 - A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,
   publishes no `head_tags` and owns no row needs no call: `character/take_off.py` (bpy-free) gives the outfit less the item,
   `armour_ops.take_off` applies it (~0.4 s). An item that owns rows (a backpack) is local too when they are empty: the result's

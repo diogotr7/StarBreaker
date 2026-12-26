@@ -4,6 +4,8 @@ The foreign-host pass cuts decal faces, adds slots and overwrites the ``starbrea
 (``importer/relief_pom_host_foreign.py``, WOR-2528). What it does depends on the materials of the paint, and it
 cannot take back an earlier run. So in a package with a paint table the changed mesh is a copy: it points to
 the mesh it came from (``PROP_SOURCE_MESH``), and a paint swap runs the pass on a new copy of that one.
+A character does the same (``PROP_KEEP_SOURCE_MESHES``): a change of the outfit can take the host of a decal
+away, or bring one (WOR-3920).
 
 The exporter does the same, and can give an object one such mesh for each different result of the paints
 (WOR-3848, ``paint_table.py``): a swap then takes the mesh of the new paint, and no pass runs.
@@ -27,14 +29,14 @@ from typing import Any, Iterable, Iterator
 import bpy
 import numpy as np
 
-from .constants import PROP_PAINTS, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE
+from .constants import PROP_KEEP_SOURCE_MESHES, PROP_PAINTS, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE
 
 
 def own_mesh(obj: Any) -> Any:
     """The mesh of ``obj``, copied first when it is linked or shared: the edit must reach this object
-    only, and be saved (WOR-1367). In a table package the mesh before the first change stays as the source."""
+    only, and be saved (WOR-1367). In a package that keeps them the mesh before the first change stays as the source."""
     mesh = obj.data
-    keep = mesh.get(PROP_SOURCE_MESH) is None and _in_table_package(obj)
+    keep = mesh.get(PROP_SOURCE_MESH) is None and _keeps_sources(obj)
     if not keep and mesh.library is None and mesh.users <= 1:
         return mesh
     copy = mesh.copy()
@@ -106,9 +108,9 @@ def _changed_meshes(objects: Iterable[Any]) -> list[Any]:
     return list(dict.fromkeys(obj.data for obj in objects if has_source(obj)))
 
 
-def _in_table_package(obj: Any) -> bool:
+def _keeps_sources(obj: Any) -> bool:
     while obj is not None:
-        if obj.get(PROP_PAINTS) is not None:
+        if obj.get(PROP_PAINTS) is not None or obj.get(PROP_KEEP_SOURCE_MESHES):
             return True
         obj = obj.parent
     return False
