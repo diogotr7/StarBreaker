@@ -4,6 +4,7 @@
 //!
 //! - [`Library::relief_overlay`]: a relief decal is a multiply of what is below it.
 //! - [`Library::relief_host_tree`]: a relief decal in a copy of the material of its host.
+//! - [`relief_clear_tree`]: a relief decal over a light draws nothing.
 //! - [`Library::painted_decal`]: a decal with its own surface. In Cycles each of the three stops
 //!   at the edge of the hull.
 
@@ -115,6 +116,18 @@ fn upstream(tree: &NodeTree, sources: impl Iterator<Item = SocketRef>) -> Vec<us
     order
 }
 
+/// The tree of a relief decal for its faces over a light (`ensure_relief_pom_clear_variant` in
+/// `importer/relief_pom_host_binding.py`).
+pub fn relief_clear_tree(ptrs: &mut PtrAlloc) -> NodeTree {
+    let mut tree = NodeTree::default();
+    let mut builder = Builder { ptrs, tree: &mut tree };
+    let clear = builder.clear("Relief over a light is clear (WOR-3689)");
+    let output = builder.add(OUTPUT);
+    builder.link((clear, 0), (output, 0));
+    tree.node_mut(output).flag |= NODE_DO_OUTPUT;
+    tree
+}
+
 impl Library {
     /// The node that lights the surface.
     fn surface_node(&self, tree: &NodeTree) -> Option<usize> {
@@ -184,18 +197,35 @@ impl Library {
         self.relief_edge(ptrs, tree, mix.0);
     }
 
+    /// The inputs of the surface of a host that a relief changes, its active output, and what that draws.
+    fn host_surface(&self, host: &NodeTree) -> Option<([SocketRef; 3], usize, SocketRef)> {
+        let (surface, output) = (self.surface_node(host)?, active_output(host)?);
+        let input = |name| named_input(host, surface, name);
+        Some(([input("Albedo")?, input("Reflectance")?, input("Normal")?], output, host.source((output, 0))?))
+    }
+
+    /// The albedo, alpha, discard and normal of a relief decal.
+    fn relief_values(&self, decal: &NodeTree) -> Option<[Fed; 4]> {
+        let surface = self.surface_node(decal)?;
+        let value = |name| Some(Fed::of(decal, named_input(decal, surface, name)?));
+        Some([value("Albedo")?, value("Alpha")?, value("Discard")?, value("Normal")?])
+    }
+
+    /// [`Library::relief_host_tree`] can put a relief decal in `tree`.
+    pub fn can_host_relief(&self, tree: &NodeTree) -> bool {
+        self.host_surface(tree).is_some()
+    }
+
+    /// [`Library::relief_host_tree`] can put `tree` in a host.
+    pub fn has_relief(&self, tree: &NodeTree) -> bool {
+        self.relief_values(tree).is_some()
+    }
+
     /// The tree of `host` with the relief of `decal` in it ([`Library::relief_overlay`] has made
     /// that one). `None`: one of them has no lighting group, so the decal stays a multiply.
     pub fn relief_host_tree(&mut self, ptrs: &mut PtrAlloc, host: &NodeTree, decal: &NodeTree) -> Option<NodeTree> {
-        let (surface, output) = (self.surface_node(host)?, active_output(host)?);
-        let [albedo_in, reflectance_in, normal_in] = {
-            let input = |name| named_input(host, surface, name);
-            [input("Albedo")?, input("Reflectance")?, input("Normal")?]
-        };
-        let shade = host.source((output, 0))?;
-        let decal_surface = self.surface_node(decal)?;
-        let value = |name| Some(Fed::of(decal, named_input(decal, decal_surface, name)?));
-        let decal_values = [value("Albedo")?, value("Alpha")?, value("Discard")?, value("Normal")?];
+        let ([albedo_in, reflectance_in, normal_in], output, shade) = self.host_surface(host)?;
+        let decal_values = self.relief_values(decal)?;
 
         let mut tree = host.copied(ptrs);
         let nodes = 0..tree.nodes().len();

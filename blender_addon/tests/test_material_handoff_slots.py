@@ -269,7 +269,7 @@ class FinishedSlotTests(base.TranslatedCase):
         decal, clone = FakeMaterial("ship:decal"), FakeMaterial("ship:decal__host_primary")
         polygon = types.SimpleNamespace(material_index=1)
         obj = self.object(decal, clone)
-        obj.data = types.SimpleNamespace(polygons=[polygon])
+        obj.data = types.SimpleNamespace(polygons=[polygon], get=lambda _name: None)
         importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=2, finished_slots={1})
         self.assertEqual(polygon.material_index, 1)
         importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=2)

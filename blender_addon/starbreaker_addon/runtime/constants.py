@@ -56,7 +56,7 @@ PROP_DECAL_HOST_SLOTS = "starbreaker_decal_host_slots"
 # host on another object (``relief_pom_host_foreign.py``, WOR-2528).
 PROP_DECAL_FOREIGN_HOST_SLOTS = "starbreaker_decal_foreign_host_slots"
 # Mesh properties the add-on writes in a package with a paint table (``source_mesh.py``): the mesh
-# before that pass changed it, and a digest of the points, corners and UV maps that the pass left.
+# before that pass changed it, and a digest of all that the pass left and a user can edit.
 PROP_SOURCE_MESH = "starbreaker_source_mesh"
 PROP_SOURCE_MESH_SHAPE = "starbreaker_source_mesh_shape"
 # True when the source submaterial's StringGenMask decoded to
@@ -312,6 +312,9 @@ PROP_PAINTS = "starbreaker_paints"
 PROP_PAINT_REGISTRY = "starbreaker_paint_registry"
 PROP_ACTIVE_PAINT = "starbreaker_active_paint"
 PROP_PAINT_SLOTS_PREFIX = "starbreaker_paint_slots_"
+PROP_PAINT_LOOKS = "starbreaker_paint_looks"
+PROP_PAINT_MESHES = "starbreaker_paint_meshes"
+PROP_PAINT_MESH_PREFIX = "starbreaker_paint_mesh_"
 PROP_PAINT_HIDDEN = "starbreaker_paint_hidden"
 PROP_PAINT_USER_HIDDEN = "starbreaker_paint_user_hidden"
 # The object in scene.json: its index in `children`, -1 for the hull. An interior part has none.

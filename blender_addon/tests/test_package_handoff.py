@@ -149,6 +149,23 @@ class PackageHandoffTests(unittest.TestCase):
         self.load(root)
         self.assertEqual(set(self.ran), ALL_PASSES - {"fog_volumes", "holo_volumes"})
 
+    def test_the_exporter_s_hosts_over_other_objects_stay_in_the_first_load_only(self) -> None:
+        """It bound them with the slots that it left to the add-on (WOR-3848)."""
+        root = self.root(self.ready("pom_foreign_hosts", materials=None), dirty=("dirty",))
+        self.load(root)
+        self.assertEqual(set(self.ran), ALL_PASSES - {"pom_foreign_hosts"})
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+        self.ran.clear()  # a slot that is empty later: its object is built again
+        self.load(root)
+        self.assertIn("pom_foreign_hosts", self.ran)
+
+    def test_a_stale_material_opens_the_hosts_over_other_objects(self) -> None:
+        root = self.root(self.ready("pom_foreign_hosts", materials=None))
+        root.children[0].material_slots[0].material["starbreaker_material_writer"] = "exporter:0"
+        self.load(root)
+        self.assertEqual(set(self.ran), ALL_PASSES)
+
     def test_a_stale_card_material_opens_the_hologram_pass_and_what_needs_it(self) -> None:
         root = self.root(self.ready(*ALL_PASSES))
         card = base.FakeObject("holo_Radar_Helper", starbreaker_holo_volume_id="Radar_Helper", dirty=False)

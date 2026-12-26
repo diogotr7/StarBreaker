@@ -390,6 +390,9 @@ class FakeMesh:
         ]
         self.materials = []
 
+    def get(self, _name, default=None):
+        return default
+
     def as_pointer(self) -> int:
         return id(self)
 

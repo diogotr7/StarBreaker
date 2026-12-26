@@ -68,7 +68,7 @@ pub use glow::{GlowTexture, Glows};
 pub use glow_surface::{GlowKind, GlowSurface};
 pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
-pub use relief::DecalSurface;
+pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogProbe, ProbeFrame};
 pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};

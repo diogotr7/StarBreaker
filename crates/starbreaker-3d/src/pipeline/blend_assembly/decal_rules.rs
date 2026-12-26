@@ -81,7 +81,7 @@ fn mesh_decal_is_relief(record: &Map<String, Value>) -> bool {
 }
 
 /// `illum_pom_payload_is_relief_only`.
-fn illum_is_relief(record: &Map<String, Value>) -> bool {
+pub(super) fn illum_is_relief(record: &Map<String, Value>) -> bool {
     // Without parallax, a decal with an emissive colour is a glow (WOR-3320).
     let is_glow = !has_token(record, &["PARALLAX_OCCLUSION_MAPPING"]) && emits(record);
     has_flag(record, RELIEF_DECAL)
@@ -93,7 +93,7 @@ fn illum_is_relief(record: &Map<String, Value>) -> bool {
 }
 
 /// `illum_payload_draws_blended`: a decal, an additive card, or an opacity below 1. No `Opacity` is 0.
-fn draws_blended(record: &Map<String, Value>) -> bool {
+pub(super) fn draws_blended(record: &Map<String, Value>) -> bool {
     let opacity = authored(record, "Opacity").and_then(|opacity| opacity.trim().parse::<f64>().ok());
     has_token(record, &["DECAL"]) || has_flag(record, ADDITIVE) || opacity.is_none_or(|opacity| opacity < 1.0)
 }

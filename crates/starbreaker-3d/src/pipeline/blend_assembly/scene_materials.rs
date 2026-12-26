@@ -40,6 +40,7 @@ use super::material_source::{shader, About, CardSource, Translation};
 use super::material_template::{culls_back, is_active, template, Template};
 use super::package_files::{lacks_palette_decal, text, Package, ReadFiles};
 use super::paint_table::PaintLook;
+use super::relief_facts::ReliefFacts;
 use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::LinkedMeshInstance;
@@ -170,6 +171,8 @@ pub(super) struct SceneMaterials {
     pub(super) materials: HashMap<String, SceneMaterial>,
     pub(super) library: Library,
     pub(super) bindings: Bindings,
+    /// The card of a hologram can lie over a relief as a light or a painted decal does.
+    pub(super) has_card_cover: bool,
     /// Palette ID (`None`: no palette) -> scope.
     scopes: BTreeMap<Option<String>, String>,
 }
@@ -186,6 +189,8 @@ pub(super) struct PaintedSlots {
     plain: HashSet<(usize, usize)>,
     /// The decal slots whose material is not the last one: the add-on must still bind their host.
     pub(super) unbound: HashMap<(usize, usize), Unbound>,
+    /// Instance -> its material sidecar and its palette.
+    pub(super) looks: HashMap<usize, (Option<String>, Option<String>)>,
 }
 
 /// What a decal slot still needs from the add-on.
@@ -209,13 +214,17 @@ struct MaterialKey {
 }
 
 /// What became of the slots of one [`MaterialKey`].
-struct Planned {
+pub(super) struct Planned {
     /// The place of its key in the order of planning.
     number: usize,
     /// The name in the record, the family and the variant, for the log.
-    about: String,
+    pub(super) about: String,
     /// The name of the material, or why the add-on builds it.
-    made: Result<String, String>,
+    pub(super) made: Result<String, String>,
+    /// What it is for the relief decals over it, whoever builds it.
+    pub(super) facts: ReliefFacts,
+    /// The sidecar has a record for it.
+    has_record: bool,
     /// The add-on builds it from a graph whose light does not scatter in the skin.
     is_plain: bool,
     slots: usize,
@@ -295,6 +304,7 @@ impl SceneMaterials {
                     paint => package.palettes.resolve(palette, paint),
                 }),
             };
+            slots.looks.insert(instance_index, (worn_sidecar.map(str::to_string), palette.map(str::to_string)));
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
                 let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {
                     log::debug!("[blend] the add-on builds slot {}: no record", slot.name);
@@ -310,13 +320,14 @@ impl SceneMaterials {
                 };
                 if !self.planned.contains_key(&key) {
                     let about = format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
+                    let (has_record, facts) = (record.is_some(), record.map(ReliefFacts::of).unwrap_or_default());
                     let made = self.material(ptrs, package, read, path, &key).map(|(preferred, identity, material)| {
                         let name = self.free_name(&preferred, &identity, &placeholders);
                         self.materials.insert(name.clone(), material);
                         name
                     });
                     let is_plain = made.is_err() && read.scatters(package, path, source_id) == Some(false);
-                    self.planned.insert(key.clone(), Planned { number: self.planned.len(), about, made, is_plain, slots: 0 });
+                    self.planned.insert(key.clone(), Planned { number: self.planned.len(), about, made, facts, has_record, is_plain, slots: 0 });
                 }
                 let planned = self.planned.get_mut(&key).expect("the key is in the map");
                 planned.slots += 1;
@@ -348,6 +359,21 @@ impl SceneMaterials {
         let name = format!("{preferred}#{suffix}");
         let numbered = (1..).map(|number| format!("{name}.{number:03}"));
         std::iter::once(name.clone()).chain(numbered).find(|name| !taken(name)).expect("the numbers have no end")
+    }
+
+    /// What became of the key with this number ([`PaintedSlots::keys`]).
+    pub(super) fn planned(&self, number: usize) -> Option<&Planned> {
+        self.planned.values().find(|planned| planned.number == number)
+    }
+
+    /// The numbers of the keys with a material record. A slot with no other one keeps its placeholder.
+    pub(super) fn with_record(&self) -> HashSet<usize> {
+        self.planned.values().filter(|planned| planned.has_record).map(|planned| planned.number).collect()
+    }
+
+    /// The name of the finished material of that key.
+    pub(super) fn finished(&self, number: usize) -> Option<&str> {
+        self.planned(number)?.made.as_ref().ok().map(String::as_str)
     }
 
     /// The name of the finished material of a slot. `None`: the slot keeps its placeholder.
@@ -639,6 +665,7 @@ impl SceneMaterials {
     /// add-on's `importer/holo_volumes.py`).
     pub(super) fn card(&mut self, ptrs: &mut PtrAlloc, package: &Package, card: &CardSource, canvas: Canvas) -> Result<SceneMaterial, String> {
         let record = card.record()?;
+        self.has_card_cover |= ReliefFacts::of(record).material.cover.is_some();
         let translation = Translation::read(package, record, None, None)?;
         let tree = self.library.card_tree(ptrs, &card.graph, translation.inputs(None), canvas);
         // The add-on gives a card no palette, not the one of the package.

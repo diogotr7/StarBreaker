@@ -1,0 +1,4278 @@
+pass 3
+mesh 0 0:8 # frame
+a v f3 8:48 position
+a c i1 56:16 .corner_vert
+a c i1 72:16 .corner_edge
+a f t1 88:1 sharp_face
+a e i2 89:32 .edge_verts
+a c f2 121:32 UVMap
+a c f2 153:32 UVMap.001
+a c f4 185:64 Color
+mesh 1 249:12 # wing
+a v f3 261:96 position
+a c i1 357:32 .corner_vert
+a c i1 389:32 .corner_edge
+a f t1 421:2 sharp_face
+a e i2 423:64 .edge_verts
+a f i1 487:8 material_index
+a c f2 495:64 UVMap
+a c f2 559:64 UVMap.001
+a c f2 623:64 starbreaker_decal_host_uv
+a c f2 687:64 starbreaker_decal_host_uv2
+a c b4 751:32 Color
+a c b4 783:32 starbreaker_decal_host_color
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # frame
+object 1 3f800000000000000000000041200000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 2 2h1 # twin
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 2 2h1 # wing
+over 2 1:0:0
+refused
+mesh after2 815:12 # wing.001
+a v f3 827:96 position
+a c i1 923:32 .corner_vert
+a c i1 955:32 .corner_edge
+a f t1 987:2 sharp_face
+a e i2 989:64 .edge_verts
+a f i1 1053:8 material_index
+a c f2 1061:64 UVMap
+a c f2 1125:64 UVMap.001
+a c f2 1189:64 starbreaker_decal_host_uv
+a c f2 1253:64 starbreaker_decal_host_uv2
+a c b4 1317:32 Color
+a c b4 1349:32 starbreaker_decal_host_color
+after 2 1 2 2h1 2h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 1
+pass 3
+mesh 0 1381:8 # frame
+a v f3 1389:48 position
+a c i1 1437:16 .corner_vert
+a c i1 1453:16 .corner_edge
+a f t1 1469:1 sharp_face
+a e i2 1470:32 .edge_verts
+a c f2 1502:32 UVMap
+a c f2 1534:32 UVMap.001
+a c f4 1566:64 Color
+mesh 1 1630:12 # wing
+a v f3 1642:96 position
+a c i1 1738:32 .corner_vert
+a c i1 1770:32 .corner_edge
+a f t1 1802:2 sharp_face
+a e i2 1804:64 .edge_verts
+a f i1 1868:8 material_index
+a c f2 1876:64 UVMap
+a c f2 1940:64 UVMap.001
+a c f2 2004:64 starbreaker_decal_host_uv
+a c f2 2068:64 starbreaker_decal_host_uv2
+a c b4 2132:32 Color
+a c b4 2164:32 starbreaker_decal_host_color
+mesh 2 2196:12 # wing.001
+a v f3 2208:96 position
+a c i1 2304:32 .corner_vert
+a c i1 2336:32 .corner_edge
+a f t1 2368:2 sharp_face
+a e i2 2370:64 .edge_verts
+a f i1 2434:8 material_index
+a c f2 2442:64 UVMap
+a c f2 2506:64 UVMap.001
+a c f2 2570:64 starbreaker_decal_host_uv
+a c f2 2634:64 starbreaker_decal_host_uv2
+a c b4 2698:32 Color
+a c b4 2730:32 starbreaker_decal_host_color
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # frame
+object 1 3f800000000000000000000041200000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 2 2h1 # twin
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3 1 2 2h1 2h0 # wing
+over 2 1:0:0
+refused
+mesh after2 2762:12 # wing.001
+a v f3 2774:96 position
+a c i1 2870:32 .corner_vert
+a c i1 2902:32 .corner_edge
+a f t1 2934:2 sharp_face
+a e i2 2936:64 .edge_verts
+a f i1 3000:8 material_index
+a c f2 3008:64 UVMap
+a c f2 3072:64 UVMap.001
+a c f2 3136:64 starbreaker_decal_host_uv
+a c f2 3200:64 starbreaker_decal_host_uv2
+a c b4 3264:32 Color
+a c b4 3296:32 starbreaker_decal_host_color
+after 2 1 2 2h1 2h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 1
+pass 3
+mesh 0 3328:8 # frame
+a v f3 3336:48 position
+a c i1 3384:16 .corner_vert
+a c i1 3400:16 .corner_edge
+a f t1 3416:1 sharp_face
+a e i2 3417:32 .edge_verts
+a c f2 3449:32 UVMap
+a c f2 3481:32 UVMap.001
+a c f4 3513:64 Color
+mesh 1 3577:12 # wing
+a v f3 3589:96 position
+a c i1 3685:32 .corner_vert
+a c i1 3717:32 .corner_edge
+a f t1 3749:2 sharp_face
+a e i2 3751:64 .edge_verts
+a f i1 3815:8 material_index
+a c f2 3823:64 UVMap
+a c f2 3887:64 UVMap.001
+a c f2 3951:64 starbreaker_decal_host_uv
+a c f2 4015:64 starbreaker_decal_host_uv2
+a c b4 4079:32 Color
+a c b4 4111:32 starbreaker_decal_host_color
+mesh 2 4143:12 # wing.001
+a v f3 4155:96 position
+a c i1 4251:32 .corner_vert
+a c i1 4283:32 .corner_edge
+a f t1 4315:2 sharp_face
+a e i2 4317:64 .edge_verts
+a f i1 4381:8 material_index
+a c f2 4389:64 UVMap
+a c f2 4453:64 UVMap.001
+a c f2 4517:64 starbreaker_decal_host_uv
+a c f2 4581:64 starbreaker_decal_host_uv2
+a c b4 4645:32 Color
+a c b4 4677:32 starbreaker_decal_host_color
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # frame
+object 1 3f800000000000000000000041200000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 2 2h1 # twin
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3 1 2v 2h1 2h3 # wing
+over 2 1:0:0
+refused
+mesh after2 4709:12 # wing.001
+a v f3 4721:96 position
+a c i1 4817:32 .corner_vert
+a c i1 4849:32 .corner_edge
+a f t1 4881:2 sharp_face
+a e i2 4883:64 .edge_verts
+a f i1 4947:8 material_index
+a c f2 4955:64 UVMap
+a c f2 5019:64 UVMap.001
+a c f2 5083:64 starbreaker_decal_host_uv
+a c f2 5147:64 starbreaker_decal_host_uv2
+a c b4 5211:32 Color
+a c b4 5243:32 starbreaker_decal_host_color
+after 2 1 2v 2h1 2h0
+material 1 - 0 - - # matte_grey_p2
+material 1 - 0 - - # paint_blue_p2
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # matte_grey
+bound 1
+pass 3
+mesh 0 5275:8 # frame
+a v f3 5283:48 position
+a c i1 5331:16 .corner_vert
+a c i1 5347:16 .corner_edge
+a f t1 5363:1 sharp_face
+a e i2 5364:32 .edge_verts
+a c f2 5396:32 UVMap
+a c f2 5428:32 UVMap.001
+a c f4 5460:64 Color
+mesh 1 5524:12 # wing
+a v f3 5536:96 position
+a c i1 5632:32 .corner_vert
+a c i1 5664:32 .corner_edge
+a f t1 5696:2 sharp_face
+a e i2 5698:64 .edge_verts
+a f i1 5762:8 material_index
+a c f2 5770:64 UVMap
+a c f2 5834:64 UVMap.001
+a c f2 5898:64 starbreaker_decal_host_uv
+a c f2 5962:64 starbreaker_decal_host_uv2
+a c b4 6026:32 Color
+a c b4 6058:32 starbreaker_decal_host_color
+mesh 2 6090:12 # wing.001
+a v f3 6102:96 position
+a c i1 6198:32 .corner_vert
+a c i1 6230:32 .corner_edge
+a f t1 6262:2 sharp_face
+a e i2 6264:64 .edge_verts
+a f i1 6328:8 material_index
+a c f2 6336:64 UVMap
+a c f2 6400:64 UVMap.001
+a c f2 6464:64 starbreaker_decal_host_uv
+a c f2 6528:64 starbreaker_decal_host_uv2
+a c b4 6592:32 Color
+a c b4 6624:32 starbreaker_decal_host_color
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # frame
+object 1 3f800000000000000000000041200000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 2 2h1 # twin
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3 1 2v 2h1 2h3 # wing
+over 2 1:0:0
+refused
+mesh after2 6656:12 # wing.001
+a v f3 6668:96 position
+a c i1 6764:32 .corner_vert
+a c i1 6796:32 .corner_edge
+a f t1 6828:2 sharp_face
+a e i2 6830:64 .edge_verts
+a f i1 6894:8 material_index
+a c f2 6902:64 UVMap
+a c f2 6966:64 UVMap.001
+a c f2 7030:64 starbreaker_decal_host_uv
+a c f2 7094:64 starbreaker_decal_host_uv2
+a c b4 7158:32 Color
+a c b4 7190:32 starbreaker_decal_host_color
+after 2 1 2v 2h1 2h0
+material 1 - 0 - - # matte_grey_p3
+material 1 - 0 - - # paint_blue_p3
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # matte_grey_p2
+bound 1
+pass 4
+mesh 0 7222:8 # damage_0.005
+a v f3 7230:48 position
+a c i1 7278:16 .corner_vert
+a c i1 7294:16 .corner_edge
+a f t1 7310:1 sharp_face
+a e i2 7311:32 .edge_verts
+mesh 1 7343:8 # paint_left_0.005
+a v f3 7351:48 position
+a c i1 7399:16 .corner_vert
+a c i1 7415:16 .corner_edge
+a f t1 7431:1 sharp_face
+a e i2 7432:32 .edge_verts
+mesh 2 7464:8 # paint_right_0.005
+a v f3 7472:48 position
+a c i1 7520:16 .corner_vert
+a c i1 7536:16 .corner_edge
+a f t1 7552:1 sharp_face
+a e i2 7553:32 .edge_verts
+mesh 3 7585:8 # vent_0.005
+a v f3 7593:48 position
+a c i1 7641:16 .corner_vert
+a c i1 7657:16 .corner_edge
+a f t1 7673:1 sharp_face
+a e i2 7674:32 .edge_verts
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # damage_0.005
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # paint_left_0.005
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 2 # paint_right_0.005
+object 3 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 3 # vent_0.005
+round 3 1 0:1,2:3f689374c0000000
+over 3 0:1:0 1:2:1
+refused
+mesh after3 7706:12 # vent_0.005
+a f t1 7718:2 sharp_face
+a v f3 7720:72 position
+a e i2 7792:56 .edge_verts
+a c i1 7848:32 .corner_vert
+a c i1 7880:32 .corner_edge
+a f i1 7912:8 material_index
+after 3 3 3h1 3h2
+material 1 - 0 - - # hidden_red
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 2
+pass 4
+mesh 0 7920:8 # damage_0.001
+a v f3 7928:48 position
+a c i1 7976:16 .corner_vert
+a c i1 7992:16 .corner_edge
+a f t1 8008:1 sharp_face
+a e i2 8009:32 .edge_verts
+mesh 1 8041:8 # paint_left_0.001
+a v f3 8049:48 position
+a c i1 8097:16 .corner_vert
+a c i1 8113:16 .corner_edge
+a f t1 8129:1 sharp_face
+a e i2 8130:32 .edge_verts
+mesh 2 8162:8 # paint_right_0.001
+a v f3 8170:48 position
+a c i1 8218:16 .corner_vert
+a c i1 8234:16 .corner_edge
+a f t1 8250:1 sharp_face
+a e i2 8251:32 .edge_verts
+mesh 3 8283:8 # vent_0.001
+a v f3 8291:48 position
+a c i1 8339:16 .corner_vert
+a c i1 8355:16 .corner_edge
+a f t1 8371:1 sharp_face
+a e i2 8372:32 .edge_verts
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # damage_0.001
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # paint_left_0.001
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 2 # paint_right_0.001
+object 3 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 3 # vent_0.001
+over 3 0:0:0
+refused
+mesh after3 8404:8 # vent_0.001
+a v f3 8412:48 position
+a c i1 8460:16 .corner_vert
+a c i1 8476:16 .corner_edge
+a f t1 8492:1 sharp_face
+a e i2 8493:32 .edge_verts
+a f i1 8525:4 material_index
+after 3 3 3h0
+material 1 - 0 - - # hidden_red
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 1
+pass 3
+mesh 0 8529:8 # card_between
+a v f3 8537:48 position
+a c i1 8585:16 .corner_vert
+a c i1 8601:16 .corner_edge
+a f t1 8617:1 sharp_face
+a e i2 8618:32 .edge_verts
+a c f2 8650:32 UVMap
+mesh 1 8682:8 # panel_between
+a v f3 8690:48 position
+a c i1 8738:16 .corner_vert
+a c i1 8754:16 .corner_edge
+a f t1 8770:1 sharp_face
+a e i2 8771:32 .edge_verts
+mesh 2 8803:12 # stamp_between
+a v f3 8815:72 position
+a c i1 8887:32 .corner_vert
+a c i1 8919:32 .corner_edge
+a f t1 8951:2 sharp_face
+a e i2 8953:56 .edge_verts
+a c f2 9009:64 UVMap
+a f i1 9073:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_between
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_between
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_between
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 9081:12 # stamp_between
+a v f3 9093:72 position
+a c i1 9165:32 .corner_vert
+a c i1 9197:32 .corner_edge
+a f t1 9229:2 sharp_face
+a e i2 9231:56 .edge_verts
+a c f2 9287:64 UVMap
+a f i1 9351:8 material_index
+after 2 2
+material 0 o 0 l - # light_between
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 9359:8 # card_between
+a v f3 9367:48 position
+a c i1 9415:16 .corner_vert
+a c i1 9431:16 .corner_edge
+a f t1 9447:1 sharp_face
+a e i2 9448:32 .edge_verts
+a c f2 9480:32 UVMap
+mesh 1 9512:8 # panel_between
+a v f3 9520:48 position
+a c i1 9568:16 .corner_vert
+a c i1 9584:16 .corner_edge
+a f t1 9600:1 sharp_face
+a e i2 9601:32 .edge_verts
+mesh 2 9633:12 # stamp_between
+a v f3 9645:72 position
+a c i1 9717:32 .corner_vert
+a c i1 9749:32 .corner_edge
+a f t1 9781:2 sharp_face
+a e i2 9783:56 .edge_verts
+a c f2 9839:64 UVMap
+a f i1 9903:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_between
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_between
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_between
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 9911:12 # stamp_between
+a v f3 9923:72 position
+a c i1 9995:32 .corner_vert
+a c i1 10027:32 .corner_edge
+a f t1 10059:2 sharp_face
+a e i2 10061:56 .edge_verts
+a c f2 10117:64 UVMap
+a f i1 10181:8 material_index
+after 2 2
+material 0 o 0 l - # light_between
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 10189:8 # card_touching
+a v f3 10197:48 position
+a c i1 10245:16 .corner_vert
+a c i1 10261:16 .corner_edge
+a f t1 10277:1 sharp_face
+a e i2 10278:32 .edge_verts
+a c f2 10310:32 UVMap
+mesh 1 10342:8 # panel_touching
+a v f3 10350:48 position
+a c i1 10398:16 .corner_vert
+a c i1 10414:16 .corner_edge
+a f t1 10430:1 sharp_face
+a e i2 10431:32 .edge_verts
+mesh 2 10463:12 # stamp_touching
+a v f3 10475:72 position
+a c i1 10547:32 .corner_vert
+a c i1 10579:32 .corner_edge
+a f t1 10611:2 sharp_face
+a e i2 10613:56 .edge_verts
+a c f2 10669:64 UVMap
+a f i1 10733:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_touching
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_touching
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_touching
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 10741:12 # stamp_touching
+a v f3 10753:72 position
+a c i1 10825:32 .corner_vert
+a c i1 10857:32 .corner_edge
+a f t1 10889:2 sharp_face
+a e i2 10891:56 .edge_verts
+a c f2 10947:64 UVMap
+a f i1 11011:8 material_index
+after 2 2
+material 0 o 0 l - # light_touching
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 11019:8 # card_touching
+a v f3 11027:48 position
+a c i1 11075:16 .corner_vert
+a c i1 11091:16 .corner_edge
+a f t1 11107:1 sharp_face
+a e i2 11108:32 .edge_verts
+a c f2 11140:32 UVMap
+mesh 1 11172:8 # panel_touching
+a v f3 11180:48 position
+a c i1 11228:16 .corner_vert
+a c i1 11244:16 .corner_edge
+a f t1 11260:1 sharp_face
+a e i2 11261:32 .edge_verts
+mesh 2 11293:12 # stamp_touching
+a v f3 11305:72 position
+a c i1 11377:32 .corner_vert
+a c i1 11409:32 .corner_edge
+a f t1 11441:2 sharp_face
+a e i2 11443:56 .edge_verts
+a c f2 11499:64 UVMap
+a f i1 11563:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_touching
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_touching
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_touching
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 11571:12 # stamp_touching
+a v f3 11583:72 position
+a c i1 11655:32 .corner_vert
+a c i1 11687:32 .corner_edge
+a f t1 11719:2 sharp_face
+a e i2 11721:56 .edge_verts
+a c f2 11777:64 UVMap
+a f i1 11841:8 material_index
+after 2 2
+material 0 o 0 l - # light_touching
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 11849:8 # card_above
+a v f3 11857:48 position
+a c i1 11905:16 .corner_vert
+a c i1 11921:16 .corner_edge
+a f t1 11937:1 sharp_face
+a e i2 11938:32 .edge_verts
+a c f2 11970:32 UVMap
+mesh 1 12002:8 # panel_above
+a v f3 12010:48 position
+a c i1 12058:16 .corner_vert
+a c i1 12074:16 .corner_edge
+a f t1 12090:1 sharp_face
+a e i2 12091:32 .edge_verts
+mesh 2 12123:12 # stamp_above
+a v f3 12135:72 position
+a c i1 12207:32 .corner_vert
+a c i1 12239:32 .corner_edge
+a f t1 12271:2 sharp_face
+a e i2 12273:56 .edge_verts
+a c f2 12329:64 UVMap
+a f i1 12393:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_above
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_above
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_above
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 12401:12 # stamp_above
+a v f3 12413:72 position
+a c i1 12485:32 .corner_vert
+a c i1 12517:32 .corner_edge
+a f t1 12549:2 sharp_face
+a e i2 12551:56 .edge_verts
+a c f2 12607:64 UVMap
+a f i1 12671:8 material_index
+after 2 2
+material 0 o 0 l - # light_above
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 12679:8 # card_above
+a v f3 12687:48 position
+a c i1 12735:16 .corner_vert
+a c i1 12751:16 .corner_edge
+a f t1 12767:1 sharp_face
+a e i2 12768:32 .edge_verts
+a c f2 12800:32 UVMap
+mesh 1 12832:8 # panel_above
+a v f3 12840:48 position
+a c i1 12888:16 .corner_vert
+a c i1 12904:16 .corner_edge
+a f t1 12920:1 sharp_face
+a e i2 12921:32 .edge_verts
+mesh 2 12953:12 # stamp_above
+a v f3 12965:72 position
+a c i1 13037:32 .corner_vert
+a c i1 13069:32 .corner_edge
+a f t1 13101:2 sharp_face
+a e i2 13103:56 .edge_verts
+a c f2 13159:64 UVMap
+a f i1 13223:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_above
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_above
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_above
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 13231:12 # stamp_above
+a v f3 13243:72 position
+a c i1 13315:32 .corner_vert
+a c i1 13347:32 .corner_edge
+a f t1 13379:2 sharp_face
+a e i2 13381:56 .edge_verts
+a c f2 13437:64 UVMap
+a f i1 13501:8 material_index
+after 2 2
+material 0 o 0 l - # light_above
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 13509:8 # card_over
+a v f3 13517:48 position
+a c i1 13565:16 .corner_vert
+a c i1 13581:16 .corner_edge
+a f t1 13597:1 sharp_face
+a e i2 13598:32 .edge_verts
+a c f2 13630:32 UVMap
+mesh 1 13662:8 # panel_over
+a v f3 13670:48 position
+a c i1 13718:16 .corner_vert
+a c i1 13734:16 .corner_edge
+a f t1 13750:1 sharp_face
+a e i2 13751:32 .edge_verts
+mesh 2 13783:12 # stamp_over
+a v f3 13795:72 position
+a c i1 13867:32 .corner_vert
+a c i1 13899:32 .corner_edge
+a f t1 13931:2 sharp_face
+a e i2 13933:56 .edge_verts
+a c f2 13989:64 UVMap
+a f i1 14053:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_over
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_over
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_over
+over 2 0:1:1 1:1:0
+refused
+mesh after2 14061:12 # stamp_over
+a v f3 14073:72 position
+a c i1 14145:32 .corner_vert
+a c i1 14177:32 .corner_edge
+a f t1 14209:2 sharp_face
+a e i2 14211:56 .edge_verts
+a c f2 14267:64 UVMap
+a f i1 14331:8 material_index
+a c f2 14339:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 o 0 l - # light_over
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 14403:8 # card_over
+a v f3 14411:48 position
+a c i1 14459:16 .corner_vert
+a c i1 14475:16 .corner_edge
+a f t1 14491:1 sharp_face
+a e i2 14492:32 .edge_verts
+a c f2 14524:32 UVMap
+mesh 1 14556:8 # panel_over
+a v f3 14564:48 position
+a c i1 14612:16 .corner_vert
+a c i1 14628:16 .corner_edge
+a f t1 14644:1 sharp_face
+a e i2 14645:32 .edge_verts
+mesh 2 14677:12 # stamp_over
+a v f3 14689:72 position
+a c i1 14761:32 .corner_vert
+a c i1 14793:32 .corner_edge
+a f t1 14825:2 sharp_face
+a e i2 14827:56 .edge_verts
+a c f2 14883:64 UVMap
+a f i1 14947:8 material_index
+a c f2 14955:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_over
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_over
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_over
+over 2 0:1:1 1:1:0
+refused
+mesh after2 15019:12 # stamp_over
+a v f3 15031:72 position
+a c i1 15103:32 .corner_vert
+a c i1 15135:32 .corner_edge
+a f t1 15167:2 sharp_face
+a e i2 15169:56 .edge_verts
+a c f2 15225:64 UVMap
+a f i1 15289:8 material_index
+a c f2 15297:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 o 0 l - # light_over
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 15361:8 # card_under
+a v f3 15369:48 position
+a c i1 15417:16 .corner_vert
+a c i1 15433:16 .corner_edge
+a f t1 15449:1 sharp_face
+a e i2 15450:32 .edge_verts
+a c f2 15482:32 UVMap
+mesh 1 15514:8 # panel_under
+a v f3 15522:48 position
+a c i1 15570:16 .corner_vert
+a c i1 15586:16 .corner_edge
+a f t1 15602:1 sharp_face
+a e i2 15603:32 .edge_verts
+mesh 2 15635:12 # stamp_under
+a v f3 15647:72 position
+a c i1 15719:32 .corner_vert
+a c i1 15751:32 .corner_edge
+a f t1 15783:2 sharp_face
+a e i2 15785:56 .edge_verts
+a c f2 15841:64 UVMap
+a f i1 15905:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_under
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_under
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_under
+over 2 0:1:1 1:1:0
+refused
+mesh after2 15913:12 # stamp_under
+a v f3 15925:72 position
+a c i1 15997:32 .corner_vert
+a c i1 16029:32 .corner_edge
+a f t1 16061:2 sharp_face
+a e i2 16063:56 .edge_verts
+a c f2 16119:64 UVMap
+a f i1 16183:8 material_index
+a c f2 16191:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 o 0 l - # light_under
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 16255:8 # card_under
+a v f3 16263:48 position
+a c i1 16311:16 .corner_vert
+a c i1 16327:16 .corner_edge
+a f t1 16343:1 sharp_face
+a e i2 16344:32 .edge_verts
+a c f2 16376:32 UVMap
+mesh 1 16408:8 # panel_under
+a v f3 16416:48 position
+a c i1 16464:16 .corner_vert
+a c i1 16480:16 .corner_edge
+a f t1 16496:1 sharp_face
+a e i2 16497:32 .edge_verts
+mesh 2 16529:12 # stamp_under
+a v f3 16541:72 position
+a c i1 16613:32 .corner_vert
+a c i1 16645:32 .corner_edge
+a f t1 16677:2 sharp_face
+a e i2 16679:56 .edge_verts
+a c f2 16735:64 UVMap
+a f i1 16799:8 material_index
+a c f2 16807:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_under
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_under
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_under
+over 2 0:1:1 1:1:0
+refused
+mesh after2 16871:12 # stamp_under
+a v f3 16883:72 position
+a c i1 16955:32 .corner_vert
+a c i1 16987:32 .corner_edge
+a f t1 17019:2 sharp_face
+a e i2 17021:56 .edge_verts
+a c f2 17077:64 UVMap
+a f i1 17141:8 material_index
+a c f2 17149:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 o 0 l - # light_under
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 17213:8 # card_own
+a v f3 17221:48 position
+a c i1 17269:16 .corner_vert
+a c i1 17285:16 .corner_edge
+a f t1 17301:1 sharp_face
+a e i2 17302:32 .edge_verts
+a c f2 17334:32 UVMap
+mesh 1 17366:8 # panel_own
+a v f3 17374:48 position
+a c i1 17422:16 .corner_vert
+a c i1 17438:16 .corner_edge
+a f t1 17454:1 sharp_face
+a e i2 17455:32 .edge_verts
+mesh 2 17487:12 # stamp_own
+a v f3 17499:72 position
+a c i1 17571:32 .corner_vert
+a c i1 17603:32 .corner_edge
+a f t1 17635:2 sharp_face
+a e i2 17637:56 .edge_verts
+a c f2 17693:64 UVMap
+a f i1 17757:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_own
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_own
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 2h3 # stamp_own
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 17765:12 # stamp_own
+a v f3 17777:72 position
+a c i1 17849:32 .corner_vert
+a c i1 17881:32 .corner_edge
+a f t1 17913:2 sharp_face
+a e i2 17915:56 .edge_verts
+a c f2 17971:64 UVMap
+a f i1 18035:8 material_index
+after 2 2 2h3
+material 0 o 0 l - # light_own
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 3
+mesh 0 18043:8 # card_own
+a v f3 18051:48 position
+a c i1 18099:16 .corner_vert
+a c i1 18115:16 .corner_edge
+a f t1 18131:1 sharp_face
+a e i2 18132:32 .edge_verts
+a c f2 18164:32 UVMap
+mesh 1 18196:8 # panel_own
+a v f3 18204:48 position
+a c i1 18252:16 .corner_vert
+a c i1 18268:16 .corner_edge
+a f t1 18284:1 sharp_face
+a e i2 18285:32 .edge_verts
+mesh 2 18317:12 # stamp_own
+a v f3 18329:72 position
+a c i1 18401:32 .corner_vert
+a c i1 18433:32 .corner_edge
+a f t1 18465:2 sharp_face
+a e i2 18467:56 .edge_verts
+a c f2 18523:64 UVMap
+a f i1 18587:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_own
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_own
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 2h3 # stamp_own
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 18595:12 # stamp_own
+a v f3 18607:72 position
+a c i1 18679:32 .corner_vert
+a c i1 18711:32 .corner_edge
+a f t1 18743:2 sharp_face
+a e i2 18745:56 .edge_verts
+a c f2 18801:64 UVMap
+a f i1 18865:8 material_index
+after 2 2 2h3
+material 0 o 0 l - # light_own
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 18873:8 # panel_own_host
+a v f3 18881:48 position
+a c i1 18929:16 .corner_vert
+a c i1 18945:16 .corner_edge
+a f t1 18961:1 sharp_face
+a e i2 18962:32 .edge_verts
+mesh 1 18994:16 # stamp_own_host
+a v f3 19010:120 position
+a c i1 19130:48 .corner_vert
+a c i1 19178:48 .corner_edge
+a f t1 19226:3 sharp_face
+a e i2 19229:88 .edge_verts
+a c f2 19317:96 UVMap
+a f i1 19413:12 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_own_host
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 1 1h2 2 # stamp_own_host
+over 1 1:0:0
+refused
+mesh after1 19425:16 # stamp_own_host
+a v f3 19441:120 position
+a c i1 19561:48 .corner_vert
+a c i1 19609:48 .corner_edge
+a f t1 19657:3 sharp_face
+a e i2 19660:88 .edge_verts
+a c f2 19748:96 UVMap
+a f i1 19844:12 material_index
+a c f2 19856:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 o 0 l - # light_own_host
+bound 1
+pass 2
+mesh 0 19952:8 # panel_own_host
+a v f3 19960:48 position
+a c i1 20008:16 .corner_vert
+a c i1 20024:16 .corner_edge
+a f t1 20040:1 sharp_face
+a e i2 20041:32 .edge_verts
+mesh 1 20073:16 # stamp_own_host
+a v f3 20089:120 position
+a c i1 20209:48 .corner_vert
+a c i1 20257:48 .corner_edge
+a f t1 20305:3 sharp_face
+a e i2 20308:88 .edge_verts
+a c f2 20396:96 UVMap
+a f i1 20492:12 material_index
+a c f2 20504:96 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_own_host
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 3 1 1h2 2 1h0 # stamp_own_host
+over 1 1:0:0
+refused
+mesh after1 20600:16 # stamp_own_host
+a v f3 20616:120 position
+a c i1 20736:48 .corner_vert
+a c i1 20784:48 .corner_edge
+a f t1 20832:3 sharp_face
+a e i2 20835:88 .edge_verts
+a c f2 20923:96 UVMap
+a f i1 21019:12 material_index
+a c f2 21031:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 o 0 l - # light_own_host
+bound 1
+pass 2
+mesh 0 21127:8 # panel_released
+a v f3 21135:48 position
+a c i1 21183:16 .corner_vert
+a c i1 21199:16 .corner_edge
+a f t1 21215:1 sharp_face
+a e i2 21216:32 .edge_verts
+mesh 1 21248:16 # stamp_released
+a v f3 21264:120 position
+a c i1 21384:48 .corner_vert
+a c i1 21432:48 .corner_edge
+a f t1 21480:3 sharp_face
+a e i2 21483:88 .edge_verts
+a c f2 21571:96 UVMap
+a f i1 21667:12 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_released
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 1 1h2 2 # stamp_released
+over 1 1:0:0
+clear 1 0:4
+refused
+mesh after1 21679:16 # stamp_released
+a v f3 21695:120 position
+a c i1 21815:48 .corner_vert
+a c i1 21863:48 .corner_edge
+a f t1 21911:3 sharp_face
+a e i2 21914:88 .edge_verts
+a c f2 22002:96 UVMap
+a f i1 22098:12 material_index
+a c f2 22110:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0 1c
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 o 0 l - # light_released
+bound 1
+pass 2
+mesh 0 22206:8 # panel_released
+a v f3 22214:48 position
+a c i1 22262:16 .corner_vert
+a c i1 22278:16 .corner_edge
+a f t1 22294:1 sharp_face
+a e i2 22295:32 .edge_verts
+mesh 1 22327:16 # stamp_released
+a v f3 22343:120 position
+a c i1 22463:48 .corner_vert
+a c i1 22511:48 .corner_edge
+a f t1 22559:3 sharp_face
+a e i2 22562:88 .edge_verts
+a c f2 22650:96 UVMap
+a f i1 22746:12 material_index
+a c f2 22758:96 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_released
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 3,4 1 1h2 2 1h0 1c # stamp_released
+over 1 1:0:0
+refused
+mesh after1 22854:16 # stamp_released
+a v f3 22870:120 position
+a c i1 22990:48 .corner_vert
+a c i1 23038:48 .corner_edge
+a f t1 23086:3 sharp_face
+a e i2 23089:88 .edge_verts
+a c f2 23177:96 UVMap
+a f i1 23273:12 material_index
+a c f2 23285:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0 1c
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 o 0 l - # light_released
+bound 1
+pass 2
+mesh 0 23381:8 # panel_released_off
+a v f3 23389:48 position
+a c i1 23437:16 .corner_vert
+a c i1 23453:16 .corner_edge
+a f t1 23469:1 sharp_face
+a e i2 23470:32 .edge_verts
+mesh 1 23502:16 # stamp_released_off
+a v f3 23518:120 position
+a c i1 23638:48 .corner_vert
+a c i1 23686:48 .corner_edge
+a f t1 23734:3 sharp_face
+a e i2 23737:88 .edge_verts
+a c f2 23825:96 UVMap
+a f i1 23921:12 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_released_off
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 1 1h2 2 # stamp_released_off
+over 1 1:0:0
+refused
+mesh after1 23933:16 # stamp_released_off
+a v f3 23949:120 position
+a c i1 24069:48 .corner_vert
+a c i1 24117:48 .corner_edge
+a f t1 24165:3 sharp_face
+a e i2 24168:88 .edge_verts
+a c f2 24256:96 UVMap
+a f i1 24352:12 material_index
+a c f2 24364:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # light_released_off
+bound 1
+pass 2
+mesh 0 24460:8 # panel_released_off
+a v f3 24468:48 position
+a c i1 24516:16 .corner_vert
+a c i1 24532:16 .corner_edge
+a f t1 24548:1 sharp_face
+a e i2 24549:32 .edge_verts
+mesh 1 24581:16 # stamp_released_off
+a v f3 24597:120 position
+a c i1 24717:48 .corner_vert
+a c i1 24765:48 .corner_edge
+a f t1 24813:3 sharp_face
+a e i2 24816:88 .edge_verts
+a c f2 24904:96 UVMap
+a f i1 25000:12 material_index
+a c f2 25012:96 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_released_off
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 3 1 1h2 2 1h0 # stamp_released_off
+over 1 1:0:0
+refused
+mesh after1 25108:16 # stamp_released_off
+a v f3 25124:120 position
+a c i1 25244:48 .corner_vert
+a c i1 25292:48 .corner_edge
+a f t1 25340:3 sharp_face
+a e i2 25343:88 .edge_verts
+a c f2 25431:96 UVMap
+a f i1 25527:12 material_index
+a c f2 25539:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # light_released_off
+bound 1
+pass 2
+mesh 0 25635:8 # panel_beside
+a v f3 25643:48 position
+a c i1 25691:16 .corner_vert
+a c i1 25707:16 .corner_edge
+a f t1 25723:1 sharp_face
+a e i2 25724:32 .edge_verts
+mesh 1 25756:16 # stamp_beside
+a v f3 25772:120 position
+a c i1 25892:48 .corner_vert
+a c i1 25940:48 .corner_edge
+a f t1 25988:3 sharp_face
+a e i2 25991:88 .edge_verts
+a c f2 26079:96 UVMap
+a f i1 26175:12 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_beside
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 1 1h2 2 # stamp_beside
+round 1 0 0:0:3f50624f00000000
+over 1 0:0:0 1:0:0
+hidden 1 0 1
+refused
+mesh after1 26187:16 # stamp_beside
+a v f3 26203:120 position
+a c i1 26323:48 .corner_vert
+a c i1 26371:48 .corner_edge
+a f t1 26419:3 sharp_face
+a e i2 26422:88 .edge_verts
+a c f2 26510:96 UVMap
+a f i1 26606:12 material_index
+after 1 1 1h2 2
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 o 0 l - # light_beside
+bound 0
+pass 2
+mesh 0 26618:8 # panel_beside
+a v f3 26626:48 position
+a c i1 26674:16 .corner_vert
+a c i1 26690:16 .corner_edge
+a f t1 26706:1 sharp_face
+a e i2 26707:32 .edge_verts
+mesh 1 26739:16 # stamp_beside
+a v f3 26755:120 position
+a c i1 26875:48 .corner_vert
+a c i1 26923:48 .corner_edge
+a f t1 26971:3 sharp_face
+a e i2 26974:88 .edge_verts
+a c f2 27062:96 UVMap
+a f i1 27158:12 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # panel_beside
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 1 1h2 2 # stamp_beside
+round 1 0 0:0:3f50624f00000000
+over 1 0:0:0 1:0:0
+hidden 1 0 1
+refused
+mesh after1 27170:16 # stamp_beside
+a v f3 27186:120 position
+a c i1 27306:48 .corner_vert
+a c i1 27354:48 .corner_edge
+a f t1 27402:3 sharp_face
+a e i2 27405:88 .edge_verts
+a c f2 27493:96 UVMap
+a f i1 27589:12 material_index
+after 1 1 1h2 2
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 o 0 l - # light_beside
+bound 0
+pass 3
+mesh 0 27601:8 # card_other_host
+a v f3 27609:48 position
+a c i1 27657:16 .corner_vert
+a c i1 27673:16 .corner_edge
+a f t1 27689:1 sharp_face
+a e i2 27690:32 .edge_verts
+a c f2 27722:32 UVMap
+mesh 1 27754:8 # panel_other_host
+a v f3 27762:48 position
+a c i1 27810:16 .corner_vert
+a c i1 27826:16 .corner_edge
+a f t1 27842:1 sharp_face
+a e i2 27843:32 .edge_verts
+mesh 2 27875:12 # stamp_other_host
+a v f3 27887:72 position
+a c i1 27959:32 .corner_vert
+a c i1 27991:32 .corner_edge
+a f t1 28023:2 sharp_face
+a e i2 28025:56 .edge_verts
+a c f2 28081:64 UVMap
+a f i1 28145:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_other_host
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_other_host
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_other_host
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 28153:12 # stamp_other_host
+a v f3 28165:72 position
+a c i1 28237:32 .corner_vert
+a c i1 28269:32 .corner_edge
+a f t1 28301:2 sharp_face
+a e i2 28303:56 .edge_verts
+a c f2 28359:64 UVMap
+a f i1 28423:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_other_host
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 28431:8 # card_other_host
+a v f3 28439:48 position
+a c i1 28487:16 .corner_vert
+a c i1 28503:16 .corner_edge
+a f t1 28519:1 sharp_face
+a e i2 28520:32 .edge_verts
+a c f2 28552:32 UVMap
+mesh 1 28584:8 # panel_other_host
+a v f3 28592:48 position
+a c i1 28640:16 .corner_vert
+a c i1 28656:16 .corner_edge
+a f t1 28672:1 sharp_face
+a e i2 28673:32 .edge_verts
+mesh 2 28705:12 # stamp_other_host
+a v f3 28717:72 position
+a c i1 28789:32 .corner_vert
+a c i1 28821:32 .corner_edge
+a f t1 28853:2 sharp_face
+a e i2 28855:56 .edge_verts
+a c f2 28911:64 UVMap
+a f i1 28975:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_other_host
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_other_host
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_other_host
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 28983:12 # stamp_other_host
+a v f3 28995:72 position
+a c i1 29067:32 .corner_vert
+a c i1 29099:32 .corner_edge
+a f t1 29131:2 sharp_face
+a e i2 29133:56 .edge_verts
+a c f2 29189:64 UVMap
+a f i1 29253:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_other_host
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 29261:8 # card_far_37.3
+a v f3 29269:48 position
+a c i1 29317:16 .corner_vert
+a c i1 29333:16 .corner_edge
+a f t1 29349:1 sharp_face
+a e i2 29350:32 .edge_verts
+a c f2 29382:32 UVMap
+mesh 1 29414:8 # panel_far_37.3
+a v f3 29422:48 position
+a c i1 29470:16 .corner_vert
+a c i1 29486:16 .corner_edge
+a f t1 29502:1 sharp_face
+a e i2 29503:32 .edge_verts
+mesh 2 29535:12 # stamp_far_37.3
+a v f3 29547:72 position
+a c i1 29619:32 .corner_vert
+a c i1 29651:32 .corner_edge
+a f t1 29683:2 sharp_face
+a e i2 29685:56 .edge_verts
+a c f2 29741:64 UVMap
+a f i1 29805:8 material_index
+object 0 3f800000000000000000000042153333000000003f800000000000004215333300000000000000003f800000421533330000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_37.3
+object 1 3f800000000000000000000042153333000000003f800000000000004215333300000000000000003f800000421533330000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_37.3
+object 2 3f800000000000000000000042153333000000003f800000000000004215333300000000000000003f800000421533330000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_far_37.3
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 29813:12 # stamp_far_37.3
+a v f3 29825:72 position
+a c i1 29897:32 .corner_vert
+a c i1 29929:32 .corner_edge
+a f t1 29961:2 sharp_face
+a e i2 29963:56 .edge_verts
+a c f2 30019:64 UVMap
+a f i1 30083:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_37.3
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 30091:8 # card_far_37.3
+a v f3 30099:48 position
+a c i1 30147:16 .corner_vert
+a c i1 30163:16 .corner_edge
+a f t1 30179:1 sharp_face
+a e i2 30180:32 .edge_verts
+a c f2 30212:32 UVMap
+mesh 1 30244:8 # panel_far_37.3
+a v f3 30252:48 position
+a c i1 30300:16 .corner_vert
+a c i1 30316:16 .corner_edge
+a f t1 30332:1 sharp_face
+a e i2 30333:32 .edge_verts
+mesh 2 30365:12 # stamp_far_37.3
+a v f3 30377:72 position
+a c i1 30449:32 .corner_vert
+a c i1 30481:32 .corner_edge
+a f t1 30513:2 sharp_face
+a e i2 30515:56 .edge_verts
+a c f2 30571:64 UVMap
+a f i1 30635:8 material_index
+object 0 3f800000000000000000000042153333000000003f800000000000004215333300000000000000003f800000421533330000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_37.3
+object 1 3f800000000000000000000042153333000000003f800000000000004215333300000000000000003f800000421533330000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_37.3
+object 2 3f800000000000000000000042153333000000003f800000000000004215333300000000000000003f800000421533330000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_far_37.3
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 30643:12 # stamp_far_37.3
+a v f3 30655:72 position
+a c i1 30727:32 .corner_vert
+a c i1 30759:32 .corner_edge
+a f t1 30791:2 sharp_face
+a e i2 30793:56 .edge_verts
+a c f2 30849:64 UVMap
+a f i1 30913:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_37.3
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 30921:8 # card_far_52.7
+a v f3 30929:48 position
+a c i1 30977:16 .corner_vert
+a c i1 30993:16 .corner_edge
+a f t1 31009:1 sharp_face
+a e i2 31010:32 .edge_verts
+a c f2 31042:32 UVMap
+mesh 1 31074:8 # panel_far_52.7
+a v f3 31082:48 position
+a c i1 31130:16 .corner_vert
+a c i1 31146:16 .corner_edge
+a f t1 31162:1 sharp_face
+a e i2 31163:32 .edge_verts
+mesh 2 31195:12 # stamp_far_52.7
+a v f3 31207:72 position
+a c i1 31279:32 .corner_vert
+a c i1 31311:32 .corner_edge
+a f t1 31343:2 sharp_face
+a e i2 31345:56 .edge_verts
+a c f2 31401:64 UVMap
+a f i1 31465:8 material_index
+object 0 3f80000000000000000000004252cccd000000003f800000000000004252cccd00000000000000003f8000004252cccd0000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_52.7
+object 1 3f80000000000000000000004252cccd000000003f800000000000004252cccd00000000000000003f8000004252cccd0000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_52.7
+object 2 3f80000000000000000000004252cccd000000003f800000000000004252cccd00000000000000003f8000004252cccd0000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_far_52.7
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 31473:12 # stamp_far_52.7
+a v f3 31485:72 position
+a c i1 31557:32 .corner_vert
+a c i1 31589:32 .corner_edge
+a f t1 31621:2 sharp_face
+a e i2 31623:56 .edge_verts
+a c f2 31679:64 UVMap
+a f i1 31743:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_52.7
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 31751:8 # card_far_52.7
+a v f3 31759:48 position
+a c i1 31807:16 .corner_vert
+a c i1 31823:16 .corner_edge
+a f t1 31839:1 sharp_face
+a e i2 31840:32 .edge_verts
+a c f2 31872:32 UVMap
+mesh 1 31904:8 # panel_far_52.7
+a v f3 31912:48 position
+a c i1 31960:16 .corner_vert
+a c i1 31976:16 .corner_edge
+a f t1 31992:1 sharp_face
+a e i2 31993:32 .edge_verts
+mesh 2 32025:12 # stamp_far_52.7
+a v f3 32037:72 position
+a c i1 32109:32 .corner_vert
+a c i1 32141:32 .corner_edge
+a f t1 32173:2 sharp_face
+a e i2 32175:56 .edge_verts
+a c f2 32231:64 UVMap
+a f i1 32295:8 material_index
+object 0 3f80000000000000000000004252cccd000000003f800000000000004252cccd00000000000000003f8000004252cccd0000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_52.7
+object 1 3f80000000000000000000004252cccd000000003f800000000000004252cccd00000000000000003f8000004252cccd0000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_52.7
+object 2 3f80000000000000000000004252cccd000000003f800000000000004252cccd00000000000000003f8000004252cccd0000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_far_52.7
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 32303:12 # stamp_far_52.7
+a v f3 32315:72 position
+a c i1 32387:32 .corner_vert
+a c i1 32419:32 .corner_edge
+a f t1 32451:2 sharp_face
+a e i2 32453:56 .edge_verts
+a c f2 32509:64 UVMap
+a f i1 32573:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_52.7
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 32581:8 # card_far_61.9
+a v f3 32589:48 position
+a c i1 32637:16 .corner_vert
+a c i1 32653:16 .corner_edge
+a f t1 32669:1 sharp_face
+a e i2 32670:32 .edge_verts
+a c f2 32702:32 UVMap
+mesh 1 32734:8 # panel_far_61.9
+a v f3 32742:48 position
+a c i1 32790:16 .corner_vert
+a c i1 32806:16 .corner_edge
+a f t1 32822:1 sharp_face
+a e i2 32823:32 .edge_verts
+mesh 2 32855:12 # stamp_far_61.9
+a v f3 32867:72 position
+a c i1 32939:32 .corner_vert
+a c i1 32971:32 .corner_edge
+a f t1 33003:2 sharp_face
+a e i2 33005:56 .edge_verts
+a c f2 33061:64 UVMap
+a f i1 33125:8 material_index
+object 0 3f80000000000000000000004277999a000000003f800000000000004277999a00000000000000003f8000004277999a0000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_61.9
+object 1 3f80000000000000000000004277999a000000003f800000000000004277999a00000000000000003f8000004277999a0000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_61.9
+object 2 3f80000000000000000000004277999a000000003f800000000000004277999a00000000000000003f8000004277999a0000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_far_61.9
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 33133:12 # stamp_far_61.9
+a v f3 33145:72 position
+a c i1 33217:32 .corner_vert
+a c i1 33249:32 .corner_edge
+a f t1 33281:2 sharp_face
+a e i2 33283:56 .edge_verts
+a c f2 33339:64 UVMap
+a f i1 33403:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_61.9
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 33411:8 # card_far_61.9
+a v f3 33419:48 position
+a c i1 33467:16 .corner_vert
+a c i1 33483:16 .corner_edge
+a f t1 33499:1 sharp_face
+a e i2 33500:32 .edge_verts
+a c f2 33532:32 UVMap
+mesh 1 33564:8 # panel_far_61.9
+a v f3 33572:48 position
+a c i1 33620:16 .corner_vert
+a c i1 33636:16 .corner_edge
+a f t1 33652:1 sharp_face
+a e i2 33653:32 .edge_verts
+mesh 2 33685:12 # stamp_far_61.9
+a v f3 33697:72 position
+a c i1 33769:32 .corner_vert
+a c i1 33801:32 .corner_edge
+a f t1 33833:2 sharp_face
+a e i2 33835:56 .edge_verts
+a c f2 33891:64 UVMap
+a f i1 33955:8 material_index
+object 0 3f80000000000000000000004277999a000000003f800000000000004277999a00000000000000003f8000004277999a0000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_61.9
+object 1 3f80000000000000000000004277999a000000003f800000000000004277999a00000000000000003f8000004277999a0000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_61.9
+object 2 3f80000000000000000000004277999a000000003f800000000000004277999a00000000000000003f8000004277999a0000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_far_61.9
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 33963:12 # stamp_far_61.9
+a v f3 33975:72 position
+a c i1 34047:32 .corner_vert
+a c i1 34079:32 .corner_edge
+a f t1 34111:2 sharp_face
+a e i2 34113:56 .edge_verts
+a c f2 34169:64 UVMap
+a f i1 34233:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_61.9
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 34241:8 # card_far_88.1
+a v f3 34249:48 position
+a c i1 34297:16 .corner_vert
+a c i1 34313:16 .corner_edge
+a f t1 34329:1 sharp_face
+a e i2 34330:32 .edge_verts
+a c f2 34362:32 UVMap
+mesh 1 34394:8 # panel_far_88.1
+a v f3 34402:48 position
+a c i1 34450:16 .corner_vert
+a c i1 34466:16 .corner_edge
+a f t1 34482:1 sharp_face
+a e i2 34483:32 .edge_verts
+mesh 2 34515:12 # stamp_far_88.1
+a v f3 34527:72 position
+a c i1 34599:32 .corner_vert
+a c i1 34631:32 .corner_edge
+a f t1 34663:2 sharp_face
+a e i2 34665:56 .edge_verts
+a c f2 34721:64 UVMap
+a f i1 34785:8 material_index
+object 0 3f800000000000000000000042b03333000000003f8000000000000042b0333300000000000000003f80000042b033330000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_88.1
+object 1 3f800000000000000000000042b03333000000003f8000000000000042b0333300000000000000003f80000042b033330000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_88.1
+object 2 3f800000000000000000000042b03333000000003f8000000000000042b0333300000000000000003f80000042b033330000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_far_88.1
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 34793:12 # stamp_far_88.1
+a v f3 34805:72 position
+a c i1 34877:32 .corner_vert
+a c i1 34909:32 .corner_edge
+a f t1 34941:2 sharp_face
+a e i2 34943:56 .edge_verts
+a c f2 34999:64 UVMap
+a f i1 35063:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_88.1
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 35071:8 # card_far_88.1
+a v f3 35079:48 position
+a c i1 35127:16 .corner_vert
+a c i1 35143:16 .corner_edge
+a f t1 35159:1 sharp_face
+a e i2 35160:32 .edge_verts
+a c f2 35192:32 UVMap
+mesh 1 35224:8 # panel_far_88.1
+a v f3 35232:48 position
+a c i1 35280:16 .corner_vert
+a c i1 35296:16 .corner_edge
+a f t1 35312:1 sharp_face
+a e i2 35313:32 .edge_verts
+mesh 2 35345:12 # stamp_far_88.1
+a v f3 35357:72 position
+a c i1 35429:32 .corner_vert
+a c i1 35461:32 .corner_edge
+a f t1 35493:2 sharp_face
+a e i2 35495:56 .edge_verts
+a c f2 35551:64 UVMap
+a f i1 35615:8 material_index
+object 0 3f800000000000000000000042b03333000000003f8000000000000042b0333300000000000000003f80000042b033330000000000000000000000003f800000 00000000 -1 1 - - 0 # card_far_88.1
+object 1 3f800000000000000000000042b03333000000003f8000000000000042b0333300000000000000003f80000042b033330000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_far_88.1
+object 2 3f800000000000000000000042b03333000000003f8000000000000042b0333300000000000000003f80000042b033330000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_far_88.1
+over 2 0:0:0 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 35623:12 # stamp_far_88.1
+a v f3 35635:72 position
+a c i1 35707:32 .corner_vert
+a c i1 35739:32 .corner_edge
+a f t1 35771:2 sharp_face
+a e i2 35773:56 .edge_verts
+a c f2 35829:64 UVMap
+a f i1 35893:8 material_index
+after 2 2 2c
+material 1 o 0 l - # light_far_88.1
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 35901:8 # card_blended_under
+a v f3 35909:48 position
+a c i1 35957:16 .corner_vert
+a c i1 35973:16 .corner_edge
+a f t1 35989:1 sharp_face
+a e i2 35990:32 .edge_verts
+a c f2 36022:32 UVMap
+mesh 1 36054:8 # panel_blended_under
+a v f3 36062:48 position
+a c i1 36110:16 .corner_vert
+a c i1 36126:16 .corner_edge
+a f t1 36142:1 sharp_face
+a e i2 36143:32 .edge_verts
+mesh 2 36175:12 # stamp_blended_under
+a v f3 36187:72 position
+a c i1 36259:32 .corner_vert
+a c i1 36291:32 .corner_edge
+a f t1 36323:2 sharp_face
+a e i2 36325:56 .edge_verts
+a c f2 36381:64 UVMap
+a f i1 36445:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_under
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_under
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_blended_under
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 36453:12 # stamp_blended_under
+a v f3 36465:72 position
+a c i1 36537:32 .corner_vert
+a c i1 36569:32 .corner_edge
+a f t1 36601:2 sharp_face
+a e i2 36603:56 .edge_verts
+a c f2 36659:64 UVMap
+a f i1 36723:8 material_index
+after 2 2 2c
+material 0 b 0 l - # light_blended_under
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 36731:8 # card_blended_under
+a v f3 36739:48 position
+a c i1 36787:16 .corner_vert
+a c i1 36803:16 .corner_edge
+a f t1 36819:1 sharp_face
+a e i2 36820:32 .edge_verts
+a c f2 36852:32 UVMap
+mesh 1 36884:8 # panel_blended_under
+a v f3 36892:48 position
+a c i1 36940:16 .corner_vert
+a c i1 36956:16 .corner_edge
+a f t1 36972:1 sharp_face
+a e i2 36973:32 .edge_verts
+mesh 2 37005:12 # stamp_blended_under
+a v f3 37017:72 position
+a c i1 37089:32 .corner_vert
+a c i1 37121:32 .corner_edge
+a f t1 37153:2 sharp_face
+a e i2 37155:56 .edge_verts
+a c f2 37211:64 UVMap
+a f i1 37275:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_under
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_under
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_blended_under
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 37283:12 # stamp_blended_under
+a v f3 37295:72 position
+a c i1 37367:32 .corner_vert
+a c i1 37399:32 .corner_edge
+a f t1 37431:2 sharp_face
+a e i2 37433:56 .edge_verts
+a c f2 37489:64 UVMap
+a f i1 37553:8 material_index
+after 2 2 2c
+material 0 b 0 l - # light_blended_under
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 37561:8 # card_blended_over
+a v f3 37569:48 position
+a c i1 37617:16 .corner_vert
+a c i1 37633:16 .corner_edge
+a f t1 37649:1 sharp_face
+a e i2 37650:32 .edge_verts
+a c f2 37682:32 UVMap
+mesh 1 37714:8 # panel_blended_over
+a v f3 37722:48 position
+a c i1 37770:16 .corner_vert
+a c i1 37786:16 .corner_edge
+a f t1 37802:1 sharp_face
+a e i2 37803:32 .edge_verts
+mesh 2 37835:12 # stamp_blended_over
+a v f3 37847:72 position
+a c i1 37919:32 .corner_vert
+a c i1 37951:32 .corner_edge
+a f t1 37983:2 sharp_face
+a e i2 37985:56 .edge_verts
+a c f2 38041:64 UVMap
+a f i1 38105:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_over
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_over
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_blended_over
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 38113:12 # stamp_blended_over
+a v f3 38125:72 position
+a c i1 38197:32 .corner_vert
+a c i1 38229:32 .corner_edge
+a f t1 38261:2 sharp_face
+a e i2 38263:56 .edge_verts
+a c f2 38319:64 UVMap
+a f i1 38383:8 material_index
+after 2 2 2c
+material 0 b 0 l - # light_blended_over
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 38391:8 # card_blended_over
+a v f3 38399:48 position
+a c i1 38447:16 .corner_vert
+a c i1 38463:16 .corner_edge
+a f t1 38479:1 sharp_face
+a e i2 38480:32 .edge_verts
+a c f2 38512:32 UVMap
+mesh 1 38544:8 # panel_blended_over
+a v f3 38552:48 position
+a c i1 38600:16 .corner_vert
+a c i1 38616:16 .corner_edge
+a f t1 38632:1 sharp_face
+a e i2 38633:32 .edge_verts
+mesh 2 38665:12 # stamp_blended_over
+a v f3 38677:72 position
+a c i1 38749:32 .corner_vert
+a c i1 38781:32 .corner_edge
+a f t1 38813:2 sharp_face
+a e i2 38815:56 .edge_verts
+a c f2 38871:64 UVMap
+a f i1 38935:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_over
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_over
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_blended_over
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 38943:12 # stamp_blended_over
+a v f3 38955:72 position
+a c i1 39027:32 .corner_vert
+a c i1 39059:32 .corner_edge
+a f t1 39091:2 sharp_face
+a e i2 39093:56 .edge_verts
+a c f2 39149:64 UVMap
+a f i1 39213:8 material_index
+after 2 2 2c
+material 0 b 0 l - # light_blended_over
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 39221:8 # card_blended_high
+a v f3 39229:48 position
+a c i1 39277:16 .corner_vert
+a c i1 39293:16 .corner_edge
+a f t1 39309:1 sharp_face
+a e i2 39310:32 .edge_verts
+a c f2 39342:32 UVMap
+mesh 1 39374:8 # panel_blended_high
+a v f3 39382:48 position
+a c i1 39430:16 .corner_vert
+a c i1 39446:16 .corner_edge
+a f t1 39462:1 sharp_face
+a e i2 39463:32 .edge_verts
+mesh 2 39495:12 # stamp_blended_high
+a v f3 39507:72 position
+a c i1 39579:32 .corner_vert
+a c i1 39611:32 .corner_edge
+a f t1 39643:2 sharp_face
+a e i2 39645:56 .edge_verts
+a c f2 39701:64 UVMap
+a f i1 39765:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_high
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_high
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_blended_high
+over 2 0:1:1 1:1:0
+refused
+mesh after2 39773:12 # stamp_blended_high
+a v f3 39785:72 position
+a c i1 39857:32 .corner_vert
+a c i1 39889:32 .corner_edge
+a f t1 39921:2 sharp_face
+a e i2 39923:56 .edge_verts
+a c f2 39979:64 UVMap
+a f i1 40043:8 material_index
+a c f2 40051:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_blended_high
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 40115:8 # card_blended_high
+a v f3 40123:48 position
+a c i1 40171:16 .corner_vert
+a c i1 40187:16 .corner_edge
+a f t1 40203:1 sharp_face
+a e i2 40204:32 .edge_verts
+a c f2 40236:32 UVMap
+mesh 1 40268:8 # panel_blended_high
+a v f3 40276:48 position
+a c i1 40324:16 .corner_vert
+a c i1 40340:16 .corner_edge
+a f t1 40356:1 sharp_face
+a e i2 40357:32 .edge_verts
+mesh 2 40389:12 # stamp_blended_high
+a v f3 40401:72 position
+a c i1 40473:32 .corner_vert
+a c i1 40505:32 .corner_edge
+a f t1 40537:2 sharp_face
+a e i2 40539:56 .edge_verts
+a c f2 40595:64 UVMap
+a f i1 40659:8 material_index
+a c f2 40667:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_high
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_high
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_blended_high
+over 2 0:1:1 1:1:0
+refused
+mesh after2 40731:12 # stamp_blended_high
+a v f3 40743:72 position
+a c i1 40815:32 .corner_vert
+a c i1 40847:32 .corner_edge
+a f t1 40879:2 sharp_face
+a e i2 40881:56 .edge_verts
+a c f2 40937:64 UVMap
+a f i1 41001:8 material_index
+a c f2 41009:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_blended_high
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 41073:8 # card_blended_low
+a v f3 41081:48 position
+a c i1 41129:16 .corner_vert
+a c i1 41145:16 .corner_edge
+a f t1 41161:1 sharp_face
+a e i2 41162:32 .edge_verts
+a c f2 41194:32 UVMap
+mesh 1 41226:8 # panel_blended_low
+a v f3 41234:48 position
+a c i1 41282:16 .corner_vert
+a c i1 41298:16 .corner_edge
+a f t1 41314:1 sharp_face
+a e i2 41315:32 .edge_verts
+mesh 2 41347:12 # stamp_blended_low
+a v f3 41359:72 position
+a c i1 41431:32 .corner_vert
+a c i1 41463:32 .corner_edge
+a f t1 41495:2 sharp_face
+a e i2 41497:56 .edge_verts
+a c f2 41553:64 UVMap
+a f i1 41617:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_low
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_low
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_blended_low
+over 2 0:1:1 1:1:0
+refused
+mesh after2 41625:12 # stamp_blended_low
+a v f3 41637:72 position
+a c i1 41709:32 .corner_vert
+a c i1 41741:32 .corner_edge
+a f t1 41773:2 sharp_face
+a e i2 41775:56 .edge_verts
+a c f2 41831:64 UVMap
+a f i1 41895:8 material_index
+a c f2 41903:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_blended_low
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 41967:8 # card_blended_low
+a v f3 41975:48 position
+a c i1 42023:16 .corner_vert
+a c i1 42039:16 .corner_edge
+a f t1 42055:1 sharp_face
+a e i2 42056:32 .edge_verts
+a c f2 42088:32 UVMap
+mesh 1 42120:8 # panel_blended_low
+a v f3 42128:48 position
+a c i1 42176:16 .corner_vert
+a c i1 42192:16 .corner_edge
+a f t1 42208:1 sharp_face
+a e i2 42209:32 .edge_verts
+mesh 2 42241:12 # stamp_blended_low
+a v f3 42253:72 position
+a c i1 42325:32 .corner_vert
+a c i1 42357:32 .corner_edge
+a f t1 42389:2 sharp_face
+a e i2 42391:56 .edge_verts
+a c f2 42447:64 UVMap
+a f i1 42511:8 material_index
+a c f2 42519:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_blended_low
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_blended_low
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_blended_low
+over 2 0:1:1 1:1:0
+refused
+mesh after2 42583:12 # stamp_blended_low
+a v f3 42595:72 position
+a c i1 42667:32 .corner_vert
+a c i1 42699:32 .corner_edge
+a f t1 42731:2 sharp_face
+a e i2 42733:56 .edge_verts
+a c f2 42789:64 UVMap
+a f i1 42853:8 material_index
+a c f2 42861:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_blended_low
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 42925:8 # card_lifted_over
+a v f3 42933:48 position
+a c i1 42981:16 .corner_vert
+a c i1 42997:16 .corner_edge
+a f t1 43013:1 sharp_face
+a e i2 43014:32 .edge_verts
+a c f2 43046:32 UVMap
+groups 43078:16 43094:16 43110:16
+mesh 1 43126:8 # panel_lifted_over
+a v f3 43134:48 position
+a c i1 43182:16 .corner_vert
+a c i1 43198:16 .corner_edge
+a f t1 43214:1 sharp_face
+a e i2 43215:32 .edge_verts
+mesh 2 43247:12 # stamp_lifted_over
+a v f3 43259:72 position
+a c i1 43331:32 .corner_vert
+a c i1 43363:32 .corner_edge
+a f t1 43395:2 sharp_face
+a e i2 43397:56 .edge_verts
+a c f2 43453:64 UVMap
+a f i1 43517:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a 0 1 - - 0 # card_lifted_over
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_lifted_over
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_lifted_over
+over 2 0:1:1 1:1:0
+refused
+mesh after2 43525:12 # stamp_lifted_over
+a v f3 43537:72 position
+a c i1 43609:32 .corner_vert
+a c i1 43641:32 .corner_edge
+a f t1 43673:2 sharp_face
+a e i2 43675:56 .edge_verts
+a c f2 43731:64 UVMap
+a f i1 43795:8 material_index
+a c f2 43803:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_lifted_over
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 43867:8 # card_lifted_over
+a v f3 43875:48 position
+a c i1 43923:16 .corner_vert
+a c i1 43939:16 .corner_edge
+a f t1 43955:1 sharp_face
+a e i2 43956:32 .edge_verts
+a c f2 43988:32 UVMap
+groups 44020:16 44036:16 44052:16
+mesh 1 44068:8 # panel_lifted_over
+a v f3 44076:48 position
+a c i1 44124:16 .corner_vert
+a c i1 44140:16 .corner_edge
+a f t1 44156:1 sharp_face
+a e i2 44157:32 .edge_verts
+mesh 2 44189:12 # stamp_lifted_over
+a v f3 44201:72 position
+a c i1 44273:32 .corner_vert
+a c i1 44305:32 .corner_edge
+a f t1 44337:2 sharp_face
+a e i2 44339:56 .edge_verts
+a c f2 44395:64 UVMap
+a f i1 44459:8 material_index
+a c f2 44467:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a 0 1 - - 0 # card_lifted_over
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_lifted_over
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_lifted_over
+over 2 0:1:1 1:1:0
+refused
+mesh after2 44531:12 # stamp_lifted_over
+a v f3 44543:72 position
+a c i1 44615:32 .corner_vert
+a c i1 44647:32 .corner_edge
+a f t1 44679:2 sharp_face
+a e i2 44681:56 .edge_verts
+a c f2 44737:64 UVMap
+a f i1 44801:8 material_index
+a c f2 44809:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_lifted_over
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 44873:8 # card_lifted_level
+a v f3 44881:48 position
+a c i1 44929:16 .corner_vert
+a c i1 44945:16 .corner_edge
+a f t1 44961:1 sharp_face
+a e i2 44962:32 .edge_verts
+a c f2 44994:32 UVMap
+groups 45026:16 45042:16 45058:16
+mesh 1 45074:8 # panel_lifted_level
+a v f3 45082:48 position
+a c i1 45130:16 .corner_vert
+a c i1 45146:16 .corner_edge
+a f t1 45162:1 sharp_face
+a e i2 45163:32 .edge_verts
+mesh 2 45195:12 # stamp_lifted_level
+a v f3 45207:72 position
+a c i1 45279:32 .corner_vert
+a c i1 45311:32 .corner_edge
+a f t1 45343:2 sharp_face
+a e i2 45345:56 .edge_verts
+a c f2 45401:64 UVMap
+a f i1 45465:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a 0 1 - - 0 # card_lifted_level
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_lifted_level
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_lifted_level
+over 2 0:1:1 1:1:0
+refused
+mesh after2 45473:12 # stamp_lifted_level
+a v f3 45485:72 position
+a c i1 45557:32 .corner_vert
+a c i1 45589:32 .corner_edge
+a f t1 45621:2 sharp_face
+a e i2 45623:56 .edge_verts
+a c f2 45679:64 UVMap
+a f i1 45743:8 material_index
+a c f2 45751:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_lifted_level
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 45815:8 # card_lifted_level
+a v f3 45823:48 position
+a c i1 45871:16 .corner_vert
+a c i1 45887:16 .corner_edge
+a f t1 45903:1 sharp_face
+a e i2 45904:32 .edge_verts
+a c f2 45936:32 UVMap
+groups 45968:16 45984:16 46000:16
+mesh 1 46016:8 # panel_lifted_level
+a v f3 46024:48 position
+a c i1 46072:16 .corner_vert
+a c i1 46088:16 .corner_edge
+a f t1 46104:1 sharp_face
+a e i2 46105:32 .edge_verts
+mesh 2 46137:12 # stamp_lifted_level
+a v f3 46149:72 position
+a c i1 46221:32 .corner_vert
+a c i1 46253:32 .corner_edge
+a f t1 46285:2 sharp_face
+a e i2 46287:56 .edge_verts
+a c f2 46343:64 UVMap
+a f i1 46407:8 material_index
+a c f2 46415:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a 0 1 - - 0 # card_lifted_level
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_lifted_level
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_lifted_level
+over 2 0:1:1 1:1:0
+refused
+mesh after2 46479:12 # stamp_lifted_level
+a v f3 46491:72 position
+a c i1 46563:32 .corner_vert
+a c i1 46595:32 .corner_edge
+a f t1 46627:2 sharp_face
+a e i2 46629:56 .edge_verts
+a c f2 46685:64 UVMap
+a f i1 46749:8 material_index
+a c f2 46757:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 b 0 l - # light_lifted_level
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 46821:8 # card_lifted_under
+a v f3 46829:48 position
+a c i1 46877:16 .corner_vert
+a c i1 46893:16 .corner_edge
+a f t1 46909:1 sharp_face
+a e i2 46910:32 .edge_verts
+a c f2 46942:32 UVMap
+groups 46974:16 46990:16 47006:16
+mesh 1 47022:8 # panel_lifted_under
+a v f3 47030:48 position
+a c i1 47078:16 .corner_vert
+a c i1 47094:16 .corner_edge
+a f t1 47110:1 sharp_face
+a e i2 47111:32 .edge_verts
+mesh 2 47143:12 # stamp_lifted_under
+a v f3 47155:72 position
+a c i1 47227:32 .corner_vert
+a c i1 47259:32 .corner_edge
+a f t1 47291:2 sharp_face
+a e i2 47293:56 .edge_verts
+a c f2 47349:64 UVMap
+a f i1 47413:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a 0 1 - - 0 # card_lifted_under
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_lifted_under
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_lifted_under
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 47421:12 # stamp_lifted_under
+a v f3 47433:72 position
+a c i1 47505:32 .corner_vert
+a c i1 47537:32 .corner_edge
+a f t1 47569:2 sharp_face
+a e i2 47571:56 .edge_verts
+a c f2 47627:64 UVMap
+a f i1 47691:8 material_index
+after 2 2 2c
+material 0 b 0 l - # light_lifted_under
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 47699:8 # card_lifted_under
+a v f3 47707:48 position
+a c i1 47755:16 .corner_vert
+a c i1 47771:16 .corner_edge
+a f t1 47787:1 sharp_face
+a e i2 47788:32 .edge_verts
+a c f2 47820:32 UVMap
+groups 47852:16 47868:16 47884:16
+mesh 1 47900:8 # panel_lifted_under
+a v f3 47908:48 position
+a c i1 47956:16 .corner_vert
+a c i1 47972:16 .corner_edge
+a f t1 47988:1 sharp_face
+a e i2 47989:32 .edge_verts
+mesh 2 48021:12 # stamp_lifted_under
+a v f3 48033:72 position
+a c i1 48105:32 .corner_vert
+a c i1 48137:32 .corner_edge
+a f t1 48169:2 sharp_face
+a e i2 48171:56 .edge_verts
+a c f2 48227:64 UVMap
+a f i1 48291:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a 0 1 - - 0 # card_lifted_under
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_lifted_under
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_lifted_under
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+clear 2 0:1
+refused
+mesh after2 48299:12 # stamp_lifted_under
+a v f3 48311:72 position
+a c i1 48383:32 .corner_vert
+a c i1 48415:32 .corner_edge
+a f t1 48447:2 sharp_face
+a e i2 48449:56 .edge_verts
+a c f2 48505:64 UVMap
+a f i1 48569:8 material_index
+after 2 2 2c
+material 0 b 0 l - # light_lifted_under
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 48577:8 # card_plane
+a v f3 48585:48 position
+a c i1 48633:16 .corner_vert
+a c i1 48649:16 .corner_edge
+a f t1 48665:1 sharp_face
+a e i2 48666:32 .edge_verts
+a c f2 48698:32 UVMap
+mesh 1 48730:8 # panel_plane
+a v f3 48738:48 position
+a c i1 48786:16 .corner_vert
+a c i1 48802:16 .corner_edge
+a f t1 48818:1 sharp_face
+a e i2 48819:32 .edge_verts
+mesh 2 48851:12 # stamp_plane
+a v f3 48863:72 position
+a c i1 48935:32 .corner_vert
+a c i1 48967:32 .corner_edge
+a f t1 48999:2 sharp_face
+a e i2 49001:56 .edge_verts
+a c f2 49057:64 UVMap
+a f i1 49121:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_plane
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_plane
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_plane
+over 2 0:1:1 1:1:0
+refused
+mesh after2 49129:12 # stamp_plane
+a v f3 49141:72 position
+a c i1 49213:32 .corner_vert
+a c i1 49245:32 .corner_edge
+a f t1 49277:2 sharp_face
+a e i2 49279:56 .edge_verts
+a c f2 49335:64 UVMap
+a f i1 49399:8 material_index
+a c f2 49407:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 49471:256 # plane.png
+material 0 - 0 d 0 # light_plane
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 49727:8 # card_plane
+a v f3 49735:48 position
+a c i1 49783:16 .corner_vert
+a c i1 49799:16 .corner_edge
+a f t1 49815:1 sharp_face
+a e i2 49816:32 .edge_verts
+a c f2 49848:32 UVMap
+mesh 1 49880:8 # panel_plane
+a v f3 49888:48 position
+a c i1 49936:16 .corner_vert
+a c i1 49952:16 .corner_edge
+a f t1 49968:1 sharp_face
+a e i2 49969:32 .edge_verts
+mesh 2 50001:12 # stamp_plane
+a v f3 50013:72 position
+a c i1 50085:32 .corner_vert
+a c i1 50117:32 .corner_edge
+a f t1 50149:2 sharp_face
+a e i2 50151:56 .edge_verts
+a c f2 50207:64 UVMap
+a f i1 50271:8 material_index
+a c f2 50279:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_plane
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_plane
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_plane
+over 2 0:1:1 1:1:0
+refused
+mesh after2 50343:12 # stamp_plane
+a v f3 50355:72 position
+a c i1 50427:32 .corner_vert
+a c i1 50459:32 .corner_edge
+a f t1 50491:2 sharp_face
+a e i2 50493:56 .edge_verts
+a c f2 50549:64 UVMap
+a f i1 50613:8 material_index
+a c f2 50621:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 50685:256 # plane.png
+material 0 - 0 d 0 # light_plane
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 50941:8 # card_rim
+a v f3 50949:48 position
+a c i1 50997:16 .corner_vert
+a c i1 51013:16 .corner_edge
+a f t1 51029:1 sharp_face
+a e i2 51030:32 .edge_verts
+a c f2 51062:32 UVMap
+mesh 1 51094:8 # panel_rim
+a v f3 51102:48 position
+a c i1 51150:16 .corner_vert
+a c i1 51166:16 .corner_edge
+a f t1 51182:1 sharp_face
+a e i2 51183:32 .edge_verts
+mesh 2 51215:12 # stamp_rim
+a v f3 51227:72 position
+a c i1 51299:32 .corner_vert
+a c i1 51331:32 .corner_edge
+a f t1 51363:2 sharp_face
+a e i2 51365:56 .edge_verts
+a c f2 51421:64 UVMap
+a f i1 51485:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_rim
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_rim
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_rim
+over 2 0:1:1 1:1:0
+refused
+mesh after2 51493:12 # stamp_rim
+a v f3 51505:72 position
+a c i1 51577:32 .corner_vert
+a c i1 51609:32 .corner_edge
+a f t1 51641:2 sharp_face
+a e i2 51643:56 .edge_verts
+a c f2 51699:64 UVMap
+a f i1 51763:8 material_index
+a c f2 51771:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 o 0 l - # light_rim
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 51835:8 # card_rim
+a v f3 51843:48 position
+a c i1 51891:16 .corner_vert
+a c i1 51907:16 .corner_edge
+a f t1 51923:1 sharp_face
+a e i2 51924:32 .edge_verts
+a c f2 51956:32 UVMap
+mesh 1 51988:8 # panel_rim
+a v f3 51996:48 position
+a c i1 52044:16 .corner_vert
+a c i1 52060:16 .corner_edge
+a f t1 52076:1 sharp_face
+a e i2 52077:32 .edge_verts
+mesh 2 52109:12 # stamp_rim
+a v f3 52121:72 position
+a c i1 52193:32 .corner_vert
+a c i1 52225:32 .corner_edge
+a f t1 52257:2 sharp_face
+a e i2 52259:56 .edge_verts
+a c f2 52315:64 UVMap
+a f i1 52379:8 material_index
+a c f2 52387:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_rim
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_rim
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_rim
+over 2 0:1:1 1:1:0
+refused
+mesh after2 52451:12 # stamp_rim
+a v f3 52463:72 position
+a c i1 52535:32 .corner_vert
+a c i1 52567:32 .corner_edge
+a f t1 52599:2 sharp_face
+a e i2 52601:56 .edge_verts
+a c f2 52657:64 UVMap
+a f i1 52721:8 material_index
+a c f2 52729:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 o 0 l - # light_rim
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 52793:8 # card_off
+a v f3 52801:48 position
+a c i1 52849:16 .corner_vert
+a c i1 52865:16 .corner_edge
+a f t1 52881:1 sharp_face
+a e i2 52882:32 .edge_verts
+a c f2 52914:32 UVMap
+mesh 1 52946:8 # panel_off
+a v f3 52954:48 position
+a c i1 53002:16 .corner_vert
+a c i1 53018:16 .corner_edge
+a f t1 53034:1 sharp_face
+a e i2 53035:32 .edge_verts
+mesh 2 53067:12 # stamp_off
+a v f3 53079:72 position
+a c i1 53151:32 .corner_vert
+a c i1 53183:32 .corner_edge
+a f t1 53215:2 sharp_face
+a e i2 53217:56 .edge_verts
+a c f2 53273:64 UVMap
+a f i1 53337:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_off
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_off
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_off
+over 2 0:1:1 1:1:0
+refused
+mesh after2 53345:12 # stamp_off
+a v f3 53357:72 position
+a c i1 53429:32 .corner_vert
+a c i1 53461:32 .corner_edge
+a f t1 53493:2 sharp_face
+a e i2 53495:56 .edge_verts
+a c f2 53551:64 UVMap
+a f i1 53615:8 material_index
+a c f2 53623:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 - 0 - - # light_off
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 53687:8 # card_off
+a v f3 53695:48 position
+a c i1 53743:16 .corner_vert
+a c i1 53759:16 .corner_edge
+a f t1 53775:1 sharp_face
+a e i2 53776:32 .edge_verts
+a c f2 53808:32 UVMap
+mesh 1 53840:8 # panel_off
+a v f3 53848:48 position
+a c i1 53896:16 .corner_vert
+a c i1 53912:16 .corner_edge
+a f t1 53928:1 sharp_face
+a e i2 53929:32 .edge_verts
+mesh 2 53961:12 # stamp_off
+a v f3 53973:72 position
+a c i1 54045:32 .corner_vert
+a c i1 54077:32 .corner_edge
+a f t1 54109:2 sharp_face
+a e i2 54111:56 .edge_verts
+a c f2 54167:64 UVMap
+a f i1 54231:8 material_index
+a c f2 54239:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_off
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_off
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_off
+over 2 0:1:1 1:1:0
+refused
+mesh after2 54303:12 # stamp_off
+a v f3 54315:72 position
+a c i1 54387:32 .corner_vert
+a c i1 54419:32 .corner_edge
+a f t1 54451:2 sharp_face
+a e i2 54453:56 .edge_verts
+a c f2 54509:64 UVMap
+a f i1 54573:8 material_index
+a c f2 54581:64 starbreaker_decal_host_uv
+after 2 2 2h1
+material 0 - 0 - - # light_off
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 54645:8 # card_glow_decal
+a v f3 54653:48 position
+a c i1 54701:16 .corner_vert
+a c i1 54717:16 .corner_edge
+a f t1 54733:1 sharp_face
+a e i2 54734:32 .edge_verts
+a c f2 54766:32 UVMap
+mesh 1 54798:8 # panel_glow_decal
+a v f3 54806:48 position
+a c i1 54854:16 .corner_vert
+a c i1 54870:16 .corner_edge
+a f t1 54886:1 sharp_face
+a e i2 54887:32 .edge_verts
+mesh 2 54919:12 # stamp_glow_decal
+a v f3 54931:72 position
+a c i1 55003:32 .corner_vert
+a c i1 55035:32 .corner_edge
+a f t1 55067:2 sharp_face
+a e i2 55069:56 .edge_verts
+a c f2 55125:64 UVMap
+a f i1 55189:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_glow_decal
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_glow_decal
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_glow_decal
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 55197:12 # stamp_glow_decal
+a v f3 55209:72 position
+a c i1 55281:32 .corner_vert
+a c i1 55313:32 .corner_edge
+a f t1 55345:2 sharp_face
+a e i2 55347:56 .edge_verts
+a c f2 55403:64 UVMap
+a f i1 55467:8 material_index
+after 2 2
+map 8 8 55475:256 # glow_decal.png
+material 0 - 0 g 0 # light_glow_decal
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 55731:8 # card_glow_decal
+a v f3 55739:48 position
+a c i1 55787:16 .corner_vert
+a c i1 55803:16 .corner_edge
+a f t1 55819:1 sharp_face
+a e i2 55820:32 .edge_verts
+a c f2 55852:32 UVMap
+mesh 1 55884:8 # panel_glow_decal
+a v f3 55892:48 position
+a c i1 55940:16 .corner_vert
+a c i1 55956:16 .corner_edge
+a f t1 55972:1 sharp_face
+a e i2 55973:32 .edge_verts
+mesh 2 56005:12 # stamp_glow_decal
+a v f3 56017:72 position
+a c i1 56089:32 .corner_vert
+a c i1 56121:32 .corner_edge
+a f t1 56153:2 sharp_face
+a e i2 56155:56 .edge_verts
+a c f2 56211:64 UVMap
+a f i1 56275:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_glow_decal
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_glow_decal
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_glow_decal
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 56283:12 # stamp_glow_decal
+a v f3 56295:72 position
+a c i1 56367:32 .corner_vert
+a c i1 56399:32 .corner_edge
+a f t1 56431:2 sharp_face
+a e i2 56433:56 .edge_verts
+a c f2 56489:64 UVMap
+a f i1 56553:8 material_index
+after 2 2
+map 8 8 56561:256 # glow_decal.png
+material 0 - 0 g 0 # light_glow_decal
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 56817:8 # card_marking
+a v f3 56825:48 position
+a c i1 56873:16 .corner_vert
+a c i1 56889:16 .corner_edge
+a f t1 56905:1 sharp_face
+a e i2 56906:32 .edge_verts
+a c f2 56938:32 UVMap
+mesh 1 56970:8 # panel_marking
+a v f3 56978:48 position
+a c i1 57026:16 .corner_vert
+a c i1 57042:16 .corner_edge
+a f t1 57058:1 sharp_face
+a e i2 57059:32 .edge_verts
+mesh 2 57091:12 # stamp_marking
+a v f3 57103:72 position
+a c i1 57175:32 .corner_vert
+a c i1 57207:32 .corner_edge
+a f t1 57239:2 sharp_face
+a e i2 57241:56 .edge_verts
+a c f2 57297:64 UVMap
+a f i1 57361:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_marking
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_marking
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_marking
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 57369:12 # stamp_marking
+a v f3 57381:72 position
+a c i1 57453:32 .corner_vert
+a c i1 57485:32 .corner_edge
+a f t1 57517:2 sharp_face
+a e i2 57519:56 .edge_verts
+a c f2 57575:64 UVMap
+a f i1 57639:8 material_index
+after 2 2
+map 8 8 57647:256 # marking.png
+material 0 - 0 d 0 # light_marking
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 57903:8 # card_marking
+a v f3 57911:48 position
+a c i1 57959:16 .corner_vert
+a c i1 57975:16 .corner_edge
+a f t1 57991:1 sharp_face
+a e i2 57992:32 .edge_verts
+a c f2 58024:32 UVMap
+mesh 1 58056:8 # panel_marking
+a v f3 58064:48 position
+a c i1 58112:16 .corner_vert
+a c i1 58128:16 .corner_edge
+a f t1 58144:1 sharp_face
+a e i2 58145:32 .edge_verts
+mesh 2 58177:12 # stamp_marking
+a v f3 58189:72 position
+a c i1 58261:32 .corner_vert
+a c i1 58293:32 .corner_edge
+a f t1 58325:2 sharp_face
+a e i2 58327:56 .edge_verts
+a c f2 58383:64 UVMap
+a f i1 58447:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_marking
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_marking
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_marking
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 58455:12 # stamp_marking
+a v f3 58467:72 position
+a c i1 58539:32 .corner_vert
+a c i1 58571:32 .corner_edge
+a f t1 58603:2 sharp_face
+a e i2 58605:56 .edge_verts
+a c f2 58661:64 UVMap
+a f i1 58725:8 material_index
+after 2 2
+map 8 8 58733:256 # marking.png
+material 0 - 0 d 0 # light_marking
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 58989:8 # card_faint
+a v f3 58997:48 position
+a c i1 59045:16 .corner_vert
+a c i1 59061:16 .corner_edge
+a f t1 59077:1 sharp_face
+a e i2 59078:32 .edge_verts
+a c f2 59110:32 UVMap
+mesh 1 59142:8 # panel_faint
+a v f3 59150:48 position
+a c i1 59198:16 .corner_vert
+a c i1 59214:16 .corner_edge
+a f t1 59230:1 sharp_face
+a e i2 59231:32 .edge_verts
+mesh 2 59263:12 # stamp_faint
+a v f3 59275:72 position
+a c i1 59347:32 .corner_vert
+a c i1 59379:32 .corner_edge
+a f t1 59411:2 sharp_face
+a e i2 59413:56 .edge_verts
+a c f2 59469:64 UVMap
+a f i1 59533:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_faint
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_faint
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_faint
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 59541:12 # stamp_faint
+a v f3 59553:72 position
+a c i1 59625:32 .corner_vert
+a c i1 59657:32 .corner_edge
+a f t1 59689:2 sharp_face
+a e i2 59691:56 .edge_verts
+a c f2 59747:64 UVMap
+a f i1 59811:8 material_index
+after 2 2
+map 8 8 59819:256 # relief_faint.png
+material 0 o 0 l - # light_faint
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 60075:8 # card_faint
+a v f3 60083:48 position
+a c i1 60131:16 .corner_vert
+a c i1 60147:16 .corner_edge
+a f t1 60163:1 sharp_face
+a e i2 60164:32 .edge_verts
+a c f2 60196:32 UVMap
+mesh 1 60228:8 # panel_faint
+a v f3 60236:48 position
+a c i1 60284:16 .corner_vert
+a c i1 60300:16 .corner_edge
+a f t1 60316:1 sharp_face
+a e i2 60317:32 .edge_verts
+mesh 2 60349:12 # stamp_faint
+a v f3 60361:72 position
+a c i1 60433:32 .corner_vert
+a c i1 60465:32 .corner_edge
+a f t1 60497:2 sharp_face
+a e i2 60499:56 .edge_verts
+a c f2 60555:64 UVMap
+a f i1 60619:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_faint
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_faint
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_faint
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 60627:12 # stamp_faint
+a v f3 60639:72 position
+a c i1 60711:32 .corner_vert
+a c i1 60743:32 .corner_edge
+a f t1 60775:2 sharp_face
+a e i2 60777:56 .edge_verts
+a c f2 60833:64 UVMap
+a f i1 60897:8 material_index
+after 2 2
+map 8 8 60905:256 # relief_faint.png
+material 0 o 0 l - # light_faint
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 61161:8 # card_soft
+a v f3 61169:48 position
+a c i1 61217:16 .corner_vert
+a c i1 61233:16 .corner_edge
+a f t1 61249:1 sharp_face
+a e i2 61250:32 .edge_verts
+a c f2 61282:32 UVMap
+mesh 1 61314:8 # panel_soft
+a v f3 61322:48 position
+a c i1 61370:16 .corner_vert
+a c i1 61386:16 .corner_edge
+a f t1 61402:1 sharp_face
+a e i2 61403:32 .edge_verts
+mesh 2 61435:12 # stamp_soft
+a v f3 61447:72 position
+a c i1 61519:32 .corner_vert
+a c i1 61551:32 .corner_edge
+a f t1 61583:2 sharp_face
+a e i2 61585:56 .edge_verts
+a c f2 61641:64 UVMap
+a f i1 61705:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_soft
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_soft
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_soft
+over 2 0:1:1 1:1:0
+refused
+mesh after2 61713:12 # stamp_soft
+a v f3 61725:72 position
+a c i1 61797:32 .corner_vert
+a c i1 61829:32 .corner_edge
+a f t1 61861:2 sharp_face
+a e i2 61863:56 .edge_verts
+a c f2 61919:64 UVMap
+a f i1 61983:8 material_index
+a c f2 61991:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 62055:256 # relief_soft.png
+map 8 8 62311:256 # soft.png
+material 0 - 0 d 1 # light_soft
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 2
+pass 3
+mesh 0 62567:8 # card_soft
+a v f3 62575:48 position
+a c i1 62623:16 .corner_vert
+a c i1 62639:16 .corner_edge
+a f t1 62655:1 sharp_face
+a e i2 62656:32 .edge_verts
+a c f2 62688:32 UVMap
+mesh 1 62720:8 # panel_soft
+a v f3 62728:48 position
+a c i1 62776:16 .corner_vert
+a c i1 62792:16 .corner_edge
+a f t1 62808:1 sharp_face
+a e i2 62809:32 .edge_verts
+mesh 2 62841:12 # stamp_soft
+a v f3 62853:72 position
+a c i1 62925:32 .corner_vert
+a c i1 62957:32 .corner_edge
+a f t1 62989:2 sharp_face
+a e i2 62991:56 .edge_verts
+a c f2 63047:64 UVMap
+a f i1 63111:8 material_index
+a c f2 63119:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_soft
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_soft
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_soft
+over 2 0:1:1 1:1:0
+refused
+mesh after2 63183:12 # stamp_soft
+a v f3 63195:72 position
+a c i1 63267:32 .corner_vert
+a c i1 63299:32 .corner_edge
+a f t1 63331:2 sharp_face
+a e i2 63333:56 .edge_verts
+a c f2 63389:64 UVMap
+a f i1 63453:8 material_index
+a c f2 63461:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 63525:256 # relief_soft.png
+map 8 8 63781:256 # soft.png
+material 0 - 0 d 1 # light_soft
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 2
+pass 3
+mesh 0 64037:8 # card_soft_light
+a v f3 64045:48 position
+a c i1 64093:16 .corner_vert
+a c i1 64109:16 .corner_edge
+a f t1 64125:1 sharp_face
+a e i2 64126:32 .edge_verts
+a c f2 64158:32 UVMap
+mesh 1 64190:8 # panel_soft_light
+a v f3 64198:48 position
+a c i1 64246:16 .corner_vert
+a c i1 64262:16 .corner_edge
+a f t1 64278:1 sharp_face
+a e i2 64279:32 .edge_verts
+mesh 2 64311:12 # stamp_soft_light
+a v f3 64323:72 position
+a c i1 64395:32 .corner_vert
+a c i1 64427:32 .corner_edge
+a f t1 64459:2 sharp_face
+a e i2 64461:56 .edge_verts
+a c f2 64517:64 UVMap
+a f i1 64581:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_soft_light
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_soft_light
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_soft_light
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 64589:12 # stamp_soft_light
+a v f3 64601:72 position
+a c i1 64673:32 .corner_vert
+a c i1 64705:32 .corner_edge
+a f t1 64737:2 sharp_face
+a e i2 64739:56 .edge_verts
+a c f2 64795:64 UVMap
+a f i1 64859:8 material_index
+after 2 2
+map 8 8 64867:256 # relief_soft_light.png
+material 0 o 0 l - # light_soft_light
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 65123:8 # card_soft_light
+a v f3 65131:48 position
+a c i1 65179:16 .corner_vert
+a c i1 65195:16 .corner_edge
+a f t1 65211:1 sharp_face
+a e i2 65212:32 .edge_verts
+a c f2 65244:32 UVMap
+mesh 1 65276:8 # panel_soft_light
+a v f3 65284:48 position
+a c i1 65332:16 .corner_vert
+a c i1 65348:16 .corner_edge
+a f t1 65364:1 sharp_face
+a e i2 65365:32 .edge_verts
+mesh 2 65397:12 # stamp_soft_light
+a v f3 65409:72 position
+a c i1 65481:32 .corner_vert
+a c i1 65513:32 .corner_edge
+a f t1 65545:2 sharp_face
+a e i2 65547:56 .edge_verts
+a c f2 65603:64 UVMap
+a f i1 65667:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_soft_light
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_soft_light
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_soft_light
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 65675:12 # stamp_soft_light
+a v f3 65687:72 position
+a c i1 65759:32 .corner_vert
+a c i1 65791:32 .corner_edge
+a f t1 65823:2 sharp_face
+a e i2 65825:56 .edge_verts
+a c f2 65881:64 UVMap
+a f i1 65945:8 material_index
+after 2 2
+map 8 8 65953:256 # relief_soft_light.png
+material 0 o 0 l - # light_soft_light
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 66209:8 # card_soft_glow
+a v f3 66217:48 position
+a c i1 66265:16 .corner_vert
+a c i1 66281:16 .corner_edge
+a f t1 66297:1 sharp_face
+a e i2 66298:32 .edge_verts
+a c f2 66330:32 UVMap
+mesh 1 66362:8 # panel_soft_glow
+a v f3 66370:48 position
+a c i1 66418:16 .corner_vert
+a c i1 66434:16 .corner_edge
+a f t1 66450:1 sharp_face
+a e i2 66451:32 .edge_verts
+mesh 2 66483:12 # stamp_soft_glow
+a v f3 66495:72 position
+a c i1 66567:32 .corner_vert
+a c i1 66599:32 .corner_edge
+a f t1 66631:2 sharp_face
+a e i2 66633:56 .edge_verts
+a c f2 66689:64 UVMap
+a f i1 66753:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_soft_glow
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_soft_glow
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_soft_glow
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 66761:12 # stamp_soft_glow
+a v f3 66773:72 position
+a c i1 66845:32 .corner_vert
+a c i1 66877:32 .corner_edge
+a f t1 66909:2 sharp_face
+a e i2 66911:56 .edge_verts
+a c f2 66967:64 UVMap
+a f i1 67031:8 material_index
+after 2 2
+map 8 8 67039:256 # relief_soft_glow.png
+map 8 8 67295:256 # soft_glow.png
+material 0 - 0 g 1 # light_soft_glow
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 67551:8 # card_soft_glow
+a v f3 67559:48 position
+a c i1 67607:16 .corner_vert
+a c i1 67623:16 .corner_edge
+a f t1 67639:1 sharp_face
+a e i2 67640:32 .edge_verts
+a c f2 67672:32 UVMap
+mesh 1 67704:8 # panel_soft_glow
+a v f3 67712:48 position
+a c i1 67760:16 .corner_vert
+a c i1 67776:16 .corner_edge
+a f t1 67792:1 sharp_face
+a e i2 67793:32 .edge_verts
+mesh 2 67825:12 # stamp_soft_glow
+a v f3 67837:72 position
+a c i1 67909:32 .corner_vert
+a c i1 67941:32 .corner_edge
+a f t1 67973:2 sharp_face
+a e i2 67975:56 .edge_verts
+a c f2 68031:64 UVMap
+a f i1 68095:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_soft_glow
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_soft_glow
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_soft_glow
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 68103:12 # stamp_soft_glow
+a v f3 68115:72 position
+a c i1 68187:32 .corner_vert
+a c i1 68219:32 .corner_edge
+a f t1 68251:2 sharp_face
+a e i2 68253:56 .edge_verts
+a c f2 68309:64 UVMap
+a f i1 68373:8 material_index
+after 2 2
+map 8 8 68381:256 # relief_soft_glow.png
+map 8 8 68637:256 # soft_glow.png
+material 0 - 0 g 1 # light_soft_glow
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 68893:8 # card_strong
+a v f3 68901:48 position
+a c i1 68949:16 .corner_vert
+a c i1 68965:16 .corner_edge
+a f t1 68981:1 sharp_face
+a e i2 68982:32 .edge_verts
+a c f2 69014:32 UVMap
+mesh 1 69046:8 # panel_strong
+a v f3 69054:48 position
+a c i1 69102:16 .corner_vert
+a c i1 69118:16 .corner_edge
+a f t1 69134:1 sharp_face
+a e i2 69135:32 .edge_verts
+mesh 2 69167:12 # stamp_strong
+a v f3 69179:72 position
+a c i1 69251:32 .corner_vert
+a c i1 69283:32 .corner_edge
+a f t1 69315:2 sharp_face
+a e i2 69317:56 .edge_verts
+a c f2 69373:64 UVMap
+a f i1 69437:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_strong
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_strong
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_strong
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 69445:12 # stamp_strong
+a v f3 69457:72 position
+a c i1 69529:32 .corner_vert
+a c i1 69561:32 .corner_edge
+a f t1 69593:2 sharp_face
+a e i2 69595:56 .edge_verts
+a c f2 69651:64 UVMap
+a f i1 69715:8 material_index
+after 2 2
+map 8 8 69723:256 # relief_strong.png
+material 0 o 0 l - # light_strong
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 69979:8 # card_strong
+a v f3 69987:48 position
+a c i1 70035:16 .corner_vert
+a c i1 70051:16 .corner_edge
+a f t1 70067:1 sharp_face
+a e i2 70068:32 .edge_verts
+a c f2 70100:32 UVMap
+mesh 1 70132:8 # panel_strong
+a v f3 70140:48 position
+a c i1 70188:16 .corner_vert
+a c i1 70204:16 .corner_edge
+a f t1 70220:1 sharp_face
+a e i2 70221:32 .edge_verts
+mesh 2 70253:12 # stamp_strong
+a v f3 70265:72 position
+a c i1 70337:32 .corner_vert
+a c i1 70369:32 .corner_edge
+a f t1 70401:2 sharp_face
+a e i2 70403:56 .edge_verts
+a c f2 70459:64 UVMap
+a f i1 70523:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_strong
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_strong
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_strong
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 70531:12 # stamp_strong
+a v f3 70543:72 position
+a c i1 70615:32 .corner_vert
+a c i1 70647:32 .corner_edge
+a f t1 70679:2 sharp_face
+a e i2 70681:56 .edge_verts
+a c f2 70737:64 UVMap
+a f i1 70801:8 material_index
+after 2 2
+map 8 8 70809:256 # relief_strong.png
+material 0 o 0 l - # light_strong
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 71065:8 # card_faint_paint
+a v f3 71073:48 position
+a c i1 71121:16 .corner_vert
+a c i1 71137:16 .corner_edge
+a f t1 71153:1 sharp_face
+a e i2 71154:32 .edge_verts
+a c f2 71186:32 UVMap
+mesh 1 71218:8 # panel_faint_paint
+a v f3 71226:48 position
+a c i1 71274:16 .corner_vert
+a c i1 71290:16 .corner_edge
+a f t1 71306:1 sharp_face
+a e i2 71307:32 .edge_verts
+mesh 2 71339:12 # stamp_faint_paint
+a v f3 71351:72 position
+a c i1 71423:32 .corner_vert
+a c i1 71455:32 .corner_edge
+a f t1 71487:2 sharp_face
+a e i2 71489:56 .edge_verts
+a c f2 71545:64 UVMap
+a f i1 71609:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_faint_paint
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_faint_paint
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_faint_paint
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 71617:12 # stamp_faint_paint
+a v f3 71629:72 position
+a c i1 71701:32 .corner_vert
+a c i1 71733:32 .corner_edge
+a f t1 71765:2 sharp_face
+a e i2 71767:56 .edge_verts
+a c f2 71823:64 UVMap
+a f i1 71887:8 material_index
+after 2 2
+map 8 8 71895:256 # relief_faint_paint.png
+map 8 8 72151:256 # faint_paint.png
+material 0 - 0 d 1 # light_faint_paint
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 72407:8 # card_faint_paint
+a v f3 72415:48 position
+a c i1 72463:16 .corner_vert
+a c i1 72479:16 .corner_edge
+a f t1 72495:1 sharp_face
+a e i2 72496:32 .edge_verts
+a c f2 72528:32 UVMap
+mesh 1 72560:8 # panel_faint_paint
+a v f3 72568:48 position
+a c i1 72616:16 .corner_vert
+a c i1 72632:16 .corner_edge
+a f t1 72648:1 sharp_face
+a e i2 72649:32 .edge_verts
+mesh 2 72681:12 # stamp_faint_paint
+a v f3 72693:72 position
+a c i1 72765:32 .corner_vert
+a c i1 72797:32 .corner_edge
+a f t1 72829:2 sharp_face
+a e i2 72831:56 .edge_verts
+a c f2 72887:64 UVMap
+a f i1 72951:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_faint_paint
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_faint_paint
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_faint_paint
+over 2 0:1:1 1:1:0
+hidden 2 0 1
+refused
+mesh after2 72959:12 # stamp_faint_paint
+a v f3 72971:72 position
+a c i1 73043:32 .corner_vert
+a c i1 73075:32 .corner_edge
+a f t1 73107:2 sharp_face
+a e i2 73109:56 .edge_verts
+a c f2 73165:64 UVMap
+a f i1 73229:8 material_index
+after 2 2
+map 8 8 73237:256 # relief_faint_paint.png
+map 8 8 73493:256 # faint_paint.png
+material 0 - 0 d 1 # light_faint_paint
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 0
+pass 3
+mesh 0 73749:8 # card_clear
+a v f3 73757:48 position
+a c i1 73805:16 .corner_vert
+a c i1 73821:16 .corner_edge
+a f t1 73837:1 sharp_face
+a e i2 73838:32 .edge_verts
+a c f2 73870:32 UVMap
+mesh 1 73902:8 # panel_clear
+a v f3 73910:48 position
+a c i1 73958:16 .corner_vert
+a c i1 73974:16 .corner_edge
+a f t1 73990:1 sharp_face
+a e i2 73991:32 .edge_verts
+mesh 2 74023:12 # stamp_clear
+a v f3 74035:72 position
+a c i1 74107:32 .corner_vert
+a c i1 74139:32 .corner_edge
+a f t1 74171:2 sharp_face
+a e i2 74173:56 .edge_verts
+a c f2 74229:64 UVMap
+a f i1 74293:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_clear
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_clear
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_clear
+over 2 0:1:1 1:1:0
+refused
+mesh after2 74301:12 # stamp_clear
+a v f3 74313:72 position
+a c i1 74385:32 .corner_vert
+a c i1 74417:32 .corner_edge
+a f t1 74449:2 sharp_face
+a e i2 74451:56 .edge_verts
+a c f2 74507:64 UVMap
+a f i1 74571:8 material_index
+a c f2 74579:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 74643:256 # relief_clear.png
+material 0 o 0 l - # light_clear
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 2
+pass 3
+mesh 0 74899:8 # card_clear
+a v f3 74907:48 position
+a c i1 74955:16 .corner_vert
+a c i1 74971:16 .corner_edge
+a f t1 74987:1 sharp_face
+a e i2 74988:32 .edge_verts
+a c f2 75020:32 UVMap
+mesh 1 75052:8 # panel_clear
+a v f3 75060:48 position
+a c i1 75108:16 .corner_vert
+a c i1 75124:16 .corner_edge
+a f t1 75140:1 sharp_face
+a e i2 75141:32 .edge_verts
+mesh 2 75173:12 # stamp_clear
+a v f3 75185:72 position
+a c i1 75257:32 .corner_vert
+a c i1 75289:32 .corner_edge
+a f t1 75321:2 sharp_face
+a e i2 75323:56 .edge_verts
+a c f2 75379:64 UVMap
+a f i1 75443:8 material_index
+a c f2 75451:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_clear
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_clear
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_clear
+over 2 0:1:1 1:1:0
+refused
+mesh after2 75515:12 # stamp_clear
+a v f3 75527:72 position
+a c i1 75599:32 .corner_vert
+a c i1 75631:32 .corner_edge
+a f t1 75663:2 sharp_face
+a e i2 75665:56 .edge_verts
+a c f2 75721:64 UVMap
+a f i1 75785:8 material_index
+a c f2 75793:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 75857:256 # relief_clear.png
+material 0 o 0 l - # light_clear
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+bound 2
+pass 3
+mesh 0 76113:8 # card_dirt
+a v f3 76121:48 position
+a c i1 76169:16 .corner_vert
+a c i1 76185:16 .corner_edge
+a f t1 76201:1 sharp_face
+a e i2 76202:32 .edge_verts
+a c f2 76234:32 UVMap
+mesh 1 76266:8 # panel_dirt
+a v f3 76274:48 position
+a c i1 76322:16 .corner_vert
+a c i1 76338:16 .corner_edge
+a f t1 76354:1 sharp_face
+a e i2 76355:32 .edge_verts
+mesh 2 76387:12 # stamp_dirt
+a v f3 76399:72 position
+a c i1 76471:32 .corner_vert
+a c i1 76503:32 .corner_edge
+a f t1 76535:2 sharp_face
+a e i2 76537:56 .edge_verts
+a c f2 76593:64 UVMap
+a f i1 76657:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_dirt
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_dirt
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_dirt
+over 2 0:1:1 1:1:0
+refused
+mesh after2 76665:12 # stamp_dirt
+a v f3 76677:72 position
+a c i1 76749:32 .corner_vert
+a c i1 76781:32 .corner_edge
+a f t1 76813:2 sharp_face
+a e i2 76815:56 .edge_verts
+a c f2 76871:64 UVMap
+a f i1 76935:8 material_index
+a c f2 76943:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 77007:256 # dirt.png
+material 0 - 0 d 0 # light_dirt
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 77263:8 # card_dirt
+a v f3 77271:48 position
+a c i1 77319:16 .corner_vert
+a c i1 77335:16 .corner_edge
+a f t1 77351:1 sharp_face
+a e i2 77352:32 .edge_verts
+a c f2 77384:32 UVMap
+mesh 1 77416:8 # panel_dirt
+a v f3 77424:48 position
+a c i1 77472:16 .corner_vert
+a c i1 77488:16 .corner_edge
+a f t1 77504:1 sharp_face
+a e i2 77505:32 .edge_verts
+mesh 2 77537:12 # stamp_dirt
+a v f3 77549:72 position
+a c i1 77621:32 .corner_vert
+a c i1 77653:32 .corner_edge
+a f t1 77685:2 sharp_face
+a e i2 77687:56 .edge_verts
+a c f2 77743:64 UVMap
+a f i1 77807:8 material_index
+a c f2 77815:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # card_dirt
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_dirt
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2h1 # stamp_dirt
+over 2 0:1:1 1:1:0
+refused
+mesh after2 77879:12 # stamp_dirt
+a v f3 77891:72 position
+a c i1 77963:32 .corner_vert
+a c i1 77995:32 .corner_edge
+a f t1 78027:2 sharp_face
+a e i2 78029:56 .edge_verts
+a c f2 78085:64 UVMap
+a f i1 78149:8 material_index
+a c f2 78157:64 starbreaker_decal_host_uv
+after 2 2 2h1
+map 8 8 78221:256 # dirt.png
+material 0 - 0 d 0 # light_dirt
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 2
+pass 3
+mesh 0 78477:8 # lamp_small_lamp
+a v f3 78485:96 position
+a c i1 78581:32 .corner_vert
+a c i1 78613:32 .corner_edge
+a f t1 78645:1 sharp_face
+a e i2 78646:64 .edge_verts
+mesh 1 78710:8 # panel_small_lamp
+a v f3 78718:48 position
+a c i1 78766:16 .corner_vert
+a c i1 78782:16 .corner_edge
+a f t1 78798:1 sharp_face
+a e i2 78799:32 .edge_verts
+mesh 2 78831:12 # stamp_small_lamp
+a v f3 78843:48 position
+a c i1 78891:24 .corner_vert
+a c i1 78915:24 .corner_edge
+a f t1 78939:2 sharp_face
+a e i2 78941:40 .edge_verts
+a c f2 78981:48 UVMap
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # lamp_small_lamp
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_small_lamp
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - - 2 # stamp_small_lamp
+round 2 2 0:0,1:3f50624f00000000 1:0,1:3f50624f00000000
+over 2 0:0:5 1:0:4 2:1:0 3:1:1
+hidden 2 0 1 2 3
+clear 2 0:1 1:1
+refused
+mesh after2 79029:20 # stamp_small_lamp
+a c f2 79049:240 UVMap
+a f t1 79289:4 sharp_face
+a v f3 79293:168 position
+a e i2 79461:136 .edge_verts
+a c i1 79597:120 .corner_vert
+a c i1 79717:120 .corner_edge
+a f i1 79837:16 material_index
+after 2 2 2c
+material 1 o 0 l - # light_small_lamp
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 3
+mesh 0 79853:8 # lamp_small_lamp
+a v f3 79861:96 position
+a c i1 79957:32 .corner_vert
+a c i1 79989:32 .corner_edge
+a f t1 80021:1 sharp_face
+a e i2 80022:64 .edge_verts
+mesh 1 80086:8 # panel_small_lamp
+a v f3 80094:48 position
+a c i1 80142:16 .corner_vert
+a c i1 80158:16 .corner_edge
+a f t1 80174:1 sharp_face
+a e i2 80175:32 .edge_verts
+mesh 2 80207:20 # stamp_small_lamp
+a c f2 80227:240 UVMap
+a f t1 80467:4 sharp_face
+a v f3 80471:168 position
+a e i2 80639:136 .edge_verts
+a c i1 80775:120 .corner_vert
+a c i1 80895:120 .corner_edge
+a f i1 81015:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # lamp_small_lamp
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 # panel_small_lamp
+object 2 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3ba3d70a -1 1 - 1 2 2c # stamp_small_lamp
+round 2 0 2:0,1:3f50624f00000000 3:0,1:3f50624f00000000
+over 2 0:0:5 1:0:4 2:1:0 3:1:1
+hidden 2 0 1 2 3
+clear 2 0:1 1:1
+refused
+mesh after2 81031:20 # stamp_small_lamp
+a c f2 81051:240 UVMap
+a f t1 81291:4 sharp_face
+a v f3 81295:168 position
+a e i2 81463:136 .edge_verts
+a c i1 81599:120 .corner_vert
+a c i1 81719:120 .corner_edge
+a f i1 81839:16 material_index
+after 2 2 2c
+material 1 o 0 l - # light_small_lamp
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+bound 0
+pass 2
+mesh 0 81855:8 # part_deep
+a v f3 81863:48 position
+a c i1 81911:16 .corner_vert
+a c i1 81927:16 .corner_edge
+a f t1 81943:1 sharp_face
+a e i2 81944:32 .edge_verts
+mesh 1 81976:20 # sheet_deep
+a v f3 81996:168 position
+a c i1 82164:64 .corner_vert
+a c i1 82228:64 .corner_edge
+a f t1 82292:4 sharp_face
+a e i2 82296:120 .edge_verts
+a c f2 82416:128 UVMap
+a f i1 82544:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_deep
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_deep
+round 1 2 0:0:3f9374bc62000000
+over 1 0:0:1
+hidden 1 0
+refused
+mesh after1 82560:28 # sheet_deep
+a c f2 82588:192 UVMap
+a f t1 82780:6 sharp_face
+a f i1 82786:24 material_index
+a v f3 82810:216 position
+a e i2 83026:168 .edge_verts
+a c i1 83194:96 .corner_vert
+a c i1 83290:96 .corner_edge
+after 1 1 1h2 2
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 83386:8 # part_deep
+a v f3 83394:48 position
+a c i1 83442:16 .corner_vert
+a c i1 83458:16 .corner_edge
+a f t1 83474:1 sharp_face
+a e i2 83475:32 .edge_verts
+mesh 1 83507:28 # sheet_deep
+a c f2 83535:192 UVMap
+a f t1 83727:6 sharp_face
+a f i1 83733:24 material_index
+a v f3 83757:216 position
+a e i2 83973:168 .edge_verts
+a c i1 84141:96 .corner_vert
+a c i1 84237:96 .corner_edge
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_deep
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_deep
+round 1 0 0:0:3f9374bc62000000
+over 1 0:0:1
+hidden 1 0
+refused
+mesh after1 84333:28 # sheet_deep
+a c f2 84361:192 UVMap
+a f t1 84553:6 sharp_face
+a f i1 84559:24 material_index
+a v f3 84583:216 position
+a e i2 84799:168 .edge_verts
+a c i1 84967:96 .corner_vert
+a c i1 85063:96 .corner_edge
+after 1 1 1h2 2
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 85159:8 # part_own_deep
+a v f3 85167:48 position
+a c i1 85215:16 .corner_vert
+a c i1 85231:16 .corner_edge
+a f t1 85247:1 sharp_face
+a e i2 85248:32 .edge_verts
+mesh 1 85280:20 # sheet_own_deep
+a v f3 85300:168 position
+a c i1 85468:64 .corner_vert
+a c i1 85532:64 .corner_edge
+a f t1 85596:4 sharp_face
+a e i2 85600:120 .edge_verts
+a c f2 85720:128 UVMap
+a f i1 85848:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # part_own_deep
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_own_deep
+round 1 2 0:0:3f9374bc62000000
+over 1 0:0:1
+refused
+mesh after1 85864:28 # sheet_own_deep
+a c f2 85892:192 UVMap
+a f t1 86084:6 sharp_face
+a f i1 86090:24 material_index
+a v f3 86114:216 position
+a e i2 86330:168 .edge_verts
+a c i1 86498:96 .corner_vert
+a c i1 86594:96 .corner_edge
+a c f2 86690:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 86882:8 # part_own_deep
+a v f3 86890:48 position
+a c i1 86938:16 .corner_vert
+a c i1 86954:16 .corner_edge
+a f t1 86970:1 sharp_face
+a e i2 86971:32 .edge_verts
+mesh 1 87003:28 # sheet_own_deep
+a c f2 87031:192 UVMap
+a f t1 87223:6 sharp_face
+a f i1 87229:24 material_index
+a v f3 87253:216 position
+a e i2 87469:168 .edge_verts
+a c i1 87637:96 .corner_vert
+a c i1 87733:96 .corner_edge
+a c f2 87829:192 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # part_own_deep
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_own_deep
+round 1 0 0:0:3f9374bc62000000
+over 1 0:0:1
+refused
+mesh after1 88021:28 # sheet_own_deep
+a c f2 88049:192 UVMap
+a f t1 88241:6 sharp_face
+a f i1 88247:24 material_index
+a v f3 88271:216 position
+a e i2 88487:168 .edge_verts
+a c i1 88655:96 .corner_vert
+a c i1 88751:96 .corner_edge
+a c f2 88847:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 89039:8 # part_level
+a v f3 89047:48 position
+a c i1 89095:16 .corner_vert
+a c i1 89111:16 .corner_edge
+a f t1 89127:1 sharp_face
+a e i2 89128:32 .edge_verts
+mesh 1 89160:20 # sheet_level
+a v f3 89180:168 position
+a c i1 89348:64 .corner_vert
+a c i1 89412:64 .corner_edge
+a f t1 89476:4 sharp_face
+a e i2 89480:120 .edge_verts
+a c f2 89600:128 UVMap
+a f i1 89728:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_level
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_level
+round 1 2 0:0:3f53a92a20000000
+over 1 0:0:1
+refused
+mesh after1 89744:28 # sheet_level
+a c f2 89772:192 UVMap
+a f t1 89964:6 sharp_face
+a f i1 89970:24 material_index
+a v f3 89994:216 position
+a e i2 90210:168 .edge_verts
+a c i1 90378:96 .corner_vert
+a c i1 90474:96 .corner_edge
+a c f2 90570:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 90762:8 # part_level
+a v f3 90770:48 position
+a c i1 90818:16 .corner_vert
+a c i1 90834:16 .corner_edge
+a f t1 90850:1 sharp_face
+a e i2 90851:32 .edge_verts
+mesh 1 90883:28 # sheet_level
+a c f2 90911:192 UVMap
+a f t1 91103:6 sharp_face
+a f i1 91109:24 material_index
+a v f3 91133:216 position
+a e i2 91349:168 .edge_verts
+a c i1 91517:96 .corner_vert
+a c i1 91613:96 .corner_edge
+a c f2 91709:192 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_level
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_level
+round 1 0 0:0:3f53a92a20000000
+over 1 0:0:1
+refused
+mesh after1 91901:28 # sheet_level
+a c f2 91929:192 UVMap
+a f t1 92121:6 sharp_face
+a f i1 92127:24 material_index
+a v f3 92151:216 position
+a e i2 92367:168 .edge_verts
+a c i1 92535:96 .corner_vert
+a c i1 92631:96 .corner_edge
+a c f2 92727:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 92919:8 # part_inside_lift
+a v f3 92927:48 position
+a c i1 92975:16 .corner_vert
+a c i1 92991:16 .corner_edge
+a f t1 93007:1 sharp_face
+a e i2 93008:32 .edge_verts
+mesh 1 93040:20 # sheet_inside_lift
+a v f3 93060:168 position
+a c i1 93228:64 .corner_vert
+a c i1 93292:64 .corner_edge
+a f t1 93356:4 sharp_face
+a e i2 93360:120 .edge_verts
+a c f2 93480:128 UVMap
+a f i1 93608:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_inside_lift
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_inside_lift
+round 1 2 0:0:3f726e9788000000
+over 1 0:0:1
+refused
+mesh after1 93624:28 # sheet_inside_lift
+a c f2 93652:192 UVMap
+a f t1 93844:6 sharp_face
+a f i1 93850:24 material_index
+a v f3 93874:216 position
+a e i2 94090:168 .edge_verts
+a c i1 94258:96 .corner_vert
+a c i1 94354:96 .corner_edge
+a c f2 94450:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 94642:8 # part_inside_lift
+a v f3 94650:48 position
+a c i1 94698:16 .corner_vert
+a c i1 94714:16 .corner_edge
+a f t1 94730:1 sharp_face
+a e i2 94731:32 .edge_verts
+mesh 1 94763:28 # sheet_inside_lift
+a c f2 94791:192 UVMap
+a f t1 94983:6 sharp_face
+a f i1 94989:24 material_index
+a v f3 95013:216 position
+a e i2 95229:168 .edge_verts
+a c i1 95397:96 .corner_vert
+a c i1 95493:96 .corner_edge
+a c f2 95589:192 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_inside_lift
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_inside_lift
+round 1 0 0:0:3f726e97a8000000
+over 1 0:0:1
+refused
+mesh after1 95781:28 # sheet_inside_lift
+a c f2 95809:192 UVMap
+a f t1 96001:6 sharp_face
+a f i1 96007:24 material_index
+a v f3 96031:216 position
+a e i2 96247:168 .edge_verts
+a c i1 96415:96 .corner_vert
+a c i1 96511:96 .corner_edge
+a c f2 96607:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 96799:8 # part_narrow
+a v f3 96807:48 position
+a c i1 96855:16 .corner_vert
+a c i1 96871:16 .corner_edge
+a f t1 96887:1 sharp_face
+a e i2 96888:32 .edge_verts
+mesh 1 96920:20 # sheet_narrow
+a v f3 96940:168 position
+a c i1 97108:64 .corner_vert
+a c i1 97172:64 .corner_edge
+a f t1 97236:4 sharp_face
+a e i2 97240:120 .edge_verts
+a c f2 97360:128 UVMap
+a f i1 97488:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_narrow
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_narrow
+round 1 2 0:0:3f9374bc62000000
+refused
+mesh after1 97504:28 # sheet_narrow
+a c f2 97532:192 UVMap
+a f t1 97724:6 sharp_face
+a f i1 97730:24 material_index
+a v f3 97754:216 position
+a e i2 97970:168 .edge_verts
+a c i1 98138:96 .corner_vert
+a c i1 98234:96 .corner_edge
+after 1 1 1h2 2
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 98330:8 # part_narrow
+a v f3 98338:48 position
+a c i1 98386:16 .corner_vert
+a c i1 98402:16 .corner_edge
+a f t1 98418:1 sharp_face
+a e i2 98419:32 .edge_verts
+mesh 1 98451:28 # sheet_narrow
+a c f2 98479:192 UVMap
+a f t1 98671:6 sharp_face
+a f i1 98677:24 material_index
+a v f3 98701:216 position
+a e i2 98917:168 .edge_verts
+a c i1 99085:96 .corner_vert
+a c i1 99181:96 .corner_edge
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_narrow
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_narrow
+refused
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 99277:8 # part_clear_hole
+a v f3 99285:48 position
+a c i1 99333:16 .corner_vert
+a c i1 99349:16 .corner_edge
+a f t1 99365:1 sharp_face
+a e i2 99366:32 .edge_verts
+mesh 1 99398:20 # sheet_clear_hole
+a v f3 99418:168 position
+a c i1 99586:64 .corner_vert
+a c i1 99650:64 .corner_edge
+a f t1 99714:4 sharp_face
+a e i2 99718:120 .edge_verts
+a c f2 99838:128 UVMap
+a f i1 99966:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_clear_hole
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_clear_hole
+round 1 2 0:0:3f9374bc62000000
+over 1 0:0:1
+refused
+mesh after1 99982:28 # sheet_clear_hole
+a c f2 100010:192 UVMap
+a f t1 100202:6 sharp_face
+a f i1 100208:24 material_index
+a v f3 100232:216 position
+a e i2 100448:168 .edge_verts
+a c i1 100616:96 .corner_vert
+a c i1 100712:96 .corner_edge
+a c f2 100808:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+map 8 8 101000:256 # clear_hole.png
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 101256:8 # part_clear_hole
+a v f3 101264:48 position
+a c i1 101312:16 .corner_vert
+a c i1 101328:16 .corner_edge
+a f t1 101344:1 sharp_face
+a e i2 101345:32 .edge_verts
+mesh 1 101377:28 # sheet_clear_hole
+a c f2 101405:192 UVMap
+a f t1 101597:6 sharp_face
+a f i1 101603:24 material_index
+a v f3 101627:216 position
+a e i2 101843:168 .edge_verts
+a c i1 102011:96 .corner_vert
+a c i1 102107:96 .corner_edge
+a c f2 102203:192 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_clear_hole
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_clear_hole
+round 1 0 0:0:3f9374bc62000000
+over 1 0:0:1
+refused
+mesh after1 102395:28 # sheet_clear_hole
+a c f2 102423:192 UVMap
+a f t1 102615:6 sharp_face
+a f i1 102621:24 material_index
+a v f3 102645:216 position
+a e i2 102861:168 .edge_verts
+a c i1 103029:96 .corner_vert
+a c i1 103125:96 .corner_edge
+a c f2 103221:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+map 8 8 103413:256 # clear_hole.png
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 103669:8 # part_no_area
+a v f3 103677:48 position
+a c i1 103725:16 .corner_vert
+a c i1 103741:16 .corner_edge
+a f t1 103757:1 sharp_face
+a e i2 103758:32 .edge_verts
+mesh 1 103790:20 # sheet_no_area
+a v f3 103810:192 position
+a c i1 104002:72 .corner_vert
+a c i1 104074:72 .corner_edge
+a f t1 104146:4 sharp_face
+a e i2 104150:136 .edge_verts
+a c f2 104286:144 UVMap
+a f i1 104430:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_no_area
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_no_area
+round 1 2 0:0:3f9374bc62000000
+over 1 0:0:1
+hidden 1 0
+refused
+mesh after1 104446:28 # sheet_no_area
+a c f2 104474:208 UVMap
+a f t1 104682:6 sharp_face
+a f i1 104688:24 material_index
+a v f3 104712:240 position
+a e i2 104952:184 .edge_verts
+a c i1 105136:104 .corner_vert
+a c i1 105240:104 .corner_edge
+after 1 1 1h2 2
+map 8 8 105344:256 # no_area.png
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 105600:8 # part_no_area
+a v f3 105608:48 position
+a c i1 105656:16 .corner_vert
+a c i1 105672:16 .corner_edge
+a f t1 105688:1 sharp_face
+a e i2 105689:32 .edge_verts
+mesh 1 105721:28 # sheet_no_area
+a c f2 105749:208 UVMap
+a f t1 105957:6 sharp_face
+a f i1 105963:24 material_index
+a v f3 105987:240 position
+a e i2 106227:184 .edge_verts
+a c i1 106411:104 .corner_vert
+a c i1 106515:104 .corner_edge
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_no_area
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_no_area
+round 1 0 0:0:3f9374bc62000000
+over 1 0:0:1
+hidden 1 0
+refused
+mesh after1 106619:28 # sheet_no_area
+a c f2 106647:208 UVMap
+a f t1 106855:6 sharp_face
+a f i1 106861:24 material_index
+a v f3 106885:240 position
+a e i2 107125:184 .edge_verts
+a c i1 107309:104 .corner_vert
+a c i1 107413:104 .corner_edge
+after 1 1 1h2 2
+map 8 8 107517:256 # no_area.png
+material 1 - 0 - - # matte_grey
+material 0 - 1 - 0 # relief_decal
+material 1 - 0 - - # paint_blue
+bound 0
+pass 2
+mesh 0 107773:12 # part_floats
+a v f3 107785:72 position
+a c i1 107857:32 .corner_vert
+a c i1 107889:32 .corner_edge
+a f t1 107921:2 sharp_face
+a e i2 107923:56 .edge_verts
+mesh 1 107979:12 # sheet_floats
+a v f3 107991:72 position
+a c i1 108063:32 .corner_vert
+a c i1 108095:32 .corner_edge
+a f t1 108127:2 sharp_face
+a e i2 108129:56 .edge_verts
+a c f2 108185:64 UVMap
+a f i1 108249:8 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_floats
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_floats
+over 1 0:0:3 1:0:2
+refused
+mesh after1 108257:12 # sheet_floats
+a v f3 108269:72 position
+a c i1 108341:32 .corner_vert
+a c i1 108373:32 .corner_edge
+a f t1 108405:2 sharp_face
+a e i2 108407:56 .edge_verts
+a c f2 108463:64 UVMap
+a f i1 108527:8 material_index
+a c f2 108535:64 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 2
+pass 2
+mesh 0 108599:12 # part_floats
+a v f3 108611:72 position
+a c i1 108683:32 .corner_vert
+a c i1 108715:32 .corner_edge
+a f t1 108747:2 sharp_face
+a e i2 108749:56 .edge_verts
+mesh 1 108805:12 # sheet_floats
+a v f3 108817:72 position
+a c i1 108889:32 .corner_vert
+a c i1 108921:32 .corner_edge
+a f t1 108953:2 sharp_face
+a e i2 108955:56 .edge_verts
+a c f2 109011:64 UVMap
+a f i1 109075:8 material_index
+a c f2 109083:64 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_floats
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_floats
+over 1 0:0:3 1:0:2
+refused
+mesh after1 109147:12 # sheet_floats
+a v f3 109159:72 position
+a c i1 109231:32 .corner_vert
+a c i1 109263:32 .corner_edge
+a f t1 109295:2 sharp_face
+a e i2 109297:56 .edge_verts
+a c f2 109353:64 UVMap
+a f i1 109417:8 material_index
+a c f2 109425:64 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 2
+pass 2
+mesh 0 109489:12 # part_trim
+a v f3 109501:72 position
+a c i1 109573:32 .corner_vert
+a c i1 109605:32 .corner_edge
+a f t1 109637:2 sharp_face
+a e i2 109639:56 .edge_verts
+mesh 1 109695:16 # sheet_trim
+a v f3 109711:120 position
+a c i1 109831:48 .corner_vert
+a c i1 109879:48 .corner_edge
+a f t1 109927:3 sharp_face
+a e i2 109930:88 .edge_verts
+a c f2 110018:96 UVMap
+a f i1 110114:12 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_trim
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_trim
+round 1 0 1:0:3f8aa63764000000
+over 1 0:0:3 1:0:2
+refused
+mesh after1 110126:16 # sheet_trim
+a v f3 110142:120 position
+a c i1 110262:48 .corner_vert
+a c i1 110310:48 .corner_edge
+a f t1 110358:3 sharp_face
+a e i2 110361:88 .edge_verts
+a c f2 110449:96 UVMap
+a f i1 110545:12 material_index
+a c f2 110557:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 2
+pass 2
+mesh 0 110653:12 # part_trim
+a v f3 110665:72 position
+a c i1 110737:32 .corner_vert
+a c i1 110769:32 .corner_edge
+a f t1 110801:2 sharp_face
+a e i2 110803:56 .edge_verts
+mesh 1 110859:16 # sheet_trim
+a v f3 110875:120 position
+a c i1 110995:48 .corner_vert
+a c i1 111043:48 .corner_edge
+a f t1 111091:3 sharp_face
+a e i2 111094:88 .edge_verts
+a c f2 111182:96 UVMap
+a f i1 111278:12 material_index
+a c f2 111290:96 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_trim
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_trim
+round 1 0 1:0:3f8aa63764000000
+over 1 0:0:3 1:0:2
+refused
+mesh after1 111386:16 # sheet_trim
+a v f3 111402:120 position
+a c i1 111522:48 .corner_vert
+a c i1 111570:48 .corner_edge
+a f t1 111618:3 sharp_face
+a e i2 111621:88 .edge_verts
+a c f2 111709:96 UVMap
+a f i1 111805:12 material_index
+a c f2 111817:96 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 2
+pass 2
+mesh 0 111913:8 # part_all_deep
+a v f3 111921:48 position
+a c i1 111969:16 .corner_vert
+a c i1 111985:16 .corner_edge
+a f t1 112001:1 sharp_face
+a e i2 112002:32 .edge_verts
+mesh 1 112034:20 # sheet_all_deep
+a v f3 112054:168 position
+a c i1 112222:64 .corner_vert
+a c i1 112286:64 .corner_edge
+a f t1 112350:4 sharp_face
+a e i2 112354:120 .edge_verts
+a c f2 112474:128 UVMap
+a f i1 112602:16 material_index
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_all_deep
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - - 1 1h2 2 # sheet_all_deep
+round 1 2 0:0:3f9374bc62000000
+over 1 0:0:1
+refused
+mesh after1 112618:28 # sheet_all_deep
+a c f2 112646:192 UVMap
+a f t1 112838:6 sharp_face
+a f i1 112844:24 material_index
+a v f3 112868:216 position
+a e i2 113084:168 .edge_verts
+a c i1 113252:96 .corner_vert
+a c i1 113348:96 .corner_edge
+a c f2 113444:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 113636:8 # part_all_deep
+a v f3 113644:48 position
+a c i1 113692:16 .corner_vert
+a c i1 113708:16 .corner_edge
+a f t1 113724:1 sharp_face
+a e i2 113725:32 .edge_verts
+mesh 1 113757:28 # sheet_all_deep
+a c f2 113785:192 UVMap
+a f t1 113977:6 sharp_face
+a f i1 113983:24 material_index
+a v f3 114007:216 position
+a e i2 114223:168 .edge_verts
+a c i1 114391:96 .corner_vert
+a c i1 114487:96 .corner_edge
+a c f2 114583:192 starbreaker_decal_host_uv
+object 0 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 0 - 0 # part_all_deep
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 3a83126f -1 1 - 3 1 1h2 2 1h0 # sheet_all_deep
+round 1 0 0:0:3f9374bc62000000
+over 1 0:0:1
+refused
+mesh after1 114775:28 # sheet_all_deep
+a c f2 114803:192 UVMap
+a f t1 114995:6 sharp_face
+a f i1 115001:24 material_index
+a v f3 115025:216 position
+a e i2 115241:168 .edge_verts
+a c i1 115409:96 .corner_vert
+a c i1 115505:96 .corner_edge
+a c f2 115601:192 starbreaker_decal_host_uv
+after 1 1 1h2 2 1h0
+material 1 - 0 - - # matte_grey
+material 0 - 1 - - # relief_decal
+material 1 - 0 - - # paint_blue
+bound 1
+pass 2
+mesh 0 115793:12 # frame
+a v f3 115805:96 position
+a c i1 115901:32 .corner_vert
+a c i1 115933:32 .corner_edge
+a f t1 115965:2 sharp_face
+a e i2 115967:64 .edge_verts
+a c f2 116031:64 UVMap
+mesh 1 116095:12 # wing
+a v f3 116107:96 position
+a c i1 116203:32 .corner_vert
+a c i1 116235:32 .corner_edge
+a f t1 116267:2 sharp_face
+a e i2 116269:64 .edge_verts
+a f i1 116333:8 material_index
+a c f2 116341:64 UVMap
+a c f2 116405:64 starbreaker_decal_host_uv
+a c s2 116469:32 custom_normal
+a e t1 116501:8 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 1 2 2h1 # wing
+round 1 1 1:0:3faa1cac00000000
+over 1 1:0:2
+refused
+mesh after1 116509:16 # wing
+a c s2 116525:48 custom_normal
+a c f2 116573:96 UVMap
+a c f2 116669:96 starbreaker_decal_host_uv
+a f t1 116765:3 sharp_face
+a f i1 116768:12 material_index
+a v f3 116780:120 position
+a e i2 116900:88 .edge_verts
+a c i1 116988:48 .corner_vert
+a c i1 117036:48 .corner_edge
+a e t1 117084:11 sharp_edge
+after 1 1 2 2h1 2h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 1
+pass 2
+mesh 0 117095:12 # frame
+a v f3 117107:96 position
+a c i1 117203:32 .corner_vert
+a c i1 117235:32 .corner_edge
+a f t1 117267:2 sharp_face
+a e i2 117269:64 .edge_verts
+a c f2 117333:64 UVMap
+mesh 1 117397:16 # wing
+a c s2 117413:48 custom_normal
+a c f2 117461:96 UVMap
+a c f2 117557:96 starbreaker_decal_host_uv
+a f t1 117653:3 sharp_face
+a f i1 117656:12 material_index
+a v f3 117668:120 position
+a e i2 117788:88 .edge_verts
+a c i1 117876:48 .corner_vert
+a c i1 117924:48 .corner_edge
+a e t1 117972:11 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3 1 2 2h1 2h0 # wing
+over 1 1:0:2
+refused
+mesh after1 117983:16 # wing
+a c s2 117999:48 custom_normal
+a c f2 118047:96 UVMap
+a c f2 118143:96 starbreaker_decal_host_uv
+a f t1 118239:3 sharp_face
+a f i1 118242:12 material_index
+a v f3 118254:120 position
+a e i2 118374:88 .edge_verts
+a c i1 118462:48 .corner_vert
+a c i1 118510:48 .corner_edge
+a e t1 118558:11 sharp_edge
+after 1 1 2 2h1 2h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 1
+pass 2
+mesh 0 118569:12 # frame
+a v f3 118581:96 position
+a c i1 118677:32 .corner_vert
+a c i1 118709:32 .corner_edge
+a f t1 118741:2 sharp_face
+a e i2 118743:64 .edge_verts
+a f i1 118807:8 material_index
+a c f2 118815:64 UVMap
+mesh 1 118879:12 # wing
+a v f3 118891:96 position
+a c i1 118987:32 .corner_vert
+a c i1 119019:32 .corner_edge
+a f t1 119051:2 sharp_face
+a e i2 119053:64 .edge_verts
+a f i1 119117:8 material_index
+a c f2 119125:64 UVMap
+a c f2 119189:64 starbreaker_decal_host_uv
+a c s2 119253:32 custom_normal
+a e t1 119285:8 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 1 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 2 3 3h2 # wing
+round 1 1 1:0:3f50624e00000000
+over 1 1:0:2 2:0:0
+refused
+mesh after1 119293:16 # wing
+a c s2 119309:48 custom_normal
+a c f2 119357:96 UVMap
+a c f2 119453:96 starbreaker_decal_host_uv
+a f t1 119549:3 sharp_face
+a f i1 119552:12 material_index
+a v f3 119564:120 position
+a e i2 119684:88 .edge_verts
+a c i1 119772:48 .corner_vert
+a c i1 119820:48 .corner_edge
+a e t1 119868:11 sharp_edge
+after 1 2 3 3h2 3h1 3h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # matte_dark
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 2
+pass 2
+mesh 0 119879:12 # frame
+a v f3 119891:96 position
+a c i1 119987:32 .corner_vert
+a c i1 120019:32 .corner_edge
+a f t1 120051:2 sharp_face
+a e i2 120053:64 .edge_verts
+a f i1 120117:8 material_index
+a c f2 120125:64 UVMap
+mesh 1 120189:16 # wing
+a c s2 120205:48 custom_normal
+a c f2 120253:96 UVMap
+a c f2 120349:96 starbreaker_decal_host_uv
+a f t1 120445:3 sharp_face
+a f i1 120448:12 material_index
+a v f3 120460:120 position
+a e i2 120580:88 .edge_verts
+a c i1 120668:48 .corner_vert
+a c i1 120716:48 .corner_edge
+a e t1 120764:11 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 1 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3,4 2 3 3h2 3h1 3h0 # wing
+over 1 1:0:2 2:0:0
+refused
+mesh after1 120775:16 # wing
+a c s2 120791:48 custom_normal
+a c f2 120839:96 UVMap
+a c f2 120935:96 starbreaker_decal_host_uv
+a f t1 121031:3 sharp_face
+a f i1 121034:12 material_index
+a v f3 121046:120 position
+a e i2 121166:88 .edge_verts
+a c i1 121254:48 .corner_vert
+a c i1 121302:48 .corner_edge
+a e t1 121350:11 sharp_edge
+after 1 2 3 3h2 3h1 3h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # matte_dark
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 2
+pass 2
+mesh 0 121361:20 # frame
+a v f3 121381:144 position
+a c i1 121525:64 .corner_vert
+a c i1 121589:64 .corner_edge
+a f t1 121653:4 sharp_face
+a e i2 121657:112 .edge_verts
+a f i1 121769:16 material_index
+a c f2 121785:128 UVMap
+mesh 1 121913:12 # wing
+a v f3 121925:96 position
+a c i1 122021:32 .corner_vert
+a c i1 122053:32 .corner_edge
+a f t1 122085:2 sharp_face
+a e i2 122087:64 .edge_verts
+a f i1 122151:8 material_index
+a c f2 122159:64 UVMap
+a c f2 122223:64 starbreaker_decal_host_uv
+a c s2 122287:32 custom_normal
+a e t1 122319:8 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 1 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 2 3 3h2 # wing
+round 1 1 1:0:3f766b8c00000000
+over 1 1:0:5 2:0:1
+refused
+mesh after1 122327:16 # wing
+a c s2 122343:56 custom_normal
+a c f2 122399:112 UVMap
+a c f2 122511:112 starbreaker_decal_host_uv
+a f t1 122623:3 sharp_face
+a f i1 122626:12 material_index
+a v f3 122638:132 position
+a e i2 122770:96 .edge_verts
+a c i1 122866:56 .corner_vert
+a c i1 122922:56 .corner_edge
+a e t1 122978:12 sharp_edge
+after 1 2 3 3h2 3h1 3h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # matte_dark
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 2
+pass 2
+mesh 0 122990:20 # frame
+a v f3 123010:144 position
+a c i1 123154:64 .corner_vert
+a c i1 123218:64 .corner_edge
+a f t1 123282:4 sharp_face
+a e i2 123286:112 .edge_verts
+a f i1 123398:16 material_index
+a c f2 123414:128 UVMap
+mesh 1 123542:16 # wing
+a c s2 123558:56 custom_normal
+a c f2 123614:112 UVMap
+a c f2 123726:112 starbreaker_decal_host_uv
+a f t1 123838:3 sharp_face
+a f i1 123841:12 material_index
+a v f3 123853:132 position
+a e i2 123985:96 .edge_verts
+a c i1 124081:56 .corner_vert
+a c i1 124137:56 .corner_edge
+a e t1 124193:12 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 1 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3,4 2 3 3h2 3h1 3h0 # wing
+over 1 1:0:5 2:0:1
+refused
+mesh after1 124205:16 # wing
+a c s2 124221:56 custom_normal
+a c f2 124277:112 UVMap
+a c f2 124389:112 starbreaker_decal_host_uv
+a f t1 124501:3 sharp_face
+a f i1 124504:12 material_index
+a v f3 124516:132 position
+a e i2 124648:96 .edge_verts
+a c i1 124744:56 .corner_vert
+a c i1 124800:56 .corner_edge
+a e t1 124856:12 sharp_edge
+after 1 2 3 3h2 3h1 3h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # matte_dark
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 2
+pass 2
+mesh 0 124868:28 # frame
+a v f3 124896:144 position
+a c i1 125040:96 .corner_vert
+a c i1 125136:96 .corner_edge
+a f t1 125232:6 sharp_face
+a e i2 125238:136 .edge_verts
+a f i1 125374:24 material_index
+a c f2 125398:192 UVMap
+mesh 1 125590:16 # wing
+a v f3 125606:96 position
+a c i1 125702:40 .corner_vert
+a c i1 125742:40 .corner_edge
+a f t1 125782:3 sharp_face
+a e i2 125785:72 .edge_verts
+a f i1 125857:12 material_index
+a c f2 125869:80 UVMap
+a c f2 125949:80 starbreaker_decal_host_uv
+a c s2 126029:40 custom_normal
+a e t1 126069:9 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 1 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 2 3 3h2 # wing
+round 1 2 2:0:3f50624e00000000
+round 1 1 1:0:3f50624e00000000
+over 1 1:0:10 2:0:8 3:0:11 4:0:1 5:0:0
+refused
+mesh after1 126078:28 # wing
+a c s2 126106:104 custom_normal
+a c f2 126210:208 UVMap
+a c f2 126418:208 starbreaker_decal_host_uv
+a f t1 126626:6 sharp_face
+a f i1 126632:24 material_index
+a v f3 126656:168 position
+a e i2 126824:144 .edge_verts
+a c i1 126968:104 .corner_vert
+a c i1 127072:104 .corner_edge
+a e t1 127176:18 sharp_edge
+after 1 2 3 3h2 3h1 3h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # matte_dark
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 5
+pass 2
+mesh 0 127194:28 # frame
+a v f3 127222:144 position
+a c i1 127366:96 .corner_vert
+a c i1 127462:96 .corner_edge
+a f t1 127558:6 sharp_face
+a e i2 127564:136 .edge_verts
+a f i1 127700:24 material_index
+a c f2 127724:192 UVMap
+mesh 1 127916:28 # wing
+a c s2 127944:104 custom_normal
+a c f2 128048:208 UVMap
+a c f2 128256:208 starbreaker_decal_host_uv
+a f t1 128464:6 sharp_face
+a f i1 128470:24 material_index
+a v f3 128494:168 position
+a e i2 128662:144 .edge_verts
+a c i1 128806:104 .corner_vert
+a c i1 128910:104 .corner_edge
+a e t1 129014:18 sharp_edge
+object 0 3f80000000000000000000003f800000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - - 0 1 # frame
+object 1 3f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000000000000000000000000000000000003f800000 00000000 -1 1 - 3,4 2 3 3h2 3h1 3h0 # wing
+round 1 0 1:0:3f50624e00000000
+over 1 1:0:10 2:0:8 3:0:11 4:0:1 5:0:0
+refused
+mesh after1 129032:28 # wing
+a c s2 129060:104 custom_normal
+a c f2 129164:208 UVMap
+a c f2 129372:208 starbreaker_decal_host_uv
+a f t1 129580:6 sharp_face
+a f i1 129586:24 material_index
+a v f3 129610:168 position
+a e i2 129778:144 .edge_verts
+a c i1 129922:104 .corner_vert
+a c i1 130026:104 .corner_edge
+a e t1 130130:18 sharp_edge
+after 1 2 3 3h2 3h1 3h0
+material 1 - 0 - - # matte_grey
+material 1 - 0 - - # matte_dark
+material 1 - 0 - - # paint_blue
+material 0 - 1 - - # relief_decal
+bound 5

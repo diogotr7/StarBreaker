@@ -151,7 +151,7 @@ def write_table(root, paint_ids: list[str] | None = None) -> dict:
     root[PROP_PALETTE_ID] = authored
     names = {p: package.paints[p].display_name if p in package.paints else None for p in paints}
     root[PROP_PAINTS] = json.dumps({
-        "schema": 1, "objects": rows, "slots": slots,
+        "schema": 2, "objects": rows, "slots": slots,
         "paints": [{"id": p, "name": names[p] or p, "authored": p == authored} for p in paints]})
     root[PROP_PAINT_REGISTRY] = {str(number): material for material, number in numbers.items()}
     root[PROP_ACTIVE_PAINT] = authored

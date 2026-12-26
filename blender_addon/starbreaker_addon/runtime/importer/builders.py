@@ -45,6 +45,7 @@ from ..constants import (
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..paint_table import is_table_material
+from ..source_mesh import keeps_shape
 from .slot_ids import DECAL_HOST_VARIANT_MARKERS, is_decal_host_variant
 from .utils import _canonical_source_name
 from ...manifest import PaletteRecord, SubmaterialRecord
@@ -563,13 +564,12 @@ class BuildersMixin(MaterialBuildMixin):
             return 0
 
         changed = 0
-        for polygon in getattr(getattr(obj, "data", None), "polygons", []) or []:
-            material_index = int(getattr(polygon, "material_index", 0))
-            target_slot = restore_slot_by_stale_slot.get(material_index)
-            if target_slot is None:
-                continue
-            polygon.material_index = target_slot
-            changed += 1
+        with keeps_shape(obj.data):
+            for polygon in obj.data.polygons:
+                target_slot = restore_slot_by_stale_slot.get(polygon.material_index)
+                if target_slot is not None:
+                    polygon.material_index = target_slot
+                    changed += 1
         return changed
 
     @classmethod

@@ -719,8 +719,18 @@ colour of its own:
   a copy of the host's material with the relief in it, `<decal>__host_relief_<key>`: one material for each pair
   of decal and host. Its host nodes read the `starbreaker_decal_host_*` layers.
 - **With no host, or on glass:** the slot has the decal's own material, a multiply over what is under it.
-- **Left to the add-on:** the copy when the host is not finished, and each decal over another object. The slot
-  has the finished decal until the add-on binds it.
+- **Left to the add-on:** the copy when the host is not finished. The slot has the finished decal until the add-on binds it.
+- **Over another object** (`pom_foreign_hosts`, WOR-3848): the object has its own mesh in `scene.blend`, a copy
+  of the one in the mesh file, which stays as it is. Its decal faces are cut at the borders of the surfaces below,
+  the `starbreaker_decal_host_*` layers have the values of those surfaces, and its added slots
+  (`starbreaker_decal_foreign_host_slots`) belong to the mesh: `<decal>__host_relief_<key>`, or
+  `<decal>__host_over_light`, which draws nothing, for a face over a light. In a file with a paint table the mesh
+  has `starbreaker_source_mesh`, a pointer to the linked mesh, and `starbreaker_source_mesh_shape`, the digest with
+  which the add-on knows a mesh that the user edited; the table has the result for each paint (see "Paint Table").
+  A copy of a glow with a texture takes the `game_match` mark away: the add-on then samples the glows.
+  The add-on keeps this result in the first load, also when it builds other slots. It does the pass again for a
+  stale material, and at a paint change only when the table does not have the result. No mark, and no new mesh, when the add-on builds the relief decal or its
+  host, when a hologram card can cover a relief, and for a character.
 
 A `MeshDecal` with parallax that is no relief has a surface of its own, and its material blends over what is
 under it. It takes nothing from its host, so its material is the last one, on each host (WOR-3904).
@@ -2092,7 +2102,14 @@ has no `paints.json`.
   look of the export. Its ID is the palette of the root entity, else the ID of the equipped row, else `as_exported`.
 - On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
   that the exporter cannot finish: the add-on builds it at a paint change.
-  An object with no row looks the same in each paint.
+  The number -3 is a slot with no material record in any paint: it stays as it is. An object with no row looks the
+  same in each paint. `starbreaker_paint_looks` names the material sidecar and the palette of the object in each paint.
+- On each object that has its own mesh for relief decals over other objects in some paint (WOR-3848):
+  `starbreaker_paint_mesh_<k>`, a pointer to each different mesh, and `starbreaker_paint_meshes`, the `k` for each
+  paint. The rows of this object have a number for the added slots too. Paints with the same cuts share the mesh, also
+  when the added slots have other materials. `hosts` in `starbreaker_paints` is true when every paint has this
+  result. It is false when the add-on builds the relief decal or its host in one of the paints: then only the paint of
+  the export has it, and the add-on does the pass at a paint change.
 - A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
   the export in every paint: a part in no row, and each object of `interiors`. That holds too for an object with no
   palette whose file has no `DefaultPalette`: it does not take the palette of the new paint. A copy of a relief decal

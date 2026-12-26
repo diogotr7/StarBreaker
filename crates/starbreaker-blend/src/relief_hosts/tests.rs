@@ -1,0 +1,86 @@
+//! Tests of what the recorded passes (`tests/relief_hosts.rs`) do not show by themselves.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use super::{Answer, HostLayer, Material, Mesh, Object, Scene, Slot, Variant, find_foreign_hosts, srgb};
+use crate::blender_bmesh::{Layer, MeshArrays};
+use crate::blender_matrix::IDENTITY;
+
+#[test]
+fn a_colour_that_no_face_changes_keeps_its_bytes() {
+    // The add-on reads and writes the whole layer; the port writes only the corners of bound faces.
+    for value in 0..=255 {
+        let bytes = [value, 255 - value, value / 2, value];
+        assert_eq!(srgb::to_bytes(srgb::from_bytes(bytes)), bytes);
+    }
+}
+
+/// A square of 1 m at height `z`, with all its corners in slot 0.
+fn square(z: f32) -> Arc<Mesh> {
+    let arrays = MeshArrays {
+        positions: vec![[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]],
+        edges: vec![[0, 1], [1, 2], [2, 3], [0, 3]],
+        corner_verts: vec![0, 1, 2, 3],
+        corner_edges: vec![0, 1, 2, 3],
+        face_offsets: vec![0, 4],
+        corner_layers: vec![Layer::Float2(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])],
+        ..MeshArrays::default()
+    };
+    Arc::new(Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".to_string()] })
+}
+
+fn object(mesh: Arc<Mesh>, material: u32) -> Object {
+    Object {
+        mesh,
+        matrix: IDENTITY,
+        is_drawn: true,
+        takes_decals: true,
+        decal_lift: 0.002,
+        lift_group: None,
+        items: Vec::new(),
+        slots: vec![Slot::Material(material)],
+        added_slots: Vec::new(),
+    }
+}
+
+/// The answer for a relief decal (material 0) on hosts of materials 1 and 2.
+fn answer(objects: &[Object], refused: &[(u32, u32)]) -> Answer {
+    let host = Material { is_host: true, ..Material::default() };
+    let materials = [Material { is_relief: true, ..Material::default() }, host, host];
+    find_foreign_hosts(&Scene {
+        objects,
+        materials: &materials,
+        refused: &refused.iter().copied().collect::<BTreeSet<_>>(),
+        alpha_map: &|_| None,
+        layers: &[HostLayer { graph: "UVMap", host: "starbreaker_decal_host_uv", is_color: false }],
+    })
+    .unwrap()
+}
+
+fn host_of(answer: &Answer) -> Option<u32> {
+    let object = answer.objects.iter().find(|object| object.object == 0)?;
+    object.slots.iter().find_map(|slot| match slot {
+        Slot::Variant { variant: Variant::Host(host), .. } => Some(*host),
+        _ => None,
+    })
+}
+
+#[test]
+fn an_object_that_is_not_drawn_and_a_radar_card_are_no_hosts() {
+    let scene = || vec![object(square(0.001), 0), object(square(0.0005), 1), object(square(0.0), 2)];
+    assert_eq!(host_of(&answer(&scene(), &[])), Some(1));
+    let mut hidden = scene();
+    hidden[1].is_drawn = false;
+    assert_eq!(host_of(&answer(&hidden, &[])), Some(2));
+    let mut card = scene();
+    card[1].takes_decals = false;
+    assert_eq!(host_of(&answer(&card, &[])), Some(2));
+}
+
+#[test]
+fn a_face_with_no_clone_stays_unbound() {
+    let found = answer(&[object(square(0.001), 0), object(square(0.0), 1)], &[(0, 1)]);
+    assert_eq!(host_of(&found), None);
+    assert_eq!((found.objects[0].over.len(), found.objects[0].bound, found.objects[0].mesh.as_ref()), (1, 0, None));
+}

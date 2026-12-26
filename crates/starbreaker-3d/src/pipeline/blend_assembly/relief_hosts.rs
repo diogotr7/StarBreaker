@@ -4,13 +4,15 @@
 //! The port of `_bind_split_pom_decal_slots` in the add-on's `importer/builders.py` and
 //! `ensure_relief_pom_host_clone` in `importer/relief_pom_host_binding.py`. A relief with no host,
 //! or whose host is no solid surface, keeps the multiply that it has. The add-on binds what is
-//! left: a host that is not finished, and a decal whose host is in another object. A decal with a
-//! surface of its own needs no host: it blends over what is under it (WOR-3904).
+//! left: a host that is not finished, and a decal whose host is in another object (`foreign_hosts.rs`
+//! finds that one). A decal with a surface of its own needs no host: it blends over what is under it
+//! (WOR-3904).
 
 use std::collections::BTreeMap;
 
 use sha1::{Digest, Sha1};
 use starbreaker_blend::{IdPropValue, Properties, PtrAlloc};
+use starbreaker_nodes::relief_clear_tree;
 
 use super::decal_rules::Role;
 use super::material_source::{IDENTITY, SOURCE, VARIANT};
@@ -21,6 +23,10 @@ use super::LinkedMeshInstance;
 const HOST_MODE: &str = "relief_pom_host_v2";
 /// The names of the copies that the add-on makes of a decal have this mark too.
 const HOST_NAME: &str = "__host_relief_";
+/// The version (`RELIEF_POM_CLEAR_MODE`) and the name mark of a decal that draws nothing.
+const CLEAR_MODE: &str = "relief_pom_clear_v1";
+const CLEAR_NAME: &str = "__host_over_light";
+const VARIANT_MODE: &str = "starbreaker_mesh_decal_variant_mode";
 /// `uuid.NAMESPACE_URL`.
 const NAMESPACE_URL: [u8; 16] = [0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8];
 
@@ -69,8 +75,14 @@ impl SceneMaterials {
         }
     }
 
+    /// A relief decal can draw in a copy of this material.
+    pub(super) fn can_host(&self, name: &str) -> bool {
+        let host = &self.materials[name];
+        host.role == Role::Host && self.library.can_host_relief(&host.tree)
+    }
+
     /// The name of the copy of `host` that draws `decal`, one for each pair.
-    fn host_copy(&mut self, ptrs: &mut PtrAlloc, decal: &str, host: &str) -> Option<String> {
+    pub(super) fn host_copy(&mut self, ptrs: &mut PtrAlloc, decal: &str, host: &str) -> Option<String> {
         let (base, source) = (&self.materials[decal], &self.materials[host]);
         if source.role != Role::Host {
             return None;
@@ -90,7 +102,7 @@ impl SceneMaterials {
             ("starbreaker_decal_host_material_key", &*host_key),
             ("starbreaker_decal_host_base_key", &*base_key),
             ("starbreaker_decal_host_material_name", host),
-            ("starbreaker_mesh_decal_variant_mode", HOST_MODE),
+            (VARIANT_MODE, HOST_MODE),
         ];
         properties.extend(own.map(|(key, value)| (key.to_string(), IdPropValue::String(value.to_string()))));
         let copy = SceneMaterial {
@@ -105,6 +117,40 @@ impl SceneMaterials {
         };
         self.materials.insert(name.clone(), copy);
         Some(name)
+    }
+
+    /// The name of the copy of `decal` that draws nothing, for its faces over a light
+    /// (`ensure_relief_pom_clear_variant`).
+    pub(super) fn clear_copy(&mut self, ptrs: &mut PtrAlloc, decal: &str) -> String {
+        let name = format!("{decal}{CLEAR_NAME}");
+        if self.materials.contains_key(&name) {
+            return name;
+        }
+        let base = &self.materials[decal];
+        let identity = format!("decal_host_variant:{}", uuid5(&format!("{}:{CLEAR_MODE}", material_key(&base.properties))));
+        let own = [(IDENTITY, &*identity), (MATERIAL_MODE, CLEAR_MODE), (VARIANT_MODE, CLEAR_MODE)];
+        let mut properties: Vec<_> =
+            base.properties.values().iter().filter(|(key, _)| own.iter().all(|(own, _)| own != key)).cloned().collect();
+        properties.extend(own.map(|(key, value)| (key.to_string(), IdPropValue::String(value.to_string()))));
+        let copy = SceneMaterial {
+            tree_ptr: ptrs.alloc(),
+            tree: relief_clear_tree(ptrs),
+            cull_back: base.cull_back,
+            blended: base.blended,
+            properties: Properties::new(ptrs, properties),
+            cycles: Properties::default(),
+            role: Role::Other,
+            counted: Counted::No,
+        };
+        self.materials.insert(name.clone(), copy);
+        name
+    }
+}
+
+impl SceneMaterial {
+    /// It is a copy of a host with a relief decal in it.
+    pub(super) fn is_host_copy(&self) -> bool {
+        self.properties.text(VARIANT_MODE) == Some(HOST_MODE)
     }
 }
 
