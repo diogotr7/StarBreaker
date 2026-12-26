@@ -102,6 +102,18 @@ class ReadyFileCheckBlenderTests(unittest.TestCase):
         )
         return run.returncode, run.stdout + run.stderr, json.loads(report.read_text()) if report.is_file() else {}
 
+    def test_a_saved_snapshot_answers_like_the_file(self) -> None:
+        saved = self.folder / "saved.json.gz"
+        run = subprocess.run([sys.executable, str(TOOL), str(self.folder / "base.blend"), "--save", str(saved), "--blender", BLENDER],
+                             capture_output=True, text=True, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        for name in ("again", "group_value", "swapped_slot", "missing_image"):
+            with self.subTest(file=name):
+                report = self.folder / f"saved-{name}.json"
+                code = subprocess.run([sys.executable, str(TOOL), str(saved), str(self.folder / f"{name}.blend"), "--blender", BLENDER,
+                                       "--report", str(report)], capture_output=True, text=True, timeout=300).returncode
+                self.assertEqual((code, json.loads(report.read_text())["differences"]), (self.results[name][0], self.results[name][2]["differences"]))
+
     def test_every_fault_of_the_probe_has_an_expectation(self) -> None:
         self.assertEqual(set((self.folder / "faults.txt").read_text().split()), set(EXPECTED))
 

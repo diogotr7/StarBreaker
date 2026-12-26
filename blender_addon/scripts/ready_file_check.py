@@ -2,6 +2,7 @@
 
     uv run python blender_addon/scripts/ready_file_check.py <a.blend> <b.blend> \
         [--require pom,skin] [--blender <program>] [--parallel] [--report <file.json>]
+    uv run python blender_addon/scripts/ready_file_check.py <a.blend> --save <a.json.gz>
 
 Opens each file in a new background Blender (``ready_file_snapshot.py``, which lists what
 is read) and compares objects, slots in order, face-to-slot indices, node trees, links,
@@ -15,12 +16,16 @@ that does nothing cannot pass on a scene that has nothing for it).
 
 Numbers may differ by float32 rounding. Mesh attributes are compared exactly. Paths may
 differ when the file behind them is the same, so a copied export tree still compares.
+
+``--save`` writes what the check read, with a digest of each picture. Such a file can stand for
+its .blend in a later check, also when the .blend and its export are gone (WOR-4017).
 """
 
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import gzip
 import hashlib
 import json
 import math
@@ -35,11 +40,14 @@ SNAPSHOT = Path(__file__).resolve().with_name("ready_file_snapshot.py")
 REL_TOLERANCE = 1e-6
 ABS_TOLERANCE = 1e-7
 MISSING = "<absent>"
+SAVED = ".json.gz"
 
 
 def take_snapshot(blender: str, blend: Path, folder: Path, label: str) -> dict:
     if not blend.is_file():
         raise RuntimeError(f"no such file: {blend}")
+    if blend.name.endswith(SAVED):
+        return read_snapshot(blend)
     out = folder / f"{label}.json"
     run = subprocess.run(
         [blender, "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
@@ -57,6 +65,38 @@ def _file_digest(path: str) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def _is_file(value) -> bool:
+    return isinstance(value, dict) and value.keys() - {"sha256"} == {"path", "bytes"}
+
+
+def _files(value):
+    """Each picture file in a snapshot."""
+    if _is_file(value):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _files(item)
+
+
+def save_snapshot(snapshot: dict, path: Path) -> None:
+    """Write ``snapshot`` with the digest of each picture in it, so that it needs no other file."""
+    files = [file for file in _files([snapshot["table"], snapshot["content"]]) if file["bytes"] is not None]
+    paths = sorted({file["path"] for file in files if "sha256" not in file})
+    with ThreadPoolExecutor() as pool:
+        digests = dict(zip(paths, pool.map(_file_digest, paths)))
+    for file in files:
+        file.setdefault("sha256", digests.get(file["path"]))
+    partial = path.with_name(path.name + ".part")  # a stopped run leaves no half file under the real name
+    with gzip.open(partial, "wt", encoding="utf-8", compresslevel=6) as handle:
+        json.dump(snapshot, handle)
+    partial.replace(path)
+
+
+def read_snapshot(path: Path) -> dict:
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 class Comparison:
     """The differences between two snapshots, one row for each place that differs."""
 
@@ -64,6 +104,9 @@ class Comparison:
         self.a, self.b = a, b
         self.rows: list[dict] = []
         self.seen: dict[tuple[str, str], bool] = {}  # pair of references -> do they differ
+        # A reference holds the path and size of a picture, not its content. The pictures of a saved
+        # snapshot can have changed since, so then an equal reference is opened too.
+        self.saved = any("sha256" in file for snapshot in (a, b) for file in _files(snapshot["table"]))
         self._compare(a["content"], b["content"], "")
 
     def _row(self, path: str, a, b) -> bool:
@@ -73,12 +116,15 @@ class Comparison:
     def _compare(self, a, b, path: str) -> bool:
         """Add a row for each difference below ``path``; True when there is one."""
         # Not for a container: Python calls [True] and [1] equal.
-        if type(a) is type(b) and not isinstance(a, (dict, list)) and a == b:
+        same = type(a) is type(b) and not isinstance(a, (dict, list)) and a == b
+        if same and not self.saved:
             return False
         if self._is_reference(a, self.a) and self._is_reference(b, self.b):
             return self._compare_references(a, b, path)
+        if same:
+            return False
         if isinstance(a, dict) and isinstance(b, dict):
-            if set(a) == set(b) == {"path", "bytes"}:
+            if _is_file(a) and _is_file(b):
                 return self._compare_files(a, b, path)
             found = [self._compare(a.get(key, MISSING), b.get(key, MISSING), f"{path}/{key}")
                      for key in sorted(a.keys() | b.keys())]
@@ -121,7 +167,10 @@ class Comparison:
 
     def _compare_files(self, a: dict, b: dict, path: str) -> bool:
         if a["bytes"] == b["bytes"] is not None and os.path.basename(a["path"]) == os.path.basename(b["path"]):
-            if a["path"] == b["path"] or _file_digest(a["path"]) == _file_digest(b["path"]):
+            saved = "sha256" in a or "sha256" in b  # the file at that path can have changed since
+            if a["path"] == b["path"] and not saved:
+                return False
+            if len({file.get("sha256") or _file_digest(file["path"]) for file in (a, b)}) == 1:
                 return False
         return self._row(path, *(v["path"] if v["bytes"] is not None else f"{v['path']} (missing)" for v in (a, b)))
 
@@ -161,7 +210,8 @@ def print_report(a: dict, b: dict, rows: list[dict], problems: dict[str, list[st
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("a", type=Path)
-    parser.add_argument("b", type=Path)
+    parser.add_argument("b", type=Path, nargs="?")
+    parser.add_argument("--save", type=Path, metavar="FILE.json.gz", help="write what is in <a> to this file, and compare nothing")
     parser.add_argument("--require", default="", help="features that both files must have, comma separated")
     parser.add_argument("--blender", default=os.environ.get("BLENDER_BIN") or shutil.which("blender"))
     parser.add_argument("--parallel", action="store_true", help="read both files at once (twice the memory)")
@@ -170,10 +220,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.blender:
         parser.error("no Blender found: give --blender or set BLENDER_BIN")
+    if (args.b is None) == (args.save is None):
+        parser.error("give a second file, or --save")
+    if args.save and not args.save.name.endswith(SAVED):
+        parser.error(f"--save needs a name that ends in {SAVED}")
     required = [name for name in args.require.split(",") if name]
     # TMPDIR decides the folder: a snap Blender cannot see the host's /tmp.
     with tempfile.TemporaryDirectory(prefix="ready_file_check_") as folder:
         try:
+            if args.save:
+                save_snapshot(take_snapshot(args.blender, args.a, Path(folder), "a"), args.save)
+                print(f"SAVED {args.save}")
+                return 0
             with ThreadPoolExecutor(2 if args.parallel else 1) as pool:
                 a, b = pool.map(lambda job: take_snapshot(args.blender, job[0], Path(folder), job[1]),
                                 ((args.a, "a"), (args.b, "b")))

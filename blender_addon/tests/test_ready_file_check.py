@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from ready_file_check import Comparison, file_problems  # noqa: E402
+from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
 
 
 def snapshot(content, table=None, blend="/x/Packages/Ship/scene.blend"):
@@ -51,6 +51,23 @@ class ReadyFileCheckTests(unittest.TestCase):
             self.assertEqual(len(rows(snapshot({"f": files[0]}), snapshot({"f": files[2]}))), 1)
             lost = {"path": files[0]["path"], "bytes": None}
             self.assertEqual(len(rows(snapshot({"f": files[0]}), snapshot({"f": lost}))), 1)
+
+    def test_a_saved_snapshot_needs_no_pictures_and_still_finds_a_changed_one(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            picture, saved = Path(folder, "hull.png"), Path(folder, "old.json.gz")
+            picture.write_bytes(b"same")
+            state = lambda: snapshot({"m": "@M:1"}, {"@M:1": {"name": "Paint", "gloss": 0.1, "files": [{"path": str(picture), "bytes": 4}]}})
+            save_snapshot(state(), saved)
+            picture.unlink()
+            self.assertEqual(rows(read_snapshot(saved), read_snapshot(saved)), [])
+            # The new export has another picture at the same path, with the same size.
+            picture.write_bytes(b"diff")
+            self.assertEqual([row["where"] for row in rows(read_snapshot(saved), state())], ["m<Paint>/files/0"])
+            picture.write_bytes(b"same")
+            self.assertEqual(rows(read_snapshot(saved), state()), [])
+            other = state()
+            other["table"]["@M:1"]["gloss"] = 0.2
+            self.assertEqual([row["where"] for row in rows(read_snapshot(saved), other)], ["m<Paint>/gloss"])
 
     def test_text_that_names_its_own_package_folder_is_equal(self) -> None:
         a = snapshot({"root": "/x/Packages/Ship/scene.json"})
