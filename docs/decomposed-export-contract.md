@@ -2088,6 +2088,10 @@ has no `paints.json`.
 - On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
   that the exporter cannot finish, or a decal that takes the colour of its host: the add-on builds it at a paint change.
   An object with no row looks the same in each paint.
+- A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
+  the export in every paint: a part in no row, and each object of `interiors`. That holds too for an object with no
+  palette whose file has no `DefaultPalette`: it does not take the palette of the new paint. A copy of a relief decal
+  changes with its host.
 - On each object of the hull and of `children`: `starbreaker_scene_child`, its index in `children` of `scene.json`, or -1
   for the hull.
 

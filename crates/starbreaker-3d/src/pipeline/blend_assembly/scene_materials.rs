@@ -268,12 +268,16 @@ impl SceneMaterials {
         let mut slots = PaintedSlots::default();
         let uis = ObjectUis::new(instances);
         for (instance_index, instance) in instances.iter().enumerate() {
-            let worn = (instance.material_sidecar.as_deref(), instance.palette_id.as_deref());
-            let (worn_sidecar, worn_palette) = look.and_then(|look| look.of(instance)).unwrap_or(worn);
-            let palette = match look.map(|look| look.palette.as_deref()) {
-                None => package.palettes.resolve(worn_palette, package.palettes.equipped()),
-                Some(None) => package.palettes.resolve_with_no_paint(worn_palette),
-                Some(paint) => package.palettes.resolve(worn_palette, paint),
+            // An object that the paint does not name keeps the look of the export.
+            let (worn_sidecar, palette) = match look.and_then(|look| Some((look, look.of(instance)?))) {
+                None => (
+                    instance.material_sidecar.as_deref(),
+                    package.palettes.resolve(instance.palette_id.as_deref(), package.palettes.equipped()),
+                ),
+                Some((look, (sidecar, palette))) => (sidecar, match look.palette.as_deref() {
+                    None => package.palettes.resolve_with_no_paint(palette),
+                    paint => package.palettes.resolve(palette, paint),
+                }),
             };
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
                 let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {

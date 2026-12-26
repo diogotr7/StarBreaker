@@ -132,7 +132,7 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     assert_eq!(hull[0], "seat:leather");
     assert!(hull[1].starts_with("seat:leather#"), "{hull:?}");
     assert_eq!(hull[2], "seat:red leather");
-    assert_eq!(shown("First"), hull, "a part with no palette takes that of the ship, and the part of `red` its file");
+    assert_eq!(shown("First"), [&hull[0], &hull[0], &hull[2]].map(String::clone), "only `red` names the part");
     assert_eq!(properties.numbers("Second", "starbreaker_paint_slots_0"), None, "its own palette is the same in each paint");
     assert_eq!(finished(&bytes).len(), 3, "a material that a paint does not change is there once");
 
@@ -140,6 +140,35 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     assert_eq!(places, [-1, 1, 2]);
     let report = text_with(&bytes, "\"translated\":").unwrap();
     assert!(report.ends_with("\"translated\": 1}"), "the report counts what the ship shows: {report}");
+}
+
+/// The part and the object of an interior have no palette, and their file has no `DefaultPalette`. A paint
+/// that names neither changes the hull only, whether the ship has a palette in the export or not.
+#[test]
+fn a_paint_does_not_change_an_object_that_it_does_not_name() {
+    for equipped in [Value::Null, json!("palette/blue")] {
+        let mut files = files(vec![record("leather", 1)], equipped.clone(), json!([row("palette/red", None, json!([]))]));
+        files.retain(|file| !file.relative_path.ends_with("palettes.json"));
+        let palettes = json!({"palettes": [
+            {"id": "palette/blue", "primary": [0.0, 0.25, 1.0]}, {"id": "palette/red", "primary": [1.0, 0.0, 0.0]},
+            {"id": "palette/neutral", "role": "no_palette_default", "primary": [0.5, 0.5, 0.5]},
+        ]});
+        files.push(file("Packages/Seat/palettes.json", palettes.to_string()));
+        let mut objects = ship(vec![slot("leather", 1)]);
+        objects.push(LinkedMeshInstance { scene_instance_id: 3, name: "Interior".into(), ..instance(vec![slot("leather", 1)]) });
+        let bytes = write_scene(&files, &objects, None);
+        let blend = BlendFile::parse(&bytes).unwrap();
+        let properties = Properties { blend: &blend };
+        let root = root_name(&blend).expect("a paint list");
+
+        let hull = [0, 1].map(|paint| properties.slots(&root, "Hull", paint));
+        assert_ne!(hull[0], hull[1], "{equipped}: the hull wears the paint");
+        for object in ["First", "Second", "Interior"] {
+            assert_eq!(properties.numbers(object, "starbreaker_paint_slots_1"), None, "{equipped}: {object} has the look of the export");
+        }
+        // The hull in two paints, and the neutral `Second` when the ship has a palette.
+        assert_eq!(finished(&bytes).len(), if equipped.is_null() { 2 } else { 3 }, "{equipped}");
+    }
 }
 
 /// The exporter does not finish a record with no graph: the row says so, and does not call the slot empty.
