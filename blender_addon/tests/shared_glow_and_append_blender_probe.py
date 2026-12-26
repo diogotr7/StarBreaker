@@ -22,6 +22,8 @@ from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import package_ops  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.decals import BACKFACE_CULL_GROUP, DecalsMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.graph_emit_mip import ensure_mip_group  # noqa: E402
+from starbreaker_addon.runtime.importer.groups import GroupsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.shared_groups import merge_double_groups  # noqa: E402
 
 SLIDER = "starbreaker_shared_glow_strength"
@@ -95,6 +97,68 @@ def glow(folder: Path) -> dict:
             "down": slide(0.0), "down_reopened": reopened(), "up_again": slide(2.0)}
 
 
+def texture(path: Path) -> bpy.types.Image:
+    """The image of a new 4 x 4 file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = bpy.data.images.new("made", 4, 4)
+    image.filepath_raw, image.file_format = str(path), "PNG"
+    image.save()
+    bpy.data.images.remove(image)
+    return bpy.data.images.load(str(path))
+
+
+def level_0(tree) -> str:
+    """The file that a mip or relief group reads."""
+    for node in tree.nodes:
+        if node.bl_idname == "ShaderNodeTexImage" and node.image.filepath:
+            return node.image.filepath.replace("\\", "/")
+        if node.bl_idname == "ShaderNodeGroup" and level_0(node.node_tree):
+            return level_0(node.node_tree)
+    return ""
+
+
+def append_textures(folder: Path) -> dict:
+    """Mip and relief groups of two exports. ``shared`` is one texture in both. ``own`` has one file name in
+    two folders. The scene also has the ``own`` texture of the appended file, after its own one: that image and
+    its groups have a Blender suffix in the scene and none in the appended file."""
+    def fill(package: str, folders: tuple[str, ...]) -> None:
+        material = bpy.data.materials.new(package)
+        if material.node_tree is None:
+            material.use_nodes = True
+        for name in folders:
+            image = texture(folder / package / "Data" / name / "panel_displ.png")
+            mip = ensure_mip_group(image)
+            outer = group(f"SB Reads {name}", {"starbreaker_graph_emitter_version": 7})
+            outer.nodes.new("ShaderNodeGroup").node_tree = mip
+            relief = GroupsMixin()._ensure_runtime_parallax_group(image, sampler_extension="REPEAT")
+            for kind, tree in (("mip", mip), ("outer", outer), ("relief", relief)):
+                node = material.node_tree.nodes.new("ShaderNodeGroup")
+                node.node_tree, node.name = tree, f"{kind} {name}"
+        # The last file again, for values that are no colour: an image and a mip group of its own.
+        stored = bpy.data.images.load(image.filepath)
+        stored.colorspace_settings.name = "Non-Color"
+        node = material.node_tree.nodes.new("ShaderNodeGroup")
+        node.node_tree, node.name = ensure_mip_group(stored), "stored"
+        material.use_fake_user = True
+
+    def reads(package: str) -> dict:
+        nodes = bpy.data.materials[package].node_tree.nodes
+        return {node.name: [node.node_tree.name, level_0(node.node_tree).split("/Data/")[-1]]
+                for node in nodes if node.bl_idname == "ShaderNodeGroup"}
+
+    path = str(folder / "textures.blend")
+    bpy.ops.wm.read_homefile(app_template="")
+    fill("two", ("ship_two", "shared", "ship_three"))
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.read_homefile(app_template="")
+    fill("one", ("ship_one", "shared", "ship_two"))
+    with bpy.data.libraries.load(path, link=False) as (_src, dst):
+        dst.materials = ["two"]
+    before = reads("two")
+    removed = merge_double_groups()
+    return {"before": before, "removed": removed, "again": merge_double_groups(), "one": reads("one"), "two": reads("two")}
+
+
 def append(folder: Path) -> dict:
     """The groups of the scene and of the appended file; each name says what must happen to the double."""
     def fill(material_name: str) -> None:
@@ -149,5 +213,5 @@ def append(folder: Path) -> dict:
 
 if __name__ == "__main__":
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
-    report = {"blender": bpy.app.version_string, "append": append(out), "glow": glow(out)}
+    report = {"blender": bpy.app.version_string, "append": append(out), "textures": append_textures(out), "glow": glow(out)}
     (out / "result.json").write_text(json.dumps(report, indent=1), encoding="utf-8")

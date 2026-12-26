@@ -19,10 +19,14 @@ from typing import Any
 import bpy
 
 from ..paint_table import table_uses_group
+from .graph_emit_mip import PROP_MIP_LEVEL
 
 #: The palette tint of a decal. Its builder knows it by its name and nodes: it has no stamp.
 TINT_DECAL_ADAPTOR_GROUP = "SB_Tint_Decal_Adaptor"
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
+#: The suffix of a group, or of the image in ``SB Mip <image>``, ``StarBreaker POM [<image>] [REPEAT]`` and
+#: the stamp ``<image>|REPEAT``. The number of an image depends on what else its file has.
+_INNER_SUFFIX = re.compile(r"\.\d{3,}(?=$|[\]|])")
 
 
 def group_base_name(name: str) -> str:
@@ -42,9 +46,8 @@ def merge_double_groups() -> int:
     """Move the users of each double of a stamped group to one group, and remove the double.
 
     A double has the same name without the Blender suffix, the same stamp (the custom properties of
-    the builder) and reads the same images, objects and groups. An image counts by its file name: two
-    exports hold the same texture in two folders. A group with no stamp is not ours, and one of
-    another version waits for its builder. Returns the number of removed groups."""
+    the builder) and reads the same images, objects and groups (``_image_key``). A group with no stamp is not
+    ours, and one of another version waits for its builder. Returns the number of removed groups."""
     kept: dict[Any, Any] = {}
     doubles = []
     signatures: dict[Any, Any] = {}
@@ -70,10 +73,27 @@ def _signature(tree: Any, known: dict[Any, Any]) -> Any:
             image, target, group = (getattr(node, name, None) for name in ("image", "object", "node_tree"))
             reads.append((
                 node.bl_idname,
-                image and (bpy.path.basename(image.filepath) or image.name),
+                image and _image_key(image),
                 target and target.as_pointer(),
                 group and _signature(group, known),
             ))
-        stamp = sorted((key, repr(value)) for key, value in tree.items() if key.startswith("starbreaker_"))
-        known[tree] = hash((tree.bl_idname, group_base_name(tree.name), tuple(stamp), tuple(reads), len(tree.links)))
+        stamp = sorted((key, _INNER_SUFFIX.sub("", str(value.to_list() if hasattr(value, "to_list") else value)))
+                       for key, value in tree.items() if key.startswith("starbreaker_"))
+        name = _INNER_SUFFIX.sub("", tree.name)
+        known[tree] = hash((tree.bl_idname, name, tuple(stamp), tuple(reads), len(tree.links)))
     return known[tree]
+
+
+def _image_key(image: Any) -> Any:
+    """What an image shows, for a comparison of groups of two exports.
+
+    A file counts by its path below the ``Data`` folder of its export: the game has different textures with
+    one file name. Its colour space and alpha mode count too: one file can have an image for each. A packed
+    mip image has no path. It counts by its level: its source is level 0 of the same group."""
+    if image.get(PROP_MIP_LEVEL) is not None:
+        return "mip", image[PROP_MIP_LEVEL]
+    if not image.filepath:
+        return "name", image.name
+    path = bpy.path.abspath(image.filepath).replace("\\", "/")
+    path = path.rpartition("/Data/")[2]  # the whole path when the file is not below Data
+    return "file", path, image.colorspace_settings.name, image.alpha_mode

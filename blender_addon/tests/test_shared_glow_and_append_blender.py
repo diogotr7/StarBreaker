@@ -63,6 +63,19 @@ class SharedGlowAndAppendBlenderTests(unittest.TestCase):
         self.assertNotIn(f"{shared}.001", append["groups"])
         self.assertTrue(append["backface"])
 
+    def test_an_append_merges_the_groups_of_one_texture_and_not_of_one_file_name(self) -> None:
+        textures = self.report["textures"]
+        one, two = textures["one"], textures["two"]
+        for kind in ("mip", "outer", "relief"):
+            for folder in ("shared", "ship_two"):  # in both files
+                with self.subTest(kind=kind, folder=folder):
+                    self.assertEqual(two[f"{kind} {folder}"], one[f"{kind} {folder}"])
+        for name, (_group, file) in textures["before"].items():
+            with self.subTest(node=name):
+                self.assertEqual(two[name][1], file, "the merge changed the texture")
+        self.assertNotEqual(one["stored"][0], one["mip ship_two"][0], "one file in two colour spaces")
+        self.assertEqual((textures["removed"], textures["again"]), (6, 0))
+
 
 if __name__ == "__main__":
     unittest.main()
