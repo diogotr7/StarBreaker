@@ -33,10 +33,12 @@ from starbreaker_addon.manifest import InteriorContainerRecord  # noqa: E402
 from starbreaker_addon.runtime import env_probe_utils as epu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, LIGHTING_MODE_REALISTIC, PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_HID_GLOSSY,
-    PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
+    PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_ENV_PROBE_SOURCE,
+    PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
     SCENE_AXIS_CONVERSION, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP,
 )
 from starbreaker_addon.runtime.importer.environment_probes import EnvironmentProbesMixin, _probe_frame  # noqa: E402
+from starbreaker_addon.runtime.importer.fog_volumes import _diffuse_cube_image  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import ProjectedDecalsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.utils import _scene_container_matrix_to_blender  # noqa: E402
 
@@ -403,6 +405,38 @@ def main() -> None:
     rows.append({"case": "overlap diffuse probe -Y wall, another room's box in front", "got": got,
                  "want": wall_row["want"], "tolerance": TOLERANCE})
     small_box.light_linking.receiver_collection = None
+
+    # Two cubes with one file name in two folders (WOR-3880): each box has the bakes of its own cube.
+    # A second run uses them again.
+    for folder, faces in (("a", uniform), ("b", upward)):
+        (root / "Data" / folder).mkdir()
+        write_cube(root / "Data" / folder / "same.exr", faces)
+    same_name = {"name": "room", "container_transform": container_rows(),
+                 "environment_probes": [probe_record("a/same", **FIRST), probe_record("b/same", **SECOND)]}
+    counts = []
+    for _ in range(2):
+        ProbeImporter(root, [same_name], package_root, collection).apply_environment_probes(package_root, convention="probe_axes")
+        used = {}
+        for box in (o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID)):
+            textures = [n.image for n in box.active_material.node_tree.nodes if n.type == "TEX_ENVIRONMENT"]
+            own = json.loads(box[PROP_ENV_PROBE_SOURCE])["specular_cube"]
+            used[own] = {json.loads(i[PROP_ENV_PROBE_SOURCE])["source"] for i in textures}
+        every = {"Data/a/same.exr", "Data/b/same.exr"}
+        check("same file name: each box samples both cubes", used == {source: every for source in every}, str(used))
+        counts.append(sorted(i.name for i in bpy.data.images if "same" in i.name))
+    check("same file name: two bakes for each cube, reused", len(counts[0]) == 4 and counts[0] == counts[1], str(counts))
+    for image in (bpy.data.images[name] for name in counts[-1]):
+        source = json.loads(image[PROP_ENV_PROBE_SOURCE])["source"]
+        brightest = float(np.array(image.pixels[:]).reshape(-1, image.channels)[:, :3].max())
+        want_max = max(UNIFORM) if source == "Data/a/same.exr" else BRIGHT
+        check(f"same file name: {image.name} holds its own cube", abs(brightest - want_max) < 1e-3, f"{source}: {brightest}")
+    # The fog pass bakes the diffuse cubes the same way.
+    fog = [_diffuse_cube_image(root / source, source, "probe_axes") for source in sorted(every)]
+    fog_max = [float(np.array(i.pixels[:]).reshape(-1, i.channels)[:, :3].max()) for i in fog]
+    check("same file name: each fog bake holds its own cube",
+          abs(fog_max[0] - max(UNIFORM)) < 1e-3 and abs(fog_max[1] - BRIGHT) < 1e-3, str(fog_max))
+    check("same file name: the fog bakes are reused",
+          [_diffuse_cube_image(root / source, source, "probe_axes") for source in sorted(every)] == fog)
 
     # No probe: the room is visible to diffuse rays again and the box is gone.
     ProbeImporter(root, interiors(None), package_root, collection).apply_environment_probes(package_root)

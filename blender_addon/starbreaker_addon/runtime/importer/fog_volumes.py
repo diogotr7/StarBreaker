@@ -47,7 +47,6 @@ from ..lighting_mode import is_game_match
 from ..constants import (
     ENV_PROBE_CUBE_CONVENTION,
     ENV_PROBE_EQUIRECT_SIZE,
-    PROP_ENV_PROBE_SOURCE,
     PROP_FOG_HID_WORLD_SCATTER,
     PROP_FOG_VOLUME_AMBIENT,
     PROP_FOG_VOLUME_ID,
@@ -55,7 +54,7 @@ from ..constants import (
     PROP_FOG_VOLUME_REPORT,
     SCENE_AXIS_CONVERSION,
 )
-from .environment_probes import ENV_PROBE_IMAGE_PREFIX, _packed_image, _read_stacked_cube
+from .environment_probes import _bake_image, _find_baked_image, _read_stacked_cube
 from .fog_ambient_nodes import fog_ambient
 
 FOG_MATERIAL_PREFIX = "SB Fog Volume "
@@ -135,15 +134,10 @@ def _soft_edge(nodes: Any, links: Any, shape: str, inv_soft_edge: float) -> Any:
 def _diffuse_cube_image(path: Path, source: str, convention: str) -> Any:
     """Equirect bake (``ENV_PROBE_EQUIRECT_SIZE``) of a probe's exported diffuse cube, reused
     while the source, the convention and the size stay the same."""
-    name = f"{ENV_PROBE_IMAGE_PREFIX}{Path(source).stem} {convention} fog"
-    width, height = ENV_PROBE_EQUIRECT_SIZE
-    tag = json.dumps({"source": source, "convention": convention, "size": [width, height]}, sort_keys=True)
-    image = bpy.data.images.get(name)
-    if image is not None and image.get(PROP_ENV_PROBE_SOURCE) == tag:
-        return image
-    if image is not None:
-        bpy.data.images.remove(image)
-    return _packed_image(name, epu.cube_to_equirect(_read_stacked_cube(path), width, height, convention), tag)
+    image = _find_baked_image(source, convention, "fog", ENV_PROBE_EQUIRECT_SIZE)
+    if image is None:
+        image = _bake_image(_read_stacked_cube(path), source, convention, "fog", ENV_PROBE_EQUIRECT_SIZE)
+    return image
 
 
 def _rows(matrix: Any) -> list[list[float]]:

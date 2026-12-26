@@ -147,27 +147,39 @@ def _read_stacked_cube(path: Path) -> np.ndarray:
     return epu.faces_from_stacked(np.ascontiguousarray(rgb))
 
 
+def _find_baked_image(source: str, convention: str, kind: str, size: Any = None) -> Any:
+    """The bake of this cube that is in the file, by its tag: two cubes in two folders can have one
+    file name (WOR-3880), and Blender then numbers the second image. ``size`` None takes any size."""
+    want = {"source": source, "convention": convention, "kind": kind}
+    if size is not None:
+        want["size"] = list(size)
+    for image in bpy.data.images:
+        tag = json.loads(image.get(PROP_ENV_PROBE_SOURCE) or "{}")
+        if tag and all(tag.get(key) == value for key, value in want.items()):
+            return image
+    return None
+
+
+def _bake_image(faces: np.ndarray, source: str, convention: str, kind: str, size: Any) -> Any:
+    """A new packed bake. No other image is removed: a probe can still use it, and Blender does not
+    save an image with no user."""
+    width, height = size
+    tag = {"source": source, "convention": convention, "kind": kind, "size": [width, height]}
+    return _packed_image(f"{ENV_PROBE_IMAGE_PREFIX}{Path(source).stem} {convention} {kind}",
+                         epu.cube_to_equirect(faces, width, height, convention), json.dumps(tag, sort_keys=True))
+
+
 def _equirect_images(path: Path, source: str, convention: str) -> tuple[Any, Any]:
     """The diffuse-ray bake (``ENV_PROBE_EQUIRECT_SIZE``) and the glossy-ray bake (the cube's own
     resolution, ``4n × 2n``) of one cube, reused while the source and the convention match."""
-    faces = None
-    images = []
-    for kind in ("diffuse", "specular"):
-        name = f"{ENV_PROBE_IMAGE_PREFIX}{Path(source).stem} {convention} {kind}"
-        image = bpy.data.images.get(name)
-        tag = json.loads(image.get(PROP_ENV_PROBE_SOURCE) or "{}") if image is not None else {}
-        size_ok = kind == "specular" or tag.get("size") == list(ENV_PROBE_EQUIRECT_SIZE)
-        if tag.get("source") == source and tag.get("convention") == convention and size_ok:
-            images.append(image)
-            continue
-        if image is not None:
-            bpy.data.images.remove(image)
-        if faces is None:
-            faces = _read_stacked_cube(path)
-        width, height = ENV_PROBE_EQUIRECT_SIZE if kind == "diffuse" else (4 * faces.shape[1], 2 * faces.shape[1])
-        images.append(_packed_image(name, epu.cube_to_equirect(faces, width, height, convention), json.dumps(
-            {"source": source, "convention": convention, "size": [width, height]}, sort_keys=True)))
-    return images[0], images[1]
+    diffuse = _find_baked_image(source, convention, "diffuse", ENV_PROBE_EQUIRECT_SIZE)
+    specular = _find_baked_image(source, convention, "specular")
+    if diffuse is None or specular is None:
+        faces = _read_stacked_cube(path)
+        edge = faces.shape[1]
+        diffuse = diffuse if diffuse is not None else _bake_image(faces, source, convention, "diffuse", ENV_PROBE_EQUIRECT_SIZE)
+        specular = specular if specular is not None else _bake_image(faces, source, convention, "specular", (4 * edge, 2 * edge))
+    return diffuse, specular
 
 
 def _packed_image(name: str, equirect: np.ndarray, tag: str) -> Any:

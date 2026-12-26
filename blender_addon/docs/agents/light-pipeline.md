@@ -94,7 +94,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   `DiffuseCube(n)` and specular `SpecCube(r)`, × colour × intensity × weight. Each baked probe
   gets an inward box (`env_probe_<name>`) seen by diffuse and glossy rays, emitting the specular
   cube (two packed equirect bakes: small for diffuse rays, cube-size `4n × 2n` float for glossy,
-  ~8 MB per 256 cube in the `.blend`). Its material rebuilds the ray origin (`Position + Incoming
+  ~8 MB per 256 cube in the `.blend`; found by the source in the image's tag, never by its name: two
+  folders can have one cube file name, WOR-3880). Its material rebuilds the ray origin (`Position + Incoming
   · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
   and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
   `order`). A box answers only rays whose origin is in its own box, else it is transparent (WOR-2121:
