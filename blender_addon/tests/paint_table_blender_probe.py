@@ -362,6 +362,23 @@ class UnfinishedSlotTests(UnfinishedCase):
                     self.assertEqual({m.name: maker.digest(m) for m in self.root[REGISTRY].values()}, table)
         self.assertFalse(set(built) & set(table), "a material of the table was built again")
 
+    def test_a_part_that_the_paint_does_not_name_keeps_its_colours(self) -> None:
+        """It names no palette, so its build must not take the one of the paint (WOR-3932)."""
+        part = self.mesh.copy()
+        self.root.users_collection[0].objects.link(part)
+        part["starbreaker_scene_child"] = 5
+        part["starbreaker_instance_json"] = json.dumps({
+            "entity_name": "part", "mesh_asset": "Data/part.blend", "material_sidecar": part[ship.SIDECAR], "palette_id": None})
+        part.pop("starbreaker_palette_id", None)
+        for number in range(3):
+            part[ROW + str(number)] = list(self.mesh[ROW + "0"])
+        for paint in ("variant", "other", "authored"):
+            with self.subTest(paint=paint):
+                self.swap(paint)
+                self.assertEqual(self.colours(), [COLOURS[paint]] * 2)
+                self.assertEqual(self.colours(part), [COLOURS["authored"]] * 2)
+                self.assertEqual(part["starbreaker_palette_id"], "authored")
+
     def test_a_finished_decal_of_the_old_paint_does_not_stay(self) -> None:
         """The exporter finished it, but the add-on found no colour of a host for it."""
         self.mesh.material_slots[1].material[ship.WRITER] = "exporter:1"
@@ -517,7 +534,10 @@ class PaintPartsTests(unittest.TestCase):
         attributes = [{"name": "DefaultPalette", "value": "Libs/Palettes/Part_Default"}]
         sidecar = SimpleNamespace(raw={"authored_material_set": {"attributes": attributes}})
         self.package = SimpleNamespace(
-            paints={"palette/red": record}, palettes={"palette/red": object()},
+            paints={"palette/red": record},
+            palettes={name: SimpleNamespace(id=name, raw={"role": role}) for name, role in (
+                ("palette/red", None), ("palette/blue", None), ("palette/cabin", None), ("palette/neutral", "no_palette_default"))},
+            scene=SimpleNamespace(root_entity=SimpleNamespace(palette_id="palette/blue")),
             load_material_sidecar=lambda path: sidecar if path == "Data/part_red.materials.json" else None)
 
     def look(self, child: int | None, palette: str | None = None, authored: bool = False) -> tuple:
@@ -533,7 +553,11 @@ class PaintPartsTests(unittest.TestCase):
     def test_every_other_object_looks_as_in_the_scene(self) -> None:
         for child in (3, None):
             self.assertEqual(self.look(child, "palette/cabin"), ("Data/own.materials.json", "palette/cabin"))
-        self.assertEqual(self.look(-1, authored=True), ("Data/own.materials.json", None))
+        for ship_palette, palette in (("palette/blue", "palette/blue"), (None, "palette/neutral")):
+            self.package.scene.root_entity.palette_id = ship_palette
+            self.assertEqual(self.look(-1, authored=True), ("Data/own.materials.json", palette))
+            for child in (3, None):
+                self.assertEqual(self.look(child), ("Data/own.materials.json", palette), "not the palette of the paint")
 
     def test_a_paint_with_no_palette_record_names_none(self) -> None:
         self.package.palettes.clear()

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from ..palette import is_no_palette_id
+from ..palette import is_no_palette_id, resolved_palette_id
 from .constants import PROP_DECAL_HOST_CHANNEL, PROP_DECAL_HOST_RGB, PROP_MATERIAL_SIDECAR, PROP_PALETTE_ID, PROP_SCENE_CHILD
 from .material_handoff import MATERIALS, PACKAGE_PASSES, set_steps_finished, steps_to_run
 
@@ -28,11 +28,15 @@ class Look(NamedTuple):
 def object_look(package: Any, paint: Any, obj: Any) -> Look:
     """What ``obj`` wears in ``paint`` (a row of the table), by the rules of the exporter's
     ``blend_assembly/paint_table.py``: the hull and the parts that ``paints.json`` names change,
-    every other object looks as in scene.json."""
+    every other object looks as in scene.json. One that names no palette has there the palette of the
+    ship in the export, never the one of ``paint`` (WOR-3932)."""
     from .package_ops import _scene_instance_from_object, _sidecar_default_palette_id
 
     instance = _scene_instance_from_object(obj)
-    own = Look(instance.material_sidecar, instance.palette_id) if instance is not None else Look(None, None)
+    own = Look(
+        instance.material_sidecar if instance is not None else None,
+        resolved_palette_id(package, instance.palette_id if instance is not None else None, package.scene.root_entity.palette_id),
+    )
     if paint.authored:
         return own
     record = package.paints.get(paint.id)  # none: the paint changes colours only
