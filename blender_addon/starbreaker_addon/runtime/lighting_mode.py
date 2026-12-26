@@ -4,7 +4,9 @@
 the area light pass (``importer/area_lights.py``) read it each time they run, at import and at each
 material refresh. ``apply_lighting_mode`` runs the two passes again on every package of the scene
 when the setting changes (the setting's update callback): each pass first undoes its last run, so a
-switch in either direction restores the state of the other mode. No material is rebuilt.
+switch in either direction restores the state of the other mode. The probe boxes and the fog take their
+materials from the table of the exporter (``game_match_table.py``, WOR-3858): a switch builds one only for
+an older file, or for a ship that the user moved.
 
 ``sync_game_match_flag`` writes the scene flag ``SCENE_GAME_MATCH_FLAG_PROP`` (1.0 in Game match)
 that the emission gate of each material reads at render time (``importer/emission_gate.py``,
@@ -100,6 +102,7 @@ def apply_lighting_mode(context: Any) -> int:
 
     from .constants import PROP_PACKAGE_ROOT
     from .importer import PackageImporter
+    from .material_handoff import set_package_mode
     from .package_ops import _load_package_from_root
 
     roots = [obj for obj in bpy.data.objects if obj.get(PROP_PACKAGE_ROOT)]
@@ -109,4 +112,5 @@ def apply_lighting_mode(context: Any) -> int:
         importer.apply_environment_probes(root)
         importer.apply_fog_volumes(root)  # the fog's probe ambient is Game match only (WOR-2467)
         importer.apply_area_lights(root)
+        set_package_mode(root, lighting_mode(context))
     return len(roots)

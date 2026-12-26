@@ -69,7 +69,7 @@ from .animation_fps import (
 )
 from .container_scope import container_member_names
 from .light_specular import state_energy
-from .lighting_mode import sync_game_match_flag
+from .lighting_mode import lighting_mode, sync_game_match_flag
 from .material_handoff import (
     MATERIALS,
     PACKAGE_PASSES,
@@ -78,6 +78,7 @@ from .material_handoff import (
     exporter_material_is_stale,
     finished_steps,
     has_unfinished_steps,
+    set_package_mode,
     set_steps_finished,
     stamp_exporter_images,
     steps_to_run,
@@ -410,7 +411,7 @@ def iter_refresh_materials_for_package_root(
     needs_view_layer_update = False
     sidecar_cache: dict[str, Any] = {}
     default_palette_cache: dict[str, str | None] = {}
-    finished = finished_steps(package_root)
+    finished = finished_steps(package_root, lighting_mode(context))
     materials_open = finished is not None and MATERIALS in steps_to_run(finished)
     # The per-object step is not finished: visit each object once, also one with no empty slot.
     visit_all = only_unloaded and materials_open
@@ -496,6 +497,7 @@ def iter_refresh_materials_for_package_root(
         # A manual refresh of some objects does not finish the per-object step.
         partial = materials_open and target_objects is not None
         set_steps_finished(package_root, steps - {MATERIALS} if partial else steps, True)
+        set_package_mode(package_root, lighting_mode(context))
     yield 1.0, "Done", True
     return applied
 
@@ -823,7 +825,7 @@ def _tag_id_for_refresh(data_block: Any) -> bool:
 
 
 def package_root_needs_material_refresh(package_root: bpy.types.Object) -> bool:
-    return has_unfinished_steps(package_root) or bool(dirty_package_material_objects(package_root, limit=1))
+    return has_unfinished_steps(package_root, lighting_mode(bpy.context)) or bool(dirty_package_material_objects(package_root, limit=1))
 
 
 def dirty_package_material_objects(

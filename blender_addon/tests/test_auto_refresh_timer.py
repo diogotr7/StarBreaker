@@ -125,7 +125,8 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
                 namespace["_focus_loaded_package_root"] = lambda *_args: None
                 namespace["match_viewport_denoise"] = lambda _cycles: None
                 namespace["dirty_package_material_objects"] = lambda obj: []
-                namespace["has_unfinished_steps"] = lambda obj, unfinished=unfinished: unfinished
+                namespace["lighting_mode"] = lambda _context: "REALISTIC"
+                namespace["has_unfinished_steps"] = lambda obj, mode, unfinished=unfinished: unfinished
                 namespace["start_material_load"] = lambda *args: start_calls.append(args)
                 prompt_timer(token=1)
                 expected = [(namespace["bpy"].context, root, None, [], "Test Package")]

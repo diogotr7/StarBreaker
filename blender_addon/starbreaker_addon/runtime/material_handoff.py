@@ -17,7 +17,9 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
   the decal host binding, the instance glow colour and the screen marks. Without it, each object is visited once; its finished
   slots are still kept. ``passes`` has the closing passes by the names in ``PACKAGE_PASSES``. A step
   runs when it is absent, when its number is lower than the add-on's, or when a step that it needs
-  runs (``steps_to_run``).
+  runs (``steps_to_run``). ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
+  absent for Realistic, the mode of the exporter. In a scene of the other mode those steps are not finished:
+  the package was appended into it, with no switch of the mode since then (WOR-3858).
 
 A root with no ``starbreaker_ready`` works as before the handoff: one empty slot runs every pass, and
 a package with no empty slot runs none. The marks of the steps that run are removed first and written
@@ -34,6 +36,7 @@ from typing import Any, NamedTuple
 
 from .constants import (
     PROP_HOLO_VOLUME_ID, PROP_IMAGE_SOURCE_MTIME, PROP_IMAGE_STORED_VALUES, PROP_MATERIAL_WRITER, PROP_PACKAGE_READY,
+    SCENE_LIGHTING_MODE_DEFAULT,
 )
 
 READY_SCHEMA = 1
@@ -44,6 +47,7 @@ WRITER_PREFIX = "exporter:"
 STALE_WRITER = f"{WRITER_PREFIX}0"
 MATERIALS = "materials"
 HOLO_VOLUMES = "holo_volumes"
+LIGHTING_MODE = "lighting_mode"
 
 
 class PackageStep(NamedTuple):
@@ -68,6 +72,7 @@ PACKAGE_PASSES = (
     # The emission sampling of each material that a step above made.
     PackageStep("game_match", 1, (
         MATERIALS, "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets", "holo_volumes")),
+    # A new version of one of these two: also ``game_match_table.TABLE_SCHEMA``.
     PackageStep("environment_probes", 1),
     PackageStep("fog_volumes", 1),
     # Ray casts against the meshes, so also the decal meshes and the cut faces.
@@ -80,6 +85,8 @@ STEPS = (MATERIALS_STEP, *PACKAGE_PASSES)
 #: The steps whose result is in the scene. An append brings the mark of the root and not that result,
 #: so a manual refresh of a package with a paint table does not trust the mark of these (WOR-3898).
 SCENE_STEPS = frozenset({"game_match", "world", "transparent_depth"})
+#: The steps whose result is another one in each lighting mode (``lighting_mode.apply_lighting_mode``).
+MODE_STEPS = frozenset({"game_match", "environment_probes", "fog_volumes", "area_lights"})
 
 
 # -- the material mark -----------------------------------------------------------
@@ -164,9 +171,9 @@ def _has_old_group(tree: Any) -> bool:
 # -- the package mark --------------------------------------------------------------
 
 
-def finished_steps(package_root: Any) -> dict[str, int] | None:
-    """The finished steps by name, or ``None`` when the root has no mark. A mark that this add-on
-    cannot read is a package with no finished step."""
+def finished_steps(package_root: Any, mode: str) -> dict[str, int] | None:
+    """The finished steps by name in a scene of the lighting mode ``mode``, or ``None`` when the root has
+    no mark. A mark that this add-on cannot read is a package with no finished step."""
     ready = _ready(package_root)
     if ready is None:
         return None
@@ -174,6 +181,8 @@ def finished_steps(package_root: Any) -> dict[str, int] | None:
     steps = {**(passes if isinstance(passes, dict) else {}), MATERIALS: ready.get(MATERIALS)}
     if HOLO_VOLUMES in steps and _has_stale_card(package_root):
         del steps[HOLO_VOLUMES]
+    if ready.get(LIGHTING_MODE, SCENE_LIGHTING_MODE_DEFAULT) != mode:
+        steps = {name: version for name, version in steps.items() if name not in MODE_STEPS}
     return {name: version for name, version in steps.items() if type(version) is int}
 
 
@@ -196,9 +205,9 @@ def steps_to_run(finished: dict[str, int], *, materials: bool = False) -> set[st
     return run
 
 
-def has_unfinished_steps(package_root: Any) -> bool:
+def has_unfinished_steps(package_root: Any, mode: str) -> bool:
     """True when the exporter marked the package and a step is left. False without a mark."""
-    finished = finished_steps(package_root)
+    finished = finished_steps(package_root, mode)
     return finished is not None and bool(steps_to_run(finished))
 
 
@@ -217,6 +226,17 @@ def set_steps_finished(package_root: Any, names: set[str], finished: bool) -> No
             else:
                 target.pop(step.name, None)
     package_root[PROP_PACKAGE_READY] = json.dumps({**ready, "schema": READY_SCHEMA, "passes": passes}, sort_keys=True)
+
+
+def set_package_mode(package_root: Any, mode: str) -> None:
+    """Keep the lighting mode in which the ``MODE_STEPS`` left the package. A root with no mark stays without one."""
+    ready = _ready(package_root)
+    if ready is None or ready.get(LIGHTING_MODE, SCENE_LIGHTING_MODE_DEFAULT) == mode:
+        return
+    ready[LIGHTING_MODE] = mode
+    if mode == SCENE_LIGHTING_MODE_DEFAULT:
+        del ready[LIGHTING_MODE]
+    package_root[PROP_PACKAGE_READY] = json.dumps(ready, sort_keys=True)
 
 
 def _ready(package_root: Any) -> dict[str, Any] | None:

@@ -26,6 +26,9 @@ has it, ``sync_world_scatter`` hides the world from volume-scatter rays (noise-f
 Cycles' sky in-scatter, WOR-2458) and restores it when no volume has it. Realistic keeps the
 Cycles in-scatter of the world.
 
+A material that the exporter wrote in the file is taken as it is, in both modes
+(``game_match_table.py``, WOR-3858); only the others are built.
+
 Each run removes the last run's objects first. The package root holds the report
 (``starbreaker_fog_volume_report``): built and skipped volumes and, per volume, the values of
 the fields the medium does not model (``fog_volume_utils.NOT_MODELLED``), the lighting mode,
@@ -43,6 +46,7 @@ import mathutils
 
 from .. import env_probe_utils as epu
 from .. import fog_volume_utils as fvu
+from ..game_match_table import FOG, keep_realistic_fog, stored_materials
 from ..lighting_mode import is_game_match
 from ..constants import (
     ENV_PROBE_CUBE_CONVENTION,
@@ -217,6 +221,7 @@ class FogVolumesMixin:
         package_root = package_root or self.package_root
         if package_root is None:
             return []
+        realistic = keep_realistic_fog(package_root)
         remove_fog_volumes(package_root)
         scene = getattr(self.context, "scene", None)
         interiors = self.package.scene.interiors
@@ -231,6 +236,7 @@ class FogVolumesMixin:
         game_match = is_game_match(self.context)
         probes, probe_skips = self._fog_probes(objects, interiors) if game_match else ([], {})
         ambient = self._ambient_lights(objects, interiors) if probes else []
+        lit = stored_materials(package_root, FOG, lambda index: self._anchor_at(objects, interiors, index)) if probes else {}
         rows: list[dict[str, Any]] = []
         for index, interior in enumerate(interiors):
             if not interior.fog_volumes:
@@ -243,7 +249,8 @@ class FogVolumesMixin:
                     row["skip"] = "container_anchor_missing"
                 if row["skip"] is None:
                     key = f"{index}:{record.raw.get('entity_id') or record.name}"
-                    row["object"] = self._build_fog_volume(record, row, anchor, key, probes, ambient).name
+                    row["object"] = self._build_fog_volume(
+                        record, row, anchor, key, probes, ambient, lit.get(key), realistic.get(key)).name
         built = [row for row in rows if row["skip"] is None]
         report = {
             "built": len(built),
@@ -262,7 +269,7 @@ class FogVolumesMixin:
         """The probes with a baked diffuse cube, in engine order, for the fog's ambient term:
         their world box (``to_box``, ``aabb``), the world-to-cube direction frame (``to_cube``:
         the probe's container axes, the frame the engine's world-space ``v`` stands for), the
-        bake, colour and intensity. Returns them and the skipped probes with the reason."""
+        cube's file, colour and intensity. Returns them and the skipped probes with the reason."""
         probes, skipped = [], {}
         for index, interior in enumerate(interiors):
             if not interior.environment_probes:
@@ -288,14 +295,16 @@ class FogVolumesMixin:
                     "aabb": epu.box_world_aabb(_rows(world), probe.box_size_m),
                     "to_box": _rows(half @ world.inverted()),
                     "to_cube": _rows(container.inverted()),
-                    "image": _diffuse_cube_image(path, probe.diffuse_cube, convention),
+                    "path": path, "convention": convention,
                     "color": tuple(probe.color), "intensity": probe.intensity,
                 })
         probes.sort(key=lambda item: epu.probe_order_key(item["probe"]))
         return probes, skipped
 
     def _build_fog_volume(self, record: Any, row: dict[str, Any], anchor: Any, key: str,
-                          probes: list[dict[str, Any]] = (), ambient: list[dict[str, Any]] = ()) -> Any:
+                          probes: list[dict[str, Any]] = (), ambient: list[dict[str, Any]] = (),
+                          lit: Any = None, realistic: Any = None) -> Any:
+        """``lit``, ``realistic``: the finished material of the file with and without the probes' light."""
         name = f"fog_{record.name}"
         frame = _fog_frame(record, row["size"])
         low, high = epu.box_world_aabb(_rows(anchor.matrix_world @ frame), (2.0, 2.0, 2.0))
@@ -303,8 +312,13 @@ class FogVolumesMixin:
         lights = [light for light in ambient if epu.ambient_light_reaches_box(light["position"], light["radius"], low, high)
                   ] if reaching else []
         obj = bpy.data.objects.new(name, _fog_mesh(name, row["shape"]))
-        obj.data.materials.append(_fog_material(
-            f"{FOG_MATERIAL_PREFIX}{record.name}", row["shape"], row["color"], row["medium"], reaching, lights))
+        material = lit if reaching else realistic
+        if material is None:
+            sources = [{**item, "image": _diffuse_cube_image(item["path"], item["probe"].diffuse_cube, item["convention"])}
+                       for item in reaching]
+            material = _fog_material(
+                f"{FOG_MATERIAL_PREFIX}{record.name}", row["shape"], row["color"], row["medium"], sources, lights)
+        obj.data.materials.append(material)
         if reaching:
             row["ambient_probes"] = [item["name"] for item in reaching]
             row["ambient_lights"] = [light["name"] for light in lights]

@@ -19,7 +19,7 @@ from .preferences import STARBREAKER_AP_preferences
 from .palette import available_palette_ids, paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
-from .runtime.lighting_mode import apply_lighting_mode
+from .runtime.lighting_mode import apply_lighting_mode, lighting_mode
 from .runtime.material_handoff import has_unfinished_steps
 from .runtime.render_rule import match_viewport_denoise
 from . import system_sky_panel
@@ -1806,7 +1806,7 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
             continue
         dirty_objects = dirty_package_material_objects(obj)
         # An exported file with no empty slot can still have closing passes to do (WOR-3217).
-        if not dirty_objects and not has_unfinished_steps(obj):
+        if not dirty_objects and not has_unfinished_steps(obj, lighting_mode(context)):
             continue
         palette_id = obj.get(PROP_PALETTE_ID, "")
         package_name = obj.get(PROP_PACKAGE_NAME, obj.name)

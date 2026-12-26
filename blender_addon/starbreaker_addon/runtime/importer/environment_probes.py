@@ -47,6 +47,9 @@ the Realistic mode (WOR-1897) it only removes the last run's fill. In Game match
    lose that share of its light (lit surfaces fell to 0.6x of the game in WOR-1825's pose A).
    The engine's lamps are analytic, and light sampling alone is the same estimate.
 
+A material that the exporter wrote in the file is taken as it is, with its images
+(``game_match_table.py``, WOR-3858); steps 1 and 2 build only the others.
+
 Each run removes the boxes and restores the visibility and lamp MIS of the last run first. The
 package root holds the run's report (``starbreaker_env_probe_report``, with the engine order).
 
@@ -94,6 +97,7 @@ import numpy as np
 import mathutils
 
 from .. import env_probe_utils as epu
+from ..game_match_table import PROBES, stored_materials
 from ..lighting_mode import is_game_match
 from ..instance_glow import state_glow
 from .light_power import affects_surfaces, is_ambient
@@ -254,6 +258,8 @@ class EnvironmentProbesMixin:
         rows: list[dict[str, Any]] = []
         baked: list[dict[str, Any]] = []
         ambient = self._ambient_lights(objects, interiors)
+        stored = {} if convention != ENV_PROBE_CUBE_CONVENTION else stored_materials(
+            package_root, PROBES, lambda index: self._anchor_at(objects, interiors, index))
         for index, interior in enumerate(interiors):
             if not interior.environment_probes:
                 continue
@@ -271,16 +277,15 @@ class EnvironmentProbesMixin:
                     continue
                 frame = _probe_frame(probe)
                 world = anchor.matrix_world @ frame
-                diffuse_image, specular_image = _equirect_images(path, probe.specular_cube, convention)
                 baked.append({
                     "row": row, "probe": probe, "anchor": anchor, "key": _probe_key(index, probe), "frame": frame, "world": world,
                     "aabb": epu.box_world_aabb([list(r) for r in world], probe.box_size_m),
-                    "diffuse_image": diffuse_image, "specular_image": specular_image,
+                    "path": path,
                 })
         baked.sort(key=lambda item: epu.probe_order_key(item["probe"]))
         for item in baked:
             lights = [light for light in ambient if epu.ambient_light_reaches_box(light["position"], light["radius"], *item["aabb"])]
-            item["row"]["object"] = self._build_probe_box(item, baked, convention, lights).name
+            item["row"]["object"] = self._build_probe_box(item, baked, convention, lights, stored.get(item["key"])).name
             item["row"]["ambient_lights"] = [light["name"] for light in lights]
         anchors = list(dict.fromkeys(item["anchor"] for item in baked))
         boxes = [item["aabb"] for item in baked]
@@ -300,6 +305,9 @@ class EnvironmentProbesMixin:
               f"{len(report['skipped'])} skipped, {hidden} meshes hidden from diffuse and glossy rays, "
               f"{lamps} lamps light-sampled only, {len(ambient)} Ambient lights")
         return rows
+
+    def _anchor_at(self, objects: list[Any], interiors: list[Any], index: int) -> Any:
+        return self._interior_anchor(objects, index, interiors[index]) if index < len(interiors) else None
 
     def _ambient_lights(self, objects: list[Any], interiors: list[Any]) -> list[dict[str, Any]]:
         """The engine Ambient lights of every container, in world space, with their active
@@ -321,27 +329,15 @@ class EnvironmentProbesMixin:
         return lights
 
     def _build_probe_box(self, item: dict[str, Any], baked: list[dict[str, Any]], convention: str,
-                         ambient: list[dict[str, Any]]) -> Any:
-        """The box of one probe; its material blends every probe whose box overlaps it (any
+                         ambient: list[dict[str, Any]], material: Any = None) -> Any:
+        """The box of one probe. ``material``: the finished one of the file, else it is built. It blends every probe whose box overlaps it (any
         container: the frames meet in world space), in the engine order of ``baked``, times the
         gains of the Ambient lights that reach it (``ambient``)."""
         probe, anchor, frame = item["probe"], item["anchor"], item["frame"]
-        entries = []
-        for other in baked:
-            if not epu.aabbs_overlap(*item["aabb"], *other["aabb"]):
-                continue
-            entries.append({
-                "local": None if other is item else other["world"].inverted() @ item["world"],
-                "half": [0.5 * value for value in other["probe"].box_size_m],
-                "falloff_max": other["probe"].attenuation_falloff_max,
-                "color": tuple(other["probe"].color), "intensity": other["probe"].intensity,
-                "specular_multiplier": other["probe"].specular_multiplier,
-                "diffuse_image": other["diffuse_image"], "specular_image": other["specular_image"],
-            })
+        blended = [other for other in baked if epu.aabbs_overlap(*item["aabb"], *other["aabb"])]
         name = f"env_probe_{probe.name}"
         obj = bpy.data.objects.new(name, _box_mesh(name, probe.box_size_m))
-        material = bpy.data.materials.new(f"{ENV_PROBE_MATERIAL_PREFIX}{probe.name}")
-        obj.data.materials.append(build_fill_material(material, entries, ambient))
+        obj.data.materials.append(material or self._build_probe_material(item, blended, convention, ambient))
         collections = list(getattr(anchor, "users_collection", ()) or ()) or [self.collection]
         collections[0].objects.link(obj)
         obj.parent = anchor
@@ -360,12 +356,30 @@ class EnvironmentProbesMixin:
             "box_size_m": list(probe.box_size_m), "intensity": probe.intensity, "color": list(probe.color),
             "attenuation_falloff_max": probe.attenuation_falloff_max, "sort_priority": probe.sort_priority,
             "specular_multiplier": probe.specular_multiplier, "convention": convention,
-            "blended": len(entries), "ambient_lights": [light["name"] for light in ambient],
+            "blended": len(blended), "ambient_lights": [light["name"] for light in ambient],
             "affects_this_area_only": bool(probe.raw.get("affects_this_area_only")),
         }, sort_keys=True)
         obj[PROP_ENV_PROBE_STATES] = json.dumps(
             {"active_state": probe.active_state, "states": probe.raw.get("states") or {}}, sort_keys=True)
         return obj
+
+    @staticmethod
+    def _build_probe_material(item: dict[str, Any], blended: list[dict[str, Any]], convention: str,
+                              ambient: list[dict[str, Any]]) -> Any:
+        entries = []
+        for other in blended:
+            probe = other["probe"]
+            diffuse_image, specular_image = _equirect_images(other["path"], probe.specular_cube, convention)
+            entries.append({
+                "local": None if other is item else other["world"].inverted() @ item["world"],
+                "half": [0.5 * value for value in probe.box_size_m],
+                "falloff_max": probe.attenuation_falloff_max,
+                "color": tuple(probe.color), "intensity": probe.intensity,
+                "specular_multiplier": probe.specular_multiplier,
+                "diffuse_image": diffuse_image, "specular_image": specular_image,
+            })
+        material = bpy.data.materials.new(f"{ENV_PROBE_MATERIAL_PREFIX}{item['probe'].name}")
+        return build_fill_material(material, entries, ambient)
 
     @staticmethod
     def _hide_rooms_from_probe_rays(anchors: list[Any], objects: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:

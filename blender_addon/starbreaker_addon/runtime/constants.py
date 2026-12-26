@@ -306,6 +306,9 @@ PROP_IMAGE_NO_IMAGE = "starbreaker_render_target_no_image"
 # the steps that the exporter finished (``material_handoff.py``, WOR-3217).
 PROP_MATERIAL_WRITER = "starbreaker_material_writer"
 PROP_PACKAGE_READY = "starbreaker_ready"
+# The finished materials of the Game match mode: ``game_match_table.py`` (WOR-3858).
+PROP_GAME_MATCH_MATERIALS = "starbreaker_game_match_materials"
+PROP_GAME_MATCH_REGISTRY = "starbreaker_game_match_registry"
 # The paint table that the exporter writes; what each one holds: ``paint_table.py`` (WOR-3618).
 PROP_PAINTS = "starbreaker_paints"
 PROP_PAINT_REGISTRY = "starbreaker_paint_registry"
