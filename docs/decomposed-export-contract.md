@@ -763,6 +763,22 @@ panel, in the same mesh. Its shadow would be a dark line that the game does not 
 The pass draws on the result of `projected_decals`. When the add-on makes that one, or the material of a sheet, the
 file has nothing of this pass and no mark. This is the paint of the export: a paint change does the pass again.
 
+The state of the lamps (`area_lights`, WOR-3851). A new scene is in the Realistic lighting mode, and the file has the
+lamps as the add-on sets them in that mode:
+
+- **Terms that only the game has:** the links out of the forced fade and the clip box of a lamp are muted. The
+  glossy-only copy of a lamp is not rendered, and the lamp itself shows in glossy rays. A lamp that this changes has
+  `starbreaker_realistic_changed`.
+- **Blockers:** a lamp with `shadow_casting: false` has a collection `SB Shadow Exclusions <lamp>` when a mesh is
+  nearer than 2 cm to its origin, or when it belongs to a placed brush. The meshes in it throw no shadow in its light.
+  Lamps with the same meshes share one. Cycles has room for 64 sets, so the first ones in the scene get it.
+- **The package root** has the counts in `starbreaker_area_light_report`.
+
+When such a lamp is near an object that has other modifiers, or a material that the add-on builds, or when the add-on
+does one of the passes that make meshes, the file has no collection and no mark, and the add-on does the pass. It keeps
+the result in the first load only while it also keeps `pom_foreign_hosts` and `projected_decals`. A change to Game
+match and back makes the collections again.
+
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 

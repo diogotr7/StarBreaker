@@ -73,7 +73,9 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   GeomLink brush and nearby mesh ray hits from that lamp's shadows. Cycles
   processes the exclusions per object, so any part of an excluded mesh can
   pass light from that lamp. The area pass clears its generated collections
-  on a refresh, package replacement, or lighting mode change.
+  on a refresh, package replacement, or lighting mode change. The exporter does the same
+  for a new `scene.blend` (`blend_assembly/lamp_blockers.rs`, `lamp_state.rs`, WOR-3851):
+  change both sides together.
 - Registered renderer constants in `runtime/constants.py`:
   - `LAMP_ORIGIN_SHADOW_TOLERANCE_M` (2 cm). The Blender add-on owns this
     import-time distance limit for a lamp authored without a shadow map.

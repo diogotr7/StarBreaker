@@ -19,6 +19,8 @@ const SOCK_COLLAPSED: i16 = 0x40;
 const SOCK_IS_LINKED: i16 = 0x04;
 /// `NODE_LINK_VALID`.
 const LINK_VALID: i32 = 2;
+/// `NODE_LINK_MUTED`.
+const LINK_MUTED: i32 = 1 << 4;
 
 impl SocketValue {
     /// (`eNodeSocketDatatype`, socket type name).
@@ -186,7 +188,7 @@ impl NodeTree {
                 .ptr("tonode", to.ptr)
                 .ptr("fromsock", from.outputs[link.from.1].ptr)
                 .ptr("tosock", to.inputs[link.to.1].ptr)
-                .i32("flag", LINK_VALID);
+                .i32("flag", if link.is_muted { LINK_VALID | LINK_MUTED } else { LINK_VALID });
             if to.inputs[link.to.1].flag & SOCK_MULTI_INPUT != 0 {
                 let place = links_into.entry(link.to).or_default();
                 r.i32("multi_input_socket_index", *place);

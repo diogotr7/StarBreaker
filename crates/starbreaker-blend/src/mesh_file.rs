@@ -105,6 +105,12 @@ impl StoredMesh {
         Self::from_block(file, &block).map_err(|error| format!("mesh {name}: {error}"))
     }
 
+    /// The mesh with the address `ptr`.
+    pub fn read_at(file: &BlendFile, ptr: u64) -> Result<Self, String> {
+        let block = file.block(ptr).filter(|block| &block.code == b"ME\0\0").ok_or_else(|| format!("there is no mesh at {ptr:#x}"))?;
+        Self::from_block(file, &block).map_err(|error| format!("mesh {}: {error}", block.id_name()))
+    }
+
     fn from_block(file: &BlendFile, block: &Block) -> Result<Self, String> {
         let data = block.data;
         let field = |path: &str| layout("Mesh").offset(path);

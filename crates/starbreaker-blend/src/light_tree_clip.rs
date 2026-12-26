@@ -47,6 +47,8 @@ fn high_face(u: f32, fade_max: f32) -> f32 {
     if fade_max < 1.0 { ((1.0 - u) / (1.0 - fade_max)).clamp(0.0, 1.0) } else { f32::from(u < 1.0) }
 }
 
+/// The node that gives the factor of the box.
+pub(crate) const CLIP_BOX_NODE: &str = "box squared";
 const MATH_LESS_THAN: i16 = 15;
 const MATH_GREATER_THAN: i16 = 16;
 
@@ -85,7 +87,7 @@ pub(crate) fn clip_box_factor(g: &mut NodeTree, ptrs: &mut PtrAlloc, point: (usi
             (m, 0)
         })
         .expect("three axes give six faces");
-    let squared = g.math(ptrs, "box squared", MATH_MULTIPLY, false, -900.0, [0.0; 3]);
+    let squared = g.math(ptrs, CLIP_BOX_NODE, MATH_MULTIPLY, false, -900.0, [0.0; 3]);
     g.link(ptrs, product, (squared, 0));
     g.link(ptrs, product, (squared, 1));
     (squared, 0)

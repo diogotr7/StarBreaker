@@ -21,6 +21,7 @@ const HOLO_VOLUMES: (&str, u32) = ("holo_volumes", 1);
 const FOG_VOLUMES: (&str, u32) = ("fog_volumes", 1);
 /// In the Realistic mode there is no probe box. `game_match.rs` has the materials of the other mode.
 const ENVIRONMENT_PROBES: (&str, u32) = ("environment_probes", 1);
+const AREA_LIGHTS: (&str, u32) = ("area_lights", 1);
 const SKIN_MEDIA: (&str, u32) = ("skin_media", 1);
 const GAME_MATCH: (&str, u32) = ("game_match", 1);
 const WORLD: (&str, u32) = ("world", 1);
@@ -32,11 +33,12 @@ const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 /// when the add-on makes the skybox. `glows_sampled`: each glow has its emission sampling, the last
 /// part of the Game match pass for the Realistic mode. `foreign_hosts_bound`: the relief decals over other
 /// objects have their hosts. `decals`: `None` when the add-on makes the projected decals. `sheets_raised`: the raised
-/// sheets cast no shadow. The caller does not call it for a package
+/// sheets cast no shadow. `area_lights`: the report of the lamps, `None` when the add-on finds their blockers.
+/// The caller does not call it for a package
 /// whose files cannot be read: the add-on opens a file with no mark as an old one.
 pub(super) fn root_properties(
     materials: &SceneMaterials, fog: &FogVolumes, holo: Option<&HoloVolumes>, skin_media: &SkinMedia, world: &SceneWorld,
-    glows_sampled: bool, foreign_hosts_bound: bool, decals: Option<&ProjectedDecals>, sheets_raised: bool,
+    glows_sampled: bool, foreign_hosts_bound: bool, decals: Option<&ProjectedDecals>, sheets_raised: bool, area_lights: Option<String>,
 ) -> Vec<(String, IdPropValue)> {
     let cards = holo.map_or(0, |holo| holo.objects.len());
     let has_materials = !materials.is_empty() || cards > 0;
@@ -47,6 +49,7 @@ pub(super) fn root_properties(
         Some(ENVIRONMENT_PROBES),
         Some(FOG_VOLUMES),
         holo.map(|_| HOLO_VOLUMES),
+        area_lights.as_ref().map(|_| AREA_LIGHTS),
         skin_media.is_finished().then_some(SKIN_MEDIA),
         glows_sampled.then_some(GAME_MATCH),
         world.is_finished().then_some(WORLD),
@@ -67,6 +70,7 @@ pub(super) fn root_properties(
     if let Some(report) = decals.and_then(|decals| decals.report.as_ref()) {
         properties.push(("starbreaker_projector_report".to_string(), IdPropValue::String(report.clone())));
     }
+    properties.extend(area_lights.map(|report| ("starbreaker_area_light_report".to_string(), IdPropValue::String(report))));
     properties.extend(materials.scope_properties());
     properties
 }

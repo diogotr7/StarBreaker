@@ -50,7 +50,7 @@ fn through_quaternion(axes: Mat3) -> Mat3 {
 }
 
 /// `mat3_normalized_to_quat_fast`. `Quat::from_mat3` is the same rotation with another last bit.
-fn quaternion(axes: Mat3) -> Quat {
+pub(super) fn quaternion(axes: Mat3) -> Quat {
     let [x, y, z] = [axes.x_axis, axes.y_axis, axes.z_axis];
     // `trace` is four times the square of the largest part. The sign makes W positive.
     let parts = |trace: f32, negative: bool| {

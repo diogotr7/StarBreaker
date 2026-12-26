@@ -14,7 +14,7 @@ use crate::types::SubMesh;
 const HULL: &str = "Data/Objects/hull.blend";
 const DECAL_SIDECAR: &str = "Data/Materials/scratch.materials.json";
 
-fn projector(offset: u32, half_extent: Value) -> Value {
+pub(super) fn projector(offset: u32, half_extent: Value) -> Value {
     json!({
         "source_soc": "ship/cabin.soc", "source_chunk_id": 3, "source_to_container_transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
         "projection_box": {"half_extent": half_extent, "evidence": "direct"}, "material_sidecar": DECAL_SIDECAR, "refusals": ["projector_draw_order_unproved"],
@@ -37,6 +37,11 @@ fn decal_record() -> Value {
 
 /// A room with one square hull of this record, 3 m wide around the point of the projectors.
 fn room(hull: Value, projectors: Vec<Value>, has_normals: bool) -> Vec<u8> {
+    room_with(hull, projectors, has_normals, &[], Vec::new())
+}
+
+/// As [`room`], with lamps. `records`: what `scene.json` says of them.
+pub(super) fn room_with(hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight], records: Vec<Value>) -> Vec<u8> {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[-1.5, -1.5, 0.0], [1.5, -1.5, 0.0], [1.5, 1.5, 0.0], [-1.5, 1.5, 0.0]];
     mesh.normals = has_normals.then(|| vec![[0.0, 0.0, 1.0]; 4]);
@@ -47,7 +52,7 @@ fn room(hull: Value, projectors: Vec<Value>, has_normals: bool) -> Vec<u8> {
         first_vertex: 0, num_vertices: 4, node_parent_index: 0,
     }];
     let mut files = package_files(GRAPH, vec![hull]);
-    let scene = json!({"root_entity": {"palette_id": null}, "interiors": [{"name": "cabin", "parent_entity_name": null, "projectors": projectors}]});
+    let scene = json!({"root_entity": {"palette_id": null}, "interiors": [{"name": "cabin", "parent_entity_name": null, "projectors": projectors, "lights": records}]});
     files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
     files.extend([
         file("Packages/Seat/scene.json", scene.to_string()),
@@ -61,13 +66,13 @@ fn room(hull: Value, projectors: Vec<Value>, has_normals: bool) -> Vec<u8> {
     };
     let refs = if has_normals { HashSet::from([(HULL.to_ascii_lowercase(), "Hull".to_string())]) } else { HashSet::new() };
     create_scene_blend_package_with_instances_and_decal_offsets(
-        "Seat", "Seat", &[hull], &[], &HashMap::new(), &HashSet::new(), &refs, LARGE_HULL_DECAL_LIFT, None,
+        "Seat", "Seat", &[hull], lamps, &HashMap::new(), &HashSet::new(), &refs, LARGE_HULL_DECAL_LIFT, None,
         Some(&package_files::PackageFiles::new(&files, None, None, None)),
     )
     .unwrap()
 }
 
-fn object<'a>(blend: &'a BlendFile, name: &str) -> Block<'a> {
+pub(super) fn object<'a>(blend: &'a BlendFile, name: &str) -> Block<'a> {
     let names: Vec<_> = blend.ids(b"OB").map(|object| object.id_name().to_string()).collect();
     blend.ids(b"OB").find(|object| object.id_name() == name).unwrap_or_else(|| panic!("no {name} in {names:?}"))
 }

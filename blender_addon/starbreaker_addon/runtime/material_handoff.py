@@ -21,7 +21,8 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
   (``pom_foreign_hosts``, WOR-3848) from the records of all materials, also of those that it leaves to the
   add-on, and it draws the projected decals (``projected_decals``, WOR-3849) only when it has the material
   of each object under them. It raises the sheets (``raised_sheets``, WOR-3850) on the result of those two.
-  So the first load does the per-object step and keeps the three results (``kept_passes``).
+  It finds the blockers of the lamps (``area_lights``, WOR-3851) only when it has all meshes near them.
+  So the first load does the per-object step and keeps the four results (``kept_passes``).
   A raised sheet of the exporter has no mark on its material, like each copy of the add-on: its slot is
   finished while the load keeps that pass, and else it is built again.
   ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
@@ -56,6 +57,7 @@ MATERIALS = "materials"
 POM_FOREIGN_HOSTS = "pom_foreign_hosts"
 PROJECTED_DECALS = "projected_decals"
 RAISED_SHEETS = "raised_sheets"
+AREA_LIGHTS = "area_lights"
 HOLO_VOLUMES = "holo_volumes"
 LIGHTING_MODE = "lighting_mode"
 
@@ -86,7 +88,7 @@ PACKAGE_PASSES = (
     PackageStep("environment_probes", 1),
     PackageStep("fog_volumes", 1),
     # Ray casts against the meshes, so also the decal meshes and the cut faces.
-    PackageStep("area_lights", 1, (MATERIALS, "pom_foreign_hosts", "projected_decals")),
+    PackageStep(AREA_LIGHTS, 1, (MATERIALS, POM_FOREIGN_HOSTS, PROJECTED_DECALS)),
     PackageStep("skin_media", 1, (MATERIALS,)),
     PackageStep("world", 1),
     PackageStep("transparent_depth", 1),
@@ -213,7 +215,7 @@ def _has_stale_card(package_root: Any) -> bool:
 
 def kept_passes(package_root: Any, finished: dict[str, int]) -> frozenset[str]:
     """The finished passes that stay as they are although slots are built now: the exporter's hosts of the
-    decals over other objects, its projected decals and its raised sheets, in the first load of its file. Not
+    decals over other objects, its projected decals, its raised sheets and its lamps, in the first load of its file. Not
     when a slot has a stale material: the per-object step then takes the faces out of the clones, and builds the hosts again."""
     if MATERIALS in finished or POM_FOREIGN_HOSTS not in finished:
         return frozenset()
@@ -222,18 +224,18 @@ def kept_passes(package_root: Any, finished: dict[str, int]) -> frozenset[str]:
     # The copy in a raised sheet has no mark, and its material can be in no slot.
     if any(exporter_material_is_stale(m) or is_raised_sheet(m) and _has_old_group(m.node_tree) for m in materials.values()):
         return frozenset()
-    kept = {POM_FOREIGN_HOSTS, PROJECTED_DECALS}.intersection(finished)
+    kept = {POM_FOREIGN_HOSTS, PROJECTED_DECALS, AREA_LIGHTS}.intersection(finished)
     if PROJECTED_DECALS in kept and RAISED_SHEETS in finished:  # they are on the decal meshes too
         kept.add(RAISED_SHEETS)
     return frozenset(kept)
 
 
 def steps_to_run(finished: dict[str, int], *, materials: bool = False, keep: frozenset[str] = frozenset()) -> set[str]:
-    """The steps that are not finished, and each finished one that needs a step that runs, except those
-    of ``keep``. ``materials``: slots are built now, so the per-object step runs."""
+    """The steps that are not finished, and each finished one that needs a step that runs. For those of
+    ``keep`` the per-object step does not count. ``materials``: slots are built now, so that step runs."""
     run: set[str] = {MATERIALS} if materials else set()
     for step in STEPS:
-        needs = () if step.name in keep else step.needs
+        needs = set(step.needs) - ({MATERIALS} if step.name in keep else set())
         if finished.get(step.name, 0) < step.version or run.intersection(needs):
             run.add(step.name)
     return run

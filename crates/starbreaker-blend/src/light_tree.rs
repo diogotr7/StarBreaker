@@ -88,6 +88,10 @@ pub enum LightDistance {
     Planar(PlanarWindow),
 }
 
+/// The nodes whose output is a factor that only the game has (`GAME_TERM_NODES` in the add-on, which has
+/// a third one that it makes itself).
+const GAME_TERM_NODES: [&str; 2] = [FADE_NODE, crate::light_tree_clip::CLIP_BOX_NODE];
+const FADE_NODE: &str = "fade window";
 const SH_NODE_OUTPUT_LIGHT: i16 = 126;
 const SH_NODE_EMISSION: i16 = 140;
 const SH_NODE_TEX_IMAGE: i16 = 143;
@@ -126,6 +130,9 @@ impl NodeTree {
 /// the gobo image into the Emission colour, and the distance window times the
 /// clip box into its strength. Each may be absent; with none the tree is a plain
 /// emission.
+///
+/// `mute_game_terms`: the lamp is in the Realistic lighting mode, where the forced fade and the clip box
+/// do nothing (`runtime/lamp_game_terms.py` in the add-on). Gives the number of links that are muted.
 pub fn write_light_node_tree(
     out: &mut Vec<u8>,
     lamp_ptr: u64,
@@ -133,8 +140,9 @@ pub fn write_light_node_tree(
     gobo: Option<&LightGobo<'_>>,
     distance: Option<&LightDistance>,
     clip_box: Option<&crate::LampClipBox>,
+    mute_game_terms: bool,
     ptrs: &mut PtrAlloc,
-) {
+) -> usize {
     let mut g = NodeTree::default();
     let emission = g.node(
         ptrs,
@@ -213,10 +221,12 @@ pub fn write_light_node_tree(
         g.link(ptrs, strength, (emission, 1));
     }
 
+    let muted = if mute_game_terms { GAME_TERM_NODES.iter().map(|name| g.mute_links_from(name, 1.0)).sum() } else { 0 };
     g.write_embedded(out, lamp_ptr, node_tree_ptr).expect("a lamp tree is fixed: its names fit and its links are valid");
     if let Some(gobo) = gobo.filter(|gobo| gobo.write_image_block) {
         write_gobo_image(out, gobo.image_ptr, gobo.image_name, gobo.image_filepath, image_tile_ptr);
     }
+    muted
 }
 
 /// `phys(d) fade(d) (t d / rb)^2` of a punctual light, `d` = the centre distance `path`.
@@ -228,7 +238,7 @@ fn punctual_window(g: &mut NodeTree, ptrs: &mut PtrAlloc, w: &LightWindow, path:
     let x1p = g.math(ptrs, "max(d / rb - 1, 0)", MATH_MAXIMUM, false, -1100.0, [0.0, 0.0, 0.0]);
     let den = g.math(ptrs, "1 + t max(..)", MATH_MULTIPLY_ADD, false, -900.0, [0.0, t, 1.0]);
     let gain = g.math(ptrs, "phys gain", MATH_DIVIDE, false, -700.0, [0.0, 1.0, 0.0]);
-    let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
+    let fade = g.math(ptrs, FADE_NODE, MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
     let prod = g.math(ptrs, "gain fade", MATH_MULTIPLY, false, -500.0, [0.0, 0.0, 0.0]);
     let sq = g.math(ptrs, "squared", MATH_MULTIPLY, false, -300.0, [0.0, 0.0, 0.0]);
     g.link(ptrs, path, (td, 0));
@@ -249,7 +259,7 @@ fn punctual_window(g: &mut NodeTree, ptrs: &mut PtrAlloc, w: &LightWindow, path:
 fn planar_window(g: &mut NodeTree, ptrs: &mut PtrAlloc, w: &PlanarWindow) -> (usize, usize) {
     let (r, f) = (w.radius_m, w.fade_fraction);
     let path = light_path(g, ptrs);
-    let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
+    let fade = g.math(ptrs, FADE_NODE, MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
     let sq = g.math(ptrs, "squared", MATH_MULTIPLY, false, -900.0, [0.0, 0.0, 0.0]);
     g.link(ptrs, (path, 0), (fade, 0));
     g.link(ptrs, (fade, 0), (sq, 0));

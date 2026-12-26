@@ -32,6 +32,7 @@ pub mod raised_sheets;
 pub mod reader;
 pub mod relief_hosts;
 pub mod scene_matrices;
+pub mod scene_rays;
 pub mod shape_keys;
 mod idprop;
 mod light_tree;
@@ -1525,6 +1526,8 @@ pub enum IdPropValue {
     Material(MaterialPointer),
     /// An `IDP_ID`: the address of a mesh that the file links from a library.
     LinkedMesh(u64),
+    /// An `IDP_ID`: the address of an object of the same file.
+    Object(u64),
     /// An `IDP_GROUP` inside the group that holds it. [`allocate_idprop_blocks`] writes the members.
     Group(Vec<(String, IdPropValue)>),
 }
@@ -1642,7 +1645,7 @@ pub fn build_idprop_tree(
                 (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
             }
             IdPropValue::Material(material) => (IDP_ID, material.address(), None, 0i32, 0i32, 0i32, 0f64),
-            IdPropValue::LinkedMesh(address) => (IDP_ID, *address, None, 0i32, 0i32, 0i32, 0f64),
+            IdPropValue::LinkedMesh(address) | IdPropValue::Object(address) => (IDP_ID, *address, None, 0i32, 0i32, 0i32, 0f64),
             IdPropValue::Group(_) => (IDP_GROUP, 0u64, None, 0i32, 0i32, 0i32, 0f64),
         };
 
@@ -1978,7 +1981,7 @@ pub fn write_light_gobo_node_tree(
     ptrs: &mut PtrAlloc,
 ) {
     let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block, spot_size };
-    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, ptrs);
+    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, false, ptrs);
 }
 
 /// `NodeTexImage` storage of an Image Texture node, with Blender's defaults.

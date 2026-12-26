@@ -143,6 +143,24 @@ struct OnObject {
     pieces: Vec<Piece>,
 }
 
+/// The arrays of a mesh, the rest of its datablock, and the materials of the slots that the relief pass added.
+pub(super) type MeshOf<'a> = (&'a Arc<Mesh>, &'a Arc<StoredMesh>, &'a [Option<String>]);
+
+impl<'a> Scene<'a> {
+    /// The new mesh of each instance that the relief pass over other objects changed.
+    pub(super) fn changed_meshes(&self) -> HashMap<usize, MeshOf<'a>> {
+        let changed = self.foreign.objects.iter().filter_map(|object| Some((object.instance, object.exported()?)));
+        changed.map(|(instance, (new, added))| (instance, (&new.mesh, &new.stored, added))).collect()
+    }
+
+    /// The mesh of an instance. `None`: the relief pass did not read it, as the render does not show the object.
+    pub(super) fn mesh_of(&self, instance: usize, changed: &HashMap<usize, MeshOf<'a>>) -> Option<MeshOf<'a>> {
+        let source = &self.instances[instance];
+        let linked = || self.hosts.meshes.get(&(source.mesh_asset.clone(), source.mesh_name.clone())).map(|(mesh, stored)| (mesh, stored, &[][..]));
+        changed.get(&instance).copied().or_else(linked)
+    }
+}
+
 impl FoundDecals {
     /// `slots`: the materials of the paint. `anchor` gives the address of the interior's empty by its name.
     pub(super) fn find(materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, anchor: impl Fn(&str) -> Option<u64>) -> Result<Self, String> {
@@ -165,16 +183,10 @@ impl FoundDecals {
         }
 
         let boxes: Vec<(usize, Reach)> = drawn.iter().zip(&boxes).map(|(&index, world)| (index, Reach::new(world))).collect();
-        let added: HashMap<usize, _> = scene.foreign.objects.iter().filter_map(|object| Some((object.instance, object.exported()?))).collect();
+        let changed = scene.changed_meshes();
         let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
             let source = &scene.instances[instance];
-            let (mesh, stored, added) = match added.get(&instance) {
-                Some((new, added)) => (&new.mesh, &new.stored, *added),
-                None => {
-                    let (mesh, stored) = &scene.hosts.meshes[&(source.mesh_asset.clone(), source.mesh_name.clone())];
-                    (mesh, stored, &[][..])
-                }
-            };
+            let (mesh, stored, added) = scene.mesh_of(instance, &changed).expect("the relief pass read the mesh of each host");
             let sidecar = slots.looks.get(&instance).and_then(|(sidecar, _)| sidecar.as_deref());
             let all_slots = || Ok((slots_of(materials, slots, source, instance, added)?, sidecar));
             on_object(materials, &projectors, &boxes, scene, (object, instance), (mesh, stored), all_slots).map_err(|error| format!("{}: {error}", source.name))
@@ -272,7 +284,7 @@ impl Record {
 
 /// The material of each slot of an object in the scene. `added`: those of the slots that the relief
 /// pass over other objects added.
-fn slots_of(
+pub(super) fn slots_of(
     materials: &SceneMaterials, slots: &PaintedSlots, instance: &LinkedMeshInstance, index: usize, added: &[Option<String>],
 ) -> Result<Vec<Option<String>>, String> {
     let own = instance.material_slots.iter().enumerate().map(|(slot, placeholder)| {

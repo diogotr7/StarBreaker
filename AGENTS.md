@@ -41,6 +41,9 @@ applies:
   (`pipeline/blend_assembly/projected_decals.rs`, `decal_receiver.rs`, `projected_decal_objects.rs`,
   `projected_decal_material.rs`). Change both sides together and record `tests/data/projected_decals.txt`
   again with `projected_decals_fixture.py`.
+  The lamps in the Realistic mode, a port of the Realistic part of the add-on's `area_lights.py` and
+  `lamp_blockers.py`: `starbreaker-3d` `pipeline/blend_assembly/lamp_state.rs`, `lamp_blockers.rs`, with the
+  rays of `src/scene_rays.rs` (`Scene.ray_cast`). Change both sides together.
   A mesh datablock as arrays and back: `src/mesh_file.rs`.
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
   Blender with `tests/data/paint_registry_roundtrip.py`.

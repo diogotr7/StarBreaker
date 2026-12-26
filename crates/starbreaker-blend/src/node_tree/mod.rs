@@ -228,6 +228,7 @@ struct Link {
     ptr: u64,
     from: SocketRef,
     to: SocketRef,
+    is_muted: bool,
 }
 
 /// Nodes, links and drivers of one node tree.
@@ -426,7 +427,20 @@ impl NodeTree {
 
     /// Link output `from` to input `to`.
     pub fn link(&mut self, ptrs: &mut PtrAlloc, from: SocketRef, to: SocketRef) {
-        self.links.push(Link { ptr: ptrs.alloc(), from, to });
+        self.links.push(Link { ptr: ptrs.alloc(), from, to, is_muted: false });
+    }
+
+    /// Mute each link out of the nodes with this name, and set the inputs that they fed to `value`.
+    /// Gives the number of links.
+    pub fn mute_links_from(&mut self, name: &str, value: f32) -> usize {
+        let Self { nodes, links, .. } = self;
+        let of_node: Vec<_> = links.iter_mut().filter(|link| nodes[link.from.0].name == name).collect();
+        let count = of_node.len();
+        for link in of_node {
+            link.is_muted = true;
+            nodes[link.to.0].inputs[link.to.1].spec.value = SocketValue::Float(value);
+        }
+        count
     }
 
     /// [`NodeTree::link`] in place of each link that input `to` has.

@@ -201,6 +201,22 @@ class PackageHandoffTests(unittest.TestCase):
             self.load(root)
         self.assertEqual(set(self.ran), ALL_PASSES)
 
+    def test_the_exporter_s_lamps_stay_with_its_meshes(self) -> None:
+        """It found the blockers of the lamps with all meshes near them (WOR-3851)."""
+        mesh_passes = ("pom_foreign_hosts", "projected_decals")
+        root = self.root(self.ready(*mesh_passes, "area_lights", materials=None), dirty=("dirty",))
+        self.load(root)
+        self.assertEqual(set(self.ran), ALL_PASSES - {*mesh_passes, "area_lights"})
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+        # The add-on makes the decal meshes, which the rays of a lamp can meet.
+        for missing in mesh_passes:
+            with self.subTest(missing=missing):
+                self.ran.clear()
+                finished = {*mesh_passes, "area_lights"} - {missing}
+                self.load(self.root(self.ready(*finished, materials=None), dirty=("dirty",)))
+                self.assertIn("area_lights", self.ran)
+
     def test_a_stale_material_opens_the_hosts_over_other_objects(self) -> None:
         root = self.root(self.ready("pom_foreign_hosts", "projected_decals", materials=None))
         root.children[0].material_slots[0].material["starbreaker_material_writer"] = "exporter:0"

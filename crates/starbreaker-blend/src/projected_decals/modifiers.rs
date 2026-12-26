@@ -71,20 +71,25 @@ impl Modifiers {
         2.0 * (displaced + moved)
     }
 
-    /// An error for a mesh with no authored normals: other modifiers make its normals.
-    pub(super) fn apply(&self, mesh: Arc<Mesh>) -> Result<Shown, String> {
+    /// The mesh without the faces that are taken out, and the positions of its vertices after the moves.
+    /// An error for panes of a mesh with no authored normals: other modifiers make its normals.
+    pub fn shape(&self, mesh: Arc<Mesh>) -> Result<(Arc<Mesh>, Vec<V3>), String> {
         let mesh = if faces_in(&mesh.arrays, &self.removed).any(|is_removed| is_removed) { Arc::new(without(&mesh, &self.removed)) } else { mesh };
         let mut positions = mesh.arrays.positions.clone();
-        let mut normals = corner_normals(&mesh, &positions)?;
         if faces_in(&mesh.arrays, &self.panes).any(|is_pane| is_pane) {
+            let normals = corner_normals(&mesh, &positions)?;
             move_panes(&mesh.arrays, &self.panes, &normals, &mut positions);
-            normals = corner_normals(&mesh, &positions)?;
         }
-        if self.displace.is_some_and(|displace| displace.strength != 0.0) {
-            self.displace.into_iter().for_each(|displace| displace.apply(&mesh.arrays, &mut positions));
-            normals = corner_normals(&mesh, &positions)?;
+        if let Some(displace) = self.displace.filter(|displace| displace.strength != 0.0) {
+            displace.apply(&mesh.arrays, &mut positions);
         }
-        Ok(Shown { mesh, positions, corner_normals: normals })
+        Ok((mesh, positions))
+    }
+
+    /// An error for a mesh with no authored normals: other modifiers make its normals.
+    pub(super) fn apply(&self, mesh: Arc<Mesh>) -> Result<Shown, String> {
+        let (mesh, positions) = self.shape(mesh)?;
+        Ok(Shown { corner_normals: corner_normals(&mesh, &positions)?, mesh, positions })
     }
 }
 

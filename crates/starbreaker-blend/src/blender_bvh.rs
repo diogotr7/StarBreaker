@@ -115,7 +115,11 @@ impl BlenderBvh {
     /// The first triangle on a ray, seen from either side. `direction` need not have length 1. A hit
     /// must be nearer than `distance`; of two hits at the same distance, the first one found stays.
     pub fn ray_cast(&self, origin: [f32; 3], direction: [f32; 3], distance: f32) -> Option<Hit> {
-        let direction = normalized(direction);
+        self.ray_cast_along(origin, normalized(direction), distance)
+    }
+
+    /// `BLI_bvhtree_ray_cast`: [`Self::ray_cast`] for a `direction` that has length 1, taken as it is.
+    pub(crate) fn ray_cast_along(&self, origin: [f32; 3], direction: [f32; 3], distance: f32) -> Option<Hit> {
         let through_boxes = BoxRay::new(origin, direction);
         let through_triangles = ShearedRay::new(origin, direction);
         let mut limit = distance;

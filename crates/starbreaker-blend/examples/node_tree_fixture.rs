@@ -107,7 +107,7 @@ pub fn lamps(ptrs: &mut PtrAlloc) -> Content {
             2 => (Some(&gobo), LightDistance::Punctual(window), Some(&clip)),
             _ => (None, LightDistance::Planar(panel), None),
         };
-        write_light_node_tree(&mut content.blocks, lamp, tree, gobo, Some(&distance), clip, ptrs);
+        write_light_node_tree(&mut content.blocks, lamp, tree, gobo, Some(&distance), clip, false, ptrs);
         content.objects.push(object);
     }
     content

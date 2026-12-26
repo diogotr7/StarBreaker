@@ -83,7 +83,7 @@ pub(super) fn cstr_at(data: &[u8], offset: usize, len: usize) -> &str {
     std::str::from_utf8(&raw[..end]).unwrap()
 }
 
-fn test_light(name: &str) -> ExtractedLight {
+pub(super) fn test_light(name: &str) -> ExtractedLight {
     ExtractedLight {
         name: name.to_string(),
         parent_empty_name: None,
