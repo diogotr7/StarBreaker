@@ -223,21 +223,20 @@ def _sequence_matches(value: Any, expected: tuple[float, ...], *, epsilon: float
 
 
 def _exterior_material_sidecars(package: PackageBundle) -> set[str] | None:
-    """Return the set of material sidecar paths from the exterior livery group.
+    """Return the material sidecar paths that a paint change may touch.
 
-    The exterior group is the one whose material_sidecars include the root
-    entity's sidecar.  Returns None if livery data is absent or unresolvable
-    (caller falls back to applying to all materials).
+    That is the livery group with the root entity's sidecar. The groups are by
+    palette, so a hull with no palette is in none: then it is the sidecar of the
+    hull alone, never the interior's (WOR-3854). Returns None if the root entity
+    has no sidecar (caller falls back to applying to all materials).
     """
-    if not package.liveries:
-        return None
     root_sidecar = package.scene.root_entity.material_sidecar
     if not root_sidecar:
         return None
     for livery in package.liveries.values():
         if root_sidecar in livery.material_sidecars:
             return set(livery.material_sidecars)
-    return None
+    return {root_sidecar}
 
 
 def _effective_exterior_material_sidecars(
@@ -273,6 +272,9 @@ def exterior_palette_ids(package: PackageBundle) -> list[str]:
         return sorted(all_ids)
     exterior_sidecars = _exterior_material_sidecars(package)
     if exterior_sidecars is None:
+        return sorted(all_ids)
+    if not any(exterior_sidecars.intersection(livery.material_sidecars) for livery in package.liveries.values()):
+        # The hull has no palette. One of the others is the only way back from a paint to its own file.
         return sorted(all_ids)
     interior_only_palette_ids: set[str] = set()
     for livery in package.liveries.values():
@@ -1110,10 +1112,14 @@ def iter_apply_paint_to_package_root(
     for obj in _iter_package_objects(package_root):
         if obj.type != "MESH" or obj.name in container_members:
             continue
-        obj_sidecar = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-        if check_sidecars is not None and (obj_sidecar is None or obj_sidecar not in check_sidecars):
-            continue
         instance = _scene_instance_from_object(obj)
+        # Its file in scene.json decides, when known: a paint can give the hull the file that
+        # the cockpit has of its own, and the file on the object no longer tells them apart.
+        own_sidecar = getattr(instance, "material_sidecar", None)
+        obj_sidecar = own_sidecar or _string_prop(obj, PROP_MATERIAL_SIDECAR)
+        object_sidecars = base_exterior if own_sidecar and base_exterior is not None else check_sidecars
+        if object_sidecars is not None and obj_sidecar not in object_sidecars:
+            continue
         restored_sidecar = _restore_paint_object_sidecar(instance, target_sidecar)
         if restored_sidecar is None:
             continue
