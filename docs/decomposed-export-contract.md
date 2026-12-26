@@ -2262,6 +2262,9 @@ input is, and the versions of the translator.
   channel is the slope along V and the second is the slope along U. The
   shader's own code exchanges them. The graph has that code, so the consumer
   does not exchange the channels.
+- A normal slot can name a file that is not a normal map, such as a specular
+  image. The game binds that file, so the slot has the same image as any other
+  slot that names the file, with the `encoding` of the file.
 - The gloss of a normal map is in the alpha of the normal map image. The
   graph has a second input for it (for example `Primary_Gloss`) with the path
   of the same image.
