@@ -196,7 +196,7 @@ fn a_paint_with_another_result_has_another_mesh() {
 #[test]
 fn a_paint_that_the_exporter_cannot_finish_leaves_the_pass_to_the_add_on() {
     let mut open = solid();
-    open["shader_graph"] = Value::Null;
+    open["record_key"] = json!("");
     let bytes = painted_scene(open);
     let header: Value = serde_json::from_str(&text_with(&bytes, "\"paints\"").unwrap()).unwrap();
     assert_eq!(header["hosts"], json!(false));
