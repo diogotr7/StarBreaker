@@ -25,7 +25,7 @@ use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue, SOCK_HIDDE
 use starbreaker_blend::PtrAlloc;
 use starbreaker_shadergraph::{Encoding, GraphInput, MeshAttribute, Op, OpKind, OpOutputs, Ref, Region, ShaderGraph, Signature, ValueType};
 
-use crate::builder::{group_node_name, Builder, Constant, Setting};
+use crate::builder::{group_node_name, Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::names::{group_marks, region_group_name, region_key, stage_names};
