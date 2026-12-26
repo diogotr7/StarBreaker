@@ -59,6 +59,11 @@ impl MeshModifiers {
         Self { armature: 0, weld, weighted_normal, decal_offset, skin_medium: None }
     }
 
+    /// It has a modifier that only Blender can apply: each one but the decal offset.
+    pub fn needs_blender(&self) -> bool {
+        self.armature != 0 || self.weld != 0 || self.weighted_normal != 0 || self.skin_medium.is_some()
+    }
+
     fn present(&self) -> Vec<u64> {
         [self.armature, self.weld, self.weighted_normal, self.decal_offset, self.skin_medium.map_or(0, |modifier| modifier.ptr)]
             .into_iter()

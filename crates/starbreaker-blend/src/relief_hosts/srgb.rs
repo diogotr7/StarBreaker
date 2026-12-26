@@ -7,7 +7,7 @@
 //! bytes are those of a Blender on the same machine.
 
 /// `srgb_to_linearrgb_uchar4`.
-pub(super) fn from_bytes([r, g, b, a]: [u8; 4]) -> [f32; 4] {
+pub(crate) fn from_bytes([r, g, b, a]: [u8; 4]) -> [f32; 4] {
     let linear = |byte: u8| {
         let c = f32::from(byte) * (1.0 / 255.0);
         if c < 0.04045 { c * (1.0 / 12.92) } else { ((c + 0.055) * (1.0 / 1.055)).powf(2.4) }
@@ -16,7 +16,7 @@ pub(super) fn from_bytes([r, g, b, a]: [u8; 4]) -> [f32; 4] {
 }
 
 /// `linearrgb_to_srgb_uchar4`.
-pub(super) fn to_bytes([r, g, b, a]: [f32; 4]) -> [u8; 4] {
+pub(crate) fn to_bytes([r, g, b, a]: [f32; 4]) -> [u8; 4] {
     [byte(srgb(r)), byte(srgb(g)), byte(srgb(b)), byte(a)]
 }
 

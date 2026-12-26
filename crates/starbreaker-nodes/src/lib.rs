@@ -4,6 +4,7 @@
 //! - [`refusal`]: why a graph cannot be written yet. Its material stays for the add-on.
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
+//! - [`Library::projected_decal_tree`]: a material with a projected decal on it ([`projector`]).
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
@@ -52,6 +53,7 @@ mod palette;
 pub mod plan;
 mod print;
 mod probe;
+mod projector;
 mod python_json;
 mod relief;
 mod skin_medium;
@@ -71,8 +73,9 @@ pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, Text
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogProbe, ProbeFrame};
-pub use mesh_object::{MeshObject, Shape, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
+pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
+pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PROP_DECAL_PROJECTOR};
 pub use python_json::{to_compact_python_json, to_python_json};
 pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
 pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};

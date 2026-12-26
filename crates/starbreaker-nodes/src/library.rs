@@ -39,8 +39,8 @@ pub(crate) enum ImageKind {
     Stored,
     /// A colour file as a palette reads it (`_image_node` in `importer/materials.py`).
     Color,
-    /// A file whose colour does not depend on its alpha, which is another value
-    /// (`_load_image_for_color_space` with `channel_packed`).
+    /// A texture whose colour does not depend on its alpha, which is another value: a glow or a
+    /// projected decal (`_load_image_for_color_space` with `channel_packed`).
     PackedAlpha,
     /// The picture of a hologram card, with the settings of an image that Blender has just loaded.
     Canvas,
@@ -174,17 +174,21 @@ impl Library {
         let file = path.rsplit('/').next().unwrap_or(path);
         let wanted = match kind {
             ImageKind::Stored => format!("{file} (stored)"),
-            ImageKind::PackedAlpha => format!("{file} [packed alpha]"),
-            ImageKind::Color | ImageKind::Canvas => file.to_string(),
+            ImageKind::Color | ImageKind::PackedAlpha | ImageKind::Canvas => file.to_string(),
             ImageKind::Empty => NO_IMAGE_NAME.to_string(),
         };
-        let name = free_name(&wanted, |name| self.images.iter().any(|image| image.name == name));
+        let free = |wanted: &str| free_name(wanted, |name| self.images.iter().any(|image| image.name == name));
+        let mut name = free(&wanted);
+        if kind == ImageKind::PackedAlpha {
+            // Blender names the image when it loads it, and the add-on adds to that name.
+            name = free(&format!("{name} [packed alpha]"));
+        }
         // The add-on writes the time of the file: it is not final yet (`stamp_exporter_images`).
-        let no_time = || (PROP_SOURCE_TIME, IdPropValue::String(String::new()));
+        let time = (PROP_SOURCE_TIME, IdPropValue::String(String::new()));
         let marks = match kind {
             ImageKind::Stored => vec![(PROP_STORED_VALUES, IdPropValue::Bool(true))],
-            ImageKind::Color => vec![no_time()],
-            ImageKind::PackedAlpha => vec![no_time(), (PROP_PACKED_ALPHA, IdPropValue::Bool(true))],
+            ImageKind::Color => vec![time],
+            ImageKind::PackedAlpha => vec![time, (PROP_PACKED_ALPHA, IdPropValue::Bool(true))],
             ImageKind::Canvas => Vec::new(),
             ImageKind::Empty => vec![(PROP_NO_IMAGE, IdPropValue::Bool(true))],
         };

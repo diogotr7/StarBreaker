@@ -35,13 +35,19 @@ applies:
   paint; the add-on does the pass only when the user edited such a mesh, or when it builds a relief
   decal or its host itself. Change both sides together and record `tests/data/relief_hosts.*`
   again with `relief_hosts_fixture.py`.
+  The meshes of projected decals, a port of the add-on's `projected_decal_meshes.py`:
+  `src/projected_decals.rs` (a projector's box and the evaluated object in, a cut mesh out; it models the
+  add-on's NoDraw and glass modifiers). `starbreaker-3d` finds the objects and writes them
+  (`pipeline/blend_assembly/projected_decals.rs`, `decal_receiver.rs`, `projected_decal_objects.rs`,
+  `projected_decal_material.rs`). Change both sides together and record `tests/data/projected_decals.txt`
+  again with `projected_decals_fixture.py`.
   A mesh datablock as arrays and back: `src/mesh_file.rs`.
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
   Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — writes the Blender node tree of a translated material as the add-on's
   builder makes it (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
-  what it cannot write yet), of the relief decals (`relief.rs`), of the families
-  with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar
+  what it cannot write yet), of the relief decals (`relief.rs`), of the projected decals
+  (`projector.rs`), of the families with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar
   holograms (`fog.rs`, `card.rs`, `mesh_object.rs`). `starbreaker-3d` puts them into `scene.blend`
   (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`). `data/` is written by
   `blender_addon/scripts/dump_node_data.py` with Blender 5.1: never edit it by hand.

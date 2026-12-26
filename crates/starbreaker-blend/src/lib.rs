@@ -27,6 +27,7 @@ pub mod datablock_file;
 pub mod dna;
 pub mod mesh_file;
 pub mod node_tree;
+pub mod projected_decals;
 pub mod reader;
 pub mod relief_hosts;
 pub mod scene_matrices;

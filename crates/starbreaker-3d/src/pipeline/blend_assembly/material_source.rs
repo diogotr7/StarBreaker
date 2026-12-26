@@ -15,6 +15,8 @@ use super::package_files::{text, Package, Sidecar};
 
 /// The version of this writer. The add-on builds a material of an older version again
 /// (`MATERIAL_WRITER_VERSION` in `runtime/material_handoff.py`).
+/// The custom property with the mark of the exporter.
+pub(super) const WRITER: &str = "starbreaker_material_writer";
 const WRITER_MARK: &str = "exporter:1";
 /// The scene's wear slider when the add-on opens the file.
 const DEFAULT_WEAR: f64 = 0.0;
@@ -80,7 +82,7 @@ impl About<'_> {
     pub(super) fn properties(self, built_as: &str, template_key: &str) -> Vec<(String, IdPropValue)> {
         let text_property = |value: &str| IdPropValue::String(value.to_string());
         let properties = [
-            ("starbreaker_material_writer", text_property(WRITER_MARK)),
+            (WRITER, text_property(WRITER_MARK)),
             (SOURCE, text_property(built_as)),
             ("starbreaker_shader_family", text_property(text(self.record, "shader_family").unwrap_or_default())),
             ("starbreaker_template_key", text_property(template_key)),

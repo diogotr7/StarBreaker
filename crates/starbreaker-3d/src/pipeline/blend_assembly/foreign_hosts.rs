@@ -7,11 +7,12 @@
 //! gives. What a material is comes from its record (`relief_facts.rs`), also for one that the add-on
 //! builds. An error is the reason why the add-on must do the pass.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use rayon::prelude::*;
+use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{i16_at, ptr_at, BlendFile};
 use starbreaker_blend::relief_hosts::{self, AlphaMap, Answer, HostLayer, Material, Object, Slot, Variant};
@@ -45,14 +46,19 @@ pub(super) struct ObjectBlocks {
     pub(super) meshes: HashMap<u64, (usize, Option<f32>)>,
     /// Anchor of an item -> the number of the item.
     pub(super) items: HashMap<u64, u32>,
+    /// The objects with a modifier that only Blender can apply: each one but the decal offset.
+    pub(super) evaluated: HashSet<u64>,
 }
 
 /// What the pass gives.
 pub(super) struct ForeignHosts {
-    /// The instance of each object of the answers.
+    /// The address and the instance of each object of the answers: the mesh objects that the render shows.
+    pub(super) objects: Vec<u64>,
     pub(super) instances: Vec<usize>,
-    /// The meshes by asset and name, without their arrays.
-    pub(super) stored: HashMap<(String, String), Arc<StoredMesh>>,
+    /// The world matrix of each object of the scene, by its address.
+    pub(super) worlds: HashMap<u64, Mat4>,
+    /// The linked meshes by asset and name: the arrays, and the rest of the datablock.
+    pub(super) meshes: HashMap<(String, String), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>,
     /// For each paint. Only the one of the export when the add-on must do the pass in another paint.
     pub(super) paints: Vec<PaintAnswer>,
 }
@@ -141,8 +147,10 @@ impl SceneMaterials {
         }
         log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.len());
         Ok(ForeignHosts {
+            objects: drawn,
             instances: shown,
-            stored: meshes.into_iter().map(|((asset, name), (_, stored))| ((asset.to_string(), name.to_string()), stored)).collect(),
+            worlds,
+            meshes: meshes.into_iter().map(|((asset, name), mesh)| ((asset.to_string(), name.to_string()), mesh)).collect(),
             paints: answers,
         })
     }

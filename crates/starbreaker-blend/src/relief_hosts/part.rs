@@ -84,11 +84,11 @@ impl Shape {
 }
 
 /// `sharp_edge` with a value for each edge.
-pub(super) fn all_edges(arrays: &crate::blender_bmesh::MeshArrays) -> Vec<bool> {
+pub(crate) fn all_edges(arrays: &crate::blender_bmesh::MeshArrays) -> Vec<bool> {
     if arrays.sharp_edge.is_empty() { vec![false; arrays.edges.len()] } else { arrays.sharp_edge.clone() }
 }
 
-pub(super) fn corner_mesh<'a>(arrays: &'a crate::blender_bmesh::MeshArrays, sharp_edges: &'a [bool]) -> CornerMesh<'a> {
+pub(crate) fn corner_mesh<'a>(arrays: &'a crate::blender_bmesh::MeshArrays, sharp_edges: &'a [bool]) -> CornerMesh<'a> {
     CornerMesh {
         positions: &arrays.positions,
         corner_verts: &arrays.corner_verts,

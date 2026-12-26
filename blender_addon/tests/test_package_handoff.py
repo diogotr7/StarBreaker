@@ -160,8 +160,20 @@ class PackageHandoffTests(unittest.TestCase):
         self.load(root)
         self.assertIn("pom_foreign_hosts", self.ran)
 
+    def test_the_exporter_s_projected_decals_stay_with_its_hosts(self) -> None:
+        """It drew them on the materials that it finished (WOR-3849)."""
+        root = self.root(self.ready("pom_foreign_hosts", "projected_decals", materials=None), dirty=("dirty",))
+        self.load(root)
+        self.assertEqual(set(self.ran), ALL_PASSES - {"pom_foreign_hosts", "projected_decals"})
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+        # The add-on binds the hosts: the decals draw on the meshes of that pass.
+        self.ran.clear()
+        self.load(self.root(self.ready("projected_decals", materials=None), dirty=("dirty",)))
+        self.assertEqual(set(self.ran), ALL_PASSES)
+
     def test_a_stale_material_opens_the_hosts_over_other_objects(self) -> None:
-        root = self.root(self.ready("pom_foreign_hosts", materials=None))
+        root = self.root(self.ready("pom_foreign_hosts", "projected_decals", materials=None))
         root.children[0].material_slots[0].material["starbreaker_material_writer"] = "exporter:0"
         self.load(root)
         self.assertEqual(set(self.ran), ALL_PASSES)

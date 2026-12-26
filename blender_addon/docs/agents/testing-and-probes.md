@@ -111,8 +111,9 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   (from the repo root; `Me.chf`, a saved character, must be in the folder):
   `run-job --detach --issue WOR-N --slot blender -- uv run python blender_addon/scripts/ready_file_test_set.py <ships>/ready_file_test_set --export <starbreaker> --blender <blender>`.
   Its scenes: AEGS Avenger Titan (rooms, projected decals, and a skybox from `--world`), ARGO MPUV
-  (POM, probe, fog, light linking, instance glow), ORIG 125a (holo, POM, transparent), a character
-  (skin). A scene that does not show its feature fails. All are in Game match only.
+  (POM, probe, fog, light linking, instance glow), ORIG 125a (holo, POM, transparent), ANVL Valkyrie and the room
+  `surf_base_tns_001` (projected decals that the exporter makes; in the Avenger the add-on makes them),
+  a character (skin). A scene that does not show its feature fails. All are in Game match only.
   The Avenger fails for three missing lamp images until the exporter has the fix for WOR-3245.
 - Node data for the Rust material writer (WOR-3335): `tests/test_node_data_blender.py` fails when
   `crates/starbreaker-nodes/data/` is not what the add-on makes now. After a change to a fixed group

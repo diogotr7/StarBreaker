@@ -107,6 +107,20 @@ impl Layer {
         }
     }
 
+    /// The values at these places.
+    pub(crate) fn at(&self, places: impl Iterator<Item = usize>) -> Layer {
+        match self {
+            Layer::Float(values) => Layer::Float(places.map(|place| values[place]).collect()),
+            Layer::Float2(values) => Layer::Float2(places.map(|place| values[place]).collect()),
+            Layer::Float3(values) => Layer::Float3(places.map(|place| values[place]).collect()),
+            Layer::FloatColor(values) => Layer::FloatColor(places.map(|place| values[place]).collect()),
+            Layer::ByteColor(values) => Layer::ByteColor(places.map(|place| values[place]).collect()),
+            Layer::Short2(values) => Layer::Short2(places.map(|place| values[place]).collect()),
+            Layer::Int(values) => Layer::Int(places.map(|place| values[place]).collect()),
+            Layer::Bool(values) => Layer::Bool(places.map(|place| values[place]).collect()),
+        }
+    }
+
     /// The values of `slots`. A layer whose values are all equal comes out as copies of the
     /// first one: Blender stores it as a single value, which drops the sign of a zero.
     fn gather(&self, slots: &[u32]) -> Layer {

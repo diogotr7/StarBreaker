@@ -8,16 +8,16 @@
 use crate::blender_matrix::Mat4;
 pub(super) use crate::custom_normals::vector_normalized as normalized;
 
-pub(super) type V3 = [f32; 3];
-pub(super) type P3 = [f64; 3];
-pub(super) type M3 = [[f64; 3]; 3];
+pub(crate) type V3 = [f32; 3];
+pub(crate) type P3 = [f64; 3];
+pub(crate) type M3 = [[f64; 3]; 3];
 
-pub(super) fn wide(v: V3) -> P3 {
+pub(crate) fn wide(v: V3) -> P3 {
     v.map(f64::from)
 }
 
 /// `Vector(row)`.
-pub(super) fn narrow(v: P3) -> V3 {
+pub(crate) fn narrow(v: P3) -> V3 {
     v.map(|c| c as f32)
 }
 
@@ -84,12 +84,12 @@ pub(super) fn largest(v: V3) -> f64 {
 }
 
 /// `matrix @ matrix`.
-pub(super) fn matrix_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+pub(crate) fn matrix_mul(a: &Mat4, b: &Mat4) -> Mat4 {
     b.map(|column| std::array::from_fn(|row| (0..4).fold(0.0f64, |sum, i| sum + f64::from(a[i][row] * column[i])) as f32))
 }
 
 /// `matrix @ point`.
-pub(super) fn transform(m: &Mat4, p: V3) -> V3 {
+pub(crate) fn transform(m: &Mat4, p: V3) -> V3 {
     let p = [p[0], p[1], p[2], 1.0];
     std::array::from_fn(|row| (0..4).fold(0.0f64, |sum, i| sum + f64::from(m[i][row] * p[i])) as f32)
 }
@@ -105,7 +105,7 @@ fn determinant3([a, b, c]: [V3; 3]) -> f32 {
 
 /// `Matrix.inverted()`: the adjugate divided by the determinant; not the inverse of
 /// `blender_matrix`, which rounds otherwise. `None` for a singular matrix (an exception in Python).
-pub(super) fn matrix_inverse(m: &Mat4) -> Option<Mat4> {
+pub(crate) fn matrix_inverse(m: &Mat4) -> Option<Mat4> {
     // The 3x3 determinant without column `column` and component `row`, by components.
     let minor = |column: usize, row: usize| {
         let columns: Vec<usize> = (0..4).filter(|&c| c != column).collect();
@@ -149,12 +149,12 @@ fn normal_matrix(m: &Mat4) -> [V3; 3] {
 }
 
 /// `np.dot` of two rows, a sum of products over the last axis.
-pub(super) fn np_dot(a: P3, b: P3) -> f64 {
+pub(crate) fn np_dot(a: P3, b: P3) -> f64 {
     0.0 + a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// `np.linalg.norm`.
-pub(super) fn np_norm(a: P3) -> f64 {
+pub(crate) fn np_norm(a: P3) -> f64 {
     np_dot(a, a).sqrt()
 }
 
@@ -168,23 +168,23 @@ pub(super) fn np_cross(a: P3, b: P3) -> P3 {
 }
 
 /// `row @ matrix`, also for a matrix of three rows and `N` columns.
-pub(super) fn row_times<const N: usize>(row: P3, m: &[[f64; N]; 3]) -> [f64; N] {
+pub(crate) fn row_times<const N: usize>(row: P3, m: &[[f64; N]; 3]) -> [f64; N] {
     std::array::from_fn(|k| 0.0 + row[0] * m[0][k] + row[1] * m[1][k] + row[2] * m[2][k])
 }
 
 /// LAPACK's `dgetf2`: the factors in one matrix, the source row of each row, and whether the
 /// determinant is negative.
-fn factors(m: &M3) -> (M3, [usize; 3], bool) {
-    let (mut a, mut rows, mut negative) = (*m, [0, 1, 2], false);
-    for j in 0..3 {
-        let pivot = (j + 1..3).fold(j, |best, i| if a[i][j].abs() > a[best][j].abs() { i } else { best });
+fn factors<const N: usize>(m: &[[f64; N]; N]) -> ([[f64; N]; N], [usize; N], bool) {
+    let (mut a, mut rows, mut negative) = (*m, std::array::from_fn(|row| row), false);
+    for j in 0..N {
+        let pivot = (j + 1..N).fold(j, |best, i| if a[i][j].abs() > a[best][j].abs() { i } else { best });
         a.swap(j, pivot);
         rows.swap(j, pivot);
         negative ^= (pivot != j) ^ (a[j][j] < 0.0);
         let factor = 1.0 / a[j][j];
-        for i in j + 1..3 {
+        for i in j + 1..N {
             a[i][j] *= factor;
-            for k in j + 1..3 {
+            for k in j + 1..N {
                 a[i][k] -= a[i][j] * a[j][k];
             }
         }
@@ -193,16 +193,16 @@ fn factors(m: &M3) -> (M3, [usize; 3], bool) {
 }
 
 /// `np.linalg.inv`.
-pub(super) fn np_inverse(m: &M3) -> M3 {
+pub(crate) fn np_inverse<const N: usize>(m: &[[f64; N]; N]) -> [[f64; N]; N] {
     let (a, rows, _) = factors(m);
-    let mut out = rows.map(|row| std::array::from_fn(|column| f64::from(u8::from(row == column))));
-    for column in 0..3 {
-        for k in 0..3 {
-            for i in k + 1..3 {
+    let mut out: [[f64; N]; N] = rows.map(|row| std::array::from_fn(|column| f64::from(u8::from(row == column))));
+    for column in 0..N {
+        for k in 0..N {
+            for i in k + 1..N {
                 out[i][column] -= out[k][column] * a[i][k];
             }
         }
-        for k in (0..3).rev() {
+        for k in (0..N).rev() {
             out[k][column] /= a[k][k];
             for i in 0..k {
                 out[i][column] -= out[k][column] * a[i][k];
@@ -219,7 +219,7 @@ pub(super) fn power(a: f64, b: f64) -> f64 {
 }
 
 /// `sum()` of floats: compensated since Python 3.12.
-pub(super) fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+pub(crate) fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let (mut total, mut rest) = (0.0f64, 0.0f64);
     for value in values {
         let next = total + value;

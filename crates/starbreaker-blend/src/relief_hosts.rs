@@ -25,16 +25,16 @@
 //!   colours.
 
 mod alpha_map;
-mod arithmetic;
+pub(crate) mod arithmetic;
 mod bind;
 mod cover;
 mod cut;
 mod cut_path;
 mod hole;
-mod part;
+pub(crate) mod part;
 mod rays;
 mod scene;
-mod srgb;
+pub(crate) mod srgb;
 #[cfg(test)]
 mod tests;
 

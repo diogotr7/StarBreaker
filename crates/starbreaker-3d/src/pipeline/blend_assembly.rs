@@ -323,12 +323,7 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, h
             IdPropValue::String(palette_id.clone()),
         ));
     }
-    if let Some(glow) = &instance.instance_glow {
-        props.push(("starbreaker_instance_glow".to_string(), IdPropValue::String(glow.clone())));
-        if let Some(rgb) = instance_glow::active_glow(glow) {
-            props.push((instance_glow::RGB_PROPERTY.to_string(), IdPropValue::DoubleArray(rgb.to_vec())));
-        }
-    }
+    props.extend(instance_glow::object_properties(instance.instance_glow.as_deref()));
     props
 }
 
@@ -4655,13 +4650,6 @@ fn create_scene_blend_and_materials(
             package_coll_obj_ptrs.push((*coll_obj_ptr, *empty_ptr));
         }
     }
-    let package_collection_head = package_coll_obj_ptrs.first().map(|entry| entry.0).unwrap_or(0);
-    let package_collection_tail = package_coll_obj_ptrs.last().map(|entry| entry.0).unwrap_or(0);
-    let interior_collection_head = interior_coll_obj_ptrs.first().map(|entry| entry.0).unwrap_or(0);
-    let interior_collection_tail = interior_coll_obj_ptrs.last().map(|entry| entry.0).unwrap_or(0);
-    let package_coll_obj_data_list = linked_collection_object_data(&package_coll_obj_ptrs);
-    let interior_coll_obj_data_list = linked_collection_object_data(&interior_coll_obj_ptrs);
-
     let root_collection_data = build_master_collection(
         0,
         0,
@@ -4669,20 +4657,6 @@ fn create_scene_blend_and_materials(
         package_coll_child_ptr,
     );
     let default_collection_data = build_collection("Collection", 0, 0, 0, 0);
-    let package_collection_data = build_collection(
-        &format!("StarBreaker {package_name}"),
-        package_collection_head,
-        package_collection_tail,
-        interior_coll_child_ptr,
-        interior_coll_child_ptr,
-    );
-    let interior_collection_data = build_collection(
-        &format!("StarBreaker {package_name} Interior"),
-        interior_collection_head,
-        interior_collection_tail,
-        0,
-        0,
-    );
     let default_coll_child_data =
         build_collection_object_linked(default_collection_ptr, 0, package_coll_child_ptr);
     let package_coll_child_data = build_collection_object_linked(
@@ -4917,6 +4891,7 @@ fn create_scene_blend_and_materials(
     }
 
     let mut foreign_meshes = None;
+    let mut projected_decals = None;
     if let Some(package) = &package {
         let mut file = BLEND_MAGIC.to_vec();
         let empties = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)].into_iter();
@@ -4944,21 +4919,57 @@ fn create_scene_blend_and_materials(
             package_root: package_root_ptr,
             meshes: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).map(mesh).collect(),
             items: instance_anchor_entries.iter().filter_map(item).collect(),
+            evaluated: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).filter(|(_, m)| m.needs_blender()).map(|(entry, _)| entry.0).collect(),
         };
         let paints: Vec<_> = std::iter::once(scene_materials.slots()).chain(paint_table.other_paints()).collect();
         let found = scene_materials.find_foreign_hosts(package, mesh_instances_input, &paints, &blocks);
         let count = paints.len();
-        match found.and_then(|found| scene_materials.make_foreign_meshes(&mut ptrs, mesh_instances_input, found, count)) {
-            Ok(meshes) => {
+        let made = found.and_then(|found| {
+            let meshes = scene_materials.make_foreign_meshes(&mut ptrs, mesh_instances_input, &found, count)?;
+            Ok((found, meshes))
+        });
+        match made {
+            Ok((hosts, meshes)) => {
                 if meshes.is_for_every_paint {
                     paint_table.add_hosts(&meshes.objects, mesh_instances_input);
                 }
+                let scene = projected_decals::Scene { package, instances: mesh_instances_input, blocks: &blocks, hosts: &hosts, foreign: &meshes, preparation: decal_receiver::Preparation::new(package.files) };
+                let anchor = |name: &str| parent_empty_ptr_by_name.get(name).copied();
+                match projected_decals::FoundDecals::find(&scene_materials, scene_materials.slots(), &scene, anchor) {
+                    Ok(found) => projected_decals = Some(found.write(&mut ptrs, &mut scene_materials, mesh_instances_input)?),
+                    Err(reason) => log::info!("[blend] the add-on makes the projected decals: {reason}"),
+                }
                 foreign_meshes = Some(meshes);
             }
-            // The root gets no mark of the pass.
+            // The root gets no mark of the pass, and none of the projected decals, which draw on its meshes.
             Err(reason) => log::info!("[blend] the add-on finds the hosts of relief over other objects: {reason}"),
         }
     }
+    for &(object_ptr, is_interior) in projected_decals.iter().flat_map(|decals| &decals.objects) {
+        let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
+        entries.push((ptrs.alloc(), object_ptr));
+    }
+    let package_collection_head = package_coll_obj_ptrs.first().map(|entry| entry.0).unwrap_or(0);
+    let package_collection_tail = package_coll_obj_ptrs.last().map(|entry| entry.0).unwrap_or(0);
+    let interior_collection_head = interior_coll_obj_ptrs.first().map(|entry| entry.0).unwrap_or(0);
+    let interior_collection_tail = interior_coll_obj_ptrs.last().map(|entry| entry.0).unwrap_or(0);
+    let package_coll_obj_data_list = linked_collection_object_data(&package_coll_obj_ptrs);
+    let interior_coll_obj_data_list = linked_collection_object_data(&interior_coll_obj_ptrs);
+
+    let package_collection_data = build_collection(
+        &format!("StarBreaker {package_name}"),
+        package_collection_head,
+        package_collection_tail,
+        interior_coll_child_ptr,
+        interior_coll_child_ptr,
+    );
+    let interior_collection_data = build_collection(
+        &format!("StarBreaker {package_name} Interior"),
+        interior_collection_head,
+        interior_collection_tail,
+        0,
+        0,
+    );
     let mut mesh_blocks = foreign_meshes::MeshBlocks::default();
     let changed_objects = || foreign_meshes.iter().flat_map(|found| &found.objects);
     let mut new_meshes: HashMap<usize, Vec<u64>> = HashMap::new(); // instance -> the address of each mesh
@@ -5007,8 +5018,11 @@ fn create_scene_blend_and_materials(
     if let Some(world) = &world {
         let sampled = glows_sampled
             && !foreign_meshes.as_ref().is_some_and(|found| found.has_new_glow)
+            && !projected_decals.as_ref().is_some_and(|decals| decals.has_new_glow)
             && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
-        root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some()));
+        root_properties.extend(handoff::root_properties(
+            &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
+        ));
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
     root_properties.extend(paint_table.root_properties(&scene_material_order)?);
@@ -5312,6 +5326,7 @@ fn create_scene_blend_and_materials(
         scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
     out.extend_from_slice(&mesh_blocks.blocks);
+    out.extend_from_slice(projected_decals.as_ref().map_or(&[], |decals| &decals.blocks));
     out.extend_from_slice(&fog_volumes.blocks);
     if let Some(holo_volumes) = &holo_volumes {
         out.extend_from_slice(&holo_volumes.blocks);
@@ -5568,7 +5583,11 @@ mod engine_glow_root;
 mod decal_rules;
 mod hand_made;
 mod foreign_hosts;
+mod decal_receiver;
 mod foreign_meshes;
+mod projected_decal_material;
+mod projected_decal_objects;
+mod projected_decals;
 mod material_source;
 mod material_template;
 mod mesh_shape;
@@ -5598,6 +5617,8 @@ mod tests_item_materials;
 mod tests_relief_hosts;
 #[cfg(test)]
 mod tests_foreign_meshes;
+#[cfg(test)]
+mod tests_projected_decals;
 mod object_frame;
 mod blender_matrix;
 mod fog_volumes;

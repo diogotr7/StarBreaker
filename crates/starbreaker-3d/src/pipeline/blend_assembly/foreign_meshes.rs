@@ -60,8 +60,8 @@ impl ObjectMeshes {
 /// One new mesh. The paints that share it can have other materials in its added slots.
 pub(super) struct ForeignMesh {
     /// The mesh of the library, for all but the arrays.
-    stored: Arc<StoredMesh>,
-    mesh: Arc<relief_hosts::Mesh>,
+    pub(super) stored: Arc<StoredMesh>,
+    pub(super) mesh: Arc<relief_hosts::Mesh>,
     /// The numbers of the slots that the pass added.
     added_slots: Vec<i32>,
 }
@@ -78,13 +78,13 @@ pub(super) struct ForeignMeshes {
 impl SceneMaterials {
     /// `paints`: the number of paints that the table has. An error: the add-on must do the pass, also when it opens the file.
     pub(super) fn make_foreign_meshes(
-        &mut self, ptrs: &mut PtrAlloc, instances: &[LinkedMeshInstance], found: ForeignHosts, paints: usize,
+        &mut self, ptrs: &mut PtrAlloc, instances: &[LinkedMeshInstance], found: &ForeignHosts, paints: usize,
     ) -> Result<ForeignMeshes, String> {
         let mut objects: BTreeMap<usize, ObjectMeshes> = BTreeMap::new();
-        self.add_paint(ptrs, instances, &found, 0, &mut objects)?;
+        self.add_paint(ptrs, instances, found, 0, &mut objects)?;
         let mut is_for_every_paint = found.paints.len() == paints;
         for paint in (1..paints).take_while(|_| found.paints.len() == paints) {
-            if let Err(reason) = self.add_paint(ptrs, instances, &found, paint, &mut objects) {
+            if let Err(reason) = self.add_paint(ptrs, instances, found, paint, &mut objects) {
                 log::info!("[blend] at a paint change the add-on binds relief over other objects: {reason}");
                 is_for_every_paint = false;
                 break;
@@ -121,7 +121,7 @@ impl SceneMaterials {
             let is_same = |other: &ForeignMesh| other.added_slots == added_slots && (Arc::ptr_eq(&other.mesh, mesh) || other.mesh == *mesh);
             let place = of_object.meshes.iter().position(is_same).unwrap_or_else(|| {
                 let source = &instances[instance];
-                let stored = found.stored[&(source.mesh_asset.clone(), source.mesh_name.clone())].clone();
+                let stored = found.meshes[&(source.mesh_asset.clone(), source.mesh_name.clone())].1.clone();
                 of_object.meshes.push(ForeignMesh { stored, mesh: mesh.clone(), added_slots });
                 of_object.meshes.len() - 1
             });

@@ -39,6 +39,7 @@ pub(super) fn every_pass() -> Value {
 fn every_pass_with_meshes() -> Value {
     let mut passes = every_pass();
     passes["pom_foreign_hosts"] = json!(1);
+    passes["projected_decals"] = json!(1);
     passes
 }
 

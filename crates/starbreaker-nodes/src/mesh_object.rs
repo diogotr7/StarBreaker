@@ -1,4 +1,6 @@
-//! New mesh objects with one of the add-on's fixed shapes and one material: [`MeshObject`].
+//! New mesh objects with one of the add-on's fixed shapes and one material: [`MeshObject`]. New
+//! objects that show a mesh from elsewhere, or nothing: [`SceneObject`]; [`new_mesh`] is the block
+//! of a mesh for the first.
 //!
 //! `data/mesh_objects.json` has the shapes, and the fields of an object and a mesh that Blender
 //! has just made (`blender_addon/scripts/mesh_object_data.py`). The edges are made here: Blender
@@ -10,7 +12,7 @@ use std::sync::LazyLock;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use starbreaker_blend::dna::layout;
+use starbreaker_blend::dna::{layout, Record};
 use starbreaker_blend::{
     allocate_idprop_blocks, build_attribute, build_attribute_array, write_block, write_idprop_blocks, IdPropValue, PtrAlloc,
     ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT,
@@ -24,6 +26,12 @@ const MESH_OBJECTS_JSON: &str = include_str!("../data/mesh_objects.json");
 const ATTR_TYPE_BOOL: i16 = 0;
 /// `OB_WIRE` in `Object.dt`.
 const DRAW_WIRE: f64 = 2.0;
+/// `OB_EMPTY` in `Object.type`, and `OB_PLAINAXES` and `OB_CUBE` in `Object.empty_drawtype`.
+const EMPTY: f64 = 0.0;
+const DRAW_AXES: f64 = 2.0;
+const DRAW_CUBE: f64 = 5.0;
+/// `Object.ima_ofs` of a new empty. Blender sets it to 0 for every other type, so the stored mesh object has 0.
+const EMPTY_IMAGE_OFFSET: [f32; 2] = [-0.5; 2];
 
 /// `OB_HIDE_*` in `Object.visibility_flag`: the rays that do not see the object.
 pub const HIDE_DIFFUSE: i16 = 1 << 4;
@@ -118,18 +126,63 @@ pub struct MeshObject<'a> {
 impl MeshObject<'_> {
     /// Write the object and the mesh as datablocks. Gives the address of the object.
     pub fn write(self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>) -> u64 {
-        let [object_ptr, mesh_ptr, slots, slot_bits] = std::array::from_fn(|_| ptrs.alloc());
+        let mesh_ptr = ptrs.alloc();
+        let object = SceneObject {
+            name: self.name,
+            shows: Shows::Mesh { ptr: mesh_ptr, slots: 1 },
+            parent: self.parent,
+            location: self.location,
+            rotation: self.rotation,
+            scale: self.scale,
+            hidden_from: self.hidden_from,
+            wire: self.wire,
+            properties: self.properties,
+        };
+        let object_ptr = object.write(ptrs, out);
+        write_mesh(ptrs, out, mesh_ptr, self.name, self.shape.data(), self.vertex_scale, self.material);
+        object_ptr
+    }
+}
+
+/// What an object shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shows {
+    /// The mesh at this address, which has the materials of all its slots.
+    Mesh { ptr: u64, slots: usize },
+    /// An empty: the box from -1 to 1.
+    Cube,
+    /// An empty: its three axes.
+    Axes,
+}
+
+/// One object without its mesh.
+#[derive(Debug, Clone)]
+pub struct SceneObject<'a> {
+    pub name: &'a str,
+    pub shows: Shows,
+    /// The address of the parent.
+    pub parent: u64,
+    pub location: [f32; 3],
+    /// XYZ Euler angles, in radians.
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+    /// `HIDE_*` bits.
+    pub hidden_from: i16,
+    /// Blender draws only the edges in the viewport.
+    pub wire: bool,
+    pub properties: Vec<(String, IdPropValue)>,
+}
+
+impl SceneObject<'_> {
+    /// Write the datablock. Gives its address.
+    pub fn write(self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>) -> u64 {
+        let object_ptr = ptrs.alloc();
         let properties = allocate_idprop_blocks(ptrs, self.properties);
         let mut object = record("Object", &mesh_objects().object);
         object
             .text("id.name", &format!("OB{}", self.name))
             .ptr("id.properties", properties.as_ref().map_or(0, |p| p.root_ptr))
-            .ptr("data", mesh_ptr)
             .ptr("parent", self.parent)
-            .ptr("mat", slots)
-            .ptr("matbits", slot_bits)
-            .i32("totcol", 1)
-            .i32("actcol", 1)
             .floats("loc", &self.location)
             .floats("rot", &self.rotation)
             .floats("size", &self.scale)
@@ -137,16 +190,35 @@ impl MeshObject<'_> {
         if self.wire {
             object.number("dt", DRAW_WIRE);
         }
+        let mut slots = None;
+        match self.shows {
+            Shows::Mesh { ptr, slots: count } => {
+                object.ptr("data", ptr);
+                if count > 0 {
+                    let [materials, links] = std::array::from_fn(|_| ptrs.alloc());
+                    object.ptr("mat", materials).ptr("matbits", links).i32("totcol", count as i32).i32("actcol", 1);
+                    slots = Some((materials, links, count));
+                }
+            }
+            Shows::Cube => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_CUBE).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
+            Shows::Axes => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_AXES).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
+        }
         object.write(out, b"OB\0\0", object_ptr);
         if let Some(properties) = &properties {
             write_idprop_blocks(out, properties);
         }
-        // An empty slot of the object: the mesh has the material.
-        write_block(out, b"DATA", 0, slots, 1, &0u64.to_le_bytes());
-        write_block(out, b"DATA", 0, slot_bits, 1, &[0; 8]);
-        write_mesh(ptrs, out, mesh_ptr, self.name, self.shape.data(), self.vertex_scale, self.material);
+        if let Some((materials, links, count)) = slots {
+            // Empty slots of the object: the mesh has the materials.
+            write_block(out, b"DATA", 0, materials, 1, &vec![0; 8 * count]);
+            write_block(out, b"DATA", 0, links, 1, &vec![0; count.next_multiple_of(8)]);
+        }
         object_ptr
     }
+}
+
+/// The `Mesh` block of a mesh that Blender has just made.
+pub fn new_mesh() -> Record {
+    record("Mesh", &mesh_objects().mesh)
 }
 
 /// One attribute of a mesh, as the file has it.
@@ -177,7 +249,7 @@ fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shap
     attributes.extend(shape.attributes.iter().map(|(name, stored)| stored.attribute(name)));
 
     let [slots, offsets_ptr, attributes_ptr] = std::array::from_fn(|_| ptrs.alloc());
-    let mut mesh = record("Mesh", &mesh_objects().mesh);
+    let mut mesh = new_mesh();
     mesh.text("id.name", &format!("ME{name}"))
         .ptr("mat", slots)
         .i16("totcol", 1)
@@ -304,6 +376,34 @@ mod tests {
         let (edges, corner_edges) = edges(&[vec![0, 1, 2], vec![0, 2, 3]]);
         assert_eq!(edges, [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3]]);
         assert_eq!(corner_edges, [0, 3, 1, 1, 4, 2]);
+    }
+
+    #[test]
+    fn an_empty_shows_a_box_and_an_object_shows_a_mesh_from_elsewhere() {
+        let write = |shows: Shows| {
+            let object = SceneObject {
+                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], hidden_from: 0,
+                wire: false, properties: Vec::new(),
+            };
+            let mut out = BLEND_MAGIC.to_vec();
+            object.write(&mut PtrAlloc::new(0x1000), &mut out);
+            BlendFile::parse(&out).unwrap()
+        };
+        let at = |field: &str| layout("Object").offset(field);
+        let numbers = |file: &BlendFile| {
+            let object = file.ids(b"OB").next().unwrap();
+            (ptr_at(object.data, at("data")), object.data[at("type")], object.data[at("empty_drawtype")], i32_at(object.data, at("totcol")))
+        };
+        assert_eq!(numbers(&write(Shows::Cube)), (0, 0, 5, 0));
+        assert_eq!(numbers(&write(Shows::Axes)), (0, 0, 2, 0));
+        let file = write(Shows::Mesh { ptr: 0x99, slots: 9 });
+        assert_eq!(numbers(&file), (0x99, 1, 2, 9));
+        let object = file.ids(b"OB").next().unwrap();
+        assert_eq!(file.ptr_array(ptr_at(object.data, at("mat"))), [0; 9]);
+        assert!(file.block(ptr_at(object.data, at("matbits"))).unwrap().data.len() >= 9);
+        let image_offset = |file: &BlendFile| [0, 4].map(|i| f32_at(file.ids(b"OB").next().unwrap().data, at("ima_ofs") + i));
+        assert_eq!([Shows::Cube, Shows::Axes].map(|shows| image_offset(&write(shows))), [[-0.5; 2]; 2], "as Blender makes an empty");
+        assert_eq!(image_offset(&file), [0.0; 2], "as Blender makes a mesh object");
     }
 
     #[test]

@@ -7,6 +7,7 @@ use starbreaker_nodes::to_python_json;
 
 use super::fog_volumes::FogVolumes;
 use super::holo_volumes::HoloVolumes;
+use super::projected_decal_objects::ProjectedDecals;
 use super::scene_materials::SceneMaterials;
 use super::scene_world::SceneWorld;
 use super::skin_media::SkinMedia;
@@ -14,6 +15,7 @@ use super::skin_media::SkinMedia;
 const READY_SCHEMA: u32 = 1;
 /// The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on).
 const POM_FOREIGN_HOSTS: (&str, u32) = ("pom_foreign_hosts", 1);
+const PROJECTED_DECALS: (&str, u32) = ("projected_decals", 1);
 const HOLO_VOLUMES: (&str, u32) = ("holo_volumes", 1);
 const FOG_VOLUMES: (&str, u32) = ("fog_volumes", 1);
 /// In the Realistic mode there is no probe box. `game_match.rs` has the materials of the other mode.
@@ -28,16 +30,17 @@ const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 /// holograms, `skin_media` has no mark when the add-on makes one of its media, and `world` none
 /// when the add-on makes the skybox. `glows_sampled`: each glow has its emission sampling, the last
 /// part of the Game match pass for the Realistic mode. `foreign_hosts_bound`: the relief decals over other
-/// objects have their hosts. The caller does not call it for a package
+/// objects have their hosts. `decals`: `None` when the add-on makes the projected decals. The caller does not call it for a package
 /// whose files cannot be read: the add-on opens a file with no mark as an old one.
 pub(super) fn root_properties(
     materials: &SceneMaterials, fog: &FogVolumes, holo: Option<&HoloVolumes>, skin_media: &SkinMedia, world: &SceneWorld,
-    glows_sampled: bool, foreign_hosts_bound: bool,
+    glows_sampled: bool, foreign_hosts_bound: bool, decals: Option<&ProjectedDecals>,
 ) -> Vec<(String, IdPropValue)> {
     let cards = holo.map_or(0, |holo| holo.objects.len());
     let has_materials = !materials.is_empty() || cards > 0;
     let passes = [
         foreign_hosts_bound.then_some(POM_FOREIGN_HOSTS),
+        decals.map(|_| PROJECTED_DECALS),
         Some(ENVIRONMENT_PROBES),
         Some(FOG_VOLUMES),
         holo.map(|_| HOLO_VOLUMES),
@@ -57,6 +60,9 @@ pub(super) fn root_properties(
     }
     if let Some(report) = &fog.report {
         properties.push(("starbreaker_fog_volume_report".to_string(), IdPropValue::String(report.clone())));
+    }
+    if let Some(report) = decals.and_then(|decals| decals.report.as_ref()) {
+        properties.push(("starbreaker_projector_report".to_string(), IdPropValue::String(report.clone())));
     }
     properties.extend(materials.scope_properties());
     properties

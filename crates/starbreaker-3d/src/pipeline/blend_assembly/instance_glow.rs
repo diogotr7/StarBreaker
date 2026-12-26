@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
+use starbreaker_blend::IdPropValue;
 
 type Rgb = [f64; 3];
 
@@ -77,6 +78,13 @@ pub(super) fn linked_instance_glows(scene: &Value) -> HashMap<(usize, String), S
 
 /// The object property with the glow of the active light state, for the materials.
 pub(super) const RGB_PROPERTY: &str = "starbreaker_instance_glow_rgb";
+
+/// The object properties of an instance with this glow (`starbreaker_instance_glow` JSON text).
+pub(super) fn object_properties(glow: Option<&str>) -> Vec<(String, IdPropValue)> {
+    let Some(glow) = glow else { return Vec::new() };
+    let rgb = active_glow(glow).map(|rgb| (RGB_PROPERTY.to_string(), IdPropValue::DoubleArray(rgb.to_vec())));
+    std::iter::once(("starbreaker_instance_glow".to_string(), IdPropValue::String(glow.to_string()))).chain(rgb).collect()
+}
 
 /// The `active` glow of a `starbreaker_instance_glow` JSON text (`instance_glow_rgb` in the
 /// add-on's `runtime/instance_glow.py`).

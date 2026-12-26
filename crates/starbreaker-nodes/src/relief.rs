@@ -17,7 +17,7 @@ use crate::group_copy::{named_input, Fed, GroupCopy};
 use crate::layout::arrange;
 use crate::library::Library;
 
-const SURFACE_GROUP_PREFIX: &str = "SB To Principled ";
+pub(crate) const SURFACE_GROUP_PREFIX: &str = "SB To Principled ";
 const OUTPUT: &str = "ShaderNodeOutputMaterial";
 const EDGE_GROUP: &str = "StarBreaker Runtime Decal Card Edge";
 const EDGE_LABEL: &str = "StarBreaker Decal Card Edge";

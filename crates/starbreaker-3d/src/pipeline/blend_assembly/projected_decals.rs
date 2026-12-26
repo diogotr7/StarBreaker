@@ -1,0 +1,342 @@
+//! The projected decals of `scene.blend`: [`FoundDecals::find`], the port of the add-on's
+//! `importer/projected_decals.py`, which has the rules and their reasons.
+//!
+//! Each `interiors[].projectors[]` record of `scene.json` is a box that paints a decal on what is
+//! inside it. The box becomes an empty. Each object that it reaches gets a decal mesh: the faces in
+//! the box, just above the object, with a copy of its material that has the decal in it. The
+//! geometry is `starbreaker_blend::projected_decals`, the nodes are `projector.rs` in
+//! `starbreaker-nodes`, the decal is `projected_decal_material.rs`, and
+//! `projected_decal_objects.rs` writes the datablocks.
+//!
+//! The add-on reads each object after its modifiers, also those that it gives the object itself
+//! (`decal_receiver.rs`). An object in a box with a modifier that this module does not know is an error. So is a slot whose material the add-on
+//! makes. An error is the reason why the add-on must do the pass, and then the file has nothing of it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use rayon::prelude::*;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use starbreaker_blend::blender_matrix::Mat4;
+use starbreaker_blend::mesh_file::StoredMesh;
+use starbreaker_blend::projected_decals::{
+    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Modifiers, Reach, Receiver,
+};
+use starbreaker_blend::relief_hosts::Mesh;
+use starbreaker_nodes::TakesProjectors;
+
+use super::decal_receiver::{modifiers, Preparation};
+use super::foreign_hosts::{ForeignHosts, ObjectBlocks};
+use super::foreign_meshes::ForeignMeshes;
+use super::holo_volumes::free_name;
+use super::package_files::Package;
+use super::projected_decal_material::{decal_material, Decal};
+use super::scene_materials::{PaintedSlots, SceneMaterials, Unbound};
+use super::{interior_parent_empty_name, LinkedMeshInstance, DECAL_OFFSET_GROUP_NAME};
+
+/// The most projectors in one decal material (`PROJECTOR_COMPOSE_LIMIT`).
+const COMPOSE_LIMIT: usize = 16;
+/// The height of a decal above what is under it, in metres (`PROJECTOR_DECAL_LIFT`).
+const LIFT: f64 = 0.001;
+/// What each drawn decal assumes, and what one assumes whose box overlaps another.
+const OPACITY_ASSUMED: &str = "projector_instance_opacity_assumed";
+const ORDER_ASSUMED: &str = "projector_draw_order_assumed";
+
+#[derive(Deserialize)]
+struct Interior {
+    #[serde(default)]
+    name: String,
+    parent_entity_name: Option<String>,
+    projectors: Option<Vec<Record>>,
+}
+
+#[derive(Deserialize)]
+struct Record {
+    source_soc: String,
+    source_chunk_id: i64,
+    source_to_container_transform: Option<Frame>,
+    projection_box: Option<ProjectionBox>,
+    material_sidecar: Option<String>,
+    #[serde(default)]
+    refusals: Vec<String>,
+    authored: Authored,
+}
+
+#[derive(Deserialize)]
+struct Authored {
+    record_offset: i64,
+    position: [f64; 3],
+    rotation_xyzw: [f64; 4],
+    material_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProjectionBox {
+    half_extent: f64,
+    #[serde(default)]
+    evidence: String,
+}
+
+/// One projector of the scene.
+pub(super) struct Projector {
+    pub(super) key: String,
+    /// The name of its empty, the address of the parent, and its matrix below that one.
+    pub(super) name: String,
+    pub(super) anchor: u64,
+    pub(super) local: Mat4,
+    /// The size of its box is known.
+    pub(super) has_box: bool,
+    /// The box in the world.
+    pub(super) world: Frame,
+    /// Where it comes from, and what the exporter could not prove.
+    pub(super) source: Value,
+    pub(super) source_refusals: Vec<String>,
+    /// The decal, or why it is not drawn.
+    pub(super) decal: Result<Decal, Vec<String>>,
+    pub(super) assumptions: BTreeSet<&'static str>,
+    /// The projectors in its material, this one last.
+    pub(super) chain: Vec<usize>,
+    /// 1: it draws on the object itself.
+    depth: u32,
+    pub(super) notes: Vec<Value>,
+    /// Object -> its materials that it draws on.
+    pub(super) receivers: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// One decal mesh.
+pub(super) struct Piece {
+    pub(super) projector: usize,
+    pub(super) instance: usize,
+    /// The address of the object that it is on.
+    pub(super) object: u64,
+    pub(super) source: Arc<StoredMesh>,
+    pub(super) cut: Cut,
+    /// The material of the object for each slot of the mesh.
+    pub(super) materials: Vec<String>,
+}
+
+/// The projected decals of the scene in one paint.
+pub(super) struct FoundDecals {
+    pub(super) projectors: Vec<Projector>,
+    pub(super) pieces: Vec<Piece>,
+}
+
+/// The scene that the projectors draw on: the result of the relief pass over other objects.
+pub(super) struct Scene<'a> {
+    pub(super) package: &'a Package<'a>,
+    pub(super) instances: &'a [LinkedMeshInstance],
+    pub(super) blocks: &'a ObjectBlocks,
+    pub(super) hosts: &'a ForeignHosts,
+    pub(super) foreign: &'a ForeignMeshes,
+    pub(super) preparation: Preparation<'a>,
+}
+
+/// What the projectors do to one object.
+#[derive(Default)]
+struct OnObject {
+    /// The projectors that reach it.
+    reaching: Vec<usize>,
+    /// Its materials that take no decal.
+    notes: Vec<Value>,
+    pieces: Vec<Piece>,
+}
+
+impl FoundDecals {
+    /// `slots`: the materials of the paint. `anchor` gives the address of the interior's empty by its name.
+    pub(super) fn find(materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, anchor: impl Fn(&str) -> Option<u64>) -> Result<Self, String> {
+        let mut projectors = read_projectors(scene, anchor)?;
+        let drawn: Vec<usize> = (0..projectors.len()).filter(|&index| projectors[index].decal.is_ok()).collect();
+        let boxes: Vec<Frame> = drawn.iter().map(|&index| projectors[index].world).collect();
+        let lower = lower_overlaps(&boxes);
+        let overlapping: HashSet<usize> = lower.iter().enumerate().filter(|(_, below)| !below.is_empty()).flat_map(|(own, below)| below.iter().copied().chain([own])).collect();
+        for (place, layer) in decal_layers(&lower, COMPOSE_LIMIT).into_iter().enumerate() {
+            let projector = &mut projectors[drawn[place]];
+            projector.assumptions.insert(OPACITY_ASSUMED);
+            if overlapping.contains(&place) {
+                projector.assumptions.insert(ORDER_ASSUMED);
+            }
+            projector.chain = layer.chain.iter().map(|&place| drawn[place]).collect();
+            projector.depth = layer.depth;
+            if layer.dropped > 0 {
+                projector.notes.push(json!({"reason": "projector_overlap_compose_limit", "dropped": layer.dropped.to_string()}));
+            }
+        }
+
+        let boxes: Vec<(usize, Reach)> = drawn.iter().zip(&boxes).map(|(&index, world)| (index, Reach::new(world))).collect();
+        let added: HashMap<usize, _> = scene.foreign.objects.iter().filter_map(|object| Some((object.instance, object.exported()?))).collect();
+        let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
+            let source = &scene.instances[instance];
+            let (mesh, stored, added) = match added.get(&instance) {
+                Some((new, added)) => (&new.mesh, &new.stored, *added),
+                None => {
+                    let (mesh, stored) = &scene.hosts.meshes[&(source.mesh_asset.clone(), source.mesh_name.clone())];
+                    (mesh, stored, &[][..])
+                }
+            };
+            let sidecar = slots.looks.get(&instance).and_then(|(sidecar, _)| sidecar.as_deref());
+            let all_slots = || Ok((slots_of(materials, slots, source, instance, added)?, sidecar));
+            on_object(materials, &projectors, &boxes, scene, (object, instance), (mesh, stored), all_slots).map_err(|error| format!("{}: {error}", source.name))
+        });
+        let on_objects = on_objects.collect::<Result<Vec<_>, String>>()?;
+        let mut pieces = Vec::new();
+        for on_object in on_objects {
+            for note in &on_object.notes {
+                for &reaching in &on_object.reaching {
+                    let notes = &mut projectors[reaching].notes;
+                    if !notes.contains(note) {
+                        notes.push(note.clone());
+                    }
+                }
+            }
+            for piece in on_object.pieces {
+                let receivers = &mut projectors[piece.projector].receivers;
+                receivers.entry(scene.instances[piece.instance].name.clone()).or_default().extend(piece.materials.iter().cloned());
+                pieces.push(piece);
+            }
+        }
+        Ok(Self { projectors, pieces })
+    }
+}
+
+/// The projectors in the order of the scene.
+fn read_projectors(scene: &Scene, anchor: impl Fn(&str) -> Option<u64>) -> Result<Vec<Projector>, String> {
+    let Some(interiors) = scene.package.scene.get("interiors") else { return Ok(Vec::new()) };
+    let interiors = Vec::<Interior>::deserialize(interiors).map_err(|error| format!("the projectors of scene.json: {error}"))?;
+    let (mut projectors, mut names) = (Vec::new(), HashSet::new());
+    // Many projectors have the same material.
+    let mut decals: HashMap<String, Result<Decal, Vec<String>>> = HashMap::new();
+    for (index, interior) in interiors.iter().enumerate() {
+        let records = interior.projectors.as_deref().unwrap_or_default();
+        if records.is_empty() {
+            continue;
+        }
+        let Some(anchor) = anchor(&interior_parent_empty_name(&interior.name, interior.parent_entity_name.as_deref(), Some(index))) else {
+            log::warn!("[blend] interior {index} ({}) has no empty: its {} projectors are not drawn", interior.name, records.len());
+            continue;
+        };
+        let world = scene.hosts.worlds.get(&anchor).ok_or("the empty of an interior is not in the scene")?;
+        for record in records {
+            let transform = record.source_to_container_transform.as_ref();
+            let half_extent = record.projection_box.as_ref().filter(|_| transform.is_some()).map(|cube| cube.half_extent);
+            let local = local_matrix(&container_frame(record.authored.position, record.authored.rotation_xyzw, half_extent, transform));
+            let stem = Path::new(&record.source_soc).file_stem().map_or("".into(), |stem| stem.to_string_lossy());
+            let name = format!("projector_{stem}_c{}_o{}", record.source_chunk_id, record.authored.record_offset);
+            projectors.push(Projector {
+                key: format!("{index}.{:08x}.{}.{}", crc32fast::hash(record.source_soc.as_bytes()), record.source_chunk_id, record.authored.record_offset),
+                name: free_name(&mut names, &name),
+                anchor,
+                has_box: half_extent.is_some(),
+                world: frame_of(&matrix_times(world, &local)),
+                local,
+                source: record.source(),
+                source_refusals: record.refusals.clone(),
+                decal: record.decal(|path| decals.entry(path.to_string()).or_insert_with(|| decal_material(scene.package, path)).clone()),
+                assumptions: BTreeSet::new(),
+                chain: Vec::new(),
+                depth: 0,
+                notes: Vec::new(),
+                receivers: BTreeMap::new(),
+            });
+        }
+    }
+    Ok(projectors)
+}
+
+impl Record {
+    fn source(&self) -> Value {
+        json!({
+            "source_soc": self.source_soc,
+            "source_chunk_id": self.source_chunk_id,
+            "record_offset": self.authored.record_offset,
+            "material_path": self.authored.material_path,
+            "material_sidecar": self.material_sidecar,
+            "projection_box": self.projection_box.as_ref().map(|cube| json!({"half_extent": cube.half_extent, "evidence": cube.evidence})),
+        })
+    }
+
+    /// The decal, or why it is not drawn. `read`: the decal of a sidecar.
+    fn decal(&self, read: impl FnOnce(&str) -> Result<Decal, Vec<String>>) -> Result<Decal, Vec<String>> {
+        let refused = |reason: &str| Err(vec![reason.to_string()]);
+        let Some(sidecar) = &self.material_sidecar else { return refused("projector_material_sidecar_missing") };
+        if self.projection_box.is_none() {
+            return refused("projector_box_unproved");
+        }
+        if self.source_to_container_transform.is_none() {
+            return refused("projector_transform_missing");
+        }
+        read(sidecar)
+    }
+}
+
+/// The material of each slot of an object in the scene. `added`: those of the slots that the relief
+/// pass over other objects added.
+fn slots_of(
+    materials: &SceneMaterials, slots: &PaintedSlots, instance: &LinkedMeshInstance, index: usize, added: &[Option<String>],
+) -> Result<Vec<Option<String>>, String> {
+    let own = instance.material_slots.iter().enumerate().map(|(slot, placeholder)| {
+        let place = (index, slot);
+        // The decal over another object has its host now.
+        let is_unbound = slots.unbound.get(&place).is_some_and(|unbound| *unbound != Unbound::OtherObject);
+        match slots.names.get(&place).filter(|name| materials.materials.contains_key(*name)) {
+            Some(name) if !is_unbound => Ok(Some(name.clone())),
+            _ => Err(format!("the add-on makes the material of slot {}", placeholder.name)),
+        }
+    });
+    own.chain(added.iter().map(|name| Ok(name.clone()))).collect()
+}
+
+/// `boxes`: the projectors that draw. `slots`: the material of each slot, and the sidecar.
+fn on_object<'s>(
+    materials: &SceneMaterials, projectors: &[Projector], boxes: &[(usize, Reach)], scene: &Scene, (object, instance): (u64, usize),
+    (mesh, stored): (&Arc<Mesh>, &Arc<StoredMesh>), slots: impl Fn() -> Result<(Vec<Option<String>>, Option<&'s str>), String>,
+) -> Result<OnObject, String> {
+    let world = &scene.hosts.worlds[&object];
+    let displace = scene.blocks.meshes[&object].1.map(|strength| Displace {
+        strength,
+        group: stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32),
+    });
+    let is_near = |bounds: Option<_>| bounds.is_some_and(|bounds| boxes.iter().any(|(_, cube)| cube.touches(bounds)));
+    // Most objects are in no box, and then their materials do not matter. Any slot can be a pane.
+    let any_slot = Modifiers { removed: Vec::new(), panes: vec![0], displace };
+    if !is_near(safe_bounds(mesh, world, &any_slot)) {
+        return Ok(OnObject::default());
+    }
+    if scene.blocks.evaluated.contains(&object) {
+        return Err("a projected decal reaches it, and only Blender can apply its modifiers".into());
+    }
+    let (slots, sidecar) = slots()?;
+    let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
+    let mesh = scene.preparation.mesh(mesh, sidecar)?;
+    let receiver = Receiver::new(mesh, stored.face_names(), world, &modifiers(&of_slots, displace))?;
+    let Some(bounds) = receiver.bounds() else { return Ok(OnObject::default()) };
+    let reaching: Vec<usize> = boxes.iter().filter(|(_, cube)| cube.touches(bounds)).map(|(index, _)| *index).collect();
+    let mut made = OnObject { reaching, ..OnObject::default() };
+    if made.reaching.is_empty() {
+        return Ok(made);
+    }
+    let mut allowed = Vec::new();
+    for (slot, name) in slots.iter().enumerate() {
+        let Some(name) = name else { continue };
+        let reason = match materials.library.takes_projectors(&materials.materials[name].tree) {
+            TakesProjectors::Yes => {
+                allowed.push(slot as u32);
+                continue;
+            }
+            TakesProjectors::HandPort => "projector_receiver_hand_port",
+            TakesProjectors::Forward => "projector_receiver_forward",
+        };
+        made.notes.push(json!({"reason": reason, "material": name}));
+    }
+    if allowed.is_empty() {
+        return Ok(made);
+    }
+    for &projector in &made.reaching {
+        let Projector { world, depth, .. } = &projectors[projector];
+        let Some(cut) = receiver.cut(world, &allowed, f64::from(*depth) * LIFT)? else { continue };
+        let materials = cut.slots.iter().map(|&slot| slots[slot as usize].clone().expect("a slot that takes a decal has a material")).collect();
+        made.pieces.push(Piece { projector, instance, object, source: stored.clone(), cut, materials });
+    }
+    Ok(made)
+}

@@ -125,6 +125,11 @@ impl NodeGroup {
     }
 
     /// The custom properties of the group's datablock.
+    pub fn properties(&self) -> &[(String, IdPropValue)] {
+        self.properties.values()
+    }
+
+    /// Replace the custom properties.
     pub fn set_properties(&mut self, ptrs: &mut PtrAlloc, properties: Vec<(String, IdPropValue)>) {
         self.properties = Properties::new(ptrs, properties);
     }

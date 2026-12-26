@@ -1,0 +1,182 @@
+//! Tests of the projected decals of `scene.blend` (`projected_decals`, `projected_decal_objects`): the
+//! empty, the decal mesh, its object and its material, read back from the bytes of the file.
+
+use serde_json::{json, Value};
+use starbreaker_blend::dna::layout;
+use starbreaker_blend::mesh_file::StoredMesh;
+use starbreaker_blend::reader::{f32_at, i16_at, ptr_at, Block, BlendFile};
+
+use super::tests_scene_materials::{file, finished, instance, package_files, record, slot, text_with, GRAPH};
+use super::tests_scene_state::passes;
+use super::*;
+use crate::types::SubMesh;
+
+const HULL: &str = "Data/Objects/hull.blend";
+const DECAL_SIDECAR: &str = "Data/Materials/scratch.materials.json";
+
+fn projector(offset: u32, half_extent: Value) -> Value {
+    json!({
+        "source_soc": "ship/cabin.soc", "source_chunk_id": 3, "source_to_container_transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        "projection_box": {"half_extent": half_extent, "evidence": "direct"}, "material_sidecar": DECAL_SIDECAR, "refusals": ["projector_draw_order_unproved"],
+        "authored": {"record_offset": offset, "position": [0.0, 0.0, 0.0], "rotation_xyzw": [0.0, 0.0, 0.0, 1.0], "material_path": "scratch"},
+    })
+}
+
+fn decal_record() -> Value {
+    json!({
+        "index": 0, "shader": "Decal", "shader_family": "Decal",
+        "authored_attributes": [
+            {"name": "StringGenMask", "value": ""}, {"name": "Diffuse", "value": "1,1,1"}, {"name": "Specular", "value": "0.04"},
+            {"name": "Opacity", "value": "1"}, {"name": "Shininess", "value": "255"}],
+        "declared_param_defaults": {
+            "AlphaFalloff": [4.0], "AngleFadeThreshold": [0.5], "ColorBlendFactor": [1.0], "NormalBlendFactor": [1.0], "GlossySpecularBlendFactor": [1.0],
+            "AlbedoBlendMode": [0.0], "NormalBlendMode": [0.0], "SpecGlossBlendMode": [0.0], "ObjectTypeCullMask": [0.0], "IndoorCull": [0.0]},
+        "texture_slots": [{"role": "base_color", "export_path": "Data/Colour.png"}],
+    })
+}
+
+/// A room with one square hull of this record, 3 m wide around the point of the projectors.
+fn room(hull: Value, projectors: Vec<Value>, has_normals: bool) -> Vec<u8> {
+    let mut mesh = Mesh::empty();
+    mesh.positions = vec![[-1.5, -1.5, 0.0], [1.5, -1.5, 0.0], [1.5, 1.5, 0.0], [-1.5, 1.5, 0.0]];
+    mesh.normals = has_normals.then(|| vec![[0.0, 0.0, 1.0]; 4]);
+    mesh.indices = vec![0, 1, 2, 0, 2, 3];
+    mesh.uvs = Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    mesh.submeshes = vec![SubMesh {
+        zone: None, material_name: Some("own".into()), material_id: 0, source_material_id: None, first_index: 0, num_indices: 6,
+        first_vertex: 0, num_vertices: 4, node_parent_index: 0,
+    }];
+    let mut files = package_files(GRAPH, vec![hull]);
+    let scene = json!({"root_entity": {"palette_id": null}, "interiors": [{"name": "cabin", "parent_entity_name": null, "projectors": projectors}]});
+    files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
+    files.extend([
+        file("Packages/Seat/scene.json", scene.to_string()),
+        file(DECAL_SIDECAR, json!({"submaterials": [decal_record()]}).to_string()),
+        file(HULL, mesh_to_blend("Hull", &mesh, &None, None, None, &[], &[]).unwrap()),
+    ]);
+    let hull = LinkedMeshInstance {
+        name: "Hull".into(), source_object_name: "Hull".into(), mesh_name: "Hull".into(), mesh_asset: HULL.into(), blend_path: format!("//../../{HULL}"),
+        parent_empty_name: Some("interior_cabin_000".into()), is_interior: true, instance_glow: Some(r#"{"active": [1.0, 0.5, 0.0]}"#.into()),
+        ..instance(vec![slot("hull", 1)])
+    };
+    let refs = if has_normals { HashSet::from([(HULL.to_ascii_lowercase(), "Hull".to_string())]) } else { HashSet::new() };
+    create_scene_blend_package_with_instances_and_decal_offsets(
+        "Seat", "Seat", &[hull], &[], &HashMap::new(), &HashSet::new(), &refs, LARGE_HULL_DECAL_LIFT, None,
+        Some(&package_files::PackageFiles::new(&files, None, None, None)),
+    )
+    .unwrap()
+}
+
+fn object<'a>(blend: &'a BlendFile, name: &str) -> Block<'a> {
+    let names: Vec<_> = blend.ids(b"OB").map(|object| object.id_name().to_string()).collect();
+    blend.ids(b"OB").find(|object| object.id_name() == name).unwrap_or_else(|| panic!("no {name} in {names:?}"))
+}
+
+fn at(field: &str) -> usize {
+    layout("Object").offset(field)
+}
+
+fn report(bytes: &[u8]) -> Value {
+    serde_json::from_str(&text_with(bytes, "\"compatibility_rule\"").expect("a report")).unwrap()
+}
+
+#[test]
+fn a_projector_draws_on_a_decal_mesh_just_above_the_object() {
+    let bytes = room(record("hull", 1), vec![projector(16, json!(1.0))], true);
+    assert_eq!(passes(&bytes)["projected_decals"], 1);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let empty = object(&blend, "projector_cabin_c3_o16");
+    assert_eq!((empty.data[at("type")], empty.data[at("empty_drawtype")]), (0, 5));
+    assert_eq!(blend.block(ptr_at(empty.data, at("parent"))).unwrap().id_name(), "interior_cabin_000");
+
+    let hull = object(&blend, "Hull");
+    let decal = object(&blend, "decal projector_cabin_c3_o16 Hull");
+    assert_eq!(ptr_at(decal.data, at("parent")), hull.old_ptr);
+    assert_eq!(i16_at(decal.data, at("restrictflag")), 256, "the hull casts the shadow");
+    let mesh = blend.block(ptr_at(decal.data, at("data"))).unwrap();
+    let stored = StoredMesh::read(&blend, mesh.id_name()).unwrap();
+    assert_eq!(stored.materials, [Some("seat:hull + projector_cabin_c3_o16".to_string())]);
+    let positions = &stored.mesh.arrays.positions;
+    assert!(positions.len() >= 4, "{positions:?}");
+    assert!(positions.iter().all(|[x, y, z]| x.abs() < 1.0001 && y.abs() < 1.0001 && (z - 0.001).abs() < 1e-6), "in the box, 1 mm up: {positions:?}");
+    assert!(stored.mesh.corner_layer("UVMap").is_some() && stored.mesh.corner_layer("custom_normal").is_some());
+    let active = blend.block(ptr_at(mesh.data, layout("Mesh").offset("active_uv_map_attribute"))).unwrap();
+    assert_eq!(active.data, b"UVMap\0");
+
+    // Both lists of the interior collection have an entry for the two new objects.
+    let interior = blend.ids(b"GR").find(|group| group.id_name().ends_with("Interior")).unwrap();
+    let members: Vec<u64> = blend
+        .list(interior.data, layout("Collection").offset("gobject"))
+        .iter()
+        .map(|entry| ptr_at(entry.data, layout("CollectionObject").offset("ob")))
+        .collect();
+    assert!(members.contains(&empty.old_ptr) && members.contains(&decal.old_ptr));
+
+    let report = report(&bytes);
+    assert_eq!((&report["projectors"], &report["compatibility_rule"], &report["decal_meshes"], &report["refused"]), (&json!(1), &json!(1), &json!(1), &json!(0)));
+    assert_eq!(report["channel_refusals"], json!({"projector_gloss_slot_empty": 1}));
+    let receivers: Value = serde_json::from_str(&text_with(&bytes, "\"object\"").unwrap()).unwrap();
+    assert_eq!(receivers, json!([{"object": "Hull", "materials": ["seat:hull"]}]));
+}
+
+/// The add-on does not keep a copy as a finished material of the exporter.
+#[test]
+fn a_decal_material_has_no_mark_of_the_exporter() {
+    let marks = |projectors: Vec<Value>| {
+        let bytes = room(record("hull", 1), projectors, true);
+        let blend = BlendFile::parse(&bytes).unwrap();
+        let marks = blend.blocks().filter(|block| block.data == b"exporter:1\0").count();
+        (finished(&bytes).len(), marks)
+    };
+    assert_eq!(marks(Vec::new()), (1, 1));
+    assert_eq!(marks(vec![projector(16, json!(1.0))]), (2, 1));
+}
+
+/// The later decal is above the earlier one, and has it in its material.
+#[test]
+fn overlapping_projectors_draw_one_above_the_other() {
+    let bytes = room(record("hull", 1), vec![projector(16, json!(1.0)), projector(48, json!(0.5))], true);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let height = |name: &str| {
+        let mesh = blend.block(ptr_at(object(&blend, name).data, at("data"))).unwrap();
+        StoredMesh::read(&blend, mesh.id_name()).unwrap().mesh.arrays.positions[0][2]
+    };
+    let heights = [height("decal projector_cabin_c3_o16 Hull"), height("decal projector_cabin_c3_o48 Hull")];
+    assert!((heights[0] - 0.001).abs() < 1e-6 && (heights[1] - 0.002).abs() < 1e-6, "{heights:?}");
+    assert_eq!(report(&bytes)["assumed"], json!({"projector_draw_order_assumed": 2, "projector_instance_opacity_assumed": 2}));
+}
+
+#[test]
+fn a_projector_with_no_proved_box_is_only_an_empty() {
+    let mut unproved = projector(16, json!(1.0));
+    unproved["projection_box"] = Value::Null;
+    let bytes = room(record("hull", 1), vec![unproved], true);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let empty = object(&blend, "projector_cabin_c3_o16");
+    assert_eq!((empty.data[at("empty_drawtype")], f32_at(empty.data, at("size"))), (2, 1.0));
+    assert!(!blend.ids(b"OB").any(|object| object.id_name().starts_with("decal ")));
+    assert_eq!(report(&bytes)["refusals"], json!({"projector_box_unproved": 1}));
+    assert_eq!(passes(&bytes)["projected_decals"], 1);
+}
+
+/// The file then has nothing of the pass, and no mark: the add-on does all of it.
+#[test]
+fn what_only_the_add_on_can_do_leaves_the_pass_to_it() {
+    let mut open = record("hull", 1);
+    open["record_key"] = json!("");
+    for (what, bytes) in [
+        ("the add-on makes the material", room(open, vec![projector(16, json!(1.0))], true)),
+        ("other modifiers make the normals", room(record("hull", 1), vec![projector(16, json!(1.0))], false)),
+    ] {
+        let blend = BlendFile::parse(&bytes).unwrap();
+        assert!(!blend.ids(b"OB").any(|object| object.id_name().contains("projector_")), "{what}");
+        assert_eq!(passes(&bytes).get("projected_decals"), None, "{what}");
+        assert_eq!(text_with(&bytes, "\"compatibility_rule\""), None, "{what}");
+    }
+    // Out of the box, neither of them matters.
+    let far = |mut projector: Value| {
+        projector["authored"]["position"] = json!([50.0, 0.0, 0.0]);
+        projector
+    };
+    assert_eq!(passes(&room(record("hull", 1), vec![far(projector(16, json!(1.0)))], false))["projected_decals"], 1);
+}

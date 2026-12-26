@@ -4,7 +4,8 @@
 //! changed copy of it into another file, as `Mesh.copy()` of a linked mesh does: the settings of the
 //! datablock, the vertex groups, the materials and the custom properties stay. The caller gives the
 //! addresses of the materials ([`StoredMesh::materials`] has their names) and the custom properties
-//! ([`StoredMesh::int_properties`]).
+//! ([`StoredMesh::int_properties`]). [`StoredMesh::new_like`] is a new datablock for a mesh that was
+//! cut from another one.
 //!
 //! It knows the attributes that the exporter writes. Another one is an error, never left out.
 
@@ -49,6 +50,8 @@ pub struct StoredMesh {
     block: Vec<u8>,
     active_uv: Option<String>,
     default_uv: Option<String>,
+    active_color: Option<String>,
+    default_color: Option<String>,
 }
 
 fn rows<const N: usize, const W: usize, T: Copy + Default>(data: &[u8], read: fn([u8; N]) -> T) -> Vec<[T; W]> {
@@ -117,6 +120,8 @@ impl StoredMesh {
             block: data.to_vec(),
             active_uv: text(ptr_at(data, field("active_uv_map_attribute"))),
             default_uv: text(ptr_at(data, field("default_uv_map_attribute"))),
+            active_color: text(ptr_at(data, field("active_color_attribute"))),
+            default_color: text(ptr_at(data, field("default_color_attribute"))),
         };
         let slots = usize::try_from(i16_at(data, field("totcol"))).map_err(|_| "a negative number of slots")?;
         let pointers = file.ptr_array(ptr_at(data, field("mat")));
@@ -177,6 +182,40 @@ impl StoredMesh {
         Ok(stored)
     }
 
+    /// The names of the face layers.
+    pub fn face_names(&self) -> &[String] {
+        &self.face_names
+    }
+
+    /// A new datablock for `mesh`, whose layers come from this one. `block`: the `Mesh` block of a new
+    /// mesh. It shows the UV map and the colours that this one shows. Where this one names none, it
+    /// shows the first ones, as Blender does when a script adds the layers.
+    pub fn new_like(&self, block: Record, mesh: &Mesh, face_names: Vec<String>) -> Self {
+        let first = |is: fn(&Layer) -> bool| {
+            let points = mesh.vert_names.iter().zip(&mesh.arrays.vert_layers);
+            let mut layers = points.chain(mesh.corner_names.iter().zip(&mesh.arrays.corner_layers));
+            layers.find(|(_, layer)| is(layer)).map(|(name, _)| name.clone())
+        };
+        let is_there = |name: &&String| mesh.corner_names.contains(name) || mesh.vert_names.contains(name);
+        let shown = |own: &Option<String>, first: &Option<String>| own.as_ref().filter(is_there).cloned().or_else(|| first.clone());
+        let uv = first(|layer| matches!(layer, Layer::Float2(_)));
+        let color = first(|layer| matches!(layer, Layer::ByteColor(_) | Layer::FloatColor(_)));
+        Self {
+            name: self.name.clone(),
+            mesh: Mesh::default(),
+            edge_names: Vec::new(),
+            face_names,
+            group_names: Vec::new(),
+            materials: Vec::new(),
+            int_properties: Vec::new(),
+            block: block.into_bytes(),
+            active_uv: shown(&self.active_uv, &uv),
+            default_uv: shown(&self.default_uv, &uv),
+            active_color: shown(&self.active_color, &color),
+            default_color: shown(&self.default_color, &color),
+        }
+    }
+
     /// Write the datablock at `ptr` with the name `name` and the arrays of `mesh`, which came from this
     /// one. `materials`: the address of the material in each slot, 0 for none.
     pub fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, ptr: u64, name: &str, mesh: &Mesh, materials: &[u64], properties: &Properties) -> Result<(), String> {
@@ -219,6 +258,7 @@ impl StoredMesh {
         let materials_ptr = if materials.is_empty() { 0 } else { ptrs.alloc() };
         let name_ptr = |ptrs: &mut PtrAlloc, name: &Option<String>| if name.is_some() { ptrs.alloc() } else { 0 };
         let (active_uv_ptr, default_uv_ptr) = (name_ptr(ptrs, &self.active_uv), name_ptr(ptrs, &self.default_uv));
+        let (active_color_ptr, default_color_ptr) = (name_ptr(ptrs, &self.active_color), name_ptr(ptrs, &self.default_color));
         let group_ptrs: Vec<u64> = self.group_names.iter().map(|_| ptrs.alloc()).collect();
         let weights = arrays.vertex_groups.as_ref().map(|groups| {
             let of_vertex: Vec<u64> = groups.iter().map(|groups| if groups.is_empty() { 0 } else { ptrs.alloc() }).collect();
@@ -244,6 +284,8 @@ impl StoredMesh {
             .i32("attribute_storage.dna_attributes_num", whole(attributes.len())?)
             .ptr("active_uv_map_attribute", active_uv_ptr)
             .ptr("default_uv_map_attribute", default_uv_ptr)
+            .ptr("active_color_attribute", active_color_ptr)
+            .ptr("default_color_attribute", default_color_ptr)
             .list("vertex_group_names", &group_ptrs)
             .ptr("vdata.layers", weights.as_ref().map_or(0, |(.., layer)| *layer))
             .write(out, b"ME\0\0", ptr);
@@ -261,7 +303,12 @@ impl StoredMesh {
             write_block(out, b"DATA", SDNA_IDX_ATTRIBUTE_ARRAY, *array_ptr, 1, &build_attribute_array(*raw_ptr, *size as i64));
             write_block(out, b"DATA", 0, *raw_ptr, 1, data);
         }
-        for (ptr, name) in [(active_uv_ptr, &self.active_uv), (default_uv_ptr, &self.default_uv)] {
+        for (ptr, name) in [
+            (active_uv_ptr, &self.active_uv),
+            (default_uv_ptr, &self.default_uv),
+            (active_color_ptr, &self.active_color),
+            (default_color_ptr, &self.default_color),
+        ] {
             if let Some(name) = name {
                 write_text(out, ptr, name);
             }

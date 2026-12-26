@@ -735,6 +735,22 @@ colour of its own:
 A `MeshDecal` with parallax that is no relief has a surface of its own, and its material blends over what is
 under it. It takes nothing from its host, so its material is the last one, on each host (WOR-3904).
 
+What a projected decal adds (`projected_decals`, WOR-3849). For each projector of `scene.json` the file has an
+empty with the name, place and properties that the add-on gives it, in the collection of the interior:
+
+- **For each object in its box:** an object `decal <empty> <object>`, child of that object, with the faces inside
+  the box, cut at its sides and lifted above the surface. It casts no shadow.
+- **Its material:** `<material> + <empty>`, a copy of the finished material with the decal in it. The copy has
+  `starbreaker_decal_projector` and not the `starbreaker_material_writer` mark: it is not a material of the package.
+- **A projector that is refused** (no proved box, no material) has only its empty, with the reasons in its properties.
+- **The package root** has the counts in `starbreaker_projector_report`.
+
+The faces come from the object as Blender shows it after the import: with no NoDraw faces, with the glass moved off
+its surface, and with the decal offset. When an object in a box has other modifiers (weld, weighted normals, armature),
+or a material that the add-on builds, the file has nothing of this pass and no mark, and the add-on does all of it. The
+same is true for a character. The add-on keeps the result in the first load only while it also keeps
+`pom_foreign_hosts`.
+
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 
