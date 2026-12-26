@@ -25,7 +25,7 @@ import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
 from ..palette import available_palette_ids, is_no_palette_id, palette_id_for_livery_instance, resolved_palette_id
-from .skybox_world import apply_package_world
+from .skybox_world import apply_package_world, scene_needs_package_world
 from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
     PROP_INSTANCE_GLOW_JSON,
@@ -73,6 +73,7 @@ from .lighting_mode import sync_game_match_flag
 from .material_handoff import (
     MATERIALS,
     PACKAGE_PASSES,
+    SCENE_STEPS,
     copy_for_addon,
     exporter_material_is_stale,
     finished_steps,
@@ -390,11 +391,13 @@ def iter_refresh_materials_for_package_root(
     ``only_unloaded`` is the load refresh: it keeps the slots and skips the closing
     passes that the exporter finished (``material_handoff.py``, WOR-3217). A package with a
     paint table is always refreshed that way: its materials are the exporter's (``paint_table.py``).
+    Only its manual refresh also does the ``SCENE_STEPS`` again, for a package appended into this scene.
     """
     from .importer import PackageImporter
     from .importer.shared_groups import merge_double_groups
 
     merge_double_groups()  # of an appended package
+    is_manual = not only_unloaded
     only_unloaded = only_unloaded or has_paint_table(package_root)
     package = _load_package_from_root(package_root)
     if palette_id is not None and is_no_palette_id(package, palette_id):
@@ -431,6 +434,8 @@ def iter_refresh_materials_for_package_root(
     steps = {MATERIALS, *(step.name for step in PACKAGE_PASSES)}
     if only_unloaded and finished is not None:
         steps = steps_to_run(finished, materials=bool(work_items))
+        if is_manual:
+            steps |= SCENE_STEPS if scene_needs_package_world(context.scene, package) else SCENE_STEPS - {"world"}
     set_steps_finished(package_root, steps, False)  # until the end: Esc or an error leaves them open
     stopped = False
     yield 0.0, f"Refreshing 0/{total_work_items} objects", True

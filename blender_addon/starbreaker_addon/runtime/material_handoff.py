@@ -23,7 +23,8 @@ A root with no ``starbreaker_ready`` works as before the handoff: one empty slot
 a package with no empty slot runs none. The marks of the steps that run are removed first and written
 back at the end, so a load that Esc or an error stops does them again on the next open.
 
-A paint change or a manual refresh keeps no slot. No bpy at import.
+A paint change or a manual refresh keeps no slot, but a package with a paint table keeps them all. Its
+manual refresh also does the ``SCENE_STEPS`` again: the root can be appended into another scene. No bpy at import.
 """
 
 from __future__ import annotations
@@ -76,6 +77,9 @@ PACKAGE_PASSES = (
     PackageStep("transparent_depth", 1),
 )
 STEPS = (MATERIALS_STEP, *PACKAGE_PASSES)
+#: The steps whose result is in the scene. An append brings the mark of the root and not that result,
+#: so a manual refresh of a package with a paint table does not trust the mark of these (WOR-3898).
+SCENE_STEPS = frozenset({"game_match", "world", "transparent_depth"})
 
 
 # -- the material mark -----------------------------------------------------------

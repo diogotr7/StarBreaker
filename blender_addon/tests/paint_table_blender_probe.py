@@ -25,13 +25,16 @@ import paint_table_from_addon as maker  # noqa: E402
 import starbreaker_addon  # noqa: E402
 from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle, PaintVariantRecord  # noqa: E402
-from starbreaker_addon.runtime import material_handoff, package_ops, paint_table, source_mesh  # noqa: E402
+from starbreaker_addon.runtime import (  # noqa: E402
+    material_handoff, package_ops, paint_table, skybox_world, source_mesh, transparent_depth,
+)
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
 from starbreaker_addon.runtime.paint_build import object_look  # noqa: E402
 
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 TABLE = FOLDER / "export/Packages/ship/table.blend"
+SKY = "Data/sky.exr"
 COLOURS = {"authored": [0.2, 0.4, 0.6], "variant": [0.1, 0.8, 0.1], "other": [0.7, 0.3, 0.1]}
 PAINTS, REGISTRY, ACTIVE = "starbreaker_paints", "starbreaker_paint_registry", "starbreaker_active_paint"
 ROW, HIDDEN, USER = "starbreaker_paint_slots_", "starbreaker_paint_hidden", "starbreaker_paint_user_hidden"
@@ -40,10 +43,18 @@ DONE = {"schema": 1, "materials": 1, "passes": {name: 1 for name in ship.PASSES}
 
 def make_table_file() -> None:
     scene = ship.fixture(FOLDER / "export")
+    sky = bpy.data.images.new("sky", 4, 2, float_buffer=True)
+    sky.filepath_raw, sky.file_format = str(FOLDER / "export" / SKY), "OPEN_EXR"
+    sky.save()
+    ship.write_json(scene, {**json.loads(scene.read_text(encoding="utf-8")), "world": {
+        "kind": "skybox", "projection": "equirectangular", "environment": SKY, "strength": 0.5}})
     bpy.ops.wm.read_homefile(app_template="")
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     PackageImporter(bpy.context, PackageBundle.load(scene)).import_scene()
+    package = PackageBundle.load(scene)
+    skybox_world.apply_package_world(bpy.context, package)
+    transparent_depth.apply_to_context(bpy.context)
     root, _mesh = ship.package()
     counts = maker.write_table(root, ["variant", "other"])
     assert counts["paints"] == ["authored", "variant", "other"], counts
@@ -614,6 +625,58 @@ class LoadTests(Case):
         with mock.patch.object(PackageImporter, "_build_managed_material", side_effect=AssertionError("built")):
             package_ops.refresh_materials_for_package_root(bpy.context, self.root, "variant")
         self.assertEqual(state(self.root), before)
+
+
+class SceneStepTests(Case):
+    """The steps whose result is in the scene, not on the package (WOR-3898)."""
+
+    @staticmethod
+    def scene_state() -> tuple:
+        scene = bpy.context.scene
+        world = scene.world
+        return scene.cycles.transparent_max_bounces, world and world.get("starbreaker_skybox_environment")
+
+    def append(self, mode: str) -> None:
+        bpy.ops.wm.read_homefile(app_template="")
+        bpy.context.scene.starbreaker_lighting_mode = mode
+        with bpy.data.libraries.load(str(TABLE), link=False) as (src, dst):
+            dst.objects = src.objects
+        for obj in dst.objects:
+            bpy.context.scene.collection.objects.link(obj)
+        self.root, self.mesh = ship.package()
+
+    def test_a_refresh_after_an_append_gives_the_scene_its_depth_sky_and_lighting_mode(self) -> None:
+        for mode, sampling in (("REALISTIC", "AUTO"), ("GAME_MATCH", "NONE")):
+            with self.subTest(mode=mode):
+                self.append(mode)
+                self.assertEqual(self.scene_state(), (8, None))
+                glow = self.mesh.material_slots[0].material
+                glow.node_tree.nodes.new("ShaderNodeMath").label = GATE_LABEL
+                glow.cycles.emission_sampling = "AUTO"
+                with mock.patch.object(PackageImporter, "_build_managed_material", side_effect=AssertionError("built")):
+                    package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+                self.assertEqual(self.scene_state(), (1024, SKY))
+                self.assertEqual(glow.cycles.emission_sampling, sampling)
+                self.assertFalse(package_ops.package_root_needs_material_refresh(self.root))
+
+    def test_a_refresh_keeps_the_sky_that_the_user_changed_or_chose(self) -> None:
+        scene = bpy.context.scene
+        self.assertEqual(self.scene_state(), (1024, SKY))
+        strength = scene.world.node_tree.nodes["Background"].inputs["Strength"]
+        strength.default_value = 2.0
+        package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+        self.assertEqual(strength.default_value, 2.0)
+        # As ``system_sky.apply_system_sky`` leaves the scene.
+        scene["starbreaker_world_before_system_sky"] = scene.world
+        scene.world = system = bpy.data.worlds.new("Stanton System Sky")
+        package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+        self.assertEqual(scene.world, system)
+
+    def test_a_load_keeps_the_world_of_the_user(self) -> None:
+        bpy.context.scene.world = own = bpy.data.worlds.new("own")
+        LoadTests.age(self)
+        LoadTests.load(self)
+        self.assertEqual(bpy.context.scene.world, own)
 
 
 class SharedGroupTests(Case):

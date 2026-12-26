@@ -256,6 +256,7 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
 
     world_stub = types.ModuleType("sb_pkg_test_runtime.skybox_world")
     world_stub.apply_package_world = lambda *_args: None
+    world_stub.scene_needs_package_world = lambda *_args: False
     sys.modules[world_stub.__name__] = world_stub
 
     depth_stub = types.ModuleType("sb_pkg_test_runtime.transparent_depth")
