@@ -16,7 +16,7 @@ HULL, COCKPIT, PAINT = 'hull.materials.json', 'cockpit.materials.json', 'paint.m
 def _package(liveries, paints):
     return types.SimpleNamespace(
         paints={name: types.SimpleNamespace(exterior_material_sidecar=file) for name, file in paints.items()},
-        palettes={'palette/cockpit': None}, liveries=liveries,
+        palettes={name: types.SimpleNamespace(id=name) for name in ('palette/cockpit', *paints)}, liveries=liveries,
         scene=types.SimpleNamespace(interiors=[], root_entity=types.SimpleNamespace(material_sidecar=HULL, palette_id=None)))
 
 
@@ -46,8 +46,10 @@ class HullWithoutPaletteTests(unittest.TestCase):
         with patch.object(self.ops, 'available_palette_ids', return_value=['palette/cockpit']):
             self.assertEqual(self.ops.exterior_palette_ids(package), ['palette/cockpit', 'palette/red'])
 
-    def _change(self, paints, *order):
-        """The objects that each paint change of ``order`` builds, on one ship."""
+    def _change(self, paints, *order, worn=None):
+        """The objects that each paint change of ``order`` builds, on one ship.
+
+        ``worn``: a paint that an older add-on put on the cockpit too, before the first change."""
         ops = self.ops
         root = FakeObject('synthetic root')
         files = {}
@@ -55,7 +57,14 @@ class HullWithoutPaletteTests(unittest.TestCase):
             obj = FakeObject(name, starbreaker_material_sidecar=file)
             obj.type = 'MESH'
             root.children.append(obj)
-            files[name] = types.SimpleNamespace(material_sidecar=file, palette_id=None)
+            files[name] = types.SimpleNamespace(material_sidecar=file, palette_id='palette/cockpit' if name == 'cockpit' else None)
+            if worn is not None:
+                obj[ops.PROP_MATERIAL_SIDECAR] = paints[worn] or file
+                obj[ops.PROP_PALETTE_ID] = worn
+        if worn is not None:
+            root[ops.PROP_PALETTE_ID] = worn
+            if paints[worn]:
+                root[ops.PROP_PAINT_VARIANT_SIDECAR] = paints[worn]
         rebuilt = []
 
         class Importer:
@@ -64,7 +73,12 @@ class HullWithoutPaletteTests(unittest.TestCase):
 
             def rebuild_object_materials(self, obj, palette_id):
                 rebuilt.append(obj.name)
+                obj[ops.PROP_PALETTE_ID] = palette_id
                 return 1
+
+            def apply_palette_to_package_root(self, package_root, palette_id):
+                rebuilt.append('palette only')
+                return 0
 
             def publish_translation_report(self):
                 return {}
@@ -80,6 +94,7 @@ class HullWithoutPaletteTests(unittest.TestCase):
             patch.object(sys.modules['sb_pkg_test_runtime.importer'], 'PackageImporter', Importer),
             patch.object(ops, '_load_package_from_root', return_value=_package(COCKPIT_GROUP, paints)),
             patch.object(ops, '_scene_instance_from_object', side_effect=lambda obj: files.get(obj.name)),
+            patch.object(ops, 'resolved_palette_id', side_effect=lambda _, palette, inherited=None: palette or inherited),
             patch.object(ops, '_suspend_heavy_viewports', side_effect=lambda _: nullcontext()),
             patch.object(ops, '_temporary_object_mode', side_effect=lambda _: nullcontext()),
         ):
@@ -88,6 +103,8 @@ class HullWithoutPaletteTests(unittest.TestCase):
                 ops.apply_paint_to_package_root(types.SimpleNamespace(), root, paint)
                 seen.append(list(rebuilt))
         self.assertEqual(root.children[1][ops.PROP_MATERIAL_SIDECAR], COCKPIT)
+        if worn is not None:
+            self.assertEqual(root.children[1][ops.PROP_PALETTE_ID], 'palette/cockpit')
         return seen
 
     def test_a_paint_builds_the_hull_only(self):
@@ -96,6 +113,18 @@ class HullWithoutPaletteTests(unittest.TestCase):
     def test_a_paint_with_the_file_of_the_cockpit_leaves_the_cockpit_alone_afterwards(self):
         paints = {'palette/tan': COCKPIT, 'palette/red': PAINT}
         self.assertEqual(self._change(paints, 'palette/tan', 'palette/red', 'palette/tan'), [['hull']] * 3)
+
+    def test_a_cockpit_that_an_older_add_on_painted_gets_its_own_look_back_once(self):
+        paints = {'palette/red': PAINT, 'palette/blue': 'blue.materials.json', 'palette/tan': COCKPIT, 'palette/grey': None}
+        for name, worn, order, last in (
+            ('back to no paint', 'palette/red', ('palette/cockpit', 'palette/red'), ['hull']),
+            ('another paint', 'palette/red', ('palette/blue', 'palette/red'), ['hull']),
+            ('the same paint again', 'palette/red', ('palette/red', 'palette/blue'), ['hull']),
+            ('a paint with the file of the cockpit', 'palette/tan', ('palette/red', 'palette/tan'), ['hull']),
+            ('a paint with no file, then another', 'palette/grey', ('palette/grey', 'palette/grey'), ['palette only']),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self._change(paints, *order, worn=worn), [['cockpit', 'hull'], last])
 
 
 if __name__ == '__main__':
