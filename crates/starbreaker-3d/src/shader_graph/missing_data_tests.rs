@@ -72,7 +72,8 @@ fn refusals_for_data_that_the_game_does_not_have_name_their_cause() {
             "no emission with the values of the material: the surface is a screen. The game sets the glow of the instance at run time (nonMassInstData.glowRG and glowB, from the state of the entity); the game data has no value for it, so the record has 0.",
             MissingCause::RuntimeValue,
         ),
-        // WOR-1112: a view value that the engine sets for each frame.
+        // WOR-1112: a view value that the engine sets for each frame. Illum
+        // has a rule for this one since WOR-3875; a table without one refuses.
         (
             "not supported: fourth component of a view value: CB_PER_VIEW_COMMON.g_RenderOffsetAndScale.w",
             MissingCause::RuntimeValue,

@@ -587,3 +587,25 @@ fn a_terminal_zero_radiance_clamp_keeps_the_light_coefficients_and_emission() {
     let after = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [clamped; 3]).unwrap();
     assert_eq!(after, plain);
 }
+
+/// `Reflectance_SingleColourBlend` limits the colour to the half-float range
+/// after `max(colour, 0)` of the material (`HoloDevice_ApplyInterference`):
+/// `min(max(colour, 0), 64512)`, in either order (WOR-3875).
+#[test]
+fn a_zero_radiance_clamp_inside_the_range_limit_keeps_the_light_coefficients_and_emission() {
+    let mut x = glass(|_, _, r| r);
+    let plain = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [x.colour; 3]).unwrap();
+    let (zero, limit) = (x.g.float(0.0), x.g.float(64512.0));
+    let low = x.g.op(ScalarOp::Max, &[x.colour, zero]);
+    let inside = x.g.op(ScalarOp::Min, &[low, limit]);
+    let high = x.g.op(ScalarOp::Min, &[x.colour, limit]);
+    let outside = x.g.op(ScalarOp::Max, &[high, zero]);
+    for colour in [inside, outside] {
+        assert_eq!(cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [colour; 3]).unwrap(), plain);
+    }
+    // A limit inside the picture's range is a step of the look, not a storage limit.
+    let one = x.g.float(1.0);
+    let saturated = x.g.op(ScalarOp::Min, &[low, one]);
+    let after = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [saturated; 3]);
+    assert_ne!(after.ok(), Some(plain));
+}

@@ -685,7 +685,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-27` (WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -805,7 +805,9 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   a plain alpha blend and no read of the picture behind: its `transmission`
   is `1 - alpha` and it has no `refraction` (WOR-2047).
   A terminal `max(colour, 0)` is an outgoing-radiance range conversion,
-  as in `DisplayScreenPS` after `Reflectance_SingleColourBlend`. The cut
+  as in `DisplayScreenPS` after `Reflectance_SingleColourBlend`, also when
+  the half-float limit is outside it: `min(max(colour, 0), 64512)`, as in
+  `IlluminationPS` with `%HOLOGRAPHIC_PROJECTION` (WOR-3875). The cut
   extracts material weights before it: Blender evaluates nonnegative
   radiance itself. Internal clamps and other floors stay in the light model.
   This has the same renderer-domain limit as the half-float upper clamp;

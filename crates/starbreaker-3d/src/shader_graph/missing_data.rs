@@ -52,8 +52,10 @@ pub enum MissingCause {
     /// emission with the values of the material: the engine sets the value
     /// that would light it at run time from the state of the entity (the
     /// glow of the instance), and the game data has none. Also the fourth
-    /// component of a view value (`g_RenderOffsetAndScale.w`), which the
-    /// engine sets for each frame and the graph has no input for, and a
+    /// component of a view value, which the engine sets for each frame and
+    /// the graph has no input for (a value that a whole picture fixes is a
+    /// `view_constants` rule of the table: `g_RenderOffsetAndScale`,
+    /// WOR-3875), and a
     /// texture that the engine binds from the scene at run time (the
     /// planet's environment probe, `runtime_textures` of the table; a slot
     /// whose source is a virtual input, `$OceanNormalMap`), and a value of the
