@@ -224,6 +224,21 @@ fn mesh_to_blend_exports_secondary_uv_map() {
     );
 }
 
+/// WOR-3848: a block that is written before the gobo does not change the name of its image.
+#[test]
+fn a_gobo_image_has_the_same_name_with_other_blocks_before_it() {
+    let mut spot = test_light("Spot");
+    spot.lamp_type = 2;
+    let paths = HashMap::from([("Spot".to_string(), "Data/Textures/lights/spot_TEX0.png".to_string())]);
+    let gobo_name = |lights: &[ExtractedLight]| {
+        let bytes = create_scene_blend_package_with_instances("DRAK Test_LOD0_TEX0", "DRAK Test", &[], lights, &paths).unwrap();
+        let blocks = parse_blend_blocks(&bytes);
+        let image = blocks.iter().find(|block| block.code == b"IM\0\0").expect("the gobo image");
+        id_block_name(image).to_string()
+    };
+    assert_eq!(gobo_name(&[spot.clone()]), gobo_name(&[test_light("Lamp"), spot.clone()]));
+}
+
 #[test]
 fn scene_blend_reuses_gobo_image_datablocks_by_path() {
     let mut first = test_light("LightA");

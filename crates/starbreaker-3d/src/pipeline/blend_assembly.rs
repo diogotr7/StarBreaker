@@ -4190,7 +4190,7 @@ fn create_scene_blend_and_materials(
         .unwrap_or_default();
     // Before the other paints: no slot shows their glows yet. The add-on samples them at a paint change.
     let glows_sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
-    let paint_table = package
+    let mut paint_table = package
         .as_ref()
         .map(|package| paint_table::PaintTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
         .unwrap_or_default();
@@ -4202,31 +4202,28 @@ fn create_scene_blend_and_materials(
     // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
+    let mut material_block = |ptrs: &mut PtrAlloc, order: &mut Vec<(u64, String)>, name: &str| {
+        *scene_material_blocks.entry(name.to_string()).or_insert_with(|| {
+            let material_ptr = ptrs.alloc();
+            order.push((material_ptr, name.to_string()));
+            material_ptr
+        })
+    };
     let mut slot_material_ptrs: Vec<Vec<u64>> = Vec::with_capacity(mesh_instances_input.len());
     for (idx, instance) in mesh_instances_input.iter().enumerate() {
         let slots = instance.material_slots.iter().enumerate().map(|(slot, BlendMaterialSlot { name, .. })| {
-            let material_name = scene_materials.datablock_name(idx, slot).unwrap_or(name).to_string();
-            *scene_material_blocks.entry(material_name.clone()).or_insert_with(|| {
-                let material_ptr = ptrs.alloc();
-                scene_material_order.push((material_ptr, material_name));
-                material_ptr
-            })
+            material_block(&mut ptrs, &mut scene_material_order, scene_materials.datablock_name(idx, slot).unwrap_or(name))
         });
         slot_material_ptrs.push(slots.collect());
     }
     // The materials of the paints and the choices that the export does not show.
     for name in paint_table.materials().iter().chain(choice_table.materials()) {
-        scene_material_blocks.entry(name.clone()).or_insert_with(|| {
-            let material_ptr = ptrs.alloc();
-            scene_material_order.push((material_ptr, name.clone()));
-            material_ptr
-        });
+        material_block(&mut ptrs, &mut scene_material_order, name);
     }
     let mesh_object_properties = |idx: usize| {
         let instance = &mesh_instances_input[idx];
         let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);
         properties.extend(paint_table::place_property(&scene_places, instance));
-        properties.extend(paint_table.object_properties(idx));
         properties.extend(choice_table.object_properties(idx, instance));
         properties
     };
@@ -4611,14 +4608,6 @@ fn create_scene_blend_and_materials(
         entries.push((ptrs.alloc(), object_ptr));
     }
     let world = package.as_ref().map(|package| scene_world::SceneWorld::plan(&mut ptrs, package));
-    let mut root_properties = package_root_properties(package_name);
-    if let Some(world) = &world {
-        let sampled = glows_sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
-        root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled));
-    }
-    root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
-    root_properties.extend(paint_table.root_properties(&scene_material_order)?);
-    root_properties.extend(choice_table.root_properties(&scene_material_order)?);
 
     // Allocate pointers for light instances
     let mut light_instances = Vec::new();
@@ -4747,7 +4736,7 @@ fn create_scene_blend_and_materials(
         [1.0, 0.0, 0.0, 0.0],  // quaternion
         [1.0, 1.0, 1.0],  // scale
         0,
-        0,
+        0, // set below, when the marks of the finished passes are known
     );
     let entity_root_data = build_empty_object_with_properties(
         root_entity_name,
@@ -4934,6 +4923,104 @@ fn create_scene_blend_and_materials(
         ));
     }
 
+    let mut foreign_meshes = None;
+    if let Some(package) = &package {
+        let mut file = BLEND_MAGIC.to_vec();
+        let empties = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)].into_iter();
+        let anchors = instance_anchor_data.iter().map(|(ptr, data)| (*ptr, data));
+        let empties = empties.chain(parent_empty_data.iter().map(|(ptr, data)| (*ptr, data))).chain(anchors);
+        let empties = empties.chain(source_empty_data.iter().map(|(ptr, data)| (*ptr, data)));
+        for (ptr, data) in empties.chain(local_mesh_object_data.iter().map(|(ptr, data, ..)| (*ptr, data))) {
+            write_block(&mut file, b"OB\0\0", SDNA_IDX_OBJECT, ptr, 1, data);
+            rigs.write_link(&mut file, ptr);
+        }
+        rigs.objects().iter().for_each(|rig_object| rig_object.write(&mut file));
+        file.extend_from_slice(&fog_volumes.blocks);
+        file.extend_from_slice(holo_volumes.as_ref().map_or(&[], |holo| &holo.blocks));
+        let mesh = |(entry, modifiers): (&(u64, _, _, usize, _, _, _), &mesh_modifiers::MeshModifiers)| {
+            let strength = instance_decal_offset_strength(&mesh_instances_input[entry.3], hull_decal_lift) as f32;
+            (entry.0, (entry.3, (modifiers.decal_offset != 0).then_some(strength)))
+        };
+        let item = |(anchor, idx, ..): &(u64, usize, _, _)| {
+            let instance = &mesh_instances_input[*idx];
+            let is_item = instance.parent_entity_name.is_some() && instance.parent_node_name.is_some();
+            is_item.then_some((*anchor, instance.scene_instance_id as u32))
+        };
+        let blocks = foreign_hosts::ObjectBlocks {
+            file,
+            package_root: package_root_ptr,
+            meshes: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).map(mesh).collect(),
+            items: instance_anchor_entries.iter().filter_map(item).collect(),
+        };
+        let paints: Vec<_> = std::iter::once(scene_materials.slots()).chain(paint_table.other_paints()).collect();
+        let found = scene_materials.find_foreign_hosts(package, mesh_instances_input, &paints, &blocks);
+        let count = paints.len();
+        match found.and_then(|found| scene_materials.make_foreign_meshes(&mut ptrs, mesh_instances_input, found, count)) {
+            Ok(meshes) => {
+                if meshes.is_for_every_paint {
+                    paint_table.add_hosts(&meshes.objects, mesh_instances_input);
+                }
+                foreign_meshes = Some(meshes);
+            }
+            // The root gets no mark of the pass.
+            Err(reason) => log::info!("[blend] the add-on finds the hosts of relief over other objects: {reason}"),
+        }
+    }
+    let mut mesh_blocks = foreign_meshes::MeshBlocks::default();
+    let changed_objects = || foreign_meshes.iter().flat_map(|found| &found.objects);
+    let mut new_meshes: HashMap<usize, Vec<u64>> = HashMap::new(); // instance -> the address of each mesh
+    // The meshes that the file shows come first: they have the names that they have in a file with one paint.
+    for is_shown in [true, false] {
+        for object in changed_objects() {
+            let shown = object.paints[0].mesh;
+            for place in (0..object.meshes.len()).filter(|place| (Some(*place) == shown) == is_shown) {
+                let first = object.paints.iter().find(|paint| paint.mesh == Some(place)).expect("a paint shows each mesh");
+                let added: Vec<u64> = first
+                    .added
+                    .iter()
+                    .map(|name| name.as_ref().map_or(0, |name| material_block(&mut ptrs, &mut scene_material_order, name)))
+                    .collect();
+                let (mesh, library, _) = linked_mesh_ids[object.instance];
+                let linked = foreign_meshes::LinkedMesh { mesh, library };
+                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, !paint_table.is_empty())?;
+                new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
+                if is_shown {
+                    let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
+                    let (_, object, materials, links) = &mut local_mesh_object_data[entry];
+                    foreign_meshes::point_at_mesh(object, (materials, links), ptr, &local_mesh_object_entries[entry].6, added.len());
+                }
+            }
+        }
+    }
+    // The materials of the slots that the pass adds in the other paints.
+    for name in paint_table.materials() {
+        material_block(&mut ptrs, &mut scene_material_order, name);
+    }
+    for (entry, (_, object, ..)) in local_mesh_object_data.iter_mut().enumerate() {
+        let idx = local_mesh_object_entries[entry].3;
+        let meshes: Vec<u64> = new_meshes.remove(&idx).into_iter().flatten().chain([linked_mesh_ids[idx].0]).collect();
+        let rows = paint_table.object_properties(idx, &meshes);
+        if rows.is_empty() {
+            continue;
+        }
+        let mut properties = mesh_object_properties(idx);
+        properties.extend(skin_media.host_of(entry).map(|host| (skin_media::HOST_PROPERTY.to_string(), IdPropValue::String(host.to_string()))));
+        properties.extend(rows);
+        let blocks = allocate_idprop_blocks(&mut ptrs, properties);
+        write_ptr(object, starbreaker_blend::ID_PROPERTIES_OFFSET, blocks.as_ref().map_or(0, |blocks| blocks.root_ptr));
+        local_mesh_object_entries[entry].4 = blocks;
+    }
+    let mut root_properties = package_root_properties(package_name);
+    if let Some(world) = &world {
+        let sampled = glows_sampled
+            && !foreign_meshes.as_ref().is_some_and(|found| found.has_new_glow)
+            && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        root_properties.extend(handoff::root_properties(&scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some()));
+    }
+    root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
+    root_properties.extend(paint_table.root_properties(&scene_material_order)?);
+    root_properties.extend(choice_table.root_properties(&scene_material_order)?);
+
     // The materials of the Game match mode hold places in the world, so each object has its place now.
     let game_match = match &package {
         Some(package) => {
@@ -4947,10 +5034,10 @@ fn create_scene_blend_and_materials(
     };
     root_properties.extend(game_match.root_properties()?);
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
-    if let Some(properties) = &package_root_idprops {
-        starbreaker_blend::write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, properties.root_ptr);
+    if let Some(props) = &package_root_idprops {
+        write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, props.root_ptr);
     }
-    
+
     // Allocate string data for library filenames (uses entity name, not scene name)
     let scene_name_bytes = format!("{}\0", package_name);
     let scene_name_ptr = ptrs.alloc();
@@ -5021,7 +5108,9 @@ fn create_scene_blend_and_materials(
                     (*ptr, name.clone())
                 } else {
                     let image_ptr = ptrs.alloc();
-                    let image_name = format!("gobo_{image_ptr:x}_{image_filename}");
+                    // The number is the place in the list of gobos, not a block address: an
+                    // address changes with each block that is written before it (WOR-3848).
+                    let image_name = format!("gobo_{}_{image_filename}", gobo_image_by_path.len());
                     gobo_image_by_path.insert(normalized_path.clone(), (image_ptr, image_name.clone()));
                     write_image_block = true;
                     (image_ptr, image_name)
@@ -5229,6 +5318,7 @@ fn create_scene_blend_and_materials(
     for (material_ptr, material_name) in &scene_material_order {
         scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
+    out.extend_from_slice(&mesh_blocks.blocks);
     out.extend_from_slice(&fog_volumes.blocks);
     if let Some(holo_volumes) = &holo_volumes {
         out.extend_from_slice(&holo_volumes.blocks);
@@ -5283,6 +5373,9 @@ fn create_scene_blend_and_materials(
             if object_library_ptr == library_ptr {
                 write_block(&mut out, b"ID\0\0", SDNA_IDX_ID, *object_id_ptr, 1, &linked_mesh_id_data[idx].1);
             }
+        }
+        for (ptr, stub) in mesh_blocks.linked_materials.get(library_ptr).into_iter().flatten() {
+            write_block(&mut out, b"ID\0\0", SDNA_IDX_ID, *ptr, 1, stub);
         }
     }
     
@@ -5480,12 +5573,16 @@ mod instance_glow;
 pub(crate) mod item_materials;
 mod engine_glow_root;
 mod decal_rules;
+mod foreign_hosts;
+mod foreign_meshes;
 mod material_source;
 mod material_template;
+mod mesh_shape;
 mod package_files;
 mod choice_table;
 mod material_registry;
 mod paint_table;
+mod relief_facts;
 mod relief_hosts;
 mod scene_materials;
 mod scene_palettes;
@@ -5503,6 +5600,8 @@ mod tests_choice_table;
 mod tests_item_materials;
 #[cfg(test)]
 mod tests_relief_hosts;
+#[cfg(test)]
+mod tests_foreign_meshes;
 mod object_frame;
 mod blender_matrix;
 mod fog_volumes;

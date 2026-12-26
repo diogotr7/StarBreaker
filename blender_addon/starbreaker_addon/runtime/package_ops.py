@@ -81,6 +81,7 @@ from .material_handoff import (
     set_package_mode,
     set_steps_finished,
     stamp_exporter_images,
+    kept_passes,
     steps_to_run,
 )
 from .paint_table import apply_paint_from_table, has_paint_table, table_materials
@@ -460,7 +461,7 @@ def iter_refresh_materials_for_package_root(
     total_work_items = len(work_items)
     steps = {MATERIALS, *(step.name for step in PACKAGE_PASSES)}
     if only_unloaded and finished is not None:
-        steps = steps_to_run(finished, materials=bool(work_items))
+        steps = steps_to_run(finished, materials=bool(work_items), keep=kept_passes(package_root, finished))
         if is_manual:
             steps |= SCENE_STEPS if scene_needs_package_world(context.scene, package) else SCENE_STEPS - {"world"}
     set_steps_finished(package_root, steps, False)  # until the end: Esc or an error leaves them open

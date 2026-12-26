@@ -17,12 +17,19 @@ use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 
 pub mod action;
 pub mod armature;
+pub mod blender_bmesh;
+pub mod blender_bvh;
+pub mod blender_matrix;
+pub mod blender_mesh;
 pub mod constraint;
 pub mod custom_normals;
 pub mod datablock_file;
 pub mod dna;
+pub mod mesh_file;
 pub mod node_tree;
 pub mod reader;
+pub mod relief_hosts;
+pub mod scene_matrices;
 pub mod shape_keys;
 mod idprop;
 mod light_tree;
@@ -1514,6 +1521,8 @@ pub enum IdPropValue {
     DoubleArray(Vec<f64>),
     /// An `IDP_ID`: a real pointer to a material of the same file ([`MaterialPointers::value`]).
     Material(MaterialPointer),
+    /// An `IDP_ID`: the address of a mesh that the file links from a library.
+    LinkedMesh(u64),
     /// An `IDP_GROUP` inside the group that holds it. [`allocate_idprop_blocks`] writes the members.
     Group(Vec<(String, IdPropValue)>),
 }
@@ -1631,6 +1640,7 @@ pub fn build_idprop_tree(
                 (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
             }
             IdPropValue::Material(material) => (IDP_ID, material.address(), None, 0i32, 0i32, 0i32, 0f64),
+            IdPropValue::LinkedMesh(address) => (IDP_ID, *address, None, 0i32, 0i32, 0i32, 0f64),
             IdPropValue::Group(_) => (IDP_GROUP, 0u64, None, 0i32, 0i32, 0i32, 0f64),
         };
 

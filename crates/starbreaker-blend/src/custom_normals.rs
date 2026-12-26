@@ -18,7 +18,13 @@
 //! [`decode_polygon_normals`] is the reverse (Blender's corner normals for
 //! given data), used to verify an encoding. [`encode_vertex_normals`] and
 //! [`decode_corner_normals`] are the same for a triangle list.
-//! [`short2_data`] serializes the result.
+//! [`short2_data`] serializes the result. The `corner` module encodes one
+//! normal per *corner*, where edges become sharp, and decodes a mesh with sharp
+//! edges and faces.
+
+mod corner;
+use corner::SharpTags;
+pub use corner::{CornerMesh, CornerNormals, decode_mesh_normals, encode_corner_normals, vector_normalized};
 
 /// Name of the custom-normal attribute (corner domain, `INT16_2D`).
 pub const CUSTOM_NORMAL_ATTRIBUTE: &str = "custom_normal";
@@ -60,12 +66,18 @@ fn normalize(v: V3) -> V3 {
     }
 }
 
+/// π/2, as Blender's acos has it.
+const HALF_PI: f32 = std::f32::consts::FRAC_PI_2;
+/// π/2, one bit lower: the encoders of one normal per vertex use it, and with [`HALF_PI`] some of the
+/// `custom_normal` values in the mesh files would change by one step (WOR-3848).
+const VERTEX_ENCODER_HALF_PI: f32 = f32::from_bits(HALF_PI.to_bits() - 1);
+
 /// `math::safe_acos_approx` (Blender's fast acos, max error 4.5e-5). The
 /// encoder must use it too: Blender's decoder scales by angles computed with it.
-fn safe_acos_approx(x: f32) -> f32 {
+fn safe_acos_approx(x: f32, half_pi: f32) -> f32 {
     let f = x.abs();
     let m = if f < 1.0 { 1.0 - (1.0 - f) } else { 1.0 };
-    let a = (1.0 - m).sqrt() * (1.570_796_3 + m * (-0.213_300_99 + m * (0.077_980_48 + m * -0.021_640_95)));
+    let a = (1.0 - m).sqrt() * (half_pi + m * (-0.213_300_99 + m * (0.077_980_48 + m * -0.021_640_95)));
     if x < 0.0 { std::f32::consts::PI - a } else { a }
 }
 
@@ -88,7 +100,7 @@ struct Space {
 }
 
 /// `corner_fan_space_define`.
-fn define_space(lnor: V3, vec_ref: V3, vec_other: V3, edge_vectors: &[V3]) -> Space {
+fn define_space(lnor: V3, vec_ref: V3, vec_other: V3, edge_vectors: &[V3], half_pi: f32) -> Space {
     let mut space = Space::default();
     let dtp_ref = dot(vec_ref, lnor);
     let dtp_other = dot(vec_other, lnor);
@@ -97,11 +109,11 @@ fn define_space(lnor: V3, vec_ref: V3, vec_other: V3, edge_vectors: &[V3]) -> Sp
     }
     space.vec_lnor = lnor;
     space.ref_alpha = if edge_vectors.is_empty() {
-        (safe_acos_approx(dot(vec_ref, lnor)) + safe_acos_approx(dot(vec_other, lnor))) / 2.0
+        (safe_acos_approx(dot(vec_ref, lnor), half_pi) + safe_acos_approx(dot(vec_other, lnor), half_pi)) / 2.0
     } else {
         let mut alpha = 0.0f32;
         for &v in edge_vectors {
-            alpha += safe_acos_approx(dot(v, lnor));
+            alpha += safe_acos_approx(dot(v, lnor), half_pi);
         }
         alpha / edge_vectors.len() as f32
     };
@@ -110,7 +122,7 @@ fn define_space(lnor: V3, vec_ref: V3, vec_other: V3, edge_vectors: &[V3]) -> Sp
     let other = normalize(sub(vec_other, scale(lnor, dtp_other)));
     let dtp = dot(space.vec_ref, other);
     space.ref_beta = if dtp < TRIGO_THRESHOLD {
-        let beta = safe_acos_approx(dtp);
+        let beta = safe_acos_approx(dtp, half_pi);
         if dot(space.vec_ortho, other) < 0.0 { PI2 - beta } else { beta }
     } else {
         PI2
@@ -119,13 +131,13 @@ fn define_space(lnor: V3, vec_ref: V3, vec_other: V3, edge_vectors: &[V3]) -> Sp
 }
 
 /// `corner_space_custom_normal_to_data`.
-fn normal_to_data(space: &Space, custom: V3) -> [i16; 2] {
+fn normal_to_data(space: &Space, custom: V3, half_pi: f32) -> [i16; 2] {
     let near_default = (0..3).all(|i| (space.vec_lnor[i] - custom[i]).abs() <= 1e-4);
     if custom == [0.0; 3] || near_default {
         return [0, 0];
     }
     let cos_alpha = dot(space.vec_lnor, custom);
-    let alpha = safe_acos_approx(cos_alpha);
+    let alpha = safe_acos_approx(cos_alpha, half_pi);
     let x = if alpha > space.ref_alpha {
         unit_float_to_short(-(PI2 - alpha) / (PI2 - space.ref_alpha))
     } else {
@@ -134,7 +146,7 @@ fn normal_to_data(space: &Space, custom: V3) -> [i16; 2] {
     let vec = normalize(add(scale(space.vec_lnor, -cos_alpha), custom));
     let cos_beta = dot(space.vec_ref, vec);
     let y = if cos_beta < TRIGO_THRESHOLD {
-        let mut beta = safe_acos_approx(cos_beta);
+        let mut beta = safe_acos_approx(cos_beta, half_pi);
         if dot(space.vec_ortho, vec) < 0.0 {
             beta = PI2 - beta;
         }
@@ -175,6 +187,7 @@ fn data_to_normal(space: &Space, data: [i16; 2]) -> V3 {
 struct CornerInfo {
     face: usize,
     corner: usize,
+    corner_prev: usize,
     edge_prev: usize,
     edge_next: usize,
 }
@@ -188,7 +201,7 @@ enum EdgeInfo {
     Sharp,
 }
 
-/// `add_corner_to_edge` with no sharp edges: a second corner with the same
+/// `add_corner_to_edge` for an edge without a sharp tag: a second corner with the same
 /// winding direction, or a third corner, makes the edge sharp.
 fn add_corner_to_edge(info: &mut EdgeInfo, local_corner: usize, towards_vert: bool) {
     *info = match *info {
@@ -300,13 +313,25 @@ fn local_edge(local_edges: &mut Vec<u32>, other: u32) -> usize {
     }
 }
 
-/// Walk every fan of a smooth polygon mesh (`corner_verts`, face `offsets`;
-/// as `normals_calc_corners`), calling `visit(fan_corners, space)` with global
-/// corner indices.
-fn for_each_fan(positions: &[V3], indices: &[u32], offsets: &[i32], mut visit: impl FnMut(&[usize], &Space)) {
+/// The [`face_normal`] of every face.
+fn face_normals(positions: &[V3], indices: &[u32], offsets: &[i32]) -> Vec<V3> {
+    offsets.windows(2).map(|w| face_normal(positions, &indices[w[0] as usize..w[1] as usize])).collect()
+}
+
+/// Walk every fan of a polygon mesh (`corner_verts`, face `offsets`; as
+/// `normals_calc_corners`), calling `visit(fan_corners, space)` with global
+/// corner indices. Without `sharp` all edges and faces are smooth.
+fn for_each_fan(
+    positions: &[V3],
+    indices: &[u32],
+    offsets: &[i32],
+    face_normals: &[V3],
+    sharp: Option<&SharpTags>,
+    half_pi: f32,
+    mut visit: impl FnMut(&[usize], &Space),
+) {
     let face_range = |face: usize| offsets[face] as usize..offsets[face + 1] as usize;
     let faces = offsets.len() - 1;
-    let face_normals: Vec<V3> = (0..faces).map(|face| face_normal(positions, &indices[face_range(face)])).collect();
     let mut face_of_corner = vec![0usize; indices.len()];
     for face in 0..faces {
         face_of_corner[face_range(face)].fill(face);
@@ -343,11 +368,20 @@ fn for_each_fan(positions: &[V3], indices: &[u32], offsets: &[i32], mut visit: i
             let (prev, next) = (start + (k + len - 1) % len, start + (k + 1) % len);
             let edge_prev = local_edge(&mut local_edges, indices[prev]);
             let edge_next = local_edge(&mut local_edges, indices[next]);
-            corners.push(CornerInfo { face, corner: start + k, edge_prev, edge_next });
+            corners.push(CornerInfo { face, corner: start + k, corner_prev: prev, edge_prev, edge_next });
         }
         edges.clear();
         edges.resize(local_edges.len(), EdgeInfo::Uninitialized);
         for (local, info) in corners.iter().enumerate() {
+            if let Some(tags) = sharp {
+                // `Sharp` is final, so the corners added below cannot undo it.
+                if tags.is_sharp(info.face, info.corner_prev) {
+                    edges[info.edge_prev] = EdgeInfo::Sharp;
+                }
+                if tags.is_sharp(info.face, info.corner) {
+                    edges[info.edge_next] = EdgeInfo::Sharp;
+                }
+            }
             // The "previous" edge winds towards the vertex, the "next" one away.
             add_corner_to_edge(&mut edges[info.edge_prev], local, true);
             add_corner_to_edge(&mut edges[info.edge_next], local, false);
@@ -368,7 +402,7 @@ fn for_each_fan(positions: &[V3], indices: &[u32], offsets: &[i32], mut visit: i
                 let mut sum = [0.0f32; 3];
                 for &local in &fan {
                     let info = corners[local];
-                    let factor = safe_acos_approx(dot(edge_dirs[info.edge_prev], edge_dirs[info.edge_next]));
+                    let factor = safe_acos_approx(dot(edge_dirs[info.edge_prev], edge_dirs[info.edge_next]), half_pi);
                     sum = add(sum, scale(face_normals[info.face], factor));
                 }
                 normalize(sum)
@@ -382,7 +416,7 @@ fn for_each_fan(positions: &[V3], indices: &[u32], offsets: &[i32], mut visit: i
                     fan_edge_dirs.push(edge_dirs[edge_last]);
                 }
             }
-            let space = define_space(fan_normal, edge_dirs[edge_first], edge_dirs[edge_last], &fan_edge_dirs);
+            let space = define_space(fan_normal, edge_dirs[edge_first], edge_dirs[edge_last], &fan_edge_dirs, half_pi);
             fan_corners.clear();
             fan_corners.extend(fan.iter().map(|&local| corners[local].corner));
             visit(&fan_corners, &space);
@@ -426,14 +460,15 @@ pub fn encode_polygon_normals(
     validate(positions, corner_verts, offsets, corner_verts.len())?;
     let normals: Vec<V3> = vertex_normals.iter().map(|&n| normalize(n)).collect();
     let mut out = vec![[0i16; 2]; corner_verts.len()];
-    for_each_fan(positions, corner_verts, offsets, |fan, space| {
+    let face_normals = face_normals(positions, corner_verts, offsets);
+    for_each_fan(positions, corner_verts, offsets, &face_normals, None, VERTEX_ENCODER_HALF_PI, |fan, space| {
         let custom = if fan.len() < 2 {
             normals[corner_verts[fan[0]] as usize]
         } else {
             let sum = fan.iter().fold([0.0f32; 3], |acc, &c| add(acc, normals[corner_verts[c] as usize]));
             scale(sum, 1.0 / fan.len() as f32)
         };
-        let data = normal_to_data(space, custom);
+        let data = normal_to_data(space, custom, VERTEX_ENCODER_HALF_PI);
         for &corner in fan {
             out[corner] = data;
         }
@@ -452,7 +487,8 @@ pub fn decode_polygon_normals(
 ) -> Result<Vec<[f32; 3]>, String> {
     validate(positions, corner_verts, offsets, custom.len())?;
     let mut out = vec![[0.0f32; 3]; corner_verts.len()];
-    for_each_fan(positions, corner_verts, offsets, |fan, space| {
+    let face_normals = face_normals(positions, corner_verts, offsets);
+    for_each_fan(positions, corner_verts, offsets, &face_normals, None, VERTEX_ENCODER_HALF_PI, |fan, space| {
         // int2 average with C++ integer division (truncation towards zero).
         let n = fan.len() as i32;
         let sum = fan

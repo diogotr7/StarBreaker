@@ -46,6 +46,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   sockets of a group that you found by name, call `tree_to_rebuild` (or `graph_emit.stale_tree`). A group
   that a table uses gets the name `<name>.001` and you make a new one. So compare the name of a group that
   a material uses with `group_base_name`, never with the bare name.
+  The table also has the relief decals over other objects in each paint (WOR-3848): a swap sets the mesh of the paint,
+  then its slots. A mesh of a pass that the user edited is never replaced (`runtime/source_mesh.py`): that swap runs the
+  pass again. Code of the add-on that changes such a mesh outside the pass must use `keeps_shape`, or the mesh counts
+  as edited.
   A slot with the number -2 is one that the exporter could not finish (a decal, today): `runtime/paint_build.py`
   builds only those slots at a swap, with the look from `paints.json` (`parts`) and `starbreaker_scene_child`. A swap also
   sets the NoDraw and the glass pane modifiers again.
@@ -167,7 +171,7 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   `starbreaker_decal_host_uv` / `_uv2` / `_color`. The add-on only sets the split slot's
   object-level material (`BuildersMixin._bind_split_pom_decal_slots`, WOR-2511): the mesh stays
   linked, never copied. An old export without the prop binds nothing: export it again.
-- The exporter sees one mesh at a time, so a relief POM face over another object (a lens frame
+- The exporter's mesh files see one mesh at a time, so a relief POM face over another object (a lens frame
   in a hole of the wing panel) gets a wrong host from its own mesh. A package pass after all
   materials (`runtime/importer/relief_pom_host_foreign.py`, WOR-2528; also after each palette
   rebuild) casts the exporter's rays into one world tree of all rendered host triangles. A face
@@ -185,6 +189,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   (`relief_pom_host_foreign_cover.py`, WOR-3529; what is a hole: `relief_pom_host_foreign_hole.py`, WOR-3766). The overlay
   darkens glow too, so a face without a clone that lies mostly over a light draws nothing: the pass
   moves it to an added slot with `<decal>__host_over_light` (`relief_pom_over_light.py`, WOR-3689).
+  The exporter runs a port of this pass and writes the result to `scene.blend` (WOR-3848), so the first
+  load does not run it (`material_handoff.kept_passes`). Change both sides together.
   A light that blends is no host, so the pass has a ray tree of those lights apart. The exporter
   lifts such a card with the relief under it (its vertices are in the decal offset group); the pass
   takes it where it is drawn (`light_lifts`), so that relief keeps its clone (WOR-3725).

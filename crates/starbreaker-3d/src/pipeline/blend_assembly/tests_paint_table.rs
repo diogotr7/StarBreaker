@@ -61,7 +61,7 @@ impl<'a> Properties<'a> {
             let entry = registry.iter().find(|entry| cstr(entry.data, field("name"), 64) == key).expect("the number");
             self.blend.block(ptr_at(entry.data, field("data.pointer"))).expect("the material").id_name().to_string()
         };
-        Some(row.into_iter().map(|number| (number != -2).then(|| name(number))).collect())
+        Some(row.into_iter().map(|number| (number >= 0).then(|| name(number))).collect())
     }
 }
 
@@ -126,15 +126,20 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
 
     let list: Value = serde_json::from_str(&properties.text(&root, "starbreaker_paints").unwrap()).unwrap();
     // The second child keeps the neutral leather: in the other paints the ship has two materials.
+    // The package has no palette `red`, so that paint names none, as in the add-on.
     let counts = |translated: usize| json!({"translated": translated, "missing_data": {}});
     assert_eq!(
         list,
-        json!({"schema": 1, "objects": 2, "slots": 2, "paints": [
-            {"id": "as_exported", "name": "as_exported", "authored": true, "counts": counts(1)},
-            {"id": "palette/blue", "name": "palette/blue", "authored": false, "counts": counts(2)},
-            {"id": "palette/red", "name": "palette/red", "authored": false, "counts": counts(2)},
+        json!({"schema": 2, "hosts": false, "objects": 2, "slots": 2, "looks": list["looks"], "paints": [
+            {"id": "as_exported", "name": "as_exported", "authored": true, "palette": null, "counts": counts(1)},
+            {"id": "palette/blue", "name": "palette/blue", "authored": false, "palette": "palette/blue", "counts": counts(2)},
+            {"id": "palette/red", "name": "palette/red", "authored": false, "palette": null, "counts": counts(2)},
         ]})
     );
+    let looks = |object: &str| properties.numbers(object, "starbreaker_paint_looks").unwrap().into_iter().map(|place| list["looks"][place as usize].clone());
+    let hull: Vec<_> = looks("Hull").collect();
+    assert_eq!(hull[1..], [json!([SIDECAR, "palette/blue"]), json!([PAINTED, "palette/neutral"])]);
+    assert_eq!(looks("First").nth(1).unwrap(), hull[0], "only `red` names the part");
     assert_eq!(properties.text(&root, "starbreaker_active_paint").as_deref(), Some("as_exported"));
 
     let shown = |object: &str| [0, 1, 2].map(|paint| properties.slots(&root, object, paint)[0].clone().unwrap());
@@ -202,6 +207,19 @@ fn a_slot_that_the_exporter_cannot_finish_is_for_the_add_on_in_each_paint() {
     let properties = Properties { blend: &blend };
     assert_eq!(properties.numbers("Hull", "starbreaker_paint_slots_1"), Some(vec![-2]));
     assert_eq!(properties.numbers("Second", "starbreaker_paint_slots_1"), None);
+}
+
+/// There is nothing to build in a slot with no record, so it must not start the builder of the add-on.
+#[test]
+fn a_slot_with_no_record_in_any_paint_stays_as_it_is() {
+    let paints = json!([row("palette/blue", None, json!([]))]);
+    let slots = vec![slot("leather", 1), slot("unknown", 9), BlendMaterialSlot { source_id: None, ..slot("plain", 1) }];
+    let bytes = write_scene(&files(vec![record("leather", 1)], Value::Null, paints), &ship(slots), None);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    for paint in [0, 1] {
+        let row = Properties { blend: &blend }.numbers("Hull", &format!("starbreaker_paint_slots_{paint}")).unwrap();
+        assert!(row[0] >= 0 && row[1..] == [-3, -3], "{row:?}");
+    }
 }
 
 fn relief(tokens: Value) -> Value {

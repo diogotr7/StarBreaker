@@ -9,23 +9,31 @@
 //! equipped paint. An object that no paint changes has no row.
 //!
 //! A slot that the exporter cannot finish has the number [`ADD_ON_BUILDS`] in each paint: the add-on
-//! builds it at a paint change, as it does when it opens the file.
+//! builds it at a paint change, as it does when it opens the file. A slot with no material record in
+//! any paint has [`NO_RECORD`]: there is nothing to build.
+//!
+//! [`PaintTable::add_hosts`] adds the meshes of the relief decals over other objects (`foreign_meshes.rs`)
+//! and a number for each slot that they add.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_nodes::to_python_json;
 
+use super::foreign_meshes::ObjectMeshes;
 use super::material_registry::MaterialRegistry;
 use super::package_files::{text, Package};
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
 use crate::error::Error;
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 /// The number of a slot that the add-on builds (`ADD_ON_BUILDS` in the add-on).
 const ADD_ON_BUILDS: i32 = -2;
+/// The number of an empty slot, and of a slot that no paint changes (`EMPTY_SLOT`, `NO_RECORD`).
+const EMPTY_SLOT: i32 = -1;
+const NO_RECORD: i32 = -3;
 /// The place of an object in `scene.json`: its index in `children`, or [`HULL`].
 const SCENE_CHILD: &str = "starbreaker_scene_child";
 const HULL: i32 = -1;
@@ -129,14 +137,33 @@ fn read_paints(package: &Package) -> Option<((String, String), Vec<PaintLook>)> 
     Some(((id, name), paints))
 }
 
+/// One paint of the table.
+struct Paint {
+    id: String,
+    name: String,
+    /// The palette of the package root. `None`: the one of `scene.json`.
+    palette: Option<String>,
+    counts: Counts,
+}
+
 /// The table of the paints. The default is that of a package with one look.
 #[derive(Default)]
 pub(super) struct PaintTable {
-    /// The ID, the name and the material counts of each paint. Empty: no paint changes an object.
-    paints: Vec<(String, String, Counts)>,
+    /// Empty: no paint changes an object.
+    paints: Vec<Paint>,
     registry: MaterialRegistry,
     /// Instance -> the number of each slot, for each paint.
     rows: HashMap<usize, Vec<Vec<i32>>>,
+    /// Instance -> for each paint the place in `mesh_addresses`, for an object with more than its linked mesh.
+    meshes: HashMap<usize, Vec<i32>>,
+    /// The table has the relief decals over other objects in every paint.
+    has_hosts: bool,
+    /// The different sidecars and palettes of the objects.
+    looks: Vec<(Option<String>, Option<String>)>,
+    /// Instance -> for each paint the place in `looks`.
+    look_places: HashMap<usize, Vec<i32>>,
+    /// The slots of the ship in each paint that it does not have in the export.
+    others: Vec<PaintedSlots>,
 }
 
 impl PaintTable {
@@ -147,6 +174,7 @@ impl PaintTable {
         let Some((authored, looks)) = read_paints(package).filter(|(_, looks)| !looks.is_empty()) else { return table };
         let others = materials.paint_all(ptrs, package, &looks, instances);
         let painted: Vec<_> = std::iter::once(materials.slots()).chain(&others).collect();
+        let with_record = materials.with_record();
         let mut unfinished = 0;
         for (index, instance) in instances.iter().enumerate() {
             let slots = || (0..instance.material_slots.len()).map(move |slot| (index, slot));
@@ -155,23 +183,83 @@ impl PaintTable {
             if slots().all(|slot| painted.iter().all(|paint| look(paint, slot) == look(painted[0], slot))) {
                 continue;
             }
-            let mut number = |name: &String| table.registry.number(name);
+            let has_record = |paint: &PaintedSlots, slot| paint.keys.get(&slot).is_some_and(|key| with_record.contains(key));
+            let plain: HashSet<_> = slots().filter(|slot| !painted.iter().any(|paint| has_record(paint, *slot))).collect();
             let row = |paint: &&PaintedSlots| {
-                slots().map(|slot| paint.names.get(&slot).map_or(ADD_ON_BUILDS, &mut number)).collect::<Vec<_>>()
+                let number = |slot| match paint.names.get(&slot) {
+                    Some(name) => table.registry.number(name),
+                    None if plain.contains(&slot) => NO_RECORD,
+                    None => ADD_ON_BUILDS,
+                };
+                slots().map(number).collect::<Vec<_>>()
             };
             let rows: Vec<_> = painted.iter().map(row).collect();
             unfinished += rows.iter().flatten().filter(|number| **number == ADD_ON_BUILDS).count();
             table.rows.insert(index, rows);
         }
         if !table.rows.is_empty() {
-            let names = std::iter::once(authored).chain(looks.into_iter().map(|look| (look.id, look.name)));
-            table.paints = names.zip(&painted).map(|((id, name), slots)| (id, name, materials.counts_of(slots))).collect();
+            // As the add-on's `PaintBuilder._ship_palette`.
+            let has_palette = package.scene.get("root_entity").and_then(|root| text(root.as_object()?, "palette_id")).is_some_and(|id| !id.is_empty());
+            let palette = |look: &PaintLook| {
+                let own = look.palette.clone();
+                own.or_else(|| package.palettes.resolve_with_no_paint(None).filter(|_| has_palette).map(str::to_string))
+            };
+            let names: Vec<_> = looks.iter().map(|look| (look.id.clone(), look.name.clone(), palette(look))).collect();
+            let names = std::iter::once((authored.0, authored.1, None)).chain(names);
+            table.paints = names.zip(&painted).map(|((id, name, palette), slots)| Paint { id, name, palette, counts: materials.counts_of(slots) }).collect();
         }
         log::info!(
             "[blend] {} paints change {} objects with {} materials; the add-on builds {unfinished} slots at a paint change",
             table.paints.len(), table.rows.len(), table.registry.names().len(),
         );
+        let mut places = HashMap::new();
+        for index in 0..instances.len() {
+            let look_places = painted.iter().map(|paint| {
+                let look = &paint.looks[&index];
+                *places.entry(look).or_insert_with(|| {
+                    table.looks.push(look.clone());
+                    table.looks.len() as i32 - 1
+                })
+            });
+            table.look_places.insert(index, look_places.collect());
+        }
+        table.others = others;
         table
+    }
+
+    /// The slots of the ship in each other paint; none when no paint changes an object.
+    pub(super) fn other_paints(&self) -> &[PaintedSlots] {
+        if self.is_empty() { &[] } else { &self.others }
+    }
+
+    /// The result of the relief pass over other objects in every paint. Each object that has a new mesh gets
+    /// rows, also when no paint changes it: the add-on must know that the mesh is of the exporter.
+    pub(super) fn add_hosts(&mut self, objects: &[ObjectMeshes], instances: &[LinkedMeshInstance]) {
+        if self.is_empty() {
+            return;
+        }
+        self.has_hosts = true;
+        for object in objects {
+            let as_it_is = || vec![vec![NO_RECORD; instances[object.instance].material_slots.len()]; object.paints.len()];
+            let mut rows = self.rows.remove(&object.instance).unwrap_or_else(as_it_is);
+            for (row, paint) in rows.iter_mut().zip(&object.paints) {
+                row.extend(paint.added.iter().map(|name| name.as_ref().map_or(EMPTY_SLOT, |name| self.registry.number(name))));
+            }
+            self.rows.insert(object.instance, rows);
+            // The linked mesh comes after the new ones.
+            let place = |mesh: Option<usize>| mesh.unwrap_or(object.meshes.len()) as i32;
+            self.meshes.insert(object.instance, object.paints.iter().map(|paint| place(paint.mesh)).collect());
+        }
+        let shared = objects.iter().filter(|object| object.paints.iter().all(|paint| paint.mesh == object.paints[0].mesh)).count();
+        log::info!(
+            "[blend] the paint table has {} meshes of {} objects with relief over other objects; {shared} objects have one mesh in all paints",
+            objects.iter().map(|object| object.meshes.len()).sum::<usize>(), objects.len(),
+        );
+    }
+
+    /// The package has one look: no paint changes an object.
+    pub(super) fn is_empty(&self) -> bool {
+        self.paints.is_empty()
     }
 
     /// The names of the materials that the table points at.
@@ -179,23 +267,31 @@ impl PaintTable {
         self.registry.names()
     }
 
-    /// The rows of an object: one for each paint.
-    pub(super) fn object_properties(&self, instance: usize) -> Vec<(String, IdPropValue)> {
-        let rows = self.rows.get(&instance).into_iter().flatten().enumerate();
-        rows.map(|(paint, row)| (format!("starbreaker_paint_slots_{paint}"), IdPropValue::IntArray(row.clone()))).collect()
+    /// The rows of an object: one for each paint. `meshes`: the addresses of its new meshes, then of the linked one.
+    pub(super) fn object_properties(&self, instance: usize, meshes: &[u64]) -> Vec<(String, IdPropValue)> {
+        let Some(rows) = self.rows.get(&instance) else { return Vec::new() };
+        let row = |(paint, row): (usize, &Vec<i32>)| (format!("starbreaker_paint_slots_{paint}"), IdPropValue::IntArray(row.clone()));
+        let mut properties: Vec<_> = rows.iter().enumerate().map(row).collect();
+        properties.push(("starbreaker_paint_looks".to_string(), IdPropValue::IntArray(self.look_places[&instance].clone())));
+        if let Some(places) = self.meshes.get(&instance) {
+            properties.push(("starbreaker_paint_meshes".to_string(), IdPropValue::IntArray(places.clone())));
+            let used = meshes.iter().enumerate().filter(|(place, _)| places.contains(&(*place as i32)));
+            properties.extend(used.map(|(place, mesh)| (format!("starbreaker_paint_mesh_{place}"), IdPropValue::LinkedMesh(*mesh))));
+        }
+        properties
     }
 
     /// The paints and the pointers to their materials. `blocks`: the address and the name of each
     /// material of the file.
     pub(super) fn root_properties(&self, blocks: &[(u64, String)]) -> Result<Vec<(String, IdPropValue)>, Error> {
-        let Some((active, ..)) = self.paints.first() else { return Ok(Vec::new()) };
-        let paint = |(number, (id, name, counts)): (usize, &(String, String, Counts))| {
+        let Some(Paint { id: active, .. }) = self.paints.first() else { return Ok(Vec::new()) };
+        let paint = |(number, Paint { id, name, palette, counts }): (usize, &Paint)| {
             let counts = json!({"translated": counts.translated, "missing_data": counts.missing_data});
-            json!({"id": id, "name": name, "authored": number == 0, "counts": counts})
+            json!({"id": id, "name": name, "authored": number == 0, "palette": palette, "counts": counts})
         };
         let paints: Vec<_> = self.paints.iter().enumerate().map(paint).collect();
         let slots: usize = self.rows.values().filter_map(|rows| rows.first()).map(Vec::len).sum();
-        let header = json!({"schema": SCHEMA, "paints": paints, "objects": self.rows.len(), "slots": slots});
+        let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "objects": self.rows.len(), "slots": slots});
         Ok(vec![
             ("starbreaker_paints".to_string(), IdPropValue::String(to_python_json(&header))),
             self.registry.property("starbreaker_paint_registry", blocks)?,

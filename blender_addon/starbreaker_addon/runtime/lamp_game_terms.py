@@ -60,8 +60,9 @@ def apply_lamp_game_terms(lamps: Iterable[Any], game_match: bool) -> dict[str, i
                 lamp.hide_render = True
                 lamp[PROP_REALISTIC_CHANGED] = True
             counts["glossy_copies_hidden"] += lamp.hide_render
-        elif not lamp.visible_glossy:
-            lamp.visible_glossy = True
-            lamp[PROP_REALISTIC_CHANGED] = True
-            counts["lamps_glossy_shown"] += 1
+        else:
+            if not lamp.visible_glossy:
+                lamp.visible_glossy = True
+                lamp[PROP_REALISTIC_CHANGED] = True
+            counts["lamps_glossy_shown"] += bool(lamp.get(PROP_REALISTIC_CHANGED))
     return counts

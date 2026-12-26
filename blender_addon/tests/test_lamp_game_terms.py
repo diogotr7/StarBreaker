@@ -86,6 +86,7 @@ class LampGameTermTests(unittest.TestCase):
         self.assertTrue(lamp.visible_glossy and plain.visible_glossy)
         self.assertTrue(copy.hide_render)
         self.assertEqual((counts["lamps_glossy_shown"], counts["glossy_copies_hidden"]), (1, 1))
+        self.assertEqual(TERMS.apply_lamp_game_terms([lamp, copy, plain], game_match=False), counts, "a second run")
         TERMS.apply_lamp_game_terms([lamp, copy, plain], game_match=True)
         self.assertFalse(lamp.visible_glossy)
         self.assertTrue(plain.visible_glossy)
