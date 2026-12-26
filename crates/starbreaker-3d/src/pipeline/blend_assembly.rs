@@ -5291,8 +5291,11 @@ fn create_scene_blend_and_materials(
         root_properties.extend(handoff::root_properties(
             &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
             raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
-            engine_glow.is_some(), !paint_table.is_empty(),
+            engine_glow.is_some(),
         ));
+    }
+    if let Some(files) = package_files.filter(|_| world.is_some() && paint_table.is_empty()) {
+        root_properties.extend(shared_glow_root::root_properties(files, mesh_instances_input.iter().filter_map(|instance| instance.material_sidecar.as_deref())));
     }
     root_properties.extend(engine_glow.unwrap_or_default());
     let material_blocks: Vec<_> = scene_material_order.iter().chain(decal_materials).cloned().collect();
@@ -5681,6 +5684,7 @@ mod slot_ids;
 mod instance_glow;
 pub(crate) mod item_materials;
 mod engine_glow_root;
+mod shared_glow_root;
 mod decal_rules;
 mod hand_made;
 mod foreign_hosts;

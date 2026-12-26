@@ -1531,6 +1531,9 @@ class PackageOpsTests(unittest.TestCase):
                 ),
             ]
         )
+        # The exporter writes the same list, in the order of the index (``shared_glow_root.rs``).
+        first = types.SimpleNamespace(**{**vars(sidecar.submaterials[0]), "index": 7, "submaterial_name": "Decal_Glow_First"})
+        sidecar.submaterials.append(first)
         package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
 
         original_load = self.package_ops._load_package_from_root
@@ -1544,6 +1547,12 @@ class PackageOpsTests(unittest.TestCase):
         payload = json.loads(package_root["starbreaker_shared_glow_control"])
         self.assertEqual(payload["default_strength"], 0.0)
         self.assertEqual(payload["targets"], [
+            {
+                "blender_material_name": "test:Decal_Glow_Linked",
+                "material_sidecar": "Data/Objects/Ships/Test/root.materials.json",
+                "source_material_index": 7,
+                "submaterial_name": "Decal_Glow_First",
+            },
             {
                 "blender_material_name": "test:Decal_Glow_Linked",
                 "material_sidecar": "Data/Objects/Ships/Test/root.materials.json",

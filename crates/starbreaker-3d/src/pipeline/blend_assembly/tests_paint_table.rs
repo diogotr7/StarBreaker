@@ -310,6 +310,5 @@ fn a_package_with_no_paint_list_has_no_table() {
     .unwrap();
     assert_eq!(root_name(&BlendFile::parse(&bytes).unwrap()), None);
     let passes = passes(&bytes);
-    assert_eq!(passes["engine_glow"], 1);
-    assert_eq!(passes.get("shared_glow"), None, "the add-on lists the targets on the root");
+    assert_eq!([&passes["engine_glow"], &passes["shared_glow"]], [1, 1]);
 }

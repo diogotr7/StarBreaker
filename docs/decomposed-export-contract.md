@@ -682,9 +682,10 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
   probe boxes. The materials of the Game match lighting mode are in the file, see below.
 - **Engine glow** (`engine_glow`, WOR-3998): marked when the root has the properties above, or when `scene.json`
   has no `controls.engine_glow`. The engines are off in the file, so no material has a glow copy.
-- **Shared glow** (`shared_glow`, WOR-3998): marked in a package with a table of paints. The slider is at 0, so no
-  material has a glow copy. In a package with no table the pass still writes the list of its targets
-  (`starbreaker_shared_glow_control`, `starbreaker_shared_glow_strength`) on the root, so it has no mark.
+- **Shared glow** (`shared_glow`, WOR-3998, WOR-4023): always marked. The slider is at 0, so no material has a glow
+  copy. A package with no table of paints has the list of the targets and the slider on the root
+  (`starbreaker_shared_glow_control`, `starbreaker_shared_glow_strength`), when it has a target. With a table the
+  list follows the paint: the add-on makes it when the panel asks.
 - **Radar holograms:** `holo_<helper_name>` under the empty of the helper, for each `Sphere3D` binding, with the
   material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
   sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the

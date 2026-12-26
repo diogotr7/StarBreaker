@@ -1684,6 +1684,8 @@ def _shared_glow_control_payload(package_root: bpy.types.Object) -> dict[str, An
             )
     if not targets:
         return None
+    # The order of the exporter (``shared_glow_root.rs``).
+    targets.sort(key=lambda target: (_normalize_material_sidecar_path(target["material_sidecar"]), target["source_material_index"]))
     data = {
         "label": "Shared Glow",
         "units": "emission_strength_delta",

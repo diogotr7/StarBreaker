@@ -32,7 +32,7 @@ fn sky(strength: Value) -> Value {
 /// The marks of a file in which the add-on has no pass to do that the exporter can do, for a package with no
 /// mesh files: the add-on finds the hosts over other objects.
 pub(super) fn every_pass() -> Value {
-    json!({"area_lights": 1, "engine_glow": 1, "environment_probes": 1, "fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
+    json!({"area_lights": 1, "engine_glow": 1, "environment_probes": 1, "fog_volumes": 1, "game_match": 1, "holo_volumes": 1, "shared_glow": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
 }
 
 /// As [`every_pass`], for a package with its mesh files.
