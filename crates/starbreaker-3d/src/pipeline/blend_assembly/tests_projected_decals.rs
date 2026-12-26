@@ -11,7 +11,7 @@ use super::tests_scene_state::passes;
 use super::*;
 use crate::types::SubMesh;
 
-const HULL: &str = "Data/Objects/hull.blend";
+pub(super) const HULL: &str = "Data/Objects/hull.blend";
 const DECAL_SIDECAR: &str = "Data/Materials/scratch.materials.json";
 
 pub(super) fn projector(offset: u32, half_extent: Value) -> Value {
@@ -42,6 +42,13 @@ fn room(hull: Value, projectors: Vec<Value>, has_normals: bool) -> Vec<u8> {
 
 /// As [`room`], with lamps. `records`: what `scene.json` says of them.
 pub(super) fn room_with(hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight], records: Vec<Value>) -> Vec<u8> {
+    room_in(json!({"palette_id": null}), hull, projectors, has_normals, lamps, records, Vec::new())
+}
+
+/// As [`room_with`], with this root entity and `more` files.
+pub(super) fn room_in(
+    root: Value, hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight], records: Vec<Value>, more: Vec<ExportedFile>,
+) -> Vec<u8> {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[-1.5, -1.5, 0.0], [1.5, -1.5, 0.0], [1.5, 1.5, 0.0], [-1.5, 1.5, 0.0]];
     mesh.normals = has_normals.then(|| vec![[0.0, 0.0, 1.0]; 4]);
@@ -52,13 +59,14 @@ pub(super) fn room_with(hull: Value, projectors: Vec<Value>, has_normals: bool, 
         first_vertex: 0, num_vertices: 4, node_parent_index: 0,
     }];
     let mut files = package_files(GRAPH, vec![hull]);
-    let scene = json!({"root_entity": {"palette_id": null}, "interiors": [{"name": "cabin", "parent_entity_name": null, "projectors": projectors, "lights": records}]});
+    let scene = json!({"root_entity": root, "interiors": [{"name": "cabin", "parent_entity_name": null, "projectors": projectors, "lights": records}]});
     files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
     files.extend([
         file("Packages/Seat/scene.json", scene.to_string()),
         file(DECAL_SIDECAR, json!({"submaterials": [decal_record()]}).to_string()),
         file(HULL, mesh_to_blend("Hull", &mesh, &None, None, None, &[], &[]).unwrap()),
     ]);
+    files.extend(more);
     let hull = LinkedMeshInstance {
         name: "Hull".into(), source_object_name: "Hull".into(), mesh_name: "Hull".into(), mesh_asset: HULL.into(), blend_path: format!("//../../{HULL}"),
         parent_empty_name: Some("interior_cabin_000".into()), is_interior: true, instance_glow: Some(r#"{"active": [1.0, 0.5, 0.0]}"#.into()),

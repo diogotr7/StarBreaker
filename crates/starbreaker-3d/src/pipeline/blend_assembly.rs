@@ -5110,21 +5110,28 @@ fn create_scene_blend_and_materials(
                 if meshes.is_for_every_paint {
                     paint_table.add_hosts(&meshes.objects, mesh_instances_input);
                 }
-                let scene = projected_decals::Scene { package, instances: mesh_instances_input, blocks: &blocks, hosts: &hosts, foreign: &meshes, preparation: decal_receiver::Preparation::new(package.files) };
+                let scene = |paint: usize| projected_decals::Scene {
+                    package, instances: mesh_instances_input, blocks: &blocks, hosts: &hosts, foreign: &meshes, paint, preparation: decal_receiver::Preparation::new(package.files),
+                };
+                // The other paints need the meshes of the pass before.
+                let others = if meshes.is_for_every_paint { paint_table.other_paints() } else { &[] };
+                let painted: Vec<_> = std::iter::once(scene_materials.slots()).chain(others).collect();
                 let anchor = |name: &str| parent_empty_ptr_by_name.get(name).copied();
-                match projected_decals::FoundDecals::find(&scene_materials, scene_materials.slots(), &scene, anchor) {
+                match projected_decals::FoundDecals::find(&scene_materials, &painted, scene, anchor) {
                     Ok(found) => {
-                        let sheets = match raised_sheets::FoundSheets::find(&scene_materials, scene_materials.slots(), &scene, &found) {
+                        let sheets = match raised_sheets::FoundSheets::find(&scene_materials, scene_materials.slots(), &scene(0), &found[0]) {
                             Ok(sheets) => {
                                 raised_sheets = Some(scene_materials.make_raised_sheets(&mut ptrs, &sheets));
-                                sheets.pieces
+                                vec![sheets.pieces]
                             }
                             Err(reason) => {
                                 log::info!("[blend] the add-on raises the sheets: {reason}");
                                 Vec::new()
                             }
                         };
-                        projected_decals = Some(found.write(&mut ptrs, &mut scene_materials, mesh_instances_input, &sheets)?);
+                        projected_decals = Some(projected_decal_objects::ProjectedDecals::write(
+                            &found, &mut ptrs, &mut scene_materials, mesh_instances_input, &sheets, &mut paint_table,
+                        )?);
                     }
                     Err(reason) => log::info!("[blend] the add-on makes the projected decals: {reason}"),
                 }
@@ -5149,7 +5156,7 @@ fn create_scene_blend_and_materials(
             .collect();
         let is_complete = projected_decals.is_some() && holo_volumes.is_some();
         let scene = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| is_complete).map(|((blocks, hosts), foreign)| projected_decals::Scene {
-            package, instances: mesh_instances_input, blocks, hosts, foreign, preparation: decal_receiver::Preparation::new(package.files),
+            package, instances: mesh_instances_input, blocks, hosts, foreign, paint: 0, preparation: decal_receiver::Preparation::new(package.files),
         });
         let finished = lamp_blockers::Finished {
             lamps: &lamps,
@@ -5216,8 +5223,10 @@ fn create_scene_blend_and_materials(
             }
         }
     }
-    // The materials of the slots that the pass adds in the other paints.
-    for name in paint_table.materials() {
+    // The materials of the slots that the pass adds in the other paints. Those of the decal meshes have their blocks.
+    let decal_materials: &[(u64, String)] = projected_decals.as_ref().map_or(&[], |decals| &decals.materials);
+    let of_decals: HashSet<&String> = decal_materials.iter().map(|(_, name)| name).collect();
+    for name in paint_table.materials().iter().filter(|name| !of_decals.contains(name)) {
         material_block(&mut ptrs, &mut scene_material_order, name);
     }
     if let Some(sheets) = &raised_sheets {
@@ -5262,7 +5271,10 @@ fn create_scene_blend_and_materials(
         ));
     }
     root_properties.extend(engine_glow.unwrap_or_default());
-    root_properties.extend(paint_table.root_properties(&scene_material_order)?);
+    let material_blocks: Vec<_> = scene_material_order.iter().chain(decal_materials).cloned().collect();
+    root_properties.extend(paint_table.root_properties(&material_blocks)?);
+    let reports = projected_decals.as_ref().map(|decals| (projected_decal_objects::REPORT_PROPERTY, decals.reports.clone()));
+    root_properties.extend(paint_table.changing_texts(reports.as_slice()));
     root_properties.extend(choice_table.root_properties(&scene_material_order)?);
 
     // The materials of the Game match mode hold places in the world, so each object has its place now.
@@ -5673,6 +5685,9 @@ mod skin_media;
 mod tests_scene_materials;
 #[cfg(test)]
 mod tests_hand_made;
+#[cfg(test)]
+mod tests_paint_decals;
+
 #[cfg(test)]
 mod tests_paint_table;
 #[cfg(test)]

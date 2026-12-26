@@ -7,7 +7,7 @@ use starbreaker_nodes::to_python_json;
 
 use super::fog_volumes::FogVolumes;
 use super::holo_volumes::HoloVolumes;
-use super::projected_decal_objects::ProjectedDecals;
+use super::projected_decal_objects::{ProjectedDecals, REPORT_PROPERTY};
 use super::scene_materials::SceneMaterials;
 use super::scene_world::SceneWorld;
 use super::skin_media::SkinMedia;
@@ -76,8 +76,8 @@ pub(super) fn root_properties(
     if let Some(report) = &fog.report {
         properties.push(("starbreaker_fog_volume_report".to_string(), IdPropValue::String(report.clone())));
     }
-    if let Some(report) = decals.and_then(|decals| decals.report.as_ref()) {
-        properties.push(("starbreaker_projector_report".to_string(), IdPropValue::String(report.clone())));
+    if let Some(report) = decals.and_then(|decals| decals.reports.first()) {
+        properties.push((REPORT_PROPERTY.to_string(), IdPropValue::String(report.clone())));
     }
     properties.extend(area_lights.map(|report| ("starbreaker_area_light_report".to_string(), IdPropValue::String(report))));
     properties.extend(materials.scope_properties());

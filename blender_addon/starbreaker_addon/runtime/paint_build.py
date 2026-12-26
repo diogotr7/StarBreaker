@@ -3,8 +3,8 @@
 A paint table (``paint_table.py``) has the finished material of each slot. A slot that the exporter
 cannot write yet, such as a decal, has the number -2 there. A swap then builds that slot in the new
 paint with the code of the load, and keeps every finished slot. After it, the closing passes that
-follow the materials run as after a load: they copy or move what the slots show. The pass for relief decals
-over other objects runs only when the table does not have its result. A package with no
+follow the materials run as after a load: they copy or move what the slots show. The passes for relief decals
+over other objects and for projected decals run only when the table does not have their result. A package with no
 such slot, and with no slot that a pass changed, does not come here and needs no package file.
 """
 
@@ -14,7 +14,7 @@ from typing import Any, NamedTuple
 
 from ..palette import is_no_palette_id, resolved_palette_id
 from .constants import PROP_MATERIAL_SIDECAR, PROP_PALETTE_ID, PROP_SCENE_CHILD
-from .material_handoff import MATERIALS, PACKAGE_PASSES, POM_FOREIGN_HOSTS, set_steps_finished, steps_to_run
+from .material_handoff import MATERIALS, PACKAGE_PASSES, set_steps_finished, steps_to_run
 
 HULL = -1
 
@@ -89,19 +89,16 @@ class PaintBuilder:
             self.importer.repaint_decal_copies(self.root, self.host_slots)
         return applied
 
-    def finish(self, *, hosts_are_bound: bool) -> None:
+    def finish(self, in_table: set[str]) -> None:
         """After the last change: nothing can be put back from here. A pass that fails stays open,
-        so the next load runs it. ``hosts_are_bound``: the meshes of the table have the relief decals over
-        other objects in this paint."""
+        so the next load runs it. ``in_table``: the passes whose result the table has in this paint."""
         from .package_ops import (
             _PACKAGE_PASS_CALLS, _purge_orphaned_file_backed_images, _purge_orphaned_managed_materials,
             _purge_orphaned_runtime_groups,
         )
 
         self.context.view_layer.update()
-        steps = steps_to_run({step.name: step.version for step in PACKAGE_PASSES}, materials=True) - {MATERIALS}
-        if hosts_are_bound:
-            steps.discard(POM_FOREIGN_HOSTS)
+        steps = steps_to_run({step.name: step.version for step in PACKAGE_PASSES}, materials=True) - {MATERIALS} - in_table
         set_steps_finished(self.root, steps, False)
         for step in PACKAGE_PASSES:
             if step.name in steps:

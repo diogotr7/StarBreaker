@@ -2159,6 +2159,16 @@ has no `paints.json`.
   when the added slots have other materials. `hosts` in `starbreaker_paints` is true when every paint has this
   result. It is false when the add-on builds the relief decal or its host in one of the paints: then only the paint of
   the export has it, and the add-on does the pass at a paint change.
+- `starbreaker_paint_decals` on the package root (WOR-3913): the file has the projected decals of every paint. There is one
+  decal object for each projector on each object that it draws on in some paint. A decal object that some paint changes has
+  `starbreaker_paint_slots_<paint>`, `starbreaker_paint_meshes` and `starbreaker_paint_mesh_<k>` as above; all its slots
+  belong to its mesh. `starbreaker_paint_hidden` (0 or 1 for each paint) is there when a paint has no decal there, and that
+  paint has -3 in the slots. `objects` and `slots` in `starbreaker_paints` do not count the decal objects.
+  `starbreaker_paint_sheets_<paint>` has for each slot the number of the copy that the object draws when the slot is a raised
+  sheet, else -1. With no mark, only the paint of the export has its decals, and the add-on does the pass at a paint change.
+  The add-on takes the mark off when it makes the decals itself.
+- `starbreaker_paint_texts` on the package root and on the empties of the projectors: a JSON text, the name of a property ->
+  its text in each paint. It has only the texts that differ (the report, the receivers and their notes).
 - A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from
   the export in every paint: a part in no row, and each object of `interiors`. That holds too for an object with no
   palette whose file has no `DefaultPalette`: it does not take the palette of the new paint. A copy of a relief decal

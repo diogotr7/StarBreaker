@@ -52,6 +52,7 @@ from ..constants import (
     PROP_FOG_VOLUME_ID,
     PROP_HOLO_VOLUME_ID,
     PROP_INTERIOR_INDEX,
+    PROP_PAINT_DECALS,
     PROP_PROJECTOR_ASSUMPTIONS,
     PROP_PROJECTOR_ID,
     PROP_PROJECTOR_RECEIVER_NOTES,
@@ -213,6 +214,7 @@ class ProjectedDecalsMixin:
         if not any(interior.projectors for interior in self.package.scene.interiors):
             package_root.pop(PROP_PROJECTOR_REPORT, None)
             return []
+        package_root.pop(PROP_PAINT_DECALS, None)  # those of the other paints are gone too (``paint_table.py``)
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world for anchors and receivers

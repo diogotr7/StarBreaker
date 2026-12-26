@@ -75,7 +75,7 @@ pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, Text
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogProbe, ProbeFrame};
-pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_SHADOW};
+pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PROP_DECAL_PROJECTOR};
 pub use python_json::{to_compact_python_json, to_python_json};

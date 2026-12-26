@@ -53,7 +53,12 @@ pub(super) struct ObjectInPaint {
 impl ObjectMeshes {
     /// The new mesh that the file shows, and the materials of its added slots.
     pub(super) fn exported(&self) -> Option<(&ForeignMesh, &[Option<String>])> {
-        Some((&self.meshes[self.paints[0].mesh?], &self.paints[0].added))
+        self.in_paint(0)
+    }
+
+    /// The new mesh that the paint shows, and the materials of its added slots.
+    pub(super) fn in_paint(&self, paint: usize) -> Option<(&ForeignMesh, &[Option<String>])> {
+        Some((&self.meshes[self.paints[paint].mesh?], &self.paints[paint].added))
     }
 }
 

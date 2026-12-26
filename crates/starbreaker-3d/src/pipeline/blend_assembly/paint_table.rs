@@ -13,7 +13,7 @@
 //! any paint has [`NO_RECORD`]: there is nothing to build.
 //!
 //! [`PaintTable::add_hosts`] adds the meshes of the relief decals over other objects (`foreign_meshes.rs`)
-//! and a number for each slot that they add.
+//! and a number for each slot that they add. The projected decals of every paint are in `paint_table/decals.rs`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +27,9 @@ use super::package_files::{text, Package};
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
 use crate::error::Error;
+
+mod decals;
+pub(super) use decals::DecalRow;
 
 const SCHEMA: u32 = 2;
 /// The number of a slot that the add-on builds (`ADD_ON_BUILDS` in the add-on).
@@ -158,6 +161,8 @@ pub(super) struct PaintTable {
     meshes: HashMap<usize, Vec<i32>>,
     /// The table has the relief decals over other objects in every paint.
     has_hosts: bool,
+    /// The file has the projected decals in every paint.
+    has_decals: bool,
     /// The different sidecars and palettes of the objects.
     looks: Vec<(Option<String>, Option<String>)>,
     /// Instance -> for each paint the place in `looks`.
@@ -292,10 +297,12 @@ impl PaintTable {
         let paints: Vec<_> = self.paints.iter().enumerate().map(paint).collect();
         let slots: usize = self.rows.values().filter_map(|rows| rows.first()).map(Vec::len).sum();
         let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "objects": self.rows.len(), "slots": slots});
-        Ok(vec![
+        let mut properties = vec![
             ("starbreaker_paints".to_string(), IdPropValue::String(to_python_json(&header))),
             self.registry.property("starbreaker_paint_registry", blocks)?,
             ("starbreaker_active_paint".to_string(), IdPropValue::String(active.clone())),
-        ])
+        ];
+        properties.extend(self.has_decals.then(|| (decals::HAS_DECALS.to_string(), IdPropValue::Int(1))));
+        Ok(properties)
     }
 }

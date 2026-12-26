@@ -207,12 +207,12 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
 
 def _put_back_meshes(root: Any) -> list[Any]:
     """Each mesh that the pass for decals over another object changed is again as before it; those objects."""
-    from ..runtime.paint_table import _Changes
+    from ..runtime.paint_changes import Changes
     from ..runtime.source_mesh import has_source, put_back_sources
 
     objects = [obj for obj in root.children_recursive if has_source(obj)]
     before = [obj.data.as_pointer() for obj in objects]
-    replaced = put_back_sources(_Changes(), objects)
+    replaced = put_back_sources(Changes(), objects)
     changed = [obj for obj, pointer in zip(objects, before) if obj.data.as_pointer() != pointer]
     bpy.data.batch_remove([mesh for mesh in replaced if mesh.users == 0])
     return changed

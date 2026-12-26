@@ -83,7 +83,7 @@ def record_shapes(objects: Iterable[Any]) -> None:
 
 def put_back_sources(changes: Any, objects: list[Any]) -> list[Any]:
     """Give each object a new copy of its source mesh; the meshes that this replaced. ``changes``
-    (``paint_table._Changes``) can put them back."""
+    (``paint_changes.Changes``) can put them back."""
     replaced = []
     for mesh in _changed_meshes(objects):
         if is_edited(mesh):

@@ -1,4 +1,4 @@
-//! The projected decals of `scene.blend`: [`FoundDecals::find`], the port of the add-on's
+//! The projected decals of `scene.blend` in every paint: [`FoundDecals::find`], the port of the add-on's
 //! `importer/projected_decals.py`, which has the rules and their reasons.
 //!
 //! Each `interiors[].projectors[]` record of `scene.json` is a box that paints a decal on what is
@@ -11,6 +11,9 @@
 //! The add-on reads each object after its modifiers, also those that it gives the object itself
 //! (`decal_receiver.rs`). An object in a box with a modifier that this module does not know is an error. So is a slot whose material the add-on
 //! makes. An error is the reason why the add-on must do the pass, and then the file has nothing of it.
+//!
+//! A paint changes the materials of a few objects, and the mesh of those with relief over other objects. Each
+//! other object keeps its decals: an object with a look that it had in a paint before is not cut again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -80,6 +83,7 @@ struct ProjectionBox {
 }
 
 /// One projector of the scene.
+#[derive(Clone)]
 pub(super) struct Projector {
     pub(super) key: String,
     /// The name of its empty, the address of the parent, and its matrix below that one.
@@ -120,16 +124,19 @@ pub(super) struct Piece {
 /// The projected decals of the scene in one paint.
 pub(super) struct FoundDecals {
     pub(super) projectors: Vec<Projector>,
-    pub(super) pieces: Vec<Piece>,
+    /// Paints in which an object looks the same share its pieces.
+    pub(super) pieces: Vec<Arc<Piece>>,
 }
 
-/// The scene that the projectors draw on: the result of the relief pass over other objects.
+/// The scene that the projectors draw on in one paint: the result of the relief pass over other objects.
 pub(super) struct Scene<'a> {
     pub(super) package: &'a Package<'a>,
     pub(super) instances: &'a [LinkedMeshInstance],
     pub(super) blocks: &'a ObjectBlocks,
     pub(super) hosts: &'a ForeignHosts,
     pub(super) foreign: &'a ForeignMeshes,
+    /// The number of the paint; 0: the one of the export.
+    pub(super) paint: usize,
     pub(super) preparation: Preparation<'a>,
 }
 
@@ -140,8 +147,21 @@ struct OnObject {
     reaching: Vec<usize>,
     /// Its materials that take no decal.
     notes: Vec<Value>,
-    pieces: Vec<Piece>,
+    pieces: Vec<Arc<Piece>>,
 }
+
+/// All that a paint can change for the decals of an object.
+#[derive(PartialEq)]
+struct Look {
+    /// Its address, which is one of the scene and so stays.
+    mesh: usize,
+    /// The material of each slot. The error counts only for an object near a projector.
+    slots: Result<Vec<Option<String>>, String>,
+    sidecar: Option<String>,
+}
+
+/// Instance -> each look that it had so far, and its decals.
+type Done = HashMap<usize, Vec<(Look, Arc<OnObject>)>>;
 
 /// The arrays of a mesh, the rest of its datablock, and the materials of the slots that the relief pass added.
 pub(super) type MeshOf<'a> = (&'a Arc<Mesh>, &'a Arc<StoredMesh>, &'a [Option<String>]);
@@ -149,7 +169,7 @@ pub(super) type MeshOf<'a> = (&'a Arc<Mesh>, &'a Arc<StoredMesh>, &'a [Option<St
 impl<'a> Scene<'a> {
     /// The new mesh of each instance that the relief pass over other objects changed.
     pub(super) fn changed_meshes(&self) -> HashMap<usize, MeshOf<'a>> {
-        let changed = self.foreign.objects.iter().filter_map(|object| Some((object.instance, object.exported()?)));
+        let changed = self.foreign.objects.iter().filter_map(|object| Some((object.instance, object.in_paint(self.paint)?)));
         changed.map(|(instance, (new, added))| (instance, (&new.mesh, &new.stored, added))).collect()
     }
 
@@ -162,38 +182,50 @@ impl<'a> Scene<'a> {
 }
 
 impl FoundDecals {
-    /// `slots`: the materials of the paint. `anchor` gives the address of the interior's empty by its name.
-    pub(super) fn find(materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, anchor: impl Fn(&str) -> Option<u64>) -> Result<Self, String> {
-        let mut projectors = read_projectors(scene, anchor)?;
-        let drawn: Vec<usize> = (0..projectors.len()).filter(|&index| projectors[index].decal.is_ok()).collect();
-        let boxes: Vec<Frame> = drawn.iter().map(|&index| projectors[index].world).collect();
-        let lower = lower_overlaps(&boxes);
-        let overlapping: HashSet<usize> = lower.iter().enumerate().filter(|(_, below)| !below.is_empty()).flat_map(|(own, below)| below.iter().copied().chain([own])).collect();
-        for (place, layer) in decal_layers(&lower, COMPOSE_LIMIT).into_iter().enumerate() {
-            let projector = &mut projectors[drawn[place]];
-            projector.assumptions.insert(OPACITY_ASSUMED);
-            if overlapping.contains(&place) {
-                projector.assumptions.insert(ORDER_ASSUMED);
-            }
-            projector.chain = layer.chain.iter().map(|&place| drawn[place]).collect();
-            projector.depth = layer.depth;
-            if layer.dropped > 0 {
-                projector.notes.push(json!({"reason": "projector_overlap_compose_limit", "dropped": layer.dropped.to_string()}));
+    /// The decals in each of the `paints`, first the one of the export. Only that one when the add-on must do the
+    /// pass in another paint. `scene`: the scene in the paint with that number. `anchor` gives the address of the
+    /// interior's empty by its name.
+    pub(super) fn find<'a>(
+        materials: &SceneMaterials, paints: &[&PaintedSlots], scene: impl Fn(usize) -> Scene<'a>, anchor: impl Fn(&str) -> Option<u64>,
+    ) -> Result<Vec<Self>, String> {
+        let (projectors, boxes) = place_projectors(&scene(0), anchor)?;
+        let mut done = Done::new();
+        let mut found = Vec::new();
+        for (paint, slots) in paints.iter().enumerate() {
+            match Self::in_paint(materials, slots, &scene(paint), projectors.clone(), &boxes, &mut done) {
+                Ok(decals) => found.push(decals),
+                Err(reason) if paint == 0 => return Err(reason),
+                Err(reason) => {
+                    log::info!("[blend] at a paint change the add-on makes the projected decals: {reason}");
+                    found.truncate(1);
+                    break;
+                }
             }
         }
+        let looks = done.values().map(Vec::len);
+        log::info!("[blend] projected decals: {} paints, {} objects with {} different looks", found.len(), done.len(), looks.sum::<usize>());
+        Ok(found)
+    }
 
-        let boxes: Vec<(usize, Reach)> = drawn.iter().zip(&boxes).map(|(&index, world)| (index, Reach::new(world))).collect();
+    fn in_paint(
+        materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, mut projectors: Vec<Projector>, boxes: &[(usize, Reach)], done: &mut Done,
+    ) -> Result<Self, String> {
         let changed = scene.changed_meshes();
         let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
             let source = &scene.instances[instance];
             let (mesh, stored, added) = scene.mesh_of(instance, &changed).expect("the relief pass read the mesh of each host");
-            let sidecar = slots.looks.get(&instance).and_then(|(sidecar, _)| sidecar.as_deref());
-            let all_slots = || Ok((slots_of(materials, slots, source, instance, added)?, sidecar));
-            on_object(materials, &projectors, &boxes, scene, (object, instance), (mesh, stored), all_slots).map_err(|error| format!("{}: {error}", source.name))
+            let sidecar = slots.looks.get(&instance).and_then(|(sidecar, _)| sidecar.clone());
+            let look = Look { mesh: Arc::as_ptr(mesh) as usize, slots: slots_of(materials, slots, source, instance, added), sidecar };
+            if let Some((_, known)) = done.get(&instance).into_iter().flatten().find(|(other, _)| *other == look) {
+                return Ok((instance, None, known.clone()));
+            }
+            let made = on_object(materials, &projectors, boxes, scene, (object, instance), (mesh, stored), &look);
+            let made = made.map_err(|error| format!("{}: {error}", source.name))?;
+            Ok((instance, Some(look), Arc::new(made)))
         });
         let on_objects = on_objects.collect::<Result<Vec<_>, String>>()?;
         let mut pieces = Vec::new();
-        for on_object in on_objects {
+        for (instance, new_look, on_object) in on_objects {
             for note in &on_object.notes {
                 for &reaching in &on_object.reaching {
                     let notes = &mut projectors[reaching].notes;
@@ -202,14 +234,40 @@ impl FoundDecals {
                     }
                 }
             }
-            for piece in on_object.pieces {
+            for piece in &on_object.pieces {
                 let receivers = &mut projectors[piece.projector].receivers;
                 receivers.entry(scene.instances[piece.instance].name.clone()).or_default().extend(piece.materials.iter().cloned());
-                pieces.push(piece);
+                pieces.push(piece.clone());
+            }
+            if let Some(look) = new_look {
+                done.entry(instance).or_default().push((look, on_object));
             }
         }
         Ok(Self { projectors, pieces })
     }
+}
+
+/// The projectors of the scene, which no paint changes, and the boxes of those that draw.
+fn place_projectors(scene: &Scene, anchor: impl Fn(&str) -> Option<u64>) -> Result<(Vec<Projector>, Vec<(usize, Reach)>), String> {
+    let mut projectors = read_projectors(scene, anchor)?;
+    let drawn: Vec<usize> = (0..projectors.len()).filter(|&index| projectors[index].decal.is_ok()).collect();
+    let boxes: Vec<Frame> = drawn.iter().map(|&index| projectors[index].world).collect();
+    let lower = lower_overlaps(&boxes);
+    let overlapping: HashSet<usize> = lower.iter().enumerate().filter(|(_, below)| !below.is_empty()).flat_map(|(own, below)| below.iter().copied().chain([own])).collect();
+    for (place, layer) in decal_layers(&lower, COMPOSE_LIMIT).into_iter().enumerate() {
+        let projector = &mut projectors[drawn[place]];
+        projector.assumptions.insert(OPACITY_ASSUMED);
+        if overlapping.contains(&place) {
+            projector.assumptions.insert(ORDER_ASSUMED);
+        }
+        projector.chain = layer.chain.iter().map(|&place| drawn[place]).collect();
+        projector.depth = layer.depth;
+        if layer.dropped > 0 {
+            projector.notes.push(json!({"reason": "projector_overlap_compose_limit", "dropped": layer.dropped.to_string()}));
+        }
+    }
+    let boxes = drawn.iter().zip(&boxes).map(|(&index, world)| (index, Reach::new(world))).collect();
+    Ok((projectors, boxes))
 }
 
 /// The projectors in the order of the scene.
@@ -299,10 +357,10 @@ pub(super) fn slots_of(
     own.chain(added.iter().map(|name| Ok(name.clone()))).collect()
 }
 
-/// `boxes`: the projectors that draw. `slots`: the material of each slot, and the sidecar.
-fn on_object<'s>(
+/// `boxes`: the projectors that draw.
+fn on_object(
     materials: &SceneMaterials, projectors: &[Projector], boxes: &[(usize, Reach)], scene: &Scene, (object, instance): (u64, usize),
-    (mesh, stored): (&Arc<Mesh>, &Arc<StoredMesh>), slots: impl Fn() -> Result<(Vec<Option<String>>, Option<&'s str>), String>,
+    (mesh, stored): (&Arc<Mesh>, &Arc<StoredMesh>), look: &Look,
 ) -> Result<OnObject, String> {
     let world = &scene.hosts.worlds[&object];
     let displace = scene.blocks.meshes[&object].1.map(|strength| Displace {
@@ -318,9 +376,9 @@ fn on_object<'s>(
     if scene.blocks.evaluated.contains(&object) {
         return Err("a projected decal reaches it, and only Blender can apply its modifiers".into());
     }
-    let (slots, sidecar) = slots()?;
+    let slots = look.slots.as_ref().map_err(String::clone)?;
     let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
-    let mesh = scene.preparation.mesh(mesh, sidecar)?;
+    let mesh = scene.preparation.mesh(mesh, look.sidecar.as_deref())?;
     let receiver = Receiver::new(mesh, stored.face_names(), world, &modifiers(&of_slots, displace))?;
     let Some(bounds) = receiver.bounds() else { return Ok(OnObject::default()) };
     let reaching: Vec<usize> = boxes.iter().filter(|(_, cube)| cube.touches(bounds)).map(|(index, _)| *index).collect();
@@ -348,7 +406,7 @@ fn on_object<'s>(
         let Projector { world, depth, .. } = &projectors[projector];
         let Some(cut) = receiver.cut(world, &allowed, f64::from(*depth) * LIFT)? else { continue };
         let materials = cut.slots.iter().map(|&slot| slots[slot as usize].clone().expect("a slot that takes a decal has a material")).collect();
-        made.pieces.push(Piece { projector, instance, object, source: stored.clone(), cut, materials });
+        made.pieces.push(Arc::new(Piece { projector, instance, object, source: stored.clone(), cut, materials }));
     }
     Ok(made)
 }

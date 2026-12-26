@@ -33,7 +33,9 @@ const DRAW_CUBE: f64 = 5.0;
 /// `Object.ima_ofs` of a new empty. Blender sets it to 0 for every other type, so the stored mesh object has 0.
 const EMPTY_IMAGE_OFFSET: [f32; 2] = [-0.5; 2];
 
-/// `OB_HIDE_*` in `Object.visibility_flag`: the rays that do not see the object.
+/// `OB_HIDE_*` in `Object.visibility_flag`: the viewport, the render, and the rays that do not see the object.
+pub const HIDE_VIEWPORT: i16 = 1 << 0;
+pub const HIDE_RENDER: i16 = 1 << 2;
 pub const HIDE_DIFFUSE: i16 = 1 << 4;
 pub const HIDE_GLOSSY: i16 = 1 << 5;
 pub const HIDE_SHADOW: i16 = 1 << 8;

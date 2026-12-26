@@ -14,6 +14,11 @@ Two cases go the slow way, in which the pass runs on the mesh from before it (``
 without ``hosts``, and a package in which the user edited such a mesh, because the edit stays and its faces
 need the hosts of the new paint.
 
+**Projected decals** (WOR-3913). With ``starbreaker_paint_decals`` on the root the file has the decal objects of
+every paint. All slots of such an object belong to its mesh. A swap sets its mesh and its slots, or hides it in a
+paint with no decal there, and the pass does not run. When the add-on makes the decals itself it takes that mark
+off (``importer/projected_decals.py``), and each later swap runs the pass, as does one on the slow way.
+
 What the file holds:
 
 - On the package root ``starbreaker_paints``, a JSON text::
@@ -34,8 +39,13 @@ What the file holds:
   have different lengths.
 - On such an object ``starbreaker_paint_looks`` (optional): for each paint the place in ``looks`` of its
   material sidecar and palette, for a later build of the object.
-- On an object whose mesh the pass over other objects changed in some paint: ``starbreaker_paint_mesh_<k>``, a
-  pointer to each of its meshes, and ``starbreaker_paint_meshes``, the ``k`` for each paint.
+- On a decal object that a paint changes: the slot rows, the meshes and the hidden list, as below. The counts of
+  ``starbreaker_paints`` do not have these objects. ``starbreaker_paint_sheets_<paint number>`` (optional): for each
+  slot the number of the copy that the object draws when the slot is a raised sheet, else -1.
+- On the root and the empties of the projectors ``starbreaker_paint_texts`` (optional), a JSON text: the name of a
+  property -> its text in each paint.
+- On a decal object, and on an object whose mesh the pass over other objects changed in some paint:
+  ``starbreaker_paint_mesh_<k>``, a pointer to each of its meshes, and ``starbreaker_paint_meshes``, the ``k`` for each paint.
 - On an object that a paint hides ``starbreaker_paint_hidden``: 0 or 1 for each paint.
 
 The paint hides an object with ``hide_viewport`` and ``hide_render``. What the user had set there is
@@ -63,14 +73,18 @@ from .constants import (
     PROP_ACTIVE_PAINT,
     PROP_CHOICE_REGISTRY,
     PROP_DECAL_FOREIGN_HOST_SLOTS,
+    PROP_DECAL_PROJECTOR,
     PROP_MATERIAL_SIDECAR,
     PROP_PACKAGE_ROOT,
+    PROP_PAINT_DECALS,
     PROP_PAINT_HIDDEN,
     PROP_PAINT_LOOKS,
     PROP_PAINT_MESH_PREFIX,
     PROP_PAINT_MESHES,
     PROP_PAINT_REGISTRY,
+    PROP_PAINT_SHEETS_PREFIX,
     PROP_PAINT_SLOTS_PREFIX,
+    PROP_PAINT_TEXTS,
     PROP_PAINT_USER_HIDDEN,
     PROP_PAINTS,
     PROP_PALETTE_ID,
@@ -79,7 +93,8 @@ from .constants import (
     PROP_UI_PILOT_VIEW_HIDDEN,
 )
 from .lighting_mode import sync_game_match_flag
-from .material_handoff import is_finished_material, with_paint_counts
+from .material_handoff import POM_FOREIGN_HOSTS, PROJECTED_DECALS, is_finished_material, with_paint_counts
+from .paint_changes import Changes
 from .source_mesh import has_source, is_edited, put_back_sources
 
 PAINT_TABLE_SCHEMA = 2
@@ -120,6 +135,13 @@ class _Part(NamedTuple):
     meshes: list[Any] | None  # [paint number]
     looks: list[int] | None  # [paint number]
     hidden: list[int] | None  # [paint number]
+    sheets: list[list[int] | None] | None = None  # [paint number][slot]
+    is_decal: bool = False  # the decal mesh of a projector
+
+    def number(self, paint: int, slot: int) -> int:
+        """The number of the material that the object draws in the slot."""
+        sheets = self.sheets[paint] if self.sheets is not None else None
+        return sheets[slot] if sheets is not None and sheets[slot] != EMPTY_SLOT else self.slots[paint][slot]
 
 
 class _Table(NamedTuple):
@@ -127,6 +149,7 @@ class _Table(NamedTuple):
     active: int
     registry: dict[int, Any]
     parts: list[_Part]
+    texts: list[tuple[Any, dict[str, list[str]]]]  # object -> property -> [paint number]
 
     @property
     def paints(self) -> list[Paint]:
@@ -197,24 +220,27 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         raise RuntimeError(f"This package has no paint {paint_id!r}")
     objects = own_objects(package_root)
     has_meshes = _shows_the_meshes_of_the_table(table, objects)
+    has_decals = has_meshes and package_root.get(PROP_PAINT_DECALS) is not None
+    # The pass takes the decal objects away and makes new ones.
+    parts = [part for part in table.parts if has_decals or not part.is_decal]
     to_build = [part.obj for part in table.parts if part.slots is not None and ADD_ON_BUILDS in part.slots[target]]
     builder = None
     in_table = {material.as_pointer() for material in table.registry.values()}
-    changes = _Changes(meshes_of_others(objects))
+    changes = Changes(meshes_of_others(objects))
     changed: list[Any] = []
     replaced: list[Any] = []
     slots = 0
     try:
         take_off_glow(package_root, changes.set_slot)
-        for part in table.parts:
+        for part in parts:
             _show_pilot_view_screen(changes, part.obj)
-        if to_build or not has_meshes or any(_changed_by_the_load(part, table, has_meshes) for part in table.parts):
+        if to_build or not has_decals or any(_changed_by_the_load(part, table, has_meshes) for part in parts):
             from .paint_build import PaintBuilder
 
             builder = PaintBuilder(context, package_root)  # before the paint changes: it needs the package files
         if not has_meshes:
             replaced = put_back_sources(changes, objects)
-        for part in table.parts:
+        for part in parts:
             if part.slots is not None:
                 before = slots
                 row = part.slots[target]
@@ -230,21 +256,27 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
                     material = part.obj.material_slots[index].material
                     if number == NO_RECORD:
                         continue
-                    if number != ADD_ON_BUILDS:
+                    if index >= part.own_slots:
+                        sheet = part.number(target, index)
+                        slots += changes.set_mesh_slot(part.obj, index, table.registry.get(number), table.registry.get(sheet) if sheet != number else None)
+                    elif number != ADD_ON_BUILDS:
                         slots += changes.set_slot(part.obj, index, table.registry.get(number))
                     elif material is not None and (material.as_pointer() in in_table or is_finished_material(material)):
                         changes.set_slot(part.obj, index, None)  # else the builder keeps it, in the old paint
                     else:
                         changes.remember_slot(part.obj, index)
-                if slots != before or is_new_mesh:
+                if (slots != before or is_new_mesh) and not part.is_decal:  # the pass cuts the faces that the modifiers leave
                     changed.append(part.obj)
             if part.hidden is not None:
                 _set_hidden(changes, part.obj, part.hidden[table.active], part.hidden[target])
         paint = table.paints[target]
         if builder is not None:
-            slots += builder.build(changes, paint, [p.obj for p in table.parts if p.slots is not None], to_build)
+            slots += builder.build(changes, paint, [p.obj for p in parts if p.slots is not None and not p.is_decal], to_build)
         else:
             _name_look(changes, package_root, table, target)
+        for obj, texts in table.texts if has_decals else ():
+            for name, values in texts.items():
+                changes.set_property(obj, name, values[target])
         _sync_face_modifiers(changed)
         _count_paint(changes, package_root, table.paints[table.active].counts, paint.counts)
         changes.set_property(package_root, PROP_ACTIVE_PAINT, paint_id)
@@ -254,7 +286,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         raise
     forget_shared_glow_targets(package_root)
     if builder is not None:
-        builder.finish(hosts_are_bound=has_meshes)
+        builder.finish(({POM_FOREIGN_HOSTS} if has_meshes else set()) | ({PROJECTED_DECALS} if has_decals else set()))
     else:
         sync_glow(package_root)
         sync_game_match_flag(context)  # a glow is a mesh light by the faces that show it: a hidden paint had none
@@ -269,7 +301,7 @@ def _shows_the_meshes_of_the_table(table: _Table, objects: list[Any]) -> bool:
     """False: the pass over other objects must run at this swap, on the meshes from before it."""
     if not table.header.has_hosts:  # also when nothing is changed yet: the new paint can have such decals
         return False
-    parts = {part.obj: part for part in table.parts if part.meshes is not None}
+    parts = {part.obj: part for part in table.parts if part.meshes is not None and not part.is_decal}
     if any(has_source(obj) and obj not in parts for obj in objects):  # a run of the pass in this file did that
         return False
     return all(_is_of_the_table(obj, part.meshes) for obj, part in parts.items())
@@ -284,7 +316,7 @@ def _is_of_the_table(obj: Any, meshes: list[Any]) -> bool:
     return obj.data[PROP_SOURCE_MESH] in sources and not is_edited(obj.data)
 
 
-def _name_look(changes: _Changes, package_root: Any, table: _Table, target: int) -> None:
+def _name_look(changes: Changes, package_root: Any, table: _Table, target: int) -> None:
     """What ``PaintBuilder.build`` names on the objects. A later build then makes the new paint."""
     old, new = table.paints[table.active], table.paints[target]
     if new.names_palette:
@@ -298,7 +330,7 @@ def _name_look(changes: _Changes, package_root: Any, table: _Table, target: int)
             changes.set_property(part.obj, PROP_PALETTE_ID, palette)
 
 
-def _count_paint(changes: _Changes, package_root: Any, old: dict[str, Any] | None, new: dict[str, Any] | None) -> None:
+def _count_paint(changes: Changes, package_root: Any, old: dict[str, Any] | None, new: dict[str, Any] | None) -> None:
     report = package_root.get(PROP_TRANSLATION_REPORT)
     if report and old and new:
         report = with_paint_counts(json.loads(report), old, new)
@@ -315,8 +347,8 @@ def _changed_by_the_load(part: _Part, table: _Table, has_meshes: bool) -> bool:
         row = row[:part.own_slots]  # a copy that the user or the pass made: the mesh of the table replaces it
     elif len(shown) > len(row):
         return True
-    return any(number not in (ADD_ON_BUILDS, NO_RECORD) and slot.material != table.registry.get(number)
-               for slot, number in zip(shown, row))
+    return any(number not in (ADD_ON_BUILDS, NO_RECORD) and slot.material != table.registry.get(part.number(table.active, index))
+               for index, (slot, number) in enumerate(zip(shown, row)))
 
 
 def _sync_face_modifiers(objects: Iterable[Any]) -> None:
@@ -330,79 +362,7 @@ def _sync_face_modifiers(objects: Iterable[Any]) -> None:
             separate_glass_panes(obj)
 
 
-class _Changes:
-    """Sets values and remembers the old ones. ``shared_meshes``: another package shows them too."""
-
-    def __init__(self, shared_meshes: frozenset[Any] = frozenset()) -> None:
-        self._undo: list[Any] = []
-        self._shared_meshes = shared_meshes
-
-    def on_undo(self, undo: Any) -> None:
-        self._undo.append(undo)
-
-    def set_attribute(self, owner: Any, name: str, value: Any) -> bool:
-        old = getattr(owner, name)
-        if old == value:
-            return False
-        # A mesh with fewer slots makes Blender forget the slots of the object after them.
-        own = [(i, slot.material) for i, slot in enumerate(owner.material_slots) if slot.link == "OBJECT"] if name == "data" else ()
-
-        def undo() -> None:
-            setattr(owner, name, old)
-            for index, material in own:
-                owner.material_slots[index].link = "OBJECT"
-                owner.material_slots[index].material = material
-
-        self._undo.append(undo)
-        setattr(owner, name, value)
-        return True
-
-    def set_slot(self, obj: Any, index: int, material: Any) -> bool:
-        if obj.material_slots[index].material == material:
-            return False
-        slot = obj.material_slots[index]
-        if slot.link == "DATA" and obj.data in self._shared_meshes:
-            self._undo.append(lambda: setattr(obj.material_slots[index], "link", "DATA"))
-            slot.link = "OBJECT"  # the slot of the mesh would change the other package
-        self.remember_slot(obj, index)
-        slot.material = material
-        return True
-
-    def remember_slot(self, obj: Any, index: int) -> None:
-        """Something else sets the slot. By index: a new slot moves the others in memory."""
-        old = obj.material_slots[index].material
-        self._undo.append(lambda: setattr(obj.material_slots[index], "material", old))
-
-    def set_property(self, owner: Any, name: str, value: Any) -> None:
-        """``None`` removes the property."""
-        if self._value(owner, name) == value:
-            return
-        self.remember_property(owner, name)
-        self._write(owner, name, value)
-
-    def remember_property(self, owner: Any, name: str) -> None:
-        """Something else sets the property."""
-        old = self._value(owner, name)
-        self._undo.append(lambda: self._write(owner, name, old))
-
-    @staticmethod
-    def _value(owner: Any, name: str) -> Any:
-        value = owner.get(name)
-        return list(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
-
-    @staticmethod
-    def _write(owner: Any, name: str, value: Any) -> None:
-        if value is None:
-            owner.pop(name, None)
-        else:
-            owner[name] = value
-
-    def put_back(self) -> None:
-        for undo in reversed(self._undo):
-            undo()
-
-
-def _show_pilot_view_screen(changes: _Changes, obj: Any) -> None:
+def _show_pilot_view_screen(changes: Changes, obj: Any) -> None:
     """Undo the hide of the Game match mode (``lighting_mode.sync_pilot_view_ui``): it is not the user's.
     The mode hides the screen again after the swap, when the paint shows it."""
     if obj.get(PROP_UI_PILOT_VIEW_HIDDEN) is not None:
@@ -410,7 +370,7 @@ def _show_pilot_view_screen(changes: _Changes, obj: Any) -> None:
         changes.set_property(obj, PROP_UI_PILOT_VIEW_HIDDEN, None)
 
 
-def _set_hidden(changes: _Changes, obj: Any, was_hidden: int, hide: int) -> None:
+def _set_hidden(changes: Changes, obj: Any, was_hidden: int, hide: int) -> None:
     record = obj.get(PROP_PAINT_USER_HIDDEN)
     if record is not None:
         user = [bool(value) for value in record]
@@ -519,6 +479,25 @@ def _meshes(obj: Any, paint_count: int) -> list[Any] | None:
     return meshes
 
 
+def _texts(obj: Any, paint_count: int) -> dict[str, list[str]]:
+    try:
+        texts = {name: list(values) for name, values in json.loads(obj.get(PROP_PAINT_TEXTS)).items()}
+    except (TypeError, ValueError, AttributeError):
+        raise PaintTableError(f"the texts of {obj.name!r} cannot be read") from None
+    if any(len(values) != paint_count or not all(isinstance(value, str) for value in values) for values in texts.values()):
+        raise PaintTableError(f"{obj.name!r} does not have a text for each paint")
+    return texts
+
+
+def _sheets(obj: Any, slots: list[list[int]], registry: dict[int, Any]) -> list[list[int] | None] | None:
+    names = [f"{PROP_PAINT_SHEETS_PREFIX}{paint}" for paint in range(len(slots))]
+    sheets = [_numbers(obj, name) if name in obj.keys() else None for name in names]
+    for row, sheet in zip(slots, sheets):
+        if sheet is not None and (len(sheet) != len(row) or not all(number == EMPTY_SLOT or number in registry for number in sheet)):
+            raise PaintTableError(f"a raised sheet of {obj.name!r} needs a material that is missing")
+    return sheets if any(sheets) else None
+
+
 def _added_slots(mesh: Any) -> set[int]:
     return set(mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, ()))
 
@@ -531,7 +510,8 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
         return None
     if obj.library is not None:
         raise PaintTableError(f"{obj.name!r} is linked from another file, so its slots cannot change")
-    slots = hidden = meshes = looks = None
+    is_decal = PROP_DECAL_PROJECTOR in obj.keys()
+    slots = hidden = meshes = looks = sheets = None
     own = 0
     if names:
         wanted = [f"{PROP_PAINT_SLOTS_PREFIX}{number}" for number in range(paint_count)]
@@ -539,12 +519,15 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
             raise PaintTableError(f"{obj.name!r} has a row for a paint that is not in the list")
         slots = [_numbers(obj, name) for name in wanted]
         meshes = _meshes(obj, paint_count)
+        if is_decal and (meshes is None or any(len(row) != len(mesh.materials) for row, mesh in zip(slots, meshes))):
+            raise PaintTableError(f"a row of {obj.name!r} is not for its mesh")
         looks = _per_paint(obj, PROP_PAINT_LOOKS, paint_count, len(header.looks))
         shown = set(range(len(obj.material_slots))) - (_added_slots(obj.data) if obj.type == "MESH" else set())
-        own = len(shown)
+        own = 0 if is_decal else len(shown)
+        sheets = _sheets(obj, slots, registry)
         for paint, row in enumerate(slots):
             in_row = set(range(len(row))) - (_added_slots(meshes[paint]) if meshes is not None else set())
-            if in_row != shown:
+            if not is_decal and in_row != shown:
                 raise PaintTableError(f"{obj.name!r} has {len(obj.material_slots)} slots, but a row of {len(row)}")
             for number in row:
                 if number not in (EMPTY_SLOT, ADD_ON_BUILDS, NO_RECORD) and number not in registry:
@@ -555,7 +538,7 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
         hidden = _numbers(obj, PROP_PAINT_HIDDEN)
         if len(hidden) != paint_count or set(hidden) - {0, 1}:
             raise PaintTableError(f"{PROP_PAINT_HIDDEN} of {obj.name!r} does not have a 0 or 1 for each paint")
-    return _Part(obj, slots, own, meshes, looks, hidden)
+    return _Part(obj, slots, own, meshes, looks, hidden, sheets, is_decal)
 
 
 def _read(package_root: Any) -> _Table:
@@ -564,10 +547,14 @@ def _read(package_root: Any) -> _Table:
     if active is None:
         raise PaintTableError("the active paint is not in its paint list")
     registry = _registry(package_root)
-    parts = [part for obj in own_objects(package_root) if (part := _part(obj, header, registry))]
-    slots = sum(len(part.slots[0]) for part in parts if part.slots is not None)
+    objects = own_objects(package_root)
+    parts = [part for obj in objects if (part := _part(obj, header, registry))]
+    # Not the decal meshes: a part with no decal on it is no damage.
+    counted = [part for part in parts if not part.is_decal]
+    slots = sum(len(part.slots[0]) for part in counted if part.slots is not None)
     # More is fine: the user can duplicate a part, and the copy has complete rows of its own.
-    if len(parts) < header.objects or slots < header.slots:
+    if len(counted) < header.objects or slots < header.slots:
         raise PaintTableError(f"it is for {header.objects} objects with {header.slots} slots, but only "
-                              f"{len(parts)} objects with {slots} slots are here (was a part deleted?)")
-    return _Table(header, active, registry, parts)
+                              f"{len(counted)} objects with {slots} slots are here (was a part deleted?)")
+    texts = [(obj, _texts(obj, len(header.paints))) for obj in objects if PROP_PAINT_TEXTS in obj.keys()]
+    return _Table(header, active, registry, parts, texts)

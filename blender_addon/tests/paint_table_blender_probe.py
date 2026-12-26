@@ -68,7 +68,7 @@ def make_table_file() -> None:
         helper.hide_viewport = helper.hide_render = bool(hidden[0])
     header = json.loads(root[PAINTS])
     header.update(objects=header["objects"] + 2, hosts=True)  # no relief decal lies over another object
-    root[PAINTS] = json.dumps(header)
+    root[PAINTS], root["starbreaker_paint_decals"] = json.dumps(header), 1  # and no projector
     root[ship.READY] = json.dumps(DONE)
     bpy.ops.wm.save_as_mainfile(filepath=str(TABLE))
 
@@ -229,7 +229,7 @@ class SwapTests(Case):
     def test_a_failure_halfway_puts_the_old_paint_back(self) -> None:
         self.a.hide_render = True
         before = state(self.root)
-        real, seen = paint_table._Changes._write, []
+        real, seen = paint_table.Changes._write, []
 
         def fail_at_the_end(owner, name, value):
             if name == ACTIVE and not seen:
@@ -237,7 +237,7 @@ class SwapTests(Case):
                 raise RuntimeError("synthetic")
             real(owner, name, value)
 
-        with mock.patch.object(paint_table._Changes, "_write", staticmethod(fail_at_the_end)):
+        with mock.patch.object(paint_table.Changes, "_write", staticmethod(fail_at_the_end)):
             with self.assertRaisesRegex(RuntimeError, "synthetic"):
                 self.swap("variant")
         self.assertNotEqual(seen[0]["slots"], before["slots"], "it failed after the slots were set")
@@ -666,6 +666,107 @@ class TableMeshTests(Case):
         with self.assertRaisesRegex(paint_table.PaintTableError, "does not have a number below 1 for each paint"):
             self.swap("other")
         self.assertEqual(state(self.root), before)
+
+
+class DecalTests(Case):
+    """The exporter wrote the decals of every paint (WOR-3913). ``authored`` and ``variant`` cut the same faces with other
+    materials, and ``variant`` draws a raised copy. ``other`` has no decal there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        registry = self.root[REGISTRY]
+        rows = [list(self.mesh[ROW + str(number)]) for number in range(3)]
+        self.first, self.second = registry[str(rows[0][0])], registry[str(rows[1][0])]
+        self.copy = self.second.copy()
+        registry["90"] = self.copy
+        self.cut = bpy.data.meshes.new("decal")
+        self.cut.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        self.cut.materials.append(self.first)
+        self.decal = bpy.data.objects.new("decal", self.cut)
+        self.root.users_collection[0].objects.link(self.decal)
+        self.decal.parent = self.mesh
+        self.decal["starbreaker_decal_projector"] = "-1:0"
+        for number, row in enumerate(([rows[0][0]], [rows[1][0]], [paint_table.NO_RECORD])):
+            self.decal[ROW + str(number)] = row
+        self.decal["starbreaker_paint_sheets_1"] = [90]
+        self.decal["starbreaker_paint_mesh_0"], self.decal["starbreaker_paint_meshes"] = self.cut, [0, 0, 0]
+        self.decal[HIDDEN] = [0, 0, 1]
+        self.root["starbreaker_projector_report"] = "a"
+        self.root["starbreaker_paint_texts"] = json.dumps({"starbreaker_projector_report": ["a", "b", "c"]})
+
+    def look(self) -> tuple:
+        slot = self.decal.material_slots[0]
+        return (self.cut.materials[0], slot.link, slot.material, self.decal.hide_viewport, self.decal.hide_render,
+                self.root["starbreaker_projector_report"])
+
+    def test_each_paint_shows_its_decal_and_no_pass_runs(self) -> None:
+        self.no_builder()
+        start = self.look()
+        self.assertEqual(start, (self.first, "DATA", self.first, False, False, "a"))
+        wanted = {"variant": (self.second, "OBJECT", self.copy, False, False, "b"), "authored": start}
+        with mock.patch.object(PackageImporter, "apply_projected_decals", side_effect=AssertionError("the pass")):
+            for paint in ("variant", "other", "variant", "authored", "other", "authored"):
+                with self.subTest(paint):
+                    self.swap(paint)
+                    if paint == "other":
+                        self.assertEqual(self.look()[3:], (True, True, "c"))
+                    else:
+                        self.assertEqual(self.look(), wanted[paint])
+
+    def test_a_failed_swap_puts_the_decal_back(self) -> None:
+        self.no_builder()
+        for paint, target in (("authored", "variant"), ("variant", "authored"), ("variant", "other")):
+            with self.subTest(paint=paint, target=target):
+                self.swap(paint)
+                before = self.look()
+                with mock.patch.object(paint_table, "_count_paint", side_effect=RuntimeError("synthetic")):
+                    with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                        self.swap(target)
+                self.assertEqual(self.look(), before)
+
+    def test_when_the_add_on_made_the_decals_each_swap_runs_the_pass(self) -> None:
+        del self.root["starbreaker_paint_decals"]
+        self.mesh["starbreaker_scene_child"] = -1
+        before = self.look()
+        with mock.patch.object(PackageImporter, "apply_projected_decals", return_value=[]) as run:
+            for number, paint in enumerate(("variant", "other", "authored"), 1):
+                self.swap(paint)
+                self.assertEqual((run.call_count, self.look()), (number, before), "the table leaves the decals to the pass")
+
+    def test_a_swap_that_builds_a_slot_keeps_the_decals_of_the_table(self) -> None:
+        self.mesh["starbreaker_scene_child"] = -1
+        for number in range(3):
+            self.mesh[ROW + str(number)] = [self.mesh[ROW + str(number)][0], paint_table.ADD_ON_BUILDS]
+        own = self.mesh.material_slots[1].material.copy()
+        own.pop(ship.WRITER, None)
+        self.mesh.material_slots[1].material = own
+        with mock.patch.object(PackageImporter, "apply_projected_decals", side_effect=AssertionError("the pass")):
+            self.swap("other")
+        self.assertTrue(self.decal.hide_render)
+        self.assertEqual(self.colours(), [COLOURS["other"]] * 2)
+
+    def test_a_deleted_decal_is_no_damage(self) -> None:
+        self.no_builder()
+        bpy.data.objects.remove(self.decal)
+        self.swap("variant")
+        self.assertEqual(self.colours(), [COLOURS["variant"]] * 2)
+
+    def test_a_damaged_decal_changes_nothing(self) -> None:
+        faults = {
+            "a row for another mesh": lambda: self.decal.__setitem__(ROW + "1", [0, 0]),
+            "no mesh": lambda: self.decal.pop("starbreaker_paint_meshes"),
+            "sheet missing": lambda: self.root[REGISTRY].pop("90"),
+            "a text too few": lambda: self.root.__setitem__("starbreaker_paint_texts", json.dumps({"x": ["a", "b"]})),
+            "text": lambda: self.root.__setitem__("starbreaker_paint_texts", "{"),
+        }
+        for name, damage in faults.items():
+            with self.subTest(fault=name):
+                self.setUp()
+                damage()
+                before = self.look()
+                with self.assertRaisesRegex(paint_table.PaintTableError, "Nothing was changed"):
+                    self.swap("variant")
+                self.assertEqual(self.look(), before)
 
 
 class PaintPartsTests(unittest.TestCase):
