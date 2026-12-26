@@ -25,7 +25,7 @@ from .layer_blend_decals import prepare_decal_coordinates
 from ..container_scope import container_member_names, container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
-from ..material_handoff import is_finished_material
+from ..material_handoff import is_finished_material, is_raised_sheet
 from ..paint_table import is_table_material, table_materials
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
 from ..render_rule import match_viewport_denoise
@@ -142,6 +142,8 @@ class OrchestrationMixin:
         self.runtime_shared_groups_ready = False
         # The load refresh sets it: keep the slots that the exporter finished (material_handoff.py).
         self.keep_finished_slots = False
+        #: The raised sheets of the exporter stay too (``material_handoff.kept_passes``).
+        self.keep_raised_sheets = False
         # Finished whatever their version, in a slot or not: never built, changed or removed.
         self.table_materials = table_materials(bpy.data.objects)
         self.material_identity_cache: dict[tuple[str, int, str, str], str] = {}
@@ -669,7 +671,8 @@ class OrchestrationMixin:
             clear_pilot_view_mark(obj)
         finished_slots = (
             {index for index, slot in enumerate(obj.material_slots)
-             if is_table_material(self, slot.material) or is_finished_material(slot.material)}
+             if is_table_material(self, slot.material) or is_finished_material(slot.material)
+             or getattr(self, "keep_raised_sheets", False) and is_raised_sheet(slot.material)}
             if getattr(self, "keep_finished_slots", False)
             else set()
         )

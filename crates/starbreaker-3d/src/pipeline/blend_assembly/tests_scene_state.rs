@@ -40,6 +40,7 @@ fn every_pass_with_meshes() -> Value {
     let mut passes = every_pass();
     passes["pom_foreign_hosts"] = json!(1);
     passes["projected_decals"] = json!(1);
+    passes["raised_sheets"] = json!(1);
     passes
 }
 

@@ -47,6 +47,8 @@ reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
 `apply_raised_sheet_shadows` (`importer/raised_sheets.py`, WOR-3324) runs after an import and each
 material refresh, in both lighting modes: a material slot that lies 0.5 to 12 mm above another opaque
 slot of its mesh (paint stripes built as sheets) draws a copy of its material that casts no shadow.
+The exporter does this pass in `scene.blend` when it also did the two passes before it (`raised_sheets.rs`,
+WOR-3850), and then the first load keeps those slots (`material_handoff.kept_passes`).
 `SkinMediumMixin` (`importer/skin_medium.py`, WOR-2292) runs after an import and each material
 refresh: the meshes of one armature whose material scatters by random walk join into the largest
 one (the host) by a last Geometry Nodes modifier, so skin scatters across the head-body cut. Each

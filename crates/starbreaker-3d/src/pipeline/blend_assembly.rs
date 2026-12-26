@@ -4892,6 +4892,7 @@ fn create_scene_blend_and_materials(
 
     let mut foreign_meshes = None;
     let mut projected_decals = None;
+    let mut raised_sheets = None;
     if let Some(package) = &package {
         let mut file = BLEND_MAGIC.to_vec();
         let empties = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)].into_iter();
@@ -4936,12 +4937,24 @@ fn create_scene_blend_and_materials(
                 let scene = projected_decals::Scene { package, instances: mesh_instances_input, blocks: &blocks, hosts: &hosts, foreign: &meshes, preparation: decal_receiver::Preparation::new(package.files) };
                 let anchor = |name: &str| parent_empty_ptr_by_name.get(name).copied();
                 match projected_decals::FoundDecals::find(&scene_materials, scene_materials.slots(), &scene, anchor) {
-                    Ok(found) => projected_decals = Some(found.write(&mut ptrs, &mut scene_materials, mesh_instances_input)?),
+                    Ok(found) => {
+                        let sheets = match raised_sheets::FoundSheets::find(&scene_materials, scene_materials.slots(), &scene, &found) {
+                            Ok(sheets) => {
+                                raised_sheets = Some(scene_materials.make_raised_sheets(&mut ptrs, &sheets));
+                                sheets.pieces
+                            }
+                            Err(reason) => {
+                                log::info!("[blend] the add-on raises the sheets: {reason}");
+                                Vec::new()
+                            }
+                        };
+                        projected_decals = Some(found.write(&mut ptrs, &mut scene_materials, mesh_instances_input, &sheets)?);
+                    }
                     Err(reason) => log::info!("[blend] the add-on makes the projected decals: {reason}"),
                 }
                 foreign_meshes = Some(meshes);
             }
-            // The root gets no mark of the pass, and none of the projected decals, which draw on its meshes.
+            // The root gets no mark of the pass, and none of the projected decals and the raised sheets, which draw on its meshes.
             Err(reason) => log::info!("[blend] the add-on finds the hosts of relief over other objects: {reason}"),
         }
     }
@@ -5000,6 +5013,19 @@ fn create_scene_blend_and_materials(
     for name in paint_table.materials() {
         material_block(&mut ptrs, &mut scene_material_order, name);
     }
+    if let Some(sheets) = &raised_sheets {
+        for (entry, (.., slots, links)) in local_mesh_object_data.iter_mut().enumerate() {
+            let sheets = sheets.slots.get(&local_mesh_object_entries[entry].3).into_iter().flatten();
+            let copies: Vec<_> = sheets.map(|(slot, _, copy)| (*slot, material_block(&mut ptrs, &mut scene_material_order, copy))).collect();
+            raised_sheets::show_copies((slots, links), &copies);
+        }
+        // A material that no slot shows any more is not in the file, as after a save of Blender.
+        let shown: HashSet<u64> = local_mesh_object_data.iter().flat_map(|(_, _, slots, _)| slots.as_chunks().0).map(|ptr| u64::from_le_bytes(*ptr)).collect();
+        let kept: HashSet<&String> = changed_objects().flat_map(|object| object.paints.iter().flat_map(|paint| paint.added.iter().flatten()))
+            .chain(paint_table.materials()).chain(choice_table.materials()).collect();
+        let raised: HashSet<&String> = sheets.slots.values().flatten().map(|(_, name, _)| name).collect();
+        scene_material_order.retain(|(ptr, name)| !raised.contains(name) || shown.contains(ptr) || kept.contains(name));
+    }
     for (entry, (_, object, ..)) in local_mesh_object_data.iter_mut().enumerate() {
         let idx = local_mesh_object_entries[entry].3;
         let meshes: Vec<u64> = new_meshes.remove(&idx).into_iter().flatten().chain([linked_mesh_ids[idx].0]).collect();
@@ -5019,9 +5045,11 @@ fn create_scene_blend_and_materials(
         let sampled = glows_sampled
             && !foreign_meshes.as_ref().is_some_and(|found| found.has_new_glow)
             && !projected_decals.as_ref().is_some_and(|decals| decals.has_new_glow)
+            && !raised_sheets.as_ref().is_some_and(|sheets| sheets.has_new_glow)
             && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
         root_properties.extend(handoff::root_properties(
             &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
+            raised_sheets.is_some(),
         ));
     }
     root_properties.extend(package_files.map(|files| engine_glow_root::root_properties(package_name, files)).unwrap_or_default());
@@ -5588,6 +5616,7 @@ mod foreign_meshes;
 mod projected_decal_material;
 mod projected_decal_objects;
 mod projected_decals;
+mod raised_sheets;
 mod material_source;
 mod material_template;
 mod mesh_shape;
@@ -5619,6 +5648,8 @@ mod tests_relief_hosts;
 mod tests_foreign_meshes;
 #[cfg(test)]
 mod tests_projected_decals;
+#[cfg(test)]
+mod tests_raised_sheets;
 mod object_frame;
 mod blender_matrix;
 mod fog_volumes;

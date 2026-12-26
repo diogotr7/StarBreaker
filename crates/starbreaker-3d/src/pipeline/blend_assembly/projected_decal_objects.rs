@@ -4,7 +4,7 @@
 //!
 //! The file then holds what the add-on's `importer/projected_decals.py` leaves.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use glam::DMat4;
 use serde_json::{json, Value};
@@ -17,6 +17,7 @@ use super::instance_glow;
 use super::material_source::WRITER;
 use super::object_frame::ObjectFrame;
 use super::projected_decals::{FoundDecals, Piece, Projector};
+use super::raised_sheets::{raised_copy, raised_name};
 use super::scene_materials::{Counted, SceneMaterial, SceneMaterials};
 use super::LinkedMeshInstance;
 use crate::error::Error;
@@ -43,7 +44,11 @@ fn json_text(name: &str, value: &Value) -> (String, IdPropValue) {
 }
 
 impl FoundDecals {
-    pub(super) fn write(self, ptrs: &mut PtrAlloc, materials: &mut SceneMaterials, instances: &[LinkedMeshInstance]) -> Result<ProjectedDecals, Error> {
+    /// `sheets`: for each piece the slots that are raised sheets. The object then draws a copy of the
+    /// material in them (`raised_sheets.rs`).
+    pub(super) fn write(
+        self, ptrs: &mut PtrAlloc, materials: &mut SceneMaterials, instances: &[LinkedMeshInstance], sheets: &[BTreeSet<u32>],
+    ) -> Result<ProjectedDecals, Error> {
         let mut made = ProjectedDecals::default();
         if self.projectors.is_empty() {
             return Ok(made);
@@ -54,7 +59,11 @@ impl FoundDecals {
 
         let mut chains: HashMap<usize, u64> = HashMap::new();
         let mut decal_materials: HashMap<(&str, usize), u64> = HashMap::new();
-        for piece in &self.pieces {
+        // The copies for raised sheets; 0: the material draws nothing, and has none.
+        let mut raised_materials: HashMap<(&str, usize), u64> = HashMap::new();
+        let none = BTreeSet::new();
+        for (index, piece) in self.pieces.iter().enumerate() {
+            let sheets = sheets.get(index).unwrap_or(&none);
             let projector = &self.projectors[piece.projector];
             let chain = *chains.entry(piece.projector).or_insert_with(|| {
                 let of = |&index: &usize| {
@@ -64,8 +73,8 @@ impl FoundDecals {
                 };
                 materials.library.projector_chain(ptrs, &projector.chain.iter().map(of).collect::<Vec<_>>())
             });
-            let mut slots = Vec::new();
-            for receiver in &piece.materials {
+            let (mut slots, mut own) = (Vec::new(), Vec::new());
+            for (slot, receiver) in (0..).zip(&piece.materials) {
                 let known = decal_materials.get(&(&**receiver, piece.projector)).copied();
                 let ptr = match known {
                     Some(ptr) => ptr,
@@ -77,9 +86,27 @@ impl FoundDecals {
                     }
                 };
                 slots.push(ptr);
+                own.push(match raised_materials.get(&(&**receiver, piece.projector)) {
+                    _ if !sheets.contains(&slot) => 0,
+                    Some(ptr) => *ptr,
+                    None => {
+                        let name = format!("{receiver} + {}", projector.name);
+                        let source = decal_material(ptrs, materials, receiver, chain, &projector.key);
+                        let ptr = match raised_copy(ptrs, &mut materials.library, &source, &name) {
+                            Some(copy) => {
+                                let ptr = ptrs.alloc();
+                                copy.write(&mut made.blocks, &raised_name(&name), ptr)?;
+                                ptr
+                            }
+                            None => 0,
+                        };
+                        raised_materials.insert((receiver, piece.projector), ptr);
+                        ptr
+                    }
+                });
             }
             let instance = &instances[piece.instance];
-            let object = piece.write(ptrs, &mut made.blocks, projector, instance, &slots)?;
+            let object = piece.write(ptrs, &mut made.blocks, projector, instance, (&slots, &own))?;
             made.objects.push((object, instance.is_interior));
         }
         let report = self.report();
@@ -182,8 +209,10 @@ impl Projector {
 
 impl Piece {
     /// Write the mesh and its object, which stands on the object under it. `slots`: the address of the
-    /// material in each slot. Gives the address of the object.
-    fn write(&self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>, projector: &Projector, instance: &LinkedMeshInstance, slots: &[u64]) -> Result<u64, Error> {
+    /// material in each slot, and of the one that the object draws in its place, or 0. Gives the address of the object.
+    fn write(
+        &self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>, projector: &Projector, instance: &LinkedMeshInstance, (slots, own): (&[u64], &[u64]),
+    ) -> Result<u64, Error> {
         let name = format!("decal {} {}", projector.name, instance.name);
         let mesh = ptrs.alloc();
         let stored = self.source.new_like(new_mesh(), &self.cut.mesh, self.cut.face_names.clone());
@@ -192,7 +221,7 @@ impl Piece {
         properties.extend(instance_glow::object_properties(instance.instance_glow.as_deref()));
         let object = SceneObject {
             name: &name,
-            shows: Shows::Mesh { ptr: mesh, slots: slots.len() },
+            shows: Shows::Mesh { ptr: mesh, slots: own },
             parent: self.object,
             location: [0.0; 3],
             rotation: [0.0; 3],

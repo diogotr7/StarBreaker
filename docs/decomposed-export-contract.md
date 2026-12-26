@@ -751,6 +751,18 @@ or a material that the add-on builds, the file has nothing of this pass and no m
 same is true for a character. The add-on keeps the result in the first load only while it also keeps
 `pom_foreign_hosts`.
 
+What a raised sheet changes (`raised_sheets`, WOR-3850). A paint stripe can be an opaque sheet 0.5 to 12 mm above the
+panel, in the same mesh. Its shadow would be a dark line that the game does not show:
+
+- **The slot of the object** (not of the mesh) has `<material>__raised_sheet`, a copy of the finished material with the
+  group `StarBreaker Runtime Shadowless Wrapper` in front of its output. This also goes for a decal mesh.
+- **The copy** has the name of its material in `starbreaker_raised_sheet_source`. It has no
+  `starbreaker_material_writer` mark and no `starbreaker_material_identity`: it is not a material of the package.
+- **The original material** is in the file only when another slot or the paint table uses it.
+
+The pass draws on the result of `projected_decals`. When the add-on makes that one, or the material of a sheet, the
+file has nothing of this pass and no mark. This is the paint of the export: a paint change does the pass again.
+
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 

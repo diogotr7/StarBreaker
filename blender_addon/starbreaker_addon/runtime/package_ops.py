@@ -73,6 +73,7 @@ from .lighting_mode import lighting_mode, sync_game_match_flag
 from .material_handoff import (
     MATERIALS,
     PACKAGE_PASSES,
+    RAISED_SHEETS,
     SCENE_STEPS,
     copy_for_addon,
     exporter_material_is_stale,
@@ -461,7 +462,9 @@ def iter_refresh_materials_for_package_root(
     total_work_items = len(work_items)
     steps = {MATERIALS, *(step.name for step in PACKAGE_PASSES)}
     if only_unloaded and finished is not None:
-        steps = steps_to_run(finished, materials=bool(work_items), keep=kept_passes(package_root, finished))
+        kept = kept_passes(package_root, finished)
+        importer.keep_raised_sheets = RAISED_SHEETS in kept
+        steps = steps_to_run(finished, materials=bool(work_items), keep=kept)
         if is_manual:
             steps |= SCENE_STEPS if scene_needs_package_world(context.scene, package) else SCENE_STEPS - {"world"}
     set_steps_finished(package_root, steps, False)  # until the end: Esc or an error leaves them open

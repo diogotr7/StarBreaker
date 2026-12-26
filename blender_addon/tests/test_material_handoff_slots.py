@@ -109,6 +109,19 @@ class FinishedSlotTests(base.TranslatedCase):
         self.assertIsNot(plain.material_slots[0].material, first)
         self.assertIs(second.material_slots[1].material, plain.material_slots[1].material)
 
+    def test_a_raised_sheet_is_kept_only_while_its_pass_is(self) -> None:
+        """The copy of the exporter has no mark, like each copy of the add-on (WOR-3850)."""
+        sheet = self.finished()
+        del sheet[WRITER]
+        sheet["starbreaker_raised_sheet_source"] = "ship:hull"
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                importer = self.importer(True)
+                importer.keep_raised_sheets = keep
+                obj = self.object(sheet, FakeMaterial("ship:trim"))
+                importer.rebuild_object_materials(obj, None)
+                self.assertEqual(obj.material_slots[0].material is sheet, keep)
+
     def test_a_paint_or_a_manual_refresh_does_not_keep_it(self) -> None:
         finished = self.finished()
         obj = self.object(finished, FakeMaterial("ship:trim"))

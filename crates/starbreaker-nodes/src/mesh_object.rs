@@ -129,7 +129,7 @@ impl MeshObject<'_> {
         let mesh_ptr = ptrs.alloc();
         let object = SceneObject {
             name: self.name,
-            shows: Shows::Mesh { ptr: mesh_ptr, slots: 1 },
+            shows: Shows::Mesh { ptr: mesh_ptr, slots: &[0] },
             parent: self.parent,
             location: self.location,
             rotation: self.rotation,
@@ -146,9 +146,9 @@ impl MeshObject<'_> {
 
 /// What an object shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shows {
-    /// The mesh at this address, which has the materials of all its slots.
-    Mesh { ptr: u64, slots: usize },
+pub enum Shows<'a> {
+    /// The mesh at this address. `slots`: the material that the object has in each slot, 0 for the one of the mesh.
+    Mesh { ptr: u64, slots: &'a [u64] },
     /// An empty: the box from -1 to 1.
     Cube,
     /// An empty: its three axes.
@@ -159,7 +159,7 @@ pub enum Shows {
 #[derive(Debug, Clone)]
 pub struct SceneObject<'a> {
     pub name: &'a str,
-    pub shows: Shows,
+    pub shows: Shows<'a>,
     /// The address of the parent.
     pub parent: u64,
     pub location: [f32; 3],
@@ -192,12 +192,12 @@ impl SceneObject<'_> {
         }
         let mut slots = None;
         match self.shows {
-            Shows::Mesh { ptr, slots: count } => {
+            Shows::Mesh { ptr, slots: own } => {
                 object.ptr("data", ptr);
-                if count > 0 {
+                if !own.is_empty() {
                     let [materials, links] = std::array::from_fn(|_| ptrs.alloc());
-                    object.ptr("mat", materials).ptr("matbits", links).i32("totcol", count as i32).i32("actcol", 1);
-                    slots = Some((materials, links, count));
+                    object.ptr("mat", materials).ptr("matbits", links).i32("totcol", own.len() as i32).i32("actcol", 1);
+                    slots = Some((materials, links, own));
                 }
             }
             Shows::Cube => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_CUBE).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
@@ -207,10 +207,11 @@ impl SceneObject<'_> {
         if let Some(properties) = &properties {
             write_idprop_blocks(out, properties);
         }
-        if let Some((materials, links, count)) = slots {
-            // Empty slots of the object: the mesh has the materials.
-            write_block(out, b"DATA", 0, materials, 1, &vec![0; 8 * count]);
-            write_block(out, b"DATA", 0, links, 1, &vec![0; count.next_multiple_of(8)]);
+        if let Some((materials, links, own)) = slots {
+            let mut is_linked: Vec<u8> = own.iter().map(|material| (*material != 0).into()).collect();
+            is_linked.resize(own.len().next_multiple_of(8), 0);
+            write_block(out, b"DATA", 0, materials, 1, &own.iter().flat_map(|material| material.to_le_bytes()).collect::<Vec<_>>());
+            write_block(out, b"DATA", 0, links, 1, &is_linked);
         }
         object_ptr
     }
@@ -396,14 +397,14 @@ mod tests {
         };
         assert_eq!(numbers(&write(Shows::Cube)), (0, 0, 5, 0));
         assert_eq!(numbers(&write(Shows::Axes)), (0, 0, 2, 0));
-        let file = write(Shows::Mesh { ptr: 0x99, slots: 9 });
+        let file = write(Shows::Mesh { ptr: 0x99, slots: &[0, 0, 0, 0, 0, 0, 0, 0, 0x77] });
         assert_eq!(numbers(&file), (0x99, 1, 2, 9));
         let object = file.ids(b"OB").next().unwrap();
-        assert_eq!(file.ptr_array(ptr_at(object.data, at("mat"))), [0; 9]);
-        assert!(file.block(ptr_at(object.data, at("matbits"))).unwrap().data.len() >= 9);
         let image_offset = |file: &BlendFile| [0, 4].map(|i| f32_at(file.ids(b"OB").next().unwrap().data, at("ima_ofs") + i));
         assert_eq!([Shows::Cube, Shows::Axes].map(|shows| image_offset(&write(shows))), [[-0.5; 2]; 2], "as Blender makes an empty");
         assert_eq!(image_offset(&file), [0.0; 2], "as Blender makes a mesh object");
+        assert_eq!(file.ptr_array(ptr_at(object.data, at("mat"))), [0, 0, 0, 0, 0, 0, 0, 0, 0x77]);
+        assert_eq!(file.block(ptr_at(object.data, at("matbits"))).unwrap().data[..9], [0, 0, 0, 0, 0, 0, 0, 0, 1], "the object has a material of its own");
     }
 
     #[test]

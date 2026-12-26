@@ -20,8 +20,10 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
   runs (``steps_to_run``). One exception: the exporter binds the decals that lie over another object
   (``pom_foreign_hosts``, WOR-3848) from the records of all materials, also of those that it leaves to the
   add-on, and it draws the projected decals (``projected_decals``, WOR-3849) only when it has the material
-  of each object under them. So the first load does the per-object step and keeps the two results
-  (``kept_passes``).
+  of each object under them. It raises the sheets (``raised_sheets``, WOR-3850) on the result of those two.
+  So the first load does the per-object step and keeps the three results (``kept_passes``).
+  A raised sheet of the exporter has no mark on its material, like each copy of the add-on: its slot is
+  finished while the load keeps that pass, and else it is built again.
   ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
   absent for Realistic, the mode of the exporter. In a scene of the other mode those steps are not finished:
   the package was appended into it, with no switch of the mode since then (WOR-3858).
@@ -41,7 +43,7 @@ from typing import Any, NamedTuple
 
 from .constants import (
     PROP_HOLO_VOLUME_ID, PROP_IMAGE_SOURCE_MTIME, PROP_IMAGE_STORED_VALUES, PROP_MATERIAL_WRITER, PROP_PACKAGE_READY,
-    SCENE_LIGHTING_MODE_DEFAULT,
+    PROP_RAISED_SHEET_SOURCE, SCENE_LIGHTING_MODE_DEFAULT,
 )
 
 READY_SCHEMA = 1
@@ -53,6 +55,7 @@ STALE_WRITER = f"{WRITER_PREFIX}0"
 MATERIALS = "materials"
 POM_FOREIGN_HOSTS = "pom_foreign_hosts"
 PROJECTED_DECALS = "projected_decals"
+RAISED_SHEETS = "raised_sheets"
 HOLO_VOLUMES = "holo_volumes"
 LIGHTING_MODE = "lighting_mode"
 
@@ -72,7 +75,7 @@ PACKAGE_PASSES = (
     PackageStep(POM_FOREIGN_HOSTS, 1, (MATERIALS,)),
     PackageStep(PROJECTED_DECALS, 1, (MATERIALS, POM_FOREIGN_HOSTS)),
     # Copies the materials that the steps above left in the slots.
-    PackageStep("raised_sheets", 1, (MATERIALS, "pom_foreign_hosts", "projected_decals")),
+    PackageStep(RAISED_SHEETS, 1, (MATERIALS, POM_FOREIGN_HOSTS, PROJECTED_DECALS)),
     # Makes each card from its own sidecar and canvas: it reads no slot. ``finished_steps`` opens it
     # when the material of a card is stale, as no slot of the per-object step has that material.
     PackageStep(HOLO_VOLUMES, 1),
@@ -131,6 +134,12 @@ def is_finished_material(material: Any) -> bool:
         return False
     nodes = getattr(getattr(material, "node_tree", None), "nodes", None)
     return nodes is not None and len(nodes) > 0 and not exporter_material_is_stale(material)
+
+
+def is_raised_sheet(material: Any) -> bool:
+    """True for the copy that a raised sheet draws (``importer/raised_sheets.py``)."""
+    get = getattr(material, "get", None)
+    return callable(get) and get(PROP_RAISED_SHEET_SOURCE) is not None
 
 
 def copy_for_addon(material: Any) -> Any:
@@ -204,15 +213,19 @@ def _has_stale_card(package_root: Any) -> bool:
 
 def kept_passes(package_root: Any, finished: dict[str, int]) -> frozenset[str]:
     """The finished passes that stay as they are although slots are built now: the exporter's hosts of the
-    decals over other objects and its projected decals, in the first load of its file. Not when a slot has a
-    stale material: the per-object step then takes the faces out of the clones, and builds the hosts again."""
+    decals over other objects, its projected decals and its raised sheets, in the first load of its file. Not
+    when a slot has a stale material: the per-object step then takes the faces out of the clones, and builds the hosts again."""
     if MATERIALS in finished or POM_FOREIGN_HOSTS not in finished:
         return frozenset()
     slots = (slot for obj in package_root.children_recursive if obj.type == "MESH" for slot in obj.material_slots)
     materials = {slot.material.name: slot.material for slot in slots if slot.material is not None}
-    if any(map(exporter_material_is_stale, materials.values())):
+    # The copy in a raised sheet has no mark, and its material can be in no slot.
+    if any(exporter_material_is_stale(m) or is_raised_sheet(m) and _has_old_group(m.node_tree) for m in materials.values()):
         return frozenset()
-    return frozenset({POM_FOREIGN_HOSTS, PROJECTED_DECALS}.intersection(finished))
+    kept = {POM_FOREIGN_HOSTS, PROJECTED_DECALS}.intersection(finished)
+    if PROJECTED_DECALS in kept and RAISED_SHEETS in finished:  # they are on the decal meshes too
+        kept.add(RAISED_SHEETS)
+    return frozenset(kept)
 
 
 def steps_to_run(finished: dict[str, int], *, materials: bool = False, keep: frozenset[str] = frozenset()) -> set[str]:

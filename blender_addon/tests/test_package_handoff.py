@@ -25,6 +25,7 @@ class PackageHandoffTests(unittest.TestCase):
         self.ran: list[str] = []
         self.visited: list[tuple[str, str | None]] = []
         self.keep: list[bool] = []
+        self.keep_sheets: list[bool] = []
         self.reports: list[object] = []
         self.fail_in: str | None = None
         test = self
@@ -33,6 +34,7 @@ class PackageHandoffTests(unittest.TestCase):
             def rebuild_object_materials(self, obj, palette_id):
                 test.visited.append((obj.name, palette_id))
                 test.keep.append(self.keep_finished_slots)
+                test.keep_sheets.append(getattr(self, "keep_raised_sheets", False))
                 return 1 if obj["dirty"] else 0
 
             def publish_translation_report(self, exporter_report=None):
@@ -170,6 +172,33 @@ class PackageHandoffTests(unittest.TestCase):
         # The add-on binds the hosts: the decals draw on the meshes of that pass.
         self.ran.clear()
         self.load(self.root(self.ready("projected_decals", materials=None), dirty=("dirty",)))
+        self.assertEqual(set(self.ran), ALL_PASSES)
+
+    def test_the_exporter_s_raised_sheets_stay_with_its_decals(self) -> None:
+        """It raised them on the decal meshes too, and no slot of a sheet is built (WOR-3850)."""
+        exporter = ("pom_foreign_hosts", "projected_decals", "raised_sheets")
+        root = self.root(self.ready(*exporter, materials=None), dirty=("dirty",))
+        self.load(root)
+        self.assertEqual(set(self.ran), ALL_PASSES - set(exporter))
+        self.assertEqual(self.keep_sheets, [True, True])
+        self.assertEqual(json.loads(root[READY]), self.ready(*ALL_PASSES))
+
+        # The add-on draws the decals or binds the hosts: the sheets are raised again, and their slots are built.
+        for left in (exporter[1:], (exporter[0], exporter[2])):
+            with self.subTest(finished=left):
+                self.ran.clear()
+                self.keep_sheets.clear()
+                self.load(self.root(self.ready(*left, materials=None), dirty=("dirty",)))
+                self.assertIn("raised_sheets", self.ran)
+                self.assertEqual(self.keep_sheets, [False, False])
+
+    def test_a_raised_sheet_with_an_old_group_opens_the_passes(self) -> None:
+        """The copy has no mark, and its material can be in no slot."""
+        root = self.root(self.ready("pom_foreign_hosts", "projected_decals", "raised_sheets", materials=None))
+        root.children[0].material_slots[0].material["starbreaker_raised_sheet_source"] = "hull"
+        handoff = __import__("sys").modules["sb_pkg_test_runtime.material_handoff"]
+        with mock.patch.object(handoff, "_has_old_group", lambda _tree: True):
+            self.load(root)
         self.assertEqual(set(self.ran), ALL_PASSES)
 
     def test_a_stale_material_opens_the_hosts_over_other_objects(self) -> None:

@@ -94,7 +94,7 @@ fn is_active_output(tree: &NodeTree, node: usize) -> bool {
     tree.node_ref(node).idname() == OUTPUT && tree.node_ref(node).flag & NODE_DO_OUTPUT != 0
 }
 
-fn active_output(tree: &NodeTree) -> Option<usize> {
+pub(crate) fn active_output(tree: &NodeTree) -> Option<usize> {
     (0..tree.nodes().len()).find(|node| is_active_output(tree, *node))
 }
 

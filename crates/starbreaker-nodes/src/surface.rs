@@ -13,7 +13,7 @@ use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::palette::{channel_output, palette_node, Palette};
 
-const SHADOWLESS_GROUP: &str = "StarBreaker Runtime Shadowless Wrapper";
+pub(crate) const SHADOWLESS_GROUP: &str = "StarBreaker Runtime Shadowless Wrapper";
 const SHADOWLESS_LABEL: &str = "StarBreaker Shadowless";
 const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
 const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";

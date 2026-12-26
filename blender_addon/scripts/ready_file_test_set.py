@@ -49,7 +49,7 @@ TEST_SET = (
           ("rooms", "skybox", "projected_decals")),
     Scene("mpuv", "ARGO MPUV_LOD0_TEX4", _ship("ARGO_MPUV"),
           ("pom", "probes", "fog", "instance_glow", "linked_lamps")),
-    Scene("orig125a", "ORIG 125a_LOD0_TEX4", _ship("ORIG_125a"), ("holo", "pom", "transparent")),
+    Scene("orig125a", "ORIG 125a_LOD0_TEX4", _ship("ORIG_125a"), ("holo", "pom", "transparent", "raised_sheets")),
     # In these two the exporter makes the projected decals (WOR-3849), in the Avenger the add-on does.
     Scene("valkyrie", "ANVL Valkyrie_LOD0_TEX4", _ship("ANVL_Valkyrie"), ("rooms", "projected_decals")),
     Scene("room", "rmsurftnssurf base tns 001socpak_LOD0_TEX4",

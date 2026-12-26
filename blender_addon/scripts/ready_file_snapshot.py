@@ -295,6 +295,7 @@ class Snapshot:
             self.features["transparent"] += 1
         if any(key.startswith("starbreaker_pom_") for key in material.keys()) or material.get("starbreaker_has_pom"):
             self.features["pom"] += 1
+        self.features["raised_sheets"] += material.get("starbreaker_raised_sheet_source") is not None
         return {
             "name": stable_name(material.name),
             "library": stable_name(os.path.basename(material.library.filepath)) if material.library else None,

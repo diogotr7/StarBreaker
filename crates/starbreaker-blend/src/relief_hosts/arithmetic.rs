@@ -158,13 +158,40 @@ pub(crate) fn np_norm(a: P3) -> f64 {
     np_dot(a, a).sqrt()
 }
 
-pub(super) fn np_sub(a: P3, b: P3) -> P3 {
+pub(crate) fn np_sub(a: P3, b: P3) -> P3 {
     std::array::from_fn(|i| a[i] - b[i])
 }
 
 /// `np.cross`.
-pub(super) fn np_cross(a: P3, b: P3) -> P3 {
+pub(crate) fn np_cross(a: P3, b: P3) -> P3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// `sum()` of a numpy array: by pairs, not from left to right.
+pub(crate) fn np_sum(values: &[f64]) -> f64 {
+    fn pairwise(values: &[f64]) -> f64 {
+        if values.len() < 8 {
+            return values.iter().fold(0.0, |sum, value| sum + value);
+        }
+        if values.len() > 128 {
+            let half = values.len() / 2;
+            let (first, second) = values.split_at(half - half % 8);
+            return pairwise(first) + pairwise(second);
+        }
+        let (rows, rest) = values.as_chunks::<8>();
+        let r = rows[1..].iter().fold(rows[0], |sums, row| std::array::from_fn(|i| sums[i] + row[i]));
+        let sum = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        rest.iter().fold(sum, |sum, value| sum + value)
+    }
+    0.0 + pairwise(values)
+}
+
+/// `max(abs(s) for s in matrix.to_scale())`: the largest scale of the three axes.
+pub fn largest_scale(matrix: &Mat4) -> f64 {
+    matrix[..3].iter().fold(0.0f64, |most, &[x, y, z, _]| {
+        let square = x * x + y * y + z * z;
+        most.max(f64::from(if square > 1.0e-35 { square.sqrt() } else { 0.0 }))
+    })
 }
 
 /// `row @ matrix`, also for a matrix of three rows and `N` columns.
@@ -248,18 +275,13 @@ pub(super) struct Place {
 impl Place {
     pub(super) fn new(matrix: &Mat4) -> Self {
         let axes: M3 = std::array::from_fn(|row| std::array::from_fn(|column| f64::from(matrix[column][row])));
-        let scale = (0..3).fold(0.0f64, |most, i| {
-            let [x, y, z, _] = matrix[i];
-            let square = x * x + y * y + z * z;
-            most.max(f64::from(if square > 1.0e-35 { square.sqrt() } else { 0.0 }))
-        });
         Self {
             matrix: *matrix,
             axes,
             normal_axes: np_inverse(&axes),
             normal_matrix: normal_matrix(matrix),
             is_mirrored: factors(&axes).2,
-            scale,
+            scale: largest_scale(matrix),
         }
     }
 

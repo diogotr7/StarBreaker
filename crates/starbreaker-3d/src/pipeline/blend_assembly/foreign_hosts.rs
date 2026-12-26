@@ -294,10 +294,10 @@ fn items(scene: &BlendFile, object: u64, items: &HashMap<u64, u32>) -> Vec<u32> 
     out
 }
 
-type Meshes<'a> = HashMap<(&'a str, &'a str), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>;
+pub(super) type Meshes<'a> = HashMap<(&'a str, &'a str), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>;
 
 /// The arrays of the mesh of each instance and the rest of its datablock, by asset and name.
-fn read_meshes<'a>(files: &PackageFiles, instances: impl Iterator<Item = &'a LinkedMeshInstance>) -> Result<Meshes<'a>, String> {
+pub(super) fn read_meshes<'a>(files: &PackageFiles, instances: impl Iterator<Item = &'a LinkedMeshInstance>) -> Result<Meshes<'a>, String> {
     let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for instance in instances {
         wanted.entry(&instance.mesh_asset).or_default().insert(&instance.mesh_name);

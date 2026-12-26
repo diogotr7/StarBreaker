@@ -171,6 +171,24 @@ fn a_host_with_no_lighting_group_gets_no_copy() {
     assert!(library.relief_host_tree(&mut ptrs, &host, &decal).is_none());
 }
 
+/// The copy of a raised sheet has one node more: the wrapper between the surface and the output.
+#[test]
+fn a_raised_sheet_casts_no_shadow() {
+    let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));
+    let source = tree(&mut library, &mut ptrs, None);
+    let sheet = library.raised_sheet_tree(&mut ptrs, &source).expect("the source has a surface");
+    let count = source.nodes().len();
+    assert_eq!(nodes(&sheet, 0)[..count], nodes(&source, 0), "the source is copied as it is");
+    let [(wrapper, "StarBreaker Raised Sheet")] = nodes(&sheet, count)[..] else { panic!("{:?}", nodes(&sheet, count)) };
+
+    let to_output = |tree: &NodeTree| links(tree).into_iter().find(|link| link.ends_with("-> Material Output.0")).unwrap();
+    let surface = to_output(&source).replace("Material Output.0", &format!("{wrapper}.0"));
+    assert_links(&sheet, &[&surface, &format!("{wrapper}.0 -> Material Output.0")]);
+    assert_eq!(links(&sheet).len(), links(&source).len() + 1);
+    assert!(group_names(&library).contains(&"StarBreaker Runtime Shadowless Wrapper"));
+    write(&library, &sheet);
+}
+
 /// The value of a decal with no link goes to the new nodes.
 #[test]
 fn a_value_of_the_decal_is_kept() {

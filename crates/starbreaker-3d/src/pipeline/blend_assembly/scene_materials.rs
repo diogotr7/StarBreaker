@@ -40,6 +40,7 @@ use super::material_source::{shader, About, CardSource, Translation};
 use super::material_template::{culls_back, is_active, template, Template};
 use super::package_files::{lacks_palette_decal, text, Package, ReadFiles};
 use super::paint_table::PaintLook;
+use super::raised_sheets::{is_opaque_panel, Panels};
 use super::relief_facts::ReliefFacts;
 use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
@@ -225,6 +226,8 @@ pub(super) struct Planned {
     pub(super) facts: ReliefFacts,
     /// The sidecar has a record for it.
     has_record: bool,
+    /// It is a solid surface, which can be a raised sheet, whoever builds it.
+    is_panel: bool,
     /// The add-on builds it from a graph whose light does not scatter in the skin.
     is_plain: bool,
     slots: usize,
@@ -321,13 +324,14 @@ impl SceneMaterials {
                 if !self.planned.contains_key(&key) {
                     let about = format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
                     let (has_record, facts) = (record.is_some(), record.map(ReliefFacts::of).unwrap_or_default());
+                    let is_panel = record.is_some_and(is_opaque_panel);
                     let made = self.material(ptrs, package, read, path, &key).map(|(preferred, identity, material)| {
                         let name = self.free_name(&preferred, &identity, &placeholders);
                         self.materials.insert(name.clone(), material);
                         name
                     });
                     let is_plain = made.is_err() && read.scatters(package, path, source_id) == Some(false);
-                    self.planned.insert(key.clone(), Planned { number: self.planned.len(), about, made, facts, has_record, is_plain, slots: 0 });
+                    self.planned.insert(key.clone(), Planned { number: self.planned.len(), about, made, facts, has_record, is_panel, is_plain, slots: 0 });
                 }
                 let planned = self.planned.get_mut(&key).expect("the key is in the map");
                 planned.slots += 1;
@@ -369,6 +373,12 @@ impl SceneMaterials {
     /// The numbers of the keys with a material record. A slot with no other one keeps its placeholder.
     pub(super) fn with_record(&self) -> HashSet<usize> {
         self.planned.values().filter(|planned| planned.has_record).map(|planned| planned.number).collect()
+    }
+
+    /// The solid surfaces, for the raised sheets.
+    pub(super) fn panels(&self) -> Panels {
+        let panels = || self.planned.values().filter(|planned| planned.is_panel);
+        Panels { keys: panels().map(|planned| planned.number).collect(), names: panels().filter_map(|planned| planned.made.clone().ok()).collect() }
     }
 
     /// The name of the finished material of that key.

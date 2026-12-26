@@ -5,6 +5,7 @@
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`Library::projected_decal_tree`]: a material with a projected decal on it ([`projector`]).
+//! - [`Library::raised_sheet_tree`]: a material that casts no shadow.
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
@@ -55,6 +56,7 @@ mod print;
 mod probe;
 mod projector;
 mod python_json;
+mod raised_sheet;
 mod relief;
 mod skin_medium;
 mod skybox;

@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use super::arithmetic::{Place, V3, cross, length, sub, sum, transform};
 use super::{Mesh, Object, Scene, Slot};
-use crate::blender_bmesh::Layer;
+use crate::blender_bmesh::{Layer, MeshArrays};
 use crate::blender_mesh::{
     check_mesh, loop_triangles, polygon_normals, polygon_normals_from_corners, vertex_normals, vertex_normals_from_corners,
 };
@@ -19,10 +19,22 @@ use crate::custom_normals::{CUSTOM_NORMAL_ATTRIBUTE, CornerMesh, decode_mesh_nor
 
 /// `Mesh.loop_triangles`.
 #[derive(Debug)]
-pub(super) struct Triangles {
+pub(crate) struct Triangles {
     /// The three corners of each triangle.
-    pub(super) corners: Vec<[u32; 3]>,
-    pub(super) face: Vec<u32>,
+    pub(crate) corners: Vec<[u32; 3]>,
+    pub(crate) face: Vec<u32>,
+}
+
+impl Triangles {
+    pub(crate) fn new(arrays: &MeshArrays) -> Result<Self, String> {
+        check_mesh(arrays.positions.len(), &arrays.corner_verts, &arrays.face_offsets)?;
+        let corners = loop_triangles(&arrays.positions, &arrays.corner_verts, &arrays.face_offsets, None);
+        let mut face = Vec::with_capacity(corners.len());
+        for (number, range) in (0..).zip(arrays.face_offsets.windows(2)) {
+            face.extend(std::iter::repeat_n(number, (range[1] - range[0] - 2) as usize));
+        }
+        Ok(Self { corners, face })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -33,14 +45,7 @@ pub(super) struct Shape {
 
 impl Shape {
     pub(super) fn new(mesh: Arc<Mesh>) -> Result<Self, String> {
-        let arrays = &mesh.arrays;
-        check_mesh(arrays.positions.len(), &arrays.corner_verts, &arrays.face_offsets)?;
-        let corners = loop_triangles(&arrays.positions, &arrays.corner_verts, &arrays.face_offsets, None);
-        let mut face = Vec::with_capacity(corners.len());
-        for (number, range) in (0..).zip(arrays.face_offsets.windows(2)) {
-            face.extend(std::iter::repeat_n(number, (range[1] - range[0] - 2) as usize));
-        }
-        Ok(Self { triangles: Arc::new(Triangles { corners, face }), mesh })
+        Ok(Self { triangles: Arc::new(Triangles::new(&mesh.arrays)?), mesh })
     }
 
     /// The vertices of a triangle.
@@ -84,11 +89,11 @@ impl Shape {
 }
 
 /// `sharp_edge` with a value for each edge.
-pub(crate) fn all_edges(arrays: &crate::blender_bmesh::MeshArrays) -> Vec<bool> {
+pub(crate) fn all_edges(arrays: &MeshArrays) -> Vec<bool> {
     if arrays.sharp_edge.is_empty() { vec![false; arrays.edges.len()] } else { arrays.sharp_edge.clone() }
 }
 
-pub(crate) fn corner_mesh<'a>(arrays: &'a crate::blender_bmesh::MeshArrays, sharp_edges: &'a [bool]) -> CornerMesh<'a> {
+pub(crate) fn corner_mesh<'a>(arrays: &'a MeshArrays, sharp_edges: &'a [bool]) -> CornerMesh<'a> {
     CornerMesh {
         positions: &arrays.positions,
         corner_verts: &arrays.corner_verts,
