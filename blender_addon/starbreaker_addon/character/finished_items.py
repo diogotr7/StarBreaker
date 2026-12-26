@@ -7,12 +7,14 @@ of a fresh export in that outfit.
 
 - `plan(root, export_root, previous, outfit)` before the first change: the parts whose materials change, or
   `None` when the exporter did not finish the outfit (the caller builds, as before). It reads each file, and
-  raises `ItemFileError` when one is missing, damaged or of another package.
+  raises `ItemFileError` when one is missing, damaged or of another package, or when a part that stays in the
+  scene must take other materials and does not have the slots that they are for (the user added one).
 - `apply(context, root, plan, added)` when the objects are in place (`added`: the meshes that are new).
 
 Only a part whose `finished` block changed gets new slots: a part that stays has the same materials, and
-what the user set on them stays. The names of one outfit are one set, so two parts that name the same
-material share it. The old materials go before the load, so the loaded ones keep their names, which the
+what the user set on them stays, also a slot that the user added. A loaded material gets the wear of the
+character (`package_settings.package_wear`): the exporter writes it with none. The names of one outfit are
+one set, so two parts that name the same material share it. The old materials go before the load, so the loaded ones keep their names, which the
 material refresh reads. A slot that the exporter could not finish (`null`) goes back to the placeholder of
 its mesh, and the refresh builds it. The materials are local: a saved file does not need the item files.
 
@@ -38,14 +40,17 @@ from ..runtime.constants import (
     PROP_DECAL_FOREIGN_HOST_SLOTS,
     PROP_ENTITY_NAME,
     PROP_INSTANCE_JSON,
+    PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
+    PROP_MESH_ASSET,
     PROP_PALETTE_SCOPE,
     PROP_PALETTE_SCOPE_MAP,
     PROP_SCENE_PATH,
     PROP_TRANSLATION_REPORT,
 )
 from ..runtime.material_handoff import is_finished_material, set_steps_finished
-from . import gear_scene
+from ..runtime.package_settings import package_wear, set_wear
+from . import armour, gear_scene
 
 FINISHED_SCHEMA = 1
 #: The closing passes that read other parts of the outfit than the changed ones. The refresh also runs what needs them.
@@ -84,7 +89,28 @@ def plan(root: Any, export_root: Path, previous: dict[str, Any], outfit: dict[st
         missing = names - _names_in(export_root / file)
         if missing:
             raise ItemFileError(f"The item file {file} has no material {min(missing)}. Nothing was changed.")
+    _check_slots(root, outfit, new, changed)
     return Plan(export_root, finished, new, changed, previous != outfit)
+
+
+def _check_slots(root: Any, outfit: dict[str, Any], parts: dict[str, dict[str, Any]], changed: frozenset[str]) -> None:
+    """Each mesh that stays in the scene and takes other materials has the slots that they are for."""
+    garments, rigid = armour.garments(outfit), gear_scene.rigid_objects(outfit)
+    for name, tops in gear_scene.entity_tops(root).items():
+        for top in tops:
+            asset = top.get(PROP_MESH_ASSET)
+            item = garments.get(asset) or rigid.get(name)
+            if item is None or item["mesh_asset"] != asset or item["object"] not in parts:
+                continue  # it goes, or it is no part of the plan
+            # `armour_scene` gives a garment with another material file its materials again.
+            sidecar = item.get("material_sidecar")
+            is_restyled = asset in garments and sidecar and top.get(PROP_MATERIAL_SIDECAR) != sidecar
+            if item["object"] not in changed and not is_restyled:
+                continue
+            for obj in _meshes_of(top, name):
+                if _find_row(obj, parts[item["object"]]) is None:
+                    raise ItemFileError(f"The object {obj.name} does not have the slots that its new materials are for. "
+                                        "Nothing was changed. Remove the slots that you added, or take the item off first.")
 
 
 def _needed(parts: dict[str, dict[str, Any]], names: Iterable[str]) -> dict[str, set[str]]:
@@ -111,26 +137,34 @@ def source_object_name(obj: Any) -> str | None:
     return json.loads(text).get("source_object_name") if text else None
 
 
-def _row(obj: Any, block: dict[str, Any]) -> list[str | None]:
-    """The material name of each slot of `obj`. A slot after them is one that the pass for decals over
-    another object added, in a scene from before the source meshes: the pass finds its decal in it."""
+def _find_row(obj: Any, block: dict[str, Any]) -> list[str | None] | None:
+    """The material name of each slot of `obj`, or `None` when it has other slots. A slot after them is one
+    that the pass for decals over another object added, in a scene from before the source meshes: the pass finds its decal in it."""
     slots = block["material_slots"]
     # The last one: an object that an older add-on put in the scene has no stored name.
     names = (source_object_name(obj), obj.name, gear_scene.base_name(obj.name))
     row = next((slots[name] for name in names if name in slots), None)
     added = set(obj.data.get(PROP_DECAL_FOREIGN_HOST_SLOTS, ()))
     if row is None or set(range(len(obj.material_slots))) - added != set(range(len(row))):
+        return None
+    return row
+
+
+def _row(obj: Any, block: dict[str, Any]) -> list[str | None]:
+    row = _find_row(obj, block)
+    if row is None:
         raise ItemFileError(f"The object {obj.name} does not have the slots that StarBreaker names: "
                             "undo, and export the character again.")
     return row
 
 
 def _meshes(root: Any) -> dict[str, list[Any]]:
-    """The meshes of each package object that carry its stamp (not an object that the user put there)."""
-    return {
-        name: [o for top in tops for o in gear_scene.objects_of(top) if o.type == "MESH" and o.get(PROP_ENTITY_NAME) == name]
-        for name, tops in gear_scene.entity_tops(root).items()
-    }
+    return {name: [o for top in tops for o in _meshes_of(top, name)] for name, tops in gear_scene.entity_tops(root).items()}
+
+
+def _meshes_of(top: Any, name: str) -> list[Any]:
+    """The meshes below `top` that carry the stamp of its package object (not an object that the user put there)."""
+    return [o for o in gear_scene.objects_of(top) if o.type == "MESH" and o.get(PROP_ENTITY_NAME) == name]
 
 
 def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
@@ -148,7 +182,8 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
     known: dict[str, Any] = {}
     for name in plan.parts.keys() - set(changed):
         for obj in meshes.get(name, ()):
-            for slot, material in zip(obj.material_slots, _row(obj, plan.parts[name])):
+            # Only read, to share its materials: one with other slots has nothing to share.
+            for slot, material in zip(obj.material_slots, _find_row(obj, plan.parts[name]) or ()):
                 if material is not None and is_finished_material(slot.material):
                     known[material] = slot.material
     for obj, row in rows.items():
@@ -157,7 +192,9 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
     _purge_orphaned_managed_materials()  # their names are free for the load
     images = set(bpy.data.images)
     for file, names in sorted(_needed(plan.parts, changed).items()):
-        known.update(_load(plan.export_root / file, sorted(names - known.keys())))
+        loaded = _load(plan.export_root / file, sorted(names - known.keys()))
+        set_wear(loaded.values(), package_wear(root, context.scene))
+        known.update(loaded)
     merge_double_images(set(bpy.data.images) - images)
     for obj, row in rows.items():
         placeholders = obj.data.materials

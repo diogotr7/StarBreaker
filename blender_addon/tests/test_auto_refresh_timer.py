@@ -278,8 +278,9 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["engine_glow_on"] = lambda _root: True
         namespace["shared_glow_control_enabled"] = lambda _root: True
         namespace["shared_glow_strength"] = lambda _root: 2.5
-        namespace["has_paint_table"] = lambda _root: True
-        namespace["package_wear"] = lambda _root: 0.5
+        namespace["PROP_PACKAGE_WEAR"] = "starbreaker_wear_strength"
+        namespace["_loaded_package_roots"] = lambda _objects: []
+        namespace["package_wear"] = lambda _root, _scene: 0.5
         namespace["bpy"].app.timers.register = (
             lambda callback, *, first_interval=0.0, persistent=False: scheduled.append(
                 (callback, first_interval, persistent)

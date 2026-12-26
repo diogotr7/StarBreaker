@@ -15,8 +15,9 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
 - The materials of a change come from the export (WOR-3920): `character/finished_items.py` loads the item files
   that `outfit.finished` names, `character/choice_table.py` reads the hair table of `scene.blend`. The add-on builds only
   a slot that the exporter left (`null`), a style with no row, or an outfit of an exporter without these fields. Each part
-  of the plan is checked before the first change. A change that touches no material still runs the passes that read
-  the whole outfit (decals over another item, the skin medium). The mesh of a decal over another item keeps its source
+  of the plan is checked before the first change, also the slots of a part that stays and takes other materials (a part
+  that keeps its materials can have a slot of the user). A loaded material gets the wear of the character. A change that
+  touches no material still runs the passes that read the whole outfit (decals over another item, the skin medium). The mesh of a decal over another item keeps its source
   (`runtime/source_mesh.py`), so the pass can start again. Test: `tests/test_finished_items_blender.py` (synthetic).
 - A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,
   publishes no `head_tags` and owns no row needs no call: `character/take_off.py` (bpy-free) gives the outfit less the item,

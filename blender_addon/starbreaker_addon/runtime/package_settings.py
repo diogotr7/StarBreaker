@@ -1,6 +1,6 @@
-"""The glow and wear sliders of a package with a paint table (WOR-3917).
+"""The glow and wear sliders of a package with a paint table (WOR-3917), and the wear of every package.
 
-Such a package has the materials of every paint (``paint_table.py``), also of the ones that no slot
+A package with a paint table has the materials of every paint (``paint_table.py``), also of the ones that no slot
 shows now. Its settings are on the package root, and each package of the file has its own:
 
 - **Glow** (the engines and the shared glow decals): a slot shows a copy of its material with the
@@ -13,12 +13,12 @@ shows now. Its settings are on the package root, and each package of the file ha
   follows the engine that shows that material (``is_over_engine``).
 - **Wear**: an input of the material. ``sync_wear`` sets it in the materials of every paint. When another
   package shows the same material (a duplicate of the ship), this one first gets its own.
+  A package with no table has its wear on the root too (``package_wear``), and the next build reads it.
 
 A slot can belong to the mesh, and two packages can show one mesh (a duplicate of the ship). Such a slot becomes
 one of the object before it changes, here and in the swap.
 
-Nothing here builds a material or reads a package file. A package with no table keeps the way of
-``package_ops`` (the wear is in the build there).
+Nothing here builds a material or reads a package file. A package with no table keeps the way of ``package_ops``.
 """
 
 from __future__ import annotations
@@ -37,22 +37,30 @@ from .constants import (
     PROP_GLOW_ORIGIN,
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
+    PROP_PACKAGE_READY,
     PROP_PACKAGE_WEAR,
     PROP_PAINT_REGISTRY,
     PROP_PAINT_SLOTS_PREFIX,
     PROP_SUBMATERIAL_JSON,
     PROP_TRANSLATED_WEAR,
+    SCENE_WEAR_STRENGTH_PROP,
 )
 from .material_handoff import copy_for_addon
-from .paint_table import meshes_of_others, own_objects
+from .paint_table import has_paint_table, meshes_of_others, own_objects
 
 ENGINE, SHARED = "engine", "shared"
 SetSlot = Callable[[Any, int, Any], Any]
 
 
-def package_wear(package_root: Any) -> float:
-    """The wear of this package. The exporter writes its materials with no wear."""
-    return float(package_root.get(PROP_PACKAGE_WEAR, 0.0))
+def package_wear(package_root: Any, scene: Any) -> float:
+    """The wear of this package, 0 to 1. Until its slider moves: none when the exporter wrote its materials, and
+    the slider of the scene when the add-on builds them (one wear for all, as before WOR-3917)."""
+    wear = package_root.get(PROP_PACKAGE_WEAR) if package_root is not None else None
+    if wear is None:
+        if has_paint_table(package_root) or (package_root is not None and PROP_PACKAGE_READY in package_root):
+            return 0.0
+        wear = getattr(scene, SCENE_WEAR_STRENGTH_PROP, 0.0)
+    return max(0.0, min(1.0, float(wear)))
 
 
 def _set_slot(obj: Any, index: int, material: Any) -> None:
@@ -122,7 +130,9 @@ def sync_glow(package_root: Any) -> int:
     for obj, index, material in list(_slots(objects)):
         origin = material.get(PROP_GLOW_ORIGIN)
         kind = kind_of(obj, index, origin or material)
-        if origin is not None and kind is not None and material not in others.materials:
+        # A copy that has the glow of the other slider already is not this one's too.
+        if (origin is not None and kind is not None and material not in others.materials
+                and material not in copies.values()):
             copies.setdefault((origin, kind), material)
         work.append((obj, index, material, origin or material, kind))
     changed = False
@@ -255,7 +265,7 @@ def sync_wear(package_root: Any) -> int:
 
     The input decides, not ``PROP_TRANSLATED_WEAR``: a relief decal on a host with no wear is a copy of the host,
     so it has no mark, and the nodes of the decal in it have the input."""
-    wear = package_wear(package_root)
+    wear = package_wear(package_root, bpy.context.scene)
     objects = own_objects(package_root)
     stale = {m for m in _used_materials(objects)
              if m.library is None and any(not math.isclose(socket.default_value, wear, abs_tol=1e-6)
@@ -266,12 +276,15 @@ def sync_wear(package_root: Any) -> int:
     own = {material: material.copy() for material in stale & others.materials}
     if own:
         _replace(objects, own, others)
-    for material in stale:
-        material = own.get(material, material)
+    set_wear((own.get(material, material) for material in stale), wear)
+    return len(stale)
+
+
+def set_wear(materials: Iterable[Any], wear: float) -> None:
+    for material in materials:
         _write_input(material, INSTANCE_WEAR_INPUT, wear)
         if PROP_TRANSLATED_WEAR in material:
             material[PROP_TRANSLATED_WEAR] = wear
-    return len(stale)
 
 
 def _replace(objects: list[Any], own: dict[Any, Any], others: _Others) -> None:

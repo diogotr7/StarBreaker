@@ -62,7 +62,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
 - Exported normal images are in the game's channel order: a hand-port Normal Map node needs
   `importer/game_normal.py`'s conversion (red = green, green = 1 − red) on the base colour.
 
-- Translated material reuse must compare the stored scene wear with the current slider,
+- Translated material reuse must compare the stored wear with the current one of the package
+  (`package_settings.package_wear`, on each package root; the slider shows the one of the selected package),
   in both the importer cache and the saved material reuse path. A matching variant key
   alone does not make a material current (WOR-1005). Not in a package with a paint table: `package_settings.sync_wear`
   sets the wear after a build, because another ship in the file can use the same material (WOR-3917).

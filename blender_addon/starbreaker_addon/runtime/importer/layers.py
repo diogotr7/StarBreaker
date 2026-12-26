@@ -27,8 +27,7 @@ from typing import Any
 import bpy
 
 from ...manifest import LayerManifestEntry, PaletteRecord, SubmaterialRecord
-from ..constants import SCENE_WEAR_STRENGTH_PROP
-from ..paint_table import has_paint_table
+from ..package_settings import package_wear
 from ..record_utils import (
     _mean_triplet,
 )
@@ -90,17 +89,7 @@ class LayersMixin:
     # Wear / damage / iridescence / angle factor sockets
     # ------------------------------------------------------------------
     def _wear_strength(self) -> float:
-        """The wear of the package when it has a paint table, else the one of the scene."""
-        if has_paint_table(self.package_root):
-            from ..package_settings import package_wear
-
-            return package_wear(self.package_root)
-        raw_value = getattr(self.context.scene, SCENE_WEAR_STRENGTH_PROP, 0.0)
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError):
-            value = 0.0
-        return max(0.0, min(1.0, value))
+        return package_wear(self.package_root, self.context.scene)
 
     def _mix_layered_base_color(
         self,

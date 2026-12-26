@@ -171,8 +171,8 @@ class GlowTests(Case):
         self.slide(GLOW, 0.0)
         self.assertEqual([slot.material for slot in self.mesh.material_slots], self.in_row("authored"))
 
-    def test_the_engine_glow_follows_the_paint_and_only_on_an_engine(self) -> None:
-        """A second mesh shows the same materials and is no engine: it stays dark, as in the game."""
+    def add_part_beside_the_engine(self):
+        """The mesh is an engine; a second one shows the same materials and is none."""
         other = self.mesh.copy()
         other.data = self.mesh.data.copy()
         self.root.users_collection[0].objects.link(other)
@@ -180,6 +180,20 @@ class GlowTests(Case):
         other["starbreaker_instance_json"] = json.dumps({**instance, "mesh_asset": "Data/other.blend"})
         self.root["starbreaker_engine_glow_control"] = json.dumps({"default_strength": 5.0, "targets": [
             {"mesh_asset": "Data/ship.blend", "material_sidecar": SIDECARS["authored"], "source_material_index": 0}]})
+        return other
+
+    def test_an_engine_and_a_part_that_shared_a_glow_copy_follow_their_own_slider(self) -> None:
+        other = self.add_part_beside_the_engine()
+        self.slide(GLOW, 2.0)
+        self.assertEqual(self.mesh.material_slots[0].material, other.material_slots[0].material, "one copy")
+        self.slide(ENGINE_ON, True)
+        self.slide(ENGINE, 7.0)
+        self.assertEqual(shown(self.mesh), [(7.0, 0.0), (lit(2.0), 0.0)])
+        self.assertEqual(shown(other), [(lit(2.0), 0.0)] * 2)
+
+    def test_the_engine_glow_follows_the_paint_and_only_on_an_engine(self) -> None:
+        """A part that is no engine stays dark, as in the game."""
+        other = self.add_part_beside_the_engine()
         self.slide(ENGINE_ON, True)
         self.slide(ENGINE, 7.0)
         for paint in ("variant", "other", "authored"):
@@ -282,6 +296,56 @@ class TwoShipsTests(TwoShips):
             call()
         self.assertAlmostEqual(getattr(bpy.context.scene, WEAR), 0.25)
         self.assertAlmostEqual(root[WEAR], 0.75)
+
+
+    def select(self, root) -> None:
+        """The panel draws with this package selected, and its timer runs."""
+        from starbreaker_addon import ui
+
+        bpy.context.view_layer.objects.active = root
+        later: list = []
+        with paints.mock.patch.object(ui.bpy.app.timers, "register", lambda call, **_k: later.append(call)):
+            ui._sync_scene_package_controls(bpy.context, root)
+        for call in later:
+            call()
+
+    def without_table(self, ready: bool):
+        """A package with no paint table: a character (``ready``), or one that the add-on built."""
+        root = bpy.data.objects.new("StarBreaker No Table", None)
+        bpy.context.scene.collection.objects.link(root)
+        for name in ("package_root", "scene_path", "export_root", "package_name"):
+            root[f"starbreaker_{name}"] = self.root[f"starbreaker_{name}"]
+        if ready:
+            root["starbreaker_ready"] = json.dumps({"schema": 1, "materials": 1, "passes": {}})
+        return root
+
+    def built_wear(self, root) -> float:
+        importer = paints.mock.Mock(package_root=root, context=bpy.context)
+        return round(PackageImporter._wear_strength(importer), 3)
+
+    def test_a_package_with_no_table_keeps_its_wear_when_a_ship_is_selected(self) -> None:
+        root = self.without_table(ready=True)
+        self.select(root)
+        setattr(bpy.context.scene, WEAR, 0.5)
+        self.select(self.root)
+        self.assertEqual((getattr(bpy.context.scene, WEAR), self.built_wear(root)), (0.0, 0.5))
+        self.select(root)
+        self.assertEqual(getattr(bpy.context.scene, WEAR), 0.5)
+
+    def test_a_finished_package_starts_with_no_wear(self) -> None:
+        self.select(self.root)
+        setattr(bpy.context.scene, WEAR, 0.5)
+        self.assertEqual(self.built_wear(self.without_table(ready=True)), 0.0)
+
+    def test_the_wear_of_an_older_file_is_the_slider_until_a_ship_changes_it(self) -> None:
+        from starbreaker_addon import ui
+
+        with paints.mock.patch.object(ui, "_CONTROL_PROP_SYNCING", True):  # stored in the file, no slider moves
+            setattr(bpy.context.scene, WEAR, 0.5)
+        root = self.without_table(ready=False)
+        self.assertEqual(self.built_wear(root), 0.5)
+        self.select(self.root)
+        self.assertEqual((getattr(bpy.context.scene, WEAR), self.built_wear(root)), (0.0, 0.5))
 
 
 class TableMeshTests(TwoShips):

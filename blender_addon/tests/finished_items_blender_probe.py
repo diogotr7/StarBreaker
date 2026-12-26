@@ -37,6 +37,13 @@ def material(name: str, picture: Path | None = None):
     made["starbreaker_material_writer"] = "exporter:1"
     made["starbreaker_material_identity"] = f"identity {name}"
     made["starbreaker_material_source"] = "translated"
+    made["starbreaker_translated_wear"] = 0.0
+    tree = bpy.data.node_groups.get("Probe Settings")
+    if tree is None:
+        tree = bpy.data.node_groups.new("Probe Settings", "ShaderNodeTree")
+        tree.interface.new_socket(name="Instance Wear", in_out="INPUT", socket_type="NodeSocketFloat")
+    node = made.node_tree.nodes.new("ShaderNodeGroup")
+    node.node_tree, node.name = tree, "probe settings"
     if picture is not None:
         made.node_tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.load(str(picture))
     return made
@@ -44,7 +51,7 @@ def material(name: str, picture: Path | None = None):
 
 def clear() -> None:
     bpy.ops.wm.read_homefile(app_template="")
-    bpy.data.batch_remove([*bpy.data.objects, *bpy.data.materials, *bpy.data.meshes, *bpy.data.images])
+    bpy.data.batch_remove([*bpy.data.objects, *bpy.data.materials, *bpy.data.meshes, *bpy.data.images, *bpy.data.node_groups])
 
 
 def write_asset(name: str, slots: int) -> None:
@@ -168,6 +175,54 @@ class FinishedItemsTests(unittest.TestCase):
         cloth["mine"] = 1
         self.wear(SUIT, HELMET)
         self.assertEqual(self.mesh("suit").material_slots[0].material.get("mine"), 1)
+
+    def test_new_clothes_have_the_wear_of_the_character(self) -> None:
+        self.root["starbreaker_wear_strength"] = 0.5
+        self.wear(JACKET)
+        self.wear(JACKET, HELMET)
+        for name in ("jacket", "helmet"):
+            worn = self.mesh(name).material_slots[0].material
+            self.assertEqual(worn.node_tree.nodes["probe settings"].inputs["Instance Wear"].default_value, 0.5)
+            self.assertEqual(worn["starbreaker_translated_wear"], 0.5)
+
+    def add_slot(self, name: str) -> None:
+        """The user makes the mesh local and adds a slot."""
+        obj = self.mesh(name)
+        obj.data = obj.data.copy()
+        obj.data.materials.append(bpy.data.materials.new("mine"))
+
+    def test_a_part_that_stays_can_have_a_slot_of_the_user(self) -> None:
+        self.wear(SUIT)
+        self.add_slot("suit")
+        self.wear(SUIT, HELMET)
+        self.assertEqual((self.slots("suit"), self.slots("helmet")[0].split(".")[0]), (["cloth", "metal", "mine"], "metal"))
+        self.wear(HELMET)
+        self.assertIsNone(self.mesh("suit"))
+
+    def test_a_part_that_must_change_and_has_a_slot_of_the_user_stops_before_the_change(self) -> None:
+        self.wear(SUIT, HELMET)
+        self.add_slot("suit")
+        worn, calls = self.root["starbreaker_character_outfit"], len(self.calls)
+        other = block("item_suit_1.blend", "suit", ["metal", "cloth"])
+        cases = {
+            "other materials": piece("suit", other),
+            "another name": {**piece("suit", other), "object": "syn_suit_2"},
+            "another material file": {**SUIT, "material_sidecar": "Data/jacket.json"},
+        }
+        for name, suit in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(armour_scene.OutfitError, "Nothing was changed"):
+                self.wear(suit, JACKET)
+            self.assertEqual(self.slots("suit"), ["cloth", "metal", "mine"])
+            self.assertIsNotNone(self.mesh("helmet"))
+            self.assertIsNone(self.mesh("jacket"))
+            self.assertEqual((self.root["starbreaker_character_outfit"], len(self.calls)), (worn, calls))
+
+    def test_a_part_that_is_put_in_again_does_not_need_the_old_slots(self) -> None:
+        """The same object with another mesh: the old one goes, so its slots do not matter."""
+        self.wear(SUIT)
+        self.add_slot("suit")
+        self.wear({**JACKET, "object": "syn_suit"})
+        self.assertEqual(self.slots("suit"), ["cloth", "jacket:1"])
 
     def test_there_and_back_leaves_no_double(self) -> None:
         for pieces in ((SUIT,), (JACKET,), (SUIT,)):

@@ -309,10 +309,7 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
         updates.append((SCENE_ENGINE_GLOW_ON_PROP, engine_glow_on(package_root)))
     if shared_glow_control_enabled(package_root):
         updates.append((SCENE_SHARED_GLOW_PROP, shared_glow_strength(package_root)))
-    if has_paint_table(package_root):
-        updates.append((SCENE_WEAR_STRENGTH_PROP, package_wear(package_root)))
-    if not updates:
-        return
+    updates.append((SCENE_WEAR_STRENGTH_PROP, package_wear(package_root, scene)))
 
     pending: list[tuple[str, float | bool]] = []
     for prop_name, value in updates:
@@ -330,6 +327,10 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
         global _CONTROL_PROP_SYNCING
         _CONTROL_PROP_SYNCING = True
         try:
+            # A package of an older file reads the slider of the scene: store that value before it changes.
+            for root in _loaded_package_roots(bpy.data.objects):
+                if PROP_PACKAGE_WEAR not in root and root.library is None:
+                    root[PROP_PACKAGE_WEAR] = package_wear(root, scene)
             for prop_name, value in pending:
                 try:
                     setattr(scene, prop_name, value)
@@ -400,14 +401,15 @@ def _update_shared_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
 
 
 def _update_wear(_: bpy.types.ID, context: bpy.types.Context) -> None:
-    """The wear of the selected ship. With no paint table it is in the build: Refresh Materials."""
+    """The wear of the selected package. With no paint table it is in the build: Refresh Materials."""
     if _CONTROL_PROP_SYNCING:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not has_paint_table(package_root):
+    if package_root is None:
         return
     package_root[PROP_PACKAGE_WEAR] = float(getattr(context.scene, SCENE_WEAR_STRENGTH_PROP))
-    sync_wear(package_root)
+    if has_paint_table(package_root):
+        sync_wear(package_root)
     _tag_view3d_redraws(context)
 
 
