@@ -60,7 +60,11 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   reflections. The light power and the window's falloff curve are the same in both
   (`runtime/lamp_game_terms.py` switches the rest on the lamp trees' named nodes `fade window`
   and `box squared`, and on the glossy copies). A change runs the probe and area passes
-  again on every package (each undoes its last run first); no material is rebuilt. The
+  again on every package (each undoes its last run first); no material is rebuilt. The probe boxes and the
+  fog take the finished materials of `scene.blend` (`runtime/game_match_table.py`, WOR-3858); the passes build
+  one only for a file with no table (schema 2), a stale material, or a ship that is not where the exporter put it
+  (`places` in the table: the materials hold places in the world). A package appended into a scene of the other
+  mode gets its passes at the next open or refresh (`lighting_mode` in `starbreaker_ready`, `MODE_STEPS`). The
   shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
   A probe that does not register the add-on must define the setting itself to test Game match.
   The rule for which mode a change goes in is in `blender_addon/AGENTS.md`, "Lighting mode".
@@ -117,7 +121,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   package root (WOR-3857, `docs/decomposed-export-contract.md`): `blend_assembly/game_match.rs`,
   `crates/starbreaker-nodes/src/probe.rs` and `fog.rs` make a second time what `environment_probes.py`,
   `environment_probe_nodes.py` and `fog_ambient_nodes.py` make. Change both, then write the shared fixture again with
-  `tests/test_probe_materials_blender.py --write` (needs Blender).
+  `tests/test_probe_materials_blender.py --write` (needs Blender), and raise `TABLE_SCHEMA` in
+  `runtime/game_match_table.py` and `SCHEMA` in `game_match.rs`: an older file then gets the new materials.
 - Fog volumes (`interiors[].fog_volumes[]`, WOR-1957, `importer/fog_volumes.py`, bpy-free
   `runtime/fog_volume_utils.py`): a unit box/sphere (`size / 2` in the matrix) with a Principled
   Volume whose density is the engine's `InjectFogDensityCS` function, read from a RenderDoc capture:
