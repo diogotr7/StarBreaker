@@ -49,6 +49,7 @@ from .constants import (
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
     PROP_MESH_ASSET,
+    PROP_PACKAGE_READY,
     PROP_PACKAGE_ROOT,
     PROP_PAINT_VARIANT_SIDECAR,
     PROP_PALETTE_ID,
@@ -854,6 +855,14 @@ def _tag_id_for_refresh(data_block: Any) -> bool:
     except (RuntimeError, TypeError):
         update_tag()
     return True
+
+
+def stamp_finished_package_images(package_root: bpy.types.Object) -> None:
+    """For a load that starts no refresh: the exporter cannot stamp its images (``stamp_exporter_images``)."""
+    from .importer import PackageImporter
+
+    if package_root.get(PROP_PACKAGE_READY) is not None:
+        stamp_exporter_images(bpy.data.images, PackageImporter)
 
 
 def package_root_needs_material_refresh(package_root: bpy.types.Object) -> bool:

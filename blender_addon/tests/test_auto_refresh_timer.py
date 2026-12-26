@@ -120,6 +120,8 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
                 prompt_timer, namespace = _load_material_refresh_prompt_timer()
                 root = _MockObject("Root", starbreaker_package_root=True, starbreaker_package_name="Test Package")
                 start_calls: list[tuple] = []
+                stamped: list[object] = []
+                namespace["stamp_finished_package_images"] = stamped.append
                 namespace["_get_prefs"] = lambda: object()
                 namespace["_should_auto_refresh_unloaded_materials_on_load"] = lambda _prefs: True
                 namespace["_loaded_package_roots"] = lambda _objects, max_depth=2: [root]
@@ -132,6 +134,8 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
                 prompt_timer(token=1)
                 expected = [(namespace["bpy"].context, root, None, [], "Test Package")]
                 self.assertEqual(start_calls, expected if unfinished else [])
+                # The refresh stamps the images. With no refresh the load does it (WOR-4023).
+                self.assertEqual(stamped, [] if unfinished else [root])
 
     def test_skips_refresh_when_pref_disabled(self) -> None:
         prompt_timer, namespace = _load_material_refresh_prompt_timer()

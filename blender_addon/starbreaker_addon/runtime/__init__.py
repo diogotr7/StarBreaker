@@ -98,6 +98,7 @@ from .package_ops import (
     set_decal_offset_strength,
     delete_animation_instance,
     dirty_package_material_objects,
+    stamp_finished_package_images,
     dump_selected_metadata,
     exterior_palette_ids,
     find_package_root,

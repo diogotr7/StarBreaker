@@ -77,6 +77,7 @@ from .runtime import (
     decal_offset_strength,
     set_decal_offset_strength,
     dirty_package_material_objects,
+    stamp_finished_package_images,
     dump_selected_metadata,
     exterior_palette_ids,
     find_package_root,
@@ -1824,6 +1825,7 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
         dirty_objects = dirty_package_material_objects(obj)
         # An exported file with no empty slot can still have closing passes to do (WOR-3217).
         if not dirty_objects and not has_unfinished_steps(obj, lighting_mode(context)):
+            stamp_finished_package_images(obj)
             continue
         palette_id = obj.get(PROP_PALETTE_ID, "")
         package_name = obj.get(PROP_PACKAGE_NAME, obj.name)
