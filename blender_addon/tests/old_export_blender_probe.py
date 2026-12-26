@@ -50,7 +50,6 @@ def add_package(name: str, ready: str | None, character: bool = False):
     mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
     body = bpy.data.objects.new(f"{name} body", mesh)
     body.parent = root
-    body["starbreaker_material_sidecar"] = "Data/none.materials.json"  # the mark of a mesh with materials
     for part in ("glow", "empty"):
         material = bpy.data.materials.new(f"{name}:{part}")
         if part == "empty":
@@ -126,7 +125,9 @@ def look(path: Path) -> dict:
 
 def main(folder: Path) -> None:
     starbreaker_addon.register()
-    ui._focus_loaded_package_root = lambda _context, _root: None  # reads the export folder: there is none
+    # These two read the export folder: there is none.
+    ui._focus_loaded_package_root = lambda _context, _root: None
+    ui.dirty_package_material_objects = lambda root: [obj for obj in root.children if len(obj.material_slots) == 2]
     files = {
         "old_ship": (("Ship", None),), "old_room": (("Room", None),), "old_character": (("Person", None, True),),
         "new_ship": (("Ship", mark()),), "new_character": (("Person", mark(), True),),

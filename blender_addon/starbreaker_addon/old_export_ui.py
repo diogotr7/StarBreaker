@@ -78,7 +78,8 @@ def draw_message(layout, context, message: str) -> None:
     """``message`` in a red box, in lines that fit the region."""
     box = layout.box()
     box.alert = True
-    characters = int(context.region.width / (7 * context.preferences.system.ui_scale))
+    # The icon, the borders and the tabs take 80 pixels, a character takes 7.
+    characters = int((context.region.width / context.preferences.system.ui_scale - 80) / 7)
     for index, text in enumerate(wrap(message, max(characters, 1))):
         box.label(text=text, icon="ERROR" if index == 0 else "BLANK1")
 

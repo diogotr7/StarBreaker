@@ -1594,7 +1594,9 @@ class STARBREAKER_PT_tools(Panel):
                 info.label(text=f"Sidecar: {Path(material_sidecar).name}")
 
         actions = layout.row(align=True)
-        actions.operator_menu_enum(STARBREAKER_OT_apply_paint.bl_idname, "paint_id", text="Apply Paint", icon="BRUSH_DATA")
+        paints = actions.row(align=True)
+        paints.enabled = not is_old_export(package_root)  # Blender does not ask ``poll`` for a menu
+        paints.operator_menu_enum(STARBREAKER_OT_apply_paint.bl_idname, "paint_id", text="Apply Paint", icon="BRUSH_DATA")
         actions.operator(STARBREAKER_OT_refresh_materials.bl_idname, text="Refresh Materials", icon="MATERIAL")
         layout.operator(STARBREAKER_OT_dump_metadata.bl_idname, icon="TEXT")
 
