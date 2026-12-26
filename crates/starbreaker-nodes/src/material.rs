@@ -7,7 +7,7 @@
 
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
-use starbreaker_blend::node_tree::{NodeGroup, NodeTree, SocketRef, NODE_DO_OUTPUT};
+use starbreaker_blend::node_tree::{NodeGroup, NodeTree, SocketRef};
 use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, OpKind, ShaderGraph, ValueType};
 
@@ -29,16 +29,12 @@ const INSTANCE_GLOW: &str = "Instance Glow";
 const INSTANCE_GLOW_PROPERTY: &str = "starbreaker_instance_glow_rgb";
 /// The label of the lighting node of a [`compatibility_class`].
 const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
-const SHADOWLESS_GROUP: &str = "StarBreaker Runtime Shadowless Wrapper";
-const SHADOWLESS_LABEL: &str = "StarBreaker Shadowless";
-const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
 /// On an Image Texture node: its texture slot, and the control, the group and the two images of a pattern.
 const PROP_TEXTURE_SLOT: &str = "starbreaker_texture_slot";
 const PROP_PATTERN_CONTROL: &str = "starbreaker_pattern_control";
 const PROP_PATTERN_GROUP: &str = "starbreaker_pattern_group";
 const PROP_PATTERN_ON: &str = "starbreaker_pattern_on";
 const PROP_PATTERN_OFF: &str = "starbreaker_pattern_off";
-const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
 
 /// What one material gives to the graph of its variant.
 #[derive(Debug, Clone, Copy)]
@@ -156,10 +152,6 @@ impl Library {
         let plan = plan_graph(graph);
         let groups = stage_groups(self, ptrs, graph, &plan, material.textures);
         let lighting = self.fixed(ptrs, &lighting_group_name(graph.outputs.lighting_type, is_print(graph, material.values)));
-        let wrappers = [
-            (material.casts_no_shadow, SHADOWLESS_GROUP, SHADOWLESS_LABEL), (material.cull_back, BACKFACE_CULL_GROUP, BACKFACE_CULL_LABEL),
-        ];
-        let wrappers = wrappers.map(|(is_used, group, label)| is_used.then(|| (self.fixed(ptrs, group), label)));
 
         let mut inputs: FxHashMap<&str, &GraphInput> = FxHashMap::default();
         inputs.extend(graph.inputs.iter().map(|input| (&*input.name, input)));
@@ -171,7 +163,7 @@ impl Library {
         let controls = material.face.map(|face| self.controls_group(ptrs, face.all));
 
         let mut tree = NodeTree::default();
-        let builder = Builder { ptrs, tree: &mut tree };
+        let builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let mut body = MaterialBody {
             builder,
             material,
@@ -220,16 +212,7 @@ impl Library {
             let index = body.builder.tree.node_ref(lighting).inputs().position(|socket| is_input(&socket.name));
             body.connect(self, *source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
         }
-        let output = body.builder.add("ShaderNodeOutputMaterial");
-        body.builder.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
-        let mut surface = lighting;
-        for (group, label) in wrappers.into_iter().flatten() {
-            let wrapper = body.group_node(self, group);
-            body.builder.tree.node_mut(wrapper).label = label.into();
-            body.builder.link((surface, 0), (wrapper, 0));
-            surface = wrapper;
-        }
-        body.builder.link((surface, 0), (output, 0));
+        self.surface_output(ptrs, &mut tree, (lighting, 0), material.casts_no_shadow, material.cull_back);
         arrange(&mut tree);
         tree
     }

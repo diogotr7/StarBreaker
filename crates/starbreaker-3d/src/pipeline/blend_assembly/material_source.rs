@@ -10,7 +10,7 @@ use starbreaker_nodes::{
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::decal_surface;
-use super::material_template::{has_feature, is_active, template, Template};
+use super::material_template::{culls_back, has_feature, is_active, template, Template};
 use super::package_files::{text, Package, Sidecar};
 
 /// The version of this writer. The add-on builds a material of an older version again
@@ -126,7 +126,7 @@ impl<'r> Translation<'r> {
             textures: package.textures(translation, palette, is_active(record), picture)?,
             slots: package.texture_slots(translation),
             face: None,
-            cull_back: record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true)),
+            cull_back: culls_back(record),
             casts_no_shadow: template(record).is_some_and(|template| template.casts_no_shadow),
             decal: decal_surface(record),
             package: package.folder_name(),

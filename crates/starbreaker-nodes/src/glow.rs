@@ -7,9 +7,9 @@ use starbreaker_blend::node_tree::{NodeTree, SocketRef};
 use crate::library::{Image, Library};
 
 /// The label of the node that turns a glow off for some rays (`GATE_LABEL`).
-const GATE_LABEL: &str = "Emission Gate";
+pub(crate) const GATE_LABEL: &str = "Emission Gate";
 /// The label of the node that multiplies the colour of a glow by the gate (`GATED_LABEL`).
-const GATED_LABEL: &str = "Emission Gated";
+pub(crate) const GATED_LABEL: &str = "Emission Gated";
 
 /// A texture that a glow reads. `image`: `None` for a texture node with no image.
 #[derive(Clone, Copy)]

@@ -25,6 +25,7 @@ const ID_FAKE_USER: i16 = 1 << 9;
 const FIRST_TILE: i32 = 1001;
 const PROP_STORED_VALUES: &str = "starbreaker_stored_values";
 const PROP_SOURCE_TIME: &str = "starbreaker_source_mtime_ns";
+const PROP_PACKED_ALPHA: &str = "starbreaker_image_packed_alpha";
 /// The add-on finds the one image of [`ImageKind::Empty`] by this mark (`PROP_IMAGE_NO_IMAGE`).
 const PROP_NO_IMAGE: &str = "starbreaker_render_target_no_image";
 const NO_IMAGE_NAME: &str = "SB Render Target No Image";
@@ -36,6 +37,9 @@ pub(crate) enum ImageKind {
     Stored,
     /// A colour file as a palette reads it (`_image_node` in `importer/materials.py`).
     Color,
+    /// A file whose colour does not depend on its alpha, which is another value
+    /// (`_load_image_for_color_space` with `channel_packed`).
+    PackedAlpha,
     /// The picture of a hologram card, with the settings of an image that Blender has just loaded.
     Canvas,
     /// One pixel with all channels 0: a texture input that has no image (`render_target_no_image`).
@@ -168,18 +172,21 @@ impl Library {
         let file = path.rsplit('/').next().unwrap_or(path);
         let wanted = match kind {
             ImageKind::Stored => format!("{file} (stored)"),
+            ImageKind::PackedAlpha => format!("{file} [packed alpha]"),
             ImageKind::Color | ImageKind::Canvas => file.to_string(),
             ImageKind::Empty => NO_IMAGE_NAME.to_string(),
         };
         let name = free_name(&wanted, |name| self.images.iter().any(|image| image.name == name));
-        let mark = match kind {
-            ImageKind::Stored => Some((PROP_STORED_VALUES, IdPropValue::Bool(true))),
-            // The add-on writes the time of the file: it is not final yet (`stamp_exporter_images`).
-            ImageKind::Color => Some((PROP_SOURCE_TIME, IdPropValue::String(String::new()))),
-            ImageKind::Canvas => None,
-            ImageKind::Empty => Some((PROP_NO_IMAGE, IdPropValue::Bool(true))),
+        // The add-on writes the time of the file: it is not final yet (`stamp_exporter_images`).
+        let no_time = || (PROP_SOURCE_TIME, IdPropValue::String(String::new()));
+        let marks = match kind {
+            ImageKind::Stored => vec![(PROP_STORED_VALUES, IdPropValue::Bool(true))],
+            ImageKind::Color => vec![no_time()],
+            ImageKind::PackedAlpha => vec![no_time(), (PROP_PACKED_ALPHA, IdPropValue::Bool(true))],
+            ImageKind::Canvas => Vec::new(),
+            ImageKind::Empty => vec![(PROP_NO_IMAGE, IdPropValue::Bool(true))],
         };
-        let properties = allocate_idprop_blocks(ptrs, mark.into_iter().map(|(name, value)| (name.to_string(), value)).collect());
+        let properties = allocate_idprop_blocks(ptrs, marks.into_iter().map(|(name, value)| (name.to_string(), value)).collect());
         self.push_image(ptrs, Image { ptr: 0, tile_ptr: 0, properties, name, path: path.to_string(), color_space, kind, fake_user: false, packed: None })
     }
 

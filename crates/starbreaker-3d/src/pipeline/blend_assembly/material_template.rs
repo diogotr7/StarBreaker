@@ -28,6 +28,11 @@ pub(super) fn has_feature(record: &Map<String, Value>, flag: &str) -> bool {
     record.get("decoded_feature_flags").and_then(|flags| flags.get(flag)) == Some(&Value::Bool(true))
 }
 
+/// The game draws only the front of its faces.
+pub(super) fn culls_back(record: &Map<String, Value>) -> bool {
+    record.get("alpha_config").and_then(|alpha| alpha.get("cull_back")) == Some(&Value::Bool(true))
+}
+
 /// True when the material draws in the state that the exporter gives it.
 pub(super) fn is_active(record: &Map<String, Value>) -> bool {
     let state = record.get("activation_state").and_then(|state| state.get("state")).and_then(Value::as_str);

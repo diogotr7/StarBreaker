@@ -5,6 +5,8 @@
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`fog_tree`]: the material of a fog volume.
+//! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
+//! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
@@ -16,7 +18,8 @@
 //! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
 //! ([`material`], [`print`]), `importer/palette.py` ([`palette`]), `importer/graph_emit_mip.py` with
 //! `mip_chain.py` ([`mip`], [`mip_chain`]). The decals are in [`relief`] and [`group_copy`].
-//! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
+//! A surface with no graph is `_build_principled_material` in `importer/builders.py` ([`surface`]) or
+//! `importer/glow_surfaces.py` ([`glow_surface`]). For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
 //! and `importer/skin_medium.py` ([`skin_medium`]). Both sides give the same groups, node names, settings and links, so the
 //! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
 //! compares the two.
@@ -34,6 +37,7 @@ mod fixed;
 mod fixed_material;
 mod fog;
 mod glow;
+mod glow_surface;
 mod group_copy;
 mod layout;
 mod library;
@@ -50,10 +54,13 @@ mod relief;
 mod skin_medium;
 mod skybox;
 mod support;
+mod surface;
 
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
+pub use glow_surface::{GlowKind, GlowSurface};
+pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use glow::{GlowTexture, Glows};
 pub use library::{Image, Library};

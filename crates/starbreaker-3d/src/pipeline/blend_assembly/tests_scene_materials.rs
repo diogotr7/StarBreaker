@@ -105,9 +105,9 @@ pub(super) fn text_with(bytes: &[u8], part: &str) -> Option<String> {
 }
 
 #[test]
-fn a_surface_is_finished_and_one_with_no_graph_stays_for_the_add_on() {
+fn a_surface_is_finished_and_one_with_no_key_stays_for_the_add_on() {
     let mut left = record("left", 3);
-    left["shader_graph"] = Value::Null;
+    left["record_key"] = json!("");
     let bytes = scene_blend(vec![record("leather", 1), left], &[instance(vec![slot("leather", 1), slot("left", 3)])]);
     assert_eq!(finished(&bytes), ["seat:leather"]);
 
@@ -176,7 +176,7 @@ fn the_package_root_counts_the_finished_materials() {
 #[test]
 fn a_file_with_no_finished_material_reports_none() {
     let mut left = record("leather", 1);
-    left["shader_graph"] = Value::Null;
+    left["record_key"] = json!("");
     let bytes = scene_blend(vec![left], &[instance(vec![slot("leather", 1)])]);
     assert!(finished(&bytes).is_empty());
     assert_eq!(text_with(&bytes, "\"translated\""), None);
@@ -203,7 +203,6 @@ fn a_slot_that_needs_a_later_step_is_not_finished() {
         ("/blender_material_name", json!("")),
         ("/record_key", json!("")),
         ("/missing_data", json!({"cause": "retired"})), // beside its graph
-        ("/shader_graph", Value::Null),
         ("/shader_graph/variant_key", json!("another")),
         ("/shader_graph/values/Tiling", json!([1.0, 2.0, 3.0])),
         ("/shader_graph/textures/Mask", json!("$TintPaletteDecal")),
@@ -257,6 +256,16 @@ fn a_record_with_missing_data_gets_the_shared_group_and_is_counted_apart() {
     assert_eq!(
         text_with(&bytes, "\"translated\"").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {"texture_file": 1}, "missing_data_examples": {}, "translated": 1}"#)
+    );
+    // The translation refused the shader, or a later game patch adds a family (`MISSING_DATA_REFUSED`).
+    let mut refused = record("cloth", 2);
+    refused["shader_graph"] = Value::Null;
+    let bytes = scene_blend(vec![refused], &[instance(vec![slot("cloth", 2)])]);
+    assert_eq!(finished(&bytes), ["seat:cloth"]);
+    assert_eq!(text_with(&bytes, "|key cloth|").unwrap().split('|').count(), 5, "the record has no missing data");
+    assert_eq!(
+        text_with(&bytes, "\"translated\"").as_deref(),
+        Some(r#"{"fallbacks": [], "missing_data": {"refused": 1}, "missing_data_examples": {"refused": "cloth: the package has no graph for this material"}, "translated": 0}"#)
     );
     // With no cause the add-on finds one.
     missing["missing_data"] = json!({});

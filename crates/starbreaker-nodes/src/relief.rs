@@ -60,13 +60,6 @@ impl Builder<'_> {
         (mix, MIX_RESULT)
     }
 
-    fn vector_math(&mut self, operation: &str, operands: usize, label: &str) -> usize {
-        let node = self.labelled("ShaderNodeVectorMath", label);
-        self.set(node, "operation", Setting::Text(operation));
-        self.use_sockets(node, &[0, 1][..operands], &[0]);
-        node
-    }
-
     fn clear(&mut self, label: &str) -> usize {
         let clear = self.labelled("ShaderNodeBsdfTransparent", label);
         self.value((clear, 0), CLEAR);

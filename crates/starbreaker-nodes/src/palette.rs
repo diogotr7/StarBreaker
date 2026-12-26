@@ -114,6 +114,13 @@ fn output_name(input: &GraphInput) -> Option<String> {
     })
 }
 
+/// The output of the palette node with the colour of a channel, by its name in a material record
+/// (`_palette_color_socket`).
+pub(crate) fn channel_output(tree: &NodeTree, node: usize, channel: &str) -> usize {
+    let known = CHANNELS.into_iter().find(|known| known.to_lowercase() == channel);
+    output(tree, node, &color_output(known.unwrap_or(CHANNELS[0])))
+}
+
 fn color_output(channel: &str) -> String {
     if channel == "Glass" { "Glass Color".into() } else { channel.into() }
 }

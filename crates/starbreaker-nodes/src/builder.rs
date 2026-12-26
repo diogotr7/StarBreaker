@@ -13,6 +13,9 @@ use starbreaker_blend::PtrAlloc;
 use crate::data::{catalogue, spec, CatalogueNode};
 use crate::emit::label;
 
+/// The input of a Vector Math node that has the factor of `SCALE`.
+const SCALE: usize = 3;
+
 /// A tree under construction.
 pub struct Builder<'a> {
     pub ptrs: &'a mut PtrAlloc,
@@ -150,6 +153,45 @@ impl Builder<'_> {
         self.tree.set_input(socket, value).expect("the contract checks the types of a graph");
     }
 
+    pub fn connect(&mut self, value: Operand, socket: SocketRef) {
+        match value {
+            Operand::Socket(from) => self.link(from, socket),
+            Operand::Constant(value) => self.set_input(socket, value),
+        }
+    }
+
+    /// A Math node with these operands. Gives its result.
+    pub fn number(&mut self, operation: &str, operands: &[Operand], text: &str) -> SocketRef {
+        let node = self.math(operation, operands.len(), text);
+        operands.iter().enumerate().for_each(|(index, operand)| self.connect(*operand, (node, index)));
+        (node, 0)
+    }
+
+    /// A Vector Math node with these operands, all vectors. Gives its result.
+    pub fn vector(&mut self, operation: &str, operands: &[Operand], text: &str) -> SocketRef {
+        let node = self.vector_math(operation, operands.len(), text);
+        operands.iter().enumerate().for_each(|(index, operand)| self.connect(*operand, (node, index)));
+        (node, 0)
+    }
+
+    /// `vector` times the number `factor`.
+    pub fn scaled(&mut self, vector: Operand, factor: Operand, text: &str) -> SocketRef {
+        let node = self.labelled("ShaderNodeVectorMath", text);
+        self.set(node, "operation", Setting::Text("SCALE"));
+        self.use_sockets(node, &[0, SCALE], &[0]);
+        self.connect(vector, (node, 0));
+        self.connect(factor, (node, SCALE));
+        (node, 0)
+    }
+
+    /// A Vector Math node that uses its first `operands` inputs and gives a vector.
+    pub fn vector_math(&mut self, operation: &str, operands: usize, text: &str) -> usize {
+        let node = self.labelled("ShaderNodeVectorMath", text);
+        self.set(node, "operation", Setting::Text(operation));
+        self.use_sockets(node, &[0, 1, 2][..operands], &[0]);
+        node
+    }
+
     pub fn output(&self, node: usize, identifier: &str) -> SocketRef {
         self.tree.output(node, identifier).unwrap_or_else(|error| panic!("node_catalogue.json: {error}"))
     }
@@ -164,6 +206,31 @@ impl Builder<'_> {
 pub enum Constant {
     Float(f64),
     Vector([f64; 3]),
+}
+
+/// An operand: a socket or a constant.
+#[derive(Debug, Clone, Copy)]
+pub enum Operand {
+    Socket(SocketRef),
+    Constant(Constant),
+}
+
+impl From<SocketRef> for Operand {
+    fn from(socket: SocketRef) -> Self {
+        Self::Socket(socket)
+    }
+}
+
+impl From<f64> for Operand {
+    fn from(value: f64) -> Self {
+        Self::Constant(Constant::Float(value))
+    }
+}
+
+impl From<[f64; 3]> for Operand {
+    fn from(value: [f64; 3]) -> Self {
+        Self::Constant(Constant::Vector(value))
+    }
 }
 
 #[cfg(test)]

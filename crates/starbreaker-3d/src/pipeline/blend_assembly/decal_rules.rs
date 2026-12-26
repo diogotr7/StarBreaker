@@ -126,7 +126,7 @@ fn has_flag(record: &Map<String, Value>, flag: u64) -> bool {
 }
 
 /// One of `tokens` is in the shader mask.
-fn has_token(record: &Map<String, Value>, tokens: &[&str]) -> bool {
+pub(super) fn has_token(record: &Map<String, Value>, tokens: &[&str]) -> bool {
     let mask = record.get("decoded_feature_flags").and_then(|flags| flags.get("tokens")).and_then(Value::as_array);
     mask.into_iter().flatten().filter_map(Value::as_str).any(|token| tokens.iter().any(|wanted| token.trim().eq_ignore_ascii_case(wanted)))
 }

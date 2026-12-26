@@ -46,7 +46,7 @@ pub(super) fn root_properties(
     if has_materials {
         // The add-on adds the materials that it builds itself (`with_exporter_report`).
         let counts = materials.counts();
-        let report = json!({"fallbacks": [], "missing_data": counts.missing_data, "missing_data_examples": counts.examples, "translated": counts.translated + cards});
+        let report = json!({"fallbacks": counts.fallbacks, "missing_data": counts.missing_data, "missing_data_examples": counts.examples, "translated": counts.translated + cards});
         properties.push(("starbreaker_translation_report".to_string(), text(report)));
     }
     if let Some(report) = &fog.report {

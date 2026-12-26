@@ -24,9 +24,8 @@ are those a written file needs. In the first two files a node has:
   has its type, default, and the number of each enum value.
 
 A link is ``[from node, socket identifier, to node, socket identifier]``. Not here: the lamp gobo group
-(the exporter writes lamps itself), ``StarBreaker Runtime DDNA Roughness`` (only the last hand-made
-builder uses it, and the exporter does not take over that builder), and groups made per image,
-palette, character or graph. ``tests/test_node_data_blender.py`` finds old files.
+(the exporter writes lamps itself), and groups made per image, palette, character or graph.
+``tests/test_node_data_blender.py`` finds old files.
 """
 
 from __future__ import annotations
@@ -69,6 +68,7 @@ def build_fixed_groups() -> None:
     importer._ensure_runtime_backface_cull_group()
     importer._ensure_runtime_decal_card_edge_group()
     importer._ensure_tint_decal_adaptor_group()
+    importer._ensure_runtime_ddna_roughness_group()
     missing_data._ensure_missing_data_group()
     relief_pom_game_tangent.frame_group()
     projected_decal_nodes.ensure_projected_decal_group()

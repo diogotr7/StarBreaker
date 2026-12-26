@@ -138,19 +138,6 @@ fn zero(value_type: ValueType) -> SocketValue {
     }
 }
 
-/// An operand: a socket or a constant.
-#[derive(Debug, Clone, Copy)]
-enum Operand {
-    Socket(SocketRef),
-    Constant(Constant),
-}
-
-impl From<SocketRef> for Operand {
-    fn from(socket: SocketRef) -> Self {
-        Self::Socket(socket)
-    }
-}
-
 fn number(value: f64) -> Operand {
     Operand::Constant(Constant::Float(value))
 }
@@ -265,10 +252,7 @@ impl<'g> Body<'_, 'g> {
     }
 
     fn connect(&mut self, value: Operand, socket: SocketRef) {
-        match value {
-            Operand::Socket(from) => self.builder.link(from, socket),
-            Operand::Constant(value) => self.builder.set_input(socket, value),
-        }
+        self.builder.connect(value, socket);
     }
 
     // -- nodes ---------------------------------------------------------------------

@@ -35758,6 +35758,114 @@
     ["Mix Shader", "Shader", "Group Output", "Socket_1"]
    ]
   },
+  "StarBreaker Runtime DDNA Roughness": {
+   "properties": {"starbreaker_runtime_signature": "ddna_roughness_v2", "starbreaker_runtime_built_signature": "ddna_roughness_v2"},
+   "interface": [
+    {
+     "identifier": "Socket_1",
+     "name": "Roughness",
+     "socket_type": "NodeSocketFloat",
+     "description": "",
+     "flag": 2,
+     "attribute_domain": 0,
+     "default_input": 0,
+     "structure_type": 0,
+     "data": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Socket_0",
+     "name": "Smoothness",
+     "socket_type": "NodeSocketFloat",
+     "description": "",
+     "flag": 1,
+     "attribute_domain": 0,
+     "default_input": 0,
+     "structure_type": 0,
+     "data": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    }
+   ],
+   "nodes": {
+    "Group Input": {
+     "idname": "NodeGroupInput",
+     "label": "",
+     "group": null,
+     "location": [-980.0, 0.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 7,
+     "custom": [0, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {},
+     "inputs": [],
+     "outputs": [
+      {
+       "identifier": "Socket_0",
+       "name": "Smoothness",
+       "idname": "NodeSocketFloat",
+       "type": 0,
+       "flag": 68,
+       "limit": 4095,
+       "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -3.4028235e+38, "max": 3.4028235e+38}
+      },
+      {"identifier": "__extend__", "name": "", "idname": "NodeSocketVirtual", "type": -1, "flag": 64, "limit": 4095, "default": null}
+     ]
+    },
+    "Group Output": {
+     "idname": "NodeGroupOutput",
+     "label": "",
+     "group": null,
+     "location": [980.0, 0.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 8,
+     "custom": [0, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"is_active_output": true},
+     "inputs": [
+      {"identifier": "Socket_1", "name": "Roughness", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}},
+      {"identifier": "__extend__", "name": "", "idname": "NodeSocketVirtual", "type": -1, "flag": 64, "limit": 1, "default": null}
+     ],
+     "outputs": []
+    },
+    "Math": {
+     "idname": "ShaderNodeMath",
+     "label": "",
+     "group": null,
+     "location": [-200.0, 0.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [1, 1, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "SUBTRACT", "use_clamp": true},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 1.0, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+    },
+    "Math.001": {
+     "idname": "ShaderNodeMath",
+     "label": "",
+     "group": null,
+     "location": [0.0, 0.0],
+     "width": 140.0,
+     "hide": false,
+     "type": 115,
+     "custom": [23, 1, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "SQRT", "use_clamp": true},
+     "inputs": [
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_001", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}},
+      {"identifier": "Value_002", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.5, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+    }
+   },
+   "links": [["Group Input", "Socket_0", "Math", "Value_001"], ["Math", "Value", "Math.001", "Value"], ["Math.001", "Value", "Group Output", "Socket_1"]]
+  },
   "StarBreaker Runtime Decal Card Edge": {
    "properties": {"starbreaker_runtime_signature": "decal_card_edge_v1", "starbreaker_runtime_built_signature": "decal_card_edge_v1"},
    "interface": [

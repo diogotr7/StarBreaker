@@ -9,7 +9,8 @@
 //! variant, its slots and the reason. A relief decal then gets a copy of its host (`relief_hosts.rs`).
 //!
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
-//! (missing data) get their fixed group. The other materials are their shader graph ([`Surface`]).
+//! (missing data) get their fixed group. A sky, a water, a beam and the like have no shader graph by
+//! design and are made by hand (`hand_made.rs`). The other materials are their shader graph ([`Surface`]).
 //!
 //! [`MaterialKey`] says which slots share a material. Its palette comes from the object and
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
@@ -28,13 +29,14 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::reader::BlendFile;
 use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{to_python_json, Canvas, Glows, Library, Shape};
+use starbreaker_nodes::{to_python_json, Canvas, Glows, Library, Palette, Shape};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
 use super::glow_sampling::{are_even, mesh_points, Glow, Points};
+use super::hand_made::{is_excluded_family, HandMade, NO_GRAPH_REASON, REFUSED};
 use super::material_source::{shader, About, CardSource, Translation};
-use super::material_template::{is_active, template, Template};
+use super::material_template::{culls_back, is_active, template, Template};
 use super::package_files::{lacks_palette_decal, text, Package, ReadFiles};
 use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
@@ -59,12 +61,17 @@ const BLENDED: (i8, i8) = (1, 5);
 /// `NONE` of Cycles' `emission_sampling`. A new material has `AUTO`.
 const NO_EMISSION_SAMPLING: i32 = 0;
 
+/// How a material with no graph and no missing data is built (`MATERIAL_BUILT_HAND_PORT`).
+const HAND_MADE: &str = "hand_port";
+
 /// What a finished material is made from.
 enum Surface<'a> {
     /// The game does not draw it (`_build_nodraw_material`): the key of its template.
     NoDraw(&'static str),
     /// The game does not have its data, with the cause (`_build_missing_data_material`).
-    MissingData { template: Template, cause: &'a str },
+    MissingData { template: Template, cause: &'a str, example: Option<String> },
+    /// Its family has no graph by design.
+    HandMade { template: Template, made: HandMade<'a> },
     Translated { template: Template, translation: Translation<'a>, graph: &'a ShaderGraph },
 }
 
@@ -72,6 +79,8 @@ enum Surface<'a> {
 pub(super) enum Counted {
     No,
     Translated,
+    /// It is made by hand: the submaterial and the family.
+    HandMade(String, String),
     /// The cause and an example.
     MissingData(String, Option<String>),
 }
@@ -80,6 +89,8 @@ pub(super) enum Counted {
 #[derive(Default)]
 pub(super) struct Counts {
     pub(super) translated: usize,
+    /// The materials that are made by hand, as the add-on reports them.
+    pub(super) fallbacks: Vec<Value>,
     /// Cause -> materials.
     pub(super) missing_data: BTreeMap<String, usize>,
     /// Cause -> the example of the material with the first name.
@@ -397,10 +408,13 @@ impl SceneMaterials {
         let mut counts = Counts::default();
         let mut materials: Vec<_> = self.materials.iter().collect();
         materials.sort_by_key(|(name, _)| *name);
-        for (_, material) in materials {
+        for (name, material) in materials {
             match &material.counted {
                 Counted::No => {}
                 Counted::Translated => counts.translated += 1,
+                Counted::HandMade(submaterial, family) => counts.fallbacks.push(json!({
+                    "material": name, "submaterial": submaterial, "family": family, "source": HAND_MADE, "reason": NO_GRAPH_REASON,
+                })),
                 Counted::MissingData(cause, example) => {
                     *counts.missing_data.entry(cause.clone()).or_default() += 1;
                     if let Some(example) = example {
@@ -452,7 +466,15 @@ impl SceneMaterials {
             }
             (Some(template), Some(missing)) => {
                 let cause = missing.get("cause").and_then(Value::as_str).ok_or("missing data: the record has no cause")?;
-                Surface::MissingData { template, cause }
+                Surface::MissingData { template, cause, example: None }
+            }
+            (Some(template), None) if !record.get("shader_graph").is_some_and(Value::is_object) => {
+                if is_excluded_family(record) {
+                    Surface::HandMade { template, made: HandMade::read(package, record, template, palette_record.is_some())? }
+                } else {
+                    let example = format!("{}: {NO_GRAPH_REASON}", text(record, "submaterial_name").unwrap_or_default());
+                    Surface::MissingData { template, cause: REFUSED, example: Some(example) }
+                }
             }
             (Some(template), None) => {
                 let mut translation = Translation::read(package, record, palette_record, key.ui.picture.as_deref())?;
@@ -497,12 +519,22 @@ impl SceneMaterials {
         let material = match surface {
             Surface::NoDraw(template_key) => {
                 let tree = self.library.nodraw_tree(ptrs);
-                SceneMaterial { properties: Properties::new(ptrs, about.properties("hand_port", template_key)), ..SceneMaterial::plain(ptrs, tree) }
+                SceneMaterial { properties: Properties::new(ptrs, about.properties(HAND_MADE, template_key)), ..SceneMaterial::plain(ptrs, tree) }
             }
-            Surface::MissingData { template, cause } => {
+            Surface::HandMade { template, made } => {
+                let field = |name| text(record, name).unwrap_or_default().to_string();
+                let counted = Counted::HandMade(field("submaterial_name"), field("shader_family"));
+                let decal = palette_record.and_then(|palette| package.palette_decal(palette));
+                let decal = decal.as_ref().map(|(path, color_space)| (&**path, *color_space));
+                let palette = palette_record.map(|record| Palette { package: package.folder_name(), scope: &scope, record, decal });
+                let tree = made.tree(&mut self.library, ptrs, palette);
+                let properties = Properties::new(ptrs, about.properties(HAND_MADE, template.key));
+                SceneMaterial { counted, properties, cull_back: culls_back(record), blended: template.blended, ..SceneMaterial::plain(ptrs, tree) }
+            }
+            Surface::MissingData { template, cause, example } => {
                 let tree = self.library.missing_data_tree(ptrs, cause);
                 let properties = Properties::new(ptrs, about.properties("missing_data", template.key));
-                SceneMaterial { counted: Counted::MissingData(cause.to_string(), None), properties, ..SceneMaterial::plain(ptrs, tree) }
+                SceneMaterial { counted: Counted::MissingData(cause.to_string(), example), properties, ..SceneMaterial::plain(ptrs, tree) }
             }
             Surface::Translated { template, translation, graph } => {
                 let tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));

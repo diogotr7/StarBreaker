@@ -5406,6 +5406,7 @@ mod slot_ids;
 mod instance_glow;
 mod engine_glow_root;
 mod decal_rules;
+mod hand_made;
 mod material_source;
 mod material_template;
 mod package_files;
@@ -5418,6 +5419,8 @@ mod glow_sampling;
 mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;
+#[cfg(test)]
+mod tests_hand_made;
 #[cfg(test)]
 mod tests_relief_hosts;
 mod object_frame;
