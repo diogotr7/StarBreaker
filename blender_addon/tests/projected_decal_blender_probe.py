@@ -35,7 +35,7 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import projected_decal_utils as pdu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROJECTOR_DECAL_LIFT, PROP_DECAL_PROJECTOR, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB, PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
+    PROJECTOR_DECAL_LIFT, PROP_DECAL_PROJECTOR, PROP_FOG_VOLUME_ID, PROP_HOLO_VOLUME_ID, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB, PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
     PROP_PROJECTOR_REFUSALS, PROP_PROJECTOR_REPORT, PROP_SCENE_PATH, SCENE_PROJECTED_DECALS_PROP,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
@@ -254,6 +254,11 @@ def main(result_path: str) -> None:
         obj = add_mesh("cube", f"Hidden {flag}", top_centre - Vector((0.0, 0.0, 0.15)), shared, package_root, size=0.1)
         setattr(obj, flag, True)
         hidden.append(obj)
+    # A fog volume and a hologram card in the box: no surfaces, and scene.blend has them before this pass.
+    for prop in (PROP_FOG_VOLUME_ID, PROP_HOLO_VOLUME_ID):
+        volume = bpy.data.materials.new(prop)
+        volume.use_nodes = True
+        add_mesh("cube", f"Volume {prop}", top_centre - Vector((0.0, 0.0, 0.15)), volume, package_root, size=0.1)[prop] = "synthetic"
     unrelated_material = receiver_material("Unrelated Translated")
     add_mesh("cube", "Unrelated", sphere_centre + Vector((0.0, 9.0, 0.0)), unrelated_material, package_root, size=1.0)
     bpy.context.view_layer.update()
@@ -290,6 +295,8 @@ def main(result_path: str) -> None:
         check(f"projector {index} instance opacity assumed", pdu.INSTANCE_OPACITY_ASSUMED in assumptions, assumptions)
     notes = json.loads(ordered[0][PROP_PROJECTOR_RECEIVER_NOTES])
     check("hand-port receiver noted", {"reason": "projector_receiver_hand_port", "material": "Hand Port"} in notes, notes)
+    check("a fog volume and a hologram card are no receivers",
+          not {PROP_FOG_VOLUME_ID, PROP_HOLO_VOLUME_ID} & {note.get("material") for note in notes}, notes)
     check("hand-port material unchanged", node_count(hand) == hand_nodes)
     check("unrelated material has no projector nodes", not any(n.get("starbreaker_projector") for n in unrelated_material.node_tree.nodes))
     # WOR-1630: the decal is drawn on decal meshes; the shared receiver material stays as it is.

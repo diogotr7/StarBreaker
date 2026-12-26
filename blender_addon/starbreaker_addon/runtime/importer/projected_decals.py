@@ -49,6 +49,8 @@ from .. import projected_decal_utils as pdu
 from ..container_scope import writer_anchor_name
 from ..constants import (
     PROP_DECAL_PROJECTOR,
+    PROP_FOG_VOLUME_ID,
+    PROP_HOLO_VOLUME_ID,
     PROP_INTERIOR_INDEX,
     PROP_PROJECTOR_ASSUMPTIONS,
     PROP_PROJECTOR_ID,
@@ -224,8 +226,11 @@ class ProjectedDecalsMixin:
         if enabled:
             # Not a hidden receiver (a damage_ copy, an "invisible" port): Blender does not hide a
             # child with its parent, so its decal mesh would draw on geometry that does not.
-            self._build_decal_geometry(projectors, [obj for obj in objects if obj.type == "MESH"
-                                                    and not (obj.hide_render or obj.hide_viewport)])
+            # Not a fog volume or a hologram card: they are no surfaces, and a file that the
+            # exporter finished has them before this pass.
+            self._build_decal_geometry(projectors, [
+                obj for obj in objects if obj.type == "MESH" and not (obj.hide_render or obj.hide_viewport)
+                and PROP_FOG_VOLUME_ID not in obj and PROP_HOLO_VOLUME_ID not in obj])
         for projector in projectors:
             # Channel refusals (a target composed with weight 0) are listed with the refusals.
             channel = list(projector.material.channel_refusals) if projector.material is not None else []
