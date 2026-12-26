@@ -1244,13 +1244,19 @@ pub(crate) fn load_rgba_up_to(p4k: &MappedP4k, path: &str, max_side: u32) -> Opt
 ///
 /// The channels stay in the game's order (the decomposed export and the add-on
 /// read that order). The GLB path uses [`load_gltf_normal_texture`] instead.
+///
+/// The game binds the file that the slot names, whatever its format. A file
+/// that is not a normal map (a specular image) is the image that any other slot
+/// gets, with its encoding tag: both slots write the same package file.
 pub(crate) fn load_normal_texture(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<Vec<u8>> {
-    let (w, h, rgba) = decode_normal_rgba(p4k, tif_path, mip_level)?;
-    encode_png_rgba(w, h, rgba)
+    match decode_normal_rgba(p4k, tif_path, mip_level) {
+        Some((w, h, rgba)) => encode_png_rgba(w, h, rgba),
+        None => load_diffuse_texture(p4k, tif_path, mip_level),
+    }
 }
 
 /// [`load_normal_texture`] with the channels in glTF order, for the GLB export.
