@@ -59,6 +59,10 @@ const BLENDED: (i8, i8) = (1, 5);
 /// `NONE` of Cycles' `emission_sampling`. A new material has `AUTO`.
 const NO_EMISSION_SAMPLING: i32 = 0;
 
+/// Where the addresses of the materials start in [`SceneMaterials::blocks_of`]: far above those of
+/// a scene, which count up from 0x1000.
+const OWN_FILE_ADDRESSES: u64 = 1 << 48;
+
 /// What a finished material is made from.
 enum Surface<'a> {
     /// The game does not draw it (`_build_nodraw_material`): the key of its template.
@@ -165,6 +169,19 @@ pub(super) struct PaintedSlots {
     pub(super) names: HashMap<(usize, usize), String>,
     /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
     plain: HashSet<(usize, usize)>,
+    /// The decal slots whose material is not the last one: the add-on must still bind their host.
+    pub(super) unbound: HashMap<(usize, usize), Unbound>,
+}
+
+/// What a decal slot still needs from the add-on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unbound {
+    /// The colour of its host.
+    HostColour,
+    /// Its host is in the object, and the add-on builds the material of it.
+    HostNotWritten,
+    /// Its object has no host: another one can have it.
+    OtherObject,
 }
 
 /// Everything that decides how a slot looks. Slots with one key share one finished material, and
@@ -290,6 +307,11 @@ impl SceneMaterials {
         self.slots.names.get(&(instance, slot)).map(String::as_str)
     }
 
+    /// What the decal of a slot still needs.
+    pub(super) fn unbound(&self, instance: usize, slot: usize) -> Option<Unbound> {
+        self.slots.unbound.get(&(instance, slot)).copied()
+    }
+
     /// The datablock of this name: the finished material, or a placeholder.
     pub(super) fn write(&self, out: &mut Vec<u8>, name: &str, ptr: u64) -> Result<(), Error> {
         let Some(material) = self.materials.get(name) else {
@@ -297,6 +319,20 @@ impl SceneMaterials {
             return Ok(());
         };
         material.write(out, name, ptr)
+    }
+
+    /// The datablocks of these finished materials with all that they use, for a file of their own.
+    pub(super) fn blocks_of(&self, names: &[&str]) -> Result<Vec<u8>, Error> {
+        // The groups and images take their addresses from the plan of the scene, so these are free.
+        let mut ptrs = PtrAlloc::new(OWN_FILE_ADDRESSES);
+        let materials = || names.iter().map(|name| (*name, &self.materials[*name]));
+        let mut out = Vec::new();
+        for (name, material) in materials() {
+            material.write(&mut out, name, ptrs.alloc())?;
+        }
+        let library = self.library.write_used_by(&mut out, materials().map(|(_, material)| &material.tree));
+        library.map_err(|error| Error::Other(format!("node groups of {names:?}: {error}")))?;
+        Ok(out)
     }
 
     /// The node groups and images of the materials.
@@ -410,6 +446,11 @@ impl SceneMaterials {
             }
         }
         counts
+    }
+
+    /// The scope of each palette. `None`: no palette.
+    pub(super) fn scopes(&self) -> &BTreeMap<Option<String>, String> {
+        &self.scopes
     }
 
     /// The scopes of the finished materials, for the package root.

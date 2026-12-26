@@ -1753,7 +1753,7 @@ pub fn write_decomposed_export_blend(
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
         .collect();
-    let scene_blend_bytes = create_scene_blend_package_with_instances_and_decal_offsets(
+    let (scene_blend_bytes, scene_materials) = create_scene_blend_and_materials(
         &scene_package_name,
         &scene_entity_name,
         &scene_mesh_instances,
@@ -1777,11 +1777,16 @@ pub fn write_decomposed_export_blend(
     log::info!("[blend-debug] First 20 bytes of compressed: {:?}", &compressed_scene[..20.min(compressed_scene.len())]);
     log::info!("[timing][blend] scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
+
+    let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, &mut manifest_files)?;
+    log::info!("[timing][blend] item_materials: {:.2}s", phase_start.elapsed().as_secs_f32());
+    phase_start = Instant::now();
     
     // Combine blend mesh files with other files (NOT including base_export.scene.blend)
     let mut all_files = blend_files;
     all_files.extend(manifest_files);
     all_files.extend(other_files);
+    all_files.extend(item_files);
     
     // Determine package_name from first mesh if available
     let package_name = format!("Packages/{scene_package_name}");
@@ -4116,7 +4121,29 @@ fn create_scene_blend_package_with_instances(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_scene_blend_package_with_instances_and_decal_offsets(
+    package_name: &str,
+    root_entity_name: &str,
+    mesh_instances_input: &[LinkedMeshInstance],
+    lights: &[ExtractedLight],
+    light_projector_texture_map: &HashMap<String, String>,
+    decal_mesh_refs: &HashSet<(String, String)>,
+    custom_normal_mesh_refs: &HashSet<(String, String)>,
+    hull_decal_lift: f64,
+    rig: Option<&SceneRig<'_>>,
+    package_files: Option<&package_files::PackageFiles<'_>>,
+) -> Result<Vec<u8>, Error> {
+    let scene = create_scene_blend_and_materials(
+        package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
+        custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
+    );
+    scene.map(|(bytes, _)| bytes)
+}
+
+/// The bytes of `scene.blend`, and its finished materials.
+#[allow(clippy::too_many_arguments)]
+fn create_scene_blend_and_materials(
     package_name: &str,
     root_entity_name: &str,
     mesh_instances_input: &[LinkedMeshInstance],
@@ -4130,7 +4157,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(Vec<u8>, scene_materials::SceneMaterials), Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
     let mut light_source_names = HashMap::new();
@@ -5222,7 +5249,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
     
     // Return uncompressed for now (Phase 2 will handle compression)
-    Ok(out)
+    Ok((out, scene_materials))
 }
 
 fn linked_collection_object_data(entries: &[(u64, u64)]) -> Vec<(u64, Vec<u8>)> {
@@ -5404,6 +5431,7 @@ mod light_power;
 mod tests_light_power;
 mod slot_ids;
 mod instance_glow;
+pub(crate) mod item_materials;
 mod engine_glow_root;
 mod decal_rules;
 mod material_source;
@@ -5418,6 +5446,8 @@ mod glow_sampling;
 mod skin_media;
 #[cfg(test)]
 mod tests_scene_materials;
+#[cfg(test)]
+mod tests_item_materials;
 #[cfg(test)]
 mod tests_relief_hosts;
 mod object_frame;

@@ -20,6 +20,7 @@ applies:
   parsing, entity / character / armour assembly, GLB and decomposed
   export (`src/decomposed.rs`, `src/socpak.rs`, `src/types.rs`).
 - `crates/starbreaker-blend/` — `.blend` library writer used by the decomposed export.
+  A file of datablocks only, for append (the finished materials of an outfit): `src/datablock_file.rs`.
   Shader node trees and shared groups go through `src/node_tree/`; check a change in
   Blender with `tests/data/node_tree_roundtrip.py`.
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
@@ -28,7 +29,7 @@ applies:
   builder makes it (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
   what it cannot write yet), of the relief decals (`relief.rs`), and of the fog volumes and radar
   holograms (`fog.rs`, `card.rs`, `mesh_object.rs`). `starbreaker-3d` puts them into `scene.blend`
-  (`pipeline/blend_assembly/scene_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`). `data/` is written by
+  (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`). `data/` is written by
   `blender_addon/scripts/dump_node_data.py` with Blender 5.1: never edit it by hand.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).

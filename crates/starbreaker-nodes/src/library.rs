@@ -4,6 +4,8 @@
 //! writes them after the materials are known, without those that no material uses: the
 //! tree of a hologram card has copies of its groups (`card.rs`), and so has a relief decal (`group_copy.rs`).
 
+use std::collections::VecDeque;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError};
@@ -222,6 +224,29 @@ impl Library {
     pub fn write(&self, out: &mut Vec<u8>) -> Result<(), NodeTreeError> {
         self.images().for_each(|image| image.write(out));
         self.groups().try_for_each(|group| group.write(out))
+    }
+
+    /// Write the groups and images that `trees` use, as [`write`](Self::write). Their order comes
+    /// from the trees alone, not from the other materials of the library.
+    pub fn write_used_by<'t>(&self, out: &mut Vec<u8>, trees: impl IntoIterator<Item = &'t NodeTree>) -> Result<(), NodeTreeError> {
+        let (mut seen, mut images, mut groups) = (FxHashSet::default(), Vec::new(), Vec::new());
+        let mut todo: VecDeque<&NodeTree> = trees.into_iter().collect();
+        while let Some(tree) = todo.pop_front() {
+            for ptr in tree.nodes().iter().map(|node| node.id_ptr).filter(|&ptr| ptr != 0) {
+                if !seen.insert(ptr) {
+                    continue;
+                }
+                match self.with_ptr(ptr) {
+                    Some(group) => {
+                        groups.push(&self.groups[group]);
+                        todo.push_back(&self.groups[group].tree);
+                    }
+                    None => images.extend(self.images.iter().find(|image| image.ptr == ptr)),
+                }
+            }
+        }
+        images.into_iter().for_each(|image| image.write(out));
+        groups.into_iter().try_for_each(|group| group.write(out))
     }
 }
 

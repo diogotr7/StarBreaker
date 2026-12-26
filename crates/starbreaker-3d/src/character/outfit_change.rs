@@ -11,13 +11,15 @@
 //!   file it stores there (`decomposed::OutputFiles`); the outfit export
 //!   stores none of the existing files, so its case can differ
 //!   (`Data/Objects/...` for `Data/objects/...`).
-//! - [`fast_export`]: the outfit export, kept only when it needs no new file:
+//! - [`fast_export`]: the outfit export, kept only when it needs no new file
+//!   but the finished materials of its items (`ExportedFileKind::ItemMaterials`):
 //!   each reusable asset it holds is on disk, and each mesh, sidecar and
 //!   sidecar shader graph and texture its outfit block names is on disk at
 //!   that path (a graph of another contract, WOR-2117, or a sidecar of
 //!   another exporter, WOR-2417, counts as missing).
-//!   Its meshes are left out: they lack the shapes of the full meshes on
-//!   disk (WOR-2399). `None`: the caller runs the full export.
+//!   It reads the meshes on disk, so its slots are the ones the add-on opens;
+//!   a mesh that it had to make again lacks the shapes of a full one
+//!   (WOR-2399). `None`: the caller runs the full export.
 //! - [`missing_asset`]: the first file an outfit block or a whole
 //!   `scene.json` names that is not on disk; `character build` also uses it
 //!   to export a package again whose files were deleted (WOR-2117). A sidecar
@@ -27,14 +29,17 @@
 //!   identity, as `character build` writes each one (WOR-2417).
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::Path;
 
-use crate::pipeline::DecomposedExport;
+use crate::pipeline::{DecomposedExport, ExportedFileKind};
 
 use super::build::BuildError;
+use crate::pipeline::blend_assembly::item_materials::MATERIALS_FILE;
 
 /// The files under `root/Data`: export-root-relative path (`/`) in lower
-/// case → the path on disk.
+/// case → the path on disk. An older exporter could store one file in two
+/// cases; the newest counts, as only that one is of the last full export.
 pub fn existing_assets(root: &Path) -> std::io::Result<HashMap<String, String>> {
     let mut out = HashMap::new();
     let mut stack = vec![root.join("Data")];
@@ -52,7 +57,15 @@ pub fn existing_assets(root: &Path) -> std::io::Result<HashMap<String, String>> 
             } else if kind.is_file() {
                 let path = entry.path();
                 let relative = path.strip_prefix(root).expect("under the root").to_string_lossy().replace('\\', "/");
-                out.insert(relative.to_ascii_lowercase(), relative);
+                match out.entry(relative.to_ascii_lowercase()) {
+                    Entry::Vacant(slot) => drop(slot.insert(relative)),
+                    Entry::Occupied(mut slot) => {
+                        let modified = |path: &Path| std::fs::metadata(path)?.modified();
+                        if modified(&path)? > modified(&root.join(slot.get()))? {
+                            slot.insert(relative);
+                        }
+                    }
+                }
             }
         }
     }
@@ -76,7 +89,14 @@ pub fn fast_export(
         log::info!("outfit change: {path} is not in the export root: full export");
         return Ok(None);
     }
-    let mut export = outfit(&existing)?;
+    let export = outfit(&existing)?;
+    // The export reads the meshes on disk. It makes one again only when the
+    // one on disk is not as this exporter writes it, and its own has no
+    // shapes: it does no shape work (WOR-2399).
+    if let Some(mesh) = export.files.iter().find(|f| f.kind == ExportedFileKind::MeshAsset) {
+        log::info!("outfit change: {} on disk is of another form: full export", mesh.relative_path);
+        return Ok(None);
+    }
     if let Some(new) = export
         .files
         .iter()
@@ -92,14 +112,12 @@ pub fn fast_export(
         .ok_or_else(|| BuildError::new("export_failed", format!("the outfit export has no {scene}")))?;
     let value: serde_json::Value =
         serde_json::from_slice(&manifest.bytes).map_err(|e| BuildError::new("export_failed", format!("{scene}: {e}")))?;
-    if let Some(missing) = missing_asset(root, &value["root_entity"]["character"]["outfit"]) {
+    let new: Vec<&str> =
+        export.files.iter().filter(|f| f.kind == ExportedFileKind::ItemMaterials).map(|f| &*f.relative_path).collect();
+    if let Some(missing) = missing_asset_but(root, &value["root_entity"]["character"]["outfit"], &new) {
         log::info!("outfit change: {missing} is not in the export root: full export");
         return Ok(None);
     }
-    // Its meshes are all on disk, and they are not the full meshes: the
-    // outfit export does no shape work. The byte rule of `write_missing`
-    // (WOR-2368) would write them over the full ones (WOR-2399).
-    export.files.retain(|f| f.kind != crate::pipeline::ExportedFileKind::MeshAsset);
     Ok(Some(export))
 }
 
@@ -107,21 +125,34 @@ fn list(v: Option<&mut serde_json::Value>) -> impl Iterator<Item = &mut serde_js
     v.and_then(|v| v.as_array_mut()).into_iter().flatten()
 }
 
+/// Call `f` on each worn or carried object of an `outfit` block: each piece,
+/// each rigid item and each part of its loadout. The first error ends it.
+pub(crate) fn for_each_item<E>(
+    outfit: &mut serde_json::Value,
+    f: &mut dyn FnMut(&mut serde_json::Value) -> Result<(), E>,
+) -> Result<(), E> {
+    for piece in list(outfit.get_mut("pieces")) {
+        f(piece)?;
+    }
+    for item in list(outfit.get_mut("rigid")) {
+        f(item)?;
+        for part in list(item.get_mut("loadout")) {
+            f(part)?;
+        }
+    }
+    Ok(())
+}
+
 /// Call `f` on each object of an `outfit` block that names package files:
-/// the body, each piece, each rigid item and each part of its loadout.
+/// the body and each item ([`for_each_item`]).
 fn for_each_object(outfit: &mut serde_json::Value, f: &mut dyn FnMut(&mut serde_json::Value)) {
     if let Some(body) = outfit.get_mut("body").filter(|b| b.is_object()) {
         f(body);
     }
-    for piece in list(outfit.get_mut("pieces")) {
-        f(piece);
-    }
-    for item in list(outfit.get_mut("rigid")) {
+    let Ok(()) = for_each_item::<std::convert::Infallible>(outfit, &mut |item| {
         f(item);
-        for part in list(item.get_mut("loadout")) {
-            f(part);
-        }
-    }
+        Ok(())
+    });
 }
 
 /// Name each mesh and material sidecar of an `outfit` block that is in
@@ -139,19 +170,25 @@ pub(crate) fn name_on_disk(existing: &HashMap<String, String>, outfit: &mut serd
 
 /// The first file that `value` (an `outfit` block, or a whole `scene.json`)
 /// names and that is not under `root`: a mesh or material sidecar (each
-/// `mesh_asset` and `material_sidecar`, at any depth), or a shader graph or
+/// `mesh_asset` and `material_sidecar`, at any depth), the finished materials
+/// of an item, or a shader graph or
 /// texture a sidecar names (a sidecar written before its graphs, WOR-1915,
 /// or its textures). A graph of another contract, or a sidecar that another
 /// exporter wrote ([`sidecar_is_current`]), counts as missing.
 pub(crate) fn missing_asset(root: &Path, value: &serde_json::Value) -> Option<String> {
+    missing_asset_but(root, value, &[])
+}
+
+/// [`missing_asset`]; the files of `new` are written after this.
+fn missing_asset_but(root: &Path, value: &serde_json::Value, new: &[&str]) -> Option<String> {
     let mut sidecars = Vec::new();
     let mut stack = vec![value];
     while let Some(v) = stack.pop() {
         match v {
             serde_json::Value::Object(map) => {
-                for key in ["mesh_asset", "material_sidecar"] {
+                for key in ["mesh_asset", "material_sidecar", MATERIALS_FILE] {
                     if let Some(path) = map.get(key).and_then(|p| p.as_str()) {
-                        if !root.join(path).is_file() {
+                        if !new.contains(&path) && !root.join(path).is_file() {
                             return Some(path.to_owned());
                         }
                         if key == "material_sidecar" && !sidecars.contains(&path) {
@@ -276,6 +313,16 @@ mod tests {
         put(&root, "Packages/P/scene.json", b"{}");
         let existing = existing_assets(&root).unwrap();
         assert_eq!(existing, HashMap::from([("data/objects/a.blend".to_owned(), "Data/Objects/A.blend".to_owned())]));
+        // The same file in two cases, on a file system that keeps them apart: the newest.
+        let day = std::time::Duration::from_secs(86_400);
+        for (path, age) in [("Data/Objects/A.blend", 1), ("Data/objects/A.blend", 0), ("Data/OBJECTS/A.blend", 2)] {
+            put(&root, path, b"");
+            let file = std::fs::File::options().write(true).open(root.join(path)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - day * age).unwrap();
+        }
+        if std::fs::read_dir(root.join("Data")).unwrap().count() == 3 {
+            assert_eq!(existing_assets(&root).unwrap()["data/objects/a.blend"], "Data/objects/A.blend");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -360,6 +407,35 @@ mod tests {
         put(&root, sidecar, &current);
         assert_eq!(missing_asset(&root, &outfit), None);
         assert!(fast(&root).is_some(), "a sidecar of this exporter is reused");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The materials file of an item is written after the check. A mesh that the outfit export
+    /// had to make is not the one on disk: its slots can be others.
+    #[test]
+    fn the_fast_path_writes_item_materials_and_no_mesh() {
+        use crate::pipeline::ExportedFile;
+        let root = root("item-materials");
+        let scene = "Packages/P/scene.json";
+        let item = "Packages/P/item_vial_00.blend";
+        put(&root, "Data/vial.blend", b"");
+        let outfit = json!({"pieces": [{"mesh_asset": "Data/vial.blend", "finished": {MATERIALS_FILE: item}}]});
+        let manifest = json!({"root_entity": {"character": {"outfit": outfit}}});
+        let file = |path: &str, bytes: Vec<u8>, kind| ExportedFile { relative_path: path.into(), bytes, kind };
+        let fast = |kind_and_path: Option<(ExportedFileKind, &str)>| {
+            fast_export(&root, scene, &[], |_| {
+                let mut files = vec![file(scene, manifest.to_string().into_bytes(), ExportedFileKind::PackageManifest)];
+                files.extend(kind_and_path.map(|(kind, path)| file(path, b"new".to_vec(), kind)));
+                Ok(DecomposedExport { files, streamed_paths: Default::default() })
+            })
+            .unwrap()
+        };
+        assert_eq!(missing_asset(&root, &outfit), Some(item.into()), "a package without the file is made again");
+        assert!(fast(None).is_none(), "the file is neither on disk nor in the export");
+        assert!(fast(Some((ExportedFileKind::ItemMaterials, item))).is_some());
+        put(&root, item, b"new");
+        assert!(fast(None).is_some());
+        assert!(fast(Some((ExportedFileKind::MeshAsset, "Data/vial.blend"))).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -3267,7 +3267,9 @@ request's, not stored: the record does not name it.
   again, so `scene.json` keeps the outfit it was made with. One exception: the
   tint palettes of new pieces are added to the package's `palettes.json`
   (records already there stay as they are), as the pieces' `palette_id` names
-  them (WOR-1915).
+  them (WOR-1915). The other files that a swap adds to the package are the
+  finished materials of its items (`item_<mesh>_<hash>.blend`, "Finished
+  materials of an outfit" below, WOR-3856).
   The add-on applies the `outfit` of the result (`character/armour_scene.py`:
   items by `mesh_asset`, new bones, zones, covered objects). A swap to a piece that is not
   in the export root adds files only; no file that exists changes but
@@ -3276,7 +3278,7 @@ request's, not stored: the record does not name it.
   mesh, material sidecar and the shader graphs and textures each sidecar
   names), the swap skips the export pass and computes only the `outfit` block,
   from the rig's skeleton and the existing files (`character::outfit_change`,
-  WOR-1984): the same result, in about 3 s against 10-11 s for a swap that
+  WOR-1984), with the finished materials of its items: the same result, in about 3 s against 10-11 s for a swap that
   exports (dev-profile CLI, `--texture-mip 4`, LIVE data). The block then names each file by
   its path on disk.
 - `--outfit`: the `--wear` list is the whole outfit. An existing package is
@@ -3423,7 +3425,10 @@ time (`cli/src/character_serve.rs`).
   options, or an outfit change whose assets are all in the export root (the
   fast path above). Any other request (a new package, a piece whose files
   are not there yet) fails with the code `needs_export` and writes no package
-  file; the caller runs `character build` with the same arguments. An export
+  file. An outfit change that it answers writes what a swap adds to the package
+  (the materials files of the items, new rows of `palettes.json`), under the
+  lock of the export root and after the record is checked again. On
+  `needs_export` the caller runs `character build` with the same arguments. An export
   in the `serve` process could not be cancelled, and a `character build`
   process can be.
 
@@ -3587,6 +3592,35 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide, and the head item meshes that the worn head wear does not draw (below) |
 | `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). When several worn parts have a bone of one name at different places (a port helper of the undersuit and of the core over it), the part deepest in the item tree gives it, as the engine finds a port's helper on the item that owns the port (WOR-2119). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks, and puts a bone it has at another rest at this one. |
+
+**Finished materials of an outfit** (WOR-3856, `pipeline::blend_assembly::item_materials`).
+A swap writes no `scene.blend`, so the materials of its items are in small files
+of their own. Each `pieces[]`, `rigid[]` and `loadout[]` entry whose object is in
+the package has `finished`:
+
+| Field | Meaning |
+|---|---|
+| `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
+| `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. `null`: the add-on builds the slot |
+| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_colour`: the material is there, and the decal takes the colour of its host. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it |
+| `skin` | A material of the item scatters light by random walk (it is part of the skin medium). `null`: a slot in `left` can change the answer |
+
+`outfit.finished` is `{schema, palette_scope, palette_scopes}`: the version of
+these fields (1), and the scope that the materials of one palette share, as the
+package root of `scene.blend` has them (`starbreaker_palette_scope`,
+`starbreaker_palette_scope_map`). Without `outfit.finished` (an older exporter,
+or a character whose materials the exporter cannot finish) the add-on builds
+each material. The body has no `finished`: it never leaves the scene.
+
+The materials are planned for the whole character, by the rules of `scene.blend`,
+and against the slots of the mesh files on disk. So a swap gives the files that a
+new package in that outfit has. The name of a material can differ from the name
+that the same surface has in `scene.blend` or in another outfit (a hash after it):
+find it by its name in its own file. Files of earlier outfits stay in the package.
+
+A glow in these files has the emission sampling of the Realistic lighting mode, and the result does not
+say when the exporter could not read the texture or the faces of one. So the add-on does the
+`game_match` pass after each swap.
 
 - `object` is the name of the part's object in the package (`children[].entity_name`).
   A rigid item that is not armour (a carried item) is `<class>@<port>`: the same
