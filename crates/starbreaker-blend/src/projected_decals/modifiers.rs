@@ -2,11 +2,12 @@
 //! render shows, bit for bit.
 //!
 //! In the order of the stack: the node groups of the add-on's `importer/nodraw_faces.py` and
-//! `importer/glass_panes.py` (Geometry Nodes `Delete Geometry` and `Set Position`), then the decal
-//! offset modifier of the exporter (`Displace`).
+//! `importer/glass_panes.py` (Geometry Nodes `Delete Geometry` and `Set Position`), then those of the
+//! exporter: the armature at rest and the decal offset (`Displace`).
 
 use std::sync::Arc;
 
+use super::rest_pose::RestPose;
 use crate::blender_bmesh::{Layer, MeshArrays};
 use crate::blender_mesh::{vertex_normals, vertex_normals_from_corners};
 use crate::custom_normals::{CUSTOM_NORMAL_ATTRIBUTE, CornerMesh, decode_mesh_normals};
@@ -18,6 +19,8 @@ use crate::relief_hosts::part::{all_edges, corner_mesh};
 const MOST_DISPLACED: f32 = 10000.0;
 /// How far each glass pane moves along its normal, in the space of the object (`GLASS_PANE_OFFSET`).
 pub const GLASS_PANE_OFFSET: f32 = 0.0005;
+/// No armature at rest moves a vertex further than this: far above the rounding of its matrices.
+const MOST_AT_REST: f64 = 0.0005;
 
 /// The decal offset modifier of an object: along the normals, with no texture and a middle level of 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,6 +37,8 @@ pub struct Modifiers {
     pub removed: Vec<u32>,
     /// The slots of the glass that the game draws from one side: each pane moves along its normal.
     pub panes: Vec<u32>,
+    /// The armature, when no clip moves its bones.
+    pub armature: Option<Arc<RestPose>>,
     pub displace: Option<Displace>,
 }
 
@@ -68,7 +73,8 @@ impl Modifiers {
         // A weight is at most 1 and a normal has the length 1.
         let displaced = self.displace.map_or(0.0, |displace| f64::from(displace.strength.abs()));
         let moved = if self.panes.is_empty() { 0.0 } else { f64::from(GLASS_PANE_OFFSET) };
-        2.0 * (displaced + moved)
+        let at_rest = if self.armature.is_some() { MOST_AT_REST } else { 0.0 };
+        2.0 * (displaced + moved + at_rest)
     }
 
     /// The mesh without the faces that are taken out, and the positions of its vertices after the moves.
@@ -79,6 +85,9 @@ impl Modifiers {
         if faces_in(&mesh.arrays, &self.panes).any(|is_pane| is_pane) {
             let normals = corner_normals(&mesh, &positions)?;
             move_panes(&mesh.arrays, &self.panes, &normals, &mut positions);
+        }
+        if let Some(armature) = &self.armature {
+            armature.apply(mesh.arrays.vertex_groups.as_deref(), &mut positions);
         }
         if let Some(displace) = self.displace.filter(|displace| displace.strength != 0.0) {
             displace.apply(&mesh.arrays, &mut positions);

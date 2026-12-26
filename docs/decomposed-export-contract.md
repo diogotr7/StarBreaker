@@ -753,8 +753,9 @@ empty with the name, place and properties that the add-on gives it, in the colle
 - **The package root** has the counts in `starbreaker_projector_report`.
 
 The faces come from the object as Blender shows it after the import: with no NoDraw faces, with the glass moved off
-its surface, and with the decal offset. When an object in a box has other modifiers (weld, weighted normals, armature),
-or a material that the add-on builds, the file has nothing of this pass and no mark, and the add-on does all of it. The add-on keeps the result in the first load only while it also keeps
+its surface, with its armature at rest, and with the decal offset. When an object in a box has other modifiers (weld,
+weighted normals, an armature that a clip moves), or a material that the add-on builds, the file has nothing of this
+pass and no mark, and the add-on does all of it. The add-on keeps the result in the first load only while it also keeps
 `pom_foreign_hosts`.
 
 What a raised sheet changes (`raised_sheets`, WOR-3850). A paint stripe can be an opaque sheet 0.5 to 12 mm above the

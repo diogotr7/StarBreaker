@@ -3,15 +3,17 @@
 //! The NoDraw faces are out and the glass panes are apart: `scene.blend` has these modifiers
 //! (`face_modifiers.rs`), and [`modifiers`] says for which slots.
 
+use std::sync::Arc;
+
 use serde_json::Value;
-use starbreaker_blend::projected_decals::{Displace, Modifiers};
+use starbreaker_blend::projected_decals::{Displace, Modifiers, RestPose};
 
 use super::scene_materials::SceneMaterial;
 
 /// The modifiers of an object whose slots have these materials.
-pub(super) fn modifiers(materials: &[Option<&SceneMaterial>], displace: Option<Displace>) -> Modifiers {
+pub(super) fn modifiers(materials: &[Option<&SceneMaterial>], armature: Option<Arc<RestPose>>, displace: Option<Displace>) -> Modifiers {
     let slots = |is: fn(&SceneMaterial) -> bool| (0..).zip(materials).filter(|(_, material)| material.is_some_and(is)).map(|(slot, _)| slot).collect();
-    Modifiers { removed: slots(is_nodraw), panes: slots(is_culled_glass), displace }
+    Modifiers { removed: slots(is_nodraw), panes: slots(is_culled_glass), armature, displace }
 }
 
 fn is_nodraw(material: &SceneMaterial) -> bool {
@@ -44,6 +46,6 @@ mod tests {
         let glass = |cull_back: bool| json!({"starbreaker_shader_family": "GlassPBR", "starbreaker_submaterial_json": json!({"alpha_config": {"cull_back": cull_back}}).to_string()});
         let own = [json!({"starbreaker_template_key": "nodraw"}), glass(true), json!({"starbreaker_shader_family": "Illum"}), glass(false)].map(material);
         let slots = [Some(&own[2]), Some(&own[0]), None, Some(&own[1]), Some(&own[3])];
-        assert_eq!(modifiers(&slots, None), Modifiers { removed: vec![1], panes: vec![3], displace: None });
+        assert_eq!(modifiers(&slots, None, None), Modifiers { removed: vec![1], panes: vec![3], ..Modifiers::default() });
     }
 }

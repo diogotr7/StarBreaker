@@ -16,7 +16,7 @@ use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{i16_at, ptr_at, BlendFile};
 use starbreaker_blend::relief_hosts::{self, AlphaMap, Answer, HostLayer, Material, Object, Slot, Variant};
-use starbreaker_blend::scene_matrices::world_matrices;
+use starbreaker_blend::scene_matrices::{rest_bones, world_matrices};
 
 use super::decal_host::{HOST_COLOR_LAYER, HOST_UV2_LAYER, HOST_UV_LAYER};
 use super::decal_rules::Role;
@@ -48,6 +48,8 @@ pub(super) struct ObjectBlocks {
     pub(super) items: HashMap<u64, u32>,
     /// The objects with a modifier that only Blender can apply: each one but the decal offset.
     pub(super) evaluated: HashSet<u64>,
+    /// Those of `evaluated` with only an armature that no clip moves -> its object.
+    pub(super) at_rest: HashMap<u64, u64>,
 }
 
 /// What the pass gives.
@@ -57,6 +59,8 @@ pub(super) struct ForeignHosts {
     pub(super) instances: Vec<usize>,
     /// The world matrix of each object of the scene, by its address.
     pub(super) worlds: HashMap<u64, Mat4>,
+    /// The bones of each armature in [`ObjectBlocks::at_rest`].
+    pub(super) rest_bones: HashMap<u64, HashMap<String, Mat4>>,
     /// The linked meshes by asset and name: the arrays, and the rest of the datablock.
     pub(super) meshes: HashMap<(String, String), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>,
     /// For each paint. Only the one of the export when the add-on must do the pass in another paint.
@@ -109,6 +113,8 @@ impl SceneMaterials {
         }
         let drawn: Vec<_> = drawn.into_iter().filter(|object| blocks.meshes.contains_key(object)).collect();
         let worlds = world_matrices(&scene)?;
+        let armatures: HashSet<u64> = blocks.at_rest.values().copied().collect();
+        let rest_bones = armatures.into_iter().map(|armature| Ok((armature, rest_bones(&scene, armature)?))).collect::<Result<_, String>>()?;
         let meshes = read_meshes(package.files, drawn.iter().map(|object| &instances[blocks.meshes[object].0]))?;
 
         let mut objects = Vec::new();
@@ -150,6 +156,7 @@ impl SceneMaterials {
             objects: drawn,
             instances: shown,
             worlds,
+            rest_bones,
             meshes: meshes.into_iter().map(|((asset, name), mesh)| ((asset.to_string(), name.to_string()), mesh)).collect(),
             paints: answers,
         })

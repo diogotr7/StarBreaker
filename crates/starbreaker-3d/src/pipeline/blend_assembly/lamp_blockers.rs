@@ -499,15 +499,13 @@ impl Search<'_> {
             let group = || stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32);
             let displace = lift.map(|strength| Displace { strength, group: group() });
             // Most objects are near no lamp, and then their materials do not matter. Any slot can be a pane.
-            if !self.is_near(safe_bounds(mesh, world, &Modifiers { removed: Vec::new(), panes: vec![0], displace })) {
+            if !self.is_near(safe_bounds(mesh, world, &Modifiers { removed: Vec::new(), panes: vec![0], armature: None, displace })) {
                 return Ok(None);
             }
-            if scene.blocks.evaluated.contains(&object) {
-                return Err(format!("{name}: a lamp is near it, and only Blender can apply its modifiers"));
-            }
+            let armature = scene.armature_of(object, stored).ok_or_else(|| format!("{name}: a lamp is near it, and only Blender can apply its modifiers"))?;
             let slots = slots_of(materials, slots, &scene.instances[instance], instance, added).map_err(|error| format!("{name}: a lamp is near it, and {error}"))?;
             let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
-            Ok(Some((object, Shape { mesh: mesh.clone(), modifiers: modifiers(&of_slots, displace) })))
+            Ok(Some((object, Shape { mesh: mesh.clone(), modifiers: modifiers(&of_slots, armature, displace) })))
         };
         let shapes = self.view_layer.par_iter().map(shape).collect::<Result<Vec<_>, String>>()?;
         Ok(shapes.into_iter().flatten().collect())
@@ -535,13 +533,13 @@ struct Shape {
     modifiers: Modifiers,
 }
 
-/// The address of the mesh, and the modifiers. The scene and [`Search`] keep each mesh as long as the pass runs.
-type ShapeKey = (usize, Vec<u32>, Vec<u32>, Option<(u32, Option<u32>)>);
+/// The address of the mesh, and the modifiers (an armature is of one object). The scene and [`Search`] keep each mesh as long as the pass runs.
+type ShapeKey = (usize, Vec<u32>, Vec<u32>, Option<usize>, Option<(u32, Option<u32>)>);
 
 impl Shape {
     fn key(&self) -> ShapeKey {
-        let Modifiers { removed, panes, displace } = &self.modifiers;
-        (Arc::as_ptr(&self.mesh) as usize, removed.clone(), panes.clone(), displace.map(|displace| (displace.strength.to_bits(), displace.group)))
+        let Modifiers { removed, panes, armature, displace } = &self.modifiers;
+        (Arc::as_ptr(&self.mesh) as usize, removed.clone(), panes.clone(), armature.as_ref().map(|pose| Arc::as_ptr(pose) as usize), displace.map(|displace| (displace.strength.to_bits(), displace.group)))
     }
 }
 

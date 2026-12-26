@@ -187,7 +187,7 @@ fn scene_blend_binds_skinned_objects_to_one_armature() {
     assert!(collected, "the armature is in a collection");
 }
 
-fn clip(name: &str) -> crate::clip::Clip {
+pub(super) fn clip(name: &str) -> crate::clip::Clip {
     use crate::clip::{BoneTrack, Keys, ScalarTrack};
     crate::clip::Clip {
         name: name.into(),

@@ -182,7 +182,7 @@ fn decal_meshes_are_those_of_the_add_on() {
         }
         let displace = some(words[3], |text| Displace { strength: numbers(text, f32::from_le_bytes)[0], group: some(words[4], |group| group.parse().unwrap()) });
         let (matrix, mesh) = (matrix(words[2]), Arc::new(mesh));
-        let modifiers = Modifiers { removed: list(words[7]), panes: list(words[8]), displace };
+        let modifiers = Modifiers { removed: list(words[7]), panes: list(words[8]), armature: None, displace };
         let receiver = Receiver::new(mesh.clone(), &face_names, &matrix, &modifiers).unwrap();
         let bounds = receiver.bounds().unwrap();
         assert_eq!(bounds, (point(words[5]), point(words[6])), "{}: bounds", words[1]);

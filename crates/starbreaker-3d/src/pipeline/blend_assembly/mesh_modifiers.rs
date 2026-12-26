@@ -69,6 +69,11 @@ impl MeshModifiers {
         self.armature != 0 || self.weld != 0 || self.weighted_normal != 0 || self.skin_medium.is_some()
     }
 
+    /// The armature is the only modifier of [`Self::needs_blender`].
+    pub fn needs_only_armature(&self) -> bool {
+        self.armature != 0 && !Self { armature: 0, ..*self }.needs_blender()
+    }
+
     fn present(&self) -> Vec<u64> {
         let nodes = |modifier: Option<NodesModifier>| modifier.map_or(0, |modifier| modifier.ptr);
         let [nodraw_faces, glass_panes, skin_medium] = [self.nodraw_faces, self.glass_panes, self.skin_medium].map(nodes);

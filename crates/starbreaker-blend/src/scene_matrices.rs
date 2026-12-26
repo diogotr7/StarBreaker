@@ -52,6 +52,12 @@ pub fn world_matrices(file: &BlendFile) -> Result<HashMap<u64, Mat4>, String> {
     Ok(out)
 }
 
+/// What each bone of an armature object does to the vertices of its group, in the space of the armature,
+/// when no bone is moved (`bPoseChannel.chan_mat`). By the name of the bone.
+pub fn rest_bones(file: &BlendFile, armature_object: u64) -> Result<HashMap<String, Mat4>, String> {
+    Ok(bones_at_rest(file, armature_object)?.into_iter().map(|(name, bone)| (name.to_string(), bone.deform)).collect())
+}
+
 /// The objects that Blender evaluates: the visible ones, and what their matrices need.
 fn evaluated_objects(file: &BlendFile) -> Result<HashSet<u64>, String> {
     let mut open: Vec<u64> =
@@ -131,6 +137,8 @@ struct RestBone {
     /// The transform of the bone's parent (`BoneParentTransform`), for rotation, scale and location.
     from_parent: Mat4,
     length: f32,
+    /// `bPoseChannel.chan_mat`: what the bone does to a vertex, in the space of the armature.
+    deform: Mat4,
 }
 
 struct Scene<'a> {
@@ -184,7 +192,7 @@ impl<'a> Scene<'a> {
 
     fn bone(&mut self, object: &Block, armature: u64, name: &str) -> Result<&RestBone, String> {
         if !self.bones.contains_key(&armature) {
-            self.bones.insert(armature, rest_bones(self.file, armature)?);
+            self.bones.insert(armature, bones_at_rest(self.file, armature)?);
         }
         match self.bones[&armature].get(name) {
             Some(bone) => Ok(bone),
@@ -205,13 +213,11 @@ impl<'a> Scene<'a> {
     /// The target matrix of a bone link: the pose of the bone, to world space and back to the local
     /// space of the bone (`BKE_constraint_mat_convertspace`, `BKE_armature_mat_pose_to_bone`).
     fn bone_local(&mut self, object: &Block, link: &BoneLink) -> Result<Mat4, String> {
-        // Blender's plain inverse gives zeros for a singular matrix.
-        let inverse = |m: &Mat4| matrix::inverse(m).unwrap_or([[0.0; 4]; 4]);
         let armature = self.world(link.armature)?;
         let bone = self.bone(object, link.armature, link.bone)?;
         let world = matrix::mul(&armature, &bone.pose);
-        let pose = matrix::mul(&inverse(&armature), &world);
-        Ok(place(&inverse(&bone.from_parent), &pose))
+        let pose = matrix::mul(&matrix::inverse_or_zero(&armature), &world);
+        Ok(place(&matrix::inverse_or_zero(&bone.from_parent), &pose))
     }
 }
 
@@ -240,7 +246,7 @@ fn own_transform(object: &Block) -> Result<Mat4, String> {
 }
 
 /// `BKE_pose_where_is` for an armature with no pose of its own.
-fn rest_bones(file: &BlendFile, armature_object: u64) -> Result<HashMap<&str, RestBone>, String> {
+fn bones_at_rest(file: &BlendFile, armature_object: u64) -> Result<HashMap<&str, RestBone>, String> {
     let object = object_block(file, armature_object)?;
     let Some(armature) = file.block(ptr_at(object.data, 552)).filter(|b| &b.code == b"AR\0\0") else {
         return refuse(&object, "a bone link to an object that is no armature");
@@ -272,8 +278,9 @@ fn rest_bones(file: &BlendFile, armature_object: u64) -> Result<HashMap<&str, Re
                 *value += 0.0;
             }
         }
+        let deform = matrix::mul(&pose, &matrix::inverse_or_zero(&matrix_at(data, 252)));
         open.extend(file.list(data, 48).into_iter().map(|child| (child, Some((pose, f32_at(data, 332))))));
-        bones.insert(cstr(data, 64, 64), RestBone { pose, from_parent, length: f32_at(data, 332) });
+        bones.insert(cstr(data, 64, 64), RestBone { pose, from_parent, length: f32_at(data, 332), deform });
     }
     Ok(bones)
 }

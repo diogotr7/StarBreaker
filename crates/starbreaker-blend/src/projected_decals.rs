@@ -20,9 +20,11 @@ mod clip;
 mod frames;
 mod modifiers;
 mod receiver;
+mod rest_pose;
 #[cfg(test)]
 mod tests;
 
 pub use frames::{DecalLayer, Frame, Reach, axes, container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times};
 pub use modifiers::{Displace, Modifiers, GLASS_PANE_OFFSET};
 pub use receiver::{Cut, Receiver, safe_bounds};
+pub use rest_pose::RestPose;

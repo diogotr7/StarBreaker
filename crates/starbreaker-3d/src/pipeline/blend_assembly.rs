@@ -5111,6 +5111,10 @@ fn create_scene_blend_and_materials(
             meshes: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).map(mesh).collect(),
             items: instance_anchor_entries.iter().filter_map(item).collect(),
             evaluated: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).filter(|(_, m)| m.needs_blender()).map(|(entry, _)| entry.0).collect(),
+            at_rest: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).enumerate()
+                .filter(|(_, (_, m))| m.needs_only_armature())
+                .filter_map(|(idx, (entry, _))| Some((entry.0, rigs.armature_at_rest(idx)?)))
+                .collect(),
         };
         let paints: Vec<_> = std::iter::once(scene_materials.slots()).chain(paint_table.other_paints()).collect();
         let found = scene_materials.find_foreign_hosts(package, mesh_instances_input, &paints, &blocks);

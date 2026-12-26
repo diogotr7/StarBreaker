@@ -265,6 +265,11 @@ pub(super) fn clips_end_frame(clips: &[crate::clip::Clip]) -> Option<i32> {
 }
 
 impl RigObject {
+    /// No clip moves its bones: each is at its rest, which is the bind pose of the meshes.
+    pub fn is_at_rest(&self) -> bool {
+        self.anim.is_none()
+    }
+
     /// The armature object `name` for `bones` (bind pose) animated by the
     /// clips' bone tracks, parented to `parent_ptr` with a local transform
     /// (`quat` `[w, x, y, z]`). `None` when no bone is named.

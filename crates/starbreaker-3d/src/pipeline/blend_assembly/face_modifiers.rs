@@ -64,7 +64,7 @@ impl FaceModifiers {
     /// An error: a linked mesh cannot be read, and the add-on must make the modifiers.
     pub(super) fn plan(ptrs: &mut PtrAlloc, files: &PackageFiles, objects: Vec<ShownObject>) -> Result<Self, String> {
         let with_slots = objects.into_iter().filter_map(|object| {
-            let slots = modifiers(&object.materials, None);
+            let slots = modifiers(&object.materials, None, None);
             (!slots.removed.is_empty() || !slots.panes.is_empty()).then_some((object, slots))
         });
         let with_slots: Vec<_> = with_slots.collect();

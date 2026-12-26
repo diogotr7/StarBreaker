@@ -104,6 +104,11 @@ pub fn inverse(m: &Mat4) -> Option<Mat4> {
     ])
 }
 
+/// The inverse, or zeros for a singular matrix, as Blender's `invert_m4_m4` leaves it.
+pub fn inverse_or_zero(m: &Mat4) -> Mat4 {
+    inverse(m).unwrap_or([[0.0; 4]; 4])
+}
+
 /// The inverse of `m`; a singular matrix is moved a little first, as Blender does.
 pub fn inverse_safe(m: &Mat4) -> Mat4 {
     inverse(m).unwrap_or_else(|| {

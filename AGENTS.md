@@ -37,7 +37,7 @@ applies:
   again with `relief_hosts_fixture.py`.
   The meshes of projected decals, a port of the add-on's `projected_decal_meshes.py`:
   `src/projected_decals.rs` (a projector's box and the evaluated object in, a cut mesh out; it models the
-  add-on's NoDraw and glass modifiers). `starbreaker-3d` finds the objects and writes them
+  add-on's NoDraw and glass modifiers, and an armature at rest: `rest_pose.rs`). `starbreaker-3d` finds the objects and writes them
   (`pipeline/blend_assembly/projected_decals.rs`, `decal_receiver.rs`, `projected_decal_objects.rs`,
   `projected_decal_material.rs`). Change both sides together and record `tests/data/projected_decals.txt`
   again with `projected_decals_fixture.py`.

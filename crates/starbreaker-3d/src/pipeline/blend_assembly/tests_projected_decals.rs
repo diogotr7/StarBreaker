@@ -6,6 +6,7 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{f32_at, i16_at, ptr_at, Block, BlendFile};
 
+use super::tests_rig::{bones, clip};
 use super::tests_scene_materials::{file, finished, instance, package_files, record, slot, text_with, GRAPH};
 use super::tests_scene_state::passes;
 use super::*;
@@ -54,6 +55,15 @@ pub(super) fn room_with(hull: Value, projectors: Vec<Value>, has_normals: bool, 
 pub(super) fn room_in(
     root: Value, hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight], records: Vec<Value>, more: Vec<ExportedFile>,
 ) -> Vec<u8> {
+    room_of(None, root, hull, projectors, has_normals, lamps, records, more)
+}
+
+/// `clips`: the hull is on an armature that these move.
+#[allow(clippy::too_many_arguments)]
+fn room_of(
+    clips: Option<&[crate::clip::Clip]>, root: Value, hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight],
+    records: Vec<Value>, more: Vec<ExportedFile>,
+) -> Vec<u8> {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[-1.5, -1.5, 0.0], [1.5, -1.5, 0.0], [1.5, 1.5, 0.0], [-1.5, 1.5, 0.0]];
     mesh.normals = has_normals.then(|| vec![[0.0, 0.0, 1.0]; 4]);
@@ -78,8 +88,13 @@ pub(super) fn room_in(
         ..instance(vec![slot("hull", 1)])
     };
     let refs = if has_normals { HashSet::from([(HULL.to_ascii_lowercase(), "Hull".to_string())]) } else { HashSet::new() };
+    let key = HULL.to_ascii_lowercase();
+    let (root_bones, bones_by_asset) = (bones(), HashMap::new());
+    let skin_joints = HashMap::from([(key.clone(), vec!["root".to_string()])]);
+    let vertex_counts = HashMap::from([((key, "Hull".to_string()), 4)]);
+    let rig = clips.map(|clips| SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips });
     create_scene_blend_package_with_instances_and_decal_offsets(
-        "Seat", "Seat", &[hull], lamps, &HashMap::new(), &HashSet::new(), &refs, LARGE_HULL_DECAL_LIFT, None,
+        "Seat", "Seat", &[hull], lamps, &HashMap::new(), &HashSet::new(), &refs, LARGE_HULL_DECAL_LIFT, rig.as_ref(),
         Some(&package_files::PackageFiles::new(&files, None, None, None)),
     )
     .unwrap()
@@ -197,4 +212,18 @@ fn what_only_the_add_on_can_do_leaves_the_pass_to_it() {
         projector
     };
     assert_eq!(passes(&room(record("hull", 1), vec![far(projector(16, json!(1.0)))], false))["projected_decals"], 1);
+}
+
+/// A decal lies on the landing gear of a ship, which is on an armature (WOR-3996).
+#[test]
+fn a_decal_lies_on_a_part_whose_armature_is_at_rest() {
+    let decals = |clips: &[crate::clip::Clip]| {
+        let bytes = room_of(Some(clips), json!({"palette_id": null}), record("hull", 1), vec![projector(16, json!(1.0))], true, &[], Vec::new(), Vec::new());
+        let blend = BlendFile::parse(&bytes).unwrap();
+        assert_ne!(ptr_at(object(&blend, "Hull").data, at("modifiers")), 0, "the armature modifier");
+        let count = blend.ids(b"OB").filter(|object| object.id_name().starts_with("decal ")).count();
+        (count, passes(&bytes).get("projected_decals").is_some())
+    };
+    assert_eq!(decals(&[]), (1, true), "at rest");
+    assert_eq!(decals(&[clip("open")]), (0, false), "a clip moves the bones");
 }

@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::projected_decals::{
-    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Modifiers, Reach, Receiver,
+    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Modifiers, Reach, Receiver, RestPose,
 };
 use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_nodes::TakesProjectors;
@@ -176,6 +176,16 @@ impl<'a> Scene<'a> {
         let source = &self.instances[instance];
         let linked = || self.hosts.meshes.get(&(source.mesh_asset.clone(), source.mesh_name.clone())).map(|(mesh, stored)| (mesh, stored, &[][..]));
         changed.get(&instance).copied().or_else(linked)
+    }
+
+    /// The armature modifier of an object, if it has one. `None`: only Blender can apply its modifiers.
+    pub(super) fn armature_of(&self, object: u64, stored: &StoredMesh) -> Option<Option<Arc<RestPose>>> {
+        if !self.blocks.evaluated.contains(&object) {
+            return Some(None);
+        }
+        let armature = self.blocks.at_rest.get(&object)?;
+        let worlds = &self.hosts.worlds;
+        Some(Some(Arc::new(RestPose::new(&worlds[&object], &worlds[armature], &self.hosts.rest_bones[armature], &stored.group_names))))
     }
 }
 
@@ -365,17 +375,16 @@ fn on_object(
         group: stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32),
     });
     let is_near = |bounds: Option<_>| bounds.is_some_and(|bounds| boxes.iter().any(|(_, cube)| cube.touches(bounds)));
-    // Most objects are in no box, and then their materials do not matter. Any slot can be a pane.
-    let any_slot = Modifiers { removed: Vec::new(), panes: vec![0], displace };
+    // Most objects are in no box, and then their materials do not matter. Any slot can be a pane, and the room for
+    // that is far more than what an armature at rest moves.
+    let any_slot = Modifiers { removed: Vec::new(), panes: vec![0], armature: None, displace };
     if !is_near(safe_bounds(mesh, world, &any_slot)) {
         return Ok(OnObject::default());
     }
-    if scene.blocks.evaluated.contains(&object) {
-        return Err("a projected decal reaches it, and only Blender can apply its modifiers".into());
-    }
+    let armature = scene.armature_of(object, stored).ok_or("a projected decal reaches it, and only Blender can apply its modifiers")?;
     let slots = look.slots.as_ref().map_err(String::clone)?;
     let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
-    let receiver = Receiver::new(mesh.clone(), stored.face_names(), world, &modifiers(&of_slots, displace))?;
+    let receiver = Receiver::new(mesh.clone(), stored.face_names(), world, &modifiers(&of_slots, armature, displace))?;
     let Some(bounds) = receiver.bounds() else { return Ok(OnObject::default()) };
     let reaching: Vec<usize> = boxes.iter().filter(|(_, cube)| cube.touches(bounds)).map(|(index, _)| *index).collect();
     let mut made = OnObject { reaching, ..OnObject::default() };

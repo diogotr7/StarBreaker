@@ -213,6 +213,11 @@ impl SceneRigs {
         self.bound.get(entry).copied().flatten()
     }
 
+    /// The armature of mesh entry `entry`, when no clip moves it.
+    pub fn armature_at_rest(&self, entry: usize) -> Option<u64> {
+        self.bound_armature(entry).filter(|&armature| self.rigs.iter().any(|rig| rig.object_ptr == armature && rig.is_at_rest()))
+    }
+
     /// Hang `object`'s bone link (if any) on its object data.
     pub fn link_object(&self, data: &mut [u8], object: u64) {
         if let Some(link) = self.links.get(&object) {
