@@ -94,6 +94,8 @@ def ensure_relief_pom_clear_variant(importer: Any, decal: Any) -> Any:
     surface.label = "Relief over a light is clear (WOR-3689)"
     surface.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
     clear.node_tree.links.new(surface.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs[0])
+    # It has no light. The decal can have the sampling of the lighting mode already (``emission_gate.py``).
+    clear.cycles.emission_sampling = "AUTO"
     if stale is not None:  # other meshes can hold the one of an earlier import
         stale.user_remap(clear)
         _remove(stale)

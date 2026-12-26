@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 import test_decal_offset  # noqa: F401  (sets up the stub modules)
 from starbreaker_addon.runtime.importer.relief_pom_over_light import (
@@ -61,6 +62,24 @@ class FacesOverLightTests(unittest.TestCase):
 
     def test_a_face_over_nothing_stays(self) -> None:
         self.assertEqual(self.over(lambda p: None), set())
+
+
+class ClearVariantTests(unittest.TestCase):
+    def test_the_sampling_does_not_depend_on_when_the_decal_was_made(self) -> None:
+        # A finished decal of the exporter already has the sampling of the lighting mode when the
+        # clear variant is made of it; one that the add-on builds gets it later (WOR-3845).
+        from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding
+
+        for sampling in ("AUTO", "NONE"):
+            with self.subTest(decal=sampling), mock.patch.object(binding, "bpy") as bpy:
+                bpy.data.materials.get.return_value = None
+                decal, importer = mock.MagicMock(), mock.MagicMock()
+                clear = decal.copy.return_value
+                clear.cycles.emission_sampling = sampling
+                importer._decal_host_variant_base_material.return_value = decal
+                importer._decal_host_variant_was_issued.return_value = False
+                self.assertIs(binding.ensure_relief_pom_clear_variant(importer, decal), clear)
+                self.assertEqual(clear.cycles.emission_sampling, "AUTO")
 
 
 if __name__ == "__main__":
