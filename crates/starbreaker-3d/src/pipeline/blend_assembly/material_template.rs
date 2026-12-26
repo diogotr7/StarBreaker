@@ -124,4 +124,17 @@ mod tests {
         assert_eq!(of(json!({"shader_family": "Illum", "submaterial_name": "livery_decal", "virtual_inputs": ["x"]})), "physical_surface");
         assert_eq!(of(json!({"shader_family": "Monitor"})), "screen_hud");
     }
+
+    /// The exporter calls it inactive, as its picture is no file: the palette names it (WOR-3873).
+    #[test]
+    fn a_livery_decal_with_the_palette_picture_is_not_empty() {
+        let livery = |virtual_inputs: Value| {
+            of(json!({
+                "shader_family": "MeshDecal", "submaterial_name": "livery_decal", "virtual_inputs": virtual_inputs,
+                "activation_state": {"state": "inactive", "reason": "missing_base_color_texture"},
+            }))
+        };
+        assert_eq!(livery(json!([])), "nodraw");
+        assert_eq!(livery(json!(["$TintPaletteDecal"])), "decal_stencil");
+    }
 }
