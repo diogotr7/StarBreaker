@@ -22,6 +22,9 @@ A part that is there is not made again, unless a file that makes the old way cha
 changed: make the old way of a few ships with the new commit in another folder, then ``--accept`` that folder. When they are
 the same, all saved ones stay. A stopped run goes on where it was.
 
+A name with ``.socpak`` in it is a room: the text that finds it in the archive (``<folder>\\<room>.socpak``). It has the
+parts ``own``, ``approved`` and ``new``, and no paints. Another Blender version needs its own ``<folder>``.
+
 ``--export-slot`` and ``--slot`` are put before the two commands of each ship, its exports and its work in Blender, so that a
 queue gives a turn for each. The next ship exports while this one is in Blender; at most two ships are on the disk.
 Exit code: 0 every part is there and SAME, 1 not.
@@ -35,6 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -111,13 +115,18 @@ def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict],
 # -- one ship ----------------------------------------------------------------------
 
 
+def folder_name(name: str) -> str:
+    """The folder of a ship or a room. The path of a room has characters that a folder cannot have."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
+
+
 class Ship:
     def __init__(self, args: argparse.Namespace, name: str) -> None:
         self.args, self.name = args, name
         self.not_chosen = {"paints", "approved"} if args.paint_ships is not None and name not in args.paint_ships else set()
-        self.folder = args.folder / "ships" / name
-        self.work = args.folder / "work" / name  # the exports and .blend files: deleted at the end
-        self.logs = args.folder / "logs" / "ships" / name
+        self.folder = args.folder / "ships" / folder_name(name)
+        self.work = args.folder / "work" / folder_name(name)  # the exports and .blend files: deleted at the end
+        self.logs = args.folder / "logs" / "ships" / folder_name(name)
         for folder in (self.folder, self.logs):
             folder.mkdir(parents=True, exist_ok=True)
         self.bases: dict[str, Path] = {}  # commit -> its first export
@@ -156,7 +165,7 @@ class Ship:
     def export(self, label: str, commit: str, paint: str | None = None, **environment: str) -> tuple[Path, float]:
         """Export the ship. Returns its scene.blend and the seconds."""
         root, base = self.work / label, self.bases.get(commit)
-        command = [self.args.folder / "bin" / f"starbreaker-{commit}", "entity", "export", self.name, root, "--p4k", self.args.p4k,
+        command = [self.args.folder / "bin" / f"starbreaker-{commit}", "socpak" if ".socpak" in self.name else "entity", "export", self.name, root, "--p4k", self.args.p4k,
                    "--kind", "decomposed", "--lod", "0", "--mip", "4", "--materials", "all"]
         if paint:
             aliases = self.work / f"{label}.aliases.json"
@@ -332,7 +341,7 @@ def fleet(args: argparse.Namespace, arguments: list[str]) -> None:
         try:
             turn(name, "blender", args.slot)
         finally:
-            shutil.rmtree(args.folder / "work" / name, ignore_errors=True)
+            shutil.rmtree(args.folder / "work" / folder_name(name), ignore_errors=True)
             room.release()
 
     with ThreadPoolExecutor(1) as pool:
@@ -345,7 +354,7 @@ def fleet(args: argparse.Namespace, arguments: list[str]) -> None:
                 time.sleep(600)
             if turn(name, "exports", args.export_slot):
                 print(f"{name}: the exports did not run", flush=True)
-                shutil.rmtree(args.folder / "work" / name, ignore_errors=True)
+                shutil.rmtree(args.folder / "work" / folder_name(name), ignore_errors=True)
                 room.release()
             else:
                 pool.submit(in_blender, name)

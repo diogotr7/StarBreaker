@@ -177,6 +177,24 @@ class FleetCompareTests(unittest.TestCase):
             fleet_compare.main(command)
             self.assertEqual((folder / "ran").read_text(), before, "a ship that is done is not done twice")
 
+    def test_a_room_has_no_paints_and_its_path_is_no_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            args = argparse.Namespace(folder=Path(name), p4k="data", archive_id="1", full_exports=False, paint_ships=None)
+            ship = fleet_compare.Ship(args, "pu\\hab\\room_a.socpak")
+            self.assertEqual(ship.folder, Path(name, "ships", "pu_hab_room_a.socpak"))
+            commands = []
+
+            def run(_label, command, **_environment):
+                commands.append([str(part) for part in command])
+                scene = Path(command[4], "Packages", "room_a", "scene.blend")
+                scene.parent.mkdir(parents=True)
+                scene.touch()
+                return 1.0
+            with mock.patch.object(ship, "run", run):
+                ship.export_old("own", {"commit": "c"})
+            self.assertEqual(commands[0][1:4], ["socpak", "export", "pu\\hab\\room_a.socpak"])
+            self.assertEqual(ship.state["paints"], {})  # asked and none: the paint parts are not missing
+
     def test_paint_parts_that_were_not_chosen_are_not_missing_and_never_read_same(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
