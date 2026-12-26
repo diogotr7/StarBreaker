@@ -88,6 +88,7 @@ def import_character(
     replace: bpy.types.Object | None = None,
 ) -> bpy.types.Object:
     """Append the package of `scene_rel` to `scene`; return its package root."""
+    from ..runtime.old_export import is_old_export
     from ..runtime.package_ops import refresh_materials_for_package_root
 
     root_dir = Path(export_root).resolve()
@@ -100,7 +101,8 @@ def import_character(
         root[PROP_EXPORT_ROOT] = str(root_dir)
         for obj in collection.all_objects:
             limit_template_decal_offset(obj)
-        refresh_materials_for_package_root(context, root)
+        if not is_old_export(root):  # an old StarBreaker program made it: the panel says so
+            refresh_materials_for_package_root(context, root)
     except BaseException:
         # Leave the scene as it was: the old character stays (WOR-1482).
         remove_collection_tree(collection)

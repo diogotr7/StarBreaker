@@ -661,7 +661,9 @@ mode or the paint changes. A glow that no object of the file draws, as one of an
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
-`starbreaker_translation_report` with the count of these materials. The add-on
+`starbreaker_translation_report` with the count of these materials. `material_version` in `starbreaker_ready` is the
+same `<n>`. It is there also when a step is not finished. A file with no such number, or a lower one than the add-on
+needs, is from an old export: the add-on asks for a new export and does not change its materials (WOR-3922). The add-on
 keeps these slots when it opens the file. A slot with no mark has its placeholder, and the add-on builds it.
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
 has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`).

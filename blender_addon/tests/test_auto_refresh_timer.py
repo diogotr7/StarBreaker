@@ -97,6 +97,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["dirty_package_material_objects"] = lambda obj: [obj]
         namespace["match_viewport_denoise"] = lambda _cycles: None
         namespace["refresh_materials_for_package_root"] = lambda *args, **kwargs: refresh_calls.append(args)
+        namespace["is_old_export"] = lambda _root: False
         namespace["start_material_load"] = lambda *args: start_calls.append(args)
         namespace["bpy"].app.timers.register = (
             lambda callback, *, first_interval=0.0, persistent=False: deferred_focus_calls.append(
@@ -130,12 +131,29 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
                 namespace["dirty_package_material_objects"] = lambda obj: []
                 namespace["lighting_mode"] = lambda _context: "REALISTIC"
                 namespace["has_unfinished_steps"] = lambda obj, mode, unfinished=unfinished: unfinished
+                namespace["is_old_export"] = lambda _root: False
                 namespace["start_material_load"] = lambda *args: start_calls.append(args)
                 prompt_timer(token=1)
                 expected = [(namespace["bpy"].context, root, None, [], "Test Package")]
                 self.assertEqual(start_calls, expected if unfinished else [])
                 # The refresh stamps the images. With no refresh the load does it (WOR-4023).
                 self.assertEqual(stamped, [] if unfinished else [root])
+
+    def test_an_old_export_gets_no_refresh_and_the_new_package_beside_it_does(self) -> None:
+        # WOR-3922: both have an empty slot.
+        prompt_timer, namespace = _load_material_refresh_prompt_timer()
+        old, new = (_MockObject(name, starbreaker_package_root=True, starbreaker_package_name=name) for name in ("Old", "New"))
+        start_calls: list[tuple] = []
+        namespace["_get_prefs"] = lambda: object()
+        namespace["_should_auto_refresh_unloaded_materials_on_load"] = lambda _prefs: True
+        namespace["_loaded_package_roots"] = lambda _objects, max_depth=2: [old, new]
+        namespace["_focus_loaded_package_root"] = lambda *_args: None
+        namespace["match_viewport_denoise"] = lambda _cycles: None
+        namespace["dirty_package_material_objects"] = lambda obj: [obj]
+        namespace["is_old_export"] = lambda root: root is old
+        namespace["start_material_load"] = lambda *args: start_calls.append(args)
+        prompt_timer(token=1)
+        self.assertEqual([call[1] for call in start_calls], [new])
 
     def test_skips_refresh_when_pref_disabled(self) -> None:
         prompt_timer, namespace = _load_material_refresh_prompt_timer()

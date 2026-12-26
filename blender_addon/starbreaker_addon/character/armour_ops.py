@@ -245,7 +245,7 @@ class STARBREAKER_OT_character_set(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running(operators.PROGRESS_KEY) and state.get(context.scene).package_root is not None
+        return not operators.job_running(operators.PROGRESS_KEY) and operators.is_current_export(cls, context) and state.get(context.scene).package_root is not None
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         context.window_manager.invoke_search_popup(self)

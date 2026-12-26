@@ -26,7 +26,8 @@ from .runtime.parallax import sync_parallax
 from .runtime.projected_decal_control import sync_projected_decals
 from .runtime.render_rule import match_viewport_denoise
 from .runtime.scene_values import scene_value_property
-from . import system_sky_panel
+from .runtime.old_export import is_old_export, refusal
+from . import old_export_ui, system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
@@ -358,7 +359,7 @@ def _update_engine_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if scene is None:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not engine_glow_control_enabled(package_root):
+    if package_root is None or is_old_export(package_root) or not engine_glow_control_enabled(package_root):
         return
     if not engine_glow_on(package_root):
         return
@@ -377,7 +378,7 @@ def _update_engine_glow_on(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if scene is None:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not engine_glow_control_enabled(package_root):
+    if package_root is None or is_old_export(package_root) or not engine_glow_control_enabled(package_root):
         return
     try:
         if bool(getattr(scene, SCENE_ENGINE_GLOW_ON_PROP, False)):
@@ -396,7 +397,7 @@ def _update_shared_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if scene is None:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not shared_glow_control_enabled(package_root):
+    if package_root is None or is_old_export(package_root) or not shared_glow_control_enabled(package_root):
         return
     try:
         apply_shared_glow_to_package_root(package_root, float(getattr(scene, SCENE_SHARED_GLOW_PROP, 0.0)))
@@ -410,7 +411,7 @@ def _update_wear(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if _CONTROL_PROP_SYNCING:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None:
+    if package_root is None or is_old_export(package_root):
         return
     package_root[PROP_PACKAGE_WEAR] = float(getattr(context.scene, SCENE_WEAR_STRENGTH_PROP))
     if has_paint_table(package_root):
@@ -884,6 +885,14 @@ def _livery_items(_: bpy.types.Operator, context: bpy.types.Context) -> list[tup
     return _LIVERY_ITEMS_CACHE
 
 
+def _can_change_materials(cls: type[Operator], package_root: bpy.types.Object | None) -> bool:
+    """For ``poll``: False with no package, and with the reason for a package of an old export."""
+    message = refusal(package_root)
+    if message:
+        cls.poll_message_set(message)
+    return package_root is not None and message is None
+
+
 class STARBREAKER_OT_refresh_materials(Operator):
     bl_idname = "starbreaker.refresh_materials"
     bl_label = "Refresh Materials"
@@ -896,8 +905,9 @@ class STARBREAKER_OT_refresh_materials(Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        if _package_root_from_context(context) is not None:
-            return True
+        package_root = _package_root_from_context(context)
+        if package_root is not None:
+            return _can_change_materials(cls, package_root)
         # The fallback scans every object in the file and this poll runs on
         # every sidebar redraw. Package roots only appear or disappear when
         # objects do, so memoise against the object count.
@@ -919,6 +929,9 @@ class STARBREAKER_OT_refresh_materials(Operator):
         package_root = self._package_root(context)
         if package_root is None:
             self.report({"ERROR"}, "Select an imported StarBreaker object first")
+            return {"CANCELLED"}
+        if message := refusal(package_root):  # ``package_root_name`` can name another one than ``poll`` saw
+            self.report({"ERROR"}, message)
             return {"CANCELLED"}
         palette_id = package_root.get(PROP_PALETTE_ID, "")
         try:
@@ -946,7 +959,7 @@ class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return find_package_root(context.active_object) is not None
+        return _can_change_materials(cls, find_package_root(context.active_object))
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         package_root = find_package_root(context.active_object)
@@ -1016,7 +1029,7 @@ class STARBREAKER_OT_apply_palette(Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return find_package_root(context.active_object) is not None
+        return _can_change_materials(cls, find_package_root(context.active_object))
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         if not self.palette_id:
@@ -1048,7 +1061,7 @@ class STARBREAKER_OT_apply_livery(Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return find_package_root(context.active_object) is not None
+        return _can_change_materials(cls, find_package_root(context.active_object))
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         if not self.livery_id:
@@ -1559,6 +1572,7 @@ class STARBREAKER_PT_tools(Panel):
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
+        old_export_ui.draw_old_exports(layout, context)
 
         obj = context.active_object
         package_root = _package_root_from_context(context)
@@ -1657,6 +1671,8 @@ class STARBREAKER_PT_tools(Panel):
                     op.include_strobe = include_strobe
             elif engine_glow_control_enabled(package_root) or shared_glow_control_enabled(package_root):
                 light_box.label(text="Lighting Panel")
+            light_box = light_box.column()
+            light_box.enabled = not is_old_export(package_root)
             if engine_glow_control_enabled(package_root):
                 light_box.prop(context.scene, SCENE_ENGINE_GLOW_ON_PROP, text="Engines: Thrust")
                 glow_row = light_box.row()
@@ -1826,6 +1842,8 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
         get_prop = getattr(obj, "get", None)
         if not callable(get_prop) or not bool(get_prop(PROP_PACKAGE_ROOT)):
             continue
+        if is_old_export(obj):
+            continue
         dirty_objects = dirty_package_material_objects(obj)
         # An exported file with no empty slot can still have closing passes to do (WOR-3217).
         if not dirty_objects and not has_unfinished_steps(obj, lighting_mode(context)):
@@ -1848,6 +1866,7 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
 def _starbreaker_load_post(_dummy: object) -> None:
     global _AUTO_MATERIAL_REFRESH_TOKEN
     _AUTO_MATERIAL_REFRESH_TOKEN += 1
+    old_export_ui.announce_loaded()
     token = _AUTO_MATERIAL_REFRESH_TOKEN
     bpy.app.timers.register(
         lambda: _material_refresh_prompt_timer(token),
@@ -2134,6 +2153,7 @@ def register() -> None:
         ),
     )
     system_sky_panel.register()
+    old_export_ui.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     for handler in list(bpy.app.handlers.load_post):
@@ -2156,6 +2176,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    old_export_ui.unregister()
     if _starbreaker_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_starbreaker_load_post)
     if _starbreaker_save_pre in bpy.app.handlers.save_pre:

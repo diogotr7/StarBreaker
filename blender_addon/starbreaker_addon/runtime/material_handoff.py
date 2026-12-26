@@ -11,9 +11,10 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
   also in a later load after Esc.
 - **The package root:** ``starbreaker_ready``, a JSON text::
 
-      {"schema": 1, "materials": 1, "passes": {"holo_volumes": 1, "world": 1}}
+      {"schema": 1, "material_version": 1, "materials": 1, "passes": {"holo_volumes": 1, "world": 1}}
 
-  Each number is the version of the finished step. ``materials`` is the per-object step: the slots,
+  ``material_version`` is the ``<n>`` of the writer, also in a file with an open step: it says if the
+  file is of an old export (``old_export.py``). Each other number is the version of the finished step. ``materials`` is the per-object step: the slots,
   the decal host binding, the instance glow colour and the screen marks. Without it, each object is visited once; its finished
   slots are still kept. ``passes`` has the closing passes by the names in ``PACKAGE_PASSES``. A step
   runs when it is absent, when its number is lower than the add-on's, or when a step that it needs
@@ -56,6 +57,7 @@ MATERIAL_WRITER_VERSION = 1
 WRITER_PREFIX = "exporter:"
 #: The mark of a stale material: older than every version of the writer.
 STALE_WRITER = f"{WRITER_PREFIX}0"
+MATERIAL_VERSION = "material_version"
 MATERIALS = "materials"
 POM_FOREIGN_HOSTS = "pom_foreign_hosts"
 PROJECTED_DECALS = "projected_decals"
@@ -247,6 +249,19 @@ def steps_to_run(finished: dict[str, int], *, materials: bool = False, keep: fro
         if finished.get(step.name, 0) < step.version or run.intersection(needs):
             run.add(step.name)
     return run
+
+
+def material_version(package_root: Any) -> int | None:
+    """The version of the exporter's materials in this package, or ``None`` with no readable mark."""
+    version = (_ready(package_root) or {}).get(MATERIAL_VERSION)
+    return version if type(version) is int else None
+
+
+def open_exporter_steps(package_root: Any) -> list[str]:
+    """The steps with no current mark, in their order. The lighting mode of the scene does not count."""
+    ready = _ready(package_root) or {}
+    finished = finished_steps(package_root, ready.get(LIGHTING_MODE, SCENE_LIGHTING_MODE_DEFAULT)) or {}
+    return [step.name for step in STEPS if finished.get(step.name, 0) < step.version]
 
 
 def has_unfinished_steps(package_root: Any, mode: str) -> bool:

@@ -139,7 +139,7 @@ class STARBREAKER_OT_character_pick(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running(operators.PROGRESS_KEY)
+        return not operators.job_running(operators.PROGRESS_KEY) and operators.is_current_export(cls, context)
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         row = _outfit(context).row(self.port)
@@ -172,7 +172,7 @@ class STARBREAKER_OT_character_clear(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running(operators.PROGRESS_KEY)
+        return not operators.job_running(operators.PROGRESS_KEY) and operators.is_current_export(cls, context)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         message = _apply(context, self.port, None)
@@ -301,7 +301,7 @@ class STARBREAKER_OT_character_fill_magazines(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running(operators.PROGRESS_KEY) and state.get(context.scene).package_root is not None
+        return not operators.job_running(operators.PROGRESS_KEY) and operators.is_current_export(cls, context) and state.get(context.scene).package_root is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         from . import armour_scene  # bpy work, kept out of the import of the panel

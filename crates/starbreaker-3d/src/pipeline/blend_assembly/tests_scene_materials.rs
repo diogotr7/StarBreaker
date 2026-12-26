@@ -121,7 +121,7 @@ fn a_surface_is_finished_and_one_with_no_key_stays_for_the_add_on() {
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
     let ready: Value = serde_json::from_str(&text_with(&bytes, "\"passes\"").unwrap()).unwrap();
-    assert_eq!(ready, json!({"passes": every_pass(), "schema": 1}));
+    assert_eq!(ready, json!({"material_version": 1, "passes": every_pass(), "schema": 1}));
     assert_eq!(
         text_with(&bytes, "\"translated\":").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)

@@ -7,6 +7,7 @@ use starbreaker_nodes::to_python_json;
 
 use super::fog_volumes::FogVolumes;
 use super::holo_volumes::HoloVolumes;
+use super::material_source::WRITER_VERSION;
 use super::projected_decal_objects::{ProjectedDecals, REPORT_PROPERTY};
 use super::scene_materials::SceneMaterials;
 use super::scene_world::SceneWorld;
@@ -42,6 +43,7 @@ const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 /// sheets cast no shadow. `area_lights`: the report of the lamps, `None` when the add-on finds their blockers.
 /// `engine_glow`: the root has the control, or there is none. `objects_finished`: the per-object step of the add-on has
 /// nothing to do on any object ([`super::face_modifiers::have_finished_slots`], the modifiers and the UI marks).
+/// `material_version` is there also when a step is left to the add-on: it says that the export is not an old one.
 /// The caller does not call it for a package
 /// whose files cannot be read: the add-on opens a file with no mark as an old one.
 pub(super) fn root_properties(
@@ -68,7 +70,7 @@ pub(super) fn root_properties(
     ];
     let passes: Map<String, Value> = passes.into_iter().flatten().map(|(name, version)| (name.to_string(), json!(version))).collect();
     let text = |value: Value| IdPropValue::String(to_python_json(&value));
-    let mut ready = json!({"passes": passes, "schema": READY_SCHEMA});
+    let mut ready = json!({"material_version": WRITER_VERSION, "passes": passes, "schema": READY_SCHEMA});
     if objects_finished {
         ready["materials"] = json!(MATERIALS);
     }

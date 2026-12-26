@@ -93,8 +93,10 @@ def sync_game_match_flag(context: Any, shown_before: dict | None = None) -> None
 
         from .importer.emission_evenness import shown_slots
         from .importer.emission_gate import sync_emission_sampling
+        from .old_export import materials_of_old_exports
 
-        materials = bpy.data.materials
+        old = materials_of_old_exports(bpy.data.objects)
+        materials = [m for m in bpy.data.materials if m not in old]
         if shown_before is not None:
             shown = shown_slots(bpy.data.objects)
             materials = [m for m in materials if shown.get(m.session_uid) != shown_before.get(m.session_uid)]
@@ -103,21 +105,24 @@ def sync_game_match_flag(context: Any, shown_before: dict | None = None) -> None
 
 
 def apply_lighting_mode(context: Any) -> int:
-    """Run the probe, fog and area light passes again on each package root. Returns the root count."""
+    """Run the probe, fog and area light passes again on each package root. Returns the root count.
+    An old export (``old_export.py``) gets only the area lights: its materials stay as they are."""
     sync_game_match_flag(context)
     import bpy
 
     from .constants import PROP_PACKAGE_ROOT
     from .importer import PackageImporter
     from .material_handoff import set_package_mode
+    from .old_export import is_old_export
     from .package_ops import _load_package_from_root
 
     roots = [obj for obj in bpy.data.objects if obj.get(PROP_PACKAGE_ROOT)]
     for root in roots:
         importer = PackageImporter(context, _load_package_from_root(root), package_root=root,
                                    create_template_collection=False)
-        importer.apply_environment_probes(root)
-        importer.apply_fog_volumes(root)  # the fog's probe ambient is Game match only (WOR-2467)
+        if not is_old_export(root):
+            importer.apply_environment_probes(root)
+            importer.apply_fog_volumes(root)  # the fog's probe ambient is Game match only (WOR-2467)
         importer.apply_area_lights(root)
         set_package_mode(root, lighting_mode(context))
     return len(roots)
