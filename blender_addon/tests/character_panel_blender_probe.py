@@ -38,6 +38,7 @@ def write_package(name: str) -> None:
     extra = bpy.data.collections.new("Collection")  # the exporter's file also has an empty one
     root = bpy.data.objects.new(f"StarBreaker {name}", None)
     root["starbreaker_package_root"] = 1
+    root["starbreaker_ready"] = json.dumps({"schema": 1, "material_version": 1})  # not an old export (WOR-3922)
     root["starbreaker_scene_path"] = scene_rel
     armature = bpy.data.objects.new(f"{name}_armature", bpy.data.armatures.new(f"{name}_armature"))
     armature.parent = root

@@ -50,6 +50,7 @@ def add_package(name: str, ready: str | None, character: bool = False):
     mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
     body = bpy.data.objects.new(f"{name} body", mesh)
     body.parent = root
+    body["starbreaker_material_sidecar"] = "Data/none.materials.json"  # the mark of a mesh with materials
     for part in ("glow", "empty"):
         material = bpy.data.materials.new(f"{name}:{part}")
         if part == "empty":

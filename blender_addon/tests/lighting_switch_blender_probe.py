@@ -33,7 +33,7 @@ SOURCE = FOLDER / "export/Packages/ship/scene.blend"
 TABLE, REGISTRY = "starbreaker_game_match_materials", "starbreaker_game_match_registry"
 PROBE_ID, FOG_ID, LIT = "starbreaker_env_probe_id", "starbreaker_fog_volume_id", "starbreaker_fog_volume_ambient"
 GAME_MATCH, REALISTIC = "GAME_MATCH", "REALISTIC"
-DONE = {"schema": 1, "materials": 1, "passes": {name: 1 for name in ship.PASSES}}
+DONE = {"schema": 1, "material_version": 1, "materials": 1, "passes": {name: 1 for name in ship.PASSES}}
 BUILDERS = ((environment_probes, "build_fill_material"), (fog_volumes, "_fog_material"),
             (environment_probes, "_bake_image"), (fog_volumes, "_bake_image"))
 

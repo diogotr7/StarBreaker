@@ -73,6 +73,7 @@ def glow(folder: Path) -> dict:
     starbreaker_addon.register()
     PackageImporter(bpy.context, PackageBundle.load(scene_path)).import_scene()
     root, mesh = handoff.package()
+    root[handoff.READY] = json.dumps({"schema": 1, "material_version": 1})  # not an old export (WOR-3922)
     root["starbreaker_shared_glow_control"] = json.dumps({"targets": [
         {"material_sidecar": "Data/ship.materials.json", "source_material_index": index} for index in (0, 1)]})
     for slot in mesh.material_slots:

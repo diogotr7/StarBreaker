@@ -2,6 +2,10 @@
 
 Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS.md` (WOR-2068); paths are relative to `blender_addon/` unless they start with `../`.
 
+- **Old export** (`runtime/old_export.py`, `old_export_ui.py`, WOR-3922): a package root with no `material_version` in
+  `starbreaker_ready`, or a lower one than `MATERIAL_WRITER_VERSION`. The user gets one message on open and import and
+  a box in the panel. No load runs, and the paint, item and glow controls are off for that package. A new file with an
+  open step is a fault of the exporter and gets another text. A synthetic root in a test needs the version too.
 - **Finished by the exporter** (`runtime/material_handoff.py`, WOR-3217; format in its module doc). The
   load refresh keeps a slot whose material has `starbreaker_material_writer` = `exporter:<n>`, and with a
   `starbreaker_ready` root mark it runs only the open closing passes and the passes that need them. A
@@ -16,7 +20,7 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   tree of `importer/translated.py` and `graph_emit*.py` a second time, and `material_template.rs` has the
   rule of `templates.py`. When you change what that builder, a fixed group, the template rule or the custom
   properties of a finished material write, change both, raise `MATERIAL_WRITER_VERSION` and the exporter's
-  `WRITER_MARK`, and run `python3 tests/test_graph_plan_parity.py --write`: it writes the stage plan, the
+  `WRITER_VERSION` (then each older file is an old export, see below), and run `python3 tests/test_graph_plan_parity.py --write`: it writes the stage plan, the
   groups of all operations and the print cases that the Rust tests compare with. The proof
   is `scripts/ready_file_check.py`: `SAME`, add-on material against exporter material.
   It writes the palette groups too (WOR-3791, `crates/starbreaker-nodes/src/palette.rs`). A change of

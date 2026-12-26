@@ -40,6 +40,7 @@ for obj in list(bpy.data.objects):
 scene = bpy.context.scene
 root = bpy.data.objects.new("root", None)
 root[PROP_EXPORT_ROOT] = str(export_root)
+root["starbreaker_ready"] = json.dumps({"schema": 1, "material_version": 1})  # not an old export (WOR-3922)
 scene.collection.objects.link(root)
 arm_data = bpy.data.armatures.new("rig")
 armature = bpy.data.objects.new("rig", arm_data)
