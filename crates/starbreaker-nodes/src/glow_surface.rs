@@ -82,7 +82,7 @@ impl GlowSurface<'_> {
 impl Library {
     pub fn glow_surface_tree(&mut self, ptrs: &mut PtrAlloc, surface: &GlowSurface) -> NodeTree {
         let mut tree = NodeTree::default();
-        let mut body = Body { builder: Builder { ptrs: &mut *ptrs, tree: &mut tree }, library: &mut *self, surface };
+        let mut body = Body { builder: Builder { ptrs: &mut *ptrs, tree: &mut tree }, library: &mut *self, surface, uv: None };
         let (light, behind) = match surface.kind {
             GlowKind::Ping => (body.ping(), None),
             GlowKind::VfxTransparent { is_additive } => body.vfx_transparent(is_additive),
@@ -113,6 +113,8 @@ struct Body<'a, 's> {
     builder: Builder<'a>,
     library: &'a mut Library,
     surface: &'s GlowSurface<'s>,
+    /// The UV map node, from the first read on: a surface with no texture has none.
+    uv: Option<usize>,
 }
 
 impl<'s> Body<'_, 's> {
@@ -129,8 +131,12 @@ impl<'s> Body<'_, 's> {
     }
 
     fn uv(&mut self) -> SocketRef {
+        if let Some(node) = self.uv {
+            return (node, 0);
+        }
         let node = self.builder.add("ShaderNodeUVMap");
         self.builder.set(node, "uv_map", Setting::Text(uv_layer(MeshAttribute::Uv)));
+        self.uv = Some(node);
         (node, 0)
     }
 
@@ -188,9 +194,8 @@ impl<'s> Body<'_, 's> {
     /// `PingPS`: a ring gradient and a rim gradient, each times its own noise.
     fn ping(&mut self) -> SocketRef {
         let surface = self.surface;
-        let uv = self.uv();
-        let ring = self.ping_part(uv, "TexSlot1", "TexSlot3", "Diffuse", surface.diffuse.unwrap_or([1.0; 3]), |_| 0.0.into());
-        let rim = self.ping_part(uv, "TexSlot4", "TexSlot11", "Specular", surface.specular.unwrap_or([0.04; 3]), Self::ping_edge);
+        let ring = self.ping_part("TexSlot1", "TexSlot3", "Diffuse", surface.diffuse.unwrap_or([1.0; 3]), |_| 0.0.into());
+        let rim = self.ping_part("TexSlot4", "TexSlot11", "Specular", surface.specular.unwrap_or([0.04; 3]), Self::ping_edge);
         let strength = surface.linear_glow().max(1.0) * surface.opacity.unwrap_or(1.0).min(0.99);
         let emissive = surface.emissive.unwrap_or_default().map(|channel| strength * channel);
         let sum = self.vector("ADD", &[ring.into(), rim.into()], "");
@@ -212,7 +217,7 @@ impl<'s> Body<'_, 's> {
 
     /// The gradient at `position`, times the tint and the noise.
     fn ping_part(
-        &mut self, uv: SocketRef, noise: &str, gradient: &str, name: &str, tint: [f64; 3], position: impl FnOnce(&mut Self) -> Operand,
+        &mut self, noise: &str, gradient: &str, name: &str, tint: [f64; 3], position: impl FnOnce(&mut Self) -> Operand,
     ) -> SocketRef {
         let mut color: Operand = tint.into();
         if let Some(file) = self.file(gradient) {
@@ -223,11 +228,12 @@ impl<'s> Body<'_, 's> {
             color = self.vector("MULTIPLY", &[(texture, 0).into(), color], name).into();
         }
         // A white texture gives 1 for each of the three reads.
-        let strength = self.file(noise).map_or(3.0.into(), |file| self.ping_noise(uv, file).into());
+        let strength = self.file(noise).map_or(3.0.into(), |file| self.ping_noise(file).into());
         self.builder.scaled(color, strength, "")
     }
 
-    fn ping_noise(&mut self, uv: SocketRef, file: &TextureFile) -> SocketRef {
+    fn ping_noise(&mut self, file: &TextureFile) -> SocketRef {
+        let uv = self.uv();
         let small = [self.surface.value("NoiseOctave0"), self.surface.value("NoiseOctave1")];
         let large = [4.0 * small[0], 2.0 * small[1]];
         let mut total: Option<SocketRef> = None;
@@ -254,15 +260,16 @@ impl<'s> Body<'_, 's> {
     fn vfx_transparent(&mut self, is_additive: bool) -> (SocketRef, Option<SocketRef>) {
         let surface = self.surface;
         let value = |name: &str| surface.value(name);
-        let uv = self.uv();
         let mut factors = Vec::new();
         let mut color: Operand = [1.0; 3].into();
         if let Some(file) = self.file("TexSlot1") {
+            let uv = self.uv();
             let texture = self.texture(file, true, uv);
             color = (texture, 0).into();
             factors.push((texture, 1));
         }
         if let Some(file) = self.file("TexSlot3") {
+            let uv = self.uv();
             let tile = value("StaticAlphaTileScale");
             let at = self.vector("MULTIPLY_ADD", &[uv.into(), [tile, tile, 0.0].into(), [0.0, 1.0 - tile, 0.0].into()], "");
             factors.push((self.texture(file, false, at), 1));
