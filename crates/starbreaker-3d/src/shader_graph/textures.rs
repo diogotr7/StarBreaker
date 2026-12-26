@@ -328,8 +328,14 @@ fn resolve(
     } else if normal {
         // The exported image stores each of the two channels as
         // `value * 0.5 + 0.5`. A signed format gives the value; an unsigned
-        // format gives the stored number.
-        (if info.signed { Encoding::Signed } else { Encoding::Linear }, IMAGE)
+        // format gives the stored number, and an sRGB file (a specular image
+        // in the slot) its linear value.
+        let encoding = match (info.signed, info.srgb) {
+            (true, _) => Encoding::Signed,
+            (false, true) => Encoding::Srgb,
+            (false, false) => Encoding::Linear,
+        };
+        (encoding, IMAGE)
     } else {
         (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, IMAGE)
     };

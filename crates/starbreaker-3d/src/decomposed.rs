@@ -3221,7 +3221,7 @@ fn extract_material_entry(
             });
         }
     }
-    if let Some(path) = material.normal_tex.as_deref() {
+    if let Some(path) = direct_normal_path(p4k, material) {
         if let Some(export_path) = export_texture_asset(
             files,
             p4k,
@@ -3337,7 +3337,7 @@ fn extract_material_entry(
                         texture_container,
                     )
                 });
-            let normal_path = layer_sub.and_then(|sub| sub.normal_tex.as_deref());
+            let normal_path = layer_sub.and_then(|sub| direct_normal_path(p4k, sub));
             let normal_export_path = normal_path.and_then(|path| {
                 export_texture_asset(
                     files,
@@ -5676,6 +5676,17 @@ fn ddna_alpha_channel_for_exported_source(
     }
 }
 
+/// The file of `TexSlot2`, if it is the normal map of the material: the slot has
+/// that role, or the file is a normal map. In a `MeshDecal` the slot is the
+/// specular slot, so a specular image there is not one (WOR-3984).
+fn direct_normal_path<'a>(p4k: &MappedP4k, material: &'a SubMaterial) -> Option<&'a str> {
+    let path = material.normal_tex.as_deref()?;
+    let has_role = material.semantic_texture_slots().iter().any(|binding| {
+        binding.slot == "TexSlot2" && binding.role == TextureSemanticRole::NormalGloss
+    });
+    (has_role || crate::pipeline::is_normal_map(p4k, path)).then_some(path)
+}
+
 fn normal_gloss_ddna_source_paths(material: &SubMaterial) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
@@ -5769,16 +5780,20 @@ fn slot_texture_mip(role: TextureSemanticRole, texture_mip: u32) -> u32 {
 /// List every `(raw texture path, flavor, mip)` key that `export_texture_asset`
 /// would decode for `materials`, covering each submaterial's non-virtual
 /// semantic slots plus direct diffuse (Generic) and normal-gloss (Normal)
-/// textures. Pure and P4K-free: paths are the verbatim slot paths, matching the
-/// keys `export_texture_asset` passes to `cached_load_keyed`. May contain
+/// textures ([`direct_normal_path`]). Decodes nothing: paths are the verbatim slot
+/// paths, matching the keys `export_texture_asset` passes to `cached_load_keyed`. May contain
 /// duplicates; callers dedupe. Layer submaterial textures are collected by the
 /// prewarm walk via [`texture_load_keys_from_material`] on each resolved layer
 /// submaterial (an unenumerated path only forfeits pre-decode speedup, never
 /// correctness — it decodes serially as before).
-fn texture_load_keys_from_materials(materials: &MtlFile, texture_mip: u32) -> Vec<(String, TextureFlavor, u32)> {
+fn texture_load_keys_from_materials(
+    p4k: &MappedP4k,
+    materials: &MtlFile,
+    texture_mip: u32,
+) -> Vec<(String, TextureFlavor, u32)> {
     let mut keys = Vec::new();
     for material in &materials.materials {
-        texture_load_keys_from_material(material, texture_mip, &mut keys);
+        texture_load_keys_from_material(p4k, material, texture_mip, &mut keys);
     }
     keys
 }
@@ -5788,6 +5803,7 @@ fn texture_load_keys_from_materials(materials: &MtlFile, texture_mip: u32) -> Ve
 /// (Generic) and normal-gloss (Normal). Shared by the top-level walk and the
 /// layer-submaterial walk so both feed the same prewarm request set.
 fn texture_load_keys_from_material(
+    p4k: &MappedP4k,
     material: &crate::mtl::SubMaterial,
     texture_mip: u32,
     keys: &mut Vec<(String, TextureFlavor, u32)>,
@@ -5805,7 +5821,7 @@ fn texture_load_keys_from_material(
     if let Some(path) = material.diffuse_tex.as_deref() {
         keys.push((path.to_string(), TextureFlavor::Generic, texture_mip));
     }
-    if let Some(path) = material.normal_tex.as_deref() {
+    if let Some(path) = direct_normal_path(p4k, material) {
         keys.push((path.to_string(), TextureFlavor::Normal, texture_mip));
     }
 }
@@ -5981,7 +5997,7 @@ pub(crate) fn prewarm_decomposed_textures(
             &[],
             &mut mtl_cache,
         );
-        for key in texture_load_keys_from_materials(&sidecar_materials, texture_mip) {
+        for key in texture_load_keys_from_materials(p4k, &sidecar_materials, texture_mip) {
             requests.insert(key);
         }
         for material in &sidecar_materials.materials {
@@ -6003,7 +6019,7 @@ pub(crate) fn prewarm_decomposed_textures(
                     // them into the parallel prewarm with the same raw-path
                     // keys the writer's `export_texture_asset` calls use.
                     let mut layer_keys = Vec::new();
-                    texture_load_keys_from_material(layer_sub, texture_mip, &mut layer_keys);
+                    texture_load_keys_from_material(p4k, layer_sub, texture_mip, &mut layer_keys);
                     requests.extend(layer_keys);
                 }
             }
@@ -7543,7 +7559,8 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let keys = texture_load_keys_from_materials(&materials, 1);
+        let fixture = super::texture_container_tests::fixture::archive_with_extra(Vec::new());
+        let keys = texture_load_keys_from_materials(&fixture.p4k, &materials, 1);
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_diff.dds".to_string(),
             TextureFlavor::Generic,
@@ -7563,8 +7580,9 @@ mod tests {
         // whole-file collector yields for a top-level submaterial.
         let material = sample_submaterial();
         let mut keys = Vec::new();
-        texture_load_keys_from_material(&material, 1, &mut keys);
-        let whole_file = texture_load_keys_from_materials(&MtlFile {
+        let fixture = super::texture_container_tests::fixture::archive_with_extra(Vec::new());
+        texture_load_keys_from_material(&fixture.p4k, &material, 1, &mut keys);
+        let whole_file = texture_load_keys_from_materials(&fixture.p4k, &MtlFile {
             materials: vec![sample_submaterial()],
             source_path: None,
             paint_override: None,

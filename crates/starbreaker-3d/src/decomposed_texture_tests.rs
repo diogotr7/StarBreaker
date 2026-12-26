@@ -433,6 +433,9 @@ fn unaligned_compressed_tops_use_identical_png_fallback() {
 #[path = "decomposed_export_texture_tests.rs"]
 mod export_tests;
 
+#[path = "decomposed_normal_slot_tests.rs"]
+mod normal_slot_tests;
+
 /// A stencil is cut at a threshold, so it exports at full size whatever mip
 /// the export asks for; another role of the same source keeps the asked mip,
 /// in either order (WOR-3490).
@@ -472,5 +475,42 @@ fn stencil_slot_exports_full_size_and_other_roles_keep_the_requested_mip() {
             assert!(path.ends_with(suffix), "{role:?}: {path}");
             assert!(files.contains_key(path));
         }
+    }
+}
+
+/// The game binds the file that a normal slot names, whatever its format. An
+/// sRGB BC1 specular image there exports as the image that a specular slot
+/// gets, with the same encoding tag, in either order (WOR-3984).
+#[test]
+fn a_normal_slot_exports_a_file_that_is_not_a_normal_map() {
+    const BC1_UNORM_SRGB: u32 = 72;
+    let bc1 = fixture::synthetic_dds(BC1_UNORM_SRGB, &[0x00, 0xf8, 0x1f, 0x00, 0, 0, 0, 0]);
+    let fixture = fixture::archive_with_extra(vec![("Data\\Test\\trim_spec.dds", bc1)]);
+    let source = "Data/Test/trim_spec.tif";
+    let expected = crate::pipeline::load_diffuse_texture(&fixture.p4k, source, 0).unwrap();
+    assert!(expected.windows(4).any(|kind| kind == b"sRGB"));
+    for flavors in [
+        [TextureFlavor::Normal, TextureFlavor::Generic],
+        [TextureFlavor::Generic, TextureFlavor::Normal],
+    ] {
+        let mut files = OutputFiles::new();
+        let mut png = PngCache::new();
+        let mut cache = HashMap::new();
+        for flavor in flavors {
+            let path = export_texture_asset(
+                &mut files,
+                &fixture.p4k,
+                &mut png,
+                &mut cache,
+                source,
+                flavor,
+                0,
+                None,
+                TextureContainer::Png,
+            );
+            assert_eq!(path.as_deref(), Some("Data/Test/trim_spec_TEX0.png"));
+        }
+        assert_eq!(files.len(), 1);
+        assert_eq!(files.get("Data/Test/trim_spec_TEX0.png").as_ref(), Some(&expected));
     }
 }
