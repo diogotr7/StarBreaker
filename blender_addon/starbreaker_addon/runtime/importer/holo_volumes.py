@@ -38,7 +38,6 @@ from ..constants import (
     PROP_UI_PILOT_VIEW_ONLY,
 )
 from ..holo_volume_utils import card_frame, card_submaterial, card_vertices, is_helper_object, sphere3d_bindings
-from ..image_encoding import color_space_for_color_image
 from ..lighting_mode import is_pilot_view_only
 from .emission_gate import emission_gate
 from .holo_card_material import canvas_as_vertex_colour, remove_unused_card_groups
@@ -145,8 +144,7 @@ class HoloVolumesMixin:
 
     def _build_holo_volume(self, helper_obj: Any, binding: dict[str, Any], image_path: str) -> Any:
         holo = binding["holo_volume"]
-        image = bpy.data.images.load(image_path, check_existing=True)
-        image.colorspace_settings.name = color_space_for_color_image(image_path)
+        image = self._load_canvas_image(image_path)
         width, height = image.size
         aspect = width / height if width and height else 1.0
         name = f"holo_{binding['helper_name']}"

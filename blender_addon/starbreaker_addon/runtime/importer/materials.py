@@ -1091,6 +1091,17 @@ class MaterialsMixin:
             cls._apply_color_image_space(image, resolved_path)
         return image
 
+    @classmethod
+    def _load_canvas_image(cls, resolved_path: str) -> Any:
+        """The picture of a hologram card: never the stored-value image of a screen that shows the
+        same canvas, whatever loads first. The exporter also gives a card its own (WOR-3845)."""
+        image = next((image for image in bpy.data.images if cls._is_image_of_file(image, resolved_path)
+                      and not cls._image_has_stored_values(image) and not cls._image_has_packed_alpha(image)), None)
+        if image is None:
+            image = bpy.data.images.load(resolved_path, check_existing=False)
+        image.colorspace_settings.name = color_space_for_color_image(resolved_path)
+        return image
+
     @staticmethod
     def _apply_color_image_space(image: Any, resolved_path: str) -> None:
         """Give a colour image of the hand-made builders the colour space that the exporter

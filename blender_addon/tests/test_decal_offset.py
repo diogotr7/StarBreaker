@@ -3616,6 +3616,14 @@ class ColorImageSpaceTests(unittest.TestCase):
             stored = self.importer._load_image_for_color_space(self.linear, is_color=True, stored_values=True)
         self.assertEqual(stored.name, f"{os.path.basename(self.linear)} (stored)")
 
+    def test_the_picture_of_a_card_is_never_the_stored_image_of_a_screen(self) -> None:
+        # A screen can show the canvas of the radar card, and its image can load first (WOR-3845).
+        stored = self.importer._load_image_for_color_space(self.linear, is_color=True, stored_values=True)
+        picture = self.importer._load_canvas_image(self.linear)
+        self.assertIsNot(picture, stored)
+        self.assertEqual((self._space(picture), self._space(stored)), ("Linear Rec.709", "sRGB"))
+        self.assertIs(self.importer._load_canvas_image(self.linear), picture)
+
 
 if __name__ == "__main__":
     unittest.main()
