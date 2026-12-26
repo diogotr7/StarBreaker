@@ -222,17 +222,23 @@ fn assert_authored_decal_metadata(bytes: &[u8], expected_hosts: &[i32]) {
     assert_eq!(&bytes[array..array + expected.len()], expected.as_slice());
 }
 
+/// The split slot of `decal` whose host is in the slot `host`.
+fn on_host(decal: &BlendMaterialSlot, host: usize) -> BlendMaterialSlot {
+    assert_eq!(decal.host_slot, None);
+    BlendMaterialSlot { host_slot: Some(host), ..decal.clone() }
+}
+
 #[test]
 fn the_flat_writer_writes_the_split() {
     let bytes = mesh_to_blend("decal_host", &scene_with_authored_slots(), &scene_mtl(), None, None, &[], &[]).unwrap();
     assert_authored_decal_metadata(&bytes, &[-1, -1, -1, 4]);
     assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
-    // The split slot repeats the decal material: four slots, three materials.
+    // The split slot repeats the decal material and names its host: four slots, three materials.
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     assert_eq!(refs.len(), 1);
     let names = &refs[0].material_slots;
     assert_eq!(names.len(), 4, "{names:?}");
-    assert_eq!(names[3], names[1]);
+    assert_eq!(names[3], on_host(&names[1], 0));
 
     let mut plain = scene();
     plain.submeshes = vec![submesh(0, 0, 2), submesh(2, 3, 1)];
@@ -259,7 +265,7 @@ fn the_hierarchy_writer_writes_the_split() {
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     let part = refs.iter().find(|r| r.object_name == "part").expect("the node mesh");
     assert_eq!(part.material_slots.len(), 4, "{:?}", part.material_slots);
-    assert_eq!(part.material_slots[3], part.material_slots[1]);
+    assert_eq!(part.material_slots[3], on_host(&part.material_slots[1], 0));
 }
 
 #[test]
@@ -277,8 +283,8 @@ fn two_split_slots_keep_one_decal_id_and_distinct_host_ids() {
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     let names = &refs[0].material_slots;
     assert_eq!(names.len(), 5);
-    assert_eq!(names[3], names[1]);
-    assert_eq!(names[4], names[1]);
+    assert_eq!(names[3], on_host(&names[1], 0));
+    assert_eq!(names[4], on_host(&names[1], 2));
 }
 
 /// A mesh asset on disk is reused only when its cut marker is the current

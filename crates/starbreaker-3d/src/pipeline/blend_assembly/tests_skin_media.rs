@@ -116,7 +116,7 @@ fn has_medium(blend: &BlendFile) -> bool {
 /// The add-on knows only then which meshes scatter, or it makes a material of the medium.
 #[test]
 fn a_skeleton_whose_medium_needs_a_material_of_the_add_on_has_none() {
-    for change in [(3, "missing_data", json!({"cause": "retired"})), (1, "decoded_feature_flags", json!({"has_stencil_map": true}))] {
+    for change in [(3, "missing_data", json!({"cause": "retired"})), (1, "record_key", json!(""))] {
         let bytes = scene(Some(change), |_| {});
         let blend = BlendFile::parse(&bytes).unwrap();
         assert!(!has_medium(&blend));
@@ -128,7 +128,7 @@ fn a_skeleton_whose_medium_needs_a_material_of_the_add_on_has_none() {
 /// The graph says that the bra does not scatter, whoever makes its material.
 #[test]
 fn a_plain_material_of_the_add_on_is_no_reason_to_leave_the_medium() {
-    let bytes = scene(Some((3, "decoded_feature_flags", json!({"has_stencil_map": true}))), |_| {});
+    let bytes = scene(Some((3, "record_key", json!(""))), |_| {});
     let blend = BlendFile::parse(&bytes).unwrap();
     assert!(!blend.ids(b"MA").any(|material| material.id_name() == "seat:cloth"), "the add-on makes it");
     assert!(has_medium(&blend));
