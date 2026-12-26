@@ -3,10 +3,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import types
 import unittest
+from unittest import mock
 
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
@@ -3599,6 +3601,20 @@ class ColorImageSpaceTests(unittest.TestCase):
         # The graph input says `srgb`: the file's mark is not asked.
         stored = self.importer._load_image_for_color_space(self.linear, is_color=True, stored_values=True)
         self.assertEqual(self._space(stored), "sRGB")
+
+    def test_the_name_of_a_stored_image_does_not_depend_on_the_other_images(self) -> None:
+        # Blender numbers a new image when a palette already has one of the file. The exporter
+        # writes this name too, and does not know what loads first (WOR-3845).
+        load = self.images.load
+
+        def numbered(path, **kwargs):
+            image = load(path, **kwargs)
+            image.name = f"{os.path.basename(path)}.001"
+            return image
+
+        with mock.patch.object(self.images, "load", numbered):
+            stored = self.importer._load_image_for_color_space(self.linear, is_color=True, stored_values=True)
+        self.assertEqual(stored.name, f"{os.path.basename(self.linear)} (stored)")
 
 
 if __name__ == "__main__":

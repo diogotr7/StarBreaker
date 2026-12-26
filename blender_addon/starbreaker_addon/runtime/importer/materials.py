@@ -1052,7 +1052,7 @@ class MaterialsMixin:
                         pass
         if stored_values:
             image[PROP_IMAGE_STORED_VALUES] = True
-            image.name = f"{image.name}{STORED_VALUES_IMAGE_SUFFIX}"
+            image.name = f"{os.path.basename(resolved_path)}{STORED_VALUES_IMAGE_SUFFIX}"
             image.alpha_mode = "CHANNEL_PACKED"
         if channel_packed:
             image[PROP_IMAGE_PACKED_ALPHA] = True
