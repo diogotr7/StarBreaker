@@ -3,8 +3,9 @@
 //! [`add_built_in`] adds the checked-in entries (`data/loadout_repairs.json`,
 //! provenance in `data/loadout_repairs.notes.md`) that the open game data still
 //! needs. It skips the others, so no entry is tied to one archive build.
-//! [`insert_alias`] and [`insert_addition`] add one entry; the CLI uses them for
-//! an override file. An entry added first wins over a later one.
+//! [`insert_alias`], [`insert_addition`] and [`insert_replacement`] add one entry;
+//! the CLI uses them for an override file. An entry added first wins over a later
+//! one. No built-in entry replaces an item that the game data puts on a port.
 use crate::loadout::{EntityIndex, LoadoutClassAlias};
 use crate::types::Record;
 use serde::Deserialize;
@@ -139,11 +140,23 @@ pub fn insert_addition(
     class: &str,
     rotation: [f32; 3],
 ) -> Result<bool, String> {
+    check_addition(index, entity, port, class)?;
+    Ok(index.insert_loadout_addition(entity, port, class, rotation))
+}
+
+/// As [`insert_addition`], unturned, but `class` takes the port also when the
+/// loadout of `entity` fills it.
+pub fn insert_replacement(index: &mut EntityIndex, entity: &Record, port: &str, class: &str) -> Result<bool, String> {
+    check_addition(index, entity, port, class)?;
+    Ok(index.insert_loadout_replacement(entity, port, class))
+}
+
+fn check_addition(index: &EntityIndex, entity: &Record, port: &str, class: &str) -> Result<(), String> {
     let Some(record) = index.find_record(class) else {
         return Err(format!("loadout addition on '{port}' names the unknown class '{class}'"));
     };
     if index.addition_loops(entity, record) {
         return Err(format!("loadout addition of '{class}' on '{port}' would attach the entity to itself"));
     }
-    Ok(index.insert_loadout_addition(entity, port, class, rotation))
+    Ok(())
 }

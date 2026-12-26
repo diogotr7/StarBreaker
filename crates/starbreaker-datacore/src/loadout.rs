@@ -82,14 +82,22 @@ pub struct LoadoutClassAlias<'a> {
     pub geometry_path: Option<String>,
 }
 
+/// An item for a hull port that the loadout does not name, or names another item for.
+struct LoadoutAddition {
+    entry: ManualLoadoutEntry,
+    /// Turn on the port (as [`LoadoutNode::offset_rotation`]).
+    rotation: [f32; 3],
+    /// Take the port also when the loadout fills it.
+    replaces: bool,
+}
+
 /// Pre-built index for fast entity lookups and cached compiled query paths.
 pub struct EntityIndex<'a> {
     /// Lowercase short-name → record index in `db.records()`.
     name_map: HashMap<String, usize>,
     loadout_aliases: HashMap<String, LoadoutClassAlias<'a>>,
-    /// Extra entries per entity record, for hull ports its loadout never names,
-    /// each with its rotation on the port (as [`LoadoutNode::offset_rotation`]).
-    loadout_additions: HashMap<crate::types::CigGuid, Vec<(ManualLoadoutEntry, [f32; 3])>>,
+    /// Extra entries per entity record, for its own hull ports.
+    loadout_additions: HashMap<crate::types::CigGuid, Vec<LoadoutAddition>>,
     pub db: &'a Database<'a>,
     /// Cached compiled paths keyed by struct_index → (geom_path, mtl_path).
     geom_paths: std::cell::RefCell<HashMap<i32, Option<(CompiledPath, CompiledPath)>>>,
@@ -151,11 +159,29 @@ impl<'a> EntityIndex<'a> {
         class_name: &str,
         rotation: [f32; 3],
     ) -> bool {
+        self.push_addition(entity, port, class_name, rotation, false)
+    }
+
+    /// As [`Self::insert_loadout_addition`], unturned, but `class_name` takes the port
+    /// also when the loadout of `entity` fills it. The item that was there goes, with
+    /// everything on it.
+    pub fn insert_loadout_replacement(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
+        self.push_addition(entity, port, class_name, [0.0; 3], true)
+    }
+
+    fn push_addition(
+        &mut self,
+        entity: &Record,
+        port: &str,
+        class_name: &str,
+        rotation: [f32; 3],
+        replaces: bool,
+    ) -> bool {
         if self.find_record(class_name).is_none_or(|class| self.addition_loops(entity, class)) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();
-        if entries.iter().any(|(entry, _)| entry.item_port_name.eq_ignore_ascii_case(port)) {
+        if entries.iter().any(|addition| addition.entry.item_port_name.eq_ignore_ascii_case(port)) {
             return false;
         }
         let entry = ManualLoadoutEntry {
@@ -163,7 +189,7 @@ impl<'a> EntityIndex<'a> {
             entity_class_name: class_name.to_owned(),
             ..Default::default()
         };
-        entries.push((entry, rotation));
+        entries.push(LoadoutAddition { entry, rotation, replaces });
         true
     }
 
@@ -177,7 +203,7 @@ impl<'a> EntityIndex<'a> {
                 .get(&class.id)
                 .into_iter()
                 .flatten()
-                .filter_map(|(entry, _)| self.find_record(&entry.entity_class_name))
+                .filter_map(|addition| self.find_record(&addition.entry.entity_class_name))
                 .any(|next| self.addition_loops(entity, next))
     }
 
@@ -1017,10 +1043,15 @@ pub fn resolve_loadout_with_vehicle_port_flags(
 
     let mut children = Vec::new();
     collect_default_entries(idx, record, &HashSet::new(), &mut children, 0);
-    for (entry, rotation) in idx.loadout_additions.get(&record.id).into_iter().flatten() {
-        if children.iter().any(|child| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name)) {
-            log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
-            continue;
+    for LoadoutAddition { entry, rotation, replaces } in idx.loadout_additions.get(&record.id).into_iter().flatten() {
+        let on_port = |child: &LoadoutNode| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name);
+        if let Some(filled) = children.iter().find(|child| on_port(child)) {
+            if !replaces {
+                log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
+                continue;
+            }
+            log::info!("loadout replacement: {} on {} -> {}", filled.entity_name, entry.item_port_name, entry.entity_class_name);
+            children.retain(|child| !on_port(child));
         }
         let mut nodes = manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists);
         for node in &mut nodes {
