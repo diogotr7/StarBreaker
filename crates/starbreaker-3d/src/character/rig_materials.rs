@@ -94,11 +94,41 @@ pub(crate) fn own_material(
             if entry.mtl_path.is_some() {
                 entry.mtl_path = Some(own.clone());
             }
-            entry.applies_to = Some(MaterialTarget { mtl_path: own.clone(), submaterials: merged.submaterials });
+            // The first is the file's item: the others are options of a choice.
+            entry.applies_to.get_or_insert(MaterialTarget { mtl_path: own.clone(), submaterials: merged.submaterials });
         }
     }
     if own.is_some() {
         mtl.source_path = own;
+    }
+}
+
+/// The parts with one `.mtl` (by index), and the CHF slots whose overrides it gets.
+type MaterialGroup = (String, Vec<usize>, Vec<u32>);
+
+/// The item of a linked port (the scalp) wears the `.mtl` of the chosen hair. So each `.mtl` that it
+/// can take gets the overrides of its slot too, and all parts with that `.mtl` share the merged copy:
+/// a choice then gives the material that an export with that hair has. `linked`: (port, `.mtl`);
+/// `paths`: the `.mtl` of each part; `slot_of`: the slot of a port that the CHF customizes.
+fn share_linked(groups: &mut Vec<MaterialGroup>, paths: &[Option<&str>], linked: &[(String, String)], slot_of: impl Fn(&str) -> Option<u32>) {
+    let same = |a: &str, b: &str| geometry_path(a).eq_ignore_ascii_case(&geometry_path(b));
+    for (port, mtl) in linked {
+        let slot = slot_of(port);
+        let parts: Vec<usize> = (0..paths.len()).filter(|&part| paths[part].is_some_and(|path| same(path, mtl))).collect();
+        let found = groups.iter().position(|(path, ..)| same(path, mtl));
+        let index = match found {
+            Some(index) => index,
+            None if slot.is_some() && !parts.is_empty() => {
+                groups.push((mtl.clone(), Vec::new(), Vec::new()));
+                groups.len() - 1
+            }
+            None => continue,
+        };
+        let (_, group_parts, slots) = &mut groups[index];
+        *group_parts = parts;
+        if let Some(slot) = slot.filter(|slot| !slots.contains(slot)) {
+            slots.push(slot);
+        }
     }
 }
 
@@ -109,7 +139,8 @@ pub(crate) fn own_material(
 /// share a `.mtl` (a hair and the universal scalp) share the merged copy,
 /// with the overrides of each part's slot. A head wear variant with a `.mtl`
 /// of its own (the hair's cap) is not the slot's material: the slot names its
-/// base item's, so it keeps its own.
+/// base item's, so it keeps its own. `linked`: the ports whose item takes the `.mtl`
+/// of a hair or beard, the file's or an option's ([`share_linked`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn customize_rig(
     p4k: &MappedP4k,
@@ -118,6 +149,7 @@ pub(crate) fn customize_rig(
     head_skin_path: &str,
     items: &[HeadItemMesh],
     ports: &[(String, Vec<String>)],
+    linked: &[(String, String)],
     customization: &mut [CustomizedMaterial],
     data: &Customizer,
     controls: &mut ControlSet,
@@ -152,7 +184,7 @@ pub(crate) fn customize_rig(
         })
         .map(|v| v.source.skin_path.to_lowercase())
         .collect();
-    let mut groups: Vec<(String, Vec<usize>, Vec<u32>)> = Vec::new();
+    let mut groups: Vec<MaterialGroup> = Vec::new();
     for (i, part) in rig.parts.iter().enumerate() {
         if own_mtl.contains(&part.source.skin_path.to_lowercase()) {
             continue;
@@ -169,6 +201,9 @@ pub(crate) fn customize_rig(
             None => groups.push((path, vec![i], vec![slot])),
         }
     }
+    let paths: Vec<Option<&str>> =
+        rig.parts.iter().map(|part| part.source.materials.as_ref().and_then(|m| m.source_path.as_deref())).collect();
+    share_linked(&mut groups, &paths, linked, |port| customized(&Some(port_material_slot(port))));
     for (_, parts, slots) in groups {
         let Some(mut mtl) = rig.parts[parts[0]].source.materials.clone() else { continue };
         own_material(name, &mut mtl, customization, &slots, data, controls);
@@ -207,6 +242,23 @@ mod tests {
         assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
         assert_eq!(customization[0].mtl_path, mtl.source_path);
         assert_eq!(customization[0].applies_to.as_ref().map(|t| t.mtl_path.as_str()), mtl.source_path.as_deref());
+    }
+
+    /// Synthetic paths: a hair of the file (0) and of an option (2), and the scalp (1) in the file's hair material.
+    #[test]
+    fn a_linked_part_shares_the_material_of_each_option_with_its_own_overrides() {
+        let (hair, scalp) = (3, 4);
+        let paths = [Some(r"Data\Objects\hair_a.mtl"), Some("Data/Objects/Hair_A.mtl"), Some("Data/Objects/hair_b.mtl"), None];
+        let linked = ["hair_a", "hair_b", "not in the package"].map(|name| ("scalp".to_owned(), format!("Objects/{name}.mtl")));
+        let groups = |scalp_slot: Option<u32>, mut groups: Vec<MaterialGroup>| {
+            share_linked(&mut groups, &paths, &linked, |_| scalp_slot);
+            groups.into_iter().map(|(_, parts, slots)| (parts, slots)).collect::<Vec<_>>()
+        };
+        let hairs = || vec![(paths[0].unwrap().to_owned(), vec![0], vec![hair]), (paths[2].unwrap().to_owned(), vec![2], vec![hair])];
+        assert_eq!(groups(Some(scalp), hairs()), [(vec![0, 1], vec![hair, scalp]), (vec![2], vec![hair, scalp])]);
+        assert_eq!(groups(None, hairs()), [(vec![0, 1], vec![hair]), (vec![2], vec![hair])], "the CHF has no values for the scalp");
+        assert_eq!(groups(Some(scalp), Vec::new()), [(vec![0, 1], vec![scalp]), (vec![2], vec![scalp])], "no values for the hair");
+        assert!(groups(None, Vec::new()).is_empty());
     }
 
     #[test]

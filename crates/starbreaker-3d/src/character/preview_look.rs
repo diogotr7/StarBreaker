@@ -62,7 +62,7 @@ impl PreviewLook {
         let ports = super::items::port_geometries(db, &chf.itemport);
         let mut rig = assets.rig_state(&chf.dna, true, false, items)?;
         let head_skin = assets.head_skin_path().to_owned();
-        customize_rig(p4k, PREVIEW_NAME, &mut rig, &head_skin, items, &ports, &mut customization, &data, &mut ControlSet::default())?;
+        customize_rig(p4k, PREVIEW_NAME, &mut rig, &head_skin, items, &ports, &[], &mut customization, &data, &mut ControlSet::default())?;
 
         // Each material once (parts may share one: a hair and the universal
         // scalp), with the hair lengths of every vertex that draws each of its

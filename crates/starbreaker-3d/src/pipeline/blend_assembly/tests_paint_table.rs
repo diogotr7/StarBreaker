@@ -16,8 +16,8 @@ fn field(name: &str) -> usize {
 }
 
 /// The properties of each object of the file, by the name of the object.
-struct Properties<'a> {
-    blend: &'a BlendFile,
+pub(super) struct Properties<'a> {
+    pub(super) blend: &'a BlendFile,
 }
 
 impl<'a> Properties<'a> {
@@ -35,12 +35,12 @@ impl<'a> Properties<'a> {
         self.of(object).into_iter().find(|property| cstr(property.data, field("name"), 64) == name)
     }
 
-    fn text(&self, object: &str, name: &str) -> Option<String> {
+    pub(super) fn text(&self, object: &str, name: &str) -> Option<String> {
         let data = self.blend.block(ptr_at(self.get(object, name)?.data, field("data.pointer")))?.data;
         Some(cstr(data, 0, data.len()).to_string())
     }
 
-    fn numbers(&self, object: &str, name: &str) -> Option<Vec<i32>> {
+    pub(super) fn numbers(&self, object: &str, name: &str) -> Option<Vec<i32>> {
         let property = self.get(object, name)?;
         let data = self.blend.block(ptr_at(property.data, field("data.pointer")))?.data;
         let len = i32_at(property.data, field("len")) as usize;
@@ -49,21 +49,31 @@ impl<'a> Properties<'a> {
 
     /// The names of the materials in the slots of `object` in a paint; `None`: the add-on builds it.
     fn slots(&self, root: &str, object: &str, paint: usize) -> Vec<Option<String>> {
-        let registry = self.members(&self.get(root, "starbreaker_paint_registry").expect("the registry"));
-        let row = self.numbers(object, &format!("starbreaker_paint_slots_{paint}")).expect("the row");
+        self.row(root, "starbreaker_paint_registry", object, &format!("starbreaker_paint_slots_{paint}")).expect("the row")
+    }
+
+    /// The names of the materials in the row `row` of `object`, by the numbers in `registry` of `root`.
+    pub(super) fn row(&self, root: &str, registry: &str, object: &str, row: &str) -> Option<Vec<Option<String>>> {
+        let registry = self.members(&self.get(root, registry).expect("the registry"));
+        let row = self.numbers(object, row)?;
         let name = |number: i32| {
             let key = number.to_string();
             let entry = registry.iter().find(|entry| cstr(entry.data, field("name"), 64) == key).expect("the number");
             self.blend.block(ptr_at(entry.data, field("data.pointer"))).expect("the material").id_name().to_string()
         };
-        row.into_iter().map(|number| (number != -2).then(|| name(number))).collect()
+        Some(row.into_iter().map(|number| (number != -2).then(|| name(number))).collect())
     }
 }
 
 /// The package root is the object with the paint list.
 fn root_name(blend: &BlendFile) -> Option<String> {
+    object_with(blend, "starbreaker_paints")
+}
+
+/// The object that has this property.
+pub(super) fn object_with(blend: &BlendFile, property: &str) -> Option<String> {
     let properties = Properties { blend };
-    let has_list = |name: &str| properties.get(name, "starbreaker_paints").is_some();
+    let has_list = |name: &str| properties.get(name, property).is_some();
     let has_properties = |block: &Block| ptr_at(block.data, starbreaker_blend::ID_PROPERTIES_OFFSET) != 0;
     let names: Vec<_> = blend.ids(b"OB").filter(has_properties).map(|block| block.id_name().to_string()).collect();
     names.into_iter().find(|name| has_list(name))

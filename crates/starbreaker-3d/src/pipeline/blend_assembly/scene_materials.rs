@@ -16,7 +16,7 @@
 //! the paint of the ship (`scene_palettes.rs`), and the picture of a screen from the UI of the
 //! object (`scene_ui.rs`). The files of the export come from `package_files.rs`, and what a
 //! record gives from `material_source.rs`. The other paints of the ship go through the same code
-//! (`paint_table.rs`).
+//! (`paint_table.rs`), and so do the hair, beard and brow options of a character (`choice_table.rs`).
 //!
 //! [`SceneMaterials::sample_glows`] gives each glow its emission sampling in the Realistic lighting
 //! mode (`glow_sampling.rs`). The add-on changes it when the mode changes (`sync_emission_sampling`).
@@ -265,6 +265,16 @@ impl SceneMaterials {
     ) -> Vec<PaintedSlots> {
         let (first, mut read) = (self.planned.len(), ReadFiles::default());
         let painted = looks.iter().map(|look| self.paint(ptrs, package, &mut read, Some(look), instances)).collect();
+        self.log_planned(first);
+        painted
+    }
+
+    /// The slots of the scene with each of these lists of its objects, which differ in their material files.
+    pub(super) fn wear_all(
+        &mut self, ptrs: &mut PtrAlloc, package: &Package, worn: impl Iterator<Item = Vec<LinkedMeshInstance>>,
+    ) -> Vec<PaintedSlots> {
+        let (first, mut read) = (self.planned.len(), ReadFiles::default());
+        let painted = worn.map(|instances| self.paint(ptrs, package, &mut read, None, &instances)).collect();
         self.log_planned(first);
         painted
     }
