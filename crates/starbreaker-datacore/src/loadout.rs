@@ -1074,6 +1074,30 @@ fn extract_loadout_from_value<'v, 'a>(entity_val: &'v Value<'a>) -> Option<&'v V
     None
 }
 
+/// Fill unmentioned ports from the class defaults. An authored empty port stays empty.
+fn inherit_default_ports(
+    idx: &EntityIndex,
+    nested: Option<&Value>,
+    defaults: &Value,
+    children: &mut Vec<LoadoutNode>,
+    depth: usize,
+) {
+    let authored_ports: HashSet<_> = nested
+        .and_then(|loadout| get_array_field(loadout, "entries"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| get_string_field(entry, "itemPortName"))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut inherited = Vec::new();
+    collect_entries_recursive(idx, defaults, &mut inherited, depth);
+    children.extend(
+        inherited
+            .into_iter()
+            .filter(|child| !authored_ports.contains(&child.item_port_name.to_ascii_lowercase())),
+    );
+}
+
 /// Walk a loadout Value tree recursively, collecting LoadoutNodes.
 /// The `loadout_value` is a SItemPortLoadoutManualParams with an `entries` array.
 /// Each entry may have its own nested `loadout` field, and may reference child
@@ -1101,7 +1125,8 @@ fn collect_entries_recursive(
 
         // Recurse into the entry's own nested loadout (from the parent's Value tree)
         let mut grandchildren = Vec::new();
-        if let Some(nested_loadout) = get_object_field(entry, "loadout") {
+        let nested = get_object_field(entry, "loadout");
+        if let Some(nested_loadout) = nested {
             collect_entries_recursive(idx, nested_loadout, &mut grandchildren, depth + 1);
         }
 
@@ -1147,7 +1172,7 @@ fn collect_entries_recursive(
 
             // Also walk the referenced entity's own loadout for further children
             if let Some(ref_loadout) = extract_loadout_from_value(ref_val) {
-                collect_entries_recursive(idx, ref_loadout, &mut grandchildren, depth + 1);
+                inherit_default_ports(idx, nested, ref_loadout, &mut grandchildren, depth + 1);
             }
 
             // Resolve the entity record. Prefer the record_id stamped by the
@@ -1253,8 +1278,7 @@ fn collect_entries_recursive(
                 let short_name = ref_name.rsplit('.').next().unwrap_or(ref_name).to_string();
                 let (ref_geom, ref_mtl) = idx.query_geometry_paths(ref_record);
 
-                // Also resolve the referenced entity's OWN loadout for nested children.
-                // Each child entity's loadout is small, so this Value query is cheap.
+                // Query the class defaults when the enclosing value only supplied its GUID.
                 if let Ok(compiled) = idx.db.compile_path::<Value>(
                     ref_record.struct_id(),
                     "Components[SEntityComponentDefaultLoadoutParams]",
@@ -1262,7 +1286,13 @@ fn collect_entries_recursive(
                 {
                     for component in &components {
                         if let Some(loadout) = get_object_field(component, "loadout") {
-                            collect_entries_recursive(idx, loadout, &mut grandchildren, depth + 1);
+                            inherit_default_ports(
+                                idx,
+                                nested,
+                                loadout,
+                                &mut grandchildren,
+                                depth + 1,
+                            );
                         }
                     }
                 }
@@ -1297,3 +1327,6 @@ fn collect_entries_recursive(
         // else: both entityClassName and entityClassReference are empty — skip
     }
 }
+
+#[cfg(test)]
+mod defaults_tests;
