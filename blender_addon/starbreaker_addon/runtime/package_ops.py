@@ -377,6 +377,7 @@ def refresh_materials_for_package_root(
     *,
     only_unloaded: bool = False,
     target_objects: list[bpy.types.Object] | None = None,
+    hosts_are_done: bool = False,
     progress_callback: Callable[[float, str], None] | None = None,
     progress_interval_seconds: float = 0.0,
 ) -> int:
@@ -387,6 +388,7 @@ def refresh_materials_for_package_root(
         palette_id,
         only_unloaded=only_unloaded,
         target_objects=target_objects,
+        hosts_are_done=hosts_are_done,
     )
     last_progress_update = time.monotonic()
     while True:
@@ -412,6 +414,7 @@ def iter_refresh_materials_for_package_root(
     *,
     only_unloaded: bool = False,
     target_objects: list[bpy.types.Object] | None = None,
+    hosts_are_done: bool = False,
     should_stop: Callable[[], bool] | None = None,
 ):
     """The material refresh as a generator: one step per object (WOR-2436).
@@ -429,6 +432,7 @@ def iter_refresh_materials_for_package_root(
     paint table is always refreshed that way: its materials are the exporter's (``paint_table.py``).
     Only its manual refresh also does the ``SCENE_STEPS`` again, for a package appended into this scene,
     and the lamps when the light sets of all packages are over the limit (``paint_lamps.py``, WOR-4057).
+    ``hosts_are_done``: the caller took the meshes of the decals over another object from the exporter (``kept_passes``).
     """
     from .importer import PackageImporter
     from .importer.shared_groups import merge_double_groups
@@ -470,7 +474,7 @@ def iter_refresh_materials_for_package_root(
     total_work_items = len(work_items)
     steps = {MATERIALS, *(step.name for step in PACKAGE_PASSES)}
     if only_unloaded and finished is not None:
-        kept = kept_passes(package_root, finished)
+        kept = kept_passes(package_root, finished, hosts_are_done=hosts_are_done)
         importer.keep_raised_sheets = RAISED_SHEETS in kept
         steps = steps_to_run(finished, materials=bool(work_items), keep=kept)
         if is_manual:

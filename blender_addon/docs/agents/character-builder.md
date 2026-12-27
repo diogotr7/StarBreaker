@@ -18,7 +18,10 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   of the plan is checked before the first change, also the slots of a part that stays and takes other materials (a part
   that keeps its materials can have a slot of the user). A loaded material gets the wear of the character. A change that
   touches no material still runs the passes that read the whole outfit (decals over another item, the skin medium). The mesh of a decal over another item keeps its source
-  (`runtime/source_mesh.py`), so the pass can start again. Test: `tests/test_finished_items_blender.py` (synthetic).
+  (`runtime/source_mesh.py`), so the pass can start again. With `pom_foreign_hosts` in `outfit.finished.passes` that mesh comes
+  from the item file (`character/relief_meshes.py`, WOR-4064) and no pass looks for hosts: an item of a swap is about 1e-7 off
+  its place in a fresh export, which is enough for another host. The pass still runs when the user edited such a mesh, on a
+  full refresh and on a change of the hair. Test: `tests/test_finished_items_blender.py` (synthetic).
   The item files are linked and only the new groups and pictures are copied (`importer/shared_groups.py`, `load_shared`,
   WOR-4002). Do not append them: see `docs/agents/cycles-and-bpy-pitfalls.md`.
 - A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,

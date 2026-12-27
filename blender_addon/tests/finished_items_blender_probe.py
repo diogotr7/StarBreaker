@@ -26,7 +26,8 @@ PORT = "body_itemport"
 import starbreaker_addon  # noqa: E402
 from starbreaker_addon.character import armour_scene, choice_table  # noqa: E402
 from starbreaker_addon.runtime import package_ops, source_mesh  # noqa: E402
-from starbreaker_addon.runtime.constants import PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_KEEP_SOURCE_MESHES  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_KEEP_SOURCE_MESHES, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE)
 
 REPORT, READY = "starbreaker_translation_report", "starbreaker_ready"
 
@@ -106,6 +107,24 @@ def write_staged(file: str, detail: str, *names: str) -> None:
     bpy.data.batch_remove(list(bpy.data.node_groups))
 
 
+def write_relief(file: str, name: str, slots: int, *names: str) -> None:
+    """An item file that also has the mesh `name` of `write_asset` after the exporter's pass for decals over
+    another object: its first face is in an added slot. The slots of the mesh are empty."""
+    with bpy.data.libraries.load(str(FOLDER / f"Data/{name}.blend"), link=False) as (_source, target):
+        target.meshes = [name]
+    mesh = target.meshes[0]
+    mesh.materials.clear()
+    for _ in range(slots + 1):
+        mesh.materials.append(None)
+    for index, polygon in enumerate(mesh.polygons):
+        polygon.material_index = index or slots
+    mesh[PROP_DECAL_FOREIGN_HOST_SLOTS] = [slots]
+    mesh[PROP_SOURCE_MESH_SHAPE] = source_mesh._shape(mesh)
+    blocks = {mesh, *(material(n, FOLDER / "Data/cloth.png") for n in names)}
+    bpy.data.libraries.write(str(FOLDER / PACKAGE / file), blocks, fake_user=True)
+    clear()
+
+
 def block(file: str | None, mesh: str, row: list, left: tuple = ()) -> dict:
     return {"materials_file": file and f"{PACKAGE}/{file}", "material_slots": {mesh: row}, "left": list(left), "skin": False}
 
@@ -121,6 +140,19 @@ FINISHED = {"schema": 1, "palette_scope": "scope", "palette_scopes": {"palette/s
 SUIT = piece("suit", block("item_suit_1.blend", "suit", ["cloth", "metal"]))
 HELMET = piece("helmet", block("item_helmet_1.blend", "helmet", ["metal"]))  # the same material as the suit
 JACKET = piece("jacket", block("item_jacket_1.blend", "jacket", ["cloth", None], ({"object": "jacket", "slot": 1, "reason": "not_written"},)))
+
+#: An exporter that did the pass for decals over another object (WOR-4058).
+WITH_HOSTS = {**FINISHED, "passes": {"pom_foreign_hosts": 1}}
+
+
+def with_relief(item: dict, relief: dict | None = None) -> dict:
+    return {**item, "finished": {**item["finished"], "relief_meshes": relief or {}}}
+
+
+#: The suit under the helmet: its first face shows the clone of the helmet.
+RELIEF_SUIT = with_relief(piece("suit", block("item_suit_3.blend", "suit", ["cloth", "metal"])),
+                          {"suit": {"mesh": "suit", "added_slots": ["clone"]}})
+PLAIN_SUIT, PLAIN_HELMET, PLAIN_JACKET = map(with_relief, (SUIT, HELMET, JACKET))
 
 
 def outfit(*pieces: dict, finished: dict | None = FINISHED) -> dict:
@@ -142,6 +174,7 @@ def setUpModule() -> None:
     write_staged("item_suit_2.blend", "a", "silk", "wool")
     write_staged("item_helmet_2.blend", "a", "steel")
     write_staged("item_jacket_2.blend", "b", "felt", "lace")  # another `SB Detail`, so also another `SB Stage`
+    write_relief("item_suit_3.blend", "suit", 2, "cloth", "metal", "clone")
     (FOLDER / PACKAGE / "scene.json").write_text(json.dumps({
         "version": 1, "children": [], "root_entity": {
             "entity_name": "syn", "mesh_asset": "Data/head.blend", "character": {"outfit": outfit()}}}))
@@ -164,9 +197,10 @@ class FinishedItemsTests(unittest.TestCase):
         bpy.context.scene.collection.objects.link(armature)
         armature.parent = entity
 
-    def refresh(self, context, root, palette_id=None, *, target_objects=None, only_unloaded=False) -> None:
+    def refresh(self, context, root, palette_id=None, *, target_objects=None, only_unloaded=False, hosts_are_done=False) -> None:
         self.calls.append({"objects": sorted(o.name for o in target_objects), "only_unloaded": only_unloaded,
                            "passes": json.loads(root[READY])["passes"]})
+        self.hosts_are_done = hosts_are_done
 
     @staticmethod
     def empty(name: str, parent, properties: dict):
@@ -316,6 +350,91 @@ class FinishedItemsTests(unittest.TestCase):
         self.assertEqual([p.material_index for p in suit.data.polygons], [0, 1])
         self.assertEqual(self.calls[-1]["objects"], ["suit"])
         self.assertNotIn("clone of the helmet", bpy.data.materials)
+
+    # -- the relief meshes of the item files (WOR-4064) --------------------------------
+
+    def wear_relief(self, *pieces: dict) -> None:
+        self.wear(*pieces, finished=WITH_HOSTS)
+
+    def faces(self, name: str) -> list[int]:
+        return [p.material_index for p in self.mesh(name).data.polygons]
+
+    def test_a_decal_over_another_item_takes_the_mesh_of_its_item_file(self) -> None:
+        self.root["starbreaker_wear_strength"] = 0.5
+        self.wear_relief(RELIEF_SUIT, PLAIN_HELMET)
+        mesh = self.mesh("suit").data
+        self.assertEqual((self.slots("suit"), self.faces("suit")), (["cloth", "metal", "clone"], [2, 1]))
+        self.assertEqual([m.name for m in mesh.materials], ["suit:0", "suit:1", "clone"])
+        self.assertEqual(mesh.materials[2]["starbreaker_translated_wear"], 0.5)
+        source = mesh[PROP_SOURCE_MESH]
+        self.assertTrue(source.library.filepath.endswith("suit.blend"))
+        self.assertEqual([m.name for m in source.materials], ["suit:0", "suit:1"])
+        self.assertIsNone(mesh.library)
+        self.assertFalse(source_mesh.is_edited(mesh))
+        self.assertTrue(self.hosts_are_done)
+        self.assertEqual(self.calls[-1]["passes"], {"pom_foreign_hosts": 1, "world": 1})
+        self.assertFalse([lib.filepath for lib in bpy.data.libraries if "item_" in lib.filepath])
+
+    def test_the_relief_goes_with_its_host_and_comes_back(self) -> None:
+        for _ in range(2):
+            self.wear_relief(RELIEF_SUIT, PLAIN_HELMET)
+            self.assertEqual((self.slots("suit"), self.faces("suit")), (["cloth", "metal", "clone"], [2, 1]))
+            self.wear_relief(PLAIN_SUIT)
+            self.assertEqual((self.slots("suit"), self.faces("suit")), (["cloth", "metal"], [0, 1]))
+            self.assertTrue(self.hosts_are_done)
+        self.assertEqual(sorted(m.name for m in bpy.data.materials if m.library is None), ["cloth", "metal"])
+        self.assertEqual([m.name for m in bpy.data.meshes if m.library is None and not m.users], [])
+        self.assertEqual(len([m for m in bpy.data.meshes if m.library is None]), 1)
+
+    def test_a_relief_that_stays_keeps_what_the_user_set(self) -> None:
+        self.wear_relief(RELIEF_SUIT)
+        mesh = self.mesh("suit").data
+        mesh.materials[2]["mine"] = 1
+        self.wear_relief(RELIEF_SUIT, PLAIN_HELMET)
+        self.assertEqual(self.mesh("suit").data, mesh)
+        self.assertEqual(mesh.materials[2].get("mine"), 1)
+
+    def test_a_host_that_only_the_add_on_found_goes(self) -> None:
+        self.wear_relief(PLAIN_SUIT)
+        self.root[PROP_KEEP_SOURCE_MESHES] = True
+        mesh = source_mesh.own_mesh(self.mesh("suit"))
+        mesh.materials.append(material("clone of the add-on"))
+        mesh[PROP_DECAL_FOREIGN_HOST_SLOTS] = [2]
+        source_mesh.record_shapes([self.mesh("suit")])
+        self.wear_relief(PLAIN_SUIT, PLAIN_HELMET)
+        self.assertEqual(self.slots("suit"), ["cloth", "metal"])
+
+    def test_an_edit_of_the_user_stays_and_the_pass_runs(self) -> None:
+        self.wear_relief(RELIEF_SUIT)
+        self.mesh("suit").data.vertices[0].co.x = 5.0
+        self.wear_relief(PLAIN_SUIT)
+        self.assertEqual(self.mesh("suit").data.vertices[0].co.x, 5.0)
+        self.assertFalse(self.hosts_are_done)
+        self.assertEqual(self.calls[-1]["passes"], {"world": 1})
+
+    def test_an_edit_that_the_pass_took_as_the_source_stays_too(self) -> None:
+        self.wear_relief(PLAIN_SUIT)
+        obj = self.mesh("suit")
+        obj.data = obj.data.copy()
+        obj.data.vertices[0].co.x = 5.0
+        self.root[PROP_KEEP_SOURCE_MESHES] = True
+        source_mesh.own_mesh(obj)
+        source_mesh.record_shapes([obj])
+        self.wear_relief(RELIEF_SUIT)
+        self.assertEqual(self.mesh("suit").data.vertices[0].co.x, 5.0)
+        self.assertFalse(self.hosts_are_done)
+
+    def test_an_export_without_the_mark_runs_the_pass(self) -> None:
+        self.wear(SUIT, HELMET)
+        self.assertFalse(self.hosts_are_done)
+        self.assertEqual(self.calls[-1]["passes"], {"world": 1})
+
+    def test_an_item_file_without_the_relief_mesh_changes_nothing(self) -> None:
+        self.wear_relief(PLAIN_HELMET)
+        for name, relief in {"mesh": {"mesh": "gone", "added_slots": ["clone"]}, "material": {"mesh": "suit", "added_slots": ["gone"]}}.items():
+            with self.subTest(name), self.assertRaisesRegex(armour_scene.OutfitError, "gone.*Nothing was changed"):
+                self.wear_relief(with_relief(RELIEF_SUIT, {"suit": relief}))
+            self.assertIsNone(self.mesh("suit"))
 
     def test_a_bad_item_file_changes_nothing(self) -> None:
         self.wear(SUIT)

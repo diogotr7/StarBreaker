@@ -22,7 +22,8 @@ The exporter marks two things, and the load refresh (``package_ops``) does only 
   add-on, and it draws the projected decals (``projected_decals``, WOR-3849) only when it has the material
   of each object under them. It raises the sheets (``raised_sheets``, WOR-3850) on the result of those two.
   It finds the blockers of the lamps (``area_lights``, WOR-3851) only when it has all meshes near them.
-  So the first load does the per-object step and keeps the four results (``kept_passes``).
+  So the first load does the per-object step and keeps the four results (``kept_passes``). A change of the outfit
+  keeps the first one, when it took those meshes from the item files.
   A raised sheet of the exporter has no mark on its material, like each copy of the add-on: its slot is
   finished while the load keeps that pass, and else it is built again.
   ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
@@ -216,17 +217,21 @@ def _has_stale_card(package_root: Any) -> bool:
     )
 
 
-def kept_passes(package_root: Any, finished: dict[str, int]) -> frozenset[str]:
+def kept_passes(package_root: Any, finished: dict[str, int], *, hosts_are_done: bool = False) -> frozenset[str]:
     """The finished passes that stay as they are although slots are built now: the exporter's hosts of the
     decals over other objects, its projected decals, its raised sheets and its lamps, in the first load of its file. Not
-    when a slot has a stale material: the per-object step then takes the faces out of the clones, and builds the hosts again."""
-    if MATERIALS in finished or POM_FOREIGN_HOSTS not in finished:
+    when a slot has a stale material: the per-object step then takes the faces out of the clones, and builds the hosts again.
+    ``hosts_are_done``: only the hosts stay, also after the first load. A change of the outfit took the meshes from
+    the item files (``character/relief_meshes.py``, WOR-4064), and the other passes follow it."""
+    if POM_FOREIGN_HOSTS not in finished or (MATERIALS in finished and not hosts_are_done):
         return frozenset()
     slots = (slot for obj in package_root.children_recursive if obj.type == "MESH" for slot in obj.material_slots)
     materials = {slot.material.name: slot.material for slot in slots if slot.material is not None}
     # The copy in a raised sheet has no mark, and its material can be in no slot.
     if any(exporter_material_is_stale(m) or is_raised_sheet(m) and _has_old_group(m.node_tree) for m in materials.values()):
         return frozenset()
+    if hosts_are_done:
+        return frozenset({POM_FOREIGN_HOSTS})
     kept = {POM_FOREIGN_HOSTS, PROJECTED_DECALS, AREA_LIGHTS}.intersection(finished)
     if PROJECTED_DECALS in kept and RAISED_SHEETS in finished:  # they are on the decal meshes too
         kept.add(RAISED_SHEETS)
