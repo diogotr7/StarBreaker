@@ -12,6 +12,7 @@
 mod debug_draw;
 mod flex_lines;
 mod nested_canvas;
+mod size_bounds;
 mod text_intrinsic;
 mod engine_01;
 mod engine_02;
@@ -21,6 +22,7 @@ mod rtt_stage;
 pub(crate) use debug_draw::*;
 pub(crate) use flex_lines::*;
 pub(crate) use nested_canvas::{mark_nested_canvas, nested_canvas_scale, NESTED_CANVAS_KEY};
+pub(crate) use size_bounds::*;
 pub use rtt_stage::{RttStage, metre_scene_to_canvas_units};
 pub(crate) use text_intrinsic::*;
 pub use engine_01::*;
@@ -32,3 +34,6 @@ pub use engine_01::*;
 pub(crate) use engine_02::*;
 #[allow(unused_imports)]
 pub(crate) use engine_03::*;
+
+#[cfg(test)]
+mod tests_size_bounds;

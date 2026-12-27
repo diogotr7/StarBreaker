@@ -466,8 +466,8 @@ fn layout_node(
         naive_h
     };
     let (scale_x, scale_y) = authored_node_scale(node, scene);
-    let mut outer_w = base_outer_w * scale_x;
-    let mut outer_h = base_outer_h * scale_y;
+    let mut outer_w = clamp_axis(node, true, base_outer_w, parent_inner.w, csx) * scale_x;
+    let mut outer_h = clamp_axis(node, false, base_outer_h, parent_inner.h, csy) * scale_y;
 
     // A parent's explicit padding defines its content box and the engine fits
     // fixed-size children into it (the modular-kit ghost button's 64px icon
@@ -1008,10 +1008,9 @@ fn layout_flex_children(
     let items: Vec<GrowItem> = flex_children
         .iter()
         .map(|c| {
-            let (min, max) = scene
-                .nodes
-                .get(&c.id)
-                .map_or((None, None), |node| main_limits(node, is_row, main_extent, main_scale));
+            let (min, max) = scene.nodes.get(&c.id).map_or((None, None), |node| {
+                size_limits(node, is_row, main_extent, main_scale)
+            });
             GrowItem { grow: c.grow, min, max }
         })
         .collect();
@@ -1031,7 +1030,15 @@ fn layout_flex_children(
                     .filter_map(|&(i, _)| scene.nodes.get(&flex_children[i].id))
                     .map(|node| {
                         let v = if is_row { &node.sizing.height } else { &node.sizing.width };
-                        resolve_value_for_node(node, v, cross_extent, main_extent, cross_scale, !is_row)
+                        let size = resolve_value_for_node(
+                            node,
+                            v,
+                            cross_extent,
+                            main_extent,
+                            cross_scale,
+                            !is_row,
+                        );
+                        clamp_axis(node, !is_row, size, cross_extent, cross_scale)
                     })
                     .fold(0.0f32, f32::max)
             })
@@ -1056,7 +1063,7 @@ fn layout_flex_children(
             cursor += main_size + item_spacing;
             layout_node_with_rect(
                 flex_children[i].id,
-                child_rect,
+                bound_flex_rect(scene, flex_children[i].id, child_rect, container, csx, csy),
                 scene,
                 csx,
                 csy,
@@ -1494,6 +1501,10 @@ fn layout_flex_no_grow_children(
         if (node.anchor.x >= 0.99 && node.pivot.x >= 0.99) || right_edge_auto_hint {
             right_aligned_flow_items += 1;
         }
+        if !auto_main {
+            w = clamp_axis(node, true, w, container.w, csx);
+            h = clamp_axis(node, false, h, container.h, csy);
+        }
         total_main += if is_row { w.max(0.0) } else { h.max(0.0) };
         sizes.push((child_id, w.max(0.0), h.max(0.0), auto_main));
     }
@@ -1519,6 +1530,9 @@ fn layout_flex_no_grow_children(
         &mut sizes, scene, container, is_row, item_spacing, total_main,
         container_scrollable, wrap_enabled,
     );
+    for item in sizes.iter_mut().filter(|s| !s.3) {
+        total_main += bound_flow_main(scene, item, container, is_row, csx, csy);
+    }
     // Reverse-direction flex lays authored order from the container's far
     // end: lay the REVERSED order top-down/left-right with the block aligned
     // to the end (Start justification means the far edge there).
@@ -1578,6 +1592,7 @@ fn layout_flex_no_grow_children(
                 let share = slack / stretchable as f32;
                 for s in sizes.iter_mut().filter(|s| !s.3) {
                     if is_row { s.1 += share } else { s.2 += share }
+                    bound_flow_main(scene, s, container, is_row, csx, csy);
                 }
             }
         }
@@ -1646,7 +1661,7 @@ fn layout_flex_no_grow_children(
                     };
                     layout_node_with_rect(
                         id,
-                        rect,
+                        bound_flex_rect(scene, id, rect, container, csx, csy),
                         scene,
                         csx,
                         csy,
@@ -1723,7 +1738,7 @@ fn layout_flex_no_grow_children(
         };
         layout_node_with_rect(
             id,
-            rect,
+            bound_flex_rect(scene, id, rect, container, csx, csy),
             scene,
             csx,
             csy,
@@ -1883,7 +1898,7 @@ fn layout_flex_wrap_children(
                 };
                 layout_node_with_rect(
                     id,
-                    rect,
+                    bound_flex_rect(scene, id, rect, container, csx, csy),
                     scene,
                     csx,
                     csy,
