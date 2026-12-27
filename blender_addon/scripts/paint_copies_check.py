@@ -41,6 +41,7 @@ def main() -> int:
     sys.path.insert(0, addon[0] if addon else str(SCRIPTS.parent))
     import starbreaker_addon
     from starbreaker_addon.runtime import package_ops, paint_table
+    from starbreaker_addon.runtime.constants import PROP_EXPORT_ROOT, PROP_SCENE_PATH
 
     starbreaker_addon.register()
     bpy.ops.wm.open_mainfile(filepath=scene)
@@ -55,6 +56,15 @@ def main() -> int:
             bpy.context.scene.collection.objects.link(obj)
     roots = sorted(obj.name for obj in bpy.data.objects if obj.get("starbreaker_package_root"))
     checks["two copies"] = len(roots) == 2
+    report["no_export_root"] = {}
+    for name in roots:
+        try:
+            package_ops.resolve_package_scene_path(bpy.data.objects[name])
+        except RuntimeError as error:  # a failed check; set the folder by hand, as the message says, so that the other checks can run
+            report["no_export_root"][name] = str(error)
+            above = len(Path(bpy.data.objects[name][PROP_SCENE_PATH]).parts) - 1
+            bpy.data.objects[name][PROP_EXPORT_ROOT] = str(Path(scene).resolve().parents[above])
+    checks["an appended ship knows its export"] = not report["no_export_root"]
     for name in roots:
         package_ops.refresh_materials_for_package_root(bpy.context, bpy.data.objects[name])
     report["after_append"] = scene_values()
