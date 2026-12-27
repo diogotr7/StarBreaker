@@ -281,6 +281,53 @@ pub(super) fn line_through(polygon: &[Point], inner: &[Point], eps: f64) -> Opti
     Some([near, crossings(polygon, mean, away, eps).first()?.point])
 }
 
+/// The box of a polygon with a margin: a path segment outside it changes no run,
+/// so [`cut_runs`] does not look for its crossings (WOR-4159).
+///
+/// The segment keeps its two end points, and only a segment wholly on one side
+/// of the box is outside: two points outside can have the polygon between them.
+/// Why the runs stay the same, for a segment p-q beyond one side of the box:
+///
+/// - p and q are `Event::Out`. Each boundary point that `on_boundary` compares
+///   lies in the bare box, up to a few roundings of the largest polygon
+///   coordinate, so p is further than `eps` from it. `inside` is false: beyond a
+///   side along y no edge spans the point; beyond one along x the spanning edges
+///   are all on one side of it, and a closed polygon has an even number of them.
+/// - [`crossings`] can still report points there: where p-q lies in line with an
+///   edge, both cross products are rounding noise, and so are `s` and `t`. But
+///   each point it reports is `p + (q - p) * s` with `s` in 0..=1, so it, and the
+///   middle of two of them, is beyond the same side, up to a few roundings of
+///   the larger end. A run between two of them needs a middle inside the polygon
+///   (`inner` is empty after the `Out` of p), and there is none; the `Out` of q
+///   then clears the start they left.
+///
+/// The margin is `2 * eps` for the tolerance, and for the rounding a share
+/// [`ROUNDING`] of the coordinates, about 9000 times the rounding of one step.
+struct Reach {
+    min: Point,
+    max: Point,
+}
+
+impl Reach {
+    fn new(polygon: &[Point], eps: f64) -> Self {
+        let largest = polygon.iter().flatten().fold(0.0f64, |m, c| m.max(c.abs()));
+        let margin = 2.0 * eps + ROUNDING * largest;
+        Self {
+            min: [0, 1].map(|axis| polygon.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min) - margin),
+            max: [0, 1].map(|axis| polygon.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max) + margin),
+        }
+    }
+
+    /// Whether segment p-q is wholly beyond one side of the box.
+    fn misses(&self, p: Point, q: Point) -> bool {
+        [0, 1].into_iter().any(|axis| {
+            let (low, high) = (p[axis].min(q[axis]), p[axis].max(q[axis]));
+            let rounding = ROUNDING * low.abs().max(high.abs());
+            low - rounding > self.max[axis] || high + rounding < self.min[axis]
+        })
+    }
+}
+
 enum Event {
     In(usize),
     Out,
@@ -309,6 +356,17 @@ enum Event {
 /// [`junction_paths`] joins through the junction (WOR-2537; WOR-2536, Aurora
 /// Mk2 face 15231: a junction about 50 um inside the face).
 pub(super) fn cut_runs(polygon: &[Point], path: &[Option<Point>], eps: f64) -> Vec<Run> {
+    let reach = Reach::new(polygon, eps);
+    runs_with(polygon, path, eps, |p, q| if reach.misses(p, q) { Vec::new() } else { crossings(polygon, p, q, eps) })
+}
+
+/// [`cut_runs`], with `crossings_of` for the crossings of one path segment.
+fn runs_with(
+    polygon: &[Point],
+    path: &[Option<Point>],
+    eps: f64,
+    crossings_of: impl Fn(Point, Point) -> Vec<BoundaryPoint>,
+) -> Vec<Run> {
     let event = |index: usize| match path[index] {
         None => Event::Out,
         Some(p) => match on_boundary(polygon, p, eps) {
@@ -327,7 +385,7 @@ pub(super) fn cut_runs(polygon: &[Point], path: &[Option<Point>], eps: f64) -> V
     for (step, &index) in order.iter().enumerate() {
         events.push(event(index));
         if let (Some(p), Some(Some(q))) = (path[index], order.get(step + 1).map(|&next| path[next])) {
-            events.extend(crossings(polygon, p, q, eps).into_iter().map(Event::On));
+            events.extend(crossings_of(p, q).into_iter().map(Event::On));
         }
     }
 
@@ -371,6 +429,9 @@ pub(super) fn cut_runs(polygon: &[Point], path: &[Option<Point>], eps: f64) -> V
     }
     runs
 }
+
+#[cfg(test)]
+mod tests_reach;
 
 #[cfg(test)]
 mod tests {
