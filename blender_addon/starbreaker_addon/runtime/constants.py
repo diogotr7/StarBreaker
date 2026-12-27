@@ -16,6 +16,7 @@ PROP_PACKAGE_ROOT = "starbreaker_package_root"
 PROP_ASSEMBLY_KIND = "starbreaker_assembly_kind"
 PROP_SCENE_PATH = "starbreaker_scene_path"
 PROP_EXPORT_ROOT = "starbreaker_export_root"
+PROP_EXPORT_ROOT_FROM_APPEND = "starbreaker_export_root_from_append"  # the root came from another file than the open one
 PROP_PACKAGE_NAME = "starbreaker_package_name"
 PROP_ENTITY_NAME = "starbreaker_entity_name"
 PROP_ATTACHMENT_OWNER = "starbreaker_attachment_owner"

@@ -72,6 +72,7 @@ from .constants import (
 from .importer import PackageImporter
 from .package_ops import (
     anchor_package_roots_for_save,
+    record_export_roots_of_import,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
     apply_engine_glow_to_package_root,

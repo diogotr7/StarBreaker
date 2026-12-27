@@ -91,6 +91,7 @@ from .runtime import (
     refresh_materials_for_package_root,
     resolve_package_scene_path,
     anchor_package_roots_for_save,
+    record_export_roots_of_import,
     update_animation_instance_start_frame,
 )
 
@@ -1861,6 +1862,12 @@ def _starbreaker_save_pre(filepath: object = "", *_args: object) -> None:
     anchor_package_roots_for_save(filepath if isinstance(filepath, str) else "")
 
 
+@persistent
+def _starbreaker_blend_import_post(import_context: object, *_args: object) -> None:
+    # An appended package keeps its export (WOR-4080).
+    record_export_roots_of_import(import_context.import_items)
+
+
 CLASSES = [
     STARBREAKER_AP_preferences,
     STARBREAKER_OT_refresh_materials,
@@ -2137,6 +2144,11 @@ def register() -> None:
         if getattr(handler, "__name__", "") == _starbreaker_save_pre.__name__:
             bpy.app.handlers.save_pre.remove(handler)
     bpy.app.handlers.save_pre.append(_starbreaker_save_pre)
+    import_post = getattr(bpy.app.handlers, "blend_import_post", [])  # Blender 4.2 does not have it
+    for handler in list(import_post):
+        if getattr(handler, "__name__", "") == _starbreaker_blend_import_post.__name__:
+            import_post.remove(handler)
+    import_post.append(_starbreaker_blend_import_post)
 
 
 def unregister() -> None:
@@ -2144,6 +2156,9 @@ def unregister() -> None:
         bpy.app.handlers.load_post.remove(_starbreaker_load_post)
     if _starbreaker_save_pre in bpy.app.handlers.save_pre:
         bpy.app.handlers.save_pre.remove(_starbreaker_save_pre)
+    import_post = getattr(bpy.app.handlers, "blend_import_post", [])
+    if _starbreaker_blend_import_post in import_post:
+        import_post.remove(_starbreaker_blend_import_post)
     for cls in reversed(CLASSES):
         try:
             bpy.utils.unregister_class(cls)

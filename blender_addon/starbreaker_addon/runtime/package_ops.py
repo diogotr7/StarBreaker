@@ -37,6 +37,7 @@ from .constants import (
     PROP_ENGINE_GLOW_ON,
     PROP_ENGINE_GLOW_STRENGTH,
     PROP_EXPORT_ROOT,
+    PROP_EXPORT_ROOT_FROM_APPEND,
     PROP_INSTANCE_JSON,
     PROP_IMPORTED_SLOT_MAP,
     PROP_LIGHT_ACTIVE_STATE,
@@ -1371,8 +1372,10 @@ def resolve_package_scene_path(package_root: bpy.types.Object) -> Path:
     # scene.blend). Only two things tie it to one export: the .blend sitting
     # in its own package folder, or a recorded export root. A parent-folder
     # walk can find another export of the same package name, so it is not
-    # used (WOR-1338).
-    blend_path = getattr(bpy.data, "filepath", "")
+    # used (WOR-1338). A ship appended from another export of the same package
+    # does not belong to the open file's folder (WOR-4080).
+    appended = bool(package_root.get(PROP_EXPORT_ROOT_FROM_APPEND))
+    blend_path = "" if appended else getattr(bpy.data, "filepath", "")
     own = _scene_path_in_own_package(raw_path, Path(blend_path)) if blend_path else None
     if own is not None:
         return own
@@ -1402,6 +1405,42 @@ def _scene_path_in_own_package(raw_path: Path, blend_file: Path) -> Path | None:
     return None
 
 
+def _export_root_of_own_package(raw_path: Path, blend_file: Path) -> Path | None:
+    """The export folder when ``blend_file`` lies inside the package folder of ``raw_path``."""
+    own = _scene_path_in_own_package(raw_path, blend_file)
+    return own.parents[len(raw_path.parts) - 1] if own is not None else None
+
+
+def _unanchored_scene_path(obj: bpy.types.Object) -> Path | None:
+    """The relative scene path of a package root that records no export root."""
+    if not bool(obj.get(PROP_PACKAGE_ROOT)) or _string_prop(obj, PROP_EXPORT_ROOT):
+        return None
+    scene_path = _string_prop(obj, PROP_SCENE_PATH)
+    return Path(scene_path) if scene_path is not None and not Path(scene_path).is_absolute() else None
+
+
+def record_export_roots_of_import(import_items: Iterable[Any]) -> int:
+    """Record the export root of each package root that an append brought in (WOR-4080).
+
+    ``import_items``: the items of Blender's ``blend_import_post`` event. The exporter leaves the export
+    root empty, and after the append nothing else names the source file. Returns the number of roots recorded.
+    """
+    recorded = 0
+    for item in import_items:
+        if item.id_type != "OBJECT" or item.id is None or item.id.library is not None or item.source_library is None:
+            continue
+        raw_path = _unanchored_scene_path(item.id)
+        if raw_path is None:
+            continue
+        root = _export_root_of_own_package(raw_path, Path(bpy.path.abspath(item.source_library.filepath)))
+        if root is None:
+            continue
+        item.id[PROP_EXPORT_ROOT] = str(root)
+        item.id[PROP_EXPORT_ROOT_FROM_APPEND] = True
+        recorded += 1
+    return recorded
+
+
 def anchor_package_roots_for_save(target_filepath: str) -> int:
     """Record the export root of each package whose .blend moves out of its package folder.
 
@@ -1413,18 +1452,12 @@ def anchor_package_roots_for_save(target_filepath: str) -> int:
         return 0
     anchored = 0
     for obj in bpy.data.objects:
-        if not bool(obj.get(PROP_PACKAGE_ROOT)) or _string_prop(obj, PROP_EXPORT_ROOT):
+        raw_path = _unanchored_scene_path(obj)
+        if raw_path is None:
             continue
-        scene_path = _string_prop(obj, PROP_SCENE_PATH)
-        if scene_path is None or Path(scene_path).is_absolute():
+        root = _export_root_of_own_package(raw_path, Path(current))
+        if root is None or _export_root_of_own_package(raw_path, Path(target_filepath)) == root:
             continue
-        raw_path = Path(scene_path)
-        own = _scene_path_in_own_package(raw_path, Path(current))
-        if own is None or _scene_path_in_own_package(raw_path, Path(target_filepath)) == own:
-            continue
-        root = own
-        for _part in raw_path.parts:
-            root = root.parent
         obj[PROP_EXPORT_ROOT] = str(root)
         anchored += 1
     return anchored

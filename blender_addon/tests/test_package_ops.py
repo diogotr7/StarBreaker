@@ -180,6 +180,7 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         sys.modules["bpy"] = bpy
     bpy.types = types.SimpleNamespace(Context=object, Object=object, ID=object, Light=object)
     bpy.data = types.SimpleNamespace(objects=FakeObjects(), lights=[], images=[], filepath="")
+    bpy.path = types.SimpleNamespace(abspath=lambda path: path)
 
     mathutils = sys.modules.get("mathutils")
     if mathutils is None:
@@ -1918,6 +1919,53 @@ class PackageOpsTests(unittest.TestCase):
                 )
             finally:
                 self.bpy.data.filepath = ""
+
+    def _appended(self, blend_file: Path, relative: str, **props: object) -> tuple[FakeObject, types.SimpleNamespace]:
+        """A package root and the item that Blender's import event gives for it."""
+        package_root = FakeObject(
+            "StarBreaker DRAK Clipper",
+            **{"starbreaker_package_root": True, "starbreaker_scene_path": relative, "starbreaker_export_root": "", **props},
+        )
+        package_root.library = None
+        item = types.SimpleNamespace(
+            id_type="OBJECT", id=package_root, source_library=types.SimpleNamespace(filepath=str(blend_file)))
+        return package_root, item
+
+    def test_append_records_the_export_of_each_ship(self) -> None:
+        # WOR-4080: the exporter leaves the export root empty; after an append only the event knows the file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
+            old_scene, own_scene, relative = self._two_exports_with_same_package(root)
+            first, first_item = self._appended(old_scene.with_suffix(".blend"), relative)
+            second, second_item = self._appended(own_scene.with_suffix(".blend"), relative)
+            mesh = types.SimpleNamespace(id_type="MESH", id=object(), source_library=first_item.source_library)
+            failed = types.SimpleNamespace(id_type="OBJECT", id=None, source_library=None)
+            recorded = self.package_ops.record_export_roots_of_import([mesh, failed, first_item, second_item])
+            self.assertEqual(recorded, 2)
+            # In a new file, and in the scene.blend of the first export: the second ship keeps its own export.
+            for opened in ("", str(old_scene.with_suffix(".blend"))):
+                self.bpy.data.filepath = opened
+                try:
+                    self.assertEqual(self.package_ops.resolve_package_scene_path(first), old_scene)
+                    self.assertEqual(self.package_ops.resolve_package_scene_path(second), own_scene)
+                finally:
+                    self.bpy.data.filepath = ""
+
+    def test_append_keeps_a_recorded_export_and_guesses_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
+            old_scene, own_scene, relative = self._two_exports_with_same_package(root)
+            kept, kept_item = self._appended(
+                old_scene.with_suffix(".blend"), relative, starbreaker_export_root=str(root / "own_export"))
+            stray, stray_item = self._appended(root / "compare" / "clipper_compare.blend", relative)
+            linked, linked_item = self._appended(own_scene.with_suffix(".blend"), relative)
+            linked.library = linked_item.source_library  # a link: Blender does not save a change to it
+            self.assertEqual(
+                self.package_ops.record_export_roots_of_import([kept_item, stray_item, linked_item]), 0)
+            self.assertEqual(self.package_ops.resolve_package_scene_path(kept), own_scene)
+            self.assertEqual(linked["starbreaker_export_root"], "")
+            with self.assertRaisesRegex(RuntimeError, "export"):  # no search in parent folders (WOR-1338)
+                self.package_ops.resolve_package_scene_path(stray)
 
     def test_apply_paint_to_package_root_restores_base_sidecar_when_leaving_variant(self) -> None:
         @contextmanager

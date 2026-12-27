@@ -53,6 +53,9 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - `save_pre` handlers get the target path as first argument; `bpy.data.filepath` is still the
   old path. A package `.blend` saved out of its package folder records `starbreaker_export_root`
   there; an unanchored relative scene path outside its package folder is refused (WOR-1338).
+- An append (menu, drag, `libraries.load`) runs `blend_import_post` with the source file of each item,
+  also of an object that came in as part of a collection. The add-on records `starbreaker_export_root` there
+  (WOR-4080). A script that appends before the add-on is registered gets no record.
 - VIEW_3D `Region.active_panel_category` is read-only (`AttributeError`) while the sidebar has
   not drawn yet: it reads `UNSUPPORTED` (Blender 5.3.1, WOR-1480). Set it only after the first
   draw; the load-post path retries from a short deferred timer.
