@@ -11,10 +11,13 @@
 //! The pass starts from the linked mesh. In a paint that gives the object another decal host split it starts from the mesh
 //! of that split (`paint_splits.rs`), whose added slots count as slots of the pass.
 
+mod kept_paints;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+use kept_paints::KeptPaints;
 use rayon::prelude::*;
 use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::dna::layout;
@@ -117,7 +120,7 @@ struct PaintInput {
 struct Done {
     runs: Vec<(PaintInput, Arc<Answer>)>,
     /// What the next run can take from them.
-    kept: relief_hosts::Kept,
+    kept: KeptPaints,
     timing: relief_hosts::RunTiming,
 }
 
@@ -229,6 +232,7 @@ impl SceneMaterials {
             }
         }
         log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.runs.len());
+        drop(done);
         Ok(ForeignHosts {
             objects: drawn,
             instances: shown,
@@ -269,9 +273,6 @@ impl SceneMaterials {
                 answer
             }
             None => {
-                if done.runs.last().is_some_and(|(last, _)| last.meshes != input.meshes) {
-                    done.kept = relief_hosts::Kept::default(); // it is for other meshes
-                }
                 for (object, slots) in objects.iter_mut().zip(&input.slots) {
                     object.slots.clone_from(slots);
                 }
@@ -279,15 +280,15 @@ impl SceneMaterials {
                     (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
                 }
                 let prepare = start.elapsed();
-                let answer = relief_hosts::find_foreign_hosts_timed(&relief_hosts::Scene {
+                let answer = done.kept.solve(&input.meshes, &relief_hosts::Scene {
                     objects,
                     materials: &input.materials,
                     refused: &input.refused,
                     alpha_map: &|number| maps.read(number),
                     layers: &LAYERS,
-                }, &mut done.kept, &mut done.timing)?;
+                }, &mut done.timing)?;
                 maps.error()?;
-                // The last solver input is the baseline of the cut cache, even after a whole-answer hit.
+                // Compare diagnostics with the last solver run, even after a whole-answer hit.
                 let changes = done.runs.last().map(|(last, _)| {
                     relief_hosts::changed_objects(&last.meshes, &input.meshes)
                 });
