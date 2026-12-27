@@ -59,7 +59,7 @@ def quad(material: object, u0: float, u1: float, size: float = 1.0) -> types.Sim
         loops=Items(4), calc_loop_triangles=lambda: None,
         uv_layers=[types.SimpleNamespace(active_render=True, uv=Items(4, vector=uv))],
         loop_triangles=Items(2, loops=np.array([0, 1, 2, 0, 2, 3]), material_index=np.zeros(2, int), area=np.full(2, size / 2)))
-    return types.SimpleNamespace(type="MESH", data=mesh, material_slots=[types.SimpleNamespace(material=material)])
+    return types.SimpleNamespace(type="MESH", data=mesh, material_slots=[types.SimpleNamespace(material=material)], get={}.get)
 
 
 class EmissionEvennessTests(unittest.TestCase):
