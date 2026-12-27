@@ -9,6 +9,7 @@
 //! - [`PaintSplits::find`]: the splits. A paint that is the same for the split as the own one has none.
 //! - [`PaintSplits::make_meshes`]: their meshes, as the mesh files have them.
 //! - [`PaintSplits::of_object`]: the mesh of an object in each paint.
+//! - [`log_paint`]: the log line of a paint that has a split of its own.
 //! - [`Start`]: such a mesh with the slots of the object: the relief pass over other objects starts from it.
 
 use std::collections::{HashMap, HashSet};
@@ -178,6 +179,12 @@ impl PaintSplits {
         let of_paints: Vec<_> = std::iter::once(None).chain(paints.map(mesh)).collect();
         of_paints.iter().any(Option::is_some).then_some(of_paints)
     }
+}
+
+/// One line for a paint in which `objects` objects have a decal host split of their own. The compare of the fleet reads it, to
+/// find the ships that this module changes.
+pub(super) fn log_paint(id: &str, objects: usize) {
+    log::info!("[blend] paint {id} has its own relief decal split: {objects} objects");
 }
 
 /// The mesh with the arrays apart, as `foreign_hosts.rs` reads the mesh files.

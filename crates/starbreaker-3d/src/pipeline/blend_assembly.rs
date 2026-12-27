@@ -5137,6 +5137,7 @@ fn create_scene_blend_and_materials(
         let count = paints.len();
         let made = found.and_then(|found| {
             let meshes = scene_materials.make_foreign_meshes(&mut ptrs, mesh_instances_input, &found, count)?;
+            paint_table.log_splits(&found);
             Ok((found, meshes))
         });
         match made {

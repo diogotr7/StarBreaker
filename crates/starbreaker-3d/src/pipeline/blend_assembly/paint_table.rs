@@ -25,11 +25,12 @@ use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_nodes::to_python_json;
 
+use super::foreign_hosts::ForeignHosts;
 use super::foreign_meshes::ObjectMeshes;
 use super::material_registry::MaterialRegistry;
 use super::package_files::{text, Package};
 use super::paint_lifts::{self, PaintLifts};
-use super::paint_splits::PaintSplits;
+use super::paint_splits::{self, PaintSplits};
 use super::raised_sheets::SheetSlots;
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
@@ -305,6 +306,13 @@ impl PaintTable {
             Some((index, splits.of_object(instance, place, self.paints.iter().skip(1).map(|paint| &*paint.id))?))
         };
         instances.iter().enumerate().filter_map(of_object).collect()
+    }
+
+    /// Log the paints in which an object starts the relief pass from a split of its own.
+    pub(super) fn log_splits(&self, found: &ForeignHosts) {
+        for (paint, answer) in self.paints.iter().zip(&found.paints).filter(|(_, answer)| !answer.starts.is_empty()) {
+            paint_splits::log_paint(&paint.id, answer.starts.len());
+        }
     }
 
     pub(super) fn lifts(&self) -> &HashMap<usize, Vec<i32>> {
