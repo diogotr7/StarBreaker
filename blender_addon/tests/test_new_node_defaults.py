@@ -4,6 +4,7 @@ The exporter writes the values of Blender 5.1. ``fake_nodes`` gives a new node t
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import unittest
@@ -39,6 +40,16 @@ class NewNodeDefaultsTests(unittest.TestCase):
         self.assertEqual(node_utils.MIX_FACTOR_DEFAULT, default("ShaderNodeMix", "Factor_Float"))
         self.assertAlmostEqual(
             node_utils.SUBSURFACE_SCALE_DEFAULT, default("ShaderNodeBsdfPrincipled", "Subsurface Scale"), places=6)
+
+    def test_the_catalogue_has_each_node_type_that_the_code_names(self) -> None:
+        """The dump script makes a node of each: a name that is no type stops it (WOR-4113)."""
+        # Only this function and its pattern: the script itself loads in Blender only.
+        script = ast.parse((ADDON_ROOT / "scripts" / "dump_node_data.py").read_text(encoding="utf-8"))
+        script.body = [item for item in script.body if getattr(item, "name", None) == "used_node_types"
+                       or isinstance(item, ast.Assign) and getattr(item.targets[0], "id", None) == "_NODE_TYPE"]
+        names = {"ast": ast, "re": re, "ADDON_ROOT": ADDON_ROOT}
+        exec(compile(script, "dump_node_data.py", "exec"), names)
+        self.assertEqual(names["used_node_types"](), sorted(json.loads(CATALOGUE.read_text(encoding="utf-8"))["nodes"]))
 
     def test_a_group_has_the_unused_values_of_blender_5_1(self) -> None:
         mixes = principled = 0

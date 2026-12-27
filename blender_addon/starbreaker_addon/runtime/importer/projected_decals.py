@@ -435,7 +435,7 @@ def _drawing_nodes(tree: Any) -> set[str]:
     for link in tree.links:
         after.setdefault(link.from_node.name, []).append(link.to_node.name)
     todo = [node.name for node in tree.nodes
-            if node.bl_idname.startswith("ShaderNodeOutput") or any(socket.type == "SHADER" for socket in node.outputs)]
+            if "NodeOutput" in node.bl_idname or any(socket.type == "SHADER" for socket in node.outputs)]
     draws = set(todo)
     while todo:
         new = set(after.get(todo.pop(), ())) - draws
