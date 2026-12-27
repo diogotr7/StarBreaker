@@ -1263,7 +1263,8 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   material layout ID before the LOD suffix. The ID covers the full source
   material path, the ordered authored slots, hidden-face policy, and
   decal and host-cut inputs, with the palette decal textures of the ship where
-  the split reads them (WOR-3692). A library for an interior placement also has
+  the split reads them (WOR-3692), and with the lift rules of the other paints where one
+  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A library for an interior placement also has
   its own identity because its mesh is written in a different space.
   Consume the exact `mesh_asset` in the scene manifest. CHF character
   outfit paths follow the separate character catalogue contract. Run a

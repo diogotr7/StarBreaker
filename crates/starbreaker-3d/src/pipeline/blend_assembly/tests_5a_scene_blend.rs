@@ -2451,7 +2451,7 @@ fn scene_blend_makes_duplicate_light_id_names_unique() {
 }
 
 /// Helper to create a minimal DecomposedInput for testing
-fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput {
+pub(super) fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput {
     let root_mesh = Mesh {
         positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         indices: vec![0, 1, 2],

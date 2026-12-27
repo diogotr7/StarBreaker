@@ -7,6 +7,8 @@
 //!
 //! - [`PaintLifts::find`]: the groups of the meshes. A paint whose materials lift as the own ones do has none.
 //! - [`PaintLifts::of_object`]: the number of each paint for one object.
+//! - [`rules_by_asset`]: what the paints add to the name of a mesh file (`decomposed::native_layout`), so that ships with
+//!   other paints do not share its groups (WOR-4052).
 //! - [`decal_vertex_groups`]: the decal group of a mesh with these materials, for the own paint too.
 //!
 //! A part with no decal in a paint keeps what the own paint gives it.
@@ -84,8 +86,8 @@ pub(super) struct PaintLifts {
 }
 
 /// All of a material that decides which of its faces go up, and how far.
-#[derive(PartialEq)]
-struct LiftRule {
+#[derive(PartialEq, serde::Serialize)]
+pub(crate) struct LiftRule {
     is_decal: bool,
     is_plain: bool,
     is_sheet: bool,
@@ -101,6 +103,37 @@ impl LiftRule {
             layer: layer(sub),
         }
     }
+
+    fn all(materials: &MtlFile) -> Vec<Self> {
+        materials.materials.iter().map(Self::of).collect()
+    }
+}
+
+/// The rules of each paint that needs a group, in the order of the paints and each one once: with the mesh and its own
+/// materials, they decide the groups of [`PaintLifts::find`] and their numbers.
+pub(crate) type PaintRules = Vec<Vec<LiftRule>>;
+
+/// The rules for each mesh asset that has some. `hull`, `assets`: the mesh asset of the hull and of each child.
+pub(crate) fn rules_by_asset(input: &DecomposedInput, hull: &str, assets: &[String]) -> HashMap<String, PaintRules> {
+    let mut found: HashMap<String, PaintRules> = HashMap::new();
+    for Worn { asset, place, materials, .. } in worn(input, hull, assets) {
+        let (mesh, own) = match usize::try_from(place) {
+            Ok(child) => (&input.children[child].mesh, input.children[child].materials.as_ref()),
+            Err(_) => (&input.root_mesh, input.root_materials.as_ref()),
+        };
+        let Some(own) = own else { continue };
+        let rules = LiftRule::all(&in_paint(mesh, own, materials));
+        // Without a decal on the mesh the paint gets no group (`add_group`).
+        let has_decal = mesh.submeshes.iter().any(|submesh| rules.get(submesh.material_id as usize).is_some_and(|rule| rule.is_decal));
+        if !has_decal || rules == LiftRule::all(own) {
+            continue;
+        }
+        let known = found.entry(asset.to_string()).or_default();
+        if !known.contains(&rules) {
+            known.push(rules);
+        }
+    }
+    found
 }
 
 impl PaintLifts {
@@ -111,10 +144,9 @@ impl PaintLifts {
         let mut done: HashMap<&str, Vec<(Vec<LiftRule>, Option<i32>)>> = HashMap::new();
         for Worn { asset, place, paint, materials } in worn {
             let Some((entry, own)) = meshes.get(*asset).and_then(|entry| Some((entry, entry.materials.as_ref()?))) else { continue };
-            let rules = |materials: &MtlFile| materials.materials.iter().map(LiftRule::of).collect::<Vec<_>>();
             let painted = in_paint(&entry.mesh, own, materials);
-            let known = done.entry(*asset).or_insert_with(|| vec![(rules(own), None)]);
-            let rules = rules(&painted);
+            let known = done.entry(*asset).or_insert_with(|| vec![(LiftRule::all(own), None)]);
+            let rules = LiftRule::all(&painted);
             let number = match known.iter().find(|(other, _)| *other == rules) {
                 Some((_, number)) => *number,
                 None => {

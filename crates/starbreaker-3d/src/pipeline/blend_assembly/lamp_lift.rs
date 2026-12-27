@@ -37,7 +37,7 @@ use crate::types::Mesh;
 /// decal, because the game draws it after them.
 pub(super) const LAMP_SHEET: usize = usize::MAX;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
 pub(super) enum Layer {
     /// A light that blends.
     Lamp,

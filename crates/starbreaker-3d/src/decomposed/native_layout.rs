@@ -1,14 +1,15 @@
 //! Versioned material layout component of a native mesh library path.
 //! The key describes authored slots before hidden-face filtering or slot compaction.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use sha2::{Digest, Sha256};
 use starbreaker_p4k::MappedP4k;
 
-use super::{material_source_path, mesh_asset_relative_path, normalize_source_path};
+use super::{material_source_path, DecomposedInput, mesh_asset_relative_path, normalize_source_path};
 use crate::mtl::MtlFile;
 use crate::pipeline::{ExportFormat, ExportOptions};
+use crate::pipeline::blend_assembly::paint_lifts::{rules_by_asset, PaintRules};
 use crate::pipeline::blend_assembly::{decal_host::HOST_CUT_VALUE, identify_decal_material_flags};
 
 /// Shared naming for the manifest writer and the native mesh payload map.
@@ -17,6 +18,8 @@ pub(crate) struct MeshAssetNaming<'a> {
     opts: &'a ExportOptions,
     paint_drawn: &'a crate::paint_drawn::PaintDrawnIds,
     palette_art: &'a crate::paint_art::PaletteArt,
+    /// The path without the paints, in lower case -> the paints that need decal groups of their own in the file.
+    paint_rules: HashMap<String, PaintRules>,
     pub(super) versioned: bool,
 }
 
@@ -26,12 +29,23 @@ impl<'a> MeshAssetNaming<'a> {
         opts: &'a ExportOptions,
         paint_drawn: &'a crate::paint_drawn::PaintDrawnIds,
         palette_art: &'a crate::paint_art::PaletteArt,
-        assembly_kind: Option<&str>,
+        input: &DecomposedInput,
     ) -> Self {
         // The CHF character catalogue predicts outfit paths before it loads a
         // rig or resolves its customized materials.
-        let versioned = opts.format == ExportFormat::Blend && assembly_kind != Some("character");
-        Self { p4k, opts, paint_drawn, palette_art, versioned }
+        let versioned = opts.format == ExportFormat::Blend && input.assembly_kind.as_deref() != Some("character");
+        let mut naming = Self { p4k, opts, paint_drawn, palette_art, paint_rules: HashMap::new(), versioned };
+        if versioned && !input.paint_variants.is_empty() {
+            let hull = naming.path(
+                &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
+            );
+            let parts = input.children.iter().map(|child| {
+                naming.path(&child.geometry_path, &child.entity_name, &child.material_path, child.materials.as_ref(), false)
+                    .to_ascii_lowercase()
+            });
+            naming.paint_rules = rules_by_asset(input, &hull.to_ascii_lowercase(), &parts.collect::<Vec<_>>());
+        }
+        naming
     }
 
     pub(crate) fn path(
@@ -55,7 +69,7 @@ impl<'a> MeshAssetNaming<'a> {
         } else {
             String::new()
         };
-        let suffix = suffix(
+        let path = |paint_rules: Option<&PaintRules>| asset_path(&base, &suffix(
             &material_path,
             materials,
             self.opts.include_nodraw,
@@ -64,12 +78,14 @@ impl<'a> MeshAssetNaming<'a> {
             // An interior placement keeps its whole card as paint (`blend_assembly`).
             self.palette_art.for_materials(materials).filter(|_| !interior),
             interior,
-        );
-        asset_path(&base, &suffix)
+            paint_rules,
+        ));
+        let plain = path(None);
+        self.paint_rules.get(&plain.to_ascii_lowercase()).map_or(plain, |rules| path(Some(rules)))
     }
 }
 
-fn suffix(
+pub(crate) fn suffix(
     material_path: &str,
     materials: Option<&MtlFile>,
     include_nodraw: bool,
@@ -77,6 +93,7 @@ fn suffix(
     paint_drawn: &BTreeSet<u32>,
     palette_pictures: Option<&BTreeSet<String>>,
     interior: bool,
+    paint_rules: Option<&PaintRules>,
 ) -> String {
     let layout = materials.map(|materials| {
         materials.materials.iter().enumerate().map(|(id, material)| {
@@ -103,6 +120,10 @@ fn suffix(
     if let Some(pictures) = palette_pictures {
         key.extend(serde_json::to_vec(pictures).expect("a set of strings"));
     }
+    // The groups of the other paints, and their numbers (WOR-4052).
+    if let Some(rules) = paint_rules {
+        key.extend(serde_json::to_vec(rules).expect("strings and booleans"));
+    }
     let digest = Sha256::digest(key);
     let short_digest = crate::export_stamp::hex(&digest[..crate::NATIVE_LAYOUT_DIGITS / 2]);
     format!("{}{short_digest}", crate::NATIVE_LAYOUT_MARKER)
@@ -123,7 +144,7 @@ mod tests {
     fn the_palette_pictures_are_a_part_of_the_name() {
         let name = |pictures: Option<&[&str]>| {
             let pictures = pictures.map(|paths| paths.iter().map(|path| path.to_string()).collect::<BTreeSet<_>>());
-            suffix("data/a.mtl", None, false, false, &BTreeSet::new(), pictures.as_ref(), false)
+            suffix("data/a.mtl", None, false, false, &BTreeSet::new(), pictures.as_ref(), false, None)
         };
         assert_eq!(name(Some(&["a.tif"])), name(Some(&["a.tif"])));
         let names = [None, Some(&[][..]), Some(&["a.tif"][..]), Some(&["b.tif"][..])].map(name);

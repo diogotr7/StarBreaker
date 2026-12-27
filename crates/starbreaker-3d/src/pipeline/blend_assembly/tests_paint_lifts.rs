@@ -6,14 +6,16 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{i32_at, ptr_at, BlendFile};
 
-use super::paint_lifts::{PaintLifts, Worn, NO_LIFT, PROPERTY};
+use super::paint_lifts::{rules_by_asset, PaintLifts, Worn, NO_LIFT, PROPERTY};
 use super::paint_table::HULL as HULL_PLACE;
+use super::tests_5a_scene_blend::create_test_input;
 use super::tests_decal_host::mtl;
 use super::tests_decal_sheets::{quads, square};
 use super::tests_paint_table::Properties;
 use super::tests_projected_decals::{object, projector, room_lifted, HULL};
 use super::tests_scene_materials::{file, record};
 use super::*;
+use crate::mtl::{PaintVariant, PartPaint};
 
 const PAINT: (&str, &str) = ("HardSurface", "");
 const DECAL: (&str, &str) = ("Illum", "%DECAL");
@@ -95,6 +97,45 @@ fn a_submesh_takes_the_material_of_its_number_in_the_file() {
     let mut groups = HashMap::new();
     lifts.add_to(&mut groups);
     assert_eq!(groups["hull"][0].vertex_indices, [8, 9, 10, 11]);
+}
+
+/// The end of the name of a mesh file: that of a hull, or of the only part of a ship, with these paints.
+fn file_name(part: bool, own: Submaterials, paints: &[Submaterials]) -> String {
+    let mut input = create_test_input("ship", 1);
+    let mesh = hull(own).remove("hull").unwrap().mesh;
+    if part {
+        (input.children[0].mesh, input.children[0].materials) = (mesh, mtl(own));
+    } else {
+        (input.root_mesh, input.root_materials) = (mesh, mtl(own));
+    }
+    input.paint_variants = paints.iter().enumerate().map(|(number, paint)| {
+        let part_paint = || PartPaint { child: 0, material_path: String::new(), materials: mtl(paint), palette: None };
+        PaintVariant {
+            subgeometry_tag: String::new(), palette_id: Some(number.to_string()), palette: None, display_name: None,
+            material_path: None, materials: mtl(paint).filter(|_| !part), parts: part.then(part_paint).into_iter().collect(),
+            is_equipped: false,
+        }
+    }).collect();
+    let rules = rules_by_asset(&input, "hull", &["part".to_string()]);
+    let rules = rules.get(if part { "part" } else { "hull" });
+    crate::decomposed::native_layout_suffix("a.mtl", mtl(own).as_ref(), false, false, &Default::default(), None, false, rules)
+}
+
+/// Two ships can share a mesh and its own material and not the paints: the groups of one must not be in the file of the other (WOR-4052).
+#[test]
+fn paints_that_give_other_groups_give_another_file() {
+    let own: Submaterials = &[PAINT, TEXT, PAINT];
+    let (one, two): (Submaterials, Submaterials) = (&[PAINT, TEXT, PLAIN], &[PAINT, PLAIN, PAINT]);
+    let no_decal: Submaterials = &[PAINT, NODRAW, PAINT];
+    for part in [false, true] {
+        let name = |paints: &[Submaterials]| file_name(part, own, paints);
+        // The number of a group follows the order of the paints.
+        let names = [name(&[]), name(&[one]), name(&[two]), name(&[one, two]), name(&[two, one])];
+        assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len(), "{names:?}");
+        // A paint that adds no group changes no name.
+        assert_eq!(name(&[own, no_decal]), names[0]);
+        assert_eq!(name(&[no_decal, one, own, one]), names[1]);
+    }
 }
 
 /// A node of the asset with the own decals only has no group of the paint, and so keeps the own one.

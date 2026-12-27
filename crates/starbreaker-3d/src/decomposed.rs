@@ -3,6 +3,8 @@
 //! Scene metadata also preserves authored projectors with explicit composition refusals.
 mod native_layout;
 pub(crate) use native_layout::MeshAssetNaming;
+#[cfg(test)]
+pub(crate) use native_layout::suffix as native_layout_suffix;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -1318,7 +1320,7 @@ pub(crate) fn write_decomposed_export(
     let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
         crate::pipeline::resolve_tint_palette_path(db, path)
     });
-    let mesh_naming = MeshAssetNaming::new(p4k, opts, &paint_drawn, &palette_art, input.assembly_kind.as_deref());
+    let mesh_naming = MeshAssetNaming::new(p4k, opts, &paint_drawn, &palette_art, &input);
     let (root_sidecar_materials, root_sidecar_original_indices) = sidecar_material_view(
         input.root_materials.as_ref(),
         opts.include_nodraw,

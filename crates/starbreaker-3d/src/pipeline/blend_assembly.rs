@@ -1115,7 +1115,7 @@ pub fn write_decomposed_export_blend(
         crate::pipeline::resolve_tint_palette_path(db, path)
     });
     let mesh_naming = crate::decomposed::MeshAssetNaming::new(
-        p4k, opts, &paint_drawn, &palette_art, input.assembly_kind.as_deref(),
+        p4k, opts, &paint_drawn, &palette_art, &input,
     );
     let root_mesh_asset = mesh_naming.path(
         &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
@@ -5758,7 +5758,7 @@ mod mesh_shape;
 mod package_files;
 mod choice_table;
 mod material_registry;
-mod paint_lifts;
+pub(crate) mod paint_lifts;
 mod paint_table;
 mod relief_facts;
 mod relief_hosts;
