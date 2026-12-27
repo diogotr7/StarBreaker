@@ -125,7 +125,7 @@ fn run_render(
             if prefix.is_empty() { None } else { Some(prefix) }
         });
 
-    let loc_data = starbreaker_3d::ui_pipeline::UiLocData::load(&p4k);
+    let export_data = starbreaker_3d::ui_pipeline::UiExportData::load(&db, &p4k);
     // Replay derives the same per-ship UI values the export pipeline feeds
     // (power pools → pip stacks, temps) from the scene's root entity, so a
     // re-render matches the exported PNGs.
@@ -152,7 +152,16 @@ fn run_render(
             continue;
         }
 
-        match starbreaker_3d::ui_pipeline::render_ui_binding_png(&binding, &db, &p4k, texture_mip, manufacturer_id.as_deref(), &loc_data, &ship_data, None, root_entity_name.as_deref()) {
+        match starbreaker_3d::ui_pipeline::render_ui_binding_png(
+            binding,
+            &p4k,
+            texture_mip,
+            manufacturer_id.as_deref(),
+            &export_data,
+            &ship_data,
+            None,
+            root_entity_name.as_deref(),
+        ) {
             Ok(png_bytes) => {
                 let file_name = png_name_for_binding(binding, texture_mip);
                 let dest = out_dir.join(&file_name);
@@ -161,11 +170,10 @@ fn run_render(
                 if let Some(dump_ir_dir) = dump_ir_dir {
                     let ir_json = starbreaker_3d::ui_pipeline::compile_ui_binding_ir_json(
                         binding,
-                        &db,
                         &p4k,
                         texture_mip,
                         manufacturer_id.as_deref(),
-                        &loc_data,
+                        &export_data,
                         &ship_data,
                     )
                     .map_err(CliError::MissingRequirement)?;

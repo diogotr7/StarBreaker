@@ -1211,7 +1211,7 @@ pub(crate) fn write_decomposed_export(
     let ui_ship_data = crate::ui_pipeline::UiShipData::derive(db, &input.entity_name);
     // Localization (`global.ini`) is multi-MB and expensive to parse.  Load it
     // exactly once per export and share a reference with every UI binding render
-    // — this is the documented contract of `UiLocData::load`.  Previously it was
+    // — this is the documented contract of `UiExportData::load`.  Previously it was
     // reloaded inside every child / interior-placement binding group, which on a
     // capital ship (hundreds of UI-bearing entities) dominated export time.
     // Skip the load entirely when no binding needs it, preserving the fast path
@@ -1226,21 +1226,21 @@ pub(crate) fn write_decomposed_export(
                 .iter()
                 .any(|placement| !placement.ui_bindings.is_empty())
         });
-    let ui_loc_data = any_ui_bindings.then(|| crate::ui_pipeline::UiLocData::load(p4k));
+    let ui_export_data = any_ui_bindings.then(|| crate::ui_pipeline::UiExportData::load(db, p4k));
     // The default-value registry feeding every UI binding render is a pure
     // function of the localization map and the ship's derived values, both
     // constant across the export — build it once and share it by reference,
     // instead of rebuilding (clone + re-merge the localization map) per render.
-    let ui_defaults_registry = ui_loc_data
+    let ui_defaults_registry = ui_export_data
         .as_ref()
-        .map(|loc_data| crate::ui_pipeline::build_default_registry(loc_data, &ui_ship_data));
+        .map(|export_data| crate::ui_pipeline::build_default_registry(export_data, &ui_ship_data));
     // Pre-render each distinct UI screen once (hundreds of placements/children
     // re-use a small set of screens). Built before the child/interior loops so
     // both consume the same cache; the loops then look up renders instead of
     // rendering. See `prerender_ui_bindings`.
     let ui_render_cache: UiRenderCache =
-        match (ui_loc_data.as_ref(), ui_defaults_registry.as_ref()) {
-            (Some(loc_data), Some(defaults_registry)) => {
+        match (ui_export_data.as_ref(), ui_defaults_registry.as_ref()) {
+            (Some(export_data), Some(defaults_registry)) => {
                 let render_start = Instant::now();
                 let mut all_bindings: Vec<&UiBinding> = Vec::new();
                 for child in &input.children {
@@ -1253,12 +1253,11 @@ pub(crate) fn write_decomposed_export(
                 }
                 let cache = prerender_ui_bindings(
                     &all_bindings,
-                    db,
                     p4k,
                     opts.texture_mip,
                     &input.entity_name,
                     root_manufacturer_id.as_deref(),
-                    loc_data,
+                    export_data,
                     defaults_registry,
                     &ui_ship_data,
                 );
@@ -1547,9 +1546,9 @@ pub(crate) fn write_decomposed_export(
     if !child_ui_jobs.is_empty() {
         // Localization is shared by reference; the caller loaded it because at
         // least one binding (these) exists, so it is always `Some` here.
-        let loc_data = ui_loc_data
+        let export_data = ui_export_data
             .as_ref()
-            .expect("UiLocData must be loaded when UI bindings are present");
+            .expect("UiExportData must be loaded when UI bindings are present");
         let defaults_registry = ui_defaults_registry
             .as_ref()
             .expect("default registry must be built when UI bindings are present");
@@ -1558,14 +1557,13 @@ pub(crate) fn write_decomposed_export(
             .map(|(child_index, binding)| {
                 let (binding, file_record) = generated_ui_binding_record(
                     binding,
-                    db,
                     p4k,
                     opts.texture_mip,
                     &input.entity_name,
                     &input.geometry_path,
                     &scene_manifest_path,
                     root_manufacturer_id.as_deref(),
-                    loc_data,
+                    export_data,
                     defaults_registry,
                     &ui_ship_data,
                     &ui_render_cache,
@@ -1821,14 +1819,13 @@ pub(crate) fn write_decomposed_export(
                         [placement_index];
                     let records = generate_ui_binding_records_detached(
                         &placement.ui_bindings,
-                        db,
                         p4k,
                         opts.texture_mip,
                         &input.entity_name,
                         &input.geometry_path,
                         &scene_manifest_path,
                         root_manufacturer_id.as_deref(),
-                        ui_loc_data.as_ref(),
+                        ui_export_data.as_ref(),
                         ui_defaults_registry.as_ref(),
                         &ui_ship_data,
                         &ui_render_cache,
@@ -3824,14 +3821,13 @@ fn generated_ui_texture_for_binding(
 
 fn generated_ui_binding_record(
     binding: &UiBinding,
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_entity_name: &str,
     root_geometry_path: &str,
     scene_manifest_path: &str,
     root_manufacturer_id: Option<&str>,
-    loc_data: &crate::ui_pipeline::UiLocData,
+    export_data: &crate::ui_pipeline::UiExportData<'_>,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
     render_cache: &UiRenderCache,
@@ -3843,11 +3839,10 @@ fn generated_ui_binding_record(
         Some(result) => result.clone(),
         None => crate::ui_pipeline::render_ui_binding_png(
             &binding,
-            db,
             p4k,
             texture_mip,
             root_manufacturer_id,
-            loc_data,
+            export_data,
             ship_data,
             Some(defaults_registry),
             Some(root_entity_name),
@@ -3958,14 +3953,13 @@ fn generated_ui_binding_record(
 
 fn generate_ui_binding_records_detached(
     bindings: &[UiBinding],
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_entity_name: &str,
     root_geometry_path: &str,
     scene_manifest_path: &str,
     root_manufacturer_id: Option<&str>,
-    loc_data: Option<&crate::ui_pipeline::UiLocData>,
+    export_data: Option<&crate::ui_pipeline::UiExportData<'_>>,
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     ship_data: &crate::ui_pipeline::UiShipData,
     render_cache: &UiRenderCache,
@@ -3979,8 +3973,8 @@ fn generate_ui_binding_records_detached(
     // default registry derived from it once too; both are shared by reference
     // across every binding render here.  The caller builds them whenever any
     // binding exists, so they are always `Some` here.
-    let loc_data = loc_data
-        .expect("UiLocData must be loaded by the caller when UI bindings are present");
+    let export_data = export_data
+        .expect("UiExportData must be loaded by the caller when UI bindings are present");
     let defaults_registry = defaults_registry
         .expect("default registry must be built by the caller when UI bindings are present");
     let mut generated = bindings
@@ -3989,14 +3983,13 @@ fn generate_ui_binding_records_detached(
         .map(|(idx, binding)| {
             let (binding, file_record) = generated_ui_binding_record(
                 binding,
-                db,
                 p4k,
                 texture_mip,
                 root_entity_name,
                 root_geometry_path,
                 scene_manifest_path,
                 root_manufacturer_id,
-                loc_data,
+                export_data,
                 defaults_registry,
                 ship_data,
                 render_cache,
@@ -5925,12 +5918,11 @@ fn ui_brand_split_names(bindings: &[&UiBinding]) -> HashSet<String> {
 /// each binding's own export path and provenance.
 fn prerender_ui_bindings(
     bindings: &[&UiBinding],
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_entity_name: &str,
     root_manufacturer_id: Option<&str>,
-    loc_data: &crate::ui_pipeline::UiLocData,
+    export_data: &crate::ui_pipeline::UiExportData<'_>,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
 ) -> UiRenderCache {
@@ -5944,11 +5936,10 @@ fn prerender_ui_bindings(
         .map(|(key, binding)| {
             let result = crate::ui_pipeline::render_ui_binding_png(
                 binding,
-                db,
                 p4k,
                 texture_mip,
                 root_manufacturer_id,
-                loc_data,
+                export_data,
                 ship_data,
                 Some(defaults_registry),
                 Some(root_entity_name),

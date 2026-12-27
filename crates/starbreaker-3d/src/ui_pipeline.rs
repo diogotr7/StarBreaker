@@ -2,11 +2,12 @@
 //!
 //! Sub-modules: `canvas_fetcher` — [`CanvasFetcher`] with O(1) name index (B2b);
 //! `p4k_fetchers` — P4K-backed [`SwfFetcher`] and [`AssetFetcher`]; `style_fetcher` —
-//! manufacturer style resolution. Exposes [`render_ui_binding_png`] and
-//! [`UiLocData`] as the call-sites for `decomposed.rs`.
+//! manufacturer style resolution. [`render_ui_binding_png`] and
+//! [`compile_ui_binding_ir_json`] borrow [`UiExportData`] across bindings.
 
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
@@ -21,7 +22,7 @@ mod p4k_fetchers;
 pub(crate) mod screen_aspect;
 mod ship_values;
 mod style_fetcher;
-use canvas_fetcher::DatacoreCanvasFetcher;
+use canvas_fetcher::{CanvasNameIndex, DatacoreCanvasFetcher};
 use hologram_fetcher::P4kHologramFetcher;
 use p4k_fetchers::{P4kAssetFetcher, P4kSwfFetcher};
 pub use manufacturer::{entity_brand_style, root_manufacturer_id};
@@ -49,24 +50,30 @@ pub(super) fn datacore_ui_lookup_type_names() -> &'static [&'static str] {
 // Shared per-export state (B2d)
 // ──────────────────────────────────────────────────────────────────────────────
 
-/// Localization data loaded once per export and shared across all binding renders.
-///
-/// Both fields are `Send + Sync`, so a reference can be borrowed from a `par_iter`
-/// closure without cloning the underlying data.
-pub struct UiLocData {
+/// Data shared across all screen bindings in one export or CLI replay.
+pub struct UiExportData<'a> {
+    db: &'a Database<'a>,
+    canvas_names: OnceLock<CanvasNameIndex>,
     /// Localization key→display-string map from `global.ini`.
     pub map: HashMap<String, String>,
     /// INI-backed loc fetcher, used as `Option<&dyn LocFetcher>`.
     pub ini: starbreaker_ui::bb_loc_p4k::IniLocFetcher,
 }
 
-impl UiLocData {
-    /// Load localization from the P4K once; pass to every [`render_ui_binding_png`] call.
-    pub fn load(p4k: &MappedP4k) -> Self {
+impl<'a> UiExportData<'a> {
+    /// Load localization once and prepare to index UI names on the first binding.
+    pub fn load(db: &'a Database<'a>, p4k: &MappedP4k) -> Self {
         Self {
+            db,
+            canvas_names: OnceLock::new(),
             map: crate::pipeline::load_localization_map(p4k),
             ini: starbreaker_ui::bb_loc_p4k::load_global_ini(|path| p4k.read_file(path).ok()),
         }
+    }
+
+    fn canvas_fetcher(&self) -> DatacoreCanvasFetcher<'_> {
+        let names = self.canvas_names.get_or_init(|| CanvasNameIndex::build(self.db));
+        DatacoreCanvasFetcher::new(self.db, names)
     }
 }
 
@@ -78,11 +85,11 @@ impl UiLocData {
 /// cloning and re-merging the multi-MB localization map for each of a ship's
 /// hundreds of screen renders, which dominated capital-ship export time.
 pub fn build_default_registry(
-    loc_data: &UiLocData,
+    export_data: &UiExportData<'_>,
     ship_data: &UiShipData,
 ) -> starbreaker_ui::DefaultValueRegistry {
     starbreaker_ui::DefaultValueRegistry::with_pipeline_defaults_and_derived_values(
-        Some(loc_data.map.clone()),
+        Some(export_data.map.clone()),
         ship_data.derived_values.as_ref(),
     )
 }
@@ -93,25 +100,24 @@ pub fn build_default_registry(
 
 /// Render `binding` to a PNG byte vector using live DataCore + P4K access.
 ///
-/// `loc_data` must be pre-loaded with [`UiLocData::load`] once per export and
-/// reused across bindings — loading it per-binding is wasteful but not wrong.
+/// Load [`UiExportData`] once and pass it to every binding in the export.
 ///
 /// Returns the PNG bytes on success, or a descriptive error string on failure.
 /// Callers should log the error and set `generated_image_path = None` rather
 /// than propagating.
 pub fn render_ui_binding_png(
     binding: &UiBinding,
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_manufacturer_id: Option<&str>,
-    loc_data: &UiLocData,
+    export_data: &UiExportData<'_>,
     ship_data: &UiShipData,
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     root_entity_name: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let t_ui = std::env::var("SB_UI_TIMING").ok().map(|_| std::time::Instant::now());
-    let canvas_fetcher = DatacoreCanvasFetcher::new(db);
+    let db = export_data.db;
+    let canvas_fetcher = export_data.canvas_fetcher();
     let hologram_fetcher = P4kHologramFetcher {
         p4k,
         db,
@@ -170,9 +176,9 @@ pub fn render_ui_binding_png(
         localization_map: if defaults_registry.is_some() {
             None
         } else {
-            Some(loc_data.map.clone())
+            Some(export_data.map.clone())
         },
-        loc_fetcher: Some(&loc_data.ini),
+        loc_fetcher: Some(&export_data.ini),
         derived_values: if defaults_registry.is_some() {
             None
         } else {
@@ -203,14 +209,14 @@ pub fn render_ui_binding_png(
 /// inputs as [`render_ui_binding_png`].
 pub fn compile_ui_binding_ir_json(
     binding: &UiBinding,
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_manufacturer_id: Option<&str>,
-    loc_data: &UiLocData,
+    export_data: &UiExportData<'_>,
     ship_data: &UiShipData,
 ) -> Result<String, String> {
-    let canvas_fetcher = DatacoreCanvasFetcher::new(db);
+    let db = export_data.db;
+    let canvas_fetcher = export_data.canvas_fetcher();
     let view = UiBindingView {
         canvas_guid: binding.canvas_guid.as_deref(),
         content_canvas_guid: binding.content_canvas_guid.as_deref(),
@@ -251,8 +257,8 @@ pub fn compile_ui_binding_ir_json(
         target_size,
         apply_postprocess: false,
         animation_sample_percent,
-        localization_map: Some(loc_data.map.clone()),
-        loc_fetcher: Some(&loc_data.ini),
+        localization_map: Some(export_data.map.clone()),
+        loc_fetcher: Some(&export_data.ini),
         derived_values: ship_data.derived_values.clone(),
         // IR compilation does not rasterise the hologram bitmap (the node is
         // present in the IR regardless); only the PNG render path needs it.
