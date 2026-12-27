@@ -1,17 +1,24 @@
 //! Path-aware glob matching for the archive and DataCore CLI filters.
+//! `PathGlob::new` expands brace alternatives once, and `PathGlob::matches`
+//! retries whole-path misses using `matches_parts` for standalone globstars.
 
 use std::borrow::Cow;
 
 use crate::error::{CliError, Result};
 
 /// Bound the extra work done for each candidate path after a legacy miss.
-const MAX_PATH_CHOICES: usize = 32;
+const MAX_PATH_CHOICES: usize = 1024;
 
 /// A normalized glob with additional component matching for standalone `**`.
 pub(crate) struct PathGlob {
     pattern: String,
     negated: bool,
-    choices: Vec<Vec<String>>,
+    choices: Vec<PathChoice>,
+}
+
+enum PathChoice {
+    Whole(String),
+    Recursive(Vec<String>),
 }
 
 impl PathGlob {
@@ -19,27 +26,24 @@ impl PathGlob {
         let normalized = pattern.replace('\\', "/");
         let plain = normalized.trim_start_matches('!');
         let negated = (normalized.len() - plain.len()) % 2 != 0;
-        let choices = if plain.split('/').any(|part| part == "**") {
+        let choices = if plain.contains("**") {
             path_choices(plain)?
+                .into_iter()
+                .filter_map(|choice| {
+                    if choice.split('/').any(|part| part == "**") {
+                        Some(PathChoice::Recursive(
+                            choice.split('/').map(literal_bang).collect(),
+                        ))
+                    } else if choice != plain {
+                        Some(PathChoice::Whole(literal_bang(&choice)))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
         } else {
             Vec::new()
         };
-        let choices = choices
-            .into_iter()
-            .map(|choice| {
-                choice
-                    .split('/')
-                    .map(|part| {
-                        // Only the beginning of the whole path can negate it.
-                        if part.starts_with('!') {
-                            format!(r"\{part}")
-                        } else {
-                            part.to_owned()
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
         Ok(Self {
             pattern: normalized,
             negated,
@@ -61,23 +65,31 @@ impl PathGlob {
         }
 
         let parts: Vec<_> = name.split('/').collect();
-        self.choices
-            .iter()
-            .any(|choice| matches_parts(choice, &parts))
-            != self.negated
+        self.choices.iter().any(|choice| match choice {
+            PathChoice::Whole(pattern) => glob_match::glob_match(pattern, &name),
+            PathChoice::Recursive(pattern) => matches_parts(pattern, &parts),
+        }) != self.negated
     }
 }
 
-/// Split only brace groups that span components. Leave their local counterparts
-/// to the component matcher, and bound the work before allocating each split.
+/// A bang exposed by splitting or expanding a pattern is a literal.
+fn literal_bang(pattern: &str) -> String {
+    if pattern.starts_with('!') {
+        format!(r"\{pattern}")
+    } else {
+        pattern.to_owned()
+    }
+}
+
+/// Expand complete brace groups, bounding the work before allocating each split.
 fn path_choices(pattern: &str) -> Result<Vec<String>> {
     let mut pending = vec![pattern.to_owned()];
     let mut choices = Vec::new();
     while let Some(pattern) = pending.pop() {
-        if let Some((before, alternatives, after)) = spanning_brace(&pattern) {
+        if let Some((before, alternatives, after)) = brace_group(&pattern) {
             if choices.len() + pending.len() + alternatives.len() > MAX_PATH_CHOICES {
                 return Err(CliError::InvalidInput(format!(
-                    "filter has more than {MAX_PATH_CHOICES} path alternatives from brace groups that span directories; use smaller filters"
+                    "filter containing ** expands to more than {MAX_PATH_CHOICES} brace alternatives; use smaller filters"
                 )));
             }
             pending.extend(
@@ -92,7 +104,7 @@ fn path_choices(pattern: &str) -> Result<Vec<String>> {
     Ok(choices)
 }
 
-fn spanning_brace(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
+fn brace_group(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
     let (mut depth, mut open, mut start) = (0, 0, 0);
     let mut alternatives = Vec::new();
     let mut in_class = false;
@@ -118,12 +130,8 @@ fn spanning_brace(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
                     start = at + 1;
                 }
                 '}' if depth == 1 => {
-                    if pattern[open + 1..at].contains('/') {
-                        alternatives.push(&pattern[start..at]);
-                        return Some((&pattern[..open], alternatives, &pattern[at + 1..]));
-                    }
-                    depth = 0;
-                    alternatives.clear();
+                    alternatives.push(&pattern[start..at]);
+                    return Some((&pattern[..open], alternatives, &pattern[at + 1..]));
                 }
                 '}' if depth > 1 => depth -= 1,
                 _ => {}
@@ -166,35 +174,121 @@ fn matches_parts(pattern: &[String], name: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::matches_filter;
 
     #[test]
-    fn component_braces_do_not_multiply_path_choices() {
-        let pattern = format!("**/{}", "{a,b}".repeat(30));
-        let glob = PathGlob::new(&pattern).unwrap();
-        assert_eq!(glob.choices.len(), 1);
-        assert!(glob.matches(&format!("dir/{}", "a".repeat(30))));
+    fn brace_globstars_match_on_either_side_of_negation() {
+        let cases = [
+            (
+                "{**/*_x,other/path}",
+                "alpha/alpha/c_x",
+                "other/path",
+                "a_b/c_y",
+            ),
+            (
+                "Data/{assets/**,levels/one}/*_x",
+                "Data/assets/alpha/alpha/c_x",
+                "Data/levels/one/c_x",
+                "Data/levels/two/c_x",
+            ),
+            (
+                "Data/{a/b/,}**/*_x",
+                "Data/a/b/alpha/alpha/c_x",
+                "Data/a_b/c_x",
+                "Elsewhere/a_b/c_x",
+            ),
+            ("{**,other}/*_x", "alpha/alpha/c_x", "other/c_x", "a_b/c_y"),
+            (
+                "Data/{assets/{**,flat},levels/one}/*_x",
+                "Data/assets/a_b/c_x",
+                "Data/assets/flat/c_x",
+                "Data/levels/two/c_x",
+            ),
+        ];
+        let mut mismatches = Vec::new();
+        for (pattern, recursive_hit, other_hit, miss) in cases {
+            for negated in [false, true] {
+                let pattern = if negated {
+                    format!("!{pattern}")
+                } else {
+                    pattern.to_owned()
+                };
+                let glob = PathGlob::new(&pattern).unwrap();
+                for (name, positive) in [(recursive_hit, true), (other_hit, true), (miss, false)] {
+                    if matches_filter(name, Some(&glob), None) != (positive != negated) {
+                        mismatches.push((pattern.clone(), name));
+                    }
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "unexpected results: {mismatches:?}");
     }
 
     #[test]
-    fn only_braces_spanning_a_slash_are_expanded() {
+    fn a_globstar_in_braces_counts_toward_the_expansion_limit() {
+        let alternatives: Vec<_> = (0..1024).map(|i| format!("dir{i}")).collect();
+        let allowed =
+            PathGlob::new(&format!("{{**,{}}}/*_x", alternatives[..1023].join(","))).unwrap();
+        assert!(matches_filter("a_b/c_x", Some(&allowed), None));
+    }
+
+    #[test]
+    fn too_many_brace_alternatives_are_rejected_even_when_negated() {
+        let alternatives: Vec<_> = (0..1024).map(|i| format!("dir{i}")).collect();
+        for prefix in ["", "!"] {
+            let pattern = format!("{prefix}{{**,{}}}/*_x", alternatives.join(","));
+            let error = PathGlob::new(&pattern).err().expect("1025 alternatives");
+            assert!(error.to_string().contains("1024"), "{error}");
+        }
+    }
+
+    #[test]
+    fn braces_without_globstars_keep_legacy_matching_above_32_choices() {
+        let choices: Vec<_> = (0..40).map(|i| format!("dir{i}")).collect();
+        let pattern = format!("Data/{{{}}}/*_x", choices.join(","));
+        let glob = PathGlob::new(&pattern).unwrap();
+        for name in ["Data/dir39/c_x", "Data/dir40/c_x", "Data/dir39/a_b/c_x"] {
+            assert_eq!(
+                matches_filter(name, Some(&glob), None),
+                glob_match::glob_match(&pattern, name),
+                "{name}"
+            );
+        }
+        assert!(matches_filter("Data/dir39/c_x", Some(&glob), None));
+    }
+
+    #[test]
+    fn a_product_of_many_small_groups_is_bounded() {
+        let pattern = format!("**/{}", "{a,b}".repeat(30));
+        let error = PathGlob::new(&pattern)
+            .err()
+            .expect("too many alternatives");
+        assert!(error.to_string().contains("1024"), "{error}");
+    }
+
+    #[test]
+    fn braces_inside_and_across_components_are_expanded() {
         let pattern = "**/{a/b,c/d}/{p,q}*_x";
         assert_eq!(
             path_choices(pattern).unwrap(),
-            ["**/c/d/{p,q}*_x", "**/a/b/{p,q}*_x"],
+            ["**/c/d/q*_x", "**/c/d/p*_x", "**/a/b/q*_x", "**/a/b/p*_x"],
         );
     }
 
     #[test]
     fn too_many_spanning_choices_give_a_filter_error() {
-        let pattern = format!("**/{}", "{a/b,c/d}/".repeat(6));
+        let pattern = format!("**/{}", "{a/b,c/d}/".repeat(11));
         let error = PathGlob::new(&pattern).err().unwrap().to_string();
-        assert!(error.contains("more than 32 path alternatives"), "{error}");
+        assert!(
+            error.contains("more than 1024 brace alternatives"),
+            "{error}"
+        );
     }
 
     #[test]
     fn an_unclosed_class_leaves_later_braces_visible() {
         assert_eq!(
-            spanning_brace("**/[open/{a/b,c/d}.xml"),
+            brace_group("**/[open/{a/b,c/d}.xml"),
             Some(("**/[open/", vec!["a/b", "c/d"], ".xml")),
         );
     }

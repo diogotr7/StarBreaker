@@ -48,9 +48,10 @@ starbreaker p4k list --filter '**/*.mtl'
 starbreaker p4k extract -o ./out --filter '**/AEGS/Gladius/**'
 ```
 
-In path filters, `*` stays within one component and a standalone `**` traverses directories. Both slash styles work.
-For example, `**/*_x` matches `a_b/c_x`. Brace groups that span directories can generate up to 32 path alternatives
-when used with a standalone `**`. Split a larger filter into smaller ones.
+The `--filter` options for `p4k list`, `p4k extract`, `dcb extract`, and `dcb query` accept both slash styles.
+A standalone `**` traverses directories, including inside braces. For example, `{**/*_x,other/path}` matches
+`a_b/c_x`. When a pattern contains `**`, all brace groups are expanded once, up to 1,024 alternatives in total.
+Split a larger filter into smaller ones. Patterns without `**` use the existing glob matcher directly.
 
 #### Filtering
 
