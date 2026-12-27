@@ -65,6 +65,7 @@ pub fn entity_clip_catalogue(
                 root.children.as_slice()
             }),
         &opts,
+        None,
     );
     catalogue_from_sources(
         p4k,

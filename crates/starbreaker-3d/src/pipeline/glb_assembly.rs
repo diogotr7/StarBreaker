@@ -95,11 +95,23 @@ pub fn assemble_glb_with_loadout_with_progress(
 
     log::info!("[mem-pipeline] resolving loadout meshes...");
     let mut resolved = resolve_loadout_meshes(db, p4k, record, tree, &payload_opts)?;
+    let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
+    // Animation discovery uses only the ship's own interiors, before child interiors merge in.
+    let root_interiors = (opts.include_animations && !opts.format.is_stl())
+        .then(|| load_interiors(db, p4k, record, opts, &mut light_resolver));
     let animation_sources = if opts.include_animations {
         super::animation_sources::discover_animation_sources(
-            db, p4k, record, resolved.geometry_path.as_deref(), &resolved.children, opts,
+            db,
+            p4k,
+            record,
+            resolved.geometry_path.as_deref(),
+            &resolved.children,
+            opts,
+            root_interiors.as_ref(),
         )
-    } else { Vec::new() };
+    } else {
+        Vec::new()
+    };
     log::info!(
         "[mem-pipeline] resolved: {} children",
         resolved.children.len()
@@ -351,9 +363,9 @@ pub fn assemble_glb_with_loadout_with_progress(
 
     // Interior discovery (no mesh loading — JIT during GLB packing).
     let phase_start = Instant::now();
-    let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
     let mut loaded_interiors = if !opts.format.is_stl() {
-        load_interiors(db, p4k, record, opts, &mut light_resolver)
+        root_interiors
+            .unwrap_or_else(|| load_interiors(db, p4k, record, opts, &mut light_resolver))
     } else {
         LoadedInteriors::default()
     };
