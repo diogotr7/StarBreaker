@@ -348,7 +348,7 @@ fn export_package(
         character: Some(character),
     };
     let mut export = if glb {
-        crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None,
+        crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None, None,
             PngCache::new(), Default::default(), Default::default(), &mut |_| None)
     } else {
         let load = on_disk.map(|OnDisk { root, existing }| {

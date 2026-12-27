@@ -1363,6 +1363,7 @@ pub fn write_decomposed_export_blend(
         base_progress.as_ref(),
         existing_asset_paths,
         existing_interior_assets,
+        existing_asset_loader,
         prewarmed_png_cache,
         prewarmed_roughness_cache,
         prewarmed_mtl_cache,

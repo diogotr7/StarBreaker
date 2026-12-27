@@ -2729,7 +2729,10 @@ an older export or of one without the shader graph option has the same time
 as its `.mtl` but no records, and its materials import as missing data
 (WOR-2489). Only meshes, textures and shader graph files
 (`ExportedFileKind::may_keep_existing_copy`) keep an existing copy that has
-the time of its source.
+the time of its source. A plain slot and a normal slot that name one normal map
+ask for one file name but get different images. If the existing file is the image
+of the other slot, the export keeps it and writes its own as `<name>-<hash>.png`,
+the name that the second image gets in a full export.
 
 ### Pixel input bindings
 

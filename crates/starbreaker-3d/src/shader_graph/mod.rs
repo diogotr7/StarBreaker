@@ -180,7 +180,7 @@ struct EngineTexture {
 }
 
 /// The output files of an export, shared by the worker threads.
-type Files<'a> = Mutex<&'a mut OutputFiles>;
+type Files<'a, 'b> = Mutex<&'a mut OutputFiles<'b>>;
 
 /// The part of the state of one export that the worker threads share.
 struct Shared {

@@ -7,7 +7,7 @@ use super::*;
 const SOURCE: &str = "Data/Test/fallback_ddna.dds";
 
 /// An output that already has a file in the folder `data/test`.
-fn files_with_lower_case_folder() -> OutputFiles {
+fn files_with_lower_case_folder() -> OutputFiles<'static> {
     let mut files = OutputFiles::new();
     insert_binary_file(&mut files, "Data/test/first.bin".into(), vec![1]);
     files
