@@ -185,15 +185,11 @@ impl Library {
         let coordinates = column.builder.add("ShaderNodeTexCoord");
         column.tag(coordinates, "coordinates");
         column.builder.tree.node_mut(coordinates).id_ptr = projector.empty.1;
-        let mut local = column.builder.output(coordinates, "Object");
-        // The projector starts after the values below it, or the values of all projectors wait on the
+        // The projector starts after the normal below it, or the values of all projectors wait on the
         // stack of Cycles for those of the object (`_insert` in the add-on has the reason).
-        for name in RECEIVER_SOCKETS {
-            let from = column.receiver_value(target, name);
-            let wait = column.builder.vector("MULTIPLY_ADD", &[from.into(), [0.0; 3].into(), local.into()], "");
-            column.tag(wait.0, "wait");
-            local = wait;
-        }
+        let (below, place) = (column.receiver_value(target, "Normal"), column.builder.output(coordinates, "Object"));
+        let local = column.builder.vector("MULTIPLY_ADD", &[below.into(), [0.0; 3].into(), place.into()], "");
+        column.tag(local.0, "wait");
         let uv = column.builder.add("ShaderNodeVectorMath");
         column.tag(uv, "uv");
         column.builder.set(uv, "operation", Setting::Text("MULTIPLY_ADD"));
@@ -335,8 +331,8 @@ mod tests {
         assert_eq!(group.name(), "SB Decal projector_top");
         assert!(group.properties().contains(&(PROP_DECAL_PROJECTOR.into(), IdPropValue::String("0.a.1.3".into()))));
         let tree = &group.tree;
-        // The group's input and output, and for each projector: coordinates, 4 waits, uv, layer, 2 textures, compose.
-        assert_eq!(tree.nodes().len(), 2 + 2 * 10);
+        // The group's input and output, and for each projector: coordinates, wait, uv, layer, 2 textures, compose.
+        assert_eq!(tree.nodes().len(), 2 + 2 * 7);
         let composes: Vec<usize> = (0..tree.nodes().len()).filter(|&node| tree.node_ref(node).label.ends_with(" compose")).collect();
         let [low, top] = composes[..] else { panic!("{composes:?}") };
         let output = tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
@@ -345,17 +341,16 @@ mod tests {
             let source = |node| tree.source(named_input(tree, node, name).unwrap()).unwrap().0;
             assert_eq!([source(output), source(top), source(low)], [top, low, start], "{name}");
         }
-        // Each projector starts after the values below it: only its waits read its coordinates.
+        // Each projector starts after the normal below it: only its wait reads its coordinates.
         for (compose, below) in [(low, start), (top, low)] {
-            let mut from = tree.source(named_input(tree, compose, "Projector Local").unwrap()).unwrap();
-            for name in RECEIVER_SOCKETS.iter().rev() {
-                assert_eq!(tree.source((from.0, 0)), tree.source(named_input(tree, compose, name).unwrap()), "{name}");
-                assert_eq!(tree.source((from.0, 0)).unwrap().0, below, "{name}");
-                assert_eq!(tree.node_ref(from.0).inputs().nth(1).unwrap().value, SocketValue::Vector([0.0; 3]));
-                from = tree.source((from.0, 2)).unwrap();
-            }
-            assert_eq!(tree.node_ref(from.0).idname(), "ShaderNodeTexCoord");
-            assert_eq!(tree.links().filter(|(output, _)| *output == from).count(), 1);
+            let source = |name| tree.source(named_input(tree, compose, name).unwrap()).unwrap();
+            let wait = source("Projector Local").0;
+            assert_eq!(tree.source((wait, 0)).unwrap(), source("Normal"));
+            assert_eq!(source("Normal").0, below);
+            assert_eq!(tree.node_ref(wait).inputs().nth(1).unwrap().value, SocketValue::Vector([0.0; 3]));
+            let place = tree.source((wait, 2)).unwrap();
+            assert_eq!(tree.node_ref(place.0).idname(), "ShaderNodeTexCoord");
+            assert_eq!(tree.links().filter(|(output, _)| *output == place).count(), 1);
         }
         assert_eq!(input(tree, top, "Albedo Blend Mode"), SocketValue::Float(2.0));
         assert_eq!(input(tree, top, "Instance Opacity"), SocketValue::Float(1.0));

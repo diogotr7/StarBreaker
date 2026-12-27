@@ -352,18 +352,17 @@ class ProjectedDecalsMixin:
         uv = tag(nodes.new("ShaderNodeVectorMath"), "uv")
         uv.operation = "MULTIPLY_ADD"  # Blender image UV of the clip coordinates: (u, 1 - v)
         local = coords.outputs["Object"]
-        # The projector starts after the values below it. Cycles runs each node as soon as it can, and
+        # The projector starts after the normal below it. Cycles runs each node as soon as it can, and
         # the object's own values come last: without this, the values of all projectors wait for them
         # on its stack (``separate_axes.py``). Times 0: only the order changes. Cycles does not
-        # simplify a multiply-add with a link.
-        for name in ("Albedo", "Normal", "Smoothness", "Reflectance"):
-            if target.inputs[name].is_linked:
-                wait = tag(nodes.new("ShaderNodeVectorMath"), "wait")
-                wait.operation = "MULTIPLY_ADD"
-                links.new(target.inputs[name].links[0].from_socket, wait.inputs[0])
-                wait.inputs[1].default_value = (0.0, 0.0, 0.0)
-                links.new(local, wait.inputs[2])
-                local = wait.outputs[0]
+        # simplify a multiply-add with a link. A wait for the other values too frees no more places.
+        if target.inputs["Normal"].is_linked:
+            wait = tag(nodes.new("ShaderNodeVectorMath"), "wait")
+            wait.operation = "MULTIPLY_ADD"
+            links.new(target.inputs["Normal"].links[0].from_socket, wait.inputs[0])
+            wait.inputs[1].default_value = (0.0, 0.0, 0.0)
+            links.new(local, wait.inputs[2])
+            local = wait.outputs[0]
         links.new(local, uv.inputs[0])
         uv.inputs[1].default_value = uv.inputs[2].default_value = (0.5, 0.5, 0.0)
         layer = tag(nodes.new("ShaderNodeGroup"), "layer")
