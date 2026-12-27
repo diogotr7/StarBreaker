@@ -19,13 +19,15 @@ import bpy
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 import starbreaker_addon  # noqa: E402
-from starbreaker_addon.runtime import material_handoff, package_ops, package_settings  # noqa: E402
-from starbreaker_addon.runtime.constants import PROP_DECAL_PROJECTOR, PROP_DECAL_RECEIVER, PROP_PACKAGE_ROOT  # noqa: E402
+from starbreaker_addon.runtime import material_handoff, package_ops, package_settings, parallax  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    PARALLAX_DEPTH_INPUTS, PROP_DECAL_PROJECTOR, PROP_DECAL_RECEIVER, PROP_PACKAGE_ROOT, SCENE_TRANSLATED_PARALLAX_PROP,
+)
 from starbreaker_addon.runtime.importer import graph_emit  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decal_meshes import remove_decal_geometry  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decal_nodes import ensure_projected_decal_chain_group  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import _decal_material, _retarget  # noqa: E402
-from starbreaker_addon.runtime.importer.shared_groups import merge_double_groups  # noqa: E402
+from starbreaker_addon.runtime.importer.shared_groups import load_shared, merge_double_groups  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.receiver_groups import ReceiverOwners, value_nodes  # noqa: E402
 
@@ -248,6 +250,38 @@ class SharedReceiverTests(unittest.TestCase):
         self.assertEqual(groups(), ["SB Receiver Hull", "SB Receiver Hull.001"])
         self.assertNotEqual({n.node_tree for n in decal.node_tree.nodes if n.label == "Receiver"},
                             {n.node_tree for n in self.decals[0].node_tree.nodes if n.label == "Receiver"})
+
+    def test_a_load_keeps_the_receiver_groups_apart(self) -> None:
+        """``load_shared`` uses a group again by its name without .001, and does not compare the values."""
+        twin = receiver("Hull", bpy.data.node_groups["SB Probe"])  # Hull.001
+        projector = SimpleNamespace(key="three", empty=SimpleNamespace(name="three"))
+        decal = _decal_material(twin, projector, ensure_projected_decal_chain_group())
+        self.assertTrue(package_settings.write_input(decal, "Emission Strength", 9.0))
+        names = [self.decals[0].name, self.decals[1].name, decal.name]
+        path = str(FOLDER / "paint.blend")
+        bpy.data.libraries.write(path, {*self.decals, decal})
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        loaded = load_shared({path: names})
+        shown = [next(node.inputs["Emission Strength"].default_value for node in value_nodes(loaded[name])
+                      if "Instance Wear" in node.inputs) for name in names]
+        self.assertEqual(shown, [OWN, OWN, 9.0])
+        self.assertEqual(groups(), ["SB Receiver Hull", "SB Receiver Hull.001"])
+
+    def test_parallax_reaches_the_decals(self) -> None:
+        name = PARALLAX_DEPTH_INPUTS[0]
+        bpy.data.node_groups["SB Probe"].interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketFloat")
+        materials = [self.hull, *self.decals]
+
+        def depths() -> list[float]:
+            return [node.inputs[name].default_value for material in materials for node in value_nodes(material) if name in node.inputs]
+
+        for material in materials:
+            package_settings.write_input(material, name, 0.5)
+        self.assertEqual(depths(), [0.5] * 3)
+        for is_on, depth in ((False, 0.0), (True, 0.5), (False, 0.0), (True, 0.5)):
+            setattr(bpy.context.scene, SCENE_TRANSLATED_PARALLAX_PROP, is_on)
+            parallax.sync_parallax(bpy.context.scene)
+            self.assertEqual(depths(), [depth] * 3)
 
 
 if __name__ == "__main__":

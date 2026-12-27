@@ -17,6 +17,7 @@ from .constants import (
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
     SCENE_TRANSLATED_PARALLAX_PROP,
 )
+from .receiver_groups import value_nodes
 
 
 def sync_parallax(scene: Any) -> int:
@@ -31,7 +32,7 @@ def sync_parallax(scene: Any) -> int:
     for material in bpy.data.materials:
         if material.library is not None or material.node_tree is None:
             continue
-        for node in material.node_tree.nodes:
+        for node in value_nodes(material):  # a group that decals share changes at the first of them
             if node.bl_idname == "ShaderNodeGroup":
                 changed += _set_depth(node, is_on)
     return changed
