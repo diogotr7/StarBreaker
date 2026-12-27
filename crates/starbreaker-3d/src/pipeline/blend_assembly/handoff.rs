@@ -13,6 +13,8 @@ use super::scene_world::SceneWorld;
 use super::skin_media::SkinMedia;
 
 const READY_SCHEMA: u32 = 1;
+/// The version of the per-object step (`MATERIALS_STEP` in the add-on).
+const MATERIALS: u32 = 1;
 // The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on).
 /// The file has the engines off, and the root has the control (`engine_glow_root.rs`).
 const ENGINE_GLOW: (&str, u32) = ("engine_glow", 1);
@@ -38,13 +40,14 @@ const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 /// part of the Game match pass for the Realistic mode. `foreign_hosts_bound`: the relief decals over other
 /// objects have their hosts. `decals`: `None` when the add-on makes the projected decals. `sheets_raised`: the raised
 /// sheets cast no shadow. `area_lights`: the report of the lamps, `None` when the add-on finds their blockers.
-/// `engine_glow`: the root has the control, or there is none.
+/// `engine_glow`: the root has the control, or there is none. `objects_finished`: the per-object step of the add-on has
+/// nothing to do on any object ([`super::face_modifiers::have_finished_slots`], the modifiers and the UI marks).
 /// The caller does not call it for a package
 /// whose files cannot be read: the add-on opens a file with no mark as an old one.
 pub(super) fn root_properties(
     materials: &SceneMaterials, fog: &FogVolumes, holo: Option<&HoloVolumes>, skin_media: &SkinMedia, world: &SceneWorld,
     glows_sampled: bool, foreign_hosts_bound: bool, decals: Option<&ProjectedDecals>, sheets_raised: bool, area_lights: Option<String>,
-    engine_glow: bool,
+    engine_glow: bool, objects_finished: bool,
 ) -> Vec<(String, IdPropValue)> {
     let cards = holo.map_or(0, |holo| holo.objects.len());
     let has_materials = !materials.is_empty() || cards > 0;
@@ -65,7 +68,11 @@ pub(super) fn root_properties(
     ];
     let passes: Map<String, Value> = passes.into_iter().flatten().map(|(name, version)| (name.to_string(), json!(version))).collect();
     let text = |value: Value| IdPropValue::String(to_python_json(&value));
-    let mut properties = vec![("starbreaker_ready".to_string(), text(json!({"passes": passes, "schema": READY_SCHEMA})))];
+    let mut ready = json!({"passes": passes, "schema": READY_SCHEMA});
+    if objects_finished {
+        ready["materials"] = json!(MATERIALS);
+    }
+    let mut properties = vec![("starbreaker_ready".to_string(), text(ready))];
     if has_materials {
         // The add-on adds the materials that it builds itself (`with_exporter_report`).
         let counts = materials.counts();

@@ -32,6 +32,11 @@ pub(super) struct ShownObject<'a> {
     pub(super) materials: Vec<Option<&'a SceneMaterial>>,
 }
 
+/// Each slot of the objects has a finished material. The add-on's per-object step visits only an object with a sidecar.
+pub(super) fn have_finished_slots(objects: &[ShownObject]) -> bool {
+    objects.iter().filter(|object| object.instance.material_sidecar.is_some()).all(|object| object.materials.iter().all(Option::is_some))
+}
+
 /// Objects with the same slots share a group.
 #[derive(Default)]
 struct Groups(BTreeMap<Vec<u32>, NodeGroup>);

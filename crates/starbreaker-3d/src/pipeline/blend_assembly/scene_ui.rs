@@ -4,6 +4,7 @@
 //! `importer/orchestration.py`. [`MaterialUi::new`] says what of it changes the look of one
 //! record, and is a part of the key of a finished material. [`is_pilot_view_only`] says which
 //! objects Game match hides, and [`is_off`] which screens the game shows only after a start.
+//! [`has_mark_of_same_mesh`] says when only the add-on can tell.
 
 use std::collections::HashSet;
 
@@ -42,7 +43,12 @@ pub(super) struct ObjectUis<'a> {
 
 impl<'a> ObjectUis<'a> {
     pub(super) fn new(instances: &'a [LinkedMeshInstance]) -> Self {
-        let with_ui = instances.iter().filter(|instance| !instance.ui_bindings.is_empty());
+        Self::with(instances, |_| true)
+    }
+
+    /// Only the objects with a binding that `is_wanted`.
+    fn with(instances: &'a [LinkedMeshInstance], is_wanted: fn(&Value) -> bool) -> Self {
+        let with_ui = instances.iter().filter(|instance| instance.ui_bindings.iter().any(is_wanted));
         Self { with_ui: with_ui.map(|instance| (&*instance.mesh_asset, sidecar(instance))).collect() }
     }
 
@@ -71,13 +77,28 @@ pub(super) fn has_pilot_view_owner<'t>(mut tags: impl Iterator<Item = &'t str>) 
 /// The UI of the object shows only from the pilot's seat. The add-on marks an object with
 /// [`ObjectUi::OfSameMesh`], and it gives an object with no sidecar no mark.
 pub(super) fn is_pilot_view_only(instance: &LinkedMeshInstance) -> bool {
-    let tags = binding(instance).and_then(|binding| binding.get("owner_visibility_tags")).and_then(Value::as_array);
-    instance.material_sidecar.is_some() && has_pilot_view_owner(tags.into_iter().flatten().filter_map(Value::as_str))
+    instance.material_sidecar.is_some() && binding(instance).is_some_and(is_of_pilot)
+}
+
+fn is_of_pilot(binding: &Value) -> bool {
+    let tags = binding.get("owner_visibility_tags").and_then(Value::as_array);
+    has_pilot_view_owner(tags.into_iter().flatten().filter_map(Value::as_str))
 }
 
 /// The UI of the object is off in the state of the export. The same limits as for [`is_pilot_view_only`].
 pub(super) fn is_off(instance: &LinkedMeshInstance) -> bool {
-    instance.material_sidecar.is_some() && binding(instance).is_some_and(|binding| binding.get("default_state_is_off") == Some(&Value::Bool(true)))
+    instance.material_sidecar.is_some() && binding(instance).is_some_and(is_binding_off)
+}
+
+fn is_binding_off(binding: &Value) -> bool {
+    binding.get("default_state_is_off") == Some(&Value::Bool(true))
+}
+
+/// An object with no UI of its own can get one of the two marks from the UI of another object with the same mesh
+/// ([`ObjectUi::OfSameMesh`]). Only the add-on finds that UI, so it must visit the objects.
+pub(super) fn has_mark_of_same_mesh(instances: &[LinkedMeshInstance]) -> bool {
+    let marked = ObjectUis::with(instances, |binding| is_of_pilot(binding) || is_binding_off(binding));
+    instances.iter().any(|instance| instance.material_sidecar.is_some() && marked.of(instance) == ObjectUi::OfSameMesh)
 }
 
 fn filled<'a>(binding: &'a Value, field: &str) -> Option<&'a str> {

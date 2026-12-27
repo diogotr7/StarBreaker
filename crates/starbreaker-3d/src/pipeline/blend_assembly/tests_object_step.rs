@@ -1,12 +1,12 @@
 //! Tests of what the add-on's per-object step (`rebuild_object_materials`) leaves on a mesh object, read back from
 //! `scene.blend`: the modifiers for NoDraw faces and glass panes (`face_modifiers`), the palette and the mark
-//! of a screen that is off.
+//! of a screen that is off. Then `starbreaker_ready` has the mark of the step (`materials`).
 
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, i32_at, ptr_at, BlendFile};
 
-use super::tests_scene_materials::{file, instance, package_files, record, slot, GRAPH};
+use super::tests_scene_materials::{file, instance, package_files, record, slot, text_with, GRAPH};
 use super::*;
 use crate::types::SubMesh;
 
@@ -131,4 +131,48 @@ fn an_object_with_a_screen_that_is_off_has_the_mark() {
     let has_mark = |bytes: Vec<u8>| bytes.windows(mark.len()).any(|window| window == mark);
     assert!(has_mark(with_ui(json!(true))));
     assert!(!has_mark(with_ui(json!(false))));
+}
+
+/// The version of the per-object step on the package root.
+fn mark(bytes: &[u8]) -> Option<Value> {
+    serde_json::from_str::<Value>(&text_with(bytes, "\"passes\"").unwrap()).unwrap().get("materials").cloned()
+}
+
+#[test]
+fn the_step_is_finished_when_each_slot_is() {
+    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass", "stencil"]), object("Frame", &["frame"])])), Some(json!(1)));
+    // The step does not visit an object with no material file.
+    let bare = LinkedMeshInstance { material_sidecar: None, ..object("Bare", &["frame"]) };
+    assert_eq!(mark(&scene(true, true, &[object("Pane", &["frame"]), bare])), Some(json!(1)));
+}
+
+#[test]
+fn one_slot_for_the_add_on_leaves_the_step_open() {
+    let mut open = object("Open", &["frame", "frame"]);
+    open.material_slots[1].source_id = None;
+    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass"]), open])), None, "a slot with no record");
+    let mut open = object("Open", &["frame"]);
+    open.material_slots[0].source_id = Some(9);
+    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass"]), open])), None, "a record that the sidecar does not have");
+}
+
+#[test]
+fn modifiers_that_the_add_on_makes_leave_the_step_open() {
+    assert_eq!(mark(&scene(true, false, &[object("Pane", &["glass", "stencil"])])), None);
+}
+
+/// Only the add-on finds the UI of another object with the same mesh.
+#[test]
+fn a_mark_from_the_ui_of_another_object_leaves_the_step_open() {
+    let marks = |ui: Value, sidecar: Option<&str>| {
+        let own = LinkedMeshInstance { ui_bindings: vec![ui], ..object("Pane", &["frame"]) };
+        let other = LinkedMeshInstance { material_sidecar: sidecar.map(str::to_string), ..object("Other", &["frame"]) };
+        mark(&scene(true, true, &[own, other]))
+    };
+    let picture = "Data/UI/a.png";
+    let sidecar = Some(super::tests_scene_materials::SIDECAR);
+    assert_eq!(marks(json!({"generated_image_path": picture, "default_state_is_off": true}), sidecar), None);
+    assert_eq!(marks(json!({"generated_image_path": picture, "owner_visibility_tags": ["Vehicle"]}), sidecar), None);
+    assert_eq!(marks(json!({"generated_image_path": picture, "default_state_is_off": false}), sidecar), Some(json!(1)));
+    assert_eq!(marks(json!({"generated_image_path": picture, "default_state_is_off": true}), None), Some(json!(1)));
 }

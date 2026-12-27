@@ -799,6 +799,17 @@ changes nothing on an object whose slots are all finished:
 - **`starbreaker_ui_default_state_is_off`** (`true`) is on an object whose own UI binding has `default_state_is_off`.
   An object whose UI only another object with the same mesh has gets this mark from the add-on.
 
+The step then has its mark, `"materials": 1` in `starbreaker_ready` beside `passes` (WOR-4023), and a file with
+every mark starts no refresh on its first load. There is no mark, and the add-on visits each object, when:
+
+- one slot of an object with a material file has no finished material,
+- a mesh that needs one of the two modifiers cannot be read, or
+- an object has no UI of its own, and the UI of another object with the same mesh is off or shows only from the
+  pilot's seat.
+
+The mark says nothing of the layer `starbreaker_decal_coordinates`, which the step adds to a mesh with painted
+decals: no material reads it.
+
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 

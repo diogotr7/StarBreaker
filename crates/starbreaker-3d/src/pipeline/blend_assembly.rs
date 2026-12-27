@@ -5294,6 +5294,7 @@ fn create_scene_blend_and_materials(
     }
     // Each slot and each mesh is as the file shows it now.
     let mut face_modifiers = face_modifiers::FaceModifiers::default();
+    let mut objects_finished = false;
     if let Some(package) = &package {
         let names: HashMap<u64, &String> = scene_material_order.iter().map(|(ptr, name)| (*ptr, name)).collect();
         let new_meshes: HashMap<usize, _> = changed_objects().filter_map(|object| Some((object.instance, object.exported()?))).collect();
@@ -5313,8 +5314,13 @@ fn create_scene_blend_and_materials(
                 materials: slots.as_chunks().0.iter().enumerate().map(|slot| scene_materials.materials.get(name(slot)?)).collect(),
             }
         });
-        match face_modifiers::FaceModifiers::plan(&mut ptrs, package.files, shown.collect()) {
-            Ok(made) => face_modifiers = made,
+        let shown: Vec<_> = shown.collect();
+        let slots_finished = face_modifiers::have_finished_slots(&shown);
+        match face_modifiers::FaceModifiers::plan(&mut ptrs, package.files, shown) {
+            Ok(made) => {
+                face_modifiers = made;
+                objects_finished = slots_finished && !scene_ui::has_mark_of_same_mesh(mesh_instances_input);
+            }
             Err(reason) => log::info!("[blend] the add-on hides the NoDraw faces and moves the glass panes: {reason}"),
         }
     }
@@ -5334,7 +5340,7 @@ fn create_scene_blend_and_materials(
         root_properties.extend(handoff::root_properties(
             &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
             raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
-            engine_glow.is_some(),
+            engine_glow.is_some(), objects_finished,
         ));
     }
     if let Some(files) = package_files.filter(|_| world.is_some() && paint_table.is_empty()) {
