@@ -222,4 +222,23 @@ mod tests {
         let own_sidecar = LinkedMeshInstance { material_sidecar: Some("own".into()), ..with_ui(&[(None, "a")]) };
         assert_eq!(ObjectUis::new(&[own_sidecar]).of(&other_sidecar), ObjectUi::None);
     }
+
+    /// `_manifest_ui_binding_records` reads only the children of the scene.
+    #[test]
+    fn the_ui_of_an_interior_placement_belongs_to_no_other_object() {
+        let placed = |bindings: &[(Option<&str>, &str)]| {
+            let mut instance = LinkedMeshInstance { is_interior: true, material_sidecar: Some("own".into()), ..with_ui(bindings) };
+            instance.ui_bindings.iter_mut().for_each(|binding| binding["default_state_is_off"] = json!(true));
+            instance
+        };
+        for (first, second) in [("a", "a"), ("a", "b")] {
+            let instances = [placed(&[(None, first)]), placed(&[(None, second)]), placed(&[])];
+            let uis = ObjectUis::new(&instances);
+            assert_eq!(uis.of(&instances[1]), ObjectUi::Own(Some(second)));
+            assert_eq!(uis.of(&instances[2]), ObjectUi::None, "{first} {second}");
+            assert!(!has_mark_of_same_mesh(&instances), "{first} {second}");
+        }
+        let child = LinkedMeshInstance { is_interior: false, ..placed(&[(None, "a")]) };
+        assert!(has_mark_of_same_mesh(&[child, placed(&[])]), "a placement can have the UI of a child");
+    }
 }
