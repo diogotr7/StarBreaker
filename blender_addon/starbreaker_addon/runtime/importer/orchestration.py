@@ -21,7 +21,6 @@ from typing import Any, Callable
 
 import bpy
 import mathutils
-from .layer_blend_decals import prepare_decal_coordinates
 from ..container_scope import container_member_names, container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
@@ -643,7 +642,6 @@ class OrchestrationMixin:
         sidecar = self.package.load_material_sidecar(sidecar_path)
         if sidecar is None:
             return 0
-        prepare_decal_coordinates(obj, sidecar)
         effective_palette_id = self._effective_palette_id(palette_id)
         palette = palette_for_id(self.package, effective_palette_id)
         applied = 0

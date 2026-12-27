@@ -5125,7 +5125,7 @@ fn create_scene_blend_and_materials(
                     paint_table.add_hosts(&meshes.objects, mesh_instances_input);
                 }
                 let scene = |paint: usize| projected_decals::Scene {
-                    package, instances: mesh_instances_input, blocks: &blocks, hosts: &hosts, foreign: &meshes, paint, preparation: decal_receiver::Preparation::new(package.files),
+                    package, instances: mesh_instances_input, blocks: &blocks, hosts: &hosts, foreign: &meshes, paint,
                 };
                 // The other paints need the meshes of the pass before.
                 let others = if meshes.is_for_every_paint { paint_table.other_paints() } else { &[] };
@@ -5180,7 +5180,7 @@ fn create_scene_blend_and_materials(
         let is_complete = projected_decals.is_some() && holo_volumes.is_some();
         let passes = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| is_complete);
         let scene = |paint: usize| passes.map(|((blocks, hosts), foreign)| projected_decals::Scene {
-            package, instances: mesh_instances_input, blocks, hosts, foreign, paint, preparation: decal_receiver::Preparation::new(package.files),
+            package, instances: mesh_instances_input, blocks, hosts, foreign, paint,
         });
         // The other paints need the decal meshes too.
         let others = if paint_table.has_decals() { paint_table.other_paints() } else { &[] };

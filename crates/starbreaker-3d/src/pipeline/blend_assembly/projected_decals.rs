@@ -30,7 +30,7 @@ use starbreaker_blend::projected_decals::{
 use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_nodes::TakesProjectors;
 
-use super::decal_receiver::{modifiers, Preparation};
+use super::decal_receiver::modifiers;
 use super::foreign_hosts::{ForeignHosts, ObjectBlocks};
 use super::foreign_meshes::ForeignMeshes;
 use super::holo_volumes::free_name;
@@ -137,7 +137,6 @@ pub(super) struct Scene<'a> {
     pub(super) foreign: &'a ForeignMeshes,
     /// The number of the paint; 0: the one of the export.
     pub(super) paint: usize,
-    pub(super) preparation: Preparation<'a>,
 }
 
 /// What the projectors do to one object.
@@ -157,7 +156,6 @@ struct Look {
     mesh: usize,
     /// The material of each slot. The error counts only for an object near a projector.
     slots: Result<Vec<Option<String>>, String>,
-    sidecar: Option<String>,
 }
 
 /// Instance -> each look that it had so far, and its decals.
@@ -214,8 +212,7 @@ impl FoundDecals {
         let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
             let source = &scene.instances[instance];
             let (mesh, stored, added) = scene.mesh_of(instance, &changed).expect("the relief pass read the mesh of each host");
-            let sidecar = slots.looks.get(&instance).and_then(|(sidecar, _)| sidecar.clone());
-            let look = Look { mesh: Arc::as_ptr(mesh) as usize, slots: slots_of(materials, slots, source, instance, added), sidecar };
+            let look = Look { mesh: Arc::as_ptr(mesh) as usize, slots: slots_of(materials, slots, source, instance, added) };
             if let Some((_, known)) = done.get(&instance).into_iter().flatten().find(|(other, _)| *other == look) {
                 return Ok((instance, None, known.clone()));
             }
@@ -378,8 +375,7 @@ fn on_object(
     }
     let slots = look.slots.as_ref().map_err(String::clone)?;
     let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
-    let mesh = scene.preparation.mesh(mesh, look.sidecar.as_deref())?;
-    let receiver = Receiver::new(mesh, stored.face_names(), world, &modifiers(&of_slots, displace))?;
+    let receiver = Receiver::new(mesh.clone(), stored.face_names(), world, &modifiers(&of_slots, displace))?;
     let Some(bounds) = receiver.bounds() else { return Ok(OnObject::default()) };
     let reaching: Vec<usize> = boxes.iter().filter(|(_, cube)| cube.touches(bounds)).map(|(index, _)| *index).collect();
     let mut made = OnObject { reaching, ..OnObject::default() };

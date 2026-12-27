@@ -807,9 +807,6 @@ every mark starts no refresh on its first load. There is no mark, and the add-on
 - an object has no UI of its own, and the UI of another object with the same mesh is off or shows only from the
   pilot's seat.
 
-The mark says nothing of the layer `starbreaker_decal_coordinates`, which the step adds to a mesh with painted
-decals: no material reads it.
-
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).
 
