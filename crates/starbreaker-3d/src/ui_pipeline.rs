@@ -2,7 +2,8 @@
 //!
 //! Sub-modules: `canvas_fetcher` — [`CanvasFetcher`] with O(1) name index (B2b);
 //! `p4k_fetchers` — P4K-backed [`SwfFetcher`] and [`AssetFetcher`]; `style_fetcher` —
-//! manufacturer style resolution. [`render_ui_binding_png`] and
+//! manufacturer style resolution; `draw_cache` — per-export hull and raster storage.
+//! [`render_ui_binding_png`] and
 //! [`compile_ui_binding_ir_json`] borrow [`UiExportData`] across bindings.
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView};
 use crate::types::UiBinding;
 
 mod canvas_fetcher;
+mod draw_cache;
 mod hologram_fetcher;
 mod manufacturer;
 mod p4k_fetchers;
@@ -23,6 +25,7 @@ pub(crate) mod screen_aspect;
 mod ship_values;
 mod style_fetcher;
 use canvas_fetcher::{CanvasNameIndex, DatacoreCanvasFetcher};
+use draw_cache::UiDrawCache;
 use hologram_fetcher::P4kHologramFetcher;
 use p4k_fetchers::{P4kAssetFetcher, P4kSwfFetcher};
 pub use manufacturer::{entity_brand_style, root_manufacturer_id};
@@ -54,6 +57,7 @@ pub(super) fn datacore_ui_lookup_type_names() -> &'static [&'static str] {
 pub struct UiExportData<'a> {
     db: &'a Database<'a>,
     canvas_names: OnceLock<CanvasNameIndex>,
+    draw_cache: UiDrawCache,
     /// Localization key→display-string map from `global.ini`.
     pub map: HashMap<String, String>,
     /// INI-backed loc fetcher, used as `Option<&dyn LocFetcher>`.
@@ -66,6 +70,7 @@ impl<'a> UiExportData<'a> {
         Self {
             db,
             canvas_names: OnceLock::new(),
+            draw_cache: UiDrawCache::default(),
             map: crate::pipeline::load_localization_map(p4k),
             ini: starbreaker_ui::bb_loc_p4k::load_global_ini(|path| p4k.read_file(path).ok()),
         }
@@ -100,7 +105,8 @@ pub fn build_default_registry(
 
 /// Render `binding` to a PNG byte vector using live DataCore + P4K access.
 ///
-/// Load [`UiExportData`] once and pass it to every binding in the export.
+/// Load [`UiExportData`] once and pass it to every binding in the export,
+/// using the same archive and root entity for all bindings.
 ///
 /// Returns the PNG bytes on success, or a descriptive error string on failure.
 /// Callers should log the error and set `generated_image_path = None` rather
@@ -122,6 +128,7 @@ pub fn render_ui_binding_png(
         p4k,
         db,
         root_entity_name,
+        cache: &export_data.draw_cache,
         radar_heading_deg: ship_data.radar_heading_deg(),
     };
     let view = UiBindingView {
