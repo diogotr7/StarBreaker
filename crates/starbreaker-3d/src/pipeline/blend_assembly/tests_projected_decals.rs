@@ -219,8 +219,8 @@ fn overlapping_projectors_draw_one_above_the_other() {
 fn a_decal_under_a_larger_solid_one_has_no_mesh() {
     let bytes = room(record("hull", 1), vec![projector(16, json!(1.0)), projector(48, json!(2.0))], true);
     let blend = BlendFile::parse(&bytes).unwrap();
-    let decals: Vec<&str> = blend.ids(b"OB").map(|object| object.id_name()).filter(|name| name.starts_with("decal ")).map(|name| name.split(' ').nth(1).unwrap()).collect();
-    assert_eq!(decals, ["projector_cabin_c3_o48"]);
+    let decals: Vec<String> = blend.ids(b"OB").map(|object| object.id_name().to_string()).filter(|name| name.starts_with("decal ")).collect();
+    assert_eq!(decals, ["decal projector_cabin_c3_o48 Hull"]);
     // Under a smaller one, the rest of the earlier decal shows.
     let bytes = room(record("hull", 1), vec![projector(16, json!(2.0)), projector(48, json!(1.0))], true);
     let blend = BlendFile::parse(&bytes).unwrap();
