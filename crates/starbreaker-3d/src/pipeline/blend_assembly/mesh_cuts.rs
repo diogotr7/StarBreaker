@@ -2,6 +2,7 @@
 //! `collect_ship_meshes` selects the winning geometry before dispatching cuts.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use rayon::prelude::*;
@@ -40,8 +41,8 @@ pub(super) fn cut_batch<'a, T: Send>(
 
 #[derive(Default)]
 pub(super) struct ShipMeshes {
-    pub meshes: HashMap<String, MeshDataEntry>,
-    pub child_meshes: HashMap<String, MeshDataEntry>,
+    pub meshes: HashMap<String, Arc<MeshDataEntry>>,
+    pub child_meshes: HashMap<String, Arc<MeshDataEntry>>,
     pub uncut: HashMap<String, Mesh>,
     pub child_assets: Vec<String>,
 }
@@ -92,8 +93,9 @@ pub(super) fn collect_ship_meshes(
 impl ShipMeshes {
     fn insert_cuts(&mut self, batch: Vec<CutJob<'_, (i32, &String)>>) {
         for (_, (place, key), entry) in cut_batch(batch) {
+            let entry = Arc::new(entry);
             if place != HULL {
-                self.child_meshes.insert(key.clone(), entry.clone());
+                self.child_meshes.insert(key.clone(), Arc::clone(&entry));
             }
             self.meshes.insert(key.clone(), entry);
         }
@@ -120,6 +122,7 @@ mod tests {
         assert_eq!(found.uncut[key].positions, geometry(repainted_place).positions);
         assert_eq!(found.meshes[key].mesh.positions, geometry(last_place).positions);
         assert_eq!(found.child_meshes[key].mesh.positions, geometry(last_place).positions);
+        assert!(Arc::ptr_eq(&found.meshes[key], &found.child_meshes[key]));
     }
 
     #[test]

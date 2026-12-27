@@ -59,7 +59,7 @@ fn records(materials: Submaterials, colour: &str) -> Vec<serde_json::Value> {
 /// The scene file of a ship with these materials, and with these others in the paint `red`.
 fn scene(own: Submaterials, red: Submaterials) -> Vec<u8> {
     const RED: &str = "Data/Objects/hull_red.materials.json";
-    let meshes = HashMap::from([(KEY.to_string(), MeshDataEntry::new(uncut(), mtl(own), None, AssetSpace::Entity))]);
+    let meshes = HashMap::from([(KEY.to_string(), Arc::new(MeshDataEntry::new(uncut(), mtl(own), None, AssetSpace::Entity)))]);
     let painted = mtl(red).unwrap();
     let worn = [Worn { asset: KEY, place: HULL_PLACE, paint: "palette/red", materials: &painted }];
     let lifts = PaintLifts::find(&meshes, &worn);

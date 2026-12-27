@@ -30,9 +30,9 @@ const NODRAW: (&str, &str) = ("NoDraw", "");
 type Submaterials<'a> = &'a [(&'a str, &'a str)];
 
 /// Three squares side by side, of the submaterials 0 to 2.
-fn hull(own: Submaterials) -> HashMap<String, MeshDataEntry> {
+fn hull(own: Submaterials) -> HashMap<String, Arc<MeshDataEntry>> {
     let mesh = quads(&[(0, square(0.0, 0.0, 0.0)), (1, square(2.0, 0.0, 0.0)), (2, square(4.0, 0.0, 0.0))]);
-    HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity))])
+    HashMap::from([("hull".to_string(), Arc::new(MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity)))])
 }
 
 /// The number of each paint, and the vertices with their weights of each new group.

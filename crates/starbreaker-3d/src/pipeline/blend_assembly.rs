@@ -22,6 +22,7 @@
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use export_timing::{log_phase, MeshFileTiming, SLOW_MESH};
@@ -1345,7 +1346,7 @@ pub fn write_decomposed_export_blend(
             },
         );
         interior_cut += interior_entry.cut_time;
-        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), interior_entry);
+        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), Arc::new(interior_entry));
         Some(loaded)
     };
 
@@ -2908,7 +2909,7 @@ fn mesh_asset_blend(
 
 fn build_native_blend_asset(
     job: &BlendAssetJob,
-    mesh_data_map: &HashMap<String, MeshDataEntry>,
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
@@ -2984,7 +2985,7 @@ fn build_native_blend_asset(
 
 fn build_native_blend_assets(
     jobs: &[BlendAssetJob],
-    mesh_data_map: &HashMap<String, MeshDataEntry>,
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
     threads: usize,

@@ -43,7 +43,7 @@ fn a_reused_mesh_file_gives_its_own_ids() {
     let entry = MeshDataEntry {
         mesh: scene_with_authored_slots(), materials: plain_mtl(), nmc: None, space: AssetSpace::Entity, parts: None, cut_time: std::time::Duration::ZERO,
     };
-    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(entry))]);
     let reused_ids = |stored: &Mesh| {
         let bytes = mesh_to_blend("ids", stored, &plain_mtl(), None, None, &[], &[]).unwrap();
         let loader = move |_: &str| Some(bytes.clone());

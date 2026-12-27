@@ -113,7 +113,7 @@ impl PaintSplits {
     /// `uncut`: the meshes from before the cuts. `load_alpha` reads the alpha maps of the materials of a mesh; its last
     /// argument is the material file of the paint.
     pub(super) fn find(
-        uncut: &HashMap<String, Mesh>, meshes: &HashMap<String, MeshDataEntry>, worn: &[Worn], lifts: &PaintLifts,
+        uncut: &HashMap<String, Mesh>, meshes: &HashMap<String, Arc<MeshDataEntry>>, worn: &[Worn], lifts: &PaintLifts,
         mut load_alpha: impl FnMut(&Mesh, &mut Option<MtlFile>, &MtlFile),
     ) -> Self {
         let start = Instant::now();
@@ -378,7 +378,7 @@ mod tests {
         worn.push(Worn { asset, place: 0, paint: "reuse_finished", materials: &paints[0] });
         let meshes = HashMap::from([(
             asset.to_string(),
-            MeshDataEntry::new(mesh.clone(), Some(own), None, AssetSpace::Entity),
+            Arc::new(MeshDataEntry::new(mesh.clone(), Some(own), None, AssetSpace::Entity)),
         )]);
         let uncut = HashMap::from([(asset.to_string(), mesh)]);
         let mut loaded = Vec::new();
