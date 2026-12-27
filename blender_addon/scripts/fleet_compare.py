@@ -8,7 +8,8 @@
 
 One ship after the other: export, finish in Blender, save what is in the files, compare, delete the export. The exports of
 one commit share the pictures and meshes that do not change (``--skip-existing-assets``; ``--full-exports`` does not), but
-``own`` and ``new`` are always full. The parts:
+``own`` and ``new`` are always full. The parts
+(``--every-paint``: all paints of the ship in place of two, WOR-3919):
 
 - ``own``: the old way of the ship as it is. - ``paints``: the old way of two test paints, each a fresh export with that
   paint on the ship: the first with its own ``.mtl`` and the first with colours only. - ``approved``: ``own`` with the
@@ -62,14 +63,22 @@ NOT_CHOSEN = "not run, the owner's choice"
 # -- the paints --------------------------------------------------------------------
 
 
-def test_paints(variants: list[dict]) -> dict[str, dict]:
-    """One paint with its own .mtl and one with colours only, where the ship has them."""
+def test_paints(variants: list[dict], every: bool = False) -> dict[str, dict]:
+    """One paint with its own .mtl and one with colours only, where the ship has them. ``every``: the others after them."""
     others = [row for row in variants if not row.get("equipped") and row.get("palette_id") and row.get("subgeometry_tag")]
     found = {
         "paint_mtl": next((row for row in others if row.get("exterior_material_sidecar")), None),
         "paint_colours": next((row for row in others if not row.get("exterior_material_sidecar")), None),
     }
-    return {name: row for name, row in found.items() if row}
+    found = {name: row for name, row in found.items() if row}
+    if every:
+        found |= {f"paint_{row['palette_id'].rpartition('/')[2]}": row for row in others if row not in found.values()}
+    return found
+
+
+def not_equipped(variants: list[dict]) -> list[str]:
+    """The paints that no export can have on the ship: a proof of every paint must name them."""
+    return [str(row.get("palette_id")) for row in variants if not row.get("equipped") and not (row.get("palette_id") and row.get("subgeometry_tag"))]
 
 
 def paint_classes(query: str) -> dict[str, str]:
@@ -245,27 +254,33 @@ class Ship:
         return self.run(label, [self.args.blender, "-b", "-t", "4", "--factory-startup", "--python-exit-code", "1",
                                 "--python", SCRIPTS / "fleet_compare_blender.py", "--", json.dumps(job)])
 
-    def finish(self, label: str, scene: Path, source: dict, paints: dict[str, str] | None = None) -> dict[str, dict]:
-        """The add-on finishes the scene. Returns the row and the snapshot of each state, the snapshots saved."""
+    def finish(self, label: str, scene: Path, source: dict, paints: dict[str, str] | None = None) -> dict[str, Path]:
+        """The add-on finishes the scene. Returns the saved snapshot of each state. A big ship has only one in memory at a time."""
         out = self.work / f"{label}-out"
         out.mkdir()
-        states = ["own", *paints, "back"] if paints else ["own"]
         build = self.blender(f"build-{label}", {"do": "build", "addon": str(addon_folder(self.args.folder, source["commit"])), "scene": str(scene),
-                                                "out": str(out), "finished": paints is not None, "paints": paints or {}})
-        times = next(json.loads(line[6:]) for line in reversed((self.logs / f"build-{label}.log").read_text(errors="replace").splitlines())
-                     if line.startswith("TIMES "))
+                                                "out": str(out), "finished": paints is not None, "paints": paints or {}, "every": self.args.every_paint,
+                                                "named": {name: self.state["paints"][name]["named"] for name in paints or {}}})
+        said = {word: json.loads(text) for line in (self.logs / f"build-{label}.log").read_text(errors="replace").splitlines()
+                for word, _, text in [line.partition(" ")] if word in ("TIMES", "TABLE", "STRICT")}
+        times, strict = said["TIMES"], said.get("STRICT")
+        states = ["own", *paints, "back"] if paints else ["own"]
+        states += ["old_glow"] if strict and strict["old_glow"] else []
         read = self.blender(f"read-{label}", {"do": "read", "files": {str(out / f"{s}.blend"): str(out / f"{s}.json") for s in states}})
         start, found = time.time(), {}
         for state in states:
             name = label if state == "own" else f"{label}-{state}"
             snapshot = json.loads((out / f"{state}.json").read_text(encoding="utf-8"))
-            save_snapshot(snapshot, self.folder / f"{name}.json.gz")
-            found[state] = snapshot
+            found[state] = self.folder / f"{name}.json.gz"
+            save_snapshot(snapshot, found[state])
+            if state == "own":
+                features, problems = snapshot["features"], file_problems(snapshot, [])[:20]
         shutil.rmtree(out)
         self.state["parts"][label] = {
             "made_from": source, "seconds": {"export": self.exports[label][1], "build": build, "read": read, "save": round(time.time() - start, 1), "steps": times},
-            "bytes": sum((self.folder / f"{label if s == 'own' else f'{label}-{s}'}.json.gz").stat().st_size for s in states),
-            "features": found["own"]["features"], "not_in_sources": self.not_in_sources(label, source), "problems": file_problems(found["own"], [])[:20]}
+            "bytes": sum(file.stat().st_size for file in found.values()),
+            "features": features, "not_in_sources": self.not_in_sources(label, source), "problems": problems,
+            **({"table": said["TABLE"]} if "TABLE" in said else {}), **({"strict": strict} if strict else {})}
         return found
 
     def not_in_sources(self, label: str, source: dict) -> list[str]:
@@ -290,9 +305,10 @@ class Ship:
         if paint and [row["palette_id"] for row in variants if row.get("equipped")] != [paint["id"]]:
             raise RuntimeError(f"the paint {paint['class']} is not on the ship after the export")
         if label == "own":
-            self.state["paints"] = {name: {"id": row["palette_id"], "class": self.args.paint_classes.get(row["subgeometry_tag"].lower()),
+            self.state["not_equipped"] = not_equipped(variants)
+            self.state["paints"] = {name: {"id": row["palette_id"], "own_mtl": bool(row.get("exterior_material_sidecar")), "class": self.args.paint_classes.get(row["subgeometry_tag"].lower()),
                                            "named": sorted(named_children(variants, row["palette_id"]))}
-                                    for name, row in test_paints(variants).items()}
+                                    for name, row in test_paints(variants, self.args.every_paint).items()}
         self.exports[label] = scene, seconds
 
     def finish_old(self, label: str, source: dict) -> None:
@@ -308,26 +324,33 @@ class Ship:
     def compare_saved(self) -> None:
         """The verdicts again, from the saved snapshots: after a change of the rules, with no export and no Blender."""
         if "made_from" in self.state["parts"].get("new", {}):
-            files = {state: self.folder / f"new{'' if state == 'own' else f'-{state}'}.json.gz" for state in ("own", *(self.state["paints"] or {}), "back")}
-            self.compare({state: read_snapshot(file) for state, file in files.items() if file.is_file()},
+            files = {state: self.folder / f"new{'' if state == 'own' else f'-{state}'}.json.gz" for state in ("own", *(self.state["paints"] or {}), "back", "old_glow")}
+            self.compare({state: file for state, file in files.items() if file.is_file()},
                          self.state["parts"]["new"]["made_from"])
             self.store()
 
-    def compare(self, found: dict[str, dict], source: dict) -> None:
-        """The verdict of each state of the new way against the old way."""
+    def compare(self, found: dict[str, Path], source: dict) -> None:
+        """The verdict of each state of the new way against the old way. ``old_glow`` is the first paint with a fault."""
         paints = self.state["paints"] or {}
-        for state, snapshot in found.items():
-            reference = self.folder / f"{'own' if state == 'back' else state}.json.gz"
+        for state, file in found.items():
+            paint = next(iter(paints), None) if state == "old_glow" else state
+            reference = self.folder / f"{'own' if state == 'back' else paint}.json.gz"
             if not reference.is_file():
                 self.state["compare"][state] = {"verdict": "NO OLD WAY"}
                 continue
-            old, kept = read_snapshot(reference), 0
-            if state in paints:
-                rows, kept = paint_rows(old, snapshot, set(paints[state]["named"]))
+            old, snapshot, kept = read_snapshot(reference), read_snapshot(file), 0
+            if paint in paints:
+                rows, kept = paint_rows(old, snapshot, set(paints[paint]["named"]))
             else:
                 rows = own_rows(old, snapshot)
             problems = file_problems(snapshot, [])
             (self.folder / f"differences-{state}.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+            if state == "old_glow":
+                extra = [row for row in rows if row not in json.loads((self.folder / f"differences-{paint}.json").read_text(encoding="utf-8"))]
+                left = self.state["parts"]["new"]["strict"]["old_glow"]
+                hit = [row for row in extra if row["where"].split("/")[1] == left]
+                self.state["old_glow"] = {"object": left, "found": bool(hit), "row": hit[:1], "extra": len(extra)}
+                continue
             self.state["compare"][state] = {
                 "verdict": "NOT THE SAME" if rows else "SAME, BUT NOT READY" if problems else "SAME", "differences": len(rows),
                 "kept_by_ruling": kept, "problems": problems[:20], "commit": source["commit"],
@@ -369,6 +392,28 @@ class Ship:
         if "new" in self.exports:
             self.attempt("new", self.new)
         print(f"{self.name}: Blender {time.time() - start:.0f} s; {json.dumps({k: v['verdict'] for k, v in self.state['compare'].items()})}", flush=True)
+
+
+def every_paint_table(args: argparse.Namespace) -> None:
+    """A row for each paint: its cheap check, its change and its compare."""
+    print("\n| Ship | Paint | Kind | Slots | Hides | Other pictures | Builder | Change (s) | Compare | Rows left out by ruling |\n|" + "---|" * 10)
+    for name in args.ships:
+        state = Ship(args, name).state
+        new = state["parts"].get("new", {})
+        checked, strict, times = new.get("table", {}), new.get("strict") or {}, new.get("seconds", {}).get("steps", {})
+        own = next((row for row in checked.get("paints", {}).values() if row["authored"]), {"images": []})
+        for label, paint in (("own", {"id": "own"}), *(state["paints"] or {}).items(), ("back", {"id": "back to own"})):
+            row = checked.get("paints", {}).get(paint["id"], own if label in ("own", "back") else None)
+            result = state["compare"].get(label, {})
+            kind = "own" if "own_mtl" not in paint else "own .mtl" if paint["own_mtl"] else "colours"
+            cells = [row["slots"], len(row["hidden"]), len(set(row["images"]) - set(own["images"]))] if row else ["not in the table"] * 3
+            builder = "load" if label == "own" else strict.get("builders", {}).get(label, "none" if label in times and strict else "?")
+            verdict = result.get("verdict", state["parts"].get(label, {}).get("why") or new.get("why") or "not run")
+            count = f" ({result['differences']})" if result.get("differences") else ""
+            print("| " + " | ".join(str(cell) for cell in (name, paint["id"], kind, *cells, builder, times.get(label, "?"), verdict + count, result.get("kept_by_ruling", ""))) + " |")
+        glow = state.get("old_glow")
+        print(f"\n{name}: old glow copy: {glow and (glow['object'], 'FOUND' if glow['found'] else 'NOT FOUND')}; cannot be on the ship: {state.get('not_equipped')}; "
+              f"cheap check: {checked.get('problems', 'not run') or 'good'}\n")
 
 
 # -- the fleet ---------------------------------------------------------------------
@@ -446,6 +491,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--p4k", type=Path)
     parser.add_argument("--blender", default=os.environ.get("BLENDER_BIN") or shutil.which("blender"))
     parser.add_argument("--full-exports", action="store_true", help="share no file between the exports of a ship")
+    parser.add_argument("--every-paint", action="store_true", help="every paint of the ship, with no builder and an old glow copy that the compare must find (WOR-3919)")
     parser.add_argument("--free", type=int, default=75, help="GiB that the disk must have free before a ship")
     parser.add_argument("--table", action="store_true", help="only print the table")
     parser.add_argument("--compare", action="store_true", help="the verdicts again from what is saved, then the table")
@@ -467,7 +513,10 @@ def main(argv: list[str] | None = None) -> int:
         for name in args.ships:
             Ship(args, name).compare_saved()
     if args.table or args.compare:
-        return bool(table(args))
+        bad = table(args)
+        if args.every_paint:
+            every_paint_table(args)
+        return bool(bad)
     if not args.blender or not args.p4k:
         parser.error("give --blender and --p4k")
     if not args.inside:

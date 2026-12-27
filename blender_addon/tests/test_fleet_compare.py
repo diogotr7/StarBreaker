@@ -290,9 +290,32 @@ class FleetCompareTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["compare"], verdicts, "the same verdicts from what is saved")
             self.assertEqual((folder / "ran").read_text(), before, "with no export and no Blender")
 
+    def test_every_paint_is_in_the_proof_or_named(self) -> None:
+        more = [*VARIANTS, {"palette_id": "palette/d", "subgeometry_tag": "Paint_D"}, {"palette_id": "palette/e", "subgeometry_tag": None}]
+        self.assertEqual({name: row["palette_id"] for name, row in test_paints(more, every=True).items()},
+                         {"paint_mtl": "palette/c", "paint_colours": "palette/b", "paint_d": "palette/d"})
+        self.assertEqual(fleet_compare.not_equipped(more), ["palette/e"])
+
+    def test_an_old_glow_copy_must_be_found_on_its_own_object(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            args = argparse.Namespace(folder=Path(temporary), paint_ships=None, every_paint=True)
+            ship = fleet_compare.Ship(args, "A")
+            ship.state |= {"paints": {"paint_mtl": {"id": "palette/c", "named": [1]}}, "parts": {"new": {"strict": {"old_glow": "wing", "builders": {}}}}}
+            good, bad = (snapshot(0.1, "Paint", "palette/c") | {"features": {"built_slots": 4}, "problems": []} for _ in range(2))
+            bad["table"]["@Material:old"] = {"name": "Paint__shared_glow", "custom": {}, "tree": {"colour": 0.9}}
+            bad["content"]["objects"]["wing"]["slots"] = [{"material": "@Material:old"}]
+            files = {name: ship.folder / f"{name}.json.gz" for name in ("paint_mtl", "new-paint_mtl", "new-old_glow")}
+            for (name, file), content in zip(files.items(), (good, good, bad)):
+                save_snapshot(content, file)
+            for left, found in ((files["new-old_glow"], True), (files["new-paint_mtl"], False)):
+                ship.compare({"paint_mtl": files["new-paint_mtl"], "old_glow": left}, {"commit": "c"})
+                self.assertEqual(ship.state["compare"]["paint_mtl"]["verdict"], "SAME")
+                self.assertEqual(ship.state["old_glow"]["found"], found)
+                self.assertNotIn("old_glow", ship.state["compare"])
+
     def test_a_room_has_no_paints_and_its_path_is_no_folder(self) -> None:
         with tempfile.TemporaryDirectory() as name:
-            args = argparse.Namespace(folder=Path(name), p4k="data", archive_id="1", full_exports=False, paint_ships=None)
+            args = argparse.Namespace(folder=Path(name), p4k="data", archive_id="1", full_exports=False, paint_ships=None, every_paint=False)
             ship = fleet_compare.Ship(args, "pu\\hab\\room_a.socpak")
             self.assertEqual(ship.folder, Path(name, "ships", "pu_hab_room_a.socpak"))
             commands = []

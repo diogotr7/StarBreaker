@@ -2,10 +2,14 @@
 
     blender -b --factory-startup --python-exit-code 1 --python fleet_compare_blender.py -- '<json>'
 
-``{"do": "build", "addon": <folder>, "scene": <scene.blend>, "out": <folder>, "finished": bool, "paints": [<palette id>]}``
+``{"do": "build", "addon": <folder>, "scene": <scene.blend>, "out": <folder>, "finished": bool, "paints": {<name>: <palette id>},
+  "every": bool, "named": {<name>: [<part>]}}``
 opens the scene, runs the load refresh in the Realistic mode and saves ``own.blend``. Then it changes to each
 paint and back, and saves each state (``<paint>.blend``, ``back.blend``). ``finished`` says whether the exporter made the
 materials: a scene that is not what the caller expects is an error, so an old way is never a new way by mistake.
+A finished scene gets the cheap check of its paint table first (``fleet_compare_table.py``). ``every``: each paint change runs with
+no material builder and no closing pass. One that needs them is noted, and done again with them. After the first paint,
+``old_glow.blend`` has a glow copy of the paint before, left on purpose.
 
 ``{"do": "read", "files": {<.blend>: <.json>}}`` writes the snapshot of each file (``ready_file_snapshot.py``),
 with no add-on.
@@ -30,6 +34,7 @@ from fleet_compare_other_paint import NOTE, OFFSET_MODIFIER, kept_for_another_pa
 
 READY, WRITER = "starbreaker_ready", "starbreaker_material_writer"
 MARKS = {READY, WRITER, "starbreaker_source_mesh", "starbreaker_source_mesh_shape", "starbreaker_active_paint"}
+HULL = -1  # as in fleet_compare.py
 
 
 def plain(value):
@@ -100,12 +105,24 @@ def build(job: dict) -> None:
     written = sum(material.get(WRITER) is not None for material in bpy.data.materials)
     if (bool(written), READY in root) != (job["finished"],) * 2:
         raise RuntimeError(f"{written} materials of the exporter, pass marks {READY in root}: expected finished = {job['finished']}")
-    times, ran = {}, note_files(job["addon"])
+    from fleet_compare_table import BuilderRan, GlowCopy, check_table, no_builder
 
-    def step(name: str, call) -> None:
+    if job["finished"]:
+        print("TABLE", json.dumps(check_table(root, Path(job["scene"]))))
+    times, ran, builders, broken = {}, note_files(job["addon"]), {}, None
+
+    def step(name: str, call, strict: bool = False) -> None:
         start = time.time()
-        call()
-        times[name] = round(time.time() - start, 1)
+        if strict:
+            try:
+                with no_builder():
+                    call()
+            except BuilderRan as error:
+                builders[name], start = str(error), time.time()
+                call()
+        else:
+            call()
+        times[name] = round(time.time() - start, 2)
         package_ops.shared_glow_control_enabled(root)  # with a table of paints the list is made when the panel asks
         save(out / f"{name}.blend", root)
 
@@ -114,8 +131,16 @@ def build(job: dict) -> None:
         from starbreaker_addon.runtime import paint_table
 
         own = paint_table.active_paint_id(root)
+        every, named = job.get("every", False), job.get("named", {})
         for name, paint in (*job["paints"].items(), ("back", own)):
-            step(name, lambda: package_ops.apply_paint_to_package_root(bpy.context, root, paint))
+            glow = GlowCopy(root, {HULL, *named[name]}) if every and not times.keys() - {"own"} else None
+            step(name, lambda: package_ops.apply_paint_to_package_root(bpy.context, root, paint), every)
+            if glow is not None and glow.place is not None:
+                broken = glow.leave()
+                save(out / "old_glow.blend", root)
+                glow.take_away()
+        if every:
+            print("STRICT", json.dumps({"builders": builders, "old_glow": broken}))
     print("RAN", json.dumps(sorted(ran)))
     print("TIMES", json.dumps(times))
 
