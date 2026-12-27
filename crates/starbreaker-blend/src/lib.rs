@@ -17,7 +17,6 @@ pub mod blender_bmesh;
 pub mod blender_bvh;
 pub mod blender_matrix;
 pub mod blender_mesh;
-mod compress;
 pub mod constraint;
 pub mod custom_normals;
 pub mod datablock_file;
@@ -31,6 +30,7 @@ pub mod relief_hosts;
 pub mod scene_matrices;
 pub mod scene_rays;
 pub mod shape_keys;
+mod compression;
 mod idprop;
 mod light_tree;
 mod light_tree_clip;
@@ -39,7 +39,7 @@ mod light_tree_point;
 mod nodes_modifier;
 mod ui_prefix;
 
-pub use compress::{compress_blend_bytes, compress_scene_bytes, decompress_blend_bytes_if_needed};
+pub use compression::{compress_blend_bytes, decompress_blend_bytes_if_needed};
 pub use idprop::{
     allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks, MaterialPointer, MaterialPointerError, MaterialPointers,
     Properties,
@@ -2037,14 +2037,6 @@ fn build_bnode_socket(
     d
 }
 
-/// Compress `.blend` bytes using Blender 5.x Zstandard format (alias of [`compress_blend_bytes`]).
-///
-/// Blender 5.1 uses standard single-frame zstd compression (magic `0x28 0xB5 0x2F 0xFD`).
-/// The earlier "seekable frames" hypothesis was incorrect — Blender saves with standard zstd.
-pub fn compress_blend_bytes_zstd(raw_blend: &[u8]) -> Vec<u8> {
-    compress_blend_bytes(raw_blend)
-}
-
 /// Build a Library block (LI) for linking to an external .blend file.
 ///
 /// Binary layout (1472 bytes total, SDNA #15, Blender 5.1-verified):
@@ -2276,16 +2268,6 @@ mod tests {
         let data = build_file_global(1, 2, 3);
         let fileflags = i32::from_le_bytes(data[48..52].try_into().unwrap());
         assert_eq!(fileflags & G_FILE_COMPRESS, G_FILE_COMPRESS);
-    }
-
-    #[test]
-    fn test_zstd_compression_roundtrip() {
-        let original = b"Hello, Blender 5.1!";
-        let compressed = compress_blend_bytes_zstd(original);
-        assert!(!compressed.is_empty(), "Compression produced empty result");
-        assert_eq!(&compressed[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
-
-        assert_eq!(decompress_blend_bytes_if_needed(&compressed).expect("compressed blend bytes should round-trip"), original);
     }
 
     #[test]

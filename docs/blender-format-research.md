@@ -483,13 +483,16 @@ but are invisible in the viewport even though they appear in `bpy.data.objects`.
 
 ## 10. Compression
 
-Blender 5.x defaults to **Zstandard (Zstd)** compression with non-standard framing
-(not the standard Zstd frame format). 
+Blender 5.x saves compressed files with **Zstandard (Zstd)**: one standard frame for each
+MiB of the file, then a seek table in a skippable frame (the zstd seekable format).
 
-Uncompressed: file starts with the 17-byte header directly.
-Zstd-compressed: file starts with Zstd magic `28 b5 2f fd` (4 bytes).
+- Uncompressed: the file starts with the 17-byte header directly.
+- Compressed: the file starts with the zstd magic `28 b5 2f fd` and ends with the seek table
+  mark `b1 ea 92 8f`.
 
-Zstd support is available via the `zstd` crate for future implementation.
+A file without the table opens too, but Blender cannot seek in it. It then reads the content
+of every block into RAM before it builds the data. `compress_blend_bytes` in
+`starbreaker-blend` writes the table.
 
 ---
 

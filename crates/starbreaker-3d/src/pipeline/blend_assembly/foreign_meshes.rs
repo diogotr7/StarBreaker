@@ -212,8 +212,7 @@ impl<'a> MeshBlocks<'a> {
         ptr
     }
 
-    /// Write the meshes. Those from one linked mesh are next to each other: most of their arrays are the
-    /// same, and the compression finds them only in the last 128 MiB.
+    /// Write the meshes, those from one linked mesh next to each other.
     pub(super) fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc) -> Result<(), Error> {
         let mut order: Vec<&PlacedMesh> = self.meshes.iter().collect();
         order.sort_by_key(|placed| (placed.linked.library, &placed.mesh.stored.name));
