@@ -169,6 +169,17 @@ fn a_glow_of_another_paint_is_a_mesh_light_only_when_a_hidden_decal_draws_it() {
     assert_eq!(passes(&bytes)["game_match"], 1);
 }
 
+/// Two objects share a mesh, and each has a material of its own in the same slot: both materials have the faces of the mesh.
+#[test]
+fn each_material_in_a_slot_of_a_shared_mesh_has_the_faces_of_the_slot() {
+    for (shows, expected) in [(LIT, true), (ALL, false)] {
+        let panel = |material| ("Hull", vec![part(0.0, 1.5, 0.0, shows)], vec![material]);
+        let bytes = cabin(vec![record("hull", 1), record("stripe", 2)], &[panel("hull"), panel("stripe")], Vec::new(), |_| {});
+        assert_eq!([is_light(&bytes, "seat:hull"), is_light(&bytes, "seat:stripe")], [expected; 2], "the panels show {shows} of the texture");
+        assert_eq!(passes(&bytes)["game_match"], 1);
+    }
+}
+
 /// The other passes are done, and only this one stays for the add-on.
 #[test]
 fn a_copy_whose_glow_cannot_be_read_leaves_the_game_match_pass_open() {
