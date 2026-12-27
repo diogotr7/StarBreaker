@@ -7,6 +7,8 @@
 //!   what the record says about its clip.
 //! - [`caf_anim_info`]: the record of a `.caf` file, without decoding its
 //!   keyframes.
+//! - [`AimInfo::from_bytes`]: timing and flags from a loose `.aim` file's
+//!   separate 16-byte header.
 //!
 //! ## Layout (little endian)
 //! ```text
@@ -42,7 +44,7 @@
 
 use super::chunk_types;
 use crate::error::Error;
-use starbreaker_chunks::ChunkFile;
+use starbreaker_chunks::{ChunkFile, IvoChunkFile};
 
 /// Size of one record.
 pub const ANIM_INFO_SIZE: usize = 48;
@@ -107,6 +109,46 @@ pub fn caf_anim_info(data: &[u8]) -> Result<AnimInfo, Error> {
         .find(|c| c.chunk_type == chunk_types::ANIM_INFO)
         .ok_or_else(|| Error::Other("CAF has no IvoAnimInfo chunk".into()))?;
     AnimInfo::parse(ivo.chunk_data(chunk)).ok_or_else(|| Error::Other("CAF IvoAnimInfo chunk is short".into()))
+}
+
+/// Loose AIM clips have their own 16-byte header. The last frame is at
+/// +0x0C, with no start transform. For example, the female
+/// `aimposes/cockpit_mobiglas_aimposes.aim` in LIVE 4.10.2 gives 30 fps
+/// and last frame 20, which agrees with its last controller key.
+pub(crate) struct AimInfo {
+    pub flags: u32,
+    pub fps: u16,
+    pub frames: u32,
+}
+
+impl AimInfo {
+    pub(super) fn from_ivo(ivo: &IvoChunkFile<'_>) -> Result<Self, Error> {
+        let chunk = ivo
+            .chunks()
+            .iter()
+            .find(|c| c.chunk_type == chunk_types::AIM_INFO)
+            .ok_or_else(|| Error::Other("AIM has no animation info chunk".into()))?;
+        let bytes = ivo
+            .chunk_data(chunk)
+            .get(..16)
+            .ok_or_else(|| Error::Other("AIM animation info chunk is short".into()))?;
+        let fps = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
+        let frames = u32::from_le_bytes(bytes[12..16].try_into().unwrap())
+            .checked_add(1)
+            .ok_or_else(|| Error::Other("AIM end frame is out of range".into()))?;
+        Ok(Self {
+            flags: u32::from_le_bytes(bytes[..4].try_into().unwrap()),
+            fps: if fps == 0 { 30 } else { fps },
+            frames,
+        })
+    }
+
+    pub(crate) fn from_bytes(data: &[u8]) -> Result<Self, Error> {
+        let ChunkFile::Ivo(ivo) = ChunkFile::from_bytes(data)? else {
+            return Err(Error::UnsupportedFormat);
+        };
+        Self::from_ivo(&ivo)
+    }
 }
 
 #[cfg(test)]

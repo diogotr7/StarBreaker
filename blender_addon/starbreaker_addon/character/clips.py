@@ -2,8 +2,9 @@
 
 bpy-free. `starbreaker character clips` writes the catalogue
 `<export root>/character_clips_<gender>.json` (the clips of the skeleton's
-`.chrparams` animation list) and, per clip, the asset
-`<export root>/Data/<id without extension>.clip.json` (bone-local tracks).
+`.chrparams` animation list, including loose AIM files) and, per clip, the
+asset `<export root>/Data/<id without extension>.clip.json` (bone-local
+tracks). AIM assets retain the source extension as `.aim.clip.json`.
 `gender_of` reads the gender of a build record.
 `load_catalogue` reads the catalogue (again only when the file changes);
 `Catalogue.playable` leaves out the additive clips (they need a base pose);
@@ -30,7 +31,7 @@ from typing import Any, Sequence
 from .cli_command import GENDERS
 from .cli_result import USAGE_EXIT_CODE, BuildResult, error_sentence
 
-CATALOGUE_VERSION = 1
+CATALOGUE_VERSION = 2
 ASSET_VERSION = 1
 ASSET_SUFFIX = ".clip.json"
 RESULT_SCHEMA = "starbreaker.character_clips"
@@ -79,9 +80,9 @@ class Catalogue:
     @classmethod
     def parse(cls, text: str) -> Catalogue:
         data = json.loads(text)
-        if not isinstance(data, dict) or data.get("version") != CATALOGUE_VERSION:
+        if not isinstance(data, dict) or data.get("version") not in (1, CATALOGUE_VERSION):
             version = data.get("version") if isinstance(data, dict) else None
-            raise ClipError(f"The clip catalogue has version {version}; this add-on reads version {CATALOGUE_VERSION}.")
+            raise ClipError(f"The clip catalogue has version {version}; this add-on reads versions 1 and {CATALOGUE_VERSION}.")
         clips = [
             Clip(
                 id=str(c["id"]),
@@ -126,9 +127,10 @@ def load_catalogue(export_root: str | Path, gender: str) -> Catalogue:
 
 
 def asset_relative(clip_id: str) -> str:
-    """`Data/<id without extension>.clip.json` (forward slashes; the id keeps its case)."""
-    stem, _ = os.path.splitext(clip_id.replace("\\", "/"))
-    return f"Data/{stem}{ASSET_SUFFIX}"
+    """Keep the extension for AIM clips so they can coexist with CAF clips."""
+    path = clip_id.replace("\\", "/")
+    stem, ext = os.path.splitext(path)
+    return f"Data/{path if ext.lower() == '.aim' else stem}{ASSET_SUFFIX}"
 
 
 def asset_path(export_root: str | Path, clip_id: str) -> Path:

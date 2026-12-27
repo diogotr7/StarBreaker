@@ -2973,8 +2973,10 @@ rules: a missing file is written to a temporary name and renamed.
 - `character_clips_<gender>.json`, the catalogue (below): kept when it has the
   game build and version of the call, else made again from the game data (it
   is an index of the game data, as the armour catalogue).
-- `Data/<id without extension>.clip.json` for each `--clip` (the `id` of a
-  catalogue clip, any case; the path has the catalogue's lower-case id): a
+- `Data/<id without extension>.clip.json` for each `--clip` (`.aim` clips
+  retain their extension as `Data/<id>.clip.json` so they can coexist with
+  a `.caf` of the same stem). The `id` can be given in any case. The path
+  uses the catalogue's lower-case id. Each file is a
   shared asset, written when missing and never again. An id the catalogue
   lacks is the error `invalid_input` naming it, and no asset is written.
   The asset does not record the game build: after a game patch an asset
@@ -2988,10 +2990,10 @@ file beside it with the same stem (an error when missing). Its
 `<AnimationList>` names the clips:
 - each `$TracksDatabase` path, wildcards expanded over the archive, is a
   `.dba` whose metadata lists clips (read without decoding a keyframe);
-- each wildcard entry (`<Animation name="*" path="*/*.caf"/>`, under the
-  `#filepath` in effect) whose expansion names `.caf` files gives those
-  loose clips (their `IvoAnimInfo` header is read). Rules for other kinds
-  (`.aim`, `.bspace`, `.comb`) give nothing.
+- each wildcard entry (under the `#filepath` in effect) whose expansion
+  names `.caf` or `.aim` files gives those loose clips. An explicit `.aim`
+  path also registers the clip. Loose clips are listed from their headers.
+  Rules for `.bspace` and `.comb` files give nothing.
 - Wildcards as the engine reads them: a path component that is `*` matches
   any number of folders, none included (`dir/*/*.dba` is each `.dba` under
   `dir` at any depth); elsewhere `*` is any run of characters and `?` one,
@@ -2999,7 +3001,7 @@ file beside it with the same stem (an error when missing). Its
 
 | Field | Meaning |
 |---|---|
-| `version` | Catalogue form version (1) |
+| `version` | Catalogue version (2, with loose AIM clips) |
 | `gender` | `male` or `female` |
 | `archive_build_id` | The game build (as in the build record); with `version`, what makes the file current |
 | `skeleton`, `chrparams` | Engine paths of the skeleton `.chr` and its `.chrparams` |
@@ -3007,23 +3009,30 @@ file beside it with the same stem (an error when missing). Its
 
 - `id`: the clip path as the `.dba` metadata names it, in lower case
   (`animations/characters/human/male_v7/emotes/emote_wave_x.caf`); for a loose
-  `.caf`, its archive path in lower case, without `Data/`. Unique: a clip in two
-  `.dba` files is the first (in path order), and a loose `.caf` whose id is a
-  `.dba` clip is that clip.
+  clip, its archive path in lower case, without `Data/`. Unique: a clip in
+  two `.dba` files is the first (in path order). A loose clip whose full id
+  is already in a `.dba` uses that database entry.
 - `name`: the file stem of `id`. `group`: the stem of the source `.dba`, or the
-  folder of a loose `.caf`. `source`: the engine path of the `.dba` or `.caf`.
+  folder of a loose clip. `source`: the engine path of the `.dba`, `.caf`
+  or `.aim`.
 - `fps`, `frames`: from the clip header (`frames` = its end frame + 1).
 - `additive`: bit 0 of the clip header's flags: the clip is a difference to
   layer on a pose, not a pose. Read from the data, never from the name (the
   animators' `_add` suffix mostly agrees; the evidence is in
   `animation/anim_info.rs`).
 
-LIVE 4.x: 38 558 clips for male (106 `.dba` files, 33 221 loose `.caf`),
-20 943 for female; about 10-15 s per catalogue with the dev-profile CLI
-(the loose `.caf` headers are most of it); a call that keeps it and writes a
-pose and an emote asset takes about 2.5 s.
+In LIVE 4.10.2, `bhf_skeleton_v2.chrparams` registers `*/*.aim` under
+`Animations/Characters/Human/female_v2`. For example:
 
-**Clip asset** (`Data/<id without extension>.clip.json`):
+```text
+starbreaker character clips --root out --gender female --clip animations/characters/human/female_v2/aimposes/cockpit_mobiglas_aimposes.aim
+```
+
+The clip's 16-byte header gives 30 fps and last frame 20, which agrees
+with the last key. The exported asset contains its bone tracks. The
+surrounding aim-pose blend rules are outside the clip format.
+
+**Clip asset** (`.clip.json`):
 ```json
 {"version": 1, "id": "...", "name": "...", "fps": 30, "frames": 61, "duration": 2.0,
  "additive": false,

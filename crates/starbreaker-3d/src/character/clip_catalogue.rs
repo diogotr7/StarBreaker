@@ -8,10 +8,10 @@
 //!   ([`super::body::actor_skeleton_path`]) and its `.chrparams` (the sibling
 //!   file with the same stem, as the engine finds it). Its `<AnimationList>`
 //!   is the list: [`clip_sources`] expands the `$TracksDatabase` patterns
-//!   (`.dba` files) and the wildcard rules (loose `.caf` files) over the
+//!   (`.dba` files) and the wildcard rules (loose `.caf` and `.aim` files) over the
 //!   archive ([`crate::chrparams::wildcard_match`]); each `.dba` gives its
 //!   clips from its metadata alone ([`crate::animation::parse_dba_clip_infos`]),
-//!   each `.caf` its `IvoAnimInfo` header ([`crate::animation::caf_anim_info`]).
+//!   each loose clip its own header, without decoding its keys.
 //! - [`dba_entries`] / [`caf_entry`] / [`merge_entries`]: the id, name,
 //!   group, frame and flag rules, on decoded headers.
 //! - [`ensure_clip_catalogue`]: the file of an export root, made when it is
@@ -26,11 +26,12 @@ use starbreaker_p4k::MappedP4k;
 
 use super::Gender;
 use super::build::{BuildError, ExportRootLock, WriteReport, write_atomic};
+use crate::animation::anim_info::{AimInfo, FLAG_ADDITIVE};
 use crate::animation::{AnimInfo, DbaClipInfo, caf_anim_info, parse_dba_clip_infos};
 use crate::chrparams::{ChrParams, wildcard_match};
 
 /// Version of the clip catalogue form.
-pub const CLIP_CATALOGUE_VERSION: u32 = 1;
+pub const CLIP_CATALOGUE_VERSION: u32 = 2;
 
 /// File name of the clip catalogue of `gender` in the export root.
 pub fn clip_catalogue_file(gender: Gender) -> String {
@@ -41,13 +42,13 @@ pub fn clip_catalogue_file(gender: Gender) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipEntry {
     /// The clip path, lower case: as the `.dba` metadata names it, or the
-    /// loose `.caf`'s engine path (`animations/.../x.caf`).
+    /// loose clip's engine path (`animations/.../x.caf` or `x.aim`).
     pub id: String,
     /// File stem of `id`.
     pub name: String,
-    /// Stem of the source `.dba`, or the folder of a loose `.caf`.
+    /// Stem of the source `.dba`, or the folder of a loose clip.
     pub group: String,
-    /// Engine path of the file holding the clip (`.dba` or `.caf`).
+    /// Engine path of the file holding the clip (`.dba`, `.caf` or `.aim`).
     pub source: String,
     pub fps: u16,
     /// Number of frames (the header's end frame + 1).
@@ -79,10 +80,28 @@ impl ClipCatalogue {
     }
 
     /// The catalogue of `gender` from the game data (see the module docs).
-    pub fn load(p4k: &MappedP4k, db: &Database, gender: Gender, archive_build_id: &str) -> Result<Self, BuildError> {
+    pub fn load(
+        p4k: &MappedP4k,
+        db: &Database,
+        gender: Gender,
+        archive_build_id: &str,
+    ) -> Result<Self, BuildError> {
+        let skeleton = super::body::actor_skeleton_path(db, gender.tag()).ok_or_else(|| {
+            BuildError::new(
+                "game_data",
+                format!("no player skeleton for {}", gender.tag()),
+            )
+        })?;
+        Self::load_for_skeleton(p4k, skeleton, gender, archive_build_id)
+    }
+
+    pub(super) fn load_for_skeleton(
+        p4k: &MappedP4k,
+        skeleton: String,
+        gender: Gender,
+        archive_build_id: &str,
+    ) -> Result<Self, BuildError> {
         let game_data = |m: String| BuildError::new("game_data", m);
-        let skeleton = super::body::actor_skeleton_path(db, gender.tag())
-            .ok_or_else(|| game_data(format!("no player skeleton for {}", gender.tag())))?;
         let chrparams = sibling_chrparams(&skeleton).ok_or_else(|| game_data(format!("{skeleton}: no file extension")))?;
         let bytes = read(p4k, &chrparams).map_err(|e| game_data(format!("the skeleton's .chrparams: {e}")))?;
         let params = ChrParams::from_bytes(&bytes).map_err(|e| game_data(format!("{chrparams}: {e}")))?;
@@ -104,13 +123,23 @@ impl ClipCatalogue {
                 info.map(|i| caf_entry(path, &i)).map_err(game_data)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let aims = sources
+            .aims
+            .par_iter()
+            .map(|path| {
+                let info = read(p4k, path)
+                    .and_then(|b| AimInfo::from_bytes(&b).map_err(|e| format!("{path}: {e}")));
+                info.map(|i| loose_entry(path, i.fps, i.frames, i.flags))
+                    .map_err(game_data)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             version: CLIP_CATALOGUE_VERSION,
             gender: gender.tag().to_lowercase(),
             archive_build_id: archive_build_id.into(),
             skeleton,
             chrparams,
-            clips: merge_entries(dbas.into_iter().flatten(), cafs),
+            clips: merge_entries(dbas.into_iter().flatten(), cafs.into_iter().chain(aims)),
         })
     }
 }
@@ -148,29 +177,50 @@ pub struct ClipSources {
     pub dbas: Vec<String>,
     /// The `.caf` files that a wildcard rule matches.
     pub cafs: Vec<String>,
+    /// The `.aim` files named by an entry or matched by a wildcard rule.
+    pub aims: Vec<String>,
 }
 
-/// The `.dba` and loose `.caf` files of `params` among the archive names `names`.
+pub(super) fn is_aim_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("aim"))
+}
+
+/// The `.dba`, loose `.caf` and loose `.aim` files of `params` among `names`.
 pub fn clip_sources<'a>(params: &ChrParams, names: impl Iterator<Item = &'a str>) -> ClipSources {
     let names: Vec<&str> = names.collect();
-    let (mut dbas, mut cafs): (Vec<String>, Vec<String>) = names
+    let explicit_aims: std::collections::HashSet<String> = params
+        .animation_paths
+        .values()
+        .flatten()
+        .filter(|p| is_aim_path(p))
+        .map(|p| p.replace('\\', "/").to_ascii_lowercase())
+        .collect();
+    let (mut dbas, loose): (Vec<String>, Vec<String>) = names
         .par_iter()
         .filter_map(|name| engine_path(name))
         .filter_map(|path| {
             if params.tracks_databases.iter().any(|p| wildcard_match(p, &path)) {
                 Some((true, path))
-            } else if path.to_ascii_lowercase().ends_with(".caf") && params.wildcard_rules.iter().any(|p| wildcard_match(p, &path)) {
+            } else if (is_aim_path(&path) || path.to_ascii_lowercase().ends_with(".caf"))
+                && (explicit_aims.contains(&path.to_ascii_lowercase())
+                    || params
+                        .wildcard_rules
+                        .iter()
+                        .any(|p| wildcard_match(p, &path)))
+            {
                 Some((false, path))
             } else {
                 None
             }
         })
         .partition_map(|(dba, path)| if dba { rayon::iter::Either::Left(path) } else { rayon::iter::Either::Right(path) });
-    for list in [&mut dbas, &mut cafs] {
+    let (mut aims, mut cafs): (Vec<_>, Vec<_>) = loose.into_iter().partition(|p| is_aim_path(p));
+    for list in [&mut dbas, &mut cafs, &mut aims] {
         list.sort();
         list.dedup();
     }
-    ClipSources { dbas, cafs }
+    ClipSources { dbas, cafs, aims }
 }
 
 /// The file stem of a path (`/` or `\`).
@@ -179,15 +229,15 @@ fn stem(path: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
-fn entry(id: String, group: &str, source: &str, info: &AnimInfo) -> ClipEntry {
+fn entry(id: String, group: &str, source: &str, fps: u16, frames: u32, flags: u32) -> ClipEntry {
     ClipEntry {
         name: stem(&id).to_owned(),
         id,
         group: group.to_owned(),
         source: source.to_owned(),
-        fps: info.fps,
-        frames: info.frames(),
-        additive: info.additive(),
+        fps,
+        frames,
+        additive: flags & FLAG_ADDITIVE != 0,
     }
 }
 
@@ -198,21 +248,41 @@ pub fn dba_entries(source: &str, infos: &[DbaClipInfo]) -> Vec<ClipEntry> {
     infos
         .iter()
         .filter(|c| !c.name.trim().is_empty())
-        .map(|c| entry(c.name.replace('\\', "/").to_lowercase(), group, source, &c.info))
+        .map(|c| {
+            entry(
+                c.name.replace('\\', "/").to_lowercase(),
+                group,
+                source,
+                c.info.fps,
+                c.info.frames(),
+                c.info.flags,
+            )
+        })
         .collect()
 }
 
 /// The clip of the loose `.caf` at the engine path `source`.
 pub fn caf_entry(source: &str, info: &AnimInfo) -> ClipEntry {
-    let folder = source.rsplit_once('/').map_or("", |(dir, _)| dir.rsplit('/').next().unwrap_or(dir));
-    entry(source.to_lowercase(), folder, source, info)
+    loose_entry(source, info.fps, info.frames(), info.flags)
 }
 
-/// One entry per id (the first `.dba` entry, else the loose `.caf`), sorted by
+fn loose_entry(source: &str, fps: u16, frames: u32, flags: u32) -> ClipEntry {
+    let folder = source.rsplit_once('/').map_or("", |(dir, _)| dir.rsplit('/').next().unwrap_or(dir));
+    entry(source.to_lowercase(), folder, source, fps, frames, flags)
+}
+
+/// One entry per id (the first `.dba` entry, else the loose clip), sorted by
 /// group, then name (then id).
-pub fn merge_entries(dba: impl IntoIterator<Item = ClipEntry>, caf: impl IntoIterator<Item = ClipEntry>) -> Vec<ClipEntry> {
+pub fn merge_entries(
+    dba: impl IntoIterator<Item = ClipEntry>,
+    loose: impl IntoIterator<Item = ClipEntry>,
+) -> Vec<ClipEntry> {
     let mut seen = std::collections::HashSet::new();
-    let mut out: Vec<ClipEntry> = dba.into_iter().chain(caf).filter(|e| seen.insert(e.id.clone())).collect();
+    let mut out: Vec<ClipEntry> = dba
+        .into_iter()
+        .chain(loose)
+        .filter(|e| seen.insert(e.id.clone()))
+        .collect();
     out.sort_by(|a, b| (&a.group, &a.name, &a.id).cmp(&(&b.group, &b.name, &b.id)));
     out
 }
