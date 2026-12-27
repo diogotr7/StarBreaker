@@ -61,6 +61,37 @@ pub(super) fn object(mesh: Arc<Mesh>, material: u32) -> Object {
     }
 }
 
+/// Rectangles (low x, low y, high x, high y, height, slot) that share the points at one place.
+pub(super) fn rectangles(faces: &[([f32; 4], f32, i32)]) -> Arc<Mesh> {
+    let mut arrays = MeshArrays { face_offsets: vec![0], ..MeshArrays::default() };
+    for &([left, low, right, high], z, slot) in faces {
+        let corners = [[left, low, z], [right, low, z], [right, high, z], [left, high, z]].map(|point| {
+            let place = arrays.positions.iter().position(|own| *own == point);
+            place.unwrap_or_else(|| {
+                arrays.positions.push(point);
+                arrays.positions.len() - 1
+            }) as u32
+        });
+        for i in 0..4 {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let place = arrays.edges.iter().position(|edge| *edge == [a, b] || *edge == [b, a]);
+            arrays.corner_edges.push(place.unwrap_or_else(|| {
+                arrays.edges.push([a, b]);
+                arrays.edges.len() - 1
+            }) as u32);
+        }
+        arrays.corner_verts.extend(corners);
+        arrays.face_offsets.push(arrays.corner_verts.len() as i32);
+        arrays.material_index.push(slot);
+    }
+    arrays.corner_layers = vec![Layer::Float2(vec![[0.0; 2]; arrays.corner_verts.len()])];
+    Arc::new(Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".to_string()] })
+}
+
+pub(super) fn with_slots(mesh: Arc<Mesh>, slots: &[u32]) -> Object {
+    Object { slots: slots.iter().map(|&material| Slot::Material(material)).collect(), ..object(mesh, 0) }
+}
+
 /// The answer for a relief decal (material 0) on hosts of materials 1 and 2.
 fn answer(objects: &[Object], refused: &[(u32, u32)]) -> Answer {
     let host = Material { is_host: true, ..Material::default() };
