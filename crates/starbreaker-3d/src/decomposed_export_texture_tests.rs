@@ -169,3 +169,88 @@ fn weapon_assembly_entry_skips_bundled_texture_loading_for_root_and_attachment()
             );
         });
 }
+
+#[test]
+fn split_alpha_exports_smoothness_by_role_without_a_ddna_name() {
+    let source = archive();
+    let normal = source
+        .p4k
+        .read_file(r"Data\Test\synthetic_ddna.dds")
+        .unwrap();
+    let alpha = source
+        .p4k
+        .read_file(r"Data\Test\synthetic_ddna.dds.a")
+        .unwrap();
+    let mesh = assembly_fixture::mesh_bytes();
+    let data = assembly_fixture::database_bytes();
+    let db = Database::from_bytes(&data).unwrap();
+    let root = db.records()[0];
+    let tree = starbreaker_datacore::loadout::LoadoutTree {
+        root: assembly_fixture::node(root, "synthetic_fps_weapon"),
+    };
+    for (slot, name, identity) in [
+        ("TexSlot2", "synthetic_ddn", Some("ddna_normal")),
+        ("TexSlot2", "synthetic_ddna", Some("ddna_normal")),
+        ("TexSlot2", "plain_ddn", None),
+        ("TexSlot4", "synthetic_ddn", None),
+    ] {
+        let material = crate::test_xml::encode(&format!(
+            r#"<Material Name="synthetic" Shader="Illum"><Textures><Texture Map="{slot}" File="Test/{name}.tif"/></Textures></Material>"#
+        ));
+        let fixture = fixture::archive_with_extra(vec![
+            (r"Data\Test\synthetic.cgf", mesh.clone()),
+            (r"Data\Test\synthetic.cgfm", mesh.clone()),
+            (r"Data\Test\synthetic.mtl", material),
+            (r"Data\Test\synthetic_ddn.dds", normal.clone()),
+            (r"Data\Test\synthetic_ddn.dds.a", alpha.clone()),
+            (r"Data\Test\plain_ddn.dds", normal.clone()),
+        ]);
+        for (container, suffix) in [
+            (TextureContainer::Png, "_roughness_TEX0.png"),
+            (TextureContainer::Dds, "_smoothness_TEX0.dds"),
+        ] {
+            let opts = ExportOptions {
+                kind: crate::ExportKind::Decomposed,
+                material_mode: MaterialMode::Textures,
+                texture_container: container,
+                texture_mip: 0,
+                lod_level: 0,
+                include_interior: false,
+                include_lights: false,
+                shader_graphs: false,
+                ..Default::default()
+            };
+            let package =
+                crate::pipeline::assemble_glb_with_loadout(&db, &fixture.p4k, &root, &tree, &opts)
+                    .unwrap()
+                    .decomposed
+                    .unwrap();
+            let sidecar = package
+                .files
+                .iter()
+                .find(|f| f.relative_path.ends_with(".materials.json"))
+                .expect("material sidecar");
+            let value: serde_json::Value = serde_json::from_slice(&sidecar.bytes).unwrap();
+            let sub = &value["submaterials"][0];
+            let derived = sub["derived_textures"].as_array().unwrap();
+            assert_eq!(
+                derived.len(),
+                usize::from(identity.is_some()),
+                "{slot} {name} {container:?}"
+            );
+            if let Some(identity) = identity {
+                let export = &derived[0];
+                assert_eq!(export["derived_from_texture_identity"], identity);
+                assert_eq!(export["derived_from_semantic"], "smoothness");
+                assert_eq!(export["derived_from_channel"], "a");
+                let path = format!("Data/Test/{name}{suffix}");
+                assert_eq!(export["export_path"], path);
+                assert!(package.files.iter().any(|file| file.relative_path == path));
+                assert_eq!(
+                    sub["texture_slots"][0]["alpha_semantic"].as_str(),
+                    (container == TextureContainer::Png).then_some("smoothness")
+                );
+            }
+        }
+    }
+}
