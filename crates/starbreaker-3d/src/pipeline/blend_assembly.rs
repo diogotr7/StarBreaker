@@ -5781,6 +5781,7 @@ mod export_timing;
 mod decal_host_cut_path;
 mod decal_host_light;
 mod decal_host_lookup;
+mod decal_host_part;
 pub(crate) mod decal_host_polygon;
 mod decal_host_split;
 pub(crate) mod decal_paint;
