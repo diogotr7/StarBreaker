@@ -95,6 +95,29 @@ class FleetCompareTests(unittest.TestCase):
         rows, kept = paint_rows(fresh, changed, {1})
         self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["decal", "hull", "wing"], 2))
 
+    def test_a_projected_decal_on_a_kept_object_keeps_its_material_too(self) -> None:
+        """A decal draws a copy of the material of its receiver, so it cannot have the paint when the receiver keeps its look."""
+        def ship(colour: float, receiver: str, shape: str = "a", bed: float | None = None) -> dict:
+            row = snapshot(colour, "Paint", "palette/a")
+            (ref, block), = row["table"].items()
+            mesh, own = f"@Mesh:{shape}{ref}", f"@Material:bed{bed or colour}"
+            row["table"] |= {mesh: {"slots": [ref], "shape": shape}, own: {**block, "tree": {"colour": bed or colour}}}
+            objects = row["content"]["objects"]
+            objects["bed"]["slots"] = [{"material": own}]
+            objects["decal"] = {**objects["bed"], "custom": {"starbreaker_decal_projector": "1.2"}, "slots": [], "data": mesh,
+                                "parent": [receiver, "OBJECT", ""]}
+            return row
+
+        def decal_rows(fresh: dict, changed: dict) -> int:
+            return sum(row["where"].startswith("objects/decal") for row in paint_rows(fresh, changed, {1})[0])
+        self.assertEqual(decal_rows(ship(0.1, "bed"), ship(0.2, "bed")), 0)
+        self.assertTrue(decal_rows(ship(0.1, "wing"), ship(0.2, "wing")), "the paint names the receiver")
+        self.assertTrue(decal_rows(ship(0.1, "bed", bed=0.5), ship(0.2, "bed", bed=0.5)), "the receiver is the same in both")
+        self.assertTrue(decal_rows(ship(0.1, "bed"), ship(0.2, "bed", "b")), "another shape")
+        without = ship(0.2, "bed")
+        del without["content"]["objects"]["decal"]
+        self.assertTrue(decal_rows(ship(0.1, "bed"), without), "the decal is missing")
+
     def test_the_number_in_the_name_of_a_relief_copy_is_not_compared(self) -> None:
         def ship(name: str, receivers: list[str]) -> dict:
             row = snapshot(0.1, name, "palette/a")
