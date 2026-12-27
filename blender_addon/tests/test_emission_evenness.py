@@ -7,8 +7,10 @@ rays met them, and each left a white pixel on the paint next to the lamp. A most
 
 from __future__ import annotations
 
+import sys
 import types
 import unittest
+from unittest import mock
 
 import fake_nodes
 import numpy as np
@@ -37,9 +39,10 @@ class Pixels:
     """``Image.pixels``: ``foreach_get`` with no name."""
 
     def __init__(self, texels: np.ndarray) -> None:
-        self.texels = texels
+        self.texels, self.reads = texels, 0
 
     def foreach_get(self, out: np.ndarray) -> None:
+        self.reads += 1
         out[:] = self.texels.ravel()
 
 
@@ -110,6 +113,33 @@ class EmissionEvennessTests(unittest.TestCase):
     def test_game_match_keeps_sampling_off(self) -> None:
         lamp = self.material(self.sheet)
         self.assertEqual(self.sampling(lamp, quad(lamp, 0.0, 0.1), game_match=True), "NONE")
+
+    def test_a_change_of_slots_reads_only_the_glows_that_it_shows_on_other_faces(self) -> None:
+        from starbreaker_addon.runtime import lighting_mode
+        from starbreaker_addon.runtime.importer.emission_evenness import shown_slots
+
+        same, old, new = (self.material(self.sheet) for _ in range(3))
+        # Nothing reads this one again, so a wrong value stays: the same faces show it.
+        same.cycles.emission_sampling = "FRONT"
+        hull, panel, lamp = quad(old, 0.0, 0.1), quad(same, 0.0, 1.0), quad(new, 0.0, 1.0, 5.0)
+        for number, item in enumerate([same, old, new, hull.data, panel.data, lamp.data]):
+            item.session_uid = number
+        data = sys.modules["bpy"].data
+        for name, items in (("materials", [same, old, new]), ("objects", [hull, panel, lamp])):
+            patch = mock.patch.object(data, name, items, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+        before = shown_slots(data.objects)
+        hull.material_slots[0].material = new
+        context = types.SimpleNamespace(scene={})
+        with mock.patch.multiple(lighting_mode, is_game_match=lambda _context: False, sync_pilot_view_ui=mock.DEFAULT):
+            lighting_mode.sync_game_match_flag(context, before)
+            reads = [m.node_tree.nodes[1].image.pixels.reads for m in (same, old, new)]
+            self.assertEqual(reads, [0, 0, 1], "the picture of a glow with no faces is not needed")
+            # The large dark faces of the part that did not change count too.
+            self.assertEqual([m.cycles.emission_sampling for m in (same, old, new)], ["FRONT", "NONE", "NONE"])
+            lighting_mode.sync_game_match_flag(context)
+            self.assertEqual(same.cycles.emission_sampling, "NONE", "a change of the lighting mode does all")
 
 
 if __name__ == "__main__":

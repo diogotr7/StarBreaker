@@ -31,6 +31,7 @@ over its faces, and ``NONE`` for a mostly dark one, which as a mesh light wasted
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any
 
 from ..constants import SCENE_GAME_MATCH_FLAG_PROP
@@ -45,56 +46,74 @@ GATED_LABEL = "Emission Gated"
 EVEN_GLOW = 0.5
 
 
-def _has_gate(tree: Any, seen: dict[Any, bool]) -> bool:
-    """True when ``tree`` or a group in it holds an emission gate (``seen`` caches groups)."""
+def _has_label(tree: Any, label: str, seen: dict[Any, bool]) -> bool:
+    """True when ``tree`` or a group in it has a node with ``label`` (``seen`` caches the groups for that label)."""
     if tree is None:
         return False
     if tree not in seen:
         seen[tree] = False  # a group that holds itself
-        seen[tree] = any(node.label == GATE_LABEL
-                         or (node.bl_idname == "ShaderNodeGroup" and _has_gate(getattr(node, "node_tree", None), seen))
+        seen[tree] = any(node.label == label
+                         or (node.bl_idname == "ShaderNodeGroup" and _has_label(getattr(node, "node_tree", None), label, seen))
                          for node in tree.nodes)
     return seen[tree]
 
 
-def _textures(socket: Any, groups: tuple, seen: set) -> set:
-    """The ``(image, output socket name)`` pairs that feed the input ``socket``. ``groups`` are the
-    group nodes around the socket's tree, outermost first: a Group Input leads to their input of
-    that name, a group node to its Group Output."""
-    found: set = set()
-    for link in socket.links:
-        node, name = link.from_node, link.from_socket.name
-        if (node, name, groups) in seen:
-            continue
-        seen.add((node, name, groups))
-        if node.bl_idname == "ShaderNodeTexImage":
-            found.add((node.image, name))
-            continue
-        inner = groups
-        if node.bl_idname == "NodeGroupInput":
-            entries, inner = [groups[-1].inputs.get(name)] if groups else [], groups[:-1]
-        elif node.bl_idname == "ShaderNodeGroup":
-            tree = getattr(node, "node_tree", None)
-            entries = [out.inputs.get(name) for out in tree.nodes if out.bl_idname == "NodeGroupOutput"] if tree else []
-            inner = (*groups, node)
-        else:
-            entries = node.inputs
-        for entry in entries:
-            if entry is not None:
-                found |= _textures(entry, inner, seen)
-    return found
+class _GlowTextures:
+    """Finds the image textures of the gated glows. ``socket.links`` walks all links of the tree at each
+    read, so the links of a tree are read once, by the socket that they end in (WOR-4074)."""
 
+    def __init__(self) -> None:
+        self._links: dict[Any, dict[Any, list]] = {}
+        self._has_glow: dict[Any, bool] = {}
 
-def _glow_textures(tree: Any, groups: tuple = ()) -> set:
-    """The image textures that give the colour of the gated glows in ``tree`` and the groups in it."""
-    found: set = set()
-    for node in tree.nodes:
-        if node.label == GATED_LABEL:
-            found |= _textures(node.inputs[0], groups, set())
-        inner = getattr(node, "node_tree", None) if node.bl_idname == "ShaderNodeGroup" else None
-        if inner is not None and node not in groups:
-            found |= _glow_textures(inner, (*groups, node))
-    return found
+    def of(self, tree: Any, groups: tuple = ()) -> set:
+        """The image textures that give the colour of the gated glows in ``tree`` and the groups in it.
+        ``groups`` are the ``(tree, group node)`` pairs around ``tree``, outermost first."""
+        found: set = set()
+        if not _has_label(tree, GATED_LABEL, self._has_glow):
+            return found
+        for node in tree.nodes:
+            if node.label == GATED_LABEL:
+                found |= self._feeding(tree, node.inputs[0], groups, set())
+            inner = getattr(node, "node_tree", None) if node.bl_idname == "ShaderNodeGroup" else None
+            if inner is not None and (tree, node) not in groups:
+                found |= self.of(inner, (*groups, (tree, node)))
+        return found
+
+    def _links_to(self, tree: Any, socket: Any) -> list:
+        if tree not in self._links:
+            links = self._links[tree] = defaultdict(list)
+            for link in tree.links:
+                links[link.to_socket].append(link)
+        return self._links[tree].get(socket, [])
+
+    def _feeding(self, tree: Any, socket: Any, groups: tuple, seen: set) -> set:
+        """The ``(image, output socket name)`` pairs that feed the input ``socket`` of a node in ``tree``. A
+        Group Input leads to the input of that name of the group node around it, a group node to its Group Output."""
+        found: set = set()
+        for link in self._links_to(tree, socket):
+            node, name = link.from_node, link.from_socket.name
+            if (node, name, groups) in seen:
+                continue
+            seen.add((node, name, groups))
+            if node.bl_idname == "ShaderNodeTexImage":
+                found.add((node.image, name))
+                continue
+            around, inner = tree, groups
+            if node.bl_idname == "NodeGroupInput":
+                entries = []
+                if groups:
+                    (around, group), inner = groups[-1], groups[:-1]
+                    entries = [group.inputs.get(name)]
+            elif node.bl_idname == "ShaderNodeGroup":
+                around, inner = getattr(node, "node_tree", None), (*groups, (tree, node))
+                entries = [out.inputs.get(name) for out in around.nodes if out.bl_idname == "NodeGroupOutput"] if around else []
+            else:
+                entries = node.inputs
+            for entry in entries:
+                if entry is not None:
+                    found |= self._feeding(around, entry, inner, seen)
+        return found
 
 
 def sync_emission_sampling(materials: Any, game_match: bool, objects: Any = ()) -> int:
@@ -108,12 +127,16 @@ def sync_emission_sampling(materials: Any, game_match: bool, objects: Any = ()) 
     scene through the rays that hit it (unbiased), but a small strong lamp is then met by a few
     chance rays, each a white pixel on the paint next to it (Lynx roof lamps, WOR-3542).
 
+    ``materials`` can be a part of the file (``lighting_mode.sync_game_match_flag``), but ``objects`` must be all of it: a glow is
+    judged by every face that shows it.
+
     This writes over any value set by hand on a gated material: a per-material sampling choice
     added later must be kept here, or it is lost at each mode switch.
     """
     seen: dict[Any, bool] = {}
-    gated = [m for m in materials if getattr(m, "node_tree", None) is not None and _has_gate(m.node_tree, seen)]
-    textures = {} if game_match else {m: found for m in gated if (found := _glow_textures(m.node_tree))}
+    gated = [m for m in materials if getattr(m, "node_tree", None) is not None and _has_label(m.node_tree, GATE_LABEL, seen)]
+    finder = _GlowTextures()
+    textures = {} if game_match else {m: found for m in gated if (found := finder.of(m.node_tree))}
     share = glow_evenness(textures, objects)
     for material in gated:
         sampled = not game_match and share.get(material, 1.0) >= EVEN_GLOW

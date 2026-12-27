@@ -125,7 +125,7 @@ class CardMaterialTests(unittest.TestCase):
 
     def test_card_material_holds_the_gate(self):
         material = self.holo._card_material("holo_card", image=None)
-        # What ``_has_gate`` matches, so ``sync_emission_sampling`` reaches this material.
+        # What ``_has_label`` matches, so ``sync_emission_sampling`` reaches this material.
         self.assertTrue(any(node.label == self.gate.GATE_LABEL for node in material.node_tree.nodes))
 
     def test_card_glow_reaches_camera_rays_only_in_game_match(self):

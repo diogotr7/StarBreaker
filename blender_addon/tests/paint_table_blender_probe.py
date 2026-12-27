@@ -26,7 +26,7 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle, PaintVariantRecord  # noqa: E402
 from starbreaker_addon.runtime import (  # noqa: E402
-    constants, material_handoff, package_ops, paint_build, paint_table, skybox_world, source_mesh, transparent_depth,
+    constants, lighting_mode, material_handoff, package_ops, paint_build, paint_table, skybox_world, source_mesh, transparent_depth,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer import area_lights  # noqa: E402
@@ -132,6 +132,17 @@ class SwapTests(Case):
             glow.cycles.emission_sampling = "NONE"
         self.swap("variant")
         self.assertEqual([glow.cycles.emission_sampling for glow in glows], ["AUTO"] * 2)
+
+    def test_a_swap_does_not_read_the_glow_of_a_material_that_it_did_not_change(self) -> None:
+        other = bpy.data.materials.new("of another object")
+        other.use_nodes = True
+        other.node_tree.nodes.new("ShaderNodeMath").label = GATE_LABEL
+        bpy.data.objects.new("other", bpy.data.meshes.new("other")).data.materials.append(other)
+        other.cycles.emission_sampling = "FRONT"  # a value that each calculation writes over
+        self.swap("variant")
+        self.assertEqual(other.cycles.emission_sampling, "FRONT")
+        lighting_mode.sync_game_match_flag(bpy.context)
+        self.assertEqual(other.cycles.emission_sampling, "AUTO", "a change of the lighting mode does all")
 
     def test_a_swap_needs_no_package_folder(self) -> None:
         self.root["starbreaker_scene_path"] = "/nowhere/scene.json"

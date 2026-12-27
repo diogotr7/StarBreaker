@@ -21,7 +21,6 @@ that the pass left and a user can edit (``_shape``). Such a mesh, with its edits
 
 from __future__ import annotations
 
-from array import array
 from contextlib import contextmanager
 import hashlib
 from typing import Any, Iterable, Iterator
@@ -122,32 +121,37 @@ def _shape(mesh: Any) -> str:
     (``blend_assembly/mesh_shape.rs``): change both together."""
     digest = hashlib.sha1()
 
-    def add(items: Any, name: str, width: int, kind: str) -> None:
-        values = array(kind, bytes(array(kind).itemsize * width * len(items)))
+    def values_of(items: Any, name: str, width: int, kind: Any) -> np.ndarray:
+        values = np.empty(width * len(items), kind)
         items.foreach_get(name, values)
-        digest.update(values.tobytes())
+        return values
 
-    add(mesh.vertices, "co", 3, "f")
-    add(mesh.loops, "vertex_index", 1, "i")
-    add(mesh.polygons, "loop_total", 1, "i")
-    add(mesh.polygons, "material_index", 1, "i")
-    for layer in mesh.uv_layers:
-        add(layer.data, "uv", 2, "f")
-    for name, items in (("sharp_face", mesh.polygons), ("sharp_edge", mesh.edges)):
-        flags = mesh.attributes.get(name)
-        if flags is None:  # Blender stores none when all are false
-            digest.update(bytes(len(items)))
+    # An attribute with the type that Blender stores is one copy of memory. ``vertices.co``,
+    # ``polygons.loop_total`` and the like go through a call for each item (WOR-4074).
+    def add(name: str, value: str, width: int, kind: Any, count: int) -> None:
+        attribute = mesh.attributes.get(name)
+        if attribute is None:  # Blender stores none when all are zero
+            digest.update(bytes(np.dtype(kind).itemsize * width * count))
         else:
-            add(flags.data, "value", 1, "b")
+            digest.update(values_of(attribute.data, value, width, kind))
+
+    corners, faces = len(mesh.loops), len(mesh.polygons)
+    add("position", "vector", 3, np.float32, len(mesh.vertices))
+    add(".corner_vert", "value", 1, np.int32, corners)
+    digest.update(np.diff(values_of(mesh.polygons, "loop_start", 1, np.int32), append=np.int32(corners)))
+    add("material_index", "value", 1, np.int32, faces)
+    for layer in mesh.uv_layers:
+        digest.update(values_of(layer.uv, "vector", 2, np.float32))
+    add("sharp_face", "value", 1, np.bool_, faces)
+    add("sharp_edge", "value", 1, np.bool_, len(mesh.edges))
     normals = mesh.attributes.get("custom_normal")
     if normals is not None and normals.data_type == "INT16_2D":
-        add(normals.data, "value", 2, "i")
+        digest.update(values_of(normals.data, "value", 2, np.int16).astype(np.int32))
     for colour in sorted(mesh.color_attributes, key=lambda colour: colour.name):
         digest.update(colour.name.encode())
         if colour.data_type == "BYTE_COLOR":
-            values = np.empty(4 * len(colour.data), np.float32)
-            colour.data.foreach_get("color_srgb", values)
+            values = values_of(colour.data, "color_srgb", 4, np.float32)
             digest.update(np.rint(255.0 * values.astype(np.float64)).astype(np.uint8).tobytes())
         else:
-            add(colour.data, "color", 4, "f")
+            digest.update(values_of(colour.data, "color", 4, np.float32))
     return digest.hexdigest()

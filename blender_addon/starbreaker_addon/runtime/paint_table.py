@@ -69,7 +69,7 @@ hides stays hidden: the swap changes the two values that the control puts back (
 
 Two modifiers of an object follow its materials, so a swap sets them again: the one that takes out
 the NoDraw faces and the one that moves the glass panes apart (WOR-3495, WOR-3667). So does the
-emission sampling of the glows (``emission_gate.sync_emission_sampling``). The glow and the wear of the
+emission sampling of the glows that the paint shows on other faces (``emission_gate.sync_emission_sampling``). The glow and the wear of the
 sliders stay as they are (``package_settings.py``).
 
 Any part of a table makes the package a table package: a broken one is an error, never a reason to
@@ -236,6 +236,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     The whole table is checked before the first change (:class:`PaintTableError`). When a change
     fails, everything is put back and the error goes on.
     """
+    from .importer.emission_evenness import shown_slots
     from .package_ops import forget_shared_glow_targets
     from .package_settings import sync_glow, take_off_glow
 
@@ -258,6 +259,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
     changed: list[Any] = []
     replaced: list[Any] = []
     slots = 0
+    shown_before = shown_slots(bpy.data.objects)
     try:
         take_off_glow(package_root, changes.set_slot)
         for part in parts:
@@ -321,8 +323,8 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
                    (AREA_LIGHTS, is_realistic and has_blockers))
         builder.finish({name for name, is_there in in_file if is_there})
     else:
-        sync_glow(package_root)
-        sync_game_match_flag(context)  # a glow is a mesh light by the faces that show it: a hidden paint had none
+        sync_glow(package_root, sample=False)
+        sync_game_match_flag(context, shown_before)  # a glow is a mesh light by the faces that show it: a hidden paint had none
     for mesh in replaced:
         if mesh.users == 0:
             bpy.data.meshes.remove(mesh)

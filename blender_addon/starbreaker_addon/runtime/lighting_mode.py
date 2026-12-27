@@ -80,18 +80,25 @@ def sync_pilot_view_ui(objects: Iterable[Any], game_match: bool) -> int:
     return count
 
 
-def sync_game_match_flag(context: Any) -> None:
+def sync_game_match_flag(context: Any, shown_before: dict | None = None) -> None:
     """Set the scene flag of the emission gate from the lighting mode (no scene: nothing renders),
-    and the emission sampling of the gated materials to match."""
+    and the emission sampling of the gated materials to match. ``shown_before``: the
+    ``emission_evenness.shown_slots`` from before a change of slots or meshes in the same mode. Only the
+    materials that this change shows on other faces are then set."""
     scene = getattr(context, "scene", None)
     if scene is not None:
         game_match = is_game_match(context)
         scene[SCENE_GAME_MATCH_FLAG_PROP] = 1.0 if game_match else 0.0
         import bpy
 
+        from .importer.emission_evenness import shown_slots
         from .importer.emission_gate import sync_emission_sampling
 
-        sync_emission_sampling(bpy.data.materials, game_match, bpy.data.objects)
+        materials = bpy.data.materials
+        if shown_before is not None:
+            shown = shown_slots(bpy.data.objects)
+            materials = [m for m in materials if shown.get(m.session_uid) != shown_before.get(m.session_uid)]
+        sync_emission_sampling(materials, game_match, bpy.data.objects)
         sync_pilot_view_ui(bpy.data.objects, game_match)
 
 

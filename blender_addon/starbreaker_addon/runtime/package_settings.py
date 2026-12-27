@@ -118,8 +118,9 @@ def take_off_glow(package_root: Any, set_slot: SetSlot | None = None) -> None:
             set_slot(obj, index, origin)
 
 
-def sync_glow(package_root: Any) -> int:
-    """Give each slot the glow of the sliders; the number of materials with a glow of a slider."""
+def sync_glow(package_root: Any, sample: bool = True) -> int:
+    """Give each slot the glow of the sliders; the number of materials with a glow of a slider.
+    ``sample=False``: the caller sets the light sampling of the glows after it."""
     from .package_ops import _write_engine_glow_strength, engine_glow_strength, shared_glow_strength
 
     objects = own_objects(package_root)
@@ -155,7 +156,7 @@ def sync_glow(package_root: Any) -> int:
     for material in list(bpy.data.materials):
         if material.users == 0 and material.get(PROP_GLOW_ORIGIN) is not None:
             bpy.data.materials.remove(material)
-    if changed:
+    if changed and sample:
         # A material that no slot showed has no light sampling for its glow (``emission_gate.py``).
         from .lighting_mode import sync_game_match_flag
 

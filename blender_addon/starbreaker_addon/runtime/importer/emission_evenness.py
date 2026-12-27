@@ -8,6 +8,9 @@ faces lie on the lit part of its texture, near 0 for a panel with a few lit lett
 the ``(image, output socket name)`` pairs that feed its glow. The glow of a point is the product of
 those texels, read at the render UV map: a scroll or tiling in the node tree is not followed, and
 an input that is added, not multiplied, counts as a mask. Both only move the share, not the picture.
+
+A material keeps its share while the same slots of the same meshes show it. So a paint change takes
+``shown_slots(objects)`` before and after, and only the materials that differ are calculated again (WOR-4074).
 """
 
 from __future__ import annotations
@@ -41,6 +44,19 @@ def _texels(image: Any) -> np.ndarray | None:
     texels = np.empty(width * height * image.channels, np.float32)
     image.pixels.foreach_get(texels)
     return texels.reshape(height, width, image.channels)
+
+
+def shown_slots(objects: Iterable[Any]) -> dict[int, set[tuple[int, int]]]:
+    """Per material the ``(mesh, slot index)`` pairs that show it, for all ``objects`` of the file. By session
+    id: an address can be used again when a paint change removes a copy."""
+    shown = defaultdict(set)
+    for obj in objects:
+        if obj.type == "MESH":
+            mesh = obj.data.session_uid
+            for index, slot in enumerate(obj.material_slots):
+                if (material := slot.material) is not None:
+                    shown[material.session_uid].add((mesh, index))
+    return shown
 
 
 def _face_points(objects: Iterable[Any], materials: Any) -> dict[Any, tuple[np.ndarray, np.ndarray]]:
