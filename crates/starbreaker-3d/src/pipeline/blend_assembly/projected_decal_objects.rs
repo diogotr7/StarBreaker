@@ -1,6 +1,7 @@
 //! The datablocks of the projected decals (`projected_decals.rs`) in `scene.blend`:
 //! [`ProjectedDecals::write`] writes the empty of each projector, the decal meshes with their objects and
-//! materials, and the report of the package root.
+//! materials, and the report of the package root. The materials come last, with [`ProjectedDecals::write_materials`]: the
+//! emission sampling of a copy needs the faces of all the decal meshes (`glow_sampling.rs`).
 //!
 //! The file then holds what the add-on's `importer/projected_decals.py` leaves, for every paint of the ship:
 //! one object for each projector on each object ([`DecalObject`]), one mesh for each different result, and rows
@@ -14,7 +15,7 @@ use glam::DMat4;
 use serde_json::{json, Value};
 use starbreaker_blend::projected_decals::axes;
 use starbreaker_blend::{IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{new_mesh, to_python_json, Glows, SceneObject, Shows, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT, PROP_DECAL_PROJECTOR};
+use starbreaker_nodes::{new_mesh, to_python_json, SceneObject, Shows, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT, PROP_DECAL_PROJECTOR};
 
 use super::decal_rules::Role;
 use super::instance_glow;
@@ -36,12 +37,15 @@ pub(super) struct ProjectedDecals {
     pub(super) objects: Vec<(u64, bool)>,
     /// The address and the name of each material in `blocks`.
     pub(super) materials: Vec<(u64, String)>,
+    /// The materials that are not in `blocks` yet, by address.
+    pub(super) copies: BTreeMap<u64, (String, SceneMaterial)>,
+    /// The mesh that each decal object shows, and the address of the material that it draws in each slot. A hidden
+    /// object is one too.
+    pub(super) shown: Vec<(Arc<Piece>, Vec<u64>)>,
     /// `starbreaker_projector_report` in each paint. Empty: the scene has no projector.
     pub(super) reports: Vec<String>,
     /// A decal object that is not the same in each paint -> the address of its mesh in each paint. `None`: it is not there.
     pub(super) in_paints: HashMap<u64, Vec<Option<u64>>>,
-    /// A copy of a glow draws in a decal mesh, and `sample_glows` did not see it.
-    pub(super) has_new_glow: bool,
 }
 
 /// The name of the report on the package root.
@@ -58,7 +62,7 @@ fn json_text(name: &str, value: &Value) -> (String, IdPropValue) {
 /// The decal mesh object of one projector on one object of the scene.
 struct DecalObject<'a> {
     /// The pieces with a different mesh, first the one that the file shows.
-    meshes: Vec<&'a Piece>,
+    meshes: Vec<&'a Arc<Piece>>,
     /// For each paint the place in `meshes`, the piece and its slots that are raised sheets. `None`: the paint has
     /// no decal here.
     paints: Vec<Option<(usize, &'a Piece, &'a BTreeSet<u32>)>>,
@@ -127,40 +131,38 @@ impl Maker<'_> {
         format!("{receiver} + {}", self.projectors[projector].name)
     }
 
-    fn write(&mut self, material: &SceneMaterial, name: String) -> Result<u64, Error> {
+    fn add(&mut self, material: SceneMaterial, name: String) -> u64 {
         let ptr = self.ptrs.alloc();
-        material.write(&mut self.made.blocks, &name, ptr)?;
-        self.made.materials.push((ptr, name));
-        Ok(ptr)
+        self.made.copies.insert(ptr, (name, material));
+        ptr
     }
 
     /// The copy of the material `receiver` with the decal in it.
-    fn decal(&mut self, receiver: &str, projector: usize) -> Result<u64, Error> {
+    fn decal(&mut self, receiver: &str, projector: usize) -> u64 {
         let key = (receiver.to_string(), projector);
         if let Some(&ptr) = self.decals.get(&key) {
-            return Ok(ptr);
+            return ptr;
         }
         let chain = self.chain(projector);
         let material = decal_material(self.ptrs, self.materials, receiver, chain, &self.projectors[projector].key);
-        let ptr = self.write(&material, self.name(receiver, projector))?;
+        let ptr = self.add(material, self.name(receiver, projector));
         self.decals.insert(key, ptr);
-        Ok(ptr)
+        ptr
     }
 
     /// The copy of that one for a raised sheet: its address and its name.
-    fn raised(&mut self, receiver: &str, projector: usize) -> Result<Option<(u64, String)>, Error> {
+    fn raised(&mut self, receiver: &str, projector: usize) -> Option<(u64, String)> {
         let key = (receiver.to_string(), projector);
         if let Some(known) = self.raised.get(&key) {
-            return Ok(known.clone());
+            return known.clone();
         }
-        let (chain, name) = (self.chain(projector), self.name(receiver, projector));
-        let source = decal_material(self.ptrs, self.materials, receiver, chain, &self.projectors[projector].key);
-        let copy = match raised_copy(self.ptrs, &mut self.materials.library, &source, &name) {
-            Some(copy) => Some((self.write(&copy, raised_name(&name))?, raised_name(&name))),
-            None => None,
-        };
+        let source = self.decal(receiver, projector);
+        let (name, source) = &self.made.copies[&source];
+        let copy = raised_copy(self.ptrs, &mut self.materials.library, source, name);
+        let name = raised_name(name);
+        let copy = copy.map(|copy| (self.add(copy, name.clone()), name));
         self.raised.insert(key, copy.clone());
-        Ok(copy)
+        copy
     }
 
     /// Write the object with all its meshes, and give it its rows in the `table`.
@@ -168,13 +170,15 @@ impl Maker<'_> {
         let projector = object.meshes[0].projector;
         let name = format!("decal {} {}", self.projectors[projector].name, instance.name);
         let mut addresses = Vec::new();
+        let mut shown = None;
         for (place, piece) in object.meshes.iter().enumerate() {
-            let slots = piece.materials.iter().map(|receiver| self.decal(receiver, projector)).collect::<Result<Vec<_>, _>>()?;
+            let slots = piece.materials.iter().map(|receiver| self.decal(receiver, projector)).collect::<Vec<_>>();
             let stored = piece.source.new_like(new_mesh(), &piece.cut.mesh, piece.cut.face_names.clone());
             let name = if place == 0 { name.clone() } else { format!("{name}.{place:03}") };
             let ptr = self.ptrs.alloc();
             stored.write(&mut self.made.blocks, self.ptrs, ptr, &name, &piece.cut.mesh, &slots, &Properties::default()).map_err(Error::Other)?;
             addresses.push(ptr);
+            shown.get_or_insert(slots);
         }
         let mut own = vec![0; object.meshes[0].materials.len()];
         let mut rows = Vec::new();
@@ -185,9 +189,9 @@ impl Maker<'_> {
             };
             let mut row = DecalRow { mesh, materials: Vec::new(), copies: Vec::new() };
             for (slot, receiver) in (0..).zip(&piece.materials) {
-                self.decal(receiver, projector)?;
+                self.decal(receiver, projector);
                 row.materials.push(self.name(receiver, projector));
-                let copy = if raised.contains(&slot) { self.raised(receiver, projector)? } else { None };
+                let copy = if raised.contains(&slot) { self.raised(receiver, projector) } else { None };
                 if let (0, Some((ptr, _))) = (paint, &copy) {
                     own[slot as usize] = *ptr;
                 }
@@ -195,6 +199,8 @@ impl Maker<'_> {
             }
             rows.push(Some(row));
         }
+        let drawn = shown.into_iter().flatten().zip(&own).map(|(slot, &copy)| if copy == 0 { slot } else { copy });
+        self.made.shown.push((Arc::clone(object.meshes[0]), drawn.collect()));
         let mut properties = vec![text(PROP_DECAL_PROJECTOR, &self.projectors[projector].key)];
         properties.extend(instance_glow::object_properties(instance.instance_glow.as_deref()));
         properties.extend(table.decal_properties(&rows, &addresses));
@@ -238,7 +244,6 @@ impl ProjectedDecals {
         }
         let empties: Vec<u64> = (0..exported.projectors.len()).map(|index| write_empty(paints, index, ptrs, &mut made.blocks, table)).collect();
         made.objects.extend(empties.iter().map(|&empty| (empty, true)));
-        made.has_new_glow = has_glow(materials, &exported.pieces);
         let objects = decal_objects(paints, sheets);
         let mut maker = Maker {
             ptrs, materials, projectors: &exported.projectors, empties, chains: HashMap::new(), decals: HashMap::new(), raised: HashMap::new(), made,
@@ -255,6 +260,15 @@ impl ProjectedDecals {
         );
         made.reports = paints.iter().map(|decals| to_python_json(&decals.report())).collect();
         Ok(made)
+    }
+
+    /// Put the materials in `blocks`, when each glow has its emission sampling.
+    pub(super) fn write_materials(&mut self) -> Result<(), Error> {
+        for (ptr, (name, material)) in std::mem::take(&mut self.copies) {
+            material.write(&mut self.blocks, &name, ptr)?;
+            self.materials.push((ptr, name));
+        }
+        Ok(())
     }
 }
 
@@ -288,13 +302,6 @@ impl FoundDecals {
             "receiver_notes": count(&mut notes.iter().map(String::as_str)),
         })
     }
-}
-
-/// A slot under a decal has a glow with a texture. Its copy in the decal mesh glows too.
-fn has_glow(materials: &SceneMaterials, pieces: &[Arc<Piece>]) -> bool {
-    let receivers: HashSet<&String> = pieces.iter().flat_map(|piece| &piece.materials).collect();
-    let mut glows = Glows::new(&materials.library);
-    receivers.into_iter().any(|name| glows.of(&materials.materials[name].tree).is_some_and(|textures| !textures.is_empty()))
 }
 
 /// A copy of a material with the group at `chain` in front of its lighting. The exporter's mark is not

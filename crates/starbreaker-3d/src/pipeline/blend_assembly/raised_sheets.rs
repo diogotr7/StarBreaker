@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use starbreaker_blend::raised_sheets::{largest_scale, raised_sheet_slots};
 use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_blend::{IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{Glows, Library};
+use starbreaker_nodes::Library;
 
 use super::decal_rules::Role;
 use super::foreign_hosts::read_meshes;
@@ -215,8 +215,6 @@ pub(super) type SheetSlots = BTreeMap<usize, Vec<(usize, String, String)>>;
 pub(super) struct RaisedSheets {
     /// The slots in each paint, first the one of the export.
     pub(super) paints: Vec<SheetSlots>,
-    /// A copy of a glow draws in a slot of the export's paint, and `sample_glows` did not see it.
-    pub(super) has_new_glow: bool,
 }
 
 impl SceneMaterials {
@@ -242,9 +240,6 @@ impl SceneMaterials {
             }
             paints.push(slots);
         }
-        let mut glows = Glows::new(&self.library);
-        let mut shown = found[0].objects.values().flatten();
-        let has_new_glow = shown.any(|(_, name)| glows.of(&self.materials[name].tree).is_some_and(|textures| !textures.is_empty()));
         let slots: usize = paints[0].values().map(Vec::len).sum();
         let pieces = found[0].pieces.iter().filter(|sheets| !sheets.is_empty()).count();
         let instances: BTreeSet<&usize> = paints.iter().flat_map(BTreeMap::keys).collect();
@@ -254,7 +249,7 @@ impl SceneMaterials {
             "[blend] {slots} slots of {} objects and {pieces} decal meshes are raised sheets, with {} materials that cast no shadow in {} paints; {changed} objects have sheets in other slots in some paint",
             paints[0].len(), copies.len(), paints.len(),
         );
-        RaisedSheets { paints, has_new_glow }
+        RaisedSheets { paints }
     }
 }
 

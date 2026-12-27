@@ -4181,8 +4181,6 @@ fn create_scene_blend_and_materials(
         .as_ref()
         .map(|package| scene_materials::SceneMaterials::plan(&mut ptrs, package, mesh_instances_input))
         .unwrap_or_default();
-    // Before the other paints: no slot shows their glows yet. The add-on samples them at a paint change.
-    let glows_sampled = package.as_ref().is_some_and(|package| scene_materials.sample_glows(&mut ptrs, package, mesh_instances_input));
     let mut paint_table = package
         .as_ref()
         .map(|package| paint_table::PaintTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
@@ -5158,6 +5156,13 @@ fn create_scene_blend_and_materials(
             Err(reason) => log::info!("[blend] the add-on finds the hosts of relief over other objects: {reason}"),
         }
     }
+    // Each slot draws the faces that the file has.
+    let glows_sampled = package.as_ref().is_some_and(|package| {
+        let hosts = foreign_hosts.as_ref().map(|(_, hosts)| hosts);
+        let finished = glow_sampling::Finished { instances: mesh_instances_input, hosts, foreign: foreign_meshes.as_ref(), raised: raised_sheets.as_ref() };
+        scene_materials.sample_glows(&mut ptrs, package, &finished, projected_decals.as_mut())
+    });
+    projected_decals.as_mut().map_or(Ok(()), projected_decal_objects::ProjectedDecals::write_materials)?;
     for &(object_ptr, is_interior) in projected_decals.iter().flat_map(|decals| &decals.objects) {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
@@ -5332,11 +5337,7 @@ fn create_scene_blend_and_materials(
     let mut root_properties = package_root_properties(package_name);
     let engine_glow = package_files.and_then(|files| engine_glow_root::root_properties(package_name, files));
     if let Some(world) = &world {
-        let sampled = glows_sampled
-            && !foreign_meshes.as_ref().is_some_and(|found| found.has_new_glow)
-            && !projected_decals.as_ref().is_some_and(|decals| decals.has_new_glow)
-            && !raised_sheets.as_ref().is_some_and(|sheets| sheets.has_new_glow)
-            && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        let sampled = glows_sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
         root_properties.extend(handoff::root_properties(
             &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
             raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),

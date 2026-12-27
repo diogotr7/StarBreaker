@@ -3,17 +3,28 @@
 //!
 //! Cycles picks the point of a mesh light by area, not by texel. `E[glow]^2 / E[glow^2]` over the
 //! faces of a material is the share of such samples that do useful work. A glow with a small
-//! share is no mesh light. [`mesh_points`] reads the faces from the file of a mesh asset.
+//! share is no mesh light.
+//!
+//! [`SceneMaterials::sample_glows`] does it for the whole scene, after the last pass that moves a face to
+//! another slot or copies a material: the relief over other objects, the projected decals and the raised
+//! sheets. A copy, and what is left of its original, are then judged by the faces that the file has. A hidden object
+//! counts too, as in the add-on. A glow that no object draws, as one of another paint, is no mesh light.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rayon::prelude::*;
-use starbreaker_blend::dna::layout;
-use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
-use starbreaker_blend::{ATTR_DOMAIN_CORNER, ATTR_TYPE_FLOAT2};
-use starbreaker_nodes::{GlowTexture, Image};
+use starbreaker_blend::blender_bmesh::Layer;
+use starbreaker_blend::relief_hosts::Mesh;
+use starbreaker_blend::PtrAlloc;
+use starbreaker_nodes::{Glows, GlowTexture, Image, Shape};
 
-use super::package_files::PackageFiles;
+use super::foreign_hosts::{read_meshes, ForeignHosts};
+use super::foreign_meshes::{ForeignMesh, ForeignMeshes};
+use super::package_files::{Package, PackageFiles};
+use super::projected_decal_objects::ProjectedDecals;
+use super::raised_sheets::RaisedSheets;
+use super::scene_materials::{SceneMaterial, SceneMaterials};
+use super::LinkedMeshInstance;
 
 /// `EVEN_GLOW` in the add-on's `importer/emission_gate.py`.
 const EVEN_GLOW: f64 = 0.5;
@@ -24,10 +35,10 @@ const GAMMA: f64 = 2.2;
 
 /// The sample points of the faces of a material: the UV and the area that each stands for.
 #[derive(Default, Clone)]
-pub(super) struct Points(Vec<([f64; 2], f64)>);
+struct Points(Vec<([f64; 2], f64)>);
 
 impl Points {
-    pub(super) fn add(&mut self, uv: [[f32; 2]; 3], area: f32) {
+    fn add(&mut self, uv: [[f32; 2]; 3], area: f32) {
         for step in 0..GRID * GRID {
             let [a, b] = [step % GRID, step / GRID].map(|step| (step as f64 + 0.5) / GRID as f64);
             let root = a.sqrt();
@@ -37,20 +48,20 @@ impl Points {
         }
     }
 
-    pub(super) fn extend(&mut self, other: Self) {
+    fn extend(&mut self, other: Self) {
         self.0.extend(other.0);
     }
 }
 
 /// The textures of a glow and the faces that carry it.
-pub(super) struct Glow<'a> {
-    pub textures: Vec<GlowTexture<'a>>,
-    pub points: Points,
+struct Glow<'a> {
+    textures: Vec<GlowTexture<'a>>,
+    points: Points,
 }
 
 /// For each glow, whether it is a mesh light. A glow with no texture is one. An error: only the
 /// add-on can read one of the textures.
-pub(super) fn are_even(files: &PackageFiles, glows: &[Glow]) -> Result<Vec<bool>, String> {
+fn are_even(files: &PackageFiles, glows: &[Glow]) -> Result<Vec<bool>, String> {
     // Each image is read one time, for all the glows that read it.
     let mut users: BTreeMap<u64, (&Image, Vec<(usize, bool)>)> = BTreeMap::new();
     let mut dark = vec![false; glows.len()];
@@ -119,77 +130,156 @@ impl Texels {
 
 /// The sample points of the faces of `mesh` in each of `slots`. A slot with no face has none, and
 /// so has a mesh with no UV map.
-pub(super) fn mesh_points(blend: &BlendFile, mesh: &str, slots: &[usize]) -> Result<Vec<Points>, String> {
+fn mesh_points(mesh: &Mesh, slots: &[usize]) -> Result<Vec<Points>, String> {
     let mut points = vec![Points::default(); slots.len()];
-    let faces = Faces::read(blend, mesh)?;
-    let Some(uv) = &faces.uv else { return Ok(points) };
-    let positions = |corner: usize| -> Result<glam::Vec3, String> {
-        let vertex = usize::try_from(*faces.corners.get(corner).ok_or("a face has no corner")?).map_err(|_| "a corner has no vertex")?;
-        let at = |axis: usize| faces.positions.get(vertex * 3 + axis).copied().ok_or("a corner has no vertex");
-        Ok(glam::Vec3::new(at(0)?, at(1)?, at(2)?))
+    // The map that the add-on makes active: `UVMap`, else the first one.
+    let first = || mesh.arrays.corner_layers.iter().find(|layer| matches!(layer, Layer::Float2(_)));
+    let Some(Layer::Float2(uv)) = mesh.corner_layer("UVMap").or_else(first) else { return Ok(points) };
+    let arrays = &mesh.arrays;
+    let corner = |corner: usize| -> Result<(glam::Vec3, [f32; 2]), String> {
+        let vertex = *arrays.corner_verts.get(corner).ok_or("a face has no corner")?;
+        let position = *arrays.positions.get(vertex as usize).ok_or("a corner has no vertex")?;
+        Ok((position.into(), *uv.get(corner).ok_or("a corner has no UV")?))
     };
-    for (face, range) in faces.offsets.windows(2).enumerate() {
-        let slot = faces.materials.as_ref().map_or(0, |materials| materials[face]);
+    for (face, range) in arrays.face_offsets.windows(2).enumerate() {
+        let slot = if arrays.material_index.is_empty() { 0 } else { *arrays.material_index.get(face).ok_or("a face has no slot")? };
         let Some(place) = slots.iter().position(|&wanted| i32::try_from(wanted) == Ok(slot)) else { continue };
         let [first, end] = [range[0], range[1]].map(|corner| corner as usize);
         for second in first + 1..end.saturating_sub(1) {
-            let corners = [first, second, second + 1];
-            let [a, b, c] = [positions(corners[0])?, positions(corners[1])?, positions(corners[2])?];
-            points[place].add(corners.map(|corner| [uv[corner * 2], uv[corner * 2 + 1]]), (b - a).cross(c - a).length() / 2.0);
+            let [a, b, c] = [corner(first)?, corner(second)?, corner(second + 1)?];
+            points[place].add([a.1, b.1, c.1], (b.0 - a.0).cross(c.0 - a.0).length() / 2.0);
         }
     }
     Ok(points)
 }
 
-struct Faces {
-    positions: Vec<f32>,
-    /// The vertex of each corner.
-    corners: Vec<i32>,
-    /// The first corner of each face, and the end.
-    offsets: Vec<i32>,
-    /// `None`: all faces are in the first slot.
-    materials: Option<Vec<i32>>,
-    /// The map that the add-on makes active: `UVMap`, else the first one.
-    uv: Option<Vec<f32>>,
+/// A material of the scene file.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Drawn<'a> {
+    /// The name in [`SceneMaterials::materials`].
+    Slot(&'a str),
+    /// The address in [`ProjectedDecals::copies`].
+    Decal(u64),
 }
 
-impl Faces {
-    fn read(blend: &BlendFile, name: &str) -> Result<Self, String> {
-        let mesh = blend.ids(b"ME").find(|mesh| mesh.id_name() == name).ok_or_else(|| format!("there is no mesh {name}"))?;
-        let field = |field: &str| layout("Mesh").offset(field);
-        let block = |ptr: u64| blend.block(ptr).ok_or_else(|| format!("the mesh {name} has no data"));
-        let count = |path: &str| i32_at(mesh.data, field(path)).max(0) as usize;
-        let mut attributes = Vec::new();
-        if count("attribute_storage.dna_attributes_num") > 0 {
-            let heads = block(ptr_at(mesh.data, field("attribute_storage.dna_attributes")))?;
-            let at = |field: &str| layout("Attribute").offset(field);
-            for head in heads.data.chunks_exact(layout("Attribute").size) {
-                let name = block(ptr_at(head, at("name")))?;
-                let array = block(ptr_at(head, at("data")))?;
-                let values: Option<Block> = blend.block(ptr_at(array.data, layout("AttributeArray").offset("data")));
-                let is_uv = i16_at(head, at("data_type")) == ATTR_TYPE_FLOAT2 && head[at("domain")] == ATTR_DOMAIN_CORNER;
-                attributes.push((cstr(name.data, 0, name.data.len()), is_uv, values.map_or(&[][..], |values| values.data)));
+/// What the passes made that change the faces and the slots of the objects. `None`: the add-on does the pass.
+pub(super) struct Finished<'a> {
+    pub(super) instances: &'a [LinkedMeshInstance],
+    /// The linked meshes that the passes read.
+    pub(super) hosts: Option<&'a ForeignHosts>,
+    pub(super) foreign: Option<&'a ForeignMeshes>,
+    pub(super) raised: Option<&'a RaisedSheets>,
+}
+
+impl Finished<'_> {
+    /// The mesh of its own that the object of the instance has, and the materials of its added slots.
+    fn new_meshes(&self) -> HashMap<usize, (&ForeignMesh, &[Option<String>])> {
+        let objects = self.foreign.into_iter().flat_map(|foreign| &foreign.objects);
+        objects.filter_map(|object| Some((object.instance, object.exported()?))).collect()
+    }
+}
+
+impl SceneMaterials {
+    /// Give each glow its emission sampling in the Realistic lighting mode, by the faces that it has in the file. The
+    /// add-on changes it when the mode or the paint changes (`sync_emission_sampling`). `false`: the add-on must do it, because it alone can read a picture or a mesh.
+    pub(super) fn sample_glows(&mut self, ptrs: &mut PtrAlloc, package: &Package, finished: &Finished, decals: Option<&mut ProjectedDecals>) -> bool {
+        let uneven = self.uneven_glows(package.files, finished, decals.as_deref()).map(|uneven| {
+            let slots: Vec<_> = uneven.iter().filter_map(|drawn| if let Drawn::Slot(name) = drawn { Some(name.to_string()) } else { None }).collect();
+            let copies: Vec<_> = uneven.iter().filter_map(|drawn| if let Drawn::Decal(ptr) = drawn { Some(*ptr) } else { None }).collect();
+            (slots, copies)
+        });
+        let (slots, copies) = match uneven {
+            Ok(uneven) => uneven,
+            Err(reason) => {
+                log::info!("[blend] the add-on sets the emission sampling: {reason}");
+                return false;
+            }
+        };
+        log::info!("[blend] {} glows are no mesh light", slots.len() + copies.len());
+        for name in slots {
+            self.materials.get_mut(&name).expect("the name is of a material").hide_from_light_samples(ptrs);
+        }
+        if let Some(decals) = decals {
+            copies.iter().for_each(|ptr| decals.copies.get_mut(ptr).expect("the address is of a copy").1.hide_from_light_samples(ptrs));
+        }
+        true
+    }
+
+    /// The materials with a mostly dark glow, or with one that has no faces.
+    fn uneven_glows<'a>(&'a self, files: &PackageFiles, finished: &'a Finished, decals: Option<&'a ProjectedDecals>) -> Result<Vec<Drawn<'a>>, String> {
+        let new_meshes = finished.new_meshes();
+        let sheets = |instance: usize| finished.raised.and_then(|raised| raised.paints[0].get(&instance)).into_iter().flatten();
+        // The material that each slot of the object draws. An original under a raised sheet can stay in the slot of the mesh.
+        let slots_of = |instance: usize| {
+            let own = (0..finished.instances[instance].material_slots.len()).map(|slot| self.datablock_name(instance, slot));
+            let added = new_meshes.get(&instance).into_iter().flat_map(|(_, added)| added.iter().map(Option::as_deref));
+            own.chain(added).collect::<Vec<_>>()
+        };
+
+        let mut finder = Glows::new(&self.library);
+        let mut glows: BTreeMap<Drawn, Glow> = BTreeMap::new();
+        let slots = self.materials.iter().map(|(name, material)| (Drawn::Slot(name), &material.tree));
+        let copies = decals.into_iter().flat_map(|decals| &decals.copies).map(|(ptr, (_, material))| (Drawn::Decal(*ptr), &material.tree));
+        for (drawn, tree) in slots.chain(copies) {
+            if let Some(textures) = finder.of(tree).filter(|textures| !textures.is_empty()) {
+                glows.insert(drawn, Glow { textures, points: Points::default() });
             }
         }
-        let named = |name: &str| attributes.iter().find(|(other, ..)| *other == name).map(|(_, _, data)| *data);
-        let floats = |data: &[u8]| (0..data.len() / 4).map(|index| f32_at(data, index * 4)).collect::<Vec<_>>();
-        let numbers = |data: &[u8]| (0..data.len() / 4).map(|index| i32_at(data, index * 4)).collect::<Vec<_>>();
-        let offsets = if count("totpoly") == 0 { Vec::new() } else { numbers(block(ptr_at(mesh.data, field("poly_offset_indices")))?.data) };
-        let uv = named("UVMap").or_else(|| attributes.iter().find(|(_, is_uv, _)| *is_uv).map(|(_, _, data)| *data)).map(floats);
-        let faces = Self {
-            positions: floats(named("position").unwrap_or_default()),
-            corners: numbers(named(".corner_vert").unwrap_or_default()),
-            offsets,
-            materials: named("material_index").map(numbers),
-            uv,
-        };
-        let is_short = |have: Option<usize>, wanted: usize| have.is_some_and(|have| have < wanted);
-        if is_short(faces.uv.as_ref().map(Vec::len), faces.corners.len() * 2)
-            || is_short(faces.materials.as_ref().map(Vec::len), faces.offsets.len().saturating_sub(1))
-        {
-            return Err(format!("the mesh {name} has a short attribute"));
+
+        // The slots with a glow of each mesh. A linked mesh counts one time for each material.
+        let mut linked: BTreeMap<(&str, &str), (usize, BTreeSet<(usize, Drawn)>)> = BTreeMap::new();
+        let mut meshes: Vec<(&Mesh, Vec<(usize, Drawn)>)> = Vec::new();
+        for (index, instance) in finished.instances.iter().enumerate() {
+            let mut slots = slots_of(index);
+            sheets(index).for_each(|(slot, _, copy)| slots[*slot] = Some(copy));
+            let slots = slots.into_iter().enumerate().filter_map(|(slot, name)| Some((slot, Drawn::Slot(name?)))).filter(|(_, drawn)| glows.contains_key(drawn));
+            match new_meshes.get(&index) {
+                Some((new, _)) => meshes.push((&new.mesh, slots.collect())),
+                None => linked.entry((&instance.mesh_asset, &instance.mesh_name)).or_insert((index, BTreeSet::new())).1.extend(slots),
+            }
         }
-        Ok(faces)
+        for (piece, slots) in decals.into_iter().flat_map(|decals| &decals.shown) {
+            let slots = slots.iter().map(|ptr| Drawn::Decal(*ptr)).enumerate().filter(|(_, drawn)| glows.contains_key(drawn));
+            meshes.push((&piece.cut.mesh, slots.collect()));
+        }
+        linked.retain(|_, (_, slots)| !slots.is_empty());
+        meshes.retain(|(_, slots)| !slots.is_empty());
+
+        let known = |(asset, name): &(&str, &str)| Some(&*finished.hosts?.meshes.get(&(asset.to_string(), name.to_string()))?.0);
+        let unknown = linked.iter().filter(|(key, _)| known(key).is_none()).map(|(_, (index, _))| &finished.instances[*index]);
+        let read = read_meshes(files, unknown)?;
+        meshes.extend(linked.into_iter().map(|(key, (_, slots))| (known(&key).unwrap_or_else(|| &read[&key].0), slots.into_iter().collect())));
+        let found = meshes.par_iter().map(|(mesh, slots)| {
+            let places: Vec<_> = slots.iter().map(|(slot, _)| *slot).collect();
+            Ok(slots.iter().map(|(_, drawn)| *drawn).zip(mesh_points(mesh, &places)?).collect::<Vec<_>>())
+        });
+        for (drawn, points) in found.collect::<Result<Vec<_>, String>>()?.into_iter().flatten() {
+            glows.get_mut(&drawn).expect("the slot has a glow").points.extend(points);
+        }
+        // The picture of a glow with no faces is not read.
+        let (glows, unseen): (BTreeMap<_, _>, BTreeMap<_, _>) = glows.into_iter().partition(|(_, glow)| !glow.points.0.is_empty());
+        let (drawn, glows): (Vec<_>, Vec<_>) = glows.into_iter().unzip();
+        let even = are_even(files, &glows)?;
+        for (drawn, even) in drawn.iter().zip(&even) {
+            let name = match drawn {
+                Drawn::Slot(name) => name,
+                Drawn::Decal(ptr) => &*decals.expect("it has the copy").copies[ptr].0,
+            };
+            log::debug!("[blend] the glow of {name} is {}", if *even { "a mesh light" } else { "no mesh light" });
+        }
+        Ok(drawn.into_iter().zip(even).filter(|(_, even)| !even).map(|(drawn, _)| drawn).chain(unseen.into_keys()).collect())
+    }
+
+    /// As [`Self::sample_glows`], for a material of [`Self::card`]. An error: the add-on must do it.
+    pub(super) fn sample_card(&self, ptrs: &mut PtrAlloc, package: &Package, material: &mut SceneMaterial) -> Result<(), String> {
+        let Some(textures) = Glows::new(&self.library).of(&material.tree) else { return Ok(()) };
+        let mut points = Points::default();
+        // The scale of the card is the same for all its faces.
+        Shape::HoloCard.uv_triangles().into_iter().for_each(|uv| points.add(uv, 1.0));
+        if are_even(package.files, &[Glow { textures, points }])? != [true] {
+            material.hide_from_light_samples(ptrs);
+        }
+        Ok(())
     }
 }
 

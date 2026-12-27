@@ -147,13 +147,6 @@ impl SceneMaterials {
     }
 }
 
-impl SceneMaterial {
-    /// It is a copy of a host with a relief decal in it.
-    pub(super) fn is_host_copy(&self) -> bool {
-        self.properties.text(VARIANT_MODE) == Some(HOST_MODE)
-    }
-}
-
 /// `_decal_host_material_key`: the same in each export of the same material.
 fn material_key(properties: &Properties) -> String {
     let parts = [IDENTITY, SOURCE, VARIANT].into_iter().filter_map(|name| properties.text(name)).collect::<Vec<_>>();

@@ -649,7 +649,7 @@ So each kind of record has a path. A slot stays for the add-on only when its dat
 that the record names is not in the export, a graph that the exporter refuses, a value that is no number, a record
 with no name, key or cause, or a screen whose UI only another object with the same mesh has.
 A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
-mode or the paint changes. A material that only another paint shows has no such setting yet (WOR-3853).
+mode or the paint changes. A glow that no object of the file draws, as one of another paint, is no mesh light until then.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
 material has the node groups, images and custom properties that the add-on gives it, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
@@ -733,7 +733,7 @@ colour of its own:
   `<decal>__host_over_light`, which draws nothing, for a face over a light. In a file with a paint table the mesh
   has `starbreaker_source_mesh`, a pointer to the linked mesh, and `starbreaker_source_mesh_shape`, the digest with
   which the add-on knows a mesh that the user edited; the table has the result for each paint (see "Paint Table").
-  A copy of a glow with a texture takes the `game_match` mark away: the add-on then samples the glows.
+  A copy of a glow has the emission sampling of the faces that it has in the file, and so has its original.
   The add-on keeps this result in the first load, also when it builds other slots. It does the pass again for a
   stale material, and at a paint change only when the table does not have the result. No mark, and no new mesh, when the add-on builds the relief decal or its
   host, when a hologram card can cover a relief, and for a character.

@@ -17,12 +17,11 @@ use starbreaker_blend::relief_hosts::{self, ObjectAnswer, Slot, Variant};
 use starbreaker_blend::{
     build_id_stub, build_mat_ptr_array_from_ptrs, write_i32, write_ptr, IdPropValue, Properties, PtrAlloc,
 };
-use starbreaker_nodes::Glows;
 
 use super::decal_host::HOST_SLOTS_PROPERTY;
 use super::foreign_hosts::{ForeignHosts, PaintAnswer};
 use super::mesh_shape::mesh_shape;
-use super::scene_materials::{PaintedSlots, SceneMaterials};
+use super::scene_materials::SceneMaterials;
 use super::LinkedMeshInstance;
 use crate::error::Error;
 
@@ -71,13 +70,11 @@ pub(super) struct ForeignMesh {
     added_slots: Vec<i32>,
 }
 
-/// The new meshes of a scene, and whether each glow in them is as it was.
+/// The new meshes of a scene.
 pub(super) struct ForeignMeshes {
     pub(super) objects: Vec<ObjectMeshes>,
     /// Each paint has its meshes. Else only the paint of the export has them.
     pub(super) is_for_every_paint: bool,
-    /// A copy of a glow draws in a mesh of the pass, and `sample_glows` did not see it.
-    pub(super) has_new_glow: bool,
 }
 
 impl SceneMaterials {
@@ -106,8 +103,7 @@ impl SceneMaterials {
         for object in &mut objects {
             object.paints.resize(if is_for_every_paint { paints } else { 1 }, ObjectInPaint::default());
         }
-        let has_new_glow = self.has_glow_in(self.slots(), &objects, instances);
-        Ok(ForeignMeshes { objects, is_for_every_paint, has_new_glow })
+        Ok(ForeignMeshes { objects, is_for_every_paint })
     }
 
     /// Give the objects what the pass found for this paint.
@@ -155,18 +151,6 @@ impl SceneMaterials {
             }
             Slot::Variant { variant: Variant::Other, .. } => return Err("the relief pass adds no other copy of a decal".into()),
         }))
-    }
-
-    /// A slot of these objects has a relief decal in a copy of a glow with a texture.
-    fn has_glow_in(&self, slots: &PaintedSlots, objects: &[ObjectMeshes], instances: &[LinkedMeshInstance]) -> bool {
-        let own = |instance: usize| (0..instances[instance].material_slots.len()).filter_map(move |slot| slots.names.get(&(instance, slot)));
-        let shown = objects.iter().filter_map(|object| Some((object.instance, object.exported()?.1)));
-        let names: HashSet<&String> = shown.flat_map(|(instance, added)| own(instance).chain(added.iter().flatten())).collect();
-        let mut glows = Glows::new(&self.library);
-        names.into_iter().any(|name| {
-            let material = &self.materials[name];
-            material.is_host_copy() && glows.of(&material.tree).is_some_and(|textures| !textures.is_empty())
-        })
     }
 }
 

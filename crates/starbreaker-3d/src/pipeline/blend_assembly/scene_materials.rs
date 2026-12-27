@@ -18,23 +18,19 @@
 //! record gives from `material_source.rs`. The other paints of the ship go through the same code
 //! (`paint_table.rs`), and so do the hair, beard and brow options of a character (`choice_table.rs`).
 //!
-//! [`SceneMaterials::sample_glows`] gives each glow its emission sampling in the Realistic lighting
-//! mode (`glow_sampling.rs`). The add-on changes it when the mode changes (`sync_emission_sampling`).
+//! Each glow gets its emission sampling when all faces are known (`glow_sampling.rs`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rayon::prelude::*;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
-use starbreaker_blend::reader::BlendFile;
 use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{to_python_json, Canvas, Glows, Library, Palette, Shape};
+use starbreaker_nodes::{to_python_json, Canvas, Library, Palette};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
-use super::glow_sampling::{are_even, mesh_points, Glow, Points};
 use super::hand_made::{is_excluded_family, HandMade, NO_GRAPH_REASON, REFUSED};
 use super::material_source::{shader, About, CardSource, Translation};
 use super::material_template::{culls_back, is_active, template, Template};
@@ -438,74 +434,6 @@ impl SceneMaterials {
             }
         }
         (is_finished || !scatters).then_some(scatters)
-    }
-
-    /// Give each glow of a finished material its emission sampling. `false`: the add-on must do it,
-    /// because it alone can read a picture or a mesh.
-    pub(super) fn sample_glows(&mut self, ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> bool {
-        match self.uneven_glows(package, instances) {
-            Ok(uneven) => {
-                log::info!("[blend] {} glows are no mesh light", uneven.len());
-                for name in uneven {
-                    self.materials.get_mut(&name).expect("the name is of a material").hide_from_light_samples(ptrs);
-                }
-                true
-            }
-            Err(reason) => {
-                log::info!("[blend] the add-on sets the emission sampling: {reason}");
-                false
-            }
-        }
-    }
-
-    /// The materials with a mostly dark glow, by name.
-    fn uneven_glows(&self, package: &Package, instances: &[LinkedMeshInstance]) -> Result<Vec<String>, String> {
-        let mut finder = Glows::new(&self.library);
-        let mut glows: BTreeMap<&str, Glow> = BTreeMap::new();
-        for (name, material) in &self.materials {
-            if let Some(textures) = finder.of(&material.tree).filter(|textures| !textures.is_empty()) {
-                glows.insert(name, Glow { textures, points: Points::default() });
-            }
-        }
-        // Mesh file -> mesh -> its slots with a glow. A mesh counts one time for each material.
-        let mut meshes: BTreeMap<&str, BTreeMap<&str, BTreeSet<(usize, &str)>>> = BTreeMap::new();
-        for (index, instance) in instances.iter().enumerate() {
-            for slot in 0..instance.material_slots.len() {
-                if let Some(name) = self.datablock_name(index, slot).filter(|name| glows.contains_key(name)) {
-                    meshes.entry(&instance.mesh_asset).or_default().entry(&instance.mesh_name).or_default().insert((slot, name));
-                }
-            }
-        }
-        let meshes: Vec<_> = meshes.into_iter().collect();
-        let read = meshes.par_iter().map(|(path, meshes)| {
-            let bytes = package.files.bytes(path).ok_or_else(|| format!("{path} is not in the export"))?;
-            let blend = BlendFile::parse(&bytes).map_err(|error| format!("{path}: {error}"))?;
-            let mut points = Vec::new();
-            for (mesh, slots) in meshes {
-                let indices: Vec<_> = slots.iter().map(|(slot, _)| *slot).collect();
-                let found = mesh_points(&blend, mesh, &indices).map_err(|error| format!("{path}: {error}"))?;
-                points.extend(slots.iter().map(|(_, name)| *name).zip(found));
-            }
-            Ok(points)
-        });
-        for (name, points) in read.collect::<Result<Vec<_>, String>>()?.into_iter().flatten() {
-            glows.get_mut(name).expect("the slot has a glow").points.extend(points);
-        }
-        let (names, glows): (Vec<_>, Vec<_>) = glows.into_iter().unzip();
-        let even = are_even(package.files, &glows)?;
-        Ok(names.into_iter().zip(even).filter(|(_, even)| !even).map(|(name, _)| name.to_string()).collect())
-    }
-
-    /// As [`Self::sample_glows`], for a material of [`Self::card`]. An error: the add-on must do it.
-    pub(super) fn sample_card(&self, ptrs: &mut PtrAlloc, package: &Package, material: &mut SceneMaterial) -> Result<(), String> {
-        let Some(textures) = Glows::new(&self.library).of(&material.tree) else { return Ok(()) };
-        let mut points = Points::default();
-        // The scale of the card is the same for all its faces.
-        Shape::HoloCard.uv_triangles().into_iter().for_each(|uv| points.add(uv, 1.0));
-        if are_even(package.files, &[Glow { textures, points }])? != [true] {
-            material.hide_from_light_samples(ptrs);
-        }
-        Ok(())
     }
 
     /// No slot material is finished.
