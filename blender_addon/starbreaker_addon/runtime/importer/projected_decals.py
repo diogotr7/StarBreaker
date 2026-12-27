@@ -12,8 +12,9 @@ refresh (``package_ops``). For each ``interiors[].projectors[]`` record it:
 2. draws the projector on decal geometry (WOR-1630, the owner's option B on WOR-1627): for
    each receiver object (world AABB against the box, separating axes), the faces of
    its translated materials inside the box become a decal mesh object, parented to
-   the receiver (``projected_decal_meshes``). Its material is a copy of the receiver
-   material with the projector's chain group (``SB Decal <empty>``, a copy of
+   the receiver (``projected_decal_meshes``). Its material is the receiver material, with
+   the nodes that only make its values in one group that all its decals share
+   (``receiver_groups.py``), and with the projector's chain group (``SB Decal <empty>``, a copy of
    ``SB Projected Decal Chain``) between the existing links and the Albedo, Normal,
    Smoothness and Reflectance inputs of ``SB To Principled <type>``. The group holds
    one ``SB Projected Decal`` for the projector and, under it, for each earlier
@@ -48,6 +49,7 @@ from .. import projected_decal_utils as pdu
 from ..container_scope import writer_anchor_name
 from ..constants import (
     PROP_DECAL_PROJECTOR,
+    PROP_DECAL_RECEIVER,
     PROP_FOG_VOLUME_ID,
     PROP_HOLO_VOLUME_ID,
     PROP_INTERIOR_INDEX,
@@ -417,12 +419,75 @@ class ProjectedDecalsMixin:
             links.new(compose.outputs[name], socket)
 
 
+#: Type of an output socket -> type of a group socket with its value.
+_GROUP_SOCKETS = {"VALUE": "NodeSocketFloat", "INT": "NodeSocketInt", "BOOLEAN": "NodeSocketBool",
+                  "VECTOR": "NodeSocketVector", "RGBA": "NodeSocketColor"}
+
+
+def _drawing_nodes(tree: Any) -> set[str]:
+    """The nodes that give a shader, the outputs, and all that is after one of them."""
+    after: dict[str, list[str]] = {}
+    for link in tree.links:
+        after.setdefault(link.from_node.name, []).append(link.to_node.name)
+    todo = [node.name for node in tree.nodes
+            if node.bl_idname.startswith("ShaderNodeOutput") or any(socket.type == "SHADER" for socket in node.outputs)]
+    draws = set(todo)
+    while todo:
+        new = set(after.get(todo.pop(), ())) - draws
+        draws |= new
+        todo.extend(new)
+    return draws
+
+
+def _shared_receiver(tree: Any, name: str) -> None:
+    """Put the nodes of ``tree`` that do not draw in the group ``SB Receiver <name>``, with one output for
+    each value that a node that draws reads. The decals of the material ``name`` are copies of the result.
+    ``shared_receiver.rs`` of the exporter is the same."""
+    draws = _drawing_nodes(tree)
+    values: dict[tuple[str, int], list[tuple[Any, bool]]] = {}  # node and output -> each reader, and if its link is muted
+    for node in tree.nodes:
+        if node.name not in draws:
+            continue
+        for socket in node.inputs:
+            for link in socket.links if socket.is_linked else ():
+                source = link.from_node
+                if source.name not in draws:
+                    index = next(i for i, output in enumerate(source.outputs) if output == link.from_socket)
+                    values.setdefault((source.name, index), []).append((socket, link.is_muted))
+    if not values:
+        return
+    group = tree.copy()
+    group.name = f"SB Receiver {name}"
+    group[PROP_DECAL_RECEIVER] = name
+    for (source, index), readers in values.items():
+        group.interface.new_socket(
+            name=readers[0][0].name, in_out="OUTPUT", socket_type=_GROUP_SOCKETS[tree.nodes[source].outputs[index].type])
+    left = min((node for node in tree.nodes if node.name in draws), key=lambda node: node.location.x)
+    right = max((node for node in tree.nodes if node.name not in draws), key=lambda node: node.location.x)
+    output = group.nodes.new("NodeGroupOutput")
+    output.location = (right.location.x + 300.0, right.location.y)
+    shared = tree.nodes.new("ShaderNodeGroup")
+    shared.node_tree = group
+    shared.label = "Receiver"
+    shared.location = (left.location.x - 600.0, left.location.y)
+    for number, ((source, index), readers) in enumerate(values.items()):
+        group.links.new(group.nodes[source].outputs[index], output.inputs[number])
+        for socket, is_muted in readers:
+            tree.links.new(shared.outputs[number], socket).is_muted = is_muted
+    kept = {*draws, shared.name}
+    for node in [node for node in group.nodes if node.name in draws]:
+        group.nodes.remove(node)
+    for node in [node for node in tree.nodes if node.name not in kept]:
+        tree.nodes.remove(node)
+
+
 def _decal_material(receiver: Any, projector: _Projector, chain: Any) -> Any:
-    """A copy of the receiver material with the projector's chain group in front of each
+    """The receiver material on its shared group, with the projector's chain group in front of each
     ``SB To Principled`` it lights in the G-buffer."""
     material = copy_for_addon(receiver)
     material.name = f"{receiver.name} + {projector.empty.name}"
     material[PROP_DECAL_PROJECTOR] = projector.key
+    _shared_receiver(material.node_tree, receiver.name)
     nodes, links = material.node_tree.nodes, material.node_tree.links
     for target in [n for n in nodes if _to_principled_node(n) and group_base_name(n.node_tree.name) not in FORWARD_LIGHTING]:
         group = nodes.new("ShaderNodeGroup")

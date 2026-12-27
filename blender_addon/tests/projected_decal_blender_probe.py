@@ -35,7 +35,7 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import projected_decal_utils as pdu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROJECTOR_DECAL_LIFT, PROP_DECAL_PROJECTOR, PROP_FOG_VOLUME_ID, PROP_HOLO_VOLUME_ID, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB, PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
+    PROJECTOR_DECAL_LIFT, PROP_DECAL_PROJECTOR, PROP_DECAL_RECEIVER, PROP_FOG_VOLUME_ID, PROP_HOLO_VOLUME_ID, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB, PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
     PROP_PROJECTOR_REFUSALS, PROP_PROJECTOR_REPORT, PROP_SCENE_PATH, SCENE_PROJECTED_DECALS_PROP,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
@@ -320,6 +320,22 @@ def main(result_path: str) -> None:
               and list(obj.get(PROP_INSTANCE_GLOW_RGB, [])) == [0.25, 0.5, 0.75], obj.get(PROP_INSTANCE_GLOW_RGB))
         keys = chain_keys(obj.data.materials[0])
         check(f"{obj.name}: its material composes its projector last", keys and keys[-1] == projector_key, keys)
+    # WOR-4034: the decals on one material share its nodes, as in the exporter's file.
+    def receiver_groups() -> list:
+        return [tree for tree in bpy.data.node_groups if tree.get(PROP_DECAL_RECEIVER)]
+
+    groups = receiver_groups()
+    check("one receiver group for the four decals", [(t.name, t[PROP_DECAL_RECEIVER], t.users) for t in groups]
+          == [("SB Receiver Receiver Translated", "Receiver Translated", 4)], [(t.name, t.users) for t in groups])
+    check("the receiver group is a node group of the file", groups and not groups[0].is_embedded_data)
+    check("the receiver group has the nodes that make the values, and one output for each", groups
+          and sorted(n.bl_idname for n in groups[0].nodes) == ["NodeGroupOutput", "ShaderNodeCombineXYZ", "ShaderNodeCombineXYZ", "ShaderNodeNewGeometry"]
+          and [item.name for item in groups[0].interface.items_tree] == ["Albedo", "Normal", "Reflectance"],
+          groups and ([n.bl_idname for n in groups[0].nodes], [item.name for item in groups[0].interface.items_tree]))
+    for obj in decals:
+        labels = sorted(n.label or n.bl_idname for n in obj.data.materials[0].node_tree.nodes)
+        check(f"{obj.name}: only the lighting, the output and two groups",
+              labels == ["Projected decals", "Receiver", "ShaderNodeGroup", "ShaderNodeOutputMaterial"], labels)
     composed = (len(decals), len(bpy.data.materials), len(bpy.data.meshes), len(bpy.data.node_groups))
 
     # The reference: compose in scene.json order with the frames of the Empties.

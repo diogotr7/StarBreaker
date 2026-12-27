@@ -231,6 +231,8 @@ PROJECTOR_DECAL_LIFT = 0.001
 PROP_DECAL_PROJECTOR = "starbreaker_decal_projector"
 # On a decal object that the Projected Decals control hides: [hide_viewport, hide_render] without the control.
 PROP_DECALS_OFF = "starbreaker_projected_decals_off"
+# On the group with the nodes that all decals on a material share: the name of that material.
+PROP_DECAL_RECEIVER = "starbreaker_decal_receiver"
 # On a package root: JSON counts of the last projector run (``projected_decal_utils.projector_report``).
 PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
 # Baked environment probe fill (WOR-1825, ``importer/environment_probes.py``).

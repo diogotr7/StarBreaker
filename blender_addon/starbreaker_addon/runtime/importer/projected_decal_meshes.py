@@ -16,7 +16,7 @@ receiver's local space:
 
 The materials are the caller's (``importer/projected_decals.py``): the mesh lists the
 receiver slots it used, in order. ``decal_object`` puts a mesh on its receiver,
-``remove_decal_geometry`` removes a run's objects, meshes, materials and chain groups.
+``remove_decal_geometry`` removes a run's objects, meshes, materials, chain groups and receiver groups.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import numpy as np
 
 from .. import projected_decal_geometry as pdg
 from ..constants import PROP_AREA_RECEIVERS, PROP_DECAL_PROJECTOR, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB
+from ..receiver_groups import remove_unused_receiver_groups
 
 #: ``data_type`` -> (property of an attribute value, components, numpy type, interpolated).
 _ATTRIBUTE_TYPES = {
@@ -232,3 +233,4 @@ def remove_decal_geometry(package_root: Any) -> None:
             bpy.data.materials.remove(material)
     for tree in [t for t in bpy.data.node_groups if t.get(PROP_DECAL_PROJECTOR) and t.users == 0]:
         bpy.data.node_groups.remove(tree)
+    remove_unused_receiver_groups()

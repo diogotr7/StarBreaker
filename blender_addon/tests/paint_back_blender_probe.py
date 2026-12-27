@@ -3,7 +3,7 @@
 Run in Blender with ``-- <result.json>``. Two parts share one synthetic material file and
 have different authored palettes. Each has a hull surface and a POM decal with a surface of
 its own, which keeps its material (no ``__host_primary`` clone, WOR-3904). One part also has a
-projected-decal mesh, whose material is a copy of the hull's. ``synthetic-c`` and ``synthetic-d`` are colour-only paints
+projected-decal mesh, whose material has the nodes of the hull's in a group. ``synthetic-c`` and ``synthetic-d`` are colour-only paints
 (no material file of their own). ``foreign_host_steps``: the wing has its own material file,
 which no paint rebuilds, and its decal lies on the hull. Test: ``test_paint_back_blender.py``.
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import bpy
 
@@ -24,13 +25,15 @@ from starbreaker_addon.runtime import package_ops
 from starbreaker_addon.runtime import shader_graph_plan as planning
 from starbreaker_addon.runtime.constants import (
     PROP_DECAL_HOST_MATERIAL_NAME,
-    PROP_DECAL_PROJECTOR,
     PROP_IMPORTED_SLOT_MAP,
     PROP_PALETTE_ID,
 )
 from starbreaker_addon.runtime.importer import PackageImporter
 from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding
 from starbreaker_addon.runtime.importer.projected_decal_meshes import decal_object
+from starbreaker_addon.runtime.importer.projected_decal_nodes import ensure_projected_decal_chain_group
+from starbreaker_addon.runtime.importer.projected_decals import _decal_material
+from starbreaker_addon.runtime.receiver_groups import value_nodes
 
 PALETTES = {"a": [0.25, 0.5, 0.75], "b": [0.5, 0.25, 0.125], "c": [0.75, 0.0, 0.25], "d": [0.0, 0.75, 0.5]}
 SIDECAR = "Data/ship.materials.json"
@@ -83,7 +86,7 @@ def fixture(root: Path, wing_sidecar: str = SIDECAR) -> Path:
 
 def color(material: bpy.types.Material) -> str:
     """The name of the palette whose primary colour ``material`` reads."""
-    group = next(node.node_tree for node in material.node_tree.nodes
+    group = next(node.node_tree for node in value_nodes(material)
                  if node.bl_idname == "ShaderNodeGroup" and node.node_tree.name.startswith("StarBreaker Palette "))
     value = next(node.outputs[0].default_value for node in group.nodes
                  if node.bl_idname == "ShaderNodeRGB" and node.label == "Primary")
@@ -105,8 +108,8 @@ def add_projected_decal(receiver: bpy.types.Object, slot: int = 0) -> bpy.types.
     """The mesh and the material copy that ``apply_projected_decals`` gives a receiver."""
     mesh = receiver.data.copy()
     mesh.materials.clear()
-    mesh.materials.append(receiver.material_slots[slot].material.copy())
-    mesh.materials[0][PROP_DECAL_PROJECTOR] = "synthetic-projector"
+    projector = SimpleNamespace(key="synthetic-projector", empty=SimpleNamespace(name="projector"))
+    mesh.materials.append(_decal_material(receiver.material_slots[slot].material, projector, ensure_projected_decal_chain_group()))
     return decal_object(mesh, receiver, "synthetic-projector")
 
 
