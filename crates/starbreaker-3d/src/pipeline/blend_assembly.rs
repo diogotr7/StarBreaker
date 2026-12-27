@@ -1452,11 +1452,16 @@ pub fn write_decomposed_export_blend(
     
     // Identify meshes with decals and collect vertex groups
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
-        for mesh_with_decals in meshes_with_decals {
-            let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
-            let groups = paint_lifts::decal_vertex_groups(entry, &entry.mesh, &entry.materials, &mesh_with_decals);
-            mesh_vertex_groups.extend(groups.map(|groups| (mesh_with_decals.mesh_path, groups)));
-        }
+        let groups: Vec<_> = meshes_with_decals
+            .into_par_iter()
+            .map(|mesh_with_decals| {
+                let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
+                let groups = paint_lifts::decal_vertex_groups(entry, &entry.mesh, &entry.materials, &mesh_with_decals)?;
+                Some((mesh_with_decals.mesh_path, groups))
+            })
+            .collect();
+        // The indexed collect keeps the original order. Later successful entries win.
+        mesh_vertex_groups.extend(groups.into_iter().flatten());
     }
     paint_lifts.add_to(&mut mesh_vertex_groups);
     log_phase(format_args!("collect_decal_vertex_groups: {:.2}s", phase_start.elapsed().as_secs_f32()));
