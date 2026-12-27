@@ -1,3 +1,5 @@
+//! Errors raised while reading, decoding, and writing DDS textures.
+
 #[derive(Debug, thiserror::Error)]
 pub enum DdsError {
     #[error("invalid DDS magic")]
@@ -6,6 +8,8 @@ pub enum DdsError {
     UnsupportedFormat(String),
     #[error("mip level {level} out of range (max {max})")]
     MipOutOfRange { level: usize, max: usize },
+    #[error("mip level {0} was omitted by the split reader")]
+    MipOmitted(usize),
     #[error("decode error: {0}")]
     Decode(String),
     #[error(transparent)]
