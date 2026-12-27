@@ -766,6 +766,11 @@ empty with the name, place and properties that the add-on gives it, in the colle
 
 - **For each object in its box:** an object `decal <empty> <object>`, child of that object, with the faces inside
   the box, cut at its sides and lifted above the surface. It casts no shadow.
+  - A face that lies fully under a higher decal with a solid material is left out: that decal draws the same surface,
+    with this decal in its material. If no face is left, there is no decal object (WOR-4056).
+  - The mesh has only the layers that its materials read, and those that it shows as active or default.
+  - `starbreaker_projector_receivers` on the empty, and `decal_meshes` in the report, do not count a decal that has no
+    object for this reason.
 - **Its material:** `<material> + <empty>`, the finished material with the decal in it. The nodes that only make the
   values of the surface are in one group for each material, `SB Receiver <material>`, with the name of the material in
   `starbreaker_decal_receiver` (WOR-4025). All decals on the material use that group: a room can have 37,000 decal
