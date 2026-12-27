@@ -5,6 +5,7 @@
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`Library::projected_decal_tree`]: a material with a projected decal on it ([`projector`]).
+//! - [`Library::shared_receiver`]: the nodes that all projected decals of a material share ([`shared_receiver`]).
 //! - [`Library::raised_sheet_tree`]: a material that casts no shadow.
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
@@ -62,6 +63,7 @@ mod python_json;
 mod raised_sheet;
 mod relief;
 mod scene_value;
+mod shared_receiver;
 mod skin_medium;
 mod skybox;
 mod support;
@@ -85,6 +87,7 @@ pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use scene_value::SceneValue;
 pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PROP_DECAL_PROJECTOR};
 pub use python_json::{to_compact_python_json, to_python_json};
+pub use shared_receiver::PROP_DECAL_RECEIVER;
 pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
 pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};

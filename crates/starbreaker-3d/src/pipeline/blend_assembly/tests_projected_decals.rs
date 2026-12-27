@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
-use starbreaker_blend::reader::{f32_at, i16_at, ptr_at, Block, BlendFile};
+use starbreaker_blend::reader::{cstr, f32_at, i16_at, ptr_at, Block, BlendFile};
 
 use super::tests_rig::{bones, clip};
 use super::tests_scene_materials::{file, finished, instance, package_files, record, slot, text_with, GRAPH};
@@ -173,6 +173,31 @@ fn a_decal_material_has_no_mark_of_the_exporter() {
     };
     assert_eq!(marks(Vec::new()), (1, 1));
     assert_eq!(marks(vec![projector(16, json!(1.0))]), (2, 1));
+}
+
+/// The decals of one material share its nodes: a room has tens of thousands of decal materials (WOR-4025).
+#[test]
+fn the_decals_of_a_material_share_its_nodes() {
+    let mut second = projector(48, json!(0.5));
+    second["authored"]["position"] = json!([1.0, 0.0, 0.0]);
+    let bytes = room(record("hull", 1), vec![projector(16, json!(0.4)), second], true);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    // The label and the group of each node.
+    let nodes = |name: &str| -> Vec<(String, u64)> {
+        let material = blend.ids(b"MA").find(|material| material.id_name() == name).unwrap_or_else(|| panic!("no {name}"));
+        let tree = blend.block(ptr_at(material.data, layout("Material").offset("nodetree"))).unwrap();
+        let node = layout("bNode");
+        let nodes = blend.list(tree.data, layout("bNodeTree").offset("nodes"));
+        nodes.iter().map(|block| (cstr(block.data, node.offset("label"), 64).to_string(), ptr_at(block.data, node.offset("id")))).collect()
+    };
+    let shared: Vec<u64> = blend.ids(b"NT").filter(|group| group.id_name() == "SB Receiver seat:hull").map(|group| group.old_ptr).collect();
+    assert_eq!(shared.len(), 1);
+    let receiver = nodes("seat:hull").len();
+    for offset in [16, 48] {
+        let decal = nodes(&format!("seat:hull + projector_cabin_c3_o{offset}"));
+        assert!(decal.contains(&("Receiver".into(), shared[0])), "{decal:?}");
+        assert!(decal.len() < receiver, "{} nodes, the receiver has {receiver}", decal.len());
+    }
 }
 
 /// The later decal is above the earlier one, and has it in its material.
