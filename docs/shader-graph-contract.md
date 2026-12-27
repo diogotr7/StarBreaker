@@ -262,7 +262,7 @@ is the result of that node. `f` is a float and `v` is a vector.
 | `scale` | `v, f` | `v` | Vector Math: Scale |
 | `dot` | `v, v` | `f` | Vector Math: Dot Product |
 | `combine` | `f, f, f` | `v` | Combine XYZ |
-| `separate` | `v` | `x`, `y`, `z` (each `f`) | Separate XYZ |
+| `separate` | `v` | `x`, `y`, `z` (each `f`) | Separate XYZ; if not all three are read, Vector Math: Dot Product for each one that is |
 | `sample` | `uv` (`v`) | `color` (`v`), `alpha` (`f`) | Image Texture |
 | `sample_level` | `uv` (`v`), `level` (`f`) | `color` (`v`), `alpha` (`f`) | Group of Image Texture nodes, one for each mip (v13) |
 | `call` | one for each input of the region, in the region's order | the outputs of the region, by name | Group |

@@ -27,6 +27,9 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   shader "<name>" too big` and the material renders black. Values shared by several chains into
   one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623; why
   projected decals draw on decal meshes, WOR-1630). Grep a render log for it before you trust a black surface.
+  Two causes (WOR-4053): a Separate XYZ with a free output never gives its place back, so read one
+  component with a dot product (`importer/separate_axes.py`); and a node runs as soon as it can, so
+  each projector waits for the normal below it (the "wait" node in `projected_decals.py`).
 - Cycles ends a ray black after `transparent_max_bounces` transparent passes (default 8). Hair
   cards stack up to ~80 deep, so a beard showed hard black strand shapes (WOR-2059). Import and
   material refresh set Cycles' maximum, 1024 (`runtime/transparent_depth.py`); a probe that
