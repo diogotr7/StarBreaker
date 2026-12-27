@@ -504,7 +504,7 @@ impl SceneMaterials {
         let record_key = text(record, "record_key").filter(|key| !key.is_empty()).ok_or("the record has no key")?;
         let palette = key.palette.as_deref();
         if key.ui.is_of_same_mesh {
-            return Err("screen: only another object with this mesh has a UI".into());
+            return Err("screen: only a child of the scene with this mesh has a UI".into());
         }
         let palette_record = palette.and_then(|id| package.palettes.get(id));
         let surface = match (template, record.get(missing_data::SIDECAR_FIELD)) {

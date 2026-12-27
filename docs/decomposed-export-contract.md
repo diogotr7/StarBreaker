@@ -654,7 +654,8 @@ made by hand from the textures, the palette and the values of the record. Any ot
 group, with the cause `refused`.
 So each kind of record has a path. A slot stays for the add-on only when its data is not complete: a file or a graph
 that the record names is not in the export, a graph that the exporter refuses, a value that is no number, a record
-with no name, key or cause, or a screen whose UI only another object with the same mesh has.
+with no name, key or cause, or a screen whose UI only a child of the scene (`children`) with the same mesh has.
+The UI of an interior placement belongs to no other object: a placement with no `ui_bindings` shows no picture.
 A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
 mode or the paint changes. A glow that no object of the file draws, as one of another paint, is no mesh light until then.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
@@ -805,15 +806,15 @@ changes nothing on an object whose slots are all finished:
 - **`starbreaker_palette_id`** is the palette that the object wears: its own one or that of its material file, else the
   one of the ship, else the record for "no palette". The anchor of the object has only its own one.
 - **`starbreaker_ui_default_state_is_off`** (`true`) is on an object whose own UI binding has `default_state_is_off`.
-  An object whose UI only another object with the same mesh has gets this mark from the add-on.
+  An object whose UI only a child of the scene with the same mesh has gets this mark from the add-on.
 
 The step then has its mark, `"materials": 1` in `starbreaker_ready` beside `passes` (WOR-4023), and a file with
 every mark starts no refresh on its first load. There is no mark, and the add-on visits each object, when:
 
 - one slot of an object with a material file has no finished material,
 - a mesh that needs one of the two modifiers cannot be read, or
-- an object has no UI of its own, and the UI of another object with the same mesh is off or shows only from the
-  pilot's seat.
+- an object has no UI of its own, and the UI of a child of the scene with the same mesh is off or shows only from
+  the pilot's seat.
 
 A pass with nothing to do is finished too. `starbreaker_translation_report` counts the finished materials, the
 cards included, and lists each hand-made one in `fallbacks` (`family`, `material`, `reason`, `source`, `submaterial`).

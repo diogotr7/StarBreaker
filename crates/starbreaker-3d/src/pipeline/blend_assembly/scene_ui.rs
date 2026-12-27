@@ -30,12 +30,13 @@ pub(super) enum ObjectUi<'a> {
     None,
     /// A UI does. The image is its picture, relative to the export root, if the export has one.
     Own(Option<&'a str>),
-    /// Only another object with the same mesh has a UI. The add-on looks for the one that
+    /// Only a child of the scene with the same mesh has a UI. The add-on looks for the one that
     /// belongs to this object in the scene (`_manifest_ui_bindings_for_object`).
     OfSameMesh,
 }
 
-/// The objects of the scene that have a UI.
+/// The objects whose UI can belong to another object with the same mesh. An interior placement is
+/// none of them (`_manifest_ui_binding_records`): the game gives each its own UI or no UI.
 pub(super) struct ObjectUis<'a> {
     /// The mesh and the sidecar of each.
     with_ui: HashSet<(&'a str, &'a str)>,
@@ -46,9 +47,9 @@ impl<'a> ObjectUis<'a> {
         Self::with(instances, |_| true)
     }
 
-    /// Only the objects with a binding that `is_wanted`.
+    /// Only the children with a binding that `is_wanted`.
     fn with(instances: &'a [LinkedMeshInstance], is_wanted: fn(&Value) -> bool) -> Self {
-        let with_ui = instances.iter().filter(|instance| instance.ui_bindings.iter().any(is_wanted));
+        let with_ui = instances.iter().filter(|instance| !instance.is_interior && instance.ui_bindings.iter().any(is_wanted));
         Self { with_ui: with_ui.map(|instance| (&*instance.mesh_asset, sidecar(instance))).collect() }
     }
 
@@ -94,7 +95,7 @@ fn is_binding_off(binding: &Value) -> bool {
     binding.get("default_state_is_off") == Some(&Value::Bool(true))
 }
 
-/// An object with no UI of its own can get one of the two marks from the UI of another object with the same mesh
+/// An object with no UI of its own can get one of the two marks from the UI of a child with the same mesh
 /// ([`ObjectUi::OfSameMesh`]). Only the add-on finds that UI, so it must visit the objects.
 pub(super) fn has_mark_of_same_mesh(instances: &[LinkedMeshInstance]) -> bool {
     let marked = ObjectUis::with(instances, |binding| is_of_pilot(binding) || is_binding_off(binding));
