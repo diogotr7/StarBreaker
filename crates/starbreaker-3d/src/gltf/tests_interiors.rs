@@ -144,3 +144,111 @@ fn container_whose_parents_have_no_node_stays_a_scene_root() {
     assert_eq!(scene_nodes, vec![container_node as u32]);
     assert_eq!(children(&builder, 0), vec![helper as usize]);
 }
+
+#[test]
+fn exported_light_states_include_the_effective_colour() {
+    use super::{ExportOptionsMetadata, GlbInput, GlbLoaders, GlbMetadata, GlbOptions, write_glb};
+
+    let mut interiors = container(None);
+    interiors.containers[0].lights = crate::socpak::lights_from_soc_xml(
+        r#"<Entities>
+        <Entity EntityClass="Light" Name="with_temperature">
+            <PropertiesDataCore><EntityComponentLight lightType="Omni" useTemperature="true">
+                <defaultState intensity="1" temperature="4500"><color r="0.25" g="0.5" b="0.75"/></defaultState>
+                <auxiliaryState intensity="0" temperature="8000"><color r="0.25" g="0.5" b="0.75"/></auxiliaryState>
+                <emergencyState intensity="2"><color r="0.75" g="0.5" b="0.25"/></emergencyState>
+                <offState intensity="0"/>
+            </EntityComponentLight></PropertiesDataCore>
+        </Entity>
+        <Entity EntityClass="Light" Name="without_temperature">
+            <PropertiesDataCore><EntityComponentLight lightType="Omni" useTemperature="false">
+                <defaultState intensity="1" temperature="4500"><color r="0.25" g="0.5" b="0.75"/></defaultState>
+            </EntityComponentLight></PropertiesDataCore>
+        </Entity>
+        </Entities>"#,
+    );
+    let glb = write_glb(
+        GlbInput {
+            root_mesh: None,
+            root_materials: None,
+            root_textures: None,
+            root_nmc: None,
+            root_palette: None,
+            skeleton_bones: Vec::new(),
+            children: Vec::new(),
+            interiors,
+            animations: Vec::new(),
+        },
+        &mut GlbLoaders {
+            load_textures: &mut |_, _| None,
+            load_interior_mesh: &mut |_| None,
+        },
+        &GlbOptions {
+            material_mode: MaterialMode::None,
+            preserve_textureless_decal_primitives: false,
+            preserve_material_slots: false,
+            metadata: GlbMetadata {
+                entity_name: Some("synthetic".into()),
+                geometry_path: None,
+                material_path: None,
+                export_options: ExportOptionsMetadata {
+                    kind: "Bundled".into(),
+                    material_mode: "None".into(),
+                    format: "Glb".into(),
+                    lod_level: 0,
+                    texture_mip: 0,
+                    include_attachments: false,
+                    include_interior: true,
+                },
+            },
+            fallback_palette: None,
+        },
+    )
+    .unwrap();
+    let glb = gltf::Glb::from_slice(&glb).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&glb.json).unwrap();
+    let lights = document["extensions"]["KHR_lights_punctual"]["lights"]
+        .as_array()
+        .unwrap();
+    assert_eq!(lights.len(), 2);
+    let stateful = &lights[0]["extras"];
+    assert_eq!(stateful["active_state"], "defaultState");
+    assert_eq!(stateful["states"]["auxiliaryState"]["intensity_raw"], 0.0);
+    for (light, state, authored, expected) in [
+        (
+            stateful,
+            "defaultState",
+            Some([0.25, 0.5, 0.75]),
+            Some(crate::socpak::temperature_rgb(4500.0)),
+        ),
+        (
+            stateful,
+            "auxiliaryState",
+            Some([0.25, 0.5, 0.75]),
+            Some(crate::socpak::temperature_rgb(8000.0)),
+        ),
+        (
+            stateful,
+            "emergencyState",
+            Some([0.75, 0.5, 0.25]),
+            Some([0.75, 0.5, 0.25]),
+        ),
+        (stateful, "offState", None, None),
+        (
+            &lights[1]["extras"],
+            "defaultState",
+            Some([0.25, 0.5, 0.75]),
+            Some([0.25, 0.5, 0.75]),
+        ),
+    ] {
+        let entry = &light["states"][state];
+        assert_eq!(entry["color"], serde_json::json!(authored), "{state}");
+        let actual: Option<[f32; 3]> =
+            serde_json::from_value(entry["effective_color"].clone()).unwrap();
+        assert_eq!(actual, expected, "{state}");
+    }
+    assert_eq!(
+        stateful["color"],
+        stateful["states"]["defaultState"]["effective_color"]
+    );
+}

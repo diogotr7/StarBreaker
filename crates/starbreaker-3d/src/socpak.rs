@@ -2110,6 +2110,10 @@ fn build_light_info_from_fields(
                 [Some(r), Some(g), Some(b)] => Some([r, g, b]),
                 _ => None,
             };
+        let effective_color = match (use_temperature, temperature) {
+            (Some(true), Some(temperature)) => Some(temperature_rgb(temperature)),
+            _ => color,
+        };
         states.insert(
             tag.to_owned(),
             LightStateInfo {
@@ -2121,6 +2125,7 @@ fn build_light_info_from_fields(
                 temperature,
                 use_temperature,
                 color,
+                effective_color,
                 light_style: source
                     .attr(&format!("{tag}.lightStyle"))
                     .and_then(|v| v.parse().ok()),
@@ -2143,11 +2148,7 @@ fn build_light_info_from_fields(
     };
     let active = states.get(active_state_name);
     let intensity_raw = active.and_then(|s| s.intensity_raw);
-    let temperature = active.and_then(|s| s.temperature);
-    let color = match (use_temperature, temperature) {
-        (Some(true), Some(temperature)) => Some(temperature_rgb(temperature)),
-        _ => active.and_then(|s| s.color),
-    };
+    let color = active.and_then(|s| s.effective_color);
     let radius = source.float("sizeParams.lightRadius");
     let projector_texture = source
         .attr("projectorParams.texture")
