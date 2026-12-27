@@ -53,7 +53,7 @@ import time
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
-from fleet_compare_sources import accept, accepted, addon_folder, made_from, still_counts, without_relief_numbers  # noqa: E402
+from fleet_compare_sources import accept, accepted, addon_folder, codes, made_from, still_counts, without_layout_ids, without_relief_numbers  # noqa: E402
 
 PARTS = ("own", "paints", "approved", "new")
 PAINT_PORT = "hardpoint_paint"
@@ -211,7 +211,7 @@ class Ship:
         names = {"own": ["own"], "approved": ["approved"], "new": ["new"], "paints": list(paints) if paints is not None else ["?"]}
         now = {part: self.args.approved_from if part == "approved" else self.args.commit_from for part in PARTS}
         return [part for part in self.args.parts
-                if part not in self.not_chosen and not all(still_counts(self.state["parts"].get(name), now[part], part, self.args.same) for name in names[part])]
+                if part not in self.not_chosen and not all(still_counts(self.state["parts"].get(name), now[part], name, self.args.same) for name in names[part])]
 
     def run(self, label: str, command: list, **environment: str) -> float:
         """Run a program, its output in a log. Returns the seconds."""
@@ -342,6 +342,8 @@ class Ship:
             if paint in paints:
                 rows, kept = paint_rows(old, snapshot, set(paints[paint]["named"]))
             else:
+                if codes(self.state["parts"]["own"]["made_from"]) != codes(source):  # a saved old way that ``accept`` lets count
+                    old, snapshot = without_layout_ids(old), without_layout_ids(snapshot)
                 rows = own_rows(old, snapshot)
             problems = file_problems(snapshot, [])
             (self.folder / f"differences-{state}.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
@@ -369,7 +371,7 @@ class Ship:
         if "own" in todo:
             self.attempt("own", lambda: self.export_old("own", release, **bare))
         paints = {name: paint for name, paint in (self.state["paints"] or {}).items()
-                  if "paints" in todo and not still_counts(self.state["parts"].get(name), release, "paints", self.args.same)}
+                  if "paints" in todo and not still_counts(self.state["parts"].get(name), release, name, self.args.same)}
         for name, paint in paints.items():
             self.attempt(name, lambda: self.export_old(name, release, paint, **bare))
         if "new" in todo:
@@ -495,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--free", type=int, default=75, help="GiB that the disk must have free before a ship")
     parser.add_argument("--table", action="store_true", help="only print the table")
     parser.add_argument("--compare", action="store_true", help="the verdicts again from what is saved, then the table")
-    parser.add_argument("--accept", type=Path, help="a folder with the old way of --ships from new code: when it is the same as here, all saved ones count")
+    parser.add_argument("--accept", type=Path, help="a folder with the old way of --ships from new code: each part that is the same as here counts for all ships")
     arguments = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(arguments)
     args.folder, args.parts = args.folder.resolve(), args.parts.split(",")

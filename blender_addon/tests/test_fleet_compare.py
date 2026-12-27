@@ -230,6 +230,41 @@ class FleetCompareTests(unittest.TestCase):
             self.assertTrue(still_counts(old, now, "own", sources.accepted(saved)))
             self.assertFalse(still_counts(old, now | {"addon": "3"}, "own", sources.accepted(saved)))
 
+    def test_a_saved_old_way_counts_only_for_the_parts_that_were_the_same(self) -> None:
+        def write(root: Path, code: str, layout: str, glow: str) -> None:
+            folder = root / "ships" / "A"
+            folder.mkdir(parents=True)
+            made = {"made_from": {"commit": code, "addon": code, "exporter": code}}
+            (folder / "state.json").write_text(json.dumps({"parts": {"own": made, "paint_mtl": made}}))
+            row = snapshot(0.1, "Paint", "palette/a")
+            row["content"]["objects"]["hull"]["custom"]["starbreaker_instance_json"] = f"Data/hull__m1-{layout * 24}_LOD0.blend"
+            save_snapshot(row, folder / "own.json.gz")
+            row["content"]["objects"]["hull"]["custom"]["glow"] = glow
+            save_snapshot(row, folder / "paint_mtl.json.gz")
+        with tempfile.TemporaryDirectory() as folder:
+            saved, fresh = Path(folder, "saved"), Path(folder, "fresh")
+            write(saved, "1", "a", "hull.mtl")
+            write(fresh, "2", "b", "paint.mtl")
+            self.assertTrue(sources.accept(saved, fresh, ["A"]))
+            old, now = {"made_from": {"commit": "1", "addon": "1", "exporter": "1"}}, {"commit": "2", "addon": "2", "exporter": "2"}
+            self.assertTrue(still_counts(old, now, "own", sources.accepted(saved)))
+            self.assertFalse(still_counts(old, now, "paint_mtl", sources.accepted(saved)))
+            self.assertFalse(still_counts(old, now, "paint_colours", sources.accepted(saved)), "no ship had this part")
+
+    def test_the_layout_id_of_a_mesh_file_is_compared_unless_the_old_way_is_from_other_code(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            args = argparse.Namespace(folder=Path(folder), paint_ships=None)
+            ship = fleet_compare.Ship(args, "A")
+            for file, layout in (("own", "a"), ("new", "b")):
+                row = snapshot(0.1, "Paint", "palette/a")
+                row["content"]["objects"]["hull"]["custom"]["starbreaker_instance_json"] = f"Data/hull__m1-{layout * 24}_LOD0.blend"
+                save_snapshot(row, ship.folder / f"{file}.json.gz")
+            for code, verdict in (("1", "SAME"), ("2", "NOT THE SAME")):
+                ship.state["parts"]["own"] = {"made_from": {"commit": code, "addon": code, "exporter": code}}
+                with mock.patch.object(fleet_compare, "file_problems", lambda *_: []):
+                    ship.compare({"own": ship.folder / "new.json.gz"}, {"commit": "2", "addon": "2", "exporter": "2"})
+                self.assertEqual(ship.state["compare"]["own"]["verdict"], verdict)
+
     def test_the_next_ship_exports_while_one_is_in_blender_and_two_are_on_the_disk(self) -> None:
         log, lock, on_disk, most = [], threading.Lock(), set(), []
 

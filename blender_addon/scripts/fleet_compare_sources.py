@@ -8,7 +8,8 @@ The old way of a ship comes from two groups of files:
   (``blend_assembly.rs``), so no file is known to be for the new way only.
 
 When a file of a group changed, the snapshots made before do not count. They count again when ``accept`` has seen that the
-new code makes the same old way of some ships: ``<folder>/same.json`` has the two codes and the names of these ships.
+new code makes the same old way of some ships: ``<folder>/same.json`` has the two codes, the names of these ships and the
+parts that were the same.
 """
 
 from __future__ import annotations
@@ -96,7 +97,7 @@ def made_from(folder: Path, commit: str) -> dict[str, str]:
                                  for name, files in groups.items()}
 
 
-def _codes(source: dict) -> list[str]:
+def codes(source: dict) -> list[str]:
     return [source[name] for name in GROUPS]
 
 
@@ -106,13 +107,14 @@ def accepted(folder: Path) -> list[dict]:
 
 
 def still_counts(old: dict | None, now: dict, part: str, same: list[dict] = ()) -> bool:
-    """Is a snapshot made from ``old`` the same with the code of ``now``? ``same``: what ``accept`` wrote."""
+    """Is a snapshot made from ``old`` the same with the code of ``now``? ``part``: its name in the state, so a paint by its
+    own name. ``same``: what ``accept`` wrote."""
     if old is None or "why" in old:
         return False
     if part == "new":
         return old["made_from"]["commit"] == now["commit"]
-    before, after = _codes(old["made_from"]), _codes(now)
-    return before == after or any([row["from"], row["to"]] == [before, after] for row in same)
+    before, after = codes(old["made_from"]), codes(now)
+    return before == after or any([row["from"], row["to"]] == [before, after] and part in row["parts"] for row in same)
 
 
 def without_relief_numbers(snapshot: dict) -> dict:
@@ -122,26 +124,35 @@ def without_relief_numbers(snapshot: dict) -> dict:
     return json.loads(re.sub(r"(__host_relief)_[0-9a-f]{8}(?![0-9a-zA-Z_])", r"\1", json.dumps(snapshot)))
 
 
+def without_layout_ids(snapshot: dict) -> dict:
+    """``snapshot`` without the layout ID in the name of a mesh file (``hull__m1-<24 digits>_LOD0.blend``). Only for two files from
+    different code: a new exporter can make the ID from more inputs (WOR-4052). The mesh and its slots are compared."""
+    return json.loads(re.sub(r"__m1-[0-9a-f]{24}(?=_LOD)", "__m1", json.dumps(snapshot)))
+
+
 def accept(folder: Path, fresh: Path, ships: list[str]) -> bool:
-    """Compare the old way of ``ships`` in the folder ``fresh``, made with new code, with the saved one. When all are the
-    same, the snapshots of the old code count for the new code too. The random number of a relief copy is not compared."""
-    pairs, bad = set(), 0
+    """Compare the old way of ``ships`` in the folder ``fresh``, made with new code, with the saved one. A part that is the
+    same on each ship that has it (``own``, or one of the paints) counts for the new code too, on every ship. The random number
+    of a relief copy and the layout ID of a mesh file are not compared. False when ``own`` does not count."""
+    pairs, seen, bad = set(), set(), set()
     for ship in ships:
         old, new = (json.loads((root / "ships" / ship / "state.json").read_text())["parts"] for root in (folder, fresh))
         parts = [part for part in new if part not in ("new", "approved")]
         for part in parts:
             why = new[part].get("why") or old.get(part, {"why": "not saved"}).get("why")
-            rows = [] if why else Comparison(*(without_relief_numbers(read_snapshot(root / "ships" / ship / f"{part}.json.gz")) for root in (folder, fresh))).rows
-            bad += bool(why or rows)
+            rows = [] if why else Comparison(*(without_layout_ids(without_relief_numbers(read_snapshot(root / "ships" / ship / f"{part}.json.gz"))) for root in (folder, fresh))).rows
+            seen.add(part)
+            bad |= {part} if why or rows else set()
             print(f"{ship} {part}: {why or (f'{len(rows)} differences, first {rows[0]}' if rows else 'the same')}", flush=True)
             if not why:
-                pairs.add((*_codes(old[part]["made_from"]), *_codes(new[part]["made_from"])))
-        bad += not parts
-    if bad or len(pairs) != 1:
-        print(f"not accepted: {bad} not the same, {len(pairs)} pairs of codes")
+                pairs.add((*codes(old[part]["made_from"]), *codes(new[part]["made_from"])))
+        bad |= set() if "own" in parts else {"own"}
+    good = sorted(seen - bad)
+    if "own" not in good or len(pairs) != 1:
+        print(f"not accepted: not the same: {', '.join(sorted(bad))}; {len(pairs)} pairs of codes")
         return False
     pair, = pairs
-    rows = accepted(folder) + [{"from": list(pair[:2]), "to": list(pair[2:]), "ships": ships}]
+    rows = accepted(folder) + [{"from": list(pair[:2]), "to": list(pair[2:]), "ships": ships, "parts": good}]
     (folder / "same.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    print(f"accepted for {pair[2:]}: seen on {', '.join(ships)}")
+    print(f"accepted for {pair[2:]}: {', '.join(good)}, seen on {', '.join(ships)}; to make again: {', '.join(sorted(bad)) or 'none'}")
     return True
