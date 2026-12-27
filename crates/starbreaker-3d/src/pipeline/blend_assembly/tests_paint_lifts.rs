@@ -1,0 +1,164 @@
+//! Tests of the decal offset in the other paints (`paint_lifts`): the groups of a mesh, and the modifier and the row of
+//! an object, read back from the bytes of `scene.blend`.
+
+use serde_json::json;
+use starbreaker_blend::dna::layout;
+use starbreaker_blend::mesh_file::StoredMesh;
+use starbreaker_blend::reader::{i32_at, ptr_at, BlendFile};
+
+use super::paint_lifts::{PaintLifts, Worn, NO_LIFT, PROPERTY};
+use super::paint_table::HULL as HULL_PLACE;
+use super::tests_decal_host::mtl;
+use super::tests_decal_sheets::{quads, square};
+use super::tests_paint_table::Properties;
+use super::tests_projected_decals::{object, projector, room_lifted, HULL};
+use super::tests_scene_materials::{file, record};
+use super::*;
+
+const PAINT: (&str, &str) = ("HardSurface", "");
+const DECAL: (&str, &str) = ("Illum", "%DECAL");
+const TEXT: (&str, &str) = ("MeshDecal", "%STENCIL_MAP");
+const PLAIN: (&str, &str) = ("MeshDecal", "");
+/// A `MeshDecal` that stays down: wear on the surface, with no decal signal.
+const WEAR: (&str, &str) = ("MeshDecal", "%USE_DAMAGE_MAP");
+const NODRAW: (&str, &str) = ("NoDraw", "");
+
+type Submaterials<'a> = &'a [(&'a str, &'a str)];
+
+/// Three squares side by side, of the submaterials 0 to 2.
+fn hull(own: Submaterials) -> HashMap<String, MeshDataEntry> {
+    let mesh = quads(&[(0, square(0.0, 0.0, 0.0)), (1, square(2.0, 0.0, 0.0)), (2, square(4.0, 0.0, 0.0))]);
+    HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity))])
+}
+
+/// The number of each paint, and the vertices with their weights of each new group.
+fn lifts(own: Submaterials, paints: &[Submaterials]) -> (Vec<Option<i32>>, Vec<Vec<(usize, f32)>>) {
+    let meshes = hull(own);
+    let ids: Vec<String> = (0..paints.len()).map(|paint| paint.to_string()).collect();
+    let files: Vec<MtlFile> = paints.iter().map(|paint| mtl(paint).unwrap()).collect();
+    let worn: Vec<_> = ids.iter().zip(&files).map(|(paint, materials)| Worn { asset: "hull", place: HULL_PLACE, paint, materials }).collect();
+    let mut lifts = PaintLifts::find(&meshes, &worn);
+    let numbers = ids.iter().map(|id| lifts.numbers.get(&(HULL_PLACE, id.clone())).copied()).collect();
+    let mut groups = HashMap::new();
+    lifts.add_to(&mut groups);
+    let groups = groups.remove("hull").unwrap_or_default();
+    let names: Vec<_> = groups.iter().map(|group| group.name.clone()).collect();
+    assert_eq!(names, (1..=groups.len()).map(|number| format!("starbreaker_decal_offset_{number}")).collect::<Vec<_>>());
+    let vertices = |group: &VertexGroup| group.vertex_indices.iter().map(|vertex| (*vertex, group.weights.get(vertex).copied().unwrap_or(1.0))).collect();
+    (numbers, groups.iter().map(vertices).collect())
+}
+
+fn all(vertices: std::ops::Range<usize>, weight: f32) -> Vec<(usize, f32)> {
+    vertices.map(|vertex| (vertex, weight)).collect()
+}
+
+/// The skull of the Avenger Titan: `NoDraw` in the own paint, an `Illum` decal in another.
+#[test]
+fn a_slot_that_only_another_paint_shows_as_a_decal_gets_a_group() {
+    let own = [PAINT, NODRAW, PAINT];
+    let found = lifts(&own, &[&[PAINT, DECAL, PAINT], &own]);
+    assert_eq!(found, (vec![Some(1), None], vec![all(4..8, 1.0)]));
+}
+
+/// The brackets of the Greycat STV: a `MeshDecal` in both paints, and only the own one has `USE_DAMAGE_MAP`.
+#[test]
+fn a_mesh_decal_that_only_another_paint_lifts_gets_a_group() {
+    let own = [PAINT, WEAR, PAINT];
+    let found = lifts(&own, &[&[PAINT, PLAIN, PAINT], &own]);
+    assert_eq!(found, (vec![Some(1), None], vec![all(4..8, 0.5)]));
+}
+
+#[test]
+fn paints_with_the_same_decals_share_a_group_and_the_weight_is_that_of_the_paint() {
+    let own = [PAINT, TEXT, PAINT];
+    let plain: Submaterials = &[PAINT, TEXT, PLAIN];
+    let found = lifts(&own, &[plain, &[PAINT, PLAIN, PAINT], plain, &[PAINT, DECAL, PAINT]]);
+    let both = [all(4..8, 1.0), all(8..12, 0.5)].concat();
+    // A decal of another shader with the lift of the own one needs no group.
+    assert_eq!(found, (vec![Some(1), Some(2), Some(1), None], vec![both, all(4..8, 0.5)]));
+}
+
+/// What the own paint gives the part stays, as before.
+#[test]
+fn a_paint_with_no_decal_on_the_mesh_gets_no_group() {
+    assert_eq!(lifts(&[PAINT, TEXT, PAINT], &[&[PAINT, NODRAW, PAINT], &[PAINT, PAINT, PAINT]]), (vec![None, None], vec![]));
+}
+
+#[test]
+fn a_submesh_takes_the_material_of_its_number_in_the_file() {
+    let mut meshes = hull(&[PAINT, PAINT, PAINT]);
+    let submeshes = &mut meshes.get_mut("hull").unwrap().mesh.submeshes;
+    submeshes[2].source_material_id = Some(5);
+    let paint = mtl(&[PAINT, PAINT, PAINT, PAINT, PAINT, DECAL]).unwrap();
+    let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: 3, paint: "red", materials: &paint }]);
+    assert_eq!(lifts.numbers, HashMap::from([((3, "red".to_string()), 1)]));
+    let mut groups = HashMap::new();
+    lifts.add_to(&mut groups);
+    assert_eq!(groups["hull"][0].vertex_indices, [8, 9, 10, 11]);
+}
+
+/// A node of the asset with the own decals only has no group of the paint, and so keeps the own one.
+#[test]
+fn a_part_of_the_mesh_that_is_the_same_in_the_paint_has_only_the_own_group() {
+    let group = |name: &str, vertex_indices: &[usize]| VertexGroup { name: name.into(), vertex_indices: vertex_indices.to_vec(), weights: HashMap::new() };
+    let groups = vec![group("starbreaker_decal_offset", &[0, 1]), group("starbreaker_decal_offset_1", &[0, 1, 5])];
+    let names = |vertices: std::ops::Range<u32>| {
+        let old_to_new = vertices.clone().zip(0..).collect();
+        remap_vertex_groups(Some(&groups), &old_to_new).into_iter().flatten().map(|group| group.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(0..3), ["starbreaker_decal_offset"]);
+    assert_eq!(names(3..6), ["starbreaker_decal_offset_1"]);
+    assert_eq!(names(0..6), ["starbreaker_decal_offset", "starbreaker_decal_offset_1"]);
+}
+
+/// The room of `tests_projected_decals.rs`. Only the paint `red` has a decal on the hull.
+fn painted_room(lifted: bool) -> Vec<u8> {
+    const RED: &str = "Data/Objects/hull_red.materials.json";
+    let mut red = record("hull", 1);
+    red["blender_material_name"] = json!("seat:red hull");
+    let paint = json!({"palette_id": "palette/red", "equipped": false, "parts": [], "exterior_material_sidecar": RED});
+    let more = vec![
+        file("Packages/Seat/paints.json", json!({"version": 1, "paint_variants": [paint]}).to_string()),
+        file(RED, json!({"normalized_export_relative_path": RED, "submaterials": [red]}).to_string()),
+    ];
+    let group = VertexGroup { name: "starbreaker_decal_offset_1".into(), vertex_indices: vec![0, 1, 2, 3], weights: HashMap::new() };
+    let mut lifts = PaintLifts::default();
+    if lifted {
+        lifts.numbers = HashMap::from([((HULL_PLACE, "palette/red".to_string()), 1)]);
+        lifts.objects = HashMap::from([((HULL.to_ascii_lowercase(), "Hull".to_string()), vec![1])]);
+    }
+    let root = json!({"mesh_asset": HULL, "palette_id": null});
+    room_lifted(root, record("hull", 1), vec![projector(16, json!(1.0))], true, &[], Vec::new(), more, Some(&vec![group]), &lifts)
+}
+
+#[test]
+fn the_object_has_the_modifier_off_and_the_table_says_which_paint_turns_it_on() {
+    let bytes = painted_room(true);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    assert_eq!(Properties { blend: &blend }.numbers("Hull", PROPERTY), Some(vec![NO_LIFT, 1]));
+    let modifiers = |blend: &BlendFile| {
+        let first = ptr_at(object(blend, "Hull").data, layout("Object").offset("modifiers"));
+        blend.block(first).map(|modifier| i32_at(modifier.data, 20) & 3)
+    };
+    assert_eq!(modifiers(&blend), Some(0), "off in the viewport and in the render");
+
+    let bytes = painted_room(false);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    assert_eq!((Properties { blend: &blend }.numbers("Hull", PROPERTY), modifiers(&blend)), (None, None), "no paint needs it");
+}
+
+/// In the paint that lifts the hull, the decal of a projector lies on the lifted faces.
+#[test]
+fn a_projected_decal_lies_on_the_part_as_each_paint_lifts_it() {
+    const DECAL_OBJECT: &str = "decal projector_cabin_c3_o16 Hull";
+    let heights = |lifted: bool| {
+        let bytes = painted_room(lifted);
+        let blend = BlendFile::parse(&bytes).unwrap();
+        let meshes = blend.ids(b"ME").map(|mesh| mesh.id_name().to_string());
+        let mut heights: Vec<f32> = meshes.map(|name| StoredMesh::read(&blend, &name).unwrap().mesh.arrays.positions[0][2]).collect();
+        heights.sort_by(f32::total_cmp);
+        (Properties { blend: &blend }.numbers(DECAL_OBJECT, "starbreaker_paint_meshes").unwrap(), heights.iter().map(|z| (z * 1e4).round() as i32).collect::<Vec<_>>())
+    };
+    assert_eq!(heights(false), (vec![0, 0], vec![10]));
+    assert_eq!(heights(true), (vec![0, 1], vec![10, 20]));
+}

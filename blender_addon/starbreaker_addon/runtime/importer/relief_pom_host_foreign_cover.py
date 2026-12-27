@@ -212,7 +212,7 @@ def _triangles(obj: Any) -> _Triangles:
 def _lift(obj: Any) -> float:
     """How far (metres) above its stored faces the decal offset modifier draws a decal of ``obj``."""
     modifier = obj.modifiers.get(DECAL_OFFSET_MODIFIER_NAME)
-    return 0.0 if modifier is None else modifier.strength * max(abs(s) for s in obj.matrix_world.to_scale())
+    return 0.0 if modifier is None or not modifier.show_render else modifier.strength * max(abs(s) for s in obj.matrix_world.to_scale())
 
 
 def light_lifts(obj: Any, vertices: Iterable[int]) -> list[float]:

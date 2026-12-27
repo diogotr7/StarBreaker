@@ -37,7 +37,7 @@ use super::holo_volumes::free_name;
 use super::package_files::Package;
 use super::projected_decal_material::{decal_material, Decal};
 use super::scene_materials::{PaintedSlots, SceneMaterials, Unbound};
-use super::{interior_parent_empty_name, LinkedMeshInstance, DECAL_OFFSET_GROUP_NAME};
+use super::{interior_parent_empty_name, LinkedMeshInstance};
 
 /// The most projectors in one decal material (`PROJECTOR_COMPOSE_LIMIT`).
 const COMPOSE_LIMIT: usize = 16;
@@ -156,6 +156,8 @@ struct Look {
     mesh: usize,
     /// The material of each slot. The error counts only for an object near a projector.
     slots: Result<Vec<Option<String>>, String>,
+    /// Its decal offset.
+    displace: Option<Displace>,
 }
 
 /// Instance -> each look that it had so far, and its decals.
@@ -222,7 +224,7 @@ impl FoundDecals {
         let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
             let source = &scene.instances[instance];
             let (mesh, stored, added) = scene.mesh_of(instance, &changed).expect("the relief pass read the mesh of each host");
-            let look = Look { mesh: Arc::as_ptr(mesh) as usize, slots: slots_of(materials, slots, source, instance, added) };
+            let look = Look { mesh: Arc::as_ptr(mesh) as usize, slots: slots_of(materials, slots, source, instance, added), displace: displace(scene, object, stored) };
             if let Some((_, known)) = done.get(&instance).into_iter().flatten().find(|(other, _)| *other == look) {
                 return Ok((instance, None, known.clone()));
             }
@@ -364,16 +366,18 @@ pub(super) fn slots_of(
     own.chain(added.iter().map(|name| Ok(name.clone()))).collect()
 }
 
+/// The decal offset of an object in the paint of the scene.
+pub(super) fn displace(scene: &Scene, object: u64, stored: &StoredMesh) -> Option<Displace> {
+    scene.blocks.lift(object, scene.paint, &stored.group_names).map(|(strength, group)| Displace { strength, group })
+}
+
 /// `boxes`: the projectors that draw.
 fn on_object(
     materials: &SceneMaterials, projectors: &[Projector], boxes: &[(usize, Reach)], scene: &Scene, (object, instance): (u64, usize),
     (mesh, stored): (&Arc<Mesh>, &Arc<StoredMesh>), look: &Look,
 ) -> Result<OnObject, String> {
     let world = &scene.hosts.worlds[&object];
-    let displace = scene.blocks.meshes[&object].1.map(|strength| Displace {
-        strength,
-        group: stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32),
-    });
+    let displace = look.displace;
     let is_near = |bounds: Option<_>| bounds.is_some_and(|bounds| boxes.iter().any(|(_, cube)| cube.touches(bounds)));
     // Most objects are in no box, and then their materials do not matter. Any slot can be a pane, and the room for
     // that is far more than what an armature at rest moves.

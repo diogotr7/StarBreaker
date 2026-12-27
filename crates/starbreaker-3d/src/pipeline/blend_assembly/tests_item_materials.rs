@@ -19,7 +19,7 @@ fn dress_with(mut files: Vec<ExportedFile>, outfit: Value, instances: &[LinkedMe
     // `controls` has the form of a character with none.
     files[0].bytes = json!({"root_entity": {"palette_id": null, "character": {"outfit": outfit}}}).to_string().into_bytes();
     let (_, materials) = create_scene_blend_and_materials(
-        "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
+        "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &paint_lifts::PaintLifts::default(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
         Some(&PackageFiles::new(&files, None, None, None)),
     )
     .unwrap();

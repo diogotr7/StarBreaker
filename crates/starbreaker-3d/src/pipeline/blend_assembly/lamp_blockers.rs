@@ -25,7 +25,7 @@ use starbreaker_blend::blender_matrix::{self as matrix, Mat4};
 use starbreaker_blend::custom_normals::vector_normalized;
 use starbreaker_blend::dna::{layout, Record};
 use starbreaker_blend::mesh_file::StoredMesh;
-use starbreaker_blend::projected_decals::{safe_bounds, Displace, Modifiers};
+use starbreaker_blend::projected_decals::{safe_bounds, Modifiers};
 use starbreaker_blend::reader::{i16_at, ptr_at, Block, BlendFile};
 use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_blend::scene_matrices::world_matrices;
@@ -34,9 +34,9 @@ use starbreaker_blend::{build_collection, IdPropValue, Properties, PtrAlloc};
 
 use super::decal_receiver::modifiers;
 use super::object_frame::quaternion;
-use super::projected_decals::{slots_of, Scene};
+use super::projected_decals::{displace, slots_of, Scene};
 use super::scene_materials::{PaintedSlots, SceneMaterials};
-use super::{interior_parent_empty_name, matrix_from_json_rows, scene_axis_matrix, DECAL_OFFSET_GROUP_NAME};
+use super::{interior_parent_empty_name, matrix_from_json_rows, scene_axis_matrix};
 
 /// A mesh nearer to the origin of a lamp than this (metres) is a blocker (`LAMP_ORIGIN_SHADOW_TOLERANCE_M`).
 const ORIGIN_TOLERANCE: f64 = 0.02;
@@ -487,7 +487,7 @@ impl Search<'_> {
             let block = self.tree.object(object);
             let name = block.id_name();
             let world = &self.worlds[&object];
-            let Some(&(instance, lift)) = scene.blocks.meshes.get(&object) else {
+            let Some(&(instance, _)) = scene.blocks.meshes.get(&object) else {
                 if ptr_at(block.data, layout("Object").offset("modifiers")) != 0 {
                     return Err(format!("{name}: only Blender can apply its modifiers"));
                 }
@@ -496,8 +496,7 @@ impl Search<'_> {
                 return Ok(is_near.then(|| (object, Shape { mesh: mesh.clone(), modifiers: Modifiers::default() })));
             };
             let (mesh, stored, added) = scene.mesh_of(instance, &changed).ok_or_else(|| format!("{name}: only the viewport shows it"))?;
-            let group = || stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME).map(|group| group as u32);
-            let displace = lift.map(|strength| Displace { strength, group: group() });
+            let displace = displace(scene, object, stored);
             // Most objects are near no lamp, and then their materials do not matter. Any slot can be a pane.
             if !self.is_near(safe_bounds(mesh, world, &Modifiers { removed: Vec::new(), panes: vec![0], armature: None, displace })) {
                 return Ok(None);

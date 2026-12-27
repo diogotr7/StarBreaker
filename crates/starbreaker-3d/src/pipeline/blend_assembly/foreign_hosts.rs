@@ -22,7 +22,7 @@ use super::decal_host::{HOST_COLOR_LAYER, HOST_UV2_LAYER, HOST_UV_LAYER};
 use super::decal_rules::Role;
 use super::package_files::{Package, PackageFiles};
 use super::scene_materials::{PaintedSlots, SceneMaterials, Unbound};
-use super::{LinkedMeshInstance, DECAL_OFFSET_GROUP_NAME};
+use super::{paint_lifts, LinkedMeshInstance};
 
 /// The layers that the graphs of a host read, and the ones beside them (`HOST_LAYER_NAMES`).
 const LAYERS: [HostLayer<'static>; 3] = [
@@ -44,12 +44,24 @@ pub(super) struct ObjectBlocks {
     pub(super) package_root: u64,
     /// Object -> its instance, and the strength of its decal offset modifier when it has one.
     pub(super) meshes: HashMap<u64, (usize, Option<f32>)>,
+    /// Instance -> the group of the decal offset in each paint, when a paint changes it (`paint_lifts.rs`).
+    pub(super) lifts: HashMap<usize, Vec<i32>>,
     /// Anchor of an item -> the number of the item.
     pub(super) items: HashMap<u64, u32>,
     /// The objects with a modifier that only Blender can apply: each one but the decal offset.
     pub(super) evaluated: HashSet<u64>,
     /// Those of `evaluated` with only an armature that no clip moves -> its object.
     pub(super) at_rest: HashMap<u64, u64>,
+}
+
+impl ObjectBlocks {
+    /// The decal offset of an object in a paint: how far, and the number of its group in the mesh (`groups`: their names).
+    /// `None`: it has none, or that paint turns it off.
+    pub(super) fn lift(&self, object: u64, paint: usize, groups: &[String]) -> Option<(f32, Option<u32>)> {
+        let (instance, strength) = self.meshes[&object];
+        let name = paint_lifts::group_name(self.lifts.get(&instance).map_or(0, |numbers| numbers[paint]))?;
+        Some((strength?, groups.iter().position(|group| *group == name).map(|group| group as u32)))
+    }
 }
 
 /// What the pass gives.
@@ -79,6 +91,8 @@ pub(super) struct PaintAnswer {
 #[derive(PartialEq)]
 struct PaintInput {
     slots: Vec<Vec<Slot>>,
+    /// The decal offset of each object: how far, and the group.
+    lifts: Vec<Option<(f32, Option<u32>)>>,
     materials: Vec<Material>,
     refused: BTreeSet<(u32, u32)>,
 }
@@ -119,17 +133,15 @@ impl SceneMaterials {
 
         let mut objects = Vec::new();
         for object in &drawn {
-            let (index, lift) = blocks.meshes[object];
-            let instance = &instances[index];
-            let (mesh, stored) = &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)];
-            let lift_group = lift.and_then(|_| stored.group_names.iter().position(|group| group == DECAL_OFFSET_GROUP_NAME));
+            let instance = &instances[blocks.meshes[object].0];
+            let (mesh, _) = &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)];
             objects.push(Object {
                 mesh: mesh.clone(),
                 matrix: worlds[object],
                 is_drawn: true,
                 takes_decals: true,
-                decal_lift: lift.unwrap_or(0.0),
-                lift_group: lift_group.map(|group| group as u32),
+                decal_lift: 0.0,
+                lift_group: None,
                 items: items(&scene, *object, &blocks.items),
                 slots: Vec::new(),
                 added_slots: Vec::new(),
@@ -140,8 +152,13 @@ impl SceneMaterials {
         let mut maps = AlphaMaps { files: package.files, maps: Vec::new() };
         let mut done: Vec<(PaintInput, Arc<Answer>)> = Vec::new();
         let mut answers = Vec::new();
-        for slots in paints {
-            match self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done) {
+        for (paint, slots) in paints.iter().enumerate() {
+            let lift = |(object, instance): (&u64, &usize)| {
+                let instance = &instances[*instance];
+                blocks.lift(*object, paint, &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)].1.group_names)
+            };
+            let lifts = drawn.iter().zip(&shown).map(lift).collect();
+            match self.hosts_in_paint(instances, &shown, slots, lifts, &mut objects, &mut maps, &mut done) {
                 Ok(answer) => answers.push(answer),
                 Err(reason) if answers.is_empty() => return Err(reason),
                 Err(reason) => {
@@ -164,8 +181,8 @@ impl SceneMaterials {
 
     /// `shown`: the instance of each of the `objects`, which get their slots here. `done`: the runs of the pass.
     fn hosts_in_paint(
-        &self, instances: &[LinkedMeshInstance], shown: &[usize], slots: &PaintedSlots, objects: &mut [Object], maps: &mut AlphaMaps,
-        done: &mut Vec<(PaintInput, Arc<Answer>)>,
+        &self, instances: &[LinkedMeshInstance], shown: &[usize], slots: &PaintedSlots, lifts: Vec<Option<(f32, Option<u32>)>>,
+        objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Vec<(PaintInput, Arc<Answer>)>,
     ) -> Result<PaintAnswer, String> {
         let start = Instant::now();
         let mut numbers = Numbers::default();
@@ -176,13 +193,16 @@ impl SceneMaterials {
         let slots = shown.iter().map(slots_of).collect::<Result<Vec<Vec<Slot>>, String>>()?;
         let materials = self.materials_of(&numbers, maps)?;
         let refused = self.refused(&numbers, &materials);
-        let input = PaintInput { slots, materials, refused };
+        let input = PaintInput { slots, lifts, materials, refused };
         let known = done.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
         let answer = match known {
             Some(answer) => answer,
             None => {
                 for (object, slots) in objects.iter_mut().zip(&input.slots) {
                     object.slots.clone_from(slots);
+                }
+                for (object, lift) in objects.iter_mut().zip(&input.lifts) {
+                    (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
                 }
                 let answer = relief_hosts::find_foreign_hosts(&relief_hosts::Scene {
                     objects,

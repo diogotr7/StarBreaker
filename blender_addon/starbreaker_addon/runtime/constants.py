@@ -116,6 +116,8 @@ SCENE_ENGINE_GLOW_ON_PROP = "starbreaker_engine_glow_on"
 SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"
 SURFACE_SHADER_MODE_PRINCIPLED = "principled_first"
 DECAL_OFFSET_MODIFIER_NAME = "StarBreaker Decal Offset"
+# Its vertex group; the one of a paint with other decals ends in `_<number>`.
+DECAL_OFFSET_GROUP_NAME = "starbreaker_decal_offset"
 # What "Reset to Default Value" gives on a decal offset slider, nothing else. The
 # lift itself comes from the export, which picks it per object (hull 5 mm, or 2 mm
 # on a vehicle under 16 m; interior and loadout 1 mm: see "Decal offset in the mesh
@@ -316,6 +318,7 @@ PROP_PAINT_MESHES = "starbreaker_paint_meshes"
 PROP_PAINT_MESH_PREFIX = "starbreaker_paint_mesh_"
 PROP_PAINT_HIDDEN = "starbreaker_paint_hidden"
 PROP_PAINT_SHEETS_PREFIX = "starbreaker_paint_sheets_"
+PROP_PAINT_LIFTS = "starbreaker_paint_lifts"
 PROP_PAINT_DECALS = "starbreaker_paint_decals"
 PROP_PAINT_TEXTS = "starbreaker_paint_texts"
 PROP_PAINT_BLOCKERS = "starbreaker_paint_blockers"

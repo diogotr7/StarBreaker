@@ -628,6 +628,13 @@ longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
 WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
+**Other paints** (WOR-4027, additive): the group has the decals of the ship's own paint. Where another paint has other
+decals on the mesh, or gives them another weight, the mesh has one more group for each different set,
+`starbreaker_decal_offset_<n>`, `n` from 1. An object that is the same in the paint does not have the group.
+`starbreaker_paint_lifts` in the [paint table](#paint-table) says which group each paint uses. An object with a decal only in
+another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object leaves the
+modifier as in the own paint. (`paint_lifts.rs`)
+
 ### Engine glow on the package root of `scene.blend`
 
 A package with `controls.engine_glow` has three properties on its root (WOR-3792, additive), the ones that
@@ -2200,6 +2207,10 @@ has no `paints.json`.
   A paint changes them when it changes which faces near the lamp are drawn. A lamp with no such list has the same blockers
   in every paint. `blockers` in `starbreaker_paints` is true when every paint has this result. Else only the paint of the
   export has it, and the add-on does the pass at a paint change in the Realistic mode.
+- `starbreaker_paint_lifts` on an object with slot rows (WOR-4027): for each paint the vertex group of the decal offset modifier.
+  0 is `starbreaker_decal_offset`, `n` is `starbreaker_decal_offset_<n>`, and -1 turns the modifier off. An object with no such
+  list has the same decal offset in every paint. The passes for the relief over other objects and for the projected decals
+  use the decal offset of each paint.
 - `starbreaker_paint_texts` on the package root and on the empties of the projectors: a JSON text, the name of a property ->
   its text in each paint. It has only the texts that differ (the report, the receivers and their notes).
 - A paint changes the hull and the parts in its row of `paints.json` only (WOR-3931). Each other object keeps its look from

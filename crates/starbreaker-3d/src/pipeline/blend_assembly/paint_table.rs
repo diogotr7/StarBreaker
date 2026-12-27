@@ -14,8 +14,9 @@
 //!
 //! [`PaintTable::add_hosts`] adds the meshes of the relief decals over other objects (`foreign_meshes.rs`)
 //! and a number for each slot that they add. [`PaintTable::add_sheets`] adds the copies in the raised sheets
-//! (`raised_sheets.rs`). The projected decals of every paint are in `paint_table/decals.rs`, and
-//! the blockers of the lamps in `paint_table/lamps.rs`.
+//! (`raised_sheets.rs`), and [`PaintTable::add_lifts`] the decal offset of each paint (`paint_lifts.rs`).
+//! The projected decals of every paint are in `paint_table/decals.rs`, and the blockers of the lamps in
+//! `paint_table/lamps.rs`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -26,6 +27,7 @@ use starbreaker_nodes::to_python_json;
 use super::foreign_meshes::ObjectMeshes;
 use super::material_registry::MaterialRegistry;
 use super::package_files::{text, Package};
+use super::paint_lifts::{self, PaintLifts};
 use super::raised_sheets::SheetSlots;
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
@@ -43,7 +45,7 @@ const EMPTY_SLOT: i32 = -1;
 const NO_RECORD: i32 = -3;
 /// The place of an object in `scene.json`: its index in `children`, or [`HULL`].
 const SCENE_CHILD: &str = "starbreaker_scene_child";
-const HULL: i32 = -1;
+pub(super) const HULL: i32 = -1;
 /// The copies in the raised sheets of an object, before the number of the paint.
 const SHEETS: &str = "starbreaker_paint_sheets_";
 /// The ID of the paint of the export, when the ship has no palette or a paint has its ID.
@@ -171,6 +173,8 @@ pub(super) struct PaintTable {
     has_decals: bool,
     /// Instance -> for each paint the number of the copy in each slot that is a raised sheet; none when no slot is one.
     sheets: HashMap<usize, Vec<Option<Vec<i32>>>>,
+    /// Instance -> for each paint the group of its decal offset ([`PaintLifts::of_object`]), when it is not the same in all.
+    lifts: HashMap<usize, Vec<i32>>,
     /// The table has the raised sheets in every paint.
     has_sheets: bool,
     /// The file has the blockers of the lamps in every paint.
@@ -274,6 +278,26 @@ impl PaintTable {
         );
     }
 
+    /// The decal offset of the objects in each paint. `places`: [`scene_places`]. `has_own`: the own paint has a decal on it.
+    pub(super) fn add_lifts(
+        &mut self, instances: &[LinkedMeshInstance], places: &[Option<i32>], lifts: &PaintLifts, has_own: impl Fn(&LinkedMeshInstance) -> bool,
+    ) {
+        for (index, instance) in instances.iter().enumerate().filter(|(index, _)| self.rows.contains_key(index)) {
+            let place = places.get(instance.scene_instance_id).copied().flatten();
+            let others = self.paints.iter().skip(1).map(|paint| &*paint.id);
+            self.lifts.extend(lifts.of_object(instance, place, has_own(instance), others).map(|numbers| (index, numbers)));
+        }
+        let gained = |numbers: &&Vec<i32>| numbers[0] == paint_lifts::NO_LIFT;
+        log::info!(
+            "[blend] other paints give {} objects other decal offsets; {} of them have no decal in the own paint",
+            self.lifts.len(), self.lifts.values().filter(gained).count(),
+        );
+    }
+
+    pub(super) fn lifts(&self) -> &HashMap<usize, Vec<i32>> {
+        &self.lifts
+    }
+
     /// The raised sheets of the objects in each paint. Their rows keep the materials from before the pass. An object
     /// with no row has the same sheets in every paint.
     pub(super) fn add_sheets(&mut self, paints: &[SheetSlots]) {
@@ -315,6 +339,7 @@ impl PaintTable {
         let sheets = self.sheets.get(&instance).into_iter().flatten().enumerate();
         properties.extend(sheets.filter_map(|(paint, row)| Some((format!("{SHEETS}{paint}"), IdPropValue::IntArray(row.clone()?)))));
         properties.push(("starbreaker_paint_looks".to_string(), IdPropValue::IntArray(self.look_places[&instance].clone())));
+        properties.extend(self.lifts.get(&instance).map(|numbers| (paint_lifts::PROPERTY.to_string(), IdPropValue::IntArray(numbers.clone()))));
         if let Some(places) = self.meshes.get(&instance) {
             properties.push(("starbreaker_paint_meshes".to_string(), IdPropValue::IntArray(places.clone())));
             let used = meshes.iter().enumerate().filter(|(place, _)| places.contains(&(*place as i32)));

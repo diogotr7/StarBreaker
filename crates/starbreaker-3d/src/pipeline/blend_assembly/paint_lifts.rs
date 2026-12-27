@@ -1,0 +1,231 @@
+//! The decal offset of a ship in the paints that it does not wear in the export: [`PaintLifts`] (WOR-4027).
+//!
+//! A paint binds its own `.mtl`, so a part can be a decal in one paint and hidden or opaque in another. The
+//! `starbreaker_decal_offset` group of a mesh has the decals of the export's own paint. Each other set of decal
+//! vertices is one more group of the mesh, `starbreaker_decal_offset_<number>` ([`group_name`]), and the paint table
+//! says which one an object uses in each paint (`paint_table.rs`, property [`PROPERTY`]).
+//!
+//! - [`PaintLifts::find`]: the groups of the meshes. A paint whose materials lift as the own ones do has none.
+//! - [`PaintLifts::of_object`]: the number of each paint for one object.
+//! - [`decal_vertex_groups`]: the decal group of a mesh with these materials, for the own paint too.
+//!
+//! A part with no decal in a paint keeps what the own paint gives it.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use super::lamp_lift::{layer, Layer};
+use super::paint_table::HULL;
+use super::{
+    collect_decal_vertices, decal_face_indices_for_mesh, decal_host_split, decal_lift_weights, decal_paint, identify_decal_material_flags,
+    identify_meshes_with_decals, is_plain_mesh_decal, lamp_lift, writes_node_objects, DecalLiftKind, DecalMaterialSource, LinkedMeshInstance,
+    LinkedMeshRef, MeshDataEntry, MeshWithDecals, VertexGroup, DECAL_OFFSET_GROUP_NAME,
+};
+use crate::decomposed::DecomposedInput;
+use crate::mtl::{MtlFile, SubMaterial};
+use crate::types::Mesh;
+
+/// On an object: for each paint the number of its group, 0 for the one of the own paint, or [`NO_LIFT`].
+pub(super) const PROPERTY: &str = "starbreaker_paint_lifts";
+/// The paint has no decal on the object: its decal offset modifier is off.
+pub(super) const NO_LIFT: i32 = -1;
+
+/// The vertex group with this number. `None` for [`NO_LIFT`].
+pub(super) fn group_name(number: i32) -> Option<String> {
+    match number {
+        ..0 => None,
+        0 => Some(DECAL_OFFSET_GROUP_NAME.to_string()),
+        _ => Some(format!("{DECAL_OFFSET_GROUP_NAME}_{number}")),
+    }
+}
+
+/// The number of a group of another paint. `None`: another group.
+fn group_number(name: &str) -> Option<i32> {
+    name.strip_prefix(DECAL_OFFSET_GROUP_NAME)?.strip_prefix('_')?.parse().ok()
+}
+
+/// The numbers of the groups of other paints in a mesh, from the names of its vertex groups.
+pub(super) fn numbers_in<'n>(names: impl Iterator<Item = &'n str>) -> Vec<i32> {
+    names.filter_map(group_number).collect()
+}
+
+/// The material file that one paint binds to one object of `scene.json`.
+pub(super) struct Worn<'a> {
+    /// Its mesh asset, in lower case.
+    pub(super) asset: &'a str,
+    /// Its index in `children`, or [`HULL`].
+    pub(super) place: i32,
+    pub(super) paint: &'a str,
+    pub(super) materials: &'a MtlFile,
+}
+
+/// The material files of the other paints. `assets`: the mesh asset of each child.
+pub(super) fn worn<'a>(input: &'a DecomposedInput, hull: &'a str, assets: &'a [String]) -> Vec<Worn<'a>> {
+    let mut worn = Vec::new();
+    for variant in input.paint_variants.iter().filter(|variant| !variant.is_equipped) {
+        let Some(paint) = variant.palette_id.as_deref() else { continue };
+        worn.extend(variant.materials.as_ref().map(|materials| Worn { asset: hull, place: HULL, paint, materials }));
+        worn.extend(variant.parts.iter().filter_map(|part| {
+            Some(Worn { asset: &assets[part.child], place: part.child as i32, paint, materials: part.materials.as_ref()? })
+        }));
+    }
+    worn
+}
+
+/// The groups of the other paints, and who uses them. The default is that of an export with one paint.
+#[derive(Default)]
+pub(super) struct PaintLifts {
+    /// Mesh asset -> its groups, number 1 first.
+    groups: HashMap<String, Vec<VertexGroup>>,
+    /// The object of `scene.json` and the ID of the paint -> the number of the group in its mesh.
+    pub(super) numbers: HashMap<(i32, String), i32>,
+    /// Mesh asset and source object -> the groups that have a vertex of it.
+    pub(super) objects: HashMap<(String, String), Vec<i32>>,
+}
+
+/// All of a material that decides which of its faces go up, and how far.
+#[derive(PartialEq)]
+struct LiftRule {
+    is_decal: bool,
+    is_plain: bool,
+    is_sheet: bool,
+    layer: Layer,
+}
+
+impl LiftRule {
+    fn of(sub: &SubMaterial) -> Self {
+        Self {
+            is_decal: identify_decal_material_flags(&sub.shader, &sub.string_gen_mask, &[]).0,
+            is_plain: is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask),
+            is_sheet: sub.is_decal(),
+            layer: layer(sub),
+        }
+    }
+}
+
+impl PaintLifts {
+    pub(super) fn find(meshes: &HashMap<String, MeshDataEntry>, worn: &[Worn]) -> Self {
+        let start = Instant::now();
+        let mut lifts = Self::default();
+        // Asset -> each rule that a paint gave it so far, and the number of its group.
+        let mut done: HashMap<&str, Vec<(Vec<LiftRule>, Option<i32>)>> = HashMap::new();
+        for Worn { asset, place, paint, materials } in worn {
+            let Some((entry, own)) = meshes.get(*asset).and_then(|entry| Some((entry, entry.materials.as_ref()?))) else { continue };
+            let rules = |materials: &MtlFile| materials.materials.iter().map(LiftRule::of).collect::<Vec<_>>();
+            let painted = in_paint(&entry.mesh, own, materials);
+            let known = done.entry(*asset).or_insert_with(|| vec![(rules(own), None)]);
+            let rules = rules(&painted);
+            let number = match known.iter().find(|(other, _)| *other == rules) {
+                Some((_, number)) => *number,
+                None => {
+                    let number = lifts.add_group(asset, entry, painted);
+                    known.push((rules, number));
+                    number
+                }
+            };
+            lifts.numbers.extend(number.map(|number| ((*place, paint.to_string()), number)));
+        }
+        log::info!(
+            "[blend] {} meshes have {} more decal groups for other paints, {:.2} s",
+            lifts.groups.len(), lifts.groups.values().map(Vec::len).sum::<usize>(), start.elapsed().as_secs_f32(),
+        );
+        lifts
+    }
+
+    /// The number of the new group. `None`: the mesh has no decal with these materials.
+    fn add_group(&mut self, asset: &str, entry: &MeshDataEntry, painted: MtlFile) -> Option<i32> {
+        // By number: a submesh has the name of the own material.
+        let mut mesh = entry.mesh.clone();
+        for submesh in &mut mesh.submeshes {
+            (submesh.material_name, submesh.source_material_id) = (None, None);
+        }
+        let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(&painted))]).ok()?.pop()?;
+        let mut group = decal_vertex_groups(entry, &mesh, &Some(painted), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())?;
+        let groups = self.groups.entry(asset.to_string()).or_default();
+        let number = groups.len() as i32 + 1;
+        group.name = group_name(number)?;
+        groups.push(group);
+        Some(number)
+    }
+
+    /// Give each mesh its groups, after the one of the own paint.
+    pub(super) fn add_to(&mut self, groups: &mut HashMap<String, Vec<VertexGroup>>) {
+        for (asset, more) in self.groups.drain() {
+            groups.entry(asset).or_default().extend(more);
+        }
+    }
+
+    /// Which source objects have a vertex in which group: a mesh asset can have an object for each node.
+    pub(super) fn set_objects(&mut self, refs_by_asset: &HashMap<String, Vec<LinkedMeshRef>>) {
+        let refs = refs_by_asset.iter().flat_map(|(asset, refs)| refs.iter().map(move |mesh_ref| (asset, mesh_ref)));
+        let lifted = refs.filter(|(_, mesh_ref)| !mesh_ref.paint_lifts.is_empty());
+        self.objects = lifted.map(|(asset, mesh_ref)| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.paint_lifts.clone())).collect();
+    }
+
+    /// The number of the group of an object in each paint, the own one first. `place`: its place in `scene.json`.
+    /// `None`: the same in every paint.
+    pub(super) fn of_object<'p>(
+        &self, instance: &LinkedMeshInstance, place: Option<i32>, has_own: bool, paints: impl Iterator<Item = &'p str>,
+    ) -> Option<Vec<i32>> {
+        let groups = self.objects.get(&(instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone()))?;
+        let own = if has_own { 0 } else { NO_LIFT };
+        let place = place?;
+        let number = |paint: &str| self.numbers.get(&(place, paint.to_string())).copied().filter(|number| groups.contains(number)).unwrap_or(own);
+        let numbers: Vec<i32> = std::iter::once(own).chain(paints.map(number)).collect();
+        numbers.iter().any(|number| *number != own).then_some(numbers)
+    }
+}
+
+/// Take out each group of another paint that is the same as the one of the own paint: an object with no group for a
+/// paint keeps the own one.
+pub(super) fn drop_repeats(groups: &mut Vec<VertexGroup>) {
+    let Some(own) = groups.iter().find(|group| group.name == DECAL_OFFSET_GROUP_NAME).cloned() else { return };
+    groups.retain(|group| group_number(&group.name).is_none() || (&group.vertex_indices, &group.weights) != (&own.vertex_indices, &own.weights));
+}
+
+/// The materials of a mesh in another paint. The mesh has numbers of its own, and each submesh has the number in
+/// the file. A number that the paint does not have keeps the own material.
+fn in_paint(mesh: &Mesh, own: &MtlFile, paint: &MtlFile) -> MtlFile {
+    let mut painted = own.clone();
+    for submesh in &mesh.submeshes {
+        let source = submesh.source_material_id.unwrap_or(submesh.material_id) as usize;
+        if let Some((slot, sub)) = painted.materials.get_mut(submesh.material_id as usize).zip(paint.materials.get(source)) {
+            slot.clone_from(sub);
+        }
+    }
+    painted
+}
+
+/// The materials as `identify_meshes_with_decals` takes them.
+pub(super) fn decal_sources(materials: &MtlFile) -> Vec<DecalMaterialSource> {
+    let source = |sub: &SubMaterial| {
+        let params = sub.public_params.iter().map(|param| param.name.clone()).collect();
+        (sub.name.clone(), sub.shader.clone(), sub.string_gen_mask.clone(), params)
+    };
+    materials.materials.iter().map(source).collect()
+}
+
+/// The decal group of a mesh asset with these materials. `mesh`: the one of the `entry`, or a copy with other names.
+pub(super) fn decal_vertex_groups(
+    entry: &MeshDataEntry, mesh: &Mesh, materials: &Option<MtlFile>, decals: &MeshWithDecals,
+) -> Option<Vec<VertexGroup>> {
+    let mut faces = decal_face_indices_for_mesh(mesh, decals);
+    let node_objects = writes_node_objects(entry.space, entry.nmc.as_ref());
+    let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
+    let places = entry.nmc.as_ref().filter(|_| node_objects).map(decal_paint::node_places);
+    let lamps = lamp_lift::lifted_lamps(mesh, materials, &nodes, places.as_deref());
+    let lamps: Vec<usize> = (0..lamps.len()).filter(|&face| lamps[face]).collect();
+    faces.extend(&lamps);
+    let mut groups = collect_decal_vertices(decals, &faces, &mesh.indices, 3).ok()?.vertex_groups;
+    if let Some(mtl) = materials {
+        let kind = |index: usize| DecalLiftKind {
+            plain: mtl.materials.get(index).is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
+            sheet: mtl.materials.get(index).is_some_and(SubMaterial::is_decal),
+        };
+        let weights = decal_lift_weights(mesh, decals, kind, node_objects, &lamps);
+        for group in &mut groups {
+            group.weights.clone_from(&weights);
+        }
+    }
+    Some(groups)
+}

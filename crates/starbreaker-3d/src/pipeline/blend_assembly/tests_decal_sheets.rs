@@ -4,10 +4,10 @@
 use super::*;
 use crate::types::SubMesh;
 
-type Quad = [[f32; 3]; 4];
+pub(super) type Quad = [[f32; 3]; 4];
 
 /// A mesh with one submesh and one node 0 per (submaterial, quad).
-fn quads(quads: &[(u32, Quad)]) -> Mesh {
+pub(super) fn quads(quads: &[(u32, Quad)]) -> Mesh {
     let submeshes = quads.iter().enumerate().map(|(i, (material, _))| SubMesh {
         material_name: None,
         material_id: *material,
@@ -58,7 +58,7 @@ fn weights_with_lamps(mesh: &Mesh, node_objects: bool, lamps: &[usize]) -> Vec<f
 }
 
 /// A 1 m square at `x`, with the height of its left and right side.
-fn square(x: f32, left: f32, right: f32) -> Quad {
+pub(super) fn square(x: f32, left: f32, right: f32) -> Quad {
     [[x, 0.0, left], [x + 1.0, 0.0, right], [x + 1.0, 1.0, right], [x, 1.0, left]]
 }
 

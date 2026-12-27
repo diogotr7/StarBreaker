@@ -2176,6 +2176,13 @@ fn write_modifier_base(data: &mut Vec<u8>, next_ptr: u64, prev_ptr: u64, mod_typ
     write_cstr_fixed(data, 40, 64, name);
 }
 
+/// Turn a built modifier off in the viewport and in the render; the rest of its `mode` stays.
+pub fn turn_modifier_off(data: &mut [u8]) {
+    const REALTIME_AND_RENDER: i32 = 1 | 2;
+    let mode = i32::from_le_bytes(data[20..24].try_into().expect("four bytes"));
+    write_i32(data, 20, mode & !REALTIME_AND_RENDER);
+}
+
 /// Build a `DisplaceModifierData` block (368 bytes).
 ///
 /// Layout (SDNA #362, Blender 5.1):

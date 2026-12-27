@@ -47,6 +47,9 @@ What the file holds:
   ``starbreaker_paints`` do not have these objects.
 - On an object with slot rows ``starbreaker_paint_sheets_<paint number>`` (optional): for each slot the number of the
   copy that the object draws when the slot is a raised sheet, else -1. No list: that paint has no sheet there.
+- On an object with slot rows ``starbreaker_paint_lifts`` (optional): for each paint the vertex group of its decal offset
+  modifier. 0: ``starbreaker_decal_offset``, ``n``: ``starbreaker_decal_offset_<n>``, -1: that paint has no decal there and
+  the modifier is off. No list: the modifier is the same in every paint.
 - On the root and the empties of the projectors ``starbreaker_paint_texts`` (optional), a JSON text: the name of a
   property -> its text in each paint.
 - On a decal object, and on an object whose mesh the pass over other objects changed in some paint:
@@ -81,6 +84,8 @@ from typing import Any, Iterable, Iterator, NamedTuple
 import bpy
 
 from .constants import (
+    DECAL_OFFSET_GROUP_NAME,
+    DECAL_OFFSET_MODIFIER_NAME,
     PROP_ACTIVE_PAINT,
     PROP_CHOICE_REGISTRY,
     PROP_DECAL_FOREIGN_HOST_SLOTS,
@@ -91,6 +96,7 @@ from .constants import (
     PROP_PAINT_BLOCKERS,
     PROP_PAINT_DECALS,
     PROP_PAINT_HIDDEN,
+    PROP_PAINT_LIFTS,
     PROP_PAINT_LOOKS,
     PROP_PAINT_MESH_PREFIX,
     PROP_PAINT_MESHES,
@@ -115,6 +121,7 @@ PAINT_TABLE_SCHEMA = 2
 EMPTY_SLOT = -1
 ADD_ON_BUILDS = -2
 NO_RECORD = -3
+NO_LIFT = -1
 
 
 class PaintTableError(RuntimeError):
@@ -153,6 +160,7 @@ class _Part(NamedTuple):
     hidden: list[int] | None  # [paint number]
     sheets: list[list[int] | None] | None = None  # [paint number][slot]
     is_decal: bool = False  # the decal mesh of a projector
+    lifts: list[int] | None = None  # [paint number]
 
     def number(self, paint: int, slot: int) -> int:
         """The number of the material that the object draws in the slot."""
@@ -287,6 +295,8 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
                         changes.remember_slot(part.obj, index)
                 if (slots != before or is_new_mesh) and not part.is_decal:  # the pass cuts the faces that the modifiers leave
                     changed.append(part.obj)
+            if part.lifts is not None and part.lifts[target] != part.lifts[table.active]:
+                _show_lift(changes, part.obj, part.lifts[target])  # after the mesh, which has the group
             if part.hidden is not None:
                 _set_hidden(changes, part.obj, part.hidden[table.active], part.hidden[target])
         paint = table.paints[target]
@@ -386,6 +396,17 @@ def _sync_face_modifiers(objects: Iterable[Any]) -> None:
         if obj.type == "MESH":
             hide_nodraw_faces(obj)
             separate_glass_panes(obj)
+
+
+def _show_lift(changes: Changes, obj: Any, lift: int) -> None:
+    """The decal offset modifier lifts the decals that the paint shows. Its strength stays: it is the user's slider."""
+    modifier = obj.modifiers.get(DECAL_OFFSET_MODIFIER_NAME)
+    if modifier is None:  # the user took it off
+        return
+    if lift != NO_LIFT:
+        changes.set_attribute(modifier, "vertex_group", f"{DECAL_OFFSET_GROUP_NAME}_{lift}" if lift else DECAL_OFFSET_GROUP_NAME)
+    for show in ("show_viewport", "show_render"):
+        changes.set_attribute(modifier, show, lift != NO_LIFT)
 
 
 def _show_pilot_view_screen(changes: Changes, obj: Any) -> None:
@@ -528,6 +549,15 @@ def _sheets(obj: Any, slots: list[list[int]], registry: dict[int, Any]) -> list[
     return sheets if any(sheets) else None
 
 
+def _lifts(obj: Any, paint_count: int) -> list[int] | None:
+    if PROP_PAINT_LIFTS not in obj.keys():
+        return None
+    lifts = _numbers(obj, PROP_PAINT_LIFTS)
+    if len(lifts) != paint_count or min(lifts) < NO_LIFT:
+        raise PaintTableError(f"{PROP_PAINT_LIFTS} of {obj.name!r} does not have a decal offset for each paint")
+    return lifts
+
+
 def _added_slots(mesh: Any) -> set[int]:
     return set(mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, ()))
 
@@ -541,7 +571,7 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
     if obj.library is not None:
         raise PaintTableError(f"{obj.name!r} is linked from another file, so its slots cannot change")
     is_decal = PROP_DECAL_PROJECTOR in obj.keys()
-    slots = hidden = meshes = looks = sheets = None
+    slots = hidden = meshes = looks = sheets = lifts = None
     own = 0
     if names:
         wanted = [f"{PROP_PAINT_SLOTS_PREFIX}{number}" for number in range(paint_count)]
@@ -555,6 +585,7 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
         shown = set(range(len(obj.material_slots))) - (_added_slots(obj.data) if obj.type == "MESH" else set())
         own = 0 if is_decal else len(shown)
         sheets = _sheets(obj, slots, registry)
+        lifts = _lifts(obj, paint_count)
         for paint, row in enumerate(slots):
             in_row = set(range(len(row))) - (_added_slots(meshes[paint]) if meshes is not None else set())
             if not is_decal and in_row != shown:
@@ -568,7 +599,7 @@ def _part(obj: Any, header: _Header, registry: dict[int, Any]) -> _Part | None:
         hidden = _numbers(obj, PROP_PAINT_HIDDEN)
         if len(hidden) != paint_count or set(hidden) - {0, 1}:
             raise PaintTableError(f"{PROP_PAINT_HIDDEN} of {obj.name!r} does not have a 0 or 1 for each paint")
-    return _Part(obj, slots, own, meshes, looks, hidden, sheets, is_decal)
+    return _Part(obj, slots, own, meshes, looks, hidden, sheets, is_decal, lifts)
 
 
 def _lamp(obj: Any, paint_count: int) -> LampRow:

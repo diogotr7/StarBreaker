@@ -1141,6 +1141,7 @@ pub fn write_decomposed_export_blend(
         ),
     );
     
+    let mut child_mesh_assets = Vec::with_capacity(input.children.len());
     for child in &input.children {
         let mesh_asset = mesh_naming.path(
             &child.geometry_path, &child.entity_name, &child.material_path, child.materials.as_ref(), false,
@@ -1164,9 +1165,13 @@ pub fn write_decomposed_export_blend(
         );
         
         let mesh_key = mesh_asset.to_ascii_lowercase();
+        child_mesh_assets.push(mesh_key.clone());
         child_mesh_data_map.insert(mesh_key.clone(), entry.clone());
         mesh_data_map.insert(mesh_key, entry);
     }
+    let hull_mesh_asset = root_mesh_asset.to_ascii_lowercase();
+    let mut paint_lifts =
+        paint_lifts::PaintLifts::find(&mesh_data_map, &paint_lifts::worn(&input, &hull_mesh_asset, &child_mesh_assets));
     log::info!("[timing][blend] precollect_mesh_data: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
     
@@ -1389,67 +1394,18 @@ pub fn write_decomposed_export_blend(
     let mut mesh_vertex_groups: HashMap<String, Vec<VertexGroup>> = HashMap::new();
     
     // Collect all mesh materials for decal identification
-    let mut mesh_materials = Vec::new();
-    for (mesh_key, entry) in &mesh_data_map {
-        if let Some(ref mtl) = entry.materials {
-            let material_list: Vec<DecalMaterialSource> = mtl
-                .materials
-                .iter()
-                .map(|sub| {
-                    (
-                        sub.name.clone(),
-                        sub.shader.clone(),
-                        sub.string_gen_mask.clone(),
-                        sub.public_params.iter().map(|param| param.name.clone()).collect(),
-                    )
-                })
-                .collect();
-            mesh_materials.push((mesh_key.clone(), material_list));
-        }
-    }
+    let with_materials = mesh_data_map.iter().filter_map(|(mesh_key, entry)| Some((mesh_key, entry.materials.as_ref()?)));
+    let mesh_materials: Vec<_> = with_materials.map(|(mesh_key, mtl)| (mesh_key.clone(), paint_lifts::decal_sources(mtl))).collect();
     
     // Identify meshes with decals and collect vertex groups
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
         for mesh_with_decals in meshes_with_decals {
-            if let Some(mesh_entry) = mesh_data_map.get(&mesh_with_decals.mesh_path) {
-                let mut decal_face_indices = decal_face_indices_for_mesh(&mesh_entry.mesh, &mesh_with_decals);
-                let node_objects = writes_node_objects(mesh_entry.space, mesh_entry.nmc.as_ref());
-                let nodes = if node_objects {
-                    decal_host_split::face_nodes(&mesh_entry.mesh)
-                } else {
-                    vec![0; mesh_entry.mesh.indices.len() / 3]
-                };
-                let places = mesh_entry.nmc.as_ref().filter(|_| node_objects).map(decal_paint::node_places);
-                let lamps =
-                    lamp_lift::lifted_lamps(&mesh_entry.mesh, &mesh_entry.materials, &nodes, places.as_deref());
-                let lamps = (0..lamps.len()).filter(|&face| lamps[face]).collect::<Vec<_>>();
-                decal_face_indices.extend(&lamps);
-
-                if let Ok(mut vgroups) = collect_decal_vertices(
-                    &mesh_with_decals,
-                    &decal_face_indices,
-                    &mesh_entry.mesh.indices.iter().map(|&i| i as u32).collect::<Vec<_>>(),
-                    3, // verts_per_face for triangles
-                ) {
-                    if let Some(mtl) = &mesh_entry.materials {
-                        let kind = |index: usize| DecalLiftKind {
-                            plain: mtl
-                                .materials
-                                .get(index)
-                                .is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
-                            sheet: mtl.materials.get(index).is_some_and(|sub| sub.is_decal()),
-                        };
-                        let weights =
-                            decal_lift_weights(&mesh_entry.mesh, &mesh_with_decals, kind, node_objects, &lamps);
-                        for group in &mut vgroups.vertex_groups {
-                            group.weights.clone_from(&weights);
-                        }
-                    }
-                    mesh_vertex_groups.insert(mesh_with_decals.mesh_path.clone(), vgroups.vertex_groups);
-                }
-            }
+            let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
+            let groups = paint_lifts::decal_vertex_groups(entry, &entry.mesh, &entry.materials, &mesh_with_decals);
+            mesh_vertex_groups.extend(groups.map(|groups| (mesh_with_decals.mesh_path, groups)));
         }
     }
+    paint_lifts.add_to(&mut mesh_vertex_groups);
     log::info!("[timing][blend] collect_decal_vertex_groups: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
 
@@ -1732,6 +1688,7 @@ pub fn write_decomposed_export_blend(
     };
     let decal_mesh_refs = mesh_refs_where(|mesh_ref| mesh_ref.has_decal_offset_modifier);
     let custom_normal_mesh_refs = mesh_refs_where(|mesh_ref| mesh_ref.has_custom_normals);
+    paint_lifts.set_objects(&refs_by_asset);
 
     // Phase 3: Create scene.blend with lights and empties
     report_progress(progress, SCENE_BLEND_START, "Creating scene.blend with linked mesh instances");
@@ -1755,6 +1712,7 @@ pub fn write_decomposed_export_blend(
         &extracted_lights,
         &light_projector_texture_map,
         &decal_mesh_refs,
+        &paint_lifts,
         &custom_normal_mesh_refs,
         hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips: &scene_clips }),
@@ -2528,6 +2486,8 @@ struct LinkedMeshRef {
     object_scale: [f32; 3],
     ancestors: Vec<LinkedSourceAncestor>,
     has_decal_offset_modifier: bool,
+    /// The numbers of the decal groups of other paints in the mesh (`paint_lifts`).
+    paint_lifts: Vec<i32>,
     /// The mesh carries authored normals (`custom_normal`), so the scene
     /// wrapper must not add Weld / Weighted Normal (see mesh_modifiers).
     has_custom_normals: bool,
@@ -2572,6 +2532,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
         attrs_ptr: u64,
         attrs_count: usize,
         properties_ptr: u64,
+        vgroup_first_ptr: u64,
     }
 
     let mut object_order = Vec::new();
@@ -2606,6 +2567,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                         attrs_ptr: u64::from_le_bytes(data[456..464].try_into().unwrap()),
                         attrs_count: i32::from_le_bytes(data[464..468].try_into().unwrap()).max(0) as usize,
                         properties_ptr: u64::from_le_bytes(data[ID_PROPERTIES_OFFSET..ID_PROPERTIES_OFFSET + 8].try_into().unwrap()),
+                        vgroup_first_ptr: u64::from_le_bytes(data[1472..1480].try_into().unwrap()), // Mesh.vertex_group_names
                     },
                 );
             }
@@ -2707,6 +2669,15 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                         })
                     })
                 });
+            // `bDeformGroup`: the next one, the one before, then the name.
+            let mut group_names = Vec::new();
+            let mut group_ptr = mesh_info.map_or(0, |mesh| mesh.vgroup_first_ptr);
+            while let Some(group) = data_by_ptr.get(&group_ptr).filter(|group| group.len() >= 80) {
+                let name = &group[16..80];
+                group_names.push(String::from_utf8_lossy(name.split(|&byte| byte == 0).next().unwrap_or(name)).to_string());
+                group_ptr = u64::from_le_bytes(group[0..8].try_into().unwrap());
+            }
+            let paint_lifts = paint_lifts::numbers_in(group_names.iter().map(String::as_str));
             let mut has_decal_offset_modifier = false;
             let mut modifier_ptr = object.modifier_first_ptr;
             let mut visited_modifiers = HashSet::new();
@@ -2752,6 +2723,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 object_scale: object.scale,
                 ancestors,
                 has_decal_offset_modifier,
+                paint_lifts,
                 has_custom_normals,
                 vertex_count: mesh_info.map_or(0, |mesh| mesh.vertex_count),
             })
@@ -2789,6 +2761,7 @@ fn reusable_native_blend_asset(
     job: &BlendAssetJob,
     needed_attributes: &[&str],
     needs_rig: bool,
+    needed_lifts: &[i32],
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<Option<BuiltBlendAsset>, Error> {
     let Some(loader) = existing_asset_loader else {
@@ -2816,6 +2789,10 @@ fn reusable_native_blend_asset(
         return Ok(None);
     }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
+    // One written before the decal groups of the other paints (WOR-4027).
+    if !needed_lifts.iter().all(|number| linked_mesh_refs.iter().any(|r| r.paint_lifts.contains(number))) {
+        return Ok(None);
+    }
     // An interior CGA asset written flat (before WOR-1540) has no node for a
     // clip to move, and one written before WOR-1569 turns to scene axes at
     // its wrapper, which the add-on resets: write either again.
@@ -2834,6 +2811,7 @@ fn reusable_native_blend_asset(
             object_scale: [1.0, 1.0, 1.0],
             ancestors: Vec::new(),
             has_decal_offset_modifier: false,
+            paint_lifts: Vec::new(),
             has_custom_normals: false,
             vertex_count: 0,
         });
@@ -2862,7 +2840,9 @@ fn build_native_blend_asset(
         })
         .unwrap_or_default();
     let needs_rig = mesh_entry.is_some_and(|entry| entry.space == AssetSpace::InteriorRig);
-    if let Some(existing) = reusable_native_blend_asset(job, &needed_attributes, needs_rig, existing_asset_loader)? {
+    let vgroups = mesh_vertex_groups.get(&job.blend_key).cloned();
+    let needed_lifts = paint_lifts::numbers_in(vgroups.iter().flatten().map(|group| group.name.as_str()));
+    if let Some(existing) = reusable_native_blend_asset(job, &needed_attributes, needs_rig, &needed_lifts, existing_asset_loader)? {
         return Ok(existing);
     }
 
@@ -2872,7 +2852,6 @@ fn build_native_blend_asset(
             job.blend_path
         )));
     };
-    let vgroups = mesh_vertex_groups.get(&job.blend_key).cloned();
     let interior_rig = (mesh_entry.space == AssetSpace::InteriorRig)
         .then_some(mesh_entry.nmc.as_ref())
         .flatten()
@@ -2925,6 +2904,7 @@ fn build_native_blend_asset(
             object_scale: [1.0, 1.0, 1.0],
             ancestors: Vec::new(),
             has_decal_offset_modifier: has_decal_offset_vertices(vgroups.as_ref()),
+            paint_lifts: paint_lifts::numbers_in(vgroups.iter().flatten().map(|group| group.name.as_str())),
             has_custom_normals: !mesh_modifiers::writes_normal_modifiers(&mesh_entry.mesh),
             vertex_count: 0, // the file has no mesh object
         });
@@ -3166,7 +3146,7 @@ fn remap_vertex_groups(
     old_to_new: &HashMap<u32, u32>,
 ) -> Option<Vec<VertexGroup>> {
     let groups = vertex_groups?;
-    let remapped = groups
+    let mut remapped = groups
         .iter()
         .filter_map(|group| {
             let mut vertex_indices = group
@@ -3192,6 +3172,7 @@ fn remap_vertex_groups(
             }
         })
         .collect::<Vec<_>>();
+    paint_lifts::drop_repeats(&mut remapped);
     if remapped.is_empty() { None } else { Some(remapped) }
 }
 
@@ -4129,7 +4110,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
 ) -> Result<Vec<u8>, Error> {
     let scene = create_scene_blend_and_materials(
         package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
-        custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
+        &paint_lifts::PaintLifts::default(), custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
     );
     scene.map(|(bytes, _)| bytes)
 }
@@ -4143,6 +4124,7 @@ fn create_scene_blend_and_materials(
     lights: &[ExtractedLight],
     light_projector_texture_map: &HashMap<String, String>,
     decal_mesh_refs: &HashSet<(String, String)>,
+    paint_lifts: &paint_lifts::PaintLifts,
     // (lowercase mesh asset, source object) whose mesh carries `custom_normal`:
     // their wrappers get no Weld / Weighted Normal (see mesh_modifiers).
     custom_normal_mesh_refs: &HashSet<(String, String)>,
@@ -4190,6 +4172,7 @@ fn create_scene_blend_and_materials(
         .map(|package| choice_table::ChoiceTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
         .unwrap_or_default();
     let scene_places = package.as_ref().map(|package| paint_table::scene_places(&package.scene)).unwrap_or_default();
+    paint_table.add_lifts(mesh_instances_input, &scene_places, paint_lifts, |instance| mesh_ref_has_decal_offset(instance, decal_mesh_refs));
     // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
@@ -4482,11 +4465,16 @@ fn create_scene_blend_and_materials(
             mesh_parent_ptr,
             std::mem::take(&mut slot_material_ptrs[idx]),
         ));
-        local_mesh_modifier_ptrs.push(mesh_modifiers::MeshModifiers::allocate(
-            &mut ptrs,
-            !instance_in_mesh_refs(instance, custom_normal_mesh_refs),
-            mesh_ref_has_decal_offset(instance, decal_mesh_refs),
-        ));
+        // The modifier is off when only another paint has a decal on the object.
+        let has_decal_offset = mesh_ref_has_decal_offset(instance, decal_mesh_refs);
+        local_mesh_modifier_ptrs.push(mesh_modifiers::MeshModifiers {
+            is_decal_offset_off: !has_decal_offset,
+            ..mesh_modifiers::MeshModifiers::allocate(
+                &mut ptrs,
+                !instance_in_mesh_refs(instance, custom_normal_mesh_refs),
+                has_decal_offset || paint_table.lifts().contains_key(&idx),
+            )
+        });
         instance_anchor_entries.push((anchor_ptr, idx, anchor_parent_ptr, anchor_idprops));
         if instance.is_interior {
             interior_coll_obj_ptrs.push((anchor_coll_obj_ptr, anchor_ptr));
@@ -5109,6 +5097,7 @@ fn create_scene_blend_and_materials(
             file,
             package_root: package_root_ptr,
             meshes: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).map(mesh).collect(),
+            lifts: paint_table.lifts().clone(),
             items: instance_anchor_entries.iter().filter_map(item).collect(),
             evaluated: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).filter(|(_, m)| m.needs_blender()).map(|(entry, _)| entry.0).collect(),
             at_rest: local_mesh_object_entries.iter().zip(&local_mesh_modifier_ptrs).enumerate()
@@ -5765,6 +5754,7 @@ mod mesh_shape;
 mod package_files;
 mod choice_table;
 mod material_registry;
+mod paint_lifts;
 mod paint_table;
 mod relief_facts;
 mod relief_hosts;
@@ -5781,6 +5771,8 @@ mod tests_hand_made;
 #[cfg(test)]
 mod tests_paint_decals;
 
+#[cfg(test)]
+mod tests_paint_lifts;
 #[cfg(test)]
 mod tests_paint_table;
 #[cfg(test)]

@@ -144,6 +144,42 @@ class SwapTests(Case):
         self.swap("other")
         self.assertEqual(shown(), [True, False])
 
+    def decal_offset(self, lifts: list[int]) -> object:
+        """The part of the table with the modifier of the exporter: on for the paint of the export only when ``lifts[0]`` is 0."""
+        for name in ("starbreaker_decal_offset", "starbreaker_decal_offset_1"):
+            self.mesh.vertex_groups.new(name=name)
+        modifier = self.mesh.modifiers.new("StarBreaker Decal Offset", "DISPLACE")
+        modifier.strength, modifier.vertex_group = 0.002, "starbreaker_decal_offset"
+        modifier.show_viewport = modifier.show_render = lifts[0] >= 0
+        self.mesh["starbreaker_paint_lifts"] = lifts
+        return modifier
+
+    def test_a_part_that_only_another_paint_shows_as_a_decal_gets_the_decal_offset(self) -> None:
+        modifier = self.decal_offset([-1, 1, -1])
+        for paint, shown in (("variant", True), ("other", False), ("variant", True), ("authored", False)):
+            self.swap(paint)
+            self.assertEqual((modifier.show_viewport, modifier.show_render), (shown, shown), paint)
+            if shown:
+                self.assertEqual(modifier.vertex_group, "starbreaker_decal_offset_1")
+        self.assertAlmostEqual(modifier.strength, 0.002)
+
+    def test_a_paint_with_other_decals_lifts_those(self) -> None:
+        modifier = self.decal_offset([0, 1, 0])
+        groups = []
+        for paint in ("variant", "other"):
+            self.swap(paint)
+            groups.append((modifier.vertex_group, modifier.show_render))
+        self.assertEqual(groups, [("starbreaker_decal_offset_1", True), ("starbreaker_decal_offset", True)])
+
+    def test_a_swap_without_the_modifier_works_and_a_failed_one_puts_it_back(self) -> None:
+        modifier = self.decal_offset([-1, 1, -1])
+        with mock.patch.object(paint_table, "_sync_face_modifiers", side_effect=[ValueError("no"), None]):
+            with self.assertRaises(ValueError):
+                self.swap("variant")
+        self.assertEqual((modifier.show_render, modifier.vertex_group), (False, "starbreaker_decal_offset"))
+        self.mesh.modifiers.remove(modifier)
+        self.assertEqual(self.swap("variant"), 2)
+
     def test_a_part_that_the_user_hid_stays_hidden(self) -> None:
         self.a.hide_render = True
         self.a.hide_set(True)
@@ -211,6 +247,7 @@ class SwapTests(Case):
             "slot of the mesh": shared_slot,
             "hidden short": lambda: self.b.__setitem__(HIDDEN, [0, 1]),
             "hidden value": lambda: self.b.__setitem__(HIDDEN, [0, 1, 2]),
+            "decal offset short": lambda: self.mesh.__setitem__("starbreaker_paint_lifts", [0, 1]),
             "helper deleted": lambda: bpy.data.objects.remove(self.b),
         }
         for name, damage in faults.items():

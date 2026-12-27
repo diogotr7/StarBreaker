@@ -249,7 +249,7 @@ def _decal_lift(obj: Any) -> float:
     its own space. The modifier, not the exporter's property: the offset sliders and the
     template limit change only the modifier."""
     modifier = obj.modifiers.get(DECAL_OFFSET_MODIFIER_NAME)
-    return modifier.strength if modifier is not None else 0.0
+    return modifier.strength if modifier is not None and modifier.show_render else 0.0  # off: no decal in this paint
 
 
 def _face_rays(obj: Any, decal_faces: list[int]) -> Any:

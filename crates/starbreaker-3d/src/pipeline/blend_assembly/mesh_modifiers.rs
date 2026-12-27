@@ -18,7 +18,7 @@
 
 use starbreaker_blend::armature::{build_armature_modifier, SDNA_IDX_ARMATURE_MODIFIER};
 use starbreaker_blend::{
-    build_displace_modifier, build_weighted_normal_modifier, build_weld_modifier, write_block, NodesModifier, PtrAlloc,
+    build_displace_modifier, turn_modifier_off, build_weighted_normal_modifier, build_weld_modifier, write_block, NodesModifier, PtrAlloc,
     SDNA_IDX_DISPLACE_MODIFIER, SDNA_IDX_WEIGHTED_NORMAL_MODIFIER, SDNA_IDX_WELD_MODIFIER,
 };
 
@@ -49,6 +49,8 @@ pub(super) struct MeshModifiers {
     pub weld: u64,
     pub weighted_normal: u64,
     pub decal_offset: u64,
+    /// The decal offset is there for another paint (`paint_lifts`): neither the viewport nor the render has it on.
+    pub is_decal_offset_off: bool,
     /// After the armature: the sources come in already posed.
     pub skin_medium: Option<NodesModifier>,
 }
@@ -128,15 +130,18 @@ impl MeshModifiers {
         }
         if self.decal_offset != 0 {
             let (next, prev) = self.neighbours(self.decal_offset);
-            write_block(out, b"DATA", SDNA_IDX_DISPLACE_MODIFIER, self.decal_offset, 1,
-                &build_displace_modifier(
-                    DECAL_OFFSET_MODIFIER_NAME,
-                    next,
-                    prev,
-                    decal_strength,
-                    DECAL_OFFSET_GROUP_NAME,
-                    DECAL_OFFSET_MIDLEVEL,
-                ));
+            let mut data = build_displace_modifier(
+                DECAL_OFFSET_MODIFIER_NAME,
+                next,
+                prev,
+                decal_strength,
+                DECAL_OFFSET_GROUP_NAME,
+                DECAL_OFFSET_MIDLEVEL,
+            );
+            if self.is_decal_offset_off {
+                turn_modifier_off(&mut data);
+            }
+            write_block(out, b"DATA", SDNA_IDX_DISPLACE_MODIFIER, self.decal_offset, 1, &data);
         }
         // In the order in which the add-on adds them to a file with none of them.
         let nodes = [(self.skin_medium, SKIN_MEDIUM_MODIFIER), (self.nodraw_faces, NODRAW_FACES_MODIFIER), (self.glass_panes, GLASS_PANES_MODIFIER)];
