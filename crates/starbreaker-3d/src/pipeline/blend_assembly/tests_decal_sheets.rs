@@ -1,4 +1,4 @@
-//! Tests of `decal_sheets` through `decal_lift_weights`, on small meshes of
+//! Tests of `decal_sheets` through `decal_group`, on small meshes of
 //! quads (two triangles each).
 
 use super::*;
@@ -44,6 +44,11 @@ fn weights(mesh: &Mesh, node_objects: bool) -> Vec<f32> {
 }
 
 fn weights_with_lamps(mesh: &Mesh, node_objects: bool, lamps: &[usize]) -> Vec<f32> {
+    let group = group_with_lamps(mesh, node_objects, lamps);
+    (0..mesh.positions.len()).step_by(4).map(|vertex| group.weights.get(&vertex).copied().unwrap_or(1.0)).collect()
+}
+
+fn group_with_lamps(mesh: &Mesh, node_objects: bool, lamps: &[usize]) -> VertexGroup {
     let stencil = ("MeshDecal", "%STENCIL_MAP%USE_DAMAGE_MAP");
     let materials = [stencil, stencil, stencil, ("MeshDecal", "%DIFFUSE_MAP"), ("HardSurface", "%STENCIL_MAP")];
     let sources = materials.iter().enumerate();
@@ -53,8 +58,9 @@ fn weights_with_lamps(mesh: &Mesh, node_objects: bool, lamps: &[usize]) -> Vec<f
         plain: is_plain_mesh_decal(materials[i].0, materials[i].1),
         sheet: materials[i].0 == "MeshDecal",
     };
-    let weights = decal_lift_weights(mesh, &decals, kind, node_objects, lamps);
-    (0..mesh.positions.len()).step_by(4).map(|vertex| weights.get(&vertex).copied().unwrap_or(1.0)).collect()
+    let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
+    let lamps = (0..nodes.len()).map(|face| lamps.contains(&face)).collect::<Vec<_>>();
+    decal_group(mesh, &decals, Some(kind), &nodes, &lamps).unwrap()
 }
 
 /// A 1 m square at `x`, with the height of its left and right side.
@@ -121,4 +127,29 @@ fn a_lifted_lamp_lies_over_the_decals_of_its_plane() {
     let level = square(0.0, 0.0, 0.0);
     let mesh = quads(&[(4, level), (2, level)]);
     assert_eq!(weights_with_lamps(&mesh, true, &[0, 1]), [1.0, 0.9]);
+}
+
+#[test]
+fn a_corner_shared_by_two_lower_decals_takes_the_higher_weight() {
+    let level = square(0.0, 0.0, 0.0);
+    let mut mesh = quads(&[(0, level), (1, level), (2, level)]);
+    for corner in &mut mesh.indices[6..12] {
+        if *corner == 4 {
+            *corner = 0;
+        }
+    }
+    let group = group_with_lamps(&mesh, true, &[]);
+    assert_eq!(group.vertex_indices, [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(group.weights[&1], 0.8);
+    assert_eq!(group.weights[&5], 0.9);
+    assert_eq!(group.weights[&0], 0.9);
+}
+
+#[test]
+fn a_lifted_lamp_joins_the_group_without_a_decal_material() {
+    let level = square(0.0, 0.0, 0.0);
+    let mesh = quads(&[(0, level), (5, level)]);
+    let group = group_with_lamps(&mesh, true, &[2, 3]);
+    assert_eq!(group.vertex_indices, [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(group.weights, HashMap::from([(0, 0.9), (1, 0.9), (2, 0.9), (3, 0.9)]));
 }

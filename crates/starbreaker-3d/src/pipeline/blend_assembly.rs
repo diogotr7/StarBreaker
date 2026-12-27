@@ -992,32 +992,43 @@ fn light_data_properties(
     props
 }
 
-fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -> Vec<usize> {
-    let decal_material_indices = mesh_with_decals
-        .decal_materials
-        .iter()
-        .map(|material| material.material_index)
-        .collect::<HashSet<_>>();
-    let decal_material_names = mesh_with_decals
-        .decal_materials
-        .iter()
-        .map(|material| material.material_name.as_str())
-        .collect::<HashSet<_>>();
-    let mut decal_face_indices = Vec::new();
-    for submesh in &mesh.submeshes {
-        let include_submesh = if let Some(name) = submesh.material_name.as_deref() {
-            decal_material_names.contains(name)
-        } else {
-            let material_id = submesh.source_material_id.unwrap_or(submesh.material_id) as usize;
-            decal_material_indices.contains(&material_id)
-        };
-        if include_submesh {
-            let start_face = submesh.first_index / 3;
-            let num_faces = submesh.num_indices / 3;
-            decal_face_indices.extend((start_face..start_face + num_faces).map(|face| face as usize));
-        }
+/// Selected faces in mesh order, with the lowest matching material index.
+fn decal_faces(mesh: &Mesh, decals: &MeshWithDecals, lamps: &[bool]) -> Option<Vec<(usize, usize)>> {
+    let mut by_name: HashMap<&str, usize> = HashMap::new();
+    let mut by_index = HashSet::new();
+    for material in &decals.decal_materials {
+        let index = material.material_index;
+        by_index.insert(index);
+        let lowest = by_name.entry(material.material_name.as_str()).or_insert(index);
+        *lowest = (*lowest).min(index);
     }
-    decal_face_indices
+
+    let mut faces = Vec::new();
+    let face_count = mesh.indices.len() / 3;
+    for submesh in &mesh.submeshes {
+        let material = if let Some(name) = submesh.material_name.as_deref() {
+            by_name.get(name).copied()
+        } else {
+            let index = submesh.source_material_id.unwrap_or(submesh.material_id) as usize;
+            by_index.contains(&index).then_some(index)
+        };
+        let Some(material) = material else { continue };
+        let start = (submesh.first_index / 3) as usize;
+        let count = (submesh.num_indices / 3) as usize;
+        if count != 0 && start + count > face_count {
+            return None;
+        }
+        faces.extend((start..start + count).filter_map(|face| {
+            // A lifted lamp can also match a decal material via its stencil.
+            (lamps.get(face) != Some(&true)).then_some((face, material))
+        }));
+    }
+    faces.extend(lamps.iter().enumerate().filter_map(|(face, &lifted)| {
+        lifted.then_some((face, lamp_lift::LAMP_SHEET))
+    }));
+    faces.sort_unstable();
+    faces.dedup_by_key(|(face, _)| *face);
+    Some(faces)
 }
 
 /// How the faces of a decal material are lifted.
@@ -1030,50 +1041,51 @@ struct DecalLiftKind {
     sheet: bool,
 }
 
-/// Offset weights of the decal vertices that do not get the full lift: those of
-/// plain `MeshDecal` faces, and those of a sheet that lies in one plane with a
-/// later one (`decal_sheets`). A vertex of several faces takes the highest.
-/// `kind` takes a material index of `mesh_with_decals`. `lamps`: the faces of
-/// the `lamp_lift::lifted_lamps`, which go over every decal of their plane.
-fn decal_lift_weights(
+/// Group membership and lift weights for the selected decal and lamp faces.
+fn decal_group(
     mesh: &Mesh,
-    mesh_with_decals: &MeshWithDecals,
-    kind: impl Fn(usize) -> DecalLiftKind,
-    node_objects: bool,
-    lamps: &[usize],
-) -> HashMap<usize, f32> {
-    let mut faces = Vec::new();
-    for material in &mesh_with_decals.decal_materials {
-        let mut selected = mesh_with_decals.clone();
-        selected.decal_materials.retain(|other| other.material_index == material.material_index);
-        let kind = kind(material.material_index);
-        faces.extend(decal_face_indices_for_mesh(mesh, &selected).into_iter().map(|face| (face, material.material_index, kind)));
-    }
-    // A lamp with a stencil is also in the list of decal materials.
-    let is_lamp = lamps.iter().copied().collect::<HashSet<_>>();
-    faces.retain(|(face, ..)| !is_lamp.contains(face));
-    faces.extend(lamps.iter().map(|&face| (face, lamp_lift::LAMP_SHEET, DecalLiftKind { plain: false, sheet: true })));
-    // Two submaterials of one name both select the faces of that name.
-    faces.sort_by_key(|&(face, material, _)| (face, material));
-    faces.dedup_by_key(|&mut (face, _, _)| face);
-    let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
+    decals: &MeshWithDecals,
+    kind: Option<impl Fn(usize) -> DecalLiftKind>,
+    nodes: &[u16],
+    lamps: &[bool],
+) -> Option<VertexGroup> {
+    let faces = decal_faces(mesh, decals, lamps)?;
+    let kinds: HashMap<_, _> = kind.as_ref().into_iter().flat_map(|kind| {
+        decals.decal_materials.iter().map(move |material| {
+            let index = material.material_index;
+            (index, kind(index))
+        })
+    }).collect();
+    let face_kind = |material| {
+        if material == lamp_lift::LAMP_SHEET {
+            DecalLiftKind { plain: false, sheet: kind.is_some() }
+        } else if kind.is_some() {
+            kinds[&material]
+        } else {
+            DecalLiftKind { plain: false, sheet: false }
+        }
+    };
     let sheets = faces
         .iter()
-        .filter(|(_, _, kind)| kind.sheet)
-        .map(|&(face, material, kind)| decal_sheets::DecalFace { face, material, node: nodes[face], plain: kind.plain })
+        .filter_map(|&(face, material)| {
+            let kind = face_kind(material);
+            kind.sheet.then(|| decal_sheets::DecalFace { face, material, node: nodes[face], plain: kind.plain })
+        })
         .collect::<Vec<_>>();
     let steps = decal_sheets::sheet_steps(mesh, &sheets);
     let mut weights: HashMap<usize, f32> = HashMap::new();
-    for (face, _, kind) in faces {
-        let lift = if kind.plain { PLAIN_DECAL_OFFSET_WEIGHT } else { 1.0 };
+    for (face, material) in faces {
+        let lift = if face_kind(material).plain { PLAIN_DECAL_OFFSET_WEIGHT } else { 1.0 };
         let weight = lift - steps.get(&face).map_or(0.0, |&steps| steps as f32 * decal_sheets::SHEET_STEP_WEIGHT);
         for &vertex in &mesh.indices[face * 3..face * 3 + 3] {
             let highest = weights.entry(vertex as usize).or_insert(weight);
             *highest = highest.max(weight);
         }
     }
+    let mut vertex_indices: Vec<_> = weights.keys().copied().collect();
+    vertex_indices.sort_unstable();
     weights.retain(|_, weight| *weight < 1.0);
-    weights
+    Some(VertexGroup { name: DECAL_OFFSET_GROUP_NAME.to_string(), vertex_indices, weights })
 }
 
 /// Convert `DecomposedInput` into a decomposed export with individual `.blend` files.
