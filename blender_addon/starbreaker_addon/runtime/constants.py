@@ -225,6 +225,8 @@ STORED_VALUES_IMAGE_SUFFIX = " (stored)"
 # On a material: "exporter:<n>" when the exporter wrote its nodes. On a package root: JSON of
 # the steps that the exporter finished (``material_handoff.py``, WOR-3217).
 PROP_MATERIAL_WRITER = "starbreaker_material_writer"
+# On the exporter's copy of a material for a raised sheet, which has no writer mark: the name of that material.
+PROP_RAISED_SHEET_SOURCE = "starbreaker_raised_sheet_source"
 PROP_PACKAGE_READY = "starbreaker_ready"
 # The finished materials of the Game match mode: ``game_match_table.py`` (WOR-3858).
 PROP_GAME_MATCH_MATERIALS = "starbreaker_game_match_materials"

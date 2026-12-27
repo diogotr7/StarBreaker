@@ -3,7 +3,8 @@
 The exporter marks two things:
 
 - **A material:** ``starbreaker_material_writer`` = ``exporter:<n>``. The add-on makes no material, so each slot of a
-  new export has such a one. A copy that the add-on changes (a glow of a slider) has no mark (``copy_for_addon``).
+  new export has such a one, or a copy of one for a raised sheet (``starbreaker_raised_sheet_source``, no number).
+  A copy that the add-on changes (a glow of a slider) has neither (``copy_for_addon``).
 - **The package root:** ``starbreaker_ready``, a JSON text::
 
       {"schema": 1, "material_version": 1, "materials": 1, "passes": {"holo_volumes": 1, "world": 1}}
@@ -29,7 +30,7 @@ import json
 from typing import Any, Collection, NamedTuple
 
 from .constants import (
-    PROP_MATERIAL_WRITER, PROP_PACKAGE_READY, SCENE_LIGHTING_MODE_DEFAULT,
+    PROP_MATERIAL_WRITER, PROP_PACKAGE_READY, PROP_RAISED_SHEET_SOURCE, SCENE_LIGHTING_MODE_DEFAULT,
 )
 
 READY_SCHEMA = 1
@@ -95,8 +96,10 @@ def writer_version(material: Any) -> int | None:
 
 
 def is_finished_material(material: Any) -> bool:
-    """True for a material of the exporter that this add-on can use as it is."""
-    version = writer_version(material)
+    """True for a material of the exporter that this add-on can use as it is. The copy for a raised sheet has no version
+    of its own: ``material_version`` of the package counts."""
+    is_sheet = material is not None and material.get(PROP_RAISED_SHEET_SOURCE) is not None
+    version = MATERIAL_WRITER_VERSION if is_sheet else writer_version(material)
     if version is None or version < MATERIAL_WRITER_VERSION or getattr(material, "library", None) is not None:
         return False
     nodes = getattr(getattr(material, "node_tree", None), "nodes", None)
@@ -106,7 +109,8 @@ def is_finished_material(material: Any) -> bool:
 def copy_for_addon(material: Any) -> Any:
     """A copy whose values the add-on changes (a glow copy). It has no mark: it is not a material of the exporter."""
     copy = material.copy()
-    copy.pop(PROP_MATERIAL_WRITER, None)
+    for mark in (PROP_MATERIAL_WRITER, PROP_RAISED_SHEET_SOURCE):
+        copy.pop(mark, None)
     return copy
 
 

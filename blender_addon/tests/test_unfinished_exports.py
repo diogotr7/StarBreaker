@@ -53,7 +53,7 @@ def outfit(finished: dict | None, **parts: dict) -> dict:
     return {"finished": finished, "pieces": [{"object": name, "finished": part} for name, part in parts.items()]}
 
 
-DONE = {"schema": finished_items.FINISHED_SCHEMA, "passes": {"pom_foreign_hosts": relief_meshes._HOSTS_VERSION}}
+DONE = {"schema": finished_items.FINISHED_SCHEMA, "passes": {"pom_foreign_hosts": 1, "raised_sheets": 1}}
 
 
 class OutfitTests(unittest.TestCase):
@@ -73,7 +73,8 @@ class OutfitTests(unittest.TestCase):
         for name, new, text in (
             ("a result of an older program", outfit(None, arms=block()), "did not write the materials.*newest program"),
             ("a newer schema", outfit(DONE | {"schema": 99}, arms=block()), "did not write the materials"),
-            ("no hosts", outfit(DONE | {"passes": {}}, arms=block()), "the decals over another item"),
+            ("no hosts", outfit(DONE | {"passes": {}}, arms=block()), "the decals over another item, the raised sheets"),
+            ("no raised sheets", outfit(DONE | {"passes": {"pom_foreign_hosts": 1}}, arms=block()), r"\(the raised sheets\)"),
             ("a part that is left", outfit(DONE, arms=block(left=["skin"])), r"\(arms\).*fault of the exporter"),
             ("an empty slot", outfit(DONE, arms=block(slots=("m_a", None))), r"\(arms\)"),
         ):

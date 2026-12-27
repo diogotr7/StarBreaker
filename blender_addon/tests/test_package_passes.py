@@ -148,6 +148,12 @@ class MaterialMarkTests(unittest.TestCase):
             with self.subTest(mark):
                 self.assertFalse(handoff.is_finished_material(self.material(mark)))
 
+    def test_a_raised_sheet_of_the_exporter_is_finished_and_a_glow_copy_of_it_is_not(self) -> None:
+        sheet = self.material(None)
+        sheet["starbreaker_raised_sheet_source"] = "ship:hull"
+        self.assertTrue(handoff.is_finished_material(sheet))
+        self.assertFalse(handoff.is_finished_material(handoff.copy_for_addon(sheet)))
+
 
 if __name__ == "__main__":
     unittest.main()

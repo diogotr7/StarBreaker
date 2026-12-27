@@ -19,7 +19,7 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   that keeps its materials can have a slot of the user). A loaded material gets the wear of the character. A change that
   touches no material still runs the passes that read the whole outfit (`package_passes.after_a_change_of_parts`). The mesh of a decal over another item comes
   from the item file (`character/relief_meshes.py`, WOR-4064) and keeps its source (`runtime/source_mesh.py`); the add-on looks for no
-  hosts. One that the user edited stays, with the decals of the outfit before. Item files have no raised sheets yet. Test: `tests/test_finished_items_blender.py` (synthetic).
+  hosts. One that the user edited stays, with the decals of the outfit before. A raised sheet names its copy (`<material>__raised_sheet`, WOR-4116). An outfit without the `raised_sheets` pass is refused. Test: `tests/test_finished_items_blender.py` (synthetic).
   The item files are linked and only the new groups and pictures are copied (`importer/shared_groups.py`, `load_shared`,
   WOR-4002). Do not append them: see `docs/agents/cycles-and-bpy-pitfalls.md`.
 - A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,

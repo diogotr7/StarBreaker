@@ -3840,8 +3840,7 @@ and against the slots of the mesh files on disk. So a swap gives the files that 
 new package in that outfit has. The name of a material can differ from the name
 that the same surface has in `scene.blend` or in another outfit (a hash after it):
 find it by its name in its own file. Files of earlier outfits stay in the package.
-The item files have no raised sheets (`<material>__raised_sheet`): a sheet of a new item casts its shadow until the character
-is exported again.
+The add-on also refuses an outfit with no `"raised_sheets": 1` in `passes`: a sheet of a new item would cast its shadow.
 
 A glow in these files has the emission sampling of the Realistic lighting mode, and the result does not
 say when the exporter could not read the texture or the faces of one. So the add-on does the

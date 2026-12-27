@@ -139,7 +139,7 @@ def piece(name: str, finished: dict | None) -> dict:
 
 
 BODY = {"object": "body", "mesh_asset": "Data/body.blend", "material_sidecar": "Data/body.json", "covered_zones": []}
-FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1}}
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1, "raised_sheets": 1}}
 SUIT = piece("suit", block("item_suit_1.blend", "suit", ["cloth", "metal"]))
 HELMET = piece("helmet", block("item_helmet_1.blend", "helmet", ["metal"]))  # the same material as the suit
 JACKET = piece("jacket", block("item_jacket_1.blend", "jacket", ["cloth", "lining"]))

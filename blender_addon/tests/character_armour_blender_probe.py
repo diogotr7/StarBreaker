@@ -25,7 +25,7 @@ export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 NAME = "Syn_LOD0_TEX0"
 SCENE_REL = f"Packages/{NAME}/scene.json"
 ZONE = 0xC0FFEE01  # a synthetic zone hash above 2^31 (stored as a negative i32)
-FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1}}  # the exporter finished the materials of the outfit
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1, "raised_sheets": 1}}  # the exporter finished the materials of the outfit
 
 
 def no_slots(mesh: str) -> dict:

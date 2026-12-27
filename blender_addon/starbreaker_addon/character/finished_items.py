@@ -44,12 +44,15 @@ from ..runtime.constants import (
     PROP_SCENE_PATH,
     PROP_TRANSLATION_REPORT,
 )
-from ..runtime.material_handoff import is_finished_material
+from ..runtime.material_handoff import PACKAGE_PASSES, POM_FOREIGN_HOSTS, RAISED_SHEETS, is_finished_material
 from ..runtime.old_export import is_old_export, old_export_message
 from ..runtime.package_settings import package_wear, set_wear
 from . import armour, gear_scene, relief_meshes
 
 FINISHED_SCHEMA = 1
+#: The passes that the exporter does for the whole outfit, with the text for the user.
+_OUTFIT_PASSES = {POM_FOREIGN_HOSTS: "the decals over another item", RAISED_SHEETS: "the raised sheets"}
+
 
 class ItemFileError(RuntimeError):
     """The finished materials of the outfit cannot be used (a plain message)."""
@@ -95,7 +98,9 @@ def _check_finished(finished: dict[str, Any], parts: dict[str, dict[str, Any]], 
     if finished.get("schema") != FINISHED_SCHEMA:
         raise ItemFileError("The StarBreaker program did not write the materials of this outfit for this add-on. "
                             "Nothing was changed. Export the character again with the newest program.")
-    unfinished = [] if relief_meshes.hosts_are_done(finished) else ["the decals over another item"]
+    passes = finished.get("passes") or {}
+    unfinished = [_OUTFIT_PASSES[step.name] for step in PACKAGE_PASSES
+                  if step.name in _OUTFIT_PASSES and passes.get(step.name) != step.version]
     unfinished += sorted(name for name in changed if parts[name]["left"]
                          or any(m is None for row in parts[name]["material_slots"].values() for m in row))
     if unfinished:

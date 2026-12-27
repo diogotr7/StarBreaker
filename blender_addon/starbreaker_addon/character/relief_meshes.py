@@ -6,7 +6,6 @@ outfit. The exporter does this pass for exactly that outfit and writes each chan
 swaps meshes: a search here can find another host than the exporter, because an item that the add-on puts in
 place is about 1e-7 off.
 
-- `hosts_are_done(finished)`: the exporter did the pass for this outfit.
 - `plan_swap(...)` -> the objects that take another mesh, and the ones that keep theirs: the user edited such a
   mesh, or the mesh that it comes from, and the edit stays (as in `runtime/paint_table.py`).
 - `put_on(obj, new, relief, materials)`: the mesh of an item file with its slots and its source.
@@ -19,14 +18,7 @@ from typing import Any, Iterable
 import bpy
 
 from ..runtime.constants import PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_SOURCE_MESH
-from ..runtime.material_handoff import PACKAGE_PASSES, POM_FOREIGN_HOSTS
 from ..runtime.source_mesh import has_source, is_edited
-
-_HOSTS_VERSION = next(step.version for step in PACKAGE_PASSES if step.name == POM_FOREIGN_HOSTS)
-
-
-def hosts_are_done(finished: dict[str, Any]) -> bool:
-    return (finished.get("passes") or {}).get(POM_FOREIGN_HOSTS) == _HOSTS_VERSION
 
 
 def plan_swap(objects: Iterable[Any], reliefs: dict[Any, dict[str, Any]], stays: set[Any]) -> tuple[list[Any], set[Any]]:
