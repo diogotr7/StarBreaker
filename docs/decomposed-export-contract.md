@@ -2209,7 +2209,8 @@ has no `paints.json`.
 - `subgeometry_tag`: the tag of the entry, in either list.
 - `palette_id`: `palette/` and the tag in lower case, without `Paint_`. It is in
   `palettes.json` when the entry or, failing that, the ship has a palette.
-- `display_name`: the localized name of the paint item, or `null`.
+- `display_name`: the localized name of the paint item, or `null` when it has none
+  (no text, a reserved `@LOC_*` key or the game's placeholder text).
 - `equipped` (additive): `true` in the row of the paint that `scene.json` and `scene.blend` show. No row has
   it when the ship wears its own look.
 - `exterior_material_sidecar`: the material file of the hull. `null` when the hull keeps

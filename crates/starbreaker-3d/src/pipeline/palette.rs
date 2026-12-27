@@ -17,6 +17,7 @@ use starbreaker_datacore::query::value::Value;
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
+use crate::character::catalogue::localized;
 use crate::mtl;
 
 use super::{datacore_path_to_p4k, decode_png, load_diffuse_texture};
@@ -522,16 +523,13 @@ pub(crate) fn build_paint_display_name_map(
     display_names
 }
 
-/// The English name of a paint item from its `Localization.Name` value.
+/// The English name of a paint item from its `Localization.Name` value, by
+/// the rule of every item name ([`localized`]): a placeholder is no name.
 fn paint_display_name(value: &Value, localization: &HashMap<String, String>) -> Option<String> {
-    let key = match value {
-        Value::String(text) | Value::Locale(text) => text.to_string(),
-        _ => return None,
-    };
-    if key.is_empty() || key == "@LOC_UNINITIALIZED" || key == "@LOC_EMPTY" {
-        return None;
+    match value {
+        Value::String(key) | Value::Locale(key) => localized(key, localization),
+        _ => None,
     }
-    localization.get(&key.strip_prefix('@').unwrap_or(&key).to_lowercase()).cloned()
 }
 
 pub(crate) fn populate_palette_display_name(
