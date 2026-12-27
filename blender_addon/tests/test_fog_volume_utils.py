@@ -135,6 +135,14 @@ class FogVolumeUtilsTests(unittest.TestCase):
         self.assertAlmostEqual(float(gain((2.0, 2.0, 2.0), 4.0, 2.0)[0]), 1.5625)
         self.assertAlmostEqual(float(gain((2.0, 2.0, 2.0), 4.0, 3.6)[0]), 1.00225625)
 
+    def test_the_faces_of_each_volume_are_one_step_farther_out(self):
+        # WOR-4181: 0.1 mm in metres, whatever the scale of the entity. The exporter's test has the same numbers.
+        for number, scale, half in ((0, (1, 1, 1), (1, 1, 1)), (1, (1, 1, 1), (1, 1, 1)), (2, (2, 2, -2), (0.5, 0.5, 0.5))):
+            with self.subTest(number):
+                made = self.fvu.fog_half_apart(half, scale, number)
+                for edge, axis in zip(made, scale):
+                    self.assertAlmostEqual(edge * abs(axis), 1.0 + 1e-4 * number, places=12)
+
     def test_zero_entity_scale_is_skipped(self):
         self.assertEqual(self.fvu.fog_skip_reason(_record(_params(), scale=[1, 0, 1])), "zero_size")
 

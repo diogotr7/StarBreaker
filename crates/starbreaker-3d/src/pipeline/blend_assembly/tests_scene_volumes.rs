@@ -166,12 +166,16 @@ fn a_fog_volume_is_a_finished_object_under_its_interior() {
     let blend = BlendFile::parse(&bytes).unwrap();
     assert_eq!(objects(&bytes, "fog_"), ["fog_Mist", "fog_Mist.001"]);
     assert_eq!(finished(&bytes), ["SB Fog Volume Mist", "SB Fog Volume Mist.001"]);
-    for (name, material_name, faces) in [("fog_Mist", "SB Fog Volume Mist", 512), ("fog_Mist.001", "SB Fog Volume Mist.001", 6)] {
+    let volumes = [
+        ("fog_Mist", "SB Fog Volume Mist", 512, [1.0, 2.0, 3.0]),
+        ("fog_Mist.001", "SB Fog Volume Mist.001", 6, [1.0001, 2.0001, 3.0001]),
+    ];
+    for (name, material_name, faces, half) in volumes {
         let fog = object(&blend, name);
         assert_eq!(place(&blend, fog), ("interior_cabin_000".into(), "StarBreaker Ship Interior".into()));
         assert_eq!(material(&blend, fog).id_name(), material_name);
-        // The engine's Y and Z in the empty's axes, and half of the size.
-        assert!(near(floats(fog, "loc"), [1.0, -3.0, 2.0]) && near(floats(fog, "size"), [1.0, 2.0, 3.0]));
+        // The engine's Y and Z in the empty's axes, and half of the size (the second one: `FOG_FACE_STEP`).
+        assert!(near(floats(fog, "loc"), [1.0, -3.0, 2.0]) && near(floats(fog, "size"), half));
         assert!(near(floats(fog, "rot"), [std::f32::consts::FRAC_PI_2, 0.0, 0.0]));
         assert_eq!(hidden_from(fog), 304, "hidden from diffuse, glossy and shadow rays");
         let mesh = blend.block(ptr_at(fog.data, layout("Object").offset("data"))).unwrap();
@@ -187,6 +191,28 @@ fn a_fog_volume_is_a_finished_object_under_its_interior() {
         "density": 1.0, "color": [0.25, 0.5, 1.0], "medium": {"density": 0.1, "offset": 0.001, "inv_soft_edge": 2.0, "noise_offset": 1.0},
         "not_modelled": {"rampEnd": 50.0}, "object": "fog_Mist.001",
     }));
+}
+
+/// Cycles skips one of two faces at the same distance, so no two volumes can have a face in one
+/// plane: not where two boxes touch, and not the tops of two equal boxes side by side (WOR-4181).
+#[test]
+fn no_two_fog_volumes_have_a_face_in_one_plane() {
+    let at = |name: &str, x: f64, scale: f64| {
+        let mut record = fog(name, 1);
+        (record["position"], record["scale"]) = (json!([x, 0.0, 0.0]), json!([scale, scale, -scale]));
+        record["params"]["size"] = json!({"x": 2.0 / scale, "y": 2.0 / scale, "z": 2.0 / scale});
+        record
+    };
+    let mut skipped = at("Off", 0.0, 1.0);
+    skipped["params"]["active"] = json!(false);
+    let bytes = Scene { fog: vec![at("A", 0.0, 1.0), skipped, at("B", 2.0, 1.0), at("C", 4.0, 2.0)], ..Scene::default() }.write();
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let placed = ["fog_A", "fog_B", "fog_C"].map(|name| (floats(object(&blend, name), "loc")[0], floats(object(&blend, name), "size")));
+    // The sides that touch, and the tops, in metres. A skipped record has no number.
+    for (number, (x, half)) in placed.into_iter().enumerate() {
+        let wanted = 1.0 + 1e-4 * number as f32;
+        assert!((x - 2.0 * number as f32).abs() < 1e-6 && half.iter().all(|edge| (edge.abs() - wanted).abs() < 1e-6), "{number}: {half:?}");
+    }
 }
 
 #[test]

@@ -33,7 +33,7 @@ SOURCE = FOLDER / "export/Packages/ship/scene.blend"
 TABLE, REGISTRY = "starbreaker_game_match_materials", "starbreaker_game_match_registry"
 PROBE_ID, FOG_ID, LIT = "starbreaker_env_probe_id", "starbreaker_fog_volume_id", "starbreaker_fog_volume_ambient"
 GAME_MATCH, REALISTIC = "GAME_MATCH", "REALISTIC"
-DONE = {"schema": 1, "materials": 1, "passes": {name: 1 for name in ship.PASSES}}
+DONE = {"schema": 1, "materials": 1, "passes": ship.PASSES}
 BUILDERS = ((environment_probes, "build_fill_material"), (fog_volumes, "_fog_material"),
             (environment_probes, "_bake_image"), (fog_volumes, "_bake_image"))
 
@@ -104,6 +104,9 @@ def make_file() -> dict:
     root[ship.READY] = json.dumps(DONE)
     bpy.context.view_layer.update()
     built = {REALISTIC: look(root)}
+    # Two boxes of one size: their faces are not in one plane (WOR-4181).
+    halves = sorted(round(obj.matrix_world.to_scale().x, 5) for obj in objects(root, FOG_ID).values())
+    assert halves == [0.5, 0.5001], halves
     switch(GAME_MATCH)
     built[GAME_MATCH] = look(root)
     assert len(objects(root, PROBE_ID)) == 2, built[GAME_MATCH]

@@ -48,6 +48,13 @@ FOG_PROBE_FALLOFF_MAX = 1.0 / 1.25
 #: ``sat(5 · (1 − d/r))`` in the fog's Ambient-light weight (``InjectInscatteringCS`` literal).
 FOG_AMBIENT_EDGE_SCALE = 5.0
 
+#: How much farther out the faces of each volume are than those of the volume before it, in metres
+#: (WOR-4181). Cycles goes on from a face at the next larger distance (``intersection_t_offset``), so of
+#: two faces at the same distance it sees one: with two boxes that touch, it then loses a fog or keeps
+#: it too long. So no two volumes can have a face in one plane. The step is only more than the rounding
+#: of a ray, and the exporter has the same one (``FOG_FACE_STEP`` in ``blend_assembly/fog_volumes.rs``).
+FOG_FACE_STEP_M = 1e-4
+
 VOLUME_TYPE_SHAPES = {0: "ellipsoid", 1: "box"}
 
 # Host upload factors (``FogVolumeInjectInfo``, WOR-1957 capture; see the module doc).
@@ -87,6 +94,11 @@ def fog_shape(params: dict) -> str | None:
 
 def fog_size(params: dict) -> tuple[float, float, float] | None:
     return _vec(params.get("size"), ("x", "y", "z"))
+
+
+def fog_half_apart(half: Sequence[float], scale: Sequence[float], number: int) -> tuple[float, ...]:
+    """Half of the size, with the faces of built volume ``number`` out by its steps (``FOG_FACE_STEP_M``)."""
+    return tuple(edge + FOG_FACE_STEP_M * number / abs(axis) for edge, axis in zip(half, scale))
 
 
 def fog_color(params: dict) -> tuple[float, float, float] | None:

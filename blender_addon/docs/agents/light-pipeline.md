@@ -129,6 +129,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   `runtime/fog_volume_utils.py`): a unit box/sphere (`size / 2` in the matrix) with a Principled
   Volume whose density is the engine's `InjectFogDensityCS` function, read from a RenderDoc capture:
   `0.1·globalDensity · max(smoothstep(soft edge on the box→sphere map) − 0.001·densityOffset, 0)`.
+  Each volume is 0.1 mm larger per side than the one before it (`FOG_FACE_STEP_M`, WOR-4181): Cycles sees only
+  one of two faces at the same distance, so where two boxes touched the GPU lost or doubled a fog.
   Seen by camera, transmission and volume-scatter rays only (the engine applies fog to the view).
   Built in both lighting modes. Probe `tests/test_fog_volume_blender.py` checks the density field,
   not a transmittance render: Cycles' heterogeneous-volume estimator reads darker on silhouette pixels.

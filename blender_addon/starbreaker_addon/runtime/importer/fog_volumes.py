@@ -9,7 +9,8 @@ view only (``VolFog_Apply``: ``colour · transmittance + in-scatter``, by ``Glas
 lighting modes (the fog is scene content, not a lighting shortcut). For each
 ``interiors[].fog_volumes[]`` record that ``fog_volume_utils.fog_skip_reason`` accepts it
 builds ``fog_<name>`` under the interior's container anchor: the unit box or sphere (object
-space ``[-1, 1]``, the engine's ``mCRtoOS`` frame) scaled by ``size / 2`` and the entity frame,
+space ``[-1, 1]``, the engine's ``mCRtoOS`` frame) scaled by ``size / 2`` (each volume by 0.1 mm more
+than the one before it, ``fog_volume_utils.FOG_FACE_STEP_M``) and the entity frame,
 with a Principled Volume of colour ``color`` whose density is the engine's density function
 (``fog_volume_utils`` module doc: 0.1 · ``globalDensity``, soft edge on the box-to-sphere map,
 density offset, noise offset), built from the Object texture coordinate. The object is seen by
@@ -64,16 +65,15 @@ from .fog_ambient_nodes import fog_ambient
 FOG_MATERIAL_PREFIX = "SB Fog Volume "
 
 
-def _fog_frame(record: Any, size: tuple[float, float, float]) -> Any:
+def _fog_frame(record: Any, half: tuple[float, ...]) -> Any:
     """Container-local entity frame under the container anchor (see ``environment_probes._probe_frame``),
-    times ``size / 2``: the unit mesh's object space is the engine's ``[-1, 1]`` volume space."""
+    times ``half`` of the size: the unit mesh's object space is the engine's ``[-1, 1]`` volume space."""
     frame = mathutils.Matrix.LocRotScale(
         mathutils.Vector(record.position),
         mathutils.Quaternion(record.rotation).normalized(),
         mathutils.Vector(record.scale),
     )
-    half = mathutils.Matrix.Diagonal((*(value / 2.0 for value in size), 1.0))
-    return SCENE_AXIS_CONVERSION @ frame @ half
+    return SCENE_AXIS_CONVERSION @ frame @ mathutils.Matrix.Diagonal((*half, 1.0))
 
 
 def _fog_mesh(name: str, shape: str) -> Any:
@@ -238,6 +238,7 @@ class FogVolumesMixin:
         ambient = self._ambient_lights(objects, interiors) if probes else []
         lit = stored_materials(package_root, FOG, lambda index: self._anchor_at(objects, interiors, index)) if probes else {}
         rows: list[dict[str, Any]] = []
+        number = 0  # of the built volumes of the package
         for index, interior in enumerate(interiors):
             if not interior.fog_volumes:
                 continue
@@ -250,7 +251,8 @@ class FogVolumesMixin:
                 if row["skip"] is None:
                     key = f"{index}:{record.raw.get('entity_id') or record.name}"
                     row["object"] = self._build_fog_volume(
-                        record, row, anchor, key, probes, ambient, lit.get(key), realistic.get(key)).name
+                        record, row, anchor, key, number, probes, ambient, lit.get(key), realistic.get(key)).name
+                    number += 1
         built = [row for row in rows if row["skip"] is None]
         report = {
             "built": len(built),
@@ -301,13 +303,13 @@ class FogVolumesMixin:
         probes.sort(key=lambda item: epu.probe_order_key(item["probe"]))
         return probes, skipped
 
-    def _build_fog_volume(self, record: Any, row: dict[str, Any], anchor: Any, key: str,
+    def _build_fog_volume(self, record: Any, row: dict[str, Any], anchor: Any, key: str, number: int,
                           probes: list[dict[str, Any]] = (), ambient: list[dict[str, Any]] = (),
                           lit: Any = None, realistic: Any = None) -> Any:
         """``lit``, ``realistic``: the finished material of the file with and without the probes' light."""
         name = f"fog_{record.name}"
-        frame = _fog_frame(record, row["size"])
-        low, high = epu.box_world_aabb(_rows(anchor.matrix_world @ frame), (2.0, 2.0, 2.0))
+        half = tuple(edge / 2.0 for edge in row["size"])
+        low, high = epu.box_world_aabb(_rows(anchor.matrix_world @ _fog_frame(record, half)), (2.0, 2.0, 2.0))
         reaching = [item for item in probes if epu.aabbs_overlap(low, high, *item["aabb"])]
         lights = [light for light in ambient if epu.ambient_light_reaches_box(light["position"], light["radius"], low, high)
                   ] if reaching else []
@@ -328,7 +330,7 @@ class FogVolumesMixin:
         collections[0].objects.link(obj)
         obj.parent = anchor
         obj.matrix_parent_inverse.identity()
-        obj.matrix_local = frame
+        obj.matrix_local = _fog_frame(record, fvu.fog_half_apart(half, record.scale, number))
         obj.display_type = "WIRE"
         obj.visible_camera = True
         obj.visible_transmission = True

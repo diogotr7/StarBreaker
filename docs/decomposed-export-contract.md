@@ -681,11 +681,13 @@ that palette read. The scope is in `starbreaker_palette_scope_map` on the packag
 makes the group again when it differs. A paint change sets the slots from the table of paints below.
 
 The exporter also makes the scene content of closing passes of the add-on (WOR-3712, WOR-3846), and marks each
-finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volumes": 1, ...}`):
+finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 2, "holo_volumes": 1, ...}`):
 
 - **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record that
   the add-on would build, with the volume material of the Realistic lighting mode. The package root has
   `starbreaker_fog_volume_report`. The add-on makes the fog again when the lighting mode changes.
+  Each volume is 0.1 mm larger on each side than the one before it, so no two have a face in one plane: Cycles
+  sees only one of two faces at the same distance (WOR-4181).
 - **Environment probes** (`environment_probes`, WOR-3857): always marked, because the Realistic lighting mode has no
   probe boxes. The materials of the Game match lighting mode are in the file, see below.
 - **Engine glow** (`engine_glow`, WOR-3998): marked when the root has the properties above, or when `scene.json`

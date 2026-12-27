@@ -41,7 +41,7 @@ SKY = "Data/sky.exr"
 COLOURS = {"authored": [0.2, 0.4, 0.6], "variant": [0.1, 0.8, 0.1], "other": [0.7, 0.3, 0.1]}
 PAINTS, REGISTRY, ACTIVE = "starbreaker_paints", "starbreaker_paint_registry", "starbreaker_active_paint"
 ROW, HIDDEN, USER = "starbreaker_paint_slots_", "starbreaker_paint_hidden", "starbreaker_paint_user_hidden"
-DONE = {"schema": 1, "materials": 1, "passes": {name: 1 for name in ship.PASSES}}
+DONE = {"schema": 1, "materials": 1, "passes": ship.PASSES}
 
 
 def make_table_file() -> None:

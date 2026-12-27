@@ -24,7 +24,7 @@ pub(super) const POM_FOREIGN_HOSTS: (&str, u32) = ("pom_foreign_hosts", 1);
 const PROJECTED_DECALS: (&str, u32) = ("projected_decals", 1);
 const RAISED_SHEETS: (&str, u32) = ("raised_sheets", 1);
 const HOLO_VOLUMES: (&str, u32) = ("holo_volumes", 1);
-const FOG_VOLUMES: (&str, u32) = ("fog_volumes", 1);
+const FOG_VOLUMES: (&str, u32) = ("fog_volumes", 2);
 /// In the Realistic mode there is no probe box. `game_match.rs` has the materials of the other mode.
 const ENVIRONMENT_PROBES: (&str, u32) = ("environment_probes", 1);
 const AREA_LIGHTS: (&str, u32) = ("area_lights", 1);

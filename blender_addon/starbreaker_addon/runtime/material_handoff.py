@@ -91,7 +91,7 @@ PACKAGE_PASSES = (
         MATERIALS, "engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets", "holo_volumes")),
     # A new version of one of these two: also ``game_match_table.TABLE_SCHEMA``.
     PackageStep("environment_probes", 1),
-    PackageStep("fog_volumes", 1),
+    PackageStep("fog_volumes", 2),
     # Ray casts against the meshes, so also the decal meshes and the cut faces.
     PackageStep(AREA_LIGHTS, 1, (MATERIALS, POM_FOREIGN_HOSTS, PROJECTED_DECALS)),
     PackageStep("skin_media", 1, (MATERIALS,)),

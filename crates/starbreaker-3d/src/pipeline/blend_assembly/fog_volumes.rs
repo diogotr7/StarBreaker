@@ -29,6 +29,13 @@ use crate::error::Error;
 const ENGINE_DENSITY_SCALE: f64 = 0.1;
 const ENGINE_DENSITY_OFFSET_SCALE: f64 = 0.001;
 
+/// How much farther out the faces of each volume are than those of the volume before it, in metres
+/// (WOR-4181). Cycles goes on from a face at the next larger distance, so of two faces at the same
+/// distance it sees one: with two boxes that touch, it then loses a fog or keeps it too long. So no
+/// two volumes can have a face in one plane. The step is only more than the rounding of a ray, and
+/// the add-on has the same one (`fog_volume_utils.FOG_FACE_STEP_M`).
+const FOG_FACE_STEP: f64 = 1e-4;
+
 /// The fields of a record that the material does not use. The report has their values.
 const NOT_MODELLED: [&str; 15] = [
     "fallOffDirLong", "fallOffDirLati", "fallOffShift", "fallOffScale", "rampStart", "rampEnd", "rampInfluence",
@@ -86,7 +93,7 @@ pub(super) struct Volume {
     pub(super) shape: FogShape,
     pub(super) color: [f64; 3],
     pub(super) medium: FogMedium,
-    /// The unit shape under `parent`, the address of the empty of the interior.
+    /// The unit shape at its size in the record, under `parent`, the address of the empty of the interior.
     pub(super) frame: DMat4,
     pub(super) parent: u64,
 }
@@ -136,8 +143,8 @@ impl FogVolumes {
         let medium = record.medium();
         let tree = fog_tree(ptrs, fog.shape, fog.color, &medium, &[], &[]);
         SceneMaterial::plain(ptrs, tree).write(&mut self.blocks, &format!("SB Fog Volume {name}"), material_ptr)?;
-        let matrix = record.frame(fog.size);
-        let frame = ObjectFrame::from_matrix(matrix);
+        let half = fog.size.map(|edge| edge / 2.0);
+        let frame = ObjectFrame::from_matrix(record.frame(record.half_apart(half, self.volumes.len())));
         let id = record.entity_id.as_deref().filter(|id| !id.is_empty()).unwrap_or(&record.name);
         let id = format!("{interior}:{id}");
         let object = MeshObject {
@@ -161,7 +168,7 @@ impl FogVolumes {
             ],
         };
         self.objects.push(object.write(ptrs, &mut self.blocks));
-        self.volumes.push(Volume { id, name: record.name.clone(), shape: fog.shape, color: fog.color, medium, frame: matrix, parent });
+        self.volumes.push(Volume { id, name: record.name.clone(), shape: fog.shape, color: fog.color, medium, frame: record.frame(half), parent });
         Ok(())
     }
 }
@@ -233,14 +240,19 @@ impl Record {
         }
     }
 
+    /// Half of the size, with the faces of volume `number` of the file out by its steps ([`FOG_FACE_STEP`]).
+    fn half_apart(&self, half: [f64; 3], number: usize) -> [f64; 3] {
+        [0, 1, 2].map(|axis| half[axis] + FOG_FACE_STEP * number as f64 / self.scale[axis].abs())
+    }
+
     /// The unit shape under the empty of the interior: the scene axes, the frame of the record,
     /// and half of the size.
-    fn frame(&self, size: [f64; 3]) -> DMat4 {
+    fn frame(&self, half: [f64; 3]) -> DMat4 {
         let [w, x, y, z] = self.rotation;
         let rotation = DQuat::from_xyzw(x, y, z, w).normalize();
         scene_axis_matrix().as_dmat4()
             * DMat4::from_scale_rotation_translation(self.scale.into(), rotation, self.position.into())
-            * DMat4::from_scale(DVec3::from(size) / 2.0)
+            * DMat4::from_scale(DVec3::from(half))
     }
 
     /// `fog_report_row` in the add-on, with no `skip` reason.

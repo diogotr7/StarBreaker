@@ -22,13 +22,12 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import package_ops, shader_graph_plan as planning  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime.material_handoff import PACKAGE_PASSES  # noqa: E402
 
 WRITER, READY = "starbreaker_material_writer", "starbreaker_ready"
 IDENTITY, SIDECAR = "starbreaker_material_identity", "starbreaker_material_sidecar"
 SHARED, VERSION = "SB To Principled ", "starbreaker_graph_emitter_version"
-PASSES = ("engine_glow", "shared_glow", "pom_foreign_hosts", "projected_decals", "raised_sheets",
-          "holo_volumes", "game_match",
-          "environment_probes", "fog_volumes", "area_lights", "skin_media", "world", "transparent_depth")
+PASSES = {step.name: step.version for step in PACKAGE_PASSES}
 
 
 def write_json(path: Path, value) -> None:
@@ -196,7 +195,7 @@ def main(folder: Path) -> None:
         bpy.ops.wm.open_mainfile(filepath=bpy.data.filepath)
         return load()
 
-    done = {name: 1 for name in PASSES if name != "transparent_depth"}
+    done = {name: version for name, version in PASSES.items() if name != "transparent_depth"}
     result = {"blender": bpy.app.version_string}
     result["mixed"] = case((0,), None)
     result["mixed_marked"] = case((0,), {"schema": 1, "materials": 1, "passes": done})

@@ -84,8 +84,11 @@ class PackageHandoffTests(unittest.TestCase):
             root, palette_id,
             only_unloaded=True, target_objects=targets, **kwargs)
 
+    def versions(self, passes):
+        return {step.name: step.version for step in self.ops.PACKAGE_PASSES if step.name in passes}
+
     def ready(self, *passes, materials=1):
-        return {"schema": 1, "materials": materials, "passes": {name: 1 for name in passes}}
+        return {"schema": 1, "materials": materials, "passes": self.versions(passes)}
 
     def test_a_file_with_no_mark_works_as_before(self) -> None:
         root = self.root(dirty=("dirty",))
@@ -269,7 +272,7 @@ class PackageHandoffTests(unittest.TestCase):
             target_objects=[root.children[1]], should_stop=lambda: True)
         list(steps)
         self.assertEqual(set(self.ran), MESH_PASSES, "the closing passes still run")
-        self.assertEqual(json.loads(root[READY]), {"schema": 1, "passes": {name: 1 for name in OTHER_PASSES}})
+        self.assertEqual(json.loads(root[READY]), {"schema": 1, "passes": self.versions(OTHER_PASSES)})
 
     def test_an_error_leaves_the_steps_open(self) -> None:
         self.fail_in = "projected_decals"
