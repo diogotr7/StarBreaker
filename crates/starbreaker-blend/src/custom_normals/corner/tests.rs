@@ -257,6 +257,27 @@ fn decode_matches_the_vertex_normal_reference() {
     assert!(exact * 10 >= want.len() * 9, "only {exact} of {} corners are bit-exact", want.len());
 }
 
+/// The encoder of one normal per vertex gives the data of the corner encoder, which is
+/// checked bit for bit against Blender. The face is flat, so the face normal of both is
+/// exactly +Z, and the angle to each edge is Blender's acos of 0: its π/2 (WOR-3896).
+#[test]
+fn the_vertex_encoder_agrees_with_the_corner_encoder_on_a_flat_face() {
+    let mesh = Mesh::new(&[[0.0, 0.0, 0.0], [1.0, 0.25, 0.0], [1.5, 1.0, 0.0], [0.0, 0.75, 0.0]], &[&[0, 1, 2, 3]]);
+    let smooth = vec![false; mesh.edges.len()];
+    let mut different = Vec::new();
+    for step in 0..2000 {
+        let angle = step as f32 * 0.37;
+        let normals = [[0.5 * angle.cos(), 0.5 * angle.sin(), 0.2 + step as f32 * 0.0004]; 4];
+        let vertex =
+            super::super::encode_polygon_normals(&mesh.positions, &mesh.corner_verts, &mesh.offsets, &normals).unwrap();
+        let corner = encode_corner_normals(&mesh.view(&smooth, &[]), None, &normals).unwrap();
+        if vertex != corner.data {
+            different.push((step, vertex, corner.data));
+        }
+    }
+    assert!(different.is_empty(), "{} of 2000 normals differ, first {:?}", different.len(), different.first());
+}
+
 fn hex3<'a>(words: &mut impl Iterator<Item = &'a str>) -> V3 {
     std::array::from_fn(|_| f32::from_bits(u32::from_str_radix(words.next().unwrap(), 16).unwrap()))
 }
