@@ -983,6 +983,73 @@ class LampTests(Case):
         remove_area_lights(self.root)
         self.assertFalse({"first", "second", "fixed"} & set(bpy.data.collections.keys()))
 
+    def add_other_package(self, sets: int) -> None:
+        """A second package in the scene: each lamp has one blocker of its own (WOR-4057)."""
+        self.other = bpy.data.objects.new("other", None)
+        self.other["starbreaker_package_root"] = True
+        bpy.context.scene.collection.objects.link(self.other)
+        self.other_lamps = []
+        for number in range(sets):
+            blocker = bpy.data.objects.new(f"far {number}", self.a.data)
+            lamp = bpy.data.objects.new(f"far lamp {number}", bpy.data.lights.new("far", "POINT"))
+            collection = bpy.data.collections.new(f"far {number}")
+            collection["starbreaker_area_receivers"] = self.other
+            collection.objects.link(blocker)
+            for obj in (blocker, lamp):
+                bpy.context.scene.collection.objects.link(obj)
+                obj.parent = self.other
+            lamp.light_linking.blocker_collection = collection
+            self.other_lamps.append(lamp)
+
+    def sets(self) -> int:
+        """The light sets of the shadow links in the scene, as Cycles counts them."""
+        members: dict = {obj: set() for obj in bpy.context.scene.objects}
+        for collection in {obj.light_linking.blocker_collection for obj in members} - {None}:
+            for obj in collection.all_objects:
+                members.setdefault(obj, set()).add(collection)
+        return len({frozenset(collections) for collections in members.values()})
+
+    def test_a_refresh_beside_another_package_runs_the_pass_only_over_the_limit(self) -> None:
+        def refresh():
+            with mock.patch.object(PackageImporter, "apply_area_lights", return_value={}) as run:
+                package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+            return run.call_count
+
+        self.assertEqual(refresh(), 0, "one package alone")
+        self.add_other_package(62)
+        self.assertEqual((self.sets(), refresh()), (64, 0))
+        extra = self.collection("one more")
+        extra.objects.link(self.a)
+        self.new_lamp("one more", extra)
+        self.assertEqual((self.sets(), refresh()), (65, 1))
+
+    def test_the_pass_after_a_refresh_brings_two_packages_within_the_limit(self) -> None:
+        self.add_other_package(63)
+        self.assertEqual(self.sets(), 65)
+        package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+        self.assertEqual(self.sets(), 64)
+        self.assertTrue(all(lamp.light_linking.blocker_collection for lamp in self.other_lamps), "the other package keeps its links")
+
+    def test_a_lamp_that_got_no_room_gets_it_when_the_other_package_is_gone(self) -> None:
+        self.root["starbreaker_area_light_report"] = json.dumps({"lighting_mode": "REALISTIC", "lamps_over_link_limit": 1})
+        package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+        self.assertNotIn("lamps_over_link_limit", json.loads(self.root["starbreaker_area_light_report"]))
+
+    def test_a_paint_change_beside_another_package_stays_within_the_limit(self) -> None:
+        """The steady lamp and 62 far ones with the default set are 64. The mesh of the ship has one set in ``authored``
+        and in ``variant``; a blocker of its own for ``variant`` needs one more."""
+        self.no_builder()
+        self.second.objects.link(self.a)
+        self.add_other_package(62)
+        self.assertEqual(self.sets(), 64)
+        with self.no_pass():
+            self.swap("variant")
+            self.assertEqual((self.sets(), self.look()), (64, (None, self.fixed, 1)))
+            self.assertEqual(json.loads(self.root["starbreaker_area_light_report"])["lamps_over_link_limit"], 1)
+            self.assertTrue(all(lamp.light_linking.blocker_collection for lamp in self.other_lamps))
+            self.swap("authored")
+            self.assertEqual((self.sets(), self.look()), (64, self.wanted["authored"]))
+
     def test_a_damaged_list_changes_nothing(self) -> None:
         faults = {
             "a number too few": lambda: self.lamp.__setitem__("starbreaker_paint_blockers", [0, 1]),

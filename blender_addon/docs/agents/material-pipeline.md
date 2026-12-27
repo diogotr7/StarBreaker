@@ -6,7 +6,8 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   load refresh keeps a slot whose material has `starbreaker_material_writer` = `exporter:<n>`, and with a
   `starbreaker_ready` root mark it runs only the open closing passes and the passes that need them. A
   paint change and a manual refresh keep nothing (a package with a paint table keeps its slots). A pass that
-  writes the scene, not the package, also goes in `SCENE_STEPS`: an append brings the mark without the scene. When you change what a closing pass writes, raise its
+  writes the scene, not the package, also goes in `SCENE_STEPS`: an append brings the mark without the scene.
+  The lamps have their own test, `paint_lamps.lamps_are_open`: a manual refresh runs their pass only when the scene is over the light set limit. When you change what a closing pass writes, raise its
   version in `PACKAGE_PASSES`; a new pass goes in that table and in `package_ops._PACKAGE_PASS_CALLS`.
   A versioned node group that the exporter also writes belongs in `material_handoff._has_old_group`.
   Ask `exporter_material_is_stale` before you reuse a material that you found by its name: the groups of

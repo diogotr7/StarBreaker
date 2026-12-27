@@ -35,7 +35,8 @@ WOR-1994). In Game match it:
 Cycles allows 64 receiver collections and 64 light sets in a whole scene, all packages together
 (``runtime/light_link_budget.py``, WOR-1892). Rooms get sets in order of their lamp count while the
 scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
-unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``).
+unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``). In the Realistic mode the
+same limit holds for the blocker collections; the report has ``lamps_over_link_limit`` only when a lamp got none.
 
 Each run first removes the receiver and blocker collections of the last run, but not the blocker collections of the
 paint table: a paint change in the Realistic mode takes those and does not run this pass (``paint_lamps.py``, WOR-3916).
@@ -189,7 +190,8 @@ class AreaLightsMixin:
         # The Empty of an empty room counts as an object of its set.
         planned = [(key, members[key] or [("empty receiver", key)])
                    for key in sorted(lamps_per_room, key=lambda key: (-lamps_per_room[key], key))]
-        granted = set(budget.grant_receivers(*self._scene_light_links(), planned)) if planned else set()
+        memberships, in_use = budget.scene_links(self.context.scene.objects, "receiver_collection") if planned else ({}, ())
+        granted = set(budget.grant_receivers(memberships, len(in_use), planned))
         over_limit = sorted(key for key in lamps_per_room if key not in granted)
         for key in sorted(granted):
             collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{room_names.get(key, key)}")
@@ -250,25 +252,16 @@ class AreaLightsMixin:
             lamp.data.use_shadow = True
         non_shadow_lamps = [(lamp, owner, record) for lamp, owner, record in matched_lamps
                             if record.get("shadow_casting") is False]
-        linked = link_local_blockers(self.context, package_root, self.package.scene, anchors, non_shadow_lamps)
+        linked, over_limit = link_local_blockers(self.context, package_root, self.package.scene, anchors, non_shadow_lamps)
         report = {"lighting_mode": lighting_mode(self.context), "shadow_on": len(lamps), "shadow_off": 0,
                   "lamps_linked": 0, "lamps_with_shadow_exclusions": linked, **game_terms}
+        if over_limit:
+            report["lamps_over_link_limit"] = over_limit
+            print(f"StarBreaker area lights: Cycles light linking limit reached; {over_limit} lamps have no shadow exclusion")
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: realistic lighting, {len(lamps)} lamps cast shadows, "
               f"{linked} with local exclusions")
         return report
-
-    def _scene_light_links(self) -> tuple[dict[Any, frozenset], int]:
-        """Each object's receiver collections, and how many receiver collections emitters use.
-
-        Cycles also counts a receiver object that is not in the scene (the Empty of an empty room)."""
-        objects = list(self.context.scene.objects)
-        in_use = {obj.light_linking.receiver_collection for obj in objects} - {None}
-        memberships: dict[Any, frozenset] = {obj: frozenset() for obj in objects}
-        for collection in in_use:
-            for obj in collection.all_objects:
-                memberships[obj] = memberships.get(obj, frozenset()) | {collection}
-        return memberships, len(in_use)
 
     @staticmethod
     def _lamp_owner(lamp: Any, anchors: dict[int, Any]) -> int | None:

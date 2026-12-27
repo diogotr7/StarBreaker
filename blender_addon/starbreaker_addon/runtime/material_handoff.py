@@ -34,7 +34,9 @@ a package with no empty slot runs none. The marks of the steps that run are remo
 back at the end, so a load that Esc or an error stops does them again on the next open.
 
 A paint change or a manual refresh keeps no slot, but a package with a paint table keeps them all. Its
-manual refresh also does the ``SCENE_STEPS`` again: the root can be appended into another scene. No bpy at import.
+manual refresh also does the ``SCENE_STEPS`` again: the root can be appended into another scene.
+The lamps (``area_lights``) are not in them: that pass is slow and only needed when all packages of the scene together
+are over the limit of Cycles (``paint_lamps.lamps_are_open``, WOR-4057). No bpy at import.
 """
 
 from __future__ import annotations

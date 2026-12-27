@@ -8,7 +8,8 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   set = one distinct membership of an object, the default set included, so 63 one-mesh rooms fit).
   Past it Cycles prints `Maximum number of light linking ... exceeded` and drops links: those
   lamps light everything. The Empty of an empty room counts too. `runtime/light_link_budget.py`
-  keeps the area pass within it (WOR-1892).
+  keeps the area pass within it (WOR-1892). Shadow links have the same limits. The exporter
+  counts its own file only: a manual refresh and a paint change count the scene (`runtime/paint_lamps.py`, WOR-4057).
 - Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
   path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
   transparent pass keeps the ray origin, so `Ray Length` at the next hit is from the last scatter.

@@ -307,7 +307,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str) -> in
         for obj, texts in table.texts if has_decals else ():
             for name, values in texts.items():
                 changes.set_property(obj, name, values[target])
-        old_blockers = show_blockers(changes, package_root, objects, table.lamps, target) if is_realistic and has_blockers else []
+        old_blockers = show_blockers(changes, context.scene, package_root, objects, table.lamps, target) if is_realistic and has_blockers else []
         _sync_face_modifiers(changed)
         _count_paint(changes, package_root, table.paints[table.active].counts, paint.counts)
         changes.set_property(package_root, PROP_ACTIVE_PAINT, paint_id)

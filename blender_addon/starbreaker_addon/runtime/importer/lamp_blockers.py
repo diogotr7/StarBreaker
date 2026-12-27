@@ -7,7 +7,7 @@ import bpy
 import mathutils
 
 from .. import constants as C
-from ..light_link_budget import grant_receivers
+from ..light_link_budget import grant_receivers, scene_links
 
 
 def _geom_link_meshes(scene, anchors, container, brush_key):
@@ -33,9 +33,10 @@ def _geom_link_meshes(scene, anchors, container, brush_key):
 
 
 def link_local_blockers(context, package_root, scene, anchors, lamps):
-    """Exclude the GeomLink brush and mesh hits strictly inside the lamp-origin tolerance."""
+    """Exclude the GeomLink brush and mesh hits strictly inside the lamp-origin tolerance.
+    The number of lamps with an exclusion, and of those that got none because of the limit of Cycles."""
     if not lamps:
-        return 0
+        return 0, 0
     depsgraph = context.evaluated_depsgraph_get()
     # Probe toward the faces, edges and corners of a cube centered on the origin.
     directions = [mathutils.Vector(axis).normalized() for axis in product((-1, 0, 1), repeat=3) if any(axis)]
@@ -57,14 +58,9 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
         if blockers:
             planned.setdefault(frozenset(blockers), []).append(lamp)
     if not planned:
-        return 0
+        return 0, 0
 
-    objects = list(context.scene.objects)
-    collections = {obj.light_linking.blocker_collection for obj in objects} - {None}
-    memberships = {obj: frozenset() for obj in objects}
-    for collection in collections:
-        for obj in collection.all_objects:
-            memberships[obj] = memberships.get(obj, frozenset()) | {collection}
+    memberships, collections = scene_links(context.scene.objects, "blocker_collection")
     # Cycles applies its collection and set limits independently to shadow links.
     granted = grant_receivers(memberships, len(collections), ((blockers, blockers) for blockers in planned))
     for blockers in granted:
@@ -77,4 +73,5 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
             entry.light_linking.link_state = "EXCLUDE"
         for lamp in lamps_for_set:
             lamp.light_linking.blocker_collection = collection
-    return sum(len(planned[blockers]) for blockers in granted)
+    linked = sum(len(planned[blockers]) for blockers in granted)
+    return linked, sum(map(len, planned.values())) - linked

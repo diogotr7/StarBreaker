@@ -75,6 +75,7 @@ from .lighting_mode import lighting_mode, sync_game_match_flag
 from .parallax import sync_parallax
 from .projected_decal_control import set_hidden, sync_projected_decals
 from .material_handoff import (
+    AREA_LIGHTS,
     MATERIALS,
     PACKAGE_PASSES,
     RAISED_SHEETS,
@@ -89,6 +90,7 @@ from .material_handoff import (
     kept_passes,
     steps_to_run,
 )
+from .paint_lamps import lamps_are_open
 from .paint_table import apply_paint_from_table, has_paint_table, table_materials
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .snap_skin import apply_snap_skin_pose, pose_rig_bones, restore_snap_rig_state
@@ -424,7 +426,8 @@ def iter_refresh_materials_for_package_root(
     ``only_unloaded`` is the load refresh: it keeps the slots and skips the closing
     passes that the exporter finished (``material_handoff.py``, WOR-3217). A package with a
     paint table is always refreshed that way: its materials are the exporter's (``paint_table.py``).
-    Only its manual refresh also does the ``SCENE_STEPS`` again, for a package appended into this scene.
+    Only its manual refresh also does the ``SCENE_STEPS`` again, for a package appended into this scene,
+    and the lamps when the light sets of all packages are over the limit (``paint_lamps.py``, WOR-4057).
     """
     from .importer import PackageImporter
     from .importer.shared_groups import merge_double_groups
@@ -471,6 +474,8 @@ def iter_refresh_materials_for_package_root(
         steps = steps_to_run(finished, materials=bool(work_items), keep=kept)
         if is_manual:
             steps |= SCENE_STEPS if scene_needs_package_world(context.scene, package) else SCENE_STEPS - {"world"}
+            if lamps_are_open(context.scene, package_root):  # the exporter counted the light sets of its own file
+                steps.add(AREA_LIGHTS)
     set_steps_finished(package_root, steps, False)  # until the end: Esc or an error leaves them open
     stopped = False
     yield 0.0, f"Refreshing 0/{total_work_items} objects", True
