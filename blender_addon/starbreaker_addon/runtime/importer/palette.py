@@ -61,6 +61,7 @@ from ..palette_utils import (
     _palette_group_signature,
     _palette_has_iridescence,
 )
+from ..receiver_groups import value_nodes
 from .shared_groups import TINT_DECAL_ADAPTOR_GROUP, tree_to_rebuild
 from .slot_ids import is_decal_host_variant
 from .utils import _palette_group_name, _safe_identifier
@@ -88,13 +89,14 @@ class PaletteMixin:
             return
 
         palette_node: bpy.types.Node | None = None
-        for node in node_tree.nodes:
+        for node in value_nodes(material):
             if node.bl_idname != "ShaderNodeGroup":
                 continue
             node_tree_name = getattr(getattr(node, "node_tree", None), "name", "")
             if node_tree_name.startswith("StarBreaker Palette "):
-                node.node_tree = palette_group
-                node.label = f"StarBreaker Palette {palette.id}"
+                if node.node_tree != palette_group:  # the decals on one material share the node, and a write updates all
+                    node.node_tree = palette_group
+                    node.label = f"StarBreaker Palette {palette.id}"
                 palette_node = node
                 continue
             if node_tree_name.startswith("StarBreaker Runtime LayerSurface"):
@@ -170,10 +172,9 @@ class PaletteMixin:
         ``Palette Gloss Weight`` is 0) and adds a black specular, which is no
         change. The mesh-decal host clone gets roughness 1.0 and a black specular
         tint. Only a new export of the package gives the value."""
-        node_tree = material.node_tree
         read = [
             socket.name
-            for node in (node_tree.nodes if node_tree is not None else ())
+            for node in value_nodes(material)
             if node.bl_idname == "ShaderNodeGroup"
             and getattr(getattr(node, "node_tree", None), "name", "").startswith("StarBreaker Palette ")
             for socket in node.outputs

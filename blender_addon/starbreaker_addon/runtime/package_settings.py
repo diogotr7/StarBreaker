@@ -18,6 +18,9 @@ shows now. Its settings are on the package root, and each package of the file ha
 A slot can belong to the mesh, and two packages can show one mesh (a duplicate of the ship). Such a slot becomes
 one of the object before it changes, here and in the swap.
 
+All projected decals of a material read its values from one group (``receiver_groups.py``). A glow copy, and a
+material whose group another package uses too, first gets a copy of the group.
+
 Nothing here builds a material or reads a package file. A package with no table keeps the way of ``package_ops``.
 """
 
@@ -47,6 +50,7 @@ from .constants import (
 )
 from .material_handoff import copy_for_addon
 from .paint_table import has_paint_table, meshes_of_others, own_objects
+from .receiver_groups import ReceiverOwners, remove_unused_receiver_groups, value_nodes
 
 ENGINE, SHARED = "engine", "shared"
 SetSlot = Callable[[Any, int, Any], Any]
@@ -148,7 +152,9 @@ def sync_glow(package_root: Any, sample: bool = True) -> int:
         if wanted != shown:
             others.set_slot(obj, index, wanted)
             changed = True
+    owners = ReceiverOwners(others.materials.union(origin for origin, _kind in copies))
     for (origin, kind), copy in copies.items():
+        owners.own(copy, kind)
         if kind == ENGINE:
             _write_engine_glow_strength(copy, engine_glow_strength(package_root))
         else:
@@ -156,6 +162,7 @@ def sync_glow(package_root: Any, sample: bool = True) -> int:
     for material in list(bpy.data.materials):
         if material.users == 0 and material.get(PROP_GLOW_ORIGIN) is not None:
             bpy.data.materials.remove(material)
+    remove_unused_receiver_groups()
     if changed and sample:
         # A material that no slot showed has no light sampling for its glow (``emission_gate.py``).
         from .lighting_mode import sync_game_match_flag
@@ -243,19 +250,25 @@ def _write_shared_glow(copy: Any, strength: float) -> None:
     # A translated graph's input is the shader's linear glow (docs/decomposed-export-contract.md).
     if copy.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
         glow = 400.0 * glow * glow
-    _write_input(copy, "Emission Strength", glow)
+    write_input(copy, "Emission Strength", glow)
 
 
 def _inputs(material: Any, name: str) -> Iterator[Any]:
-    for node in material.node_tree.nodes if material.node_tree is not None else ():
+    for node in value_nodes(material):
         socket = node.inputs.get(name) if node.bl_idname == "ShaderNodeGroup" else None
         if socket is not None:
             yield socket
 
 
-def _write_input(material: Any, name: str, value: float) -> None:
+def write_input(material: Any, name: str, value: float) -> bool:
+    """Set the input ``name`` of the groups in the material; whether it has one. Thousands of decals can share
+    the group with the input, and each write updates them all, so an equal value is not written again."""
+    found = False
     for socket in _inputs(material, name):
-        socket.default_value = value
+        found = True
+        if not math.isclose(socket.default_value, value, rel_tol=1e-6, abs_tol=1e-6):
+            socket.default_value = value
+    return found
 
 
 # -- wear -------------------------------------------------------------------------------
@@ -277,13 +290,18 @@ def sync_wear(package_root: Any) -> int:
     own = {material: material.copy() for material in stale & others.materials}
     if own:
         _replace(objects, own, others)
-    set_wear((own.get(material, material) for material in stale), wear)
+    changing = [own.get(material, material) for material in stale]
+    owners = ReceiverOwners(others.materials)
+    for material in changing:
+        owners.own(material, INSTANCE_WEAR_INPUT)
+    set_wear(changing, wear)
+    remove_unused_receiver_groups()
     return len(stale)
 
 
 def set_wear(materials: Iterable[Any], wear: float) -> None:
     for material in materials:
-        _write_input(material, INSTANCE_WEAR_INPUT, wear)
+        write_input(material, INSTANCE_WEAR_INPUT, wear)
         if PROP_TRANSLATED_WEAR in material:
             material[PROP_TRANSLATED_WEAR] = wear
 

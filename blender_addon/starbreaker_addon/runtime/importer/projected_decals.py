@@ -285,16 +285,20 @@ class ProjectedDecalsMixin:
         groups = {p.key: self._chain_group(p) for p in dict.fromkeys(piece[1] for piece in pieces)}
         materials: dict[tuple[int, str], Any] = {}
         templates: dict[int, Any] = {}  # receiver material -> its first decal material
+        # The first one of each receiver has the node edits, so all of them come before the copies.
+        for obj, projector, _mesh, used in pieces:
+            for index in used:
+                receiver = obj.material_slots[index].material
+                pointer = receiver.as_pointer()
+                if pointer not in templates:
+                    material = _decal_material(receiver, projector, groups[projector.key])
+                    materials[pointer, projector.key] = templates[pointer] = material
         for obj, projector, mesh, used in pieces:
             for index in used:
                 receiver = obj.material_slots[index].material
                 key = (receiver.as_pointer(), projector.key)
                 if key not in materials:
-                    template = templates.get(key[0])
-                    if template is None:
-                        materials[key] = templates[key[0]] = _decal_material(receiver, projector, groups[projector.key])
-                    else:
-                        materials[key] = _retarget(template, receiver, projector, groups[projector.key])
+                    materials[key] = _retarget(templates[key[0]], receiver, projector, groups[projector.key])
                 mesh.materials.append(materials[key])
                 projector.receivers.setdefault(obj.name, []).append(receiver.name)
             projector.meshes.append(decal_object(mesh, obj, projector.key))

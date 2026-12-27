@@ -93,6 +93,7 @@ from .material_handoff import (
 )
 from .paint_lamps import lamps_are_open
 from .paint_table import apply_paint_from_table, has_paint_table, table_materials
+from .receiver_groups import ReceiverOwners, remove_unused_receiver_groups, value_nodes
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .snap_skin import apply_snap_skin_pose, pose_rig_bones, restore_snap_rig_state
 from .validators import (
@@ -1924,6 +1925,7 @@ def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material)
 def _material_for_shared_glow_slot(
     material: bpy.types.Material,
     override_cache: dict[str, bpy.types.Material],
+    receivers: ReceiverOwners | None = None,
 ) -> bpy.types.Material:
     """The glow copy of ``material``, or ``material`` when it is one. Each material has its own copy:
     two objects can draw one submaterial with other colours, or one of them with a projected decal."""
@@ -1945,8 +1947,17 @@ def _material_for_shared_glow_slot(
     copy = copy_for_addon(material)
     copy.name = f"{material.name}{_SHARED_GLOW_SUFFIX}"
     copy[_SHARED_GLOW_OVERRIDE_PROP] = True
+    _give_own_receiver(copy, material, receivers)
     override_cache[material.name] = copy
     return copy
+
+
+def _give_own_receiver(copy: bpy.types.Material, material: bpy.types.Material, receivers: ReceiverOwners | None) -> None:
+    """The glow of ``copy``, a new glow copy of ``material``, must not reach ``material``. ``receivers``: of this
+    run, so the copies of the decals of one material share a group too."""
+    receivers = receivers or ReceiverOwners()
+    receivers.keep(material)
+    receivers.own(copy, "glow")
 
 
 def _purge_unused_shared_glow_overrides() -> None:
@@ -2003,6 +2014,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
     updated = 0
     seen_materials: set[str] = set()
     override_cache: dict[str, bpy.types.Material] = {}
+    receivers = ReceiverOwners()
     sidecar_cache: dict[str, Any] = {}
     for obj in _iter_package_objects(package_root):
         slots = list(getattr(obj, "material_slots", []))
@@ -2028,7 +2040,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             source_index = int(getattr(submaterial, "index", -1))
             if source_index not in target_indices:
                 continue
-            material = _material_for_shared_glow_slot(material, override_cache)
+            material = _material_for_shared_glow_slot(material, override_cache, receivers)
             slot.material = material
             if material.name in seen_materials:
                 continue
@@ -2040,19 +2052,11 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             # A translated graph's input is the shader's linear glow (docs/decomposed-export-contract.md).
             if material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
                 glow = 400.0 * glow * glow
-            material_changed = False
-            for node in getattr(node_tree, "nodes", []):
-                if getattr(node, "bl_idname", "") != "ShaderNodeGroup":
-                    continue
-                strength_input = getattr(node, "inputs", {}).get("Emission Strength")
-                if strength_input is None:
-                    continue
-                strength_input.default_value = glow
-                material_changed = True
-            if material_changed:
+            if package_settings.write_input(material, "Emission Strength", glow):
                 updated += 1
     package_root[PROP_SHARED_GLOW_STRENGTH] = float(strength)
     _purge_unused_shared_glow_overrides()
+    remove_unused_receiver_groups()
     return updated
 
 
@@ -2061,6 +2065,7 @@ def _material_for_engine_glow_slot(
     sidecar_key: str,
     source_index: int,
     override_cache: dict[tuple[str, int], bpy.types.Material],
+    receivers: ReceiverOwners | None = None,
 ) -> bpy.types.Material:
     key = (sidecar_key, source_index)
     existing = override_cache.get(key)
@@ -2084,6 +2089,7 @@ def _material_for_engine_glow_slot(
     copy[_ENGINE_GLOW_OVERRIDE_PROP] = True
     copy[_ENGINE_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
     copy[_ENGINE_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
+    _give_own_receiver(copy, material, receivers)
     override_cache[key] = copy
     return copy
 
@@ -2187,7 +2193,7 @@ def _write_engine_glow_strength(material: bpy.types.Material, strength: float) -
         return False
     authored_emissive_color = _material_authored_emissive_color(material)
     material_changed = False
-    for node in getattr(node_tree, "nodes", []):
+    for node in value_nodes(material):
         if getattr(node, "bl_idname", "") != "ShaderNodeGroup":
             continue
         strength_input = getattr(node, "inputs", {}).get("Emission Strength")
@@ -2217,10 +2223,11 @@ def apply_engine_glow_to_package_root(package_root: bpy.types.Object, strength: 
     updated = 0
     seen_materials: set[int] = set()
     override_cache: dict[tuple[str, int], bpy.types.Material] = {}
+    receivers = ReceiverOwners()
     for slot, material, sidecar_key, source_index, _static in _engine_glow_target_slots(
         package_root, targets_by_instance_and_sidecar
     ):
-        material = _material_for_engine_glow_slot(material, sidecar_key, source_index, override_cache)
+        material = _material_for_engine_glow_slot(material, sidecar_key, source_index, override_cache, receivers)
         slot.material = material
         material_id = id(material)
         if material_id in seen_materials:
@@ -2231,6 +2238,7 @@ def apply_engine_glow_to_package_root(package_root: bpy.types.Object, strength: 
     package_root[PROP_ENGINE_GLOW_STRENGTH] = float(strength)
     package_root[PROP_ENGINE_GLOW_ON] = True
     _purge_duplicate_engine_glow_overrides(override_cache)
+    remove_unused_receiver_groups()
     return updated
 
 

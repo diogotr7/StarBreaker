@@ -49,6 +49,7 @@ from .constants import (
     PROP_HOLO_VOLUME_ID, PROP_IMAGE_SOURCE_MTIME, PROP_IMAGE_STORED_VALUES, PROP_MATERIAL_WRITER, PROP_PACKAGE_READY,
     PROP_RAISED_SHEET_SOURCE, SCENE_LIGHTING_MODE_DEFAULT,
 )
+from .receiver_groups import is_receiver_group
 
 READY_SCHEMA = 1
 #: The oldest exporter material that this add-on keeps is of this version.
@@ -176,6 +177,10 @@ def _has_old_group(tree: Any) -> bool:
     for node in getattr(tree, "nodes", ()):
         group = getattr(node, "node_tree", None)
         if group is None:
+            continue
+        if is_receiver_group(group):  # the nodes of a projected decal (``receiver_groups.py``)
+            if _has_old_group(group):
+                return True
             continue
         if group.name == MISSING_DATA_GROUP:
             if group.get("starbreaker_runtime_built_signature") != MISSING_DATA_SIGNATURE:

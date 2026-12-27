@@ -37,6 +37,7 @@ from typing import Any, Callable
 import bpy
 
 from ..node_utils import new_node
+from ..receiver_groups import is_receiver_group
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
 from ..constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP, SCENE_SEASON_PROP
 from ..shader_graph_plan import (
@@ -147,6 +148,8 @@ def needs_pixel_driver_refresh(tree: Any) -> bool:
     """Find camera-only pixel drivers in saved translated stages and regions."""
     for node in getattr(tree, "nodes", ()):
         group = getattr(node, "node_tree", None)
+        if is_receiver_group(group) and needs_pixel_driver_refresh(group):  # a projected decal
+            return True
         if group is None or not group.get(PROP_VARIANT_KEY) or group.get(PROP_EMITTER_VERSION) == EMITTER_VERSION:
             continue
         animation = group.animation_data

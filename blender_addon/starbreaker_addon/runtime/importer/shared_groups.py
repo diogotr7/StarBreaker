@@ -24,6 +24,7 @@ import bpy
 
 from ..constants import PROP_IMAGE_STORED_VALUES
 from ..paint_table import table_uses_group
+from ..receiver_groups import is_receiver_group
 from .graph_emit_mip import PROP_MIP_LEVEL
 
 #: The palette tint of a decal. Its builder knows it by its name and nodes: it has no stamp.
@@ -75,6 +76,9 @@ def _shared_groups(signatures: dict[Any, Any]) -> tuple[dict[Any, Any], list[tup
 
 
 def _is_shared(tree: Any) -> bool:
+    """Not the receiver group of projected decals: it is of one material, and two can differ only in the value of a socket."""
+    if is_receiver_group(tree):
+        return False
     return any(key.startswith("starbreaker_") for key in tree.keys()) or group_base_name(tree.name) == TINT_DECAL_ADAPTOR_GROUP
 
 

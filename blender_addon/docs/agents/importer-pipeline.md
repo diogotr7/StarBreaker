@@ -46,7 +46,10 @@ its container anchor, and (the owner's compatibility rule, WOR-1078) decal meshe
 cut to the box (`importer/projected_decal_meshes.py`, bpy-free cut and draw layers in
 `runtime/projected_decal_geometry.py`), parented to the receiver and lifted by draw layer, with a
 copy of the receiver material that has `SB Projected Decal` (`importer/projected_decal_nodes.py`)
-in front of `SB To Principled`. The scene setting `starbreaker_projected_decals` (default on) only shows and
+in front of `SB To Principled`. The nodes of the receiver that only make values are in one group for all its decals,
+`SB Receiver <material>` (WOR-4034). So use `value_nodes(material)` (`runtime/receiver_groups.py`), not
+`material.node_tree.nodes`, to find an input, a palette or a stage group, and `ReceiverOwners` before a write that is
+not for all of them. The scene setting `starbreaker_projected_decals` (default on) only shows and
 hides them (`runtime/projected_decal_control.py`, WOR-3918): code that hides an object uses its `set_hidden`. Receiver materials are not changed. Composed decals carry named assumptions; their count is the package root's
 `starbreaker_projector_report`, apart from the translation report. Math, refusals and the
 reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`

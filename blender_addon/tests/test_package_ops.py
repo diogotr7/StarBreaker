@@ -179,7 +179,7 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         bpy = types.ModuleType("bpy")
         sys.modules["bpy"] = bpy
     bpy.types = types.SimpleNamespace(Context=object, Object=object, ID=object, Light=object)
-    bpy.data = types.SimpleNamespace(objects=FakeObjects(), lights=[], images=[], filepath="")
+    bpy.data = types.SimpleNamespace(objects=FakeObjects(), lights=[], images=[], node_groups=[], filepath="")
     bpy.path = types.SimpleNamespace(abspath=lambda path: path)
 
     mathutils = sys.modules.get("mathutils")

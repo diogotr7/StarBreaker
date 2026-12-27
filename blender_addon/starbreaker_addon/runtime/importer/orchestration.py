@@ -26,6 +26,7 @@ from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..decal_offset import limit_template_decal_offset
 from ..material_handoff import is_finished_material, is_raised_sheet
 from ..paint_table import is_table_material, table_materials
+from ..receiver_groups import value_nodes
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
 from ..parallax import sync_parallax
 from ..render_rule import match_viewport_denoise
@@ -872,7 +873,7 @@ class OrchestrationMixin:
             has_palette_node = any(
                 n.bl_idname == "ShaderNodeGroup"
                 and getattr(getattr(n, "node_tree", None), "name", "").startswith("StarBreaker Palette ")
-                for n in material.node_tree.nodes
+                for n in value_nodes(material)
             )
             if has_palette_node:
                 self._apply_palette_to_material(material, palette, palette_group)
