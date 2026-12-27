@@ -766,7 +766,10 @@ empty with the name, place and properties that the add-on gives it, in the colle
 
 - **For each object in its box:** an object `decal <empty> <object>`, child of that object, with the faces inside
   the box, cut at its sides and lifted above the surface. It casts no shadow.
-- **Its material:** `<material> + <empty>`, a copy of the finished material with the decal in it. The copy has
+- **Its material:** `<material> + <empty>`, the finished material with the decal in it. The nodes that only make the
+  values of the surface are in one group for each material, `SB Receiver <material>`, with the name of the material in
+  `starbreaker_decal_receiver` (WOR-4025). All decals on the material use that group: a room can have 37,000 decal
+  materials. The decal material itself has the lighting, the output, that group and the group of the decal. It has
   `starbreaker_decal_projector` and not the `starbreaker_material_writer` mark: it is not a material of the package.
 - **A projector that is refused** (no proved box, no material) has only its empty, with the reasons in its properties.
 - **The package root** has the counts in `starbreaker_projector_report`.

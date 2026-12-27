@@ -15,6 +15,7 @@ use std::sync::Arc;
 use glam::DMat4;
 use serde_json::{json, Value};
 use starbreaker_blend::projected_decals::axes;
+use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{IdPropValue, Properties, PtrAlloc};
 use starbreaker_nodes::{new_mesh, to_python_json, SceneObject, Shows, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT, PROP_DECAL_PROJECTOR};
 
@@ -104,6 +105,8 @@ struct Maker<'a> {
     empties: Vec<u64>,
     /// Projector -> the address of its group.
     chains: HashMap<usize, u64>,
+    /// Receiver -> its tree with its values in one group, which its decals share.
+    receivers: HashMap<String, NodeTree>,
     decals: HashMap<(String, usize), u64>,
     /// The copies for raised sheets. `None`: the material draws nothing, and has none.
     raised: HashMap<(String, usize), Option<(u64, String)>>,
@@ -130,6 +133,30 @@ impl Maker<'_> {
         format!("{receiver} + {}", self.projectors[projector].name)
     }
 
+    /// The material `receiver` with the group of the projector in front of its lighting. The exporter's mark
+    /// is not on it, as on each copy of the add-on.
+    fn decal_material(&mut self, receiver: &str, projector: usize) -> SceneMaterial {
+        let chain = self.chain(projector);
+        let (source, key) = (&self.materials.materials[receiver], &self.projectors[projector].key);
+        if !self.receivers.contains_key(receiver) {
+            let shared = self.materials.library.shared_receiver(self.ptrs, &source.tree, receiver);
+            self.receivers.insert(receiver.to_string(), shared);
+        }
+        let tree = self.materials.library.projected_decal_tree(self.ptrs, &self.receivers[receiver], chain, key);
+        let mut properties: Vec<_> = source.properties.values().iter().filter(|(name, _)| name != WRITER).cloned().collect();
+        properties.push(text(PROP_DECAL_PROJECTOR, key));
+        SceneMaterial {
+            tree_ptr: self.ptrs.alloc(),
+            tree,
+            cull_back: source.cull_back,
+            blended: source.blended,
+            properties: Properties::new(self.ptrs, properties),
+            cycles: Properties::default(),
+            role: Role::Other,
+            counted: Counted::No,
+        }
+    }
+
     fn add(&mut self, material: SceneMaterial, name: String) -> u64 {
         let ptr = self.ptrs.alloc();
         self.made.copies.insert(ptr, (name, material));
@@ -142,8 +169,7 @@ impl Maker<'_> {
         if let Some(&ptr) = self.decals.get(&key) {
             return ptr;
         }
-        let chain = self.chain(projector);
-        let material = decal_material(self.ptrs, self.materials, receiver, chain, &self.projectors[projector].key);
+        let material = self.decal_material(receiver, projector);
         let ptr = self.add(material, self.name(receiver, projector));
         self.decals.insert(key, ptr);
         ptr
@@ -245,7 +271,7 @@ impl ProjectedDecals {
         made.objects.extend(empties.iter().map(|&empty| (empty, true)));
         let objects = decal_objects(paints, sheets);
         let mut maker = Maker {
-            ptrs, materials, projectors: &exported.projectors, empties, chains: HashMap::new(), decals: HashMap::new(), raised: HashMap::new(), made,
+            ptrs, materials, projectors: &exported.projectors, empties, chains: HashMap::new(), receivers: HashMap::new(), decals: HashMap::new(), raised: HashMap::new(), made,
         };
         for object in &objects {
             maker.object(object, &instances[object.meshes[0].instance], table)?;
@@ -302,25 +328,6 @@ impl FoundDecals {
             "channel_refusals": count(&mut drawn().flat_map(|decal| &decal.channel_refusals).map(String::as_str)),
             "receiver_notes": count(&mut notes.iter().map(String::as_str)),
         })
-    }
-}
-
-/// A copy of a material with the group at `chain` in front of its lighting. The exporter's mark is not
-/// on it, as on each copy of the add-on.
-fn decal_material(ptrs: &mut PtrAlloc, materials: &mut SceneMaterials, receiver: &str, chain: u64, key: &str) -> SceneMaterial {
-    let source = &materials.materials[receiver];
-    let tree = materials.library.projected_decal_tree(ptrs, &source.tree, chain, key);
-    let mut properties: Vec<_> = source.properties.values().iter().filter(|(name, _)| name != WRITER).cloned().collect();
-    properties.push(text(PROP_DECAL_PROJECTOR, key));
-    SceneMaterial {
-        tree_ptr: ptrs.alloc(),
-        tree,
-        cull_back: source.cull_back,
-        blended: source.blended,
-        properties: Properties::new(ptrs, properties),
-        cycles: Properties::default(),
-        role: Role::Other,
-        counted: Counted::No,
     }
 }
 
