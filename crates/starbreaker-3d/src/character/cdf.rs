@@ -248,6 +248,7 @@ pub(crate) mod tests {
 
         // Collect all strings that appear.
         let mut all_strings: Vec<&str> = vec![
+            "", // Node content offsets point at the empty string.
             "CharacterDefinition",
             "Model",
             "File",

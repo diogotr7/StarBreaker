@@ -1,3 +1,5 @@
+//! Borrowed CryXmlB tables and XML serialization through [`CryXml`].
+
 use std::fmt::{self, Write};
 
 use starbreaker_common::SpanReader;
@@ -61,6 +63,11 @@ impl<'a> CryXml<'a> {
         self.get_string(node.tag_string_offset)
     }
 
+    /// Resolve a node's text content.
+    pub fn node_content(&self, node: &CryXmlNode) -> &'a str {
+        self.get_string(node.item_type)
+    }
+
     /// Iterate over `(key, value)` attribute pairs for a node.
     pub fn node_attributes(
         &self,
@@ -86,7 +93,9 @@ impl<'a> CryXml<'a> {
 
     /// Resolve a null-terminated string from the string data section.
     fn get_string(&self, offset: u32) -> &'a str {
-        let data = &self.string_data[offset as usize..];
+        let Some(data) = self.string_data.get(offset as usize..) else {
+            return "";
+        };
         let len = data.iter().position(|&b| b == 0).unwrap_or(data.len());
         if len == 0 {
             return "";
@@ -97,10 +106,14 @@ impl<'a> CryXml<'a> {
 
     // ── XML text output ──────────────────────────────────────────────────
 
-    fn write_node(&self, buf: &mut String, node_index: usize, depth: usize) {
+    fn write_node(&self, buf: &mut String, node_index: usize, depth: usize, pretty: bool) {
         let node = &self.nodes[node_index];
         let tag = self.get_string(node.tag_string_offset);
-        let indent = "  ".repeat(depth);
+        let indent = if pretty {
+            "  ".repeat(depth)
+        } else {
+            String::new()
+        };
 
         let _ = write!(buf, "{indent}<{tag}");
 
@@ -110,20 +123,32 @@ impl<'a> CryXml<'a> {
         for attr in &self.attributes[attr_start..attr_start + attr_count] {
             let key = self.get_string(attr.key_string_offset);
             let val = self.get_string(attr.value_string_offset);
-            let _ = write!(buf, " {key}=\"{}\"", escape_xml_attr(val));
+            let _ = write!(buf, " {key}=\"{}\"", escape_xml(val, true));
         }
 
         let child_start = node.first_child_index as usize;
         let child_count = node.child_count as usize;
 
-        if child_count == 0 {
-            buf.push_str(" />\n");
+        let content = self.node_content(node);
+        if child_count == 0 && content.is_empty() {
+            buf.push_str(" />");
         } else {
-            buf.push_str(">\n");
-            for &child_idx in &self.child_indices[child_start..child_start + child_count] {
-                self.write_node(buf, child_idx as usize, depth + 1);
+            buf.push('>');
+            buf.push_str(&escape_xml(content, false));
+            let pretty_children = pretty && content.is_empty();
+            if pretty_children {
+                buf.push('\n');
             }
-            let _ = writeln!(buf, "{indent}</{tag}>");
+            for &child_idx in &self.child_indices[child_start..child_start + child_count] {
+                self.write_node(buf, child_idx as usize, depth + 1, pretty_children);
+            }
+            if pretty_children {
+                buf.push_str(&indent);
+            }
+            let _ = write!(buf, "</{tag}>");
+        }
+        if pretty {
+            buf.push('\n');
         }
     }
 }
@@ -131,21 +156,21 @@ impl<'a> CryXml<'a> {
 impl fmt::Display for CryXml<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut buf = String::new();
-        self.write_node(&mut buf, 0, 0);
+        self.write_node(&mut buf, 0, 0, true);
         f.write_str(&buf)
     }
 }
 
-/// Escape the five XML-special characters inside attribute values.
-fn escape_xml_attr(s: &str) -> String {
+/// Escape XML delimiters in text and quotes in attribute values.
+fn escape_xml(s: &str, attribute: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
+            '"' if attribute => out.push_str("&quot;"),
+            '\'' if attribute => out.push_str("&apos;"),
             other => out.push(other),
         }
     }

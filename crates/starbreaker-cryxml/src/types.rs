@@ -1,3 +1,5 @@
+//! Wire-layout structs for the CryXmlB header, nodes and attributes.
+
 use zerocopy::{FromBytes, Immutable, KnownLayout};
 
 /// File header immediately following the 8-byte magic.
@@ -23,7 +25,7 @@ pub struct CryXmlHeader {
 pub struct CryXmlNode {
     /// Byte offset into the string data section for this node's tag name.
     pub tag_string_offset: u32,
-    /// Unused type discriminator.
+    /// Offset of the node's text in the string table. The legacy field name is kept for callers.
     pub item_type: u32,
     /// Number of attributes on this node.
     pub attribute_count: u16,
