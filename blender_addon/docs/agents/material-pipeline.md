@@ -162,7 +162,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55 of the mean at
   64 spp). It still lights the scene through the rays that hit it. Every other glow keeps `AUTO`: with
   `NONE`, a lamp on the lit part of its texture put white specks on the paint next to it (Lynx,
-  WOR-3542). Stub tests: `tests/test_emission_sampling.py`, `tests/test_emission_evenness.py`.
+  WOR-3542). A paint change from the table sets only the materials that other slots or meshes show
+  after it (`emission_evenness.shown_slots`, WOR-4074); a mode change and a refresh set all. Do not read
+  `socket.links` in a loop over a tree: each read walks all links of the tree. Read `tree.links` once.
+  Stub tests: `tests/test_emission_sampling.py`, `tests/test_emission_evenness.py`.
 - A decal with a full reflection (`Specular` 1,1,1 and no texture read in the graph's reflectance) uses
   the group `SB To Principled <type> Print` (`translated._is_print`, WOR-3546): where F0 is full in every
   channel it adds the specular to the print in Realistic too. Layered, the reflection hid the print. A
