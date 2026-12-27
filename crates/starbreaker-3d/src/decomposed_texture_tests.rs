@@ -436,6 +436,9 @@ mod export_tests;
 #[path = "decomposed_normal_slot_tests.rs"]
 mod normal_slot_tests;
 
+#[path = "decomposed_reused_texture_tests.rs"]
+mod reused_texture_tests;
+
 /// A stencil is cut at a threshold, so it exports at full size whatever mip
 /// the export asks for; another role of the same source keeps the asked mip,
 /// in either order (WOR-3490).
