@@ -2,19 +2,20 @@
 //!
 //! [`probe_records`] serialises the baked probes of one interior container and
 //! exports their specular (`*_cm.dds`) and diffuse (`*_cm_diff.dds`) cubes to the
-//! export root as half-float EXR: mip 0, the six faces stacked top to bottom in DDS face
+//! export root as ZIP16 half-float EXR: mip 0, the six faces stacked top to bottom in DDS face
 //! order (+X, -X, +Y, -Y, +Z, -Z), each face in stored row order
 //! ([`CUBE_LAYOUT`]). Cube bytes come from the probe's socpak when it holds them,
 //! else from the P4k. Cubes are encoded in bounded parallel batches and
 //! inserted in first-seen order.
 use std::collections::{HashMap, HashSet};
 
+use exr::prelude::Encoding;
 use rayon::prelude::*;
 use starbreaker_p4k::MappedP4k;
 
 use super::{
-    ExistingAssetPaths, OutputFiles, existing_asset, float_rgb_to_exr, insert_binary_file,
-    normalize_source_path, replace_extension,
+    ExistingAssetPaths, OutputFiles, existing_asset, insert_binary_file, normalize_source_path,
+    replace_extension, rgb_to_exr,
 };
 use crate::error::Error;
 use crate::socpak::environment_probe::{EnvironmentProbe, diffuse_sibling};
@@ -129,7 +130,11 @@ pub(crate) fn cube_exr(p4k: &MappedP4k, source: &str, socpak_bytes: Option<&[u8]
         }
     };
     let (face, rgb) = dds.decode_bc6h_cube_faces(0).ok()??;
-    float_rgb_to_exr(face, face * 6, &rgb, true)
+    encode_probe_cube(face, &rgb)
+}
+
+fn encode_probe_cube(face: u32, rgb: &[f32]) -> Option<Vec<u8>> {
+    rgb_to_exr(face, face * 6, rgb, true, Encoding::SMALL_LOSSLESS)
 }
 
 #[cfg(test)]
