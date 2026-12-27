@@ -192,10 +192,13 @@ Styles can override the number (`MinSizeX` through `MaxSizeY`), its behavior
 and its enable flag separately. For example, `RootIconPosVertical` in
 `ButtonGeneralSecondaryComponentStandard` enables the icon's maximum
 height. When a style enables a disabled zero-valued bound without supplying
-a number, layout leaves the item uncapped. An explicit zero remains valid.
-Fixed bounds use canvas units and Percent bounds use the parent extent on
-the corresponding axis. Layout applies the limits before flex placement
-and after stretching. If the enabled limits cross, the maximum wins.
+a number, layout leaves the item uncapped. A zero supplied by a style or
+enabled in the authored sizing is applied.
+Fixed bounds follow the same canvas scaling as fixed dimensions, including
+metre-space canvases. Percent bounds use the parent extent on the corresponding
+axis. A wrapped Auto-height column item measures against its bounded width.
+Overlay and non-grow flex items resolve `PercentOfX` and `PercentOfY` from the
+bounded source dimension. If the enabled limits cross, the maximum wins.
 
 ## Reference: engine models settled by the 2026-06-12/13 arcs (ledger item 24)
 

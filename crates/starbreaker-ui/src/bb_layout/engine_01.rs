@@ -441,7 +441,7 @@ fn layout_node(
     // Two-pass resolve: a `PercentOfX` height or `PercentOfY` width is a
     // percentage of THIS NODE's OTHER axis, not the parent's other axis.
     // First compute each axis using parent's other-axis as cross_dim (naïve);
-    // then re-resolve any cross-axis behaviour using the node's own naïve
+    // then re-resolve any cross-axis behaviour using the node's own bounded
     // opposite dimension. This handles the common "square icon" idiom
     // (e.g. `width: Percent(0.8), height: PercentOfX(1.0)`) correctly while
     // remaining a no-op for non-cross-axis sizing.
@@ -454,14 +454,16 @@ fn layout_node(
     let base_outer_w = if fills_body_background_surface {
         parent_inner.w
     } else if matches!(width_value, BbValue::Other { ref behavior, .. } if behavior == "PercentOfY") {
-        resolve_value_for_node(node, &width_value, parent_inner.w, naive_h, csx, true)
+        let h = clamp_axis(node, false, naive_h, parent_inner.h, csy);
+        resolve_value_for_node(node, &width_value, parent_inner.w, h, csx, true)
     } else {
         naive_w
     };
     let base_outer_h = if fills_body_background_surface {
         parent_inner.h
     } else if matches!(height_value, BbValue::Other { ref behavior, .. } if behavior == "PercentOfX") {
-        resolve_value_for_node(node, &height_value, parent_inner.h, naive_w, csy, false)
+        let w = clamp_axis(node, true, naive_w, parent_inner.w, csx);
+        resolve_value_for_node(node, &height_value, parent_inner.h, w, csy, false)
     } else {
         naive_h
     };
@@ -1141,10 +1143,12 @@ fn layout_flex_no_grow_children(
         let mut h = resolve_value_for_node(node, &node.sizing.height, container.h, container.w, csy, false);
         if matches!(node.sizing.width, BbValue::Other { ref behavior, .. } if behavior == "PercentOfY")
         {
+            let h = clamp_axis(node, false, h, container.h, csy);
             w = resolve_value_for_node(node, &node.sizing.width, container.w, h, csx, true);
         }
         if matches!(node.sizing.height, BbValue::Other { ref behavior, .. } if behavior == "PercentOfX")
         {
+            let w = clamp_axis(node, true, w, container.w, csx);
             h = resolve_value_for_node(node, &node.sizing.height, container.h, w, csy, false);
         }
         // A padded flex container's content box caps fixed-size items (the
@@ -1225,6 +1229,7 @@ fn layout_flex_no_grow_children(
                 } if behavior == "Auto" && value > 0.0 && value < 1.0
             );
         if auto_main {
+            let wrap_width = Some(clamp_axis(node, true, w, container.w, csx));
             let normalized_auto = if is_row {
                 match &node.sizing.width {
                     BbValue::Other { value, behavior } if behavior == "Auto" && *value > 0.0 && *value < 1.0 => Some(*value),
@@ -1240,7 +1245,9 @@ fn layout_flex_no_grow_children(
             if let Some(auto_ratio) = normalized_auto {
                 if is_row {
                     w = container.w * auto_ratio;
-                } else if let Some(intrinsic) = auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w)) {
+                } else if let Some(intrinsic) =
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
+                {
                     // A COLUMN child authored non-zero `Auto` sizes to its TEXT
                     // content, exactly like the 0.0 (pure-hint) case below: "Auto"
                     // means fit-to-content, and the value is only the NO-CONTENT
@@ -1383,7 +1390,7 @@ fn layout_flex_no_grow_children(
                     BbValue::Other { value, ref behavior } if behavior == "Auto" && value == 0.0
                 )
                 && let Some(intrinsic) =
-                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w))
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
             {
                 // Text-backed Auto ZERO-hint (value 0.0 = pure content hint)
                 // children in a COLUMN stack at measured text heights — the
@@ -1404,7 +1411,7 @@ fn layout_flex_no_grow_children(
                                 || (value >= 1.0 && matches!(node.ty, BbNodeType::WidgetCard)))
                 )
                 && let Some(intrinsic) =
-                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w))
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
             {
                 // Text-backed Auto-hint children in a CENTER-justified column fit
                 // their measured TEXT content, like the 0.0 pure-hint case above
@@ -1437,7 +1444,8 @@ fn layout_flex_no_grow_children(
                     node.sizing.height,
                     BbValue::Other { ref behavior, .. } if behavior == "Auto"
                 )
-                && let Some(intrinsic) = auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w))
+                && let Some(intrinsic) =
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
             {
                 // A materialised LIST ENTRY (cloned per array element, flagged
                 // `_MaterialisedEntry_` by `apply_array_variable_lists`) with Auto

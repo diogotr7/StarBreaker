@@ -1,7 +1,7 @@
 //! Size bounds routed through the style cascade and the canvas layout entry point.
 
 use super::layout;
-use crate::bb_scene::{BbScene, parse_bb_canvas};
+use crate::bb_scene::{BbNodeType, BbScene, BbValue, parse_bb_canvas};
 use crate::bb_style_engine::{SheetScope, StyleSheet, Tier, apply};
 use serde_json::{Value, json};
 
@@ -166,5 +166,111 @@ fn unstyled_grow_limits_and_disabled_flags_keep_their_meaning() {
         }
         let bounds = layout(&scene, 100, 80).rects[&2];
         assert_eq!((bounds.w, bounds.h), (width, 80.0));
+    }
+}
+
+#[test]
+fn limited_column_width_is_used_for_wrapped_text() {
+    for (initial, limits, width, height) in [
+        (50.0, json!({}), 50.0, 10.0),
+        (
+            50.0,
+            json!({"enableMaxWidth": true, "maxWidth": fixed(25.0)}),
+            25.0,
+            20.0,
+        ),
+        (
+            25.0,
+            json!({"enableMinWidth": true, "minWidth": fixed(50.0)}),
+            50.0,
+            10.0,
+        ),
+    ] {
+        let mut scene = canvas(Some("Column"), false, limits);
+        scene.nodes.get_mut(&1).unwrap().raw["layoutPolicy"]["crossAxisJustification"] =
+            json!("Start");
+        let node = scene.nodes.get_mut(&2).unwrap();
+        node.ty = BbNodeType::WidgetTextField;
+        node.sizing.width = BbValue::Fixed(initial);
+        node.sizing.height = BbValue::Other {
+            behavior: "Auto".into(),
+            value: 0.0,
+        };
+        node.raw["_DrawTextWordAdvancesPx_"] = json!([20.0, 20.0]);
+        node.raw["_DrawTextSpaceCostPx_"] = json!(5.0);
+        node.raw["_DrawTextLineBoxPx_"] = json!(10.0);
+        let rects = layout(&scene, 100, 80).rects;
+        assert_eq!(
+            (rects[&2].w, rects[&2].h, rects[&3].y),
+            (width, height, height)
+        );
+    }
+}
+
+#[test]
+fn dependent_axis_uses_the_limited_source_axis() {
+    for direction in [None, Some("Row"), Some("Column")] {
+        for (dependent_width, axis) in [(true, "Height"), (false, "Width")] {
+            for (bounded, expected) in [(false, 40.0), (true, 20.0)] {
+                let mut limits = json!({});
+                limits[format!("enableMax{axis}")] = json!(bounded);
+                limits[format!("max{axis}")] = fixed(20.0);
+                let mut scene = canvas(direction, false, limits);
+                scene.nodes.get_mut(&1).unwrap().raw["layoutPolicy"]["crossAxisJustification"] =
+                    json!("Start");
+                let sizing = &mut scene.nodes.get_mut(&2).unwrap().sizing;
+                sizing.width = BbValue::Fixed(40.0);
+                sizing.height = BbValue::Fixed(40.0);
+                if dependent_width {
+                    sizing.width = BbValue::Other {
+                        behavior: "PercentOfY".into(),
+                        value: 1.0,
+                    };
+                } else {
+                    sizing.height = BbValue::Other {
+                        behavior: "PercentOfX".into(),
+                        value: 1.0,
+                    };
+                }
+                let rect = layout(&scene, 100, 80).rects[&2];
+                assert_eq!(
+                    (rect.w, rect.h),
+                    (expected, expected),
+                    "{direction:?} {axis}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_limits_follow_the_metre_to_canvas_conversion() {
+    use super::{RttStage, metre_scene_to_canvas_units};
+
+    let stage = RttStage {
+        field_of_view_deg: 90.0,
+        card_stage_radius_m: 1.0,
+    };
+    for (limits, expected_width) in [
+        (json!({}), 50.0),
+        (
+            json!({"enableMaxWidth": true, "maxWidth": fixed(0.75)}),
+            30.0,
+        ),
+        (
+            json!({"enableMaxWidth": true, "maxWidth": {"behavior": "Percent", "value": 0.3}}),
+            30.0,
+        ),
+    ] {
+        let mut scene = canvas(None, false, limits);
+        let parent = scene.nodes.get_mut(&1).unwrap();
+        parent.sizing.width = BbValue::Fixed(2.5);
+        parent.sizing.height = BbValue::Fixed(2.0);
+        let sizing = &mut scene.nodes.get_mut(&2).unwrap().sizing;
+        sizing.width = BbValue::Fixed(1.25);
+        sizing.height = BbValue::Fixed(1.0);
+        assert!(metre_scene_to_canvas_units(&mut scene, stage));
+        let rect = layout(&scene, 100, 80).rects[&2];
+        assert!((rect.w - expected_width).abs() < 0.001, "{rect:?}");
     }
 }
