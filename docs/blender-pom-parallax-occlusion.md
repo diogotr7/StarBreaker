@@ -1,9 +1,9 @@
 # Relief decals and parallax in the add-on
 
 The add-on has no parallax code of its own. The parallax of a material comes from the game's
-shader, as a graph that the exporter translates (`docs/shader-graph-contract.md`). The scene
-setting `starbreaker_translated_parallax` selects the graph with or without it
-(`blender_addon/docs/agents/importer-pipeline.md`).
+shader, as a graph that the exporter translates (`docs/shader-graph-contract.md`). When the scene
+setting `starbreaker_translated_parallax` is off, the depth of that graph is 0: the material stays
+the same (`blender_addon/docs/agents/importer-pipeline.md`).
 
 ## Code map (`blender_addon/starbreaker_addon/runtime/importer/`)
 
