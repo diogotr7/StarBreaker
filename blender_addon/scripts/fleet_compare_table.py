@@ -45,22 +45,27 @@ def missing_files(images) -> list[str]:
     return sorted(missing)
 
 
+def not_in_both(variants: list[dict], paints) -> list[str]:
+    """The paints that only one of ``paints.json`` and the table has. The table can name the paint on the ship by its palette, so
+    the row of that paint (``equipped``) can have another ID."""
+    names, listed = {paint.id for paint in paints}, {row["palette_id"] for row in variants}
+    problems = [f"{row['palette_id']} is in paints.json and not in the table" for row in variants if row["palette_id"] not in names and not row.get("equipped")]
+    return problems + [f"{paint.id} is in the table and not in paints.json" for paint in paints if paint.id not in listed and not paint.authored]
+
+
 def check_table(root, scene: Path) -> dict:
     """What the table holds for each paint, and ``problems``: why it is not complete."""
     from starbreaker_addon.runtime import paint_table
 
     rows = scene.with_name("paints.json")
     variants = json.loads(rows.read_text(encoding="utf-8"))["paint_variants"] if rows.is_file() else []
-    listed = [row["palette_id"] for row in variants]
     if not paint_table.has_paint_table(root):
-        return {"paints": {}, "problems": [f"no paint table, and paints.json has {len(listed)} paints"] if listed else []}
+        return {"paints": {}, "problems": [f"no paint table, and paints.json has {len(variants)} paints"] if variants else []}
     try:
         table = paint_table._read(root)  # every row, number, mesh and material: an error is a damaged table
     except paint_table.PaintTableError as error:
         return {"paints": {}, "problems": [str(error)]}
-    names = {paint.id for paint in table.paints}
-    problems = [f"{paint} is in paints.json and not in the table" for paint in listed if paint not in names]
-    problems += [f"{paint.id} is in the table and not in paints.json" for paint in table.paints if paint.id not in listed and not paint.authored]
+    problems = not_in_both(variants, table.paints)
     seen, paints = {}, {}
     images = {number: _images(material, seen) for number, material in table.registry.items()}
     for number, paint in enumerate(table.paints):

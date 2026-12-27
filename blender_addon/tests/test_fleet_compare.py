@@ -383,6 +383,14 @@ class FleetCompareTests(unittest.TestCase):
                          {"paint_mtl": "palette/c", "paint_colours": "palette/b", "paint_d": "palette/d"})
         self.assertEqual(fleet_compare.not_equipped(more), ["palette/e"])
 
+    def test_the_paint_on_the_ship_is_in_the_table_under_the_id_of_its_palette(self) -> None:
+        with mock.patch.dict(sys.modules, {"bpy": mock.MagicMock()}):
+            from fleet_compare_table import not_in_both
+        own, b, c = (argparse.Namespace(id=f"palette/{name}", authored=name == "paint_a") for name in ("paint_a", "b", "c"))
+        self.assertEqual(not_in_both(VARIANTS, [own, b, c]), [])
+        self.assertEqual(not_in_both(VARIANTS, [own, b]), ["palette/c is in paints.json and not in the table"])
+        self.assertEqual(not_in_both(VARIANTS[:2], [own, b, c]), ["palette/c is in the table and not in paints.json"])
+
     def test_an_old_glow_copy_must_be_found_on_its_own_object(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             args = argparse.Namespace(folder=Path(temporary), paint_ships=None, every_paint=True)
