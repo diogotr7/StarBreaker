@@ -225,6 +225,8 @@ def remove_decal_geometry(package_root: Any) -> None:
     for obj in [o for o in package_root.children_recursive if o.get(PROP_DECAL_PROJECTOR)]:
         mesh = obj.data
         materials.update(m for m in mesh.materials if m is not None)
+        # A raised sheet is on the slot of the object, not on the mesh (``raised_sheets.py``).
+        materials.update(slot.material for slot in obj.material_slots if slot.material is not None)
         bpy.data.objects.remove(obj)
         if mesh.users == 0:
             bpy.data.meshes.remove(mesh)

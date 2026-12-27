@@ -20,8 +20,9 @@ TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 import starbreaker_addon  # noqa: E402
 from starbreaker_addon.runtime import material_handoff, package_ops, package_settings  # noqa: E402
-from starbreaker_addon.runtime.constants import PROP_DECAL_RECEIVER, PROP_PACKAGE_ROOT  # noqa: E402
+from starbreaker_addon.runtime.constants import PROP_DECAL_PROJECTOR, PROP_DECAL_RECEIVER, PROP_PACKAGE_ROOT  # noqa: E402
 from starbreaker_addon.runtime.importer import graph_emit  # noqa: E402
+from starbreaker_addon.runtime.importer.projected_decal_meshes import remove_decal_geometry  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decal_nodes import ensure_projected_decal_chain_group  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import _decal_material, _retarget  # noqa: E402
 from starbreaker_addon.runtime.importer.shared_groups import merge_double_groups  # noqa: E402
@@ -220,6 +221,19 @@ class SharedReceiverTests(unittest.TestCase):
         group = next(node.node_tree for node in decal.node_tree.nodes if node.label == "Receiver")
         self.assertEqual({node.name: node.outputs[0].default_value for node in group.nodes if node.bl_idname == "ShaderNodeValue"},
                          {"Value.001": 0.25, "Value": 0.75})
+
+    def test_a_material_on_the_object_goes_with_its_decal(self) -> None:
+        """A raised sheet is on the slot of the object, and the mesh has another material."""
+        sheet = self.decals[0].copy()
+        sheet.name = "Sheet"
+        for obj in (self.one, self.two):
+            obj[PROP_DECAL_PROJECTOR] = "one"
+        slot = self.one.material_slots[0]
+        slot.link = "OBJECT"
+        slot.material = sheet
+        remove_decal_geometry(self.root)
+        self.assertEqual([m.name for m in bpy.data.materials if m.get(PROP_DECAL_PROJECTOR)], [])
+        self.assertEqual(groups(), [])
 
     def test_two_receiver_groups_are_not_merged(self) -> None:
         """They can differ only in the value of a socket, which the merge does not compare."""
