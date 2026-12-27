@@ -188,6 +188,9 @@ fn decal_meshes_are_those_of_the_add_on() {
         assert_eq!(bounds, (point(words[5]), point(words[6])), "{}: bounds", words[1]);
         let safe = safe_bounds(&mesh, &matrix, &modifiers).unwrap();
         assert!((0..3).all(|i| safe.0[i] <= bounds.0[i] && safe.1[i] >= bounds.1[i]), "{}: {safe:?} {bounds:?}", words[1]);
+        // With no vertex left, Blender (5.1.2, 5.2.6) gives the box of the mesh with no modifier.
+        let hidden = Receiver::new(mesh.clone(), &face_names, &matrix, &Modifiers { removed: vec![0, 1, 2], ..modifiers.clone() }).unwrap();
+        assert_eq!(hidden.bounds(), safe_bounds(&mesh, &matrix, &Modifiers::default()), "{}: no face left", words[1]);
         while let Some(line) = lines.next_if(|line| line.starts_with("box ")) {
             let words: Vec<&str> = line.split(' ').collect();
             let cut = receiver.cut(&frame(words[1]), &list(words[3]), numbers(words[2], f64::from_le_bytes)[0]).unwrap();

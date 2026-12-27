@@ -27,6 +27,7 @@ pub struct Receiver {
     positions: Vec<V3>,
     corner_normals: Vec<V3>,
     world: Frame,
+    bounds: Option<(P3, P3)>,
 }
 
 /// The decal mesh of one projector on one object, in the space of the object.
@@ -55,13 +56,16 @@ impl Receiver {
     /// a mesh with no authored normals: other modifiers make its normals.
     pub fn new(mesh: Arc<Mesh>, face_names: &[String], matrix: &Mat4, modifiers: &Modifiers) -> Result<Self, String> {
         check_mesh(mesh.arrays.positions.len(), &mesh.arrays.corner_verts, &mesh.arrays.face_offsets)?;
+        let (world, own) = (frame_of(matrix), mesh.clone());
         let Shown { mesh, positions, corner_normals } = modifiers.apply(mesh)?;
-        Ok(Self { positions, corner_normals, world: frame_of(matrix), face_names: face_names.to_vec(), mesh })
+        // `Object.bound_box` is the box of the mesh with no modifier when the modifiers leave no vertex.
+        let bounds = world_bounds(&positions, &world, 0.0).or_else(|| world_bounds(&own.arrays.positions, &world, 0.0));
+        Ok(Self { positions, corner_normals, world, bounds, face_names: face_names.to_vec(), mesh })
     }
 
-    /// The bounds of the object in the world, from the box around it in its own space.
+    /// The bounds of the object in the world, from the box around it in its own space. `None` for a mesh with no vertex.
     pub fn bounds(&self) -> Option<(P3, P3)> {
-        world_bounds(&self.positions, &self.world, 0.0)
+        self.bounds
     }
 
     /// The decal mesh of a projector: the faces in `slots` that reach its box, cut to it and moved
