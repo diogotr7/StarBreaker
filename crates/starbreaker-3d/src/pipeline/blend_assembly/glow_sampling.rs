@@ -315,7 +315,8 @@ mod tests {
         };
         let points = mesh_points(&Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".into()] }, &[0]).unwrap().remove(0);
         assert!(points.0.iter().all(|([u, v], _)| *u < 0.5 || *v < 0.5), "a point is in the notch");
-        assert!((points.0.iter().map(|(_, area)| area).sum::<f64>() - 3.0).abs() < 1e-6);
+        let area = points.0.iter().map(|(_, area)| area).sum::<f64>() / (GRID * GRID) as f64;
+        assert!((area - 3.0).abs() < 1e-6, "{area}");
     }
 
     /// The cases of `test_emission_evenness.py`.
