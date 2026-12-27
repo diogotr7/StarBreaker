@@ -29,7 +29,7 @@ pub(super) fn square(low: f32, high: f32, height: f32) -> Mesh {
     mesh
 }
 
-fn object(id: usize, name: &str, asset: &str, material: BlendMaterialSlot) -> LinkedMeshInstance {
+pub(super) fn object(id: usize, name: &str, asset: &str, material: BlendMaterialSlot) -> LinkedMeshInstance {
     LinkedMeshInstance {
         scene_instance_id: id, name: name.into(), source_object_name: name.into(), mesh_name: name.into(),
         mesh_asset: asset.into(), blend_path: format!("//../../{asset}"), ..instance(vec![material])
@@ -47,7 +47,7 @@ fn scene_on(graph: &str, hull: Value, more: Vec<ExportedFile>) -> Vec<u8> {
     write_scene(&files, &[object(0, "Hull", HULL, slot("hull", 1)), object(1, "Decal", DECAL, slot("relief", 2))], None)
 }
 
-fn solid() -> Value {
+pub(super) fn solid() -> Value {
     let mut hull = record("hull", 1);
     hull["shader_family"] = json!("HardSurface");
     hull
@@ -169,20 +169,23 @@ fn painted_scene(red_hull: Value) -> Vec<u8> {
 
 /// The properties of the decal object, and those of its mesh.
 fn decal_properties(blend: &BlendFile) -> [HashMap<String, Block<'_>>; 2] {
-    let field = |name: &str| layout("IDProperty").offset(name);
     let object = object_named(blend, "Decal");
     let mesh = blend.block(ptr_at(object.data, layout("Object").offset("data"))).unwrap();
-    [object, mesh].map(|block| {
-        let root = blend.block(ptr_at(block.data, starbreaker_blend::ID_PROPERTIES_OFFSET)).unwrap();
-        let named = |property: Block<'_>| {
-            let data = blend.block(ptr_at(property.data, field("data.pointer")))?;
-            Some((starbreaker_blend::reader::cstr(property.data, field("name"), 64).to_string(), data))
-        };
-        blend.list(root.data, field("data.group")).into_iter().filter_map(named).collect()
-    })
+    [object, mesh].map(|block| pointer_properties(blend, &block))
 }
 
-fn numbers(block: &Block) -> Vec<i32> {
+/// The data of each custom property of a datablock that has a block of its own: a text, a list, another datablock.
+pub(super) fn pointer_properties<'a>(blend: &'a BlendFile, of: &Block) -> HashMap<String, Block<'a>> {
+    let field = |name: &str| layout("IDProperty").offset(name);
+    let root = blend.block(ptr_at(of.data, starbreaker_blend::ID_PROPERTIES_OFFSET)).unwrap();
+    let named = |property: Block<'a>| {
+        let data = blend.block(ptr_at(property.data, field("data.pointer")))?;
+        Some((starbreaker_blend::reader::cstr(property.data, field("name"), 64).to_string(), data))
+    };
+    blend.list(root.data, field("data.group")).into_iter().filter_map(named).collect()
+}
+
+pub(super) fn numbers(block: &Block) -> Vec<i32> {
     (0..block.data.len() / 4).map(|place| i32_at(block.data, 4 * place)).collect()
 }
 

@@ -1720,7 +1720,7 @@ pub fn write_decomposed_export_blend(
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
         .collect();
-    let (scene_blend_bytes, scene_materials) = create_scene_blend_and_materials(
+    let (scene_blend_bytes, scene_materials, foreign_meshes) = create_scene_blend_and_materials(
         &scene_package_name,
         &scene_entity_name,
         &scene_mesh_instances,
@@ -1747,7 +1747,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[timing][blend] scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
 
-    let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, &mut manifest_files)?;
+    let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, foreign_meshes.as_ref(), &mut manifest_files)?;
     log::info!("[timing][blend] item_materials: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
     
@@ -4138,10 +4138,11 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
         &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
     );
-    scene.map(|(bytes, _)| bytes)
+    scene.map(|(bytes, ..)| bytes)
 }
 
-/// The bytes of `scene.blend`, and its finished materials.
+/// The bytes of `scene.blend`, its finished materials, and the meshes that the relief decals over other objects
+/// changed. `None`: the add-on does that pass.
 #[allow(clippy::too_many_arguments)]
 fn create_scene_blend_and_materials(
     package_name: &str,
@@ -4159,7 +4160,7 @@ fn create_scene_blend_and_materials(
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
-) -> Result<(Vec<u8>, scene_materials::SceneMaterials), Error> {
+) -> Result<(Vec<u8>, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>), Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
     let mut light_source_names = HashMap::new();
@@ -5584,7 +5585,7 @@ fn create_scene_blend_and_materials(
     write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
     
     // Return uncompressed for now (Phase 2 will handle compression)
-    Ok((out, scene_materials))
+    Ok((out, scene_materials, foreign_meshes))
 }
 
 fn linked_collection_object_data(entries: &[(u64, u64)]) -> Vec<(u64, Vec<u8>)> {

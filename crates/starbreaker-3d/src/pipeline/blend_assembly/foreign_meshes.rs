@@ -8,6 +8,8 @@
 //! linked mesh with the new faces, slots and host values. The added slots belong to the mesh, the others to
 //! the object. In a package with a paint table the mesh points to the one it came from
 //! (`runtime/source_mesh.py`), so that a paint change can start again from there.
+//!
+//! The file of an item of an outfit has the new meshes of its objects too ([`MeshBlocks::add_for_item`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -69,6 +71,29 @@ pub(super) struct ForeignMesh {
     pub(super) mesh: Arc<relief_hosts::Mesh>,
     /// The numbers of the slots that the pass added.
     added_slots: Vec<i32>,
+}
+
+impl ForeignMesh {
+    /// The custom properties of the mesh with this number of slots.
+    fn properties(&self, slots: usize) -> Vec<(String, IdPropValue)> {
+        let mut properties = self.stored.int_properties.clone();
+        if !self.added_slots.is_empty() {
+            for (name, value) in &mut properties {
+                if let (HOST_SLOTS_PROPERTY, IdPropValue::IntArray(hosts)) = (&**name, value) {
+                    // An empty list has no slot of the decal host split.
+                    if !hosts.is_empty() {
+                        hosts.resize(slots, -1);
+                    }
+                }
+            }
+            properties.push((ADDED_SLOTS_PROPERTY.to_string(), IdPropValue::IntArray(self.added_slots.clone())));
+        }
+        properties
+    }
+
+    fn shape(&self) -> (String, IdPropValue) {
+        (SHAPE_PROPERTY.to_string(), IdPropValue::String(mesh_shape(&self.mesh)))
+    }
 }
 
 /// The new meshes of a scene.
@@ -171,7 +196,8 @@ pub(super) struct LinkedMesh {
 /// A new mesh with what it gets in `scene.blend`.
 struct PlacedMesh<'a> {
     mesh: &'a ForeignMesh,
-    linked: LinkedMesh,
+    /// The library of the mesh it came from. 0: the file does not have it.
+    library: u64,
     ptr: u64,
     name: String,
     slots: Vec<u64>,
@@ -197,32 +223,35 @@ impl<'a> MeshBlocks<'a> {
         let mut slots: Vec<u64> =
             new.stored.materials.iter().map(|name| name.as_ref().map_or(0, |name| self.linked_material(ptrs, linked.library, name))).collect();
         slots.extend(materials);
-        let mut properties = new.stored.int_properties.clone();
-        if !new.added_slots.is_empty() {
-            for (name, value) in &mut properties {
-                if let (HOST_SLOTS_PROPERTY, IdPropValue::IntArray(hosts)) = (&**name, value) {
-                    // An empty list has no slot of the decal host split.
-                    if !hosts.is_empty() {
-                        hosts.resize(slots.len(), -1);
-                    }
-                }
-            }
-            properties.push((ADDED_SLOTS_PROPERTY.to_string(), IdPropValue::IntArray(new.added_slots.clone())));
-        }
+        let mut properties = new.properties(slots.len());
         if keep_source {
             properties.push((SOURCE_PROPERTY.to_string(), IdPropValue::LinkedMesh(linked.mesh)));
-            properties.push((SHAPE_PROPERTY.to_string(), IdPropValue::String(mesh_shape(&new.mesh))));
+            properties.push(new.shape());
         }
+        self.place(ptrs, new, linked.library, slots, properties).ptr
+    }
+
+    /// Give `new` its place in the file of an item, which has no link to the mesh it came from; its name there.
+    /// Its own slots are empty: the add-on has their materials, and that mesh, in the scene.
+    pub(super) fn add_for_item(&mut self, ptrs: &mut PtrAlloc, new: &'a ForeignMesh, materials: &[u64]) -> String {
+        let mut slots = vec![0; new.stored.materials.len()];
+        slots.extend(materials);
+        let mut properties = new.properties(slots.len());
+        properties.push(new.shape());
+        self.place(ptrs, new, 0, slots, properties).name.clone()
+    }
+
+    fn place(&mut self, ptrs: &mut PtrAlloc, mesh: &'a ForeignMesh, library: u64, slots: Vec<u64>, properties: Vec<(String, IdPropValue)>) -> &PlacedMesh<'a> {
         let (properties, ptr) = (Properties::new(ptrs, properties), ptrs.alloc());
-        let name = self.free_name(&new.stored.name);
-        self.meshes.push(PlacedMesh { mesh: new, linked, ptr, name, slots, properties });
-        ptr
+        let name = self.free_name(&mesh.stored.name);
+        self.meshes.push(PlacedMesh { mesh, library, ptr, name, slots, properties });
+        self.meshes.last().expect("it was added now")
     }
 
     /// Write the meshes, those from one linked mesh next to each other.
     pub(super) fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc) -> Result<(), Error> {
         let mut order: Vec<&PlacedMesh> = self.meshes.iter().collect();
-        order.sort_by_key(|placed| (placed.linked.library, &placed.mesh.stored.name));
+        order.sort_by_key(|placed| (placed.library, &placed.mesh.stored.name));
         for PlacedMesh { mesh, ptr, name, slots, properties, .. } in order {
             mesh.stored.write(out, ptrs, *ptr, name, &mesh.mesh, slots, properties).map_err(Error::Other)?;
         }

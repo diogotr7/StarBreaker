@@ -20,7 +20,7 @@ use crate::{
     build_mdeformvert_array, build_mdeformweight_array, dna::layout, write_block, write_id_name, write_idprop_blocks, IdPropValue, Properties, PtrAlloc,
     ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3,
     ATTR_TYPE_FLOAT_COLOR, ATTR_TYPE_INT, ATTR_TYPE_INT16_2D, ATTR_TYPE_INT32_2D, IDP_ARRAY, IDP_INT, SDNA_IDX_ATTRIBUTE,
-    SDNA_IDX_ATTRIBUTE_ARRAY, SDNA_IDX_BDEFORMGROUP, SDNA_IDX_MDEFORMVERT,
+    SDNA_IDX_ATTRIBUTE_ARRAY, SDNA_IDX_BDEFORMGROUP, SDNA_IDX_CUSTOM_DATA_LAYER, SDNA_IDX_MDEFORMVERT,
 };
 
 const ATTR_TYPE_BOOL: i16 = 0;
@@ -330,7 +330,8 @@ impl StoredMesh {
         }
         if let Some((groups, of_vertex, verts_ptr, layer_ptr)) = weights {
             let verts: Vec<_> = groups.iter().zip(&of_vertex).map(|(groups, ptr)| (*ptr, groups.len() as u32)).collect();
-            write_block(out, b"DATA", 0, layer_ptr, 1, &build_custom_data_layer_mdeformvert(verts_ptr));
+            // It points at the weights, and a file of its own (`datablock_file`) finds pointers by the struct number.
+            write_block(out, b"DATA", SDNA_IDX_CUSTOM_DATA_LAYER, layer_ptr, 1, &build_custom_data_layer_mdeformvert(verts_ptr));
             write_block(out, b"DATA", SDNA_IDX_MDEFORMVERT, verts_ptr, verts.len() as u32, &build_mdeformvert_array(&verts));
             for (groups, ptr) in groups.iter().zip(of_vertex).filter(|(_, ptr)| *ptr != 0) {
                 write_block(out, b"DATA", 0, ptr, 1, &build_mdeformweight_array(groups));

@@ -20,7 +20,7 @@ const MATERIALS: u32 = 1;
 const ENGINE_GLOW: (&str, u32) = ("engine_glow", 1);
 /// The file has the slider at 0, so no slot shows a glow copy. `shared_glow_root.rs` lists the targets.
 const SHARED_GLOW: (&str, u32) = ("shared_glow", 1);
-const POM_FOREIGN_HOSTS: (&str, u32) = ("pom_foreign_hosts", 1);
+pub(super) const POM_FOREIGN_HOSTS: (&str, u32) = ("pom_foreign_hosts", 1);
 const PROJECTED_DECALS: (&str, u32) = ("projected_decals", 1);
 const RAISED_SHEETS: (&str, u32) = ("raised_sheets", 1);
 const HOLO_VOLUMES: (&str, u32) = ("holo_volumes", 1);

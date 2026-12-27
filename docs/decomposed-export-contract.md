@@ -3797,17 +3797,35 @@ the package has `finished`:
 
 | Field | Meaning |
 |---|---|
-| `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
+| `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, and the meshes of `relief_meshes`, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
 | `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. `null`: the add-on builds the slot |
-| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it |
+| `relief_meshes` | The objects that a relief decal over another object changed (WOR-4058, see below): `{<object>: {mesh, added_slots}}`, by the same names as `material_slots`. `mesh`: the name of its new mesh in `materials_file`. `added_slots`: the material name of each slot after those of `material_slots`; `null` is an empty slot. An object that is not here shows the mesh of `mesh_asset` |
+| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it. Only when `outfit.finished.passes` has no `pom_foreign_hosts` |
 | `skin` | A material of the item scatters light by random walk (it is part of the skin medium). `null`: a slot in `left` can change the answer |
 
-`outfit.finished` is `{schema, palette_scope, palette_scopes}`: the version of
-these fields (1), and the scope that the materials of one palette share, as the
+`outfit.finished` is `{schema, palette_scope, palette_scopes, passes}`: the version of
+these fields (1), the scope that the materials of one palette share, as the
 package root of `scene.blend` has them (`starbreaker_palette_scope`,
-`starbreaker_palette_scope_map`). Without `outfit.finished` (an older exporter,
+`starbreaker_palette_scope_map`), and the passes over the whole outfit that the
+exporter did, as in `starbreaker_ready`. Without `outfit.finished` (an older exporter,
 or a character whose materials the exporter cannot finish) the add-on builds
 each material. The body has no `finished`: it never leaves the scene.
+
+**Relief decals over another object** (WOR-4058). The host of such a decal can be in
+another item (the magazine lies over the rifle), so the result belongs to one outfit.
+With `"pom_foreign_hosts": 1` in `outfit.finished.passes` the exporter did this pass for
+exactly this outfit, and `relief_meshes` has all of its results: the add-on looks for no
+host. When the host goes, comes or moves, the `finished` of the decal's item is another one.
+A new mesh in an item file is the one that `scene.blend` of a new package in that outfit has
+(see "What a relief decal adds"), without what the scene has already:
+
+- its slots for `material_slots` are empty. They get the materials of the mesh of
+  `mesh_asset`, which is also what `starbreaker_source_mesh` must point at. The file does not have that property.
+- `starbreaker_decal_foreign_host_slots` and `starbreaker_source_mesh_shape` are there.
+
+`passes` is without the mark, and each `relief_meshes` is empty, when the add-on must do the pass:
+it builds a relief decal or its host, or a changed mesh is of no item (the body).
+An add-on that does not know the fields does the pass itself, as before.
 
 The materials are planned for the whole character, by the rules of `scene.blend`,
 and against the slots of the mesh files on disk. So a swap gives the files that a

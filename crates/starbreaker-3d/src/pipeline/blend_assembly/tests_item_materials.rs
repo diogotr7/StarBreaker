@@ -1,12 +1,15 @@
 //! Tests of the materials files of an outfit (`item_materials`).
 
 use serde_json::{json, Value};
-use starbreaker_blend::reader::BlendFile;
+use starbreaker_blend::dna::layout;
+use starbreaker_blend::reader::{f32_at, i32_at, ptr_at, BlendFile};
+use starbreaker_blend::MDEFORMVERT_SIZE;
 
 use super::package_files::PackageFiles;
+use super::tests_foreign_meshes::{numbers, object, pointer_properties, solid, square};
 use super::tests_relief_hosts::relief;
 use super::tests_scene_state::{glowing_panel_files, number};
-use super::tests_scene_materials::{finished, instance, package_files, record, slot, GRAPH};
+use super::tests_scene_materials::{file, finished, instance, package_files, record, slot, GRAPH};
 use super::*;
 
 /// The outfit block and the item files of a character that wears `outfit`.
@@ -18,12 +21,12 @@ fn dress(records: Vec<Value>, outfit: Value, instances: &[LinkedMeshInstance]) -
 fn dress_with(mut files: Vec<ExportedFile>, outfit: Value, instances: &[LinkedMeshInstance]) -> (Value, Vec<ExportedFile>) {
     // `controls` has the form of a character with none.
     files[0].bytes = json!({"root_entity": {"palette_id": null, "character": {"outfit": outfit}}}).to_string().into_bytes();
-    let (_, materials) = create_scene_blend_and_materials(
+    let (_, materials, foreign) = create_scene_blend_and_materials(
         "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
         Some(&PackageFiles::new(&files, None, None, None)),
     )
     .unwrap();
-    let items = item_materials::write("Seat", instances, &materials, &mut files).unwrap();
+    let items = item_materials::write("Seat", instances, &materials, foreign.as_ref(), &mut files).unwrap();
     let scene: Value = serde_json::from_slice(&files[0].bytes).unwrap();
     (scene["root_entity"]["character"]["outfit"].clone(), items)
 }
@@ -129,4 +132,85 @@ fn the_file_of_a_piece_does_not_depend_on_the_other_items() {
         &[part("pack", vec![slot("steel", 2)]), vest()],
     );
     assert_eq!(alone["pieces"][0], with_pack["pieces"][0]);
+}
+
+/// The outfit and the item files of a magazine with a relief decal, with or without the rifle under it.
+fn armed(rifle: Option<Value>, magazine_height: f32) -> (Value, Vec<ExportedFile>) {
+    let part = |id, name: &str, slot| LinkedMeshInstance { entity_name: name.to_lowercase(), ..object(id, name, &format!("Data/Objects/{name}.blend"), slot) };
+    let mut files = package_files(GRAPH, rifle.iter().cloned().chain([relief()]).collect());
+    let mut instances = vec![part(1, "Magazine", slot("relief", 2))];
+    let mut meshes = vec![("Magazine", square(0.0, 1.0, magazine_height))];
+    let mut rigid = json!([{"object": "magazine"}]);
+    if rifle.is_some() {
+        instances.insert(0, part(0, "Rifle", slot("hull", 1)));
+        meshes.push(("Rifle", square(-1.0, 2.0, 0.0)));
+        rigid = json!([{"object": "rifle", "loadout": rigid}]);
+    }
+    for (name, mesh) in meshes {
+        let lifted = vec![VertexGroup { name: LIFT.to_string(), vertex_indices: (0..mesh.positions.len()).collect(), weights: HashMap::new() }];
+        files.push(file(&format!("Data/Objects/{name}.blend"), mesh_to_blend(name, &mesh, &None, None, Some(&lifted), &[], &[]).unwrap()));
+    }
+    dress_with(files, json!({"rigid": rigid}), &instances)
+}
+
+/// The decal offset modifier lifts the vertices of this group.
+const LIFT: &str = "starbreaker_decal_offset";
+
+/// WOR-4058: the host of the decal is in another item.
+#[test]
+fn an_item_file_has_the_mesh_that_a_relief_over_another_item_cut() {
+    let (outfit, items) = armed(Some(solid()), 0.0005);
+    assert_eq!(outfit["finished"]["passes"], json!({"pom_foreign_hosts": 1}));
+    let (rifle, magazine) = (&outfit["rigid"][0]["finished"], &outfit["rigid"][0]["loadout"][0]["finished"]);
+    assert_eq!((&rifle["left"], &magazine["left"]), (&json!([]), &json!([])));
+    assert_eq!(rifle["relief_meshes"], json!({}), "nothing lies over another object");
+    assert_eq!(magazine["skin"], json!(false));
+    assert_eq!(magazine["material_slots"], json!({"Magazine": ["seat:relief"]}), "the own slot keeps its material");
+
+    let new = &magazine["relief_meshes"]["Magazine"];
+    let copy = new["added_slots"][0].as_str().unwrap();
+    assert!(new["added_slots"].as_array().unwrap().len() == 1 && copy.starts_with("seat:relief__host_relief_"), "{new}");
+    let bytes = &items.iter().find(|file| magazine["materials_file"] == *file.relative_path).unwrap().bytes;
+    assert_eq!(finished(bytes), ["seat:relief", copy]);
+    let blend = BlendFile::parse(bytes).unwrap();
+    let mesh = blend.ids(b"ME").find(|mesh| mesh.id_name() == new["mesh"]).expect("the new mesh");
+    let follow = |data: &[u8], offset| blend.block(ptr_at(data, offset)).expect("the decal keeps its lift").data;
+    let vertices = follow(follow(mesh.data, layout("Mesh").offset("vdata.layers")), 96);
+    let weights: Vec<_> = vertices.chunks_exact(MDEFORMVERT_SIZE).map(|vertex| follow(vertex, 0)).map(|weight| (i32_at(weight, 0), f32_at(weight, 4))).collect();
+    assert!(!weights.is_empty() && weights.iter().all(|weight| *weight == (0, 1.0)), "{weights:?}");
+    let slots = blend.ptr_array(ptr_at(mesh.data, layout("Mesh").offset("mat")));
+    let slots: Vec<_> = slots.iter().map(|slot| blend.block(*slot).map(|material| material.id_name().to_string())).collect();
+    assert_eq!(slots, [None, Some(copy.to_string())], "the add-on has the materials of the linked mesh");
+    let properties = pointer_properties(&blend, &mesh);
+    assert_eq!(numbers(&properties["starbreaker_decal_foreign_host_slots"]), [1]);
+    assert!(properties.contains_key("starbreaker_source_mesh_shape") && !properties.contains_key("starbreaker_source_mesh"));
+    assert!([b"LI", b"ID"].iter().all(|code| blend.ids(*code).count() == 0), "no link to another file");
+}
+
+/// The add-on takes the materials of a part again when its block is another one.
+#[test]
+fn the_block_of_an_item_changes_when_the_host_of_its_decal_does() {
+    let armed_part = |outfit: &Value| outfit["rigid"][0].get("loadout").map_or(&outfit["rigid"][0], |loadout| &loadout[0])["finished"].clone();
+    let with_rifle = armed_part(&armed(Some(solid()), 0.0005).0);
+    let (outfit, items) = armed(None, 0.0005);
+    let alone = armed_part(&outfit);
+    assert_eq!(outfit["finished"]["passes"], json!({"pom_foreign_hosts": 1}), "the pass looked, and there is no host");
+    assert_eq!((&alone["left"], &alone["relief_meshes"]), (&json!([]), &json!({})));
+    assert_eq!(BlendFile::parse(&items[0].bytes).unwrap().ids(b"ME").count(), 0);
+    assert_ne!(alone, with_rifle);
+    assert_eq!(armed_part(&armed(Some(solid()), 0.0005).0), with_rifle, "the same outfit gives the same file");
+    assert_eq!(armed_part(&armed(Some(solid()), 5.0).0)["relief_meshes"], json!({}), "too far for a host");
+}
+
+/// The body has no file, so its new mesh would be lost.
+#[test]
+fn the_add_on_does_the_pass_when_a_mesh_of_no_item_changed() {
+    let mut files = package_files(GRAPH, vec![solid(), relief()]);
+    for (name, mesh) in [("Rifle", square(-1.0, 2.0, 0.0)), ("Body", square(0.0, 1.0, 0.0005))] {
+        files.push(file(&format!("Data/Objects/{name}.blend"), mesh_to_blend(name, &mesh, &None, None, None, &[], &[]).unwrap()));
+    }
+    let part = |id, name: &str, slot| LinkedMeshInstance { entity_name: name.to_lowercase(), ..object(id, name, &format!("Data/Objects/{name}.blend"), slot) };
+    let instances = [part(0, "Rifle", slot("hull", 1)), part(1, "Body", slot("relief", 2))];
+    let (outfit, _) = dress_with(files, json!({"body": {"object": "body"}, "rigid": [{"object": "rifle"}]}), &instances);
+    assert_eq!(outfit["finished"]["passes"], json!({}));
 }

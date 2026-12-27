@@ -31,6 +31,7 @@ use starbreaker_nodes::{to_python_json, Canvas, Library, Palette};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
+use super::foreign_meshes::{ForeignMesh, MeshBlocks};
 use super::hand_made::{is_excluded_family, HandMade, NO_GRAPH_REASON, REFUSED};
 use super::material_source::{shader, About, CardSource, Translation};
 use super::material_template::{culls_back, is_active, template, Template};
@@ -401,18 +402,29 @@ impl SceneMaterials {
         material.write(out, name, ptr)
     }
 
-    /// The datablocks of these finished materials with all that they use, for a file of their own.
-    pub(super) fn blocks_of(&self, names: &[&str]) -> Result<Vec<u8>, Error> {
+    /// The datablocks of these finished materials with all that they use, for a file of their own. `meshes`: new
+    /// meshes for the same file, each with the materials of its added slots, which are in `names`. Also gives their names.
+    pub(super) fn blocks_of(&self, names: &[&str], meshes: &[(&ForeignMesh, &[Option<String>])]) -> Result<(Vec<u8>, Vec<String>), Error> {
         // The groups and images take their addresses from the plan of the scene, so these are free.
         let mut ptrs = PtrAlloc::new(OWN_FILE_ADDRESSES);
         let materials = || names.iter().map(|name| (*name, &self.materials[*name]));
         let mut out = Vec::new();
+        let mut addresses: HashMap<&str, u64> = HashMap::new();
         for (name, material) in materials() {
-            material.write(&mut out, name, ptrs.alloc())?;
+            let ptr = ptrs.alloc();
+            material.write(&mut out, name, ptr)?;
+            addresses.insert(name, ptr);
         }
+        let mut mesh_blocks = MeshBlocks::default();
+        let mesh_names = meshes.iter().map(|(mesh, added)| {
+            let slots: Vec<u64> = added.iter().map(|name| name.as_ref().map_or(0, |name| addresses[&**name])).collect();
+            mesh_blocks.add_for_item(&mut ptrs, mesh, &slots)
+        });
+        let mesh_names = mesh_names.collect();
+        mesh_blocks.write(&mut out, &mut ptrs)?;
         let library = self.library.write_used_by(&mut out, materials().map(|(_, material)| &material.tree));
         library.map_err(|error| Error::Other(format!("node groups of {names:?}: {error}")))?;
-        Ok(out)
+        Ok((out, mesh_names))
     }
 
     /// The node groups and images of the materials.
