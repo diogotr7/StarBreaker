@@ -392,6 +392,19 @@ class FleetCompareTests(unittest.TestCase):
                 self.assertEqual(ship.state["old_glow"]["found"], found)
                 self.assertNotIn("old_glow", ship.state["compare"])
 
+    def test_the_paint_table_says_why_the_new_way_failed(self) -> None:
+        for new, why in (({}, "not run"), ({"new": {"why": "no memory"}}, "no memory")):
+            with self.subTest(why), tempfile.TemporaryDirectory() as temporary:
+                args = argparse.Namespace(folder=Path(temporary), paint_ships=None, every_paint=True, ships=["A"])
+                ship = fleet_compare.Ship(args, "A")
+                ship.state |= {"paints": {"paint_mtl": {"id": "palette/c", "own_mtl": True}}, "parts": new}
+                ship.store()
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    fleet_compare.every_paint_table(args)
+                rows = [line.strip("| ").split(" | ") for line in output.getvalue().splitlines() if line.startswith("| A ")]
+                self.assertEqual([(row[1], row[3], row[8].rstrip(" |")) for row in rows], [(paint, "?", why) for paint in ("own", "palette/c", "back to own")])
+
     def test_a_room_has_no_paints_and_its_path_is_no_folder(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             args = argparse.Namespace(folder=Path(name), p4k="data", archive_id="1", full_exports=False, paint_ships=None, every_paint=False, made=None)

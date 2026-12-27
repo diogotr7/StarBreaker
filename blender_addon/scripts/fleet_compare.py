@@ -419,12 +419,12 @@ def every_paint_table(args: argparse.Namespace) -> None:
         state = Ship(args, name).state
         new = state["parts"].get("new", {})
         checked, strict, times = new.get("table", {}), new.get("strict") or {}, new.get("seconds", {}).get("steps", {})
-        own = next((row for row in checked.get("paints", {}).values() if row["authored"]), {"images": []})
+        own = next((row for row in checked.get("paints", {}).values() if row["authored"]), None)
         for label, paint in (("own", {"id": "own"}), *(state["paints"] or {}).items(), ("back", {"id": "back to own"})):
             row = checked.get("paints", {}).get(paint["id"], own if label in ("own", "back") else None)
             result = state["compare"].get(label, {})
             kind = "own" if "own_mtl" not in paint else "own .mtl" if paint["own_mtl"] else "colours"
-            cells = [row["slots"], len(row["hidden"]), len(set(row["images"]) - set(own["images"]))] if row else ["not in the table"] * 3
+            cells = [row["slots"], len(row["hidden"]), len(set(row["images"]) - set(own["images"] if own else []))] if row else ["not in the table" if checked else "?"] * 3
             builder = "load" if label == "own" else strict.get("builders", {}).get(label, "none" if label in times and strict else "?")
             verdict = result.get("verdict", state["parts"].get(label, {}).get("why") or new.get("why") or "not run")
             count = f" ({result['differences']})" if result.get("differences") else ""
