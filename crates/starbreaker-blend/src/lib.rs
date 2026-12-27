@@ -9,11 +9,7 @@
 //! from a live Blender 5.1.1 instance and cross-checked against the bundled DNA1
 //! block (`dna1_blender501.bin`).
 
-use std::io::{Read, Write};
-
 use rustc_hash::FxHashMap;
-use structured_zstd::decoding::StreamingDecoder;
-use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 
 pub mod action;
 pub mod armature;
@@ -34,6 +30,7 @@ pub mod relief_hosts;
 pub mod scene_matrices;
 pub mod scene_rays;
 pub mod shape_keys;
+mod compression;
 mod idprop;
 mod light_tree;
 mod light_tree_clip;
@@ -42,6 +39,7 @@ mod light_tree_point;
 mod nodes_modifier;
 mod ui_prefix;
 
+pub use compression::{compress_blend_bytes, decompress_blend_bytes_if_needed};
 pub use idprop::{
     allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks, MaterialPointer, MaterialPointerError, MaterialPointers,
     Properties,
@@ -57,13 +55,6 @@ pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
 /// Blender 5.1.x file magic (17 bytes).
 /// Format: BLENDER (7) + 17 (2) + - (1) + 01 (2) + v (1) + 0501 (4) = 17 bytes
 pub const BLEND_MAGIC: &[u8] = b"BLENDER17-01v0501";
-
-/// Standard zstd compression level for generated `.blend` files.
-///
-/// Blender accepts standard zstd frames regardless of level.  Using zstd's
-/// default level keeps export time practical for large native `.blend` packages;
-/// maximum compression is much slower and only marginally improves package size.
-const BLEND_ZSTD_LEVEL: i32 = 3;
 
 // ── SDNA indices (verified against Blender 5.1.1 DNA1 block) ─────────────────
 pub const SDNA_IDX_ATTRIBUTE: u32 = 75;
@@ -259,42 +250,6 @@ pub fn write_block(
 ) {
     write_block_header(out, code, sdna_idx, old_ptr, data.len() as u32, count);
     out.extend_from_slice(data);
-}
-
-/// Compress raw `.blend` bytes using Blender 5.x Zstandard (Zstd) format.
-///
-/// Blender 5.x requires Zstd compression (not gzip). If compression fails,
-/// returns the original input bytes so callers still get a valid uncompressed
-/// `.blend` payload.
-///
-/// Magic bytes: 0x28 0xB5 0x2F 0xFD (Zstd frame header)
-pub fn compress_blend_bytes(raw_blend: &[u8]) -> Vec<u8> {
-    let mut encoder =
-        StreamingEncoder::new(Vec::new(), CompressionLevel::from_level(BLEND_ZSTD_LEVEL));
-    if encoder.write_all(raw_blend).is_err() {
-        return raw_blend.to_vec();
-    }
-    match encoder.finish() {
-        Ok(compressed) => compressed,
-        Err(_) => raw_blend.to_vec(),
-    }
-}
-
-/// Return uncompressed `.blend` bytes.
-///
-/// Generated StarBreaker `.blend` files are stored as standard Blender 5.x zstd
-/// frames, but tests and some tools may pass raw `.blend` bytes directly.
-pub fn decompress_blend_bytes_if_needed(bytes: &[u8]) -> Result<Vec<u8>, std::io::Error> {
-    const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
-    if bytes.starts_with(BLEND_MAGIC) {
-        return Ok(bytes.to_vec());
-    }
-    if bytes.starts_with(&ZSTD_MAGIC) {
-        let mut out = Vec::new();
-        StreamingDecoder::new(bytes).read_to_end(&mut out)?;
-        return Ok(out);
-    }
-    Ok(bytes.to_vec())
 }
 
 // ── Byte-level field writers ──────────────────────────────────────────────────
@@ -2080,14 +2035,6 @@ fn build_bnode_socket(
     d
 }
 
-/// Compress `.blend` bytes using Blender 5.x Zstandard format (alias of [`compress_blend_bytes`]).
-///
-/// Blender 5.1 uses standard single-frame zstd compression (magic `0x28 0xB5 0x2F 0xFD`).
-/// The earlier "seekable frames" hypothesis was incorrect — Blender saves with standard zstd.
-pub fn compress_blend_bytes_zstd(raw_blend: &[u8]) -> Vec<u8> {
-    compress_blend_bytes(raw_blend)
-}
-
 /// Build a Library block (LI) for linking to an external .blend file.
 ///
 /// Binary layout (1472 bytes total, SDNA #15, Blender 5.1-verified):
@@ -2312,23 +2259,6 @@ mod tests {
         let data = build_file_global(1, 2, 3);
         let fileflags = i32::from_le_bytes(data[48..52].try_into().unwrap());
         assert_eq!(fileflags & G_FILE_COMPRESS, G_FILE_COMPRESS);
-    }
-
-    #[test]
-    fn test_zstd_compression_roundtrip() {
-        use std::io::Read;
-
-        let original = b"Hello, Blender 5.1!";
-        let compressed = compress_blend_bytes_zstd(original);
-        assert!(!compressed.is_empty(), "Compression produced empty result");
-        assert_eq!(&compressed[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
-
-        let mut decoder = StreamingDecoder::new(compressed.as_slice());
-        let mut decompressed = Vec::new();
-        decoder
-            .read_to_end(&mut decompressed)
-            .expect("compressed blend bytes should round-trip");
-        assert_eq!(decompressed, original);
     }
 
     #[test]

@@ -16,8 +16,8 @@ use std::path::PathBuf;
 /// Decompress a Blender 5.x `.blend` file's raw bytes.
 ///
 /// Handles:
-/// - Zstd-compressed (magic `0x28 0xB5 0x2F 0xFD`): standard format used by Blender 5.x
-///   and our Rust writer.
+/// - Zstd-compressed (magic `0x28 0xB5 0x2F 0xFD`): the format of Blender 5.x and of our Rust
+///   writer, many frames and then a seek table.
 /// - Uncompressed (magic `BLENDER`): for test files that skip compression.
 ///
 /// Returns the decompressed bytes, or an error string.
@@ -563,6 +563,17 @@ pub fn format_struct_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Blender and our exporter write one zstd frame per MiB, then a skippable frame with the
+    /// seek table. All frames must be read, not only the first.
+    #[test]
+    fn a_blend_of_more_than_one_frame_is_read_to_its_end() {
+        use structured_zstd::encoding::{CompressionLevel, compress_slice_to_vec};
+        let pack = |raw: &[u8]| compress_slice_to_vec(raw, CompressionLevel::Default);
+        let table = [&0x184D_2A5Eu32.to_le_bytes()[..], &4u32.to_le_bytes(), b"skip"].concat();
+        let file = [pack(b"BLENDER17-01v0501"), pack(b" second frame"), table].concat();
+        assert_eq!(decompress_blend(&file).unwrap(), b"BLENDER17-01v0501 second frame");
+    }
 
     #[test]
     fn parse_field_name_pointer() {

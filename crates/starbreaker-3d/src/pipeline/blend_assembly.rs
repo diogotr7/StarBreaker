@@ -1766,7 +1766,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
     log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
     
-    // Compress scene.blend with standard Zstd (Blender 5.1 native format)
+    // Zstd frames with a seek table, as Blender saves
     let compressed_scene = starbreaker_blend::compress_blend_bytes(&scene_blend_bytes);
     log::info!("[blend-debug] Compressed scene size: {} bytes", compressed_scene.len());
     log::info!("[blend-debug] First 20 bytes of compressed: {:?}", &compressed_scene[..20.min(compressed_scene.len())]);
@@ -2929,7 +2929,7 @@ fn build_native_blend_asset(
             vertex_count: 0, // the file has no mesh object
         });
     }
-    // Compress for storage (matching Blender 5.x standard zstd format)
+    // Zstd frames with a seek table, as Blender saves
     let compressed = starbreaker_blend::compress_blend_bytes(&blend_bytes);
 
     Ok(BuiltBlendAsset {
