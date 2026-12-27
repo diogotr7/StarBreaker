@@ -155,9 +155,10 @@ use super::values::ParamDefaults;
 /// the add-on edits (`SubMaterial::editable`) is the material's own image
 /// input, not an engine texture, WOR-1671; 44: the specular words of a metal
 /// layer have the layer's tint, WOR-2860; 45: the detail tiling of a layer
-/// has the layer's own tiling, WOR-2861) gets a new number, so that old
+/// has the layer's own tiling, WOR-2861; 46: the wind parameters stay at
+/// rest in the vertex stage, `still_uniforms` of the table, WOR-4054) gets a new number, so that old
 /// index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 45;
+pub(crate) const SELECT_VERSION: u32 = 46;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 

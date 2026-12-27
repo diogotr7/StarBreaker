@@ -779,6 +779,13 @@ pub struct Table {
     /// "assumed".
     #[serde(default)]
     pub dither_textures: BTreeMap<String, String>,
+    /// Prefix of material leaves that only bend the mesh in the vertex stage
+    /// (wind), to why the vertex stage has them at the probe's rest value: the
+    /// export writes the mesh unbent, so the inputs of the pixel shader are
+    /// those of the unbent mesh ([`TableBinding::vertex_value`]). The note
+    /// starts with "assumed".
+    #[serde(default)]
+    pub still_uniforms: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
@@ -1018,6 +1025,11 @@ impl Table {
         for (texture, note) in &table.dither_textures {
             if !note.starts_with("assumed") {
                 return Err(format!("{texture}: the note of a dither texture starts with \"assumed\""));
+            }
+        }
+        for (prefix, note) in &table.still_uniforms {
+            if !note.starts_with("assumed") || !prefix.starts_with(table.material_block.as_str()) || *prefix == table.material_block {
+                return Err(format!("{prefix}: a still uniform is a named part of the material block with a note that starts with \"assumed\""));
             }
         }
         for (member, name) in &table.vertex_instance {
@@ -1649,6 +1661,14 @@ impl<'a> TableBinding<'a> {
         self.table.instance_floats.get(key).copied()
     }
 
+    /// The value of a uniform in the vertex stage: [`Binding::value`], but
+    /// nothing (the probe's value) for a leaf that bends a mesh which the
+    /// export writes unbent (`still_uniforms`).
+    pub fn vertex_value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        let still = self.table.still_uniforms.keys().any(|prefix| leaf.starts_with(prefix.as_str()));
+        if still { None } else { self.value(kind, leaf) }
+    }
+
     /// The pixel inputs whose binding does not hold for this material, each
     /// with the reason (WOR-975). `assumed`: for each pixel input scalar, the
     /// uniforms whose probe value its name assumes ([`crate::vertex::assumed`]).
@@ -1666,7 +1686,7 @@ impl<'a> TableBinding<'a> {
                 Kind::I | Kind::B => (bits as i32).to_string(),
             };
             let failure = assumptions.iter().find_map(|a| {
-                let material = match self.value(a.kind, &a.leaf) {
+                let material = match self.vertex_value(a.kind, &a.leaf) {
                     Some(bits) if a.kind == Kind::F && f32::from_bits(bits) == f32::from_bits(a.bits) => return None,
                     Some(bits) if a.kind != Kind::F && bits == a.bits => return None,
                     Some(bits) => show(a.kind, bits),

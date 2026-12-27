@@ -1732,6 +1732,37 @@ fn a_binding_that_assumes_a_probe_uniform_holds_only_for_a_material_with_that_va
     assert!(failures["in.UV.w"].contains("MAT.PosScale = 0; the material has 1"), "{}", failures["in.UV.w"]);
 }
 
+/// A material parameter that only bends the mesh in the vertex stage (wind)
+/// keeps the probe's value there, as the export writes the mesh unbent
+/// (WOR-4054). Another parameter that differs still fails, and the pixel
+/// stage still reads the material's value.
+#[test]
+fn a_still_uniform_keeps_the_probe_value_in_the_vertex_stage_only() {
+    use starbreaker_shadergraph::vertex::Assumption;
+    let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    json["still_uniforms"] = serde_json::json!({"MAT.Wind_": "assumed: the mesh is not bent"});
+    let table = Table::parse(&json.to_string()).unwrap();
+    let mut m = material();
+    m.params.insert("Wind_Noise".to_owned(), vec![0.3]);
+    m.params.insert("Falloff".to_owned(), vec![0.5]);
+    let assume = |leaf: &str| Assumption { leaf: leaf.to_owned(), kind: Kind::F, bits: 0 };
+    let assumed = BTreeMap::from([
+        ("in.P.x".to_owned(), vec![assume("MAT.Wind_Noise")]),
+        ("in.P.y".to_owned(), vec![assume("MAT.Wind_Noise"), assume("MAT.Falloff")]),
+    ]);
+    let binding = TableBinding::new(&table, &m);
+    let failures = binding.assumption_failures(&assumed);
+    assert_eq!(failures.keys().collect::<Vec<_>>(), ["in.P.y"]);
+    assert!(failures["in.P.y"].contains("MAT.Falloff = 0; the material has 0.5"), "{}", failures["in.P.y"]);
+    assert_eq!(binding.vertex_value(Kind::F, "MAT.Wind_Noise"), None);
+    assert_eq!(binding.value(Kind::F, "MAT.Wind_Noise"), Some(0.3f32.to_bits()));
+
+    for (prefix, note) in [("MAT.Wind_", "no wind"), ("MAT.", "assumed: all"), ("CAM.Wind_", "assumed: not the material")] {
+        json["still_uniforms"] = serde_json::json!({prefix: note});
+        assert!(Table::parse(&json.to_string()).is_err(), "{prefix} {note}");
+    }
+}
+
 #[test]
 fn texture_matrix_rules_bind_every_cell_and_require_a_value() {
     let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();

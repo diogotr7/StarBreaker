@@ -667,7 +667,7 @@ impl Shared {
         if failures.is_empty() {
             return (mesh, failures);
         }
-        let uniform = |kind: Kind, leaf: &str| binding.value(kind, leaf);
+        let uniform = |kind: Kind, leaf: &str| binding.vertex_value(kind, leaf);
         // A texture matrix cell that the material moves with time stays a
         // symbol of the affine UV proof (WOR-1111).
         let moving = |leaf: &str| binding.moving(leaf).is_some();

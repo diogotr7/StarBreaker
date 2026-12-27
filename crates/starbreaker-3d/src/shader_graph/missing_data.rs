@@ -243,9 +243,9 @@ impl MissingCause {
             return Some(Self::RandomValue);
         }
         // The vertex stage derives the value from mesh and view inputs for
-        // each vertex. That includes wind (WOR-1111): the vertex is bent with
-        // the time and the world's wind (`g_WindParams`, run-time state), so
-        // a live time input alone does not give it.
+        // each vertex: Illum `OpacityViewFalloff` moves the alpha test with
+        // the view angle. Not wind: the table keeps its parameters at rest
+        // (`still_uniforms`, WOR-4054).
         if reason.starts_with("the vertex stage binds the pixel input ") && reason.ends_with("which has no binding") {
             return Some(Self::PerVertexValue);
         }

@@ -1058,6 +1058,10 @@ has no other writer. `source.translator_version` is `tidy-27` (WOR-3875: a zero 
   - a texture that the shader reads with a texel fetch as a noise value for
     each pixel (`dither_textures`): the read is the `view` input
     `view_dither`, a random number from 0 to 1;
+  - a material parameter that only bends the mesh in the vertex stage
+    (`still_uniforms`, by prefix; Illum and Vegetation `Wind_`): the vertex stage has it at
+    rest, as the export writes the mesh unbent. The pixel stage still reads
+    the material's value;
   - a texture of the view that is one colour in each graph
     (`view_textures`). For `GlassPBR`, the fog volume of the scene
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is

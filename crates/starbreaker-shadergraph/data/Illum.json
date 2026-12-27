@@ -82,6 +82,9 @@
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON.", "ScatteringQueryResults."],
+  "still_uniforms": {
+    "PER_MATERIAL.Wind_": "assumed: the export writes the mesh unbent, with no wind. The vertex stage (WIND_BENDING_MAIN, WIND_BENDING_DETAIL) moves a vertex by millimetres with these parameters even when g_WindParams and g_Time are 0, so with the material's values the position of the pixel input is not that of the exported mesh (WOR-4054)."
+  },
   "layer_words": {},
   "palette": {
     "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
