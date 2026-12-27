@@ -113,6 +113,7 @@ fn extract(
     if combined && !matches!(format, DcbFormat::Unp4k) {
         return Err(CliError::InvalidInput("--combined writes unforge's combined document: it needs --format unp4k".into()));
     }
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let (_p4k, dcb_bytes, dcb_stem) = load_dcb(p4k_path.as_deref(), dcb_path.as_deref())?;
     let db = Database::from_bytes(&dcb_bytes)?;
 
@@ -122,8 +123,6 @@ fn extract(
         DcbFormat::Json => "json",
         DcbFormat::Xml | DcbFormat::Unp4k => "xml",
     };
-
-    let glob = filter.as_deref().map(PathGlob::new);
 
     // By default only export main records (matching C#'s behavior), using the
     // file path from the DataCore as the output directory structure. With
@@ -223,6 +222,7 @@ fn query(
     path: String,
     filter: Option<String>,
 ) -> Result<()> {
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let (_p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), dcb_path.as_deref())?;
     let db = Database::from_bytes(&dcb_bytes)?;
 
@@ -235,7 +235,6 @@ fn query(
         return Err(CliError::NotFound(format!("unknown record type: {type_name}")));
     }
 
-    let glob = filter.as_deref().map(PathGlob::new);
     // Collect matching records.
     let records: Vec<_> = db
         .records_by_type_name(type_name)

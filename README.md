@@ -48,8 +48,9 @@ starbreaker p4k list --filter '**/*.mtl'
 starbreaker p4k extract -o ./out --filter '**/AEGS/Gladius/**'
 ```
 
-In path filters, `*` stays within one component and `**` traverses directories. Both slash styles work.
-For example, `**/*_normal.dds` matches a texture even under folders whose names contain underscores.
+In path filters, `*` stays within one component and a standalone `**` traverses directories. Both slash styles work.
+For example, `**/*_x` matches `a_b/c_x`. Brace groups that span directories can generate up to 32 path alternatives
+when used with a standalone `**`. Split a larger filter into smaller ones.
 
 #### Filtering
 

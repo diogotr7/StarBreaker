@@ -172,6 +172,7 @@ fn extract(
     max_threads: Option<usize>,
     conv: ConvertFlags,
 ) -> Result<()> {
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let p4k = load_p4k(p4k_path.as_deref())?;
     let p4k_file_path = p4k.path().to_path_buf();
 
@@ -179,7 +180,6 @@ fn extract(
         .as_deref()
         .map(regex::Regex::new)
         .transpose()?;
-    let glob = filter.as_deref().map(PathGlob::new);
 
     let has_filter = filter.is_some() || re.is_some();
 
@@ -473,12 +473,12 @@ fn list(
     filter: Option<String>,
     regex_pattern: Option<String>,
 ) -> Result<()> {
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let p4k = load_p4k(p4k_path.as_deref())?;
     let re = regex_pattern
         .as_deref()
         .map(regex::Regex::new)
         .transpose()?;
-    let glob = filter.as_deref().map(PathGlob::new);
 
     let has_filter = filter.is_some() || re.is_some();
     let mut count = 0u64;

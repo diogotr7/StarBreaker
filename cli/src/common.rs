@@ -178,7 +178,7 @@ mod tests {
     use super::*;
 
     fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Regex>) -> bool {
-        let glob = filter.map(crate::path_glob::PathGlob::new);
+        let glob = filter.map(crate::path_glob::PathGlob::new).transpose().unwrap();
         super::matches_filter(name, glob.as_ref(), regex)
     }
 
@@ -222,6 +222,36 @@ mod tests {
         ] {
             assert!(!matches_filter(name, Some(pattern), None), "{pattern}");
         }
+    }
+
+    #[test]
+    fn path_filters_keep_legacy_matches() {
+        let cases = [
+            ("**.xml", "map.xml"),
+            ("Data/**.dds", "Data/paint.dds"),
+            ("**aurora**", "aurora/parts/detail/mesh.cgf"),
+            ("Data/part**", "Data/parts/deep/paint.dds"),
+            ("**/*.xml", "Data/levels/one/map.xml"),
+            ("Data/{levels,assets/current}/**", "Data/assets/current/detail.dds"),
+            ("Data/[a-z]/**", "Data/a/one/map.xml"),
+            ("!**/*.xml", "Data/levels/one/map.dds"),
+        ];
+        let lost: Vec<_> = cases
+            .into_iter()
+            .filter(|(pattern, name)| {
+                assert!(glob_match::glob_match(pattern, name), "{pattern:?} on {name:?}");
+                !matches_filter(name, Some(pattern), None)
+            })
+            .collect();
+        assert!(lost.is_empty(), "legacy matches lost: {lost:?}");
+    }
+
+    #[test]
+    fn recursive_filter_recovers_a_missed_path() {
+        let pattern = "**/*_x";
+        let name = "a_b/c_x";
+        assert!(!glob_match::glob_match(pattern, name));
+        assert!(matches_filter(name, Some(pattern), None));
     }
 
 
