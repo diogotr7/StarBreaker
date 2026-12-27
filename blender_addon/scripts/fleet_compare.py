@@ -137,12 +137,18 @@ def with_palette_names(fresh: dict, pairs: set[tuple[str, str]]) -> dict:
     return json.loads(text)
 
 
+HULL = -1  # its ``starbreaker_scene_child``: ``paints.json`` has no number for it, and each paint changes it
+
+
 def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict], int]:
     """The differences between a fresh export with a paint and a change to that paint, and how many are on objects that the
-    paint does not name: these keep the look of the export after a change (the owner's ruling, WOR-3930)."""
+    paint does not name: these keep the look of the export after a change (the owner's ruling, WOR-3930). That holds for a
+    part in no row and for the interior: an object of the package with no number. An object that a pass made is compared."""
+    named = named | {HULL}
     before, after = (snapshot["content"]["objects"] for snapshot in (fresh, changed))
     children = {name: obj["custom"].get("starbreaker_scene_child") for name, obj in after.items()}
-    kept = {name for name, child in children.items() if child is not None and child not in named}
+    kept = {name for name, child in children.items()
+            if child not in named and (child is not None or "starbreaker_instance_json" in after[name]["custom"])}
     pairs = {tuple(objects[name]["custom"].get("starbreaker_palette_id") for objects in (before, after)) for name, child in children.items() if child in named and name in before}
     rows = Comparison(with_palette_names(look(fresh), {pair for pair in pairs if all(pair)}), look(changed)).rows
     ours = [row for row in rows if row["where"].split("/")[1] not in kept]

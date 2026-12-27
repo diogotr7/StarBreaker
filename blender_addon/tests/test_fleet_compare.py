@@ -56,13 +56,13 @@ else:
 
 
 def snapshot(colour: float, material: str, palette: str) -> dict:
-    """A hull and part 1, which the paint names, and part 3, which it does not name."""
+    """The hull, part 1, which the paint names, part 3, which it does not name, and an object of the interior."""
     ref = f"@Material:{colour}{material}{palette}"  # a reference is a digest of the content
 
     def obj(child):
-        custom = {"starbreaker_palette_id": palette} | ({} if child is None else {"starbreaker_scene_child": child})
+        custom = {"starbreaker_palette_id": palette, "starbreaker_instance_json": "{}"} | ({} if child is None else {"starbreaker_scene_child": child})
         return {"type": "MESH", "data": None, "modifiers": [], "settings": {}, "custom": custom, "slots": [{"material": ref}]}
-    return {"blend": "/x/Packages/Ship/scene.blend", "content": {"objects": {"hull": obj(None), "wing": obj(1), "seat": obj(3)}},
+    return {"blend": "/x/Packages/Ship/scene.blend", "content": {"objects": {"hull": obj(-1), "wing": obj(1), "seat": obj(3), "bed": obj(None)}},
             "table": {ref: {"name": material, "custom": {"palette": palette}, "tree": {"colour": colour}}}}
 
 
@@ -85,12 +85,19 @@ class FleetCompareTests(unittest.TestCase):
         fresh = snapshot(0.1, "Paint", "palette/a")
         self.assertEqual(paint_rows(fresh, snapshot(0.1, "Paint of the table", "palette/b"), {1}), ([], 0))
         rows, kept = paint_rows(fresh, snapshot(0.2, "Paint", "palette/a"), {1})
-        self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["hull", "wing"], 1))
+        self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["hull", "wing"], 2))
+
+    def test_a_paint_compares_what_a_pass_made_and_not_the_interior(self) -> None:
+        fresh, changed = snapshot(0.1, "Paint", "palette/a"), snapshot(0.2, "Paint", "palette/a")
+        for row in (fresh, changed):  # a projected decal: no object of the package, so it can be on the hull
+            row["content"]["objects"]["decal"] = {**row["content"]["objects"]["bed"], "custom": {}}
+        rows, kept = paint_rows(fresh, changed, {1})
+        self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["decal", "hull", "wing"], 2))
 
     def test_a_paint_has_another_palette_name_on_the_ship_than_in_the_table(self) -> None:
         def named(colour: float, palette: str, seat: str) -> dict:
             row = snapshot(colour, "Paint", palette)
-            for part in ("hull", "seat"):  # no number, and a part that the paint does not name
+            for part in ("bed", "seat"):  # the interior, and a part that the paint does not name
                 row["content"]["objects"][part]["custom"]["starbreaker_palette_id"] = seat
             tree, = (block["tree"] for block in row["table"].values())
             tree["links"] = {f"PALETTE_<palette {palette}> [Color]": [f"PALETTE_<palette {palette}> [UV]"]}
