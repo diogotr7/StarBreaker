@@ -255,6 +255,9 @@ class Ship:
                 "entity": f"EntityClassDefinition.{self.name}", "archive_build_id": self.args.archive_id, "aliases": [],
                 "additions": [{"port": PAINT_PORT, "class": paint, "evidence": "fleet_compare.py: the test paint is on the ship"}]}))
             command += ["--loadout-aliases", aliases]
+            # The exporter does not take a paint for a port that the ship itself fills (300i). A test build that does can stand beside it.
+            replaces = self.args.folder / "bin" / f"starbreaker-{commit}-replaces-paint"
+            command[0] = replaces if replaces.is_file() else command[0]
         # ``own`` is the first export. An export that shares files names them as they are on the disk, and takes another picture for
         # some lights, so ``new`` is a full one too: the two ways of the ship are made in the same way.
         if base and label != "new" and not self.args.full_exports:

@@ -368,6 +368,14 @@ class FleetCompareTests(unittest.TestCase):
             self.assertEqual([picture.stat().st_mtime_ns for picture in pictures], times, "the ready exports stay as they are")
             state = json.loads((folder / "ships" / "C" / "state.json").read_text())
             self.assertEqual({row["verdict"] for row in state["compare"].values()}, {"SAME"})
+            replaces = exporter.with_name(f"{exporter.name}-replaces-paint")
+            replaces.write_text(EXPORTER.format(python=sys.executable, folder=folder).replace("print(words[3]", 'print("replaces", words[3]'))
+            replaces.chmod(0o755)
+            (folder / "ran").unlink()
+            fleet_compare.main([*command, "--ships", "D"])
+            self.assertEqual([line.split(" ")[:3] for line in (folder / "ran").read_text().splitlines()],
+                             [["D", "own", "True"], ["replaces", "D", "paint_mtl"], ["replaces", "D", "paint_colours"], ["D", "new", "False"]],
+                             "only a paint is exported with the build that replaces the paint of the ship")
 
     def test_every_paint_is_in_the_proof_or_named(self) -> None:
         more = [*VARIANTS, {"palette_id": "palette/d", "subgeometry_tag": "Paint_D"}, {"palette_id": "palette/e", "subgeometry_tag": None}]
