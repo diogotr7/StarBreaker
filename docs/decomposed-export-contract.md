@@ -823,7 +823,8 @@ changes nothing on an object whose slots are all finished:
   same slots share one. The slots and the faces are those of the paint of the export: the add-on sets both modifiers
   again at a paint change.
 - **`starbreaker_palette_id`** is the palette that the object wears: its own one or that of its material file, else the
-  one of the ship, else the record for "no palette". The anchor of the object has only its own one.
+  one of the ship, else the record for "no palette". The anchor of the object has only its own one, and so has an
+  object with no material slot (a mesh with no faces).
 - **`starbreaker_ui_default_state_is_off`** (`true`) is on an object whose own UI binding has `default_state_is_off`.
   An object whose UI only a child of the scene with the same mesh has gets this mark from the add-on.
 

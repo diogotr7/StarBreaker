@@ -4220,8 +4220,9 @@ fn create_scene_blend_and_materials(
         material_block(&mut ptrs, &mut scene_material_order, name);
     }
     // The palette that the object wears: its own one, or else that of its material file or of the ship.
+    // One with no slot has only its own: the add-on builds nothing on it (`_object_needs_material_refresh`).
     let object_palettes: HashMap<usize, String> =
-        scene_materials.slots().looks.iter().filter_map(|(idx, (sidecar, palette))| sidecar.as_ref().and(palette.clone()).map(|palette| (*idx, palette))).collect();
+        scene_materials.slots().looks.iter().filter(|(idx, _)| !mesh_instances_input[**idx].material_slots.is_empty()).filter_map(|(idx, (sidecar, palette))| sidecar.as_ref().and(palette.clone()).map(|palette| (*idx, palette))).collect();
     let mesh_object_properties = |idx: usize| {
         let instance = &mesh_instances_input[idx];
         let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);

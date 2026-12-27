@@ -8,6 +8,7 @@ use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, BlendFile};
 
 use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
+use super::tests_paint_table::Properties;
 use super::tests_scene_state::every_pass;
 use super::*;
 
@@ -353,6 +354,27 @@ fn objects_with_different_palettes_get_different_materials() {
     let second = format!("seat:leather#{:02x}{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2], digest[3]);
     assert_eq!(finished(&bytes), ["seat:leather", &second]);
     assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:leather"], [&*second]]);
+}
+
+/// The add-on names the palette of an object when it builds its slots. It skips a mesh with none, which then
+/// has only what `scene.json` names, also when the package has no such palette (WOR-4164).
+#[test]
+fn an_object_with_no_slot_wears_only_the_palette_of_its_own() {
+    let object = |name: &str, slots: Vec<BlendMaterialSlot>, palette: Option<&str>| {
+        LinkedMeshInstance { name: name.into(), palette_id: palette.map(str::to_string), ..instance(slots) }
+    };
+    let leather = || vec![slot("leather", 1)];
+    let objects = [
+        object("Chair", leather(), None),
+        object("Unknown", leather(), Some("palette/unknown")),
+        object("Helper", vec![], None),
+        object("Unknown helper", vec![], Some("palette/unknown")),
+    ];
+    let bytes = scene_blend(vec![record("leather", 1)], &objects);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let palettes = objects.each_ref().map(|object| Properties { blend: &blend }.text(&object.name, "starbreaker_palette_id"));
+    let [neutral, unknown] = ["palette/neutral", "palette/unknown"].map(|palette| Some(palette.to_string()));
+    assert_eq!(palettes, [neutral.clone(), neutral, None, unknown]);
 }
 
 /// The add-on reads the picture from `|ui:` in the identity, and the slots of one picture share a material.
