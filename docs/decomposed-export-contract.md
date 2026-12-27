@@ -479,7 +479,11 @@ assets (`decomposed_physics.rs`):
   `null` stands for an absent struct or field.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
-- `children[]`: one scene instance per attached child entity (below)
+- `children[]`: one scene instance per attached child entity (below).
+  For a referenced item's manual loadout, the enclosing entry's nested
+  `loadout.entries` takes precedence over the class default on each authored
+  `itemPortName`, including ports explicitly left empty. The class defaults
+  fill the remaining ports.
 - `interiors[]`: interior containers (below)
 - `assembly_kind` and `weapon_assembly`, only for FPS weapon packages
   (`assembly_kind = "fps_weapon"`)
