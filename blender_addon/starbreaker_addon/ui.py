@@ -1616,7 +1616,9 @@ class STARBREAKER_PT_tools(Panel):
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
         tuning.label(text="Layered Wear")
-        tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
+        wear = tuning.row()
+        wear.enabled = not is_old_export(package_root)
+        wear.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         if decal_offset_control_enabled(package_root):
             tuning.label(text="Decal Offset")
             for prop_name, text in ((PROP_DECAL_OFFSET_EXTERNAL, "Exterior"), (PROP_DECAL_OFFSET_INTERNAL, "Interior")):

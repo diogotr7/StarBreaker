@@ -397,7 +397,7 @@ class TwoShipsTests(TwoShips):
         for name in ("package_root", "scene_path", "export_root", "package_name"):
             root[f"starbreaker_{name}"] = self.root[f"starbreaker_{name}"]
         if ready:
-            root["starbreaker_ready"] = json.dumps({"schema": 1, "materials": 1, "passes": {}})
+            root["starbreaker_ready"] = json.dumps({"schema": 1, "material_version": 1, "materials": 1, "passes": {}})
         return root
 
     def built_wear(self, root) -> float:
