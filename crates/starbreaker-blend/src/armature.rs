@@ -277,7 +277,7 @@ impl ArmatureData {
     }
 
     /// Write the `AR` block and its `Bone` blocks.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_block(out, b"AR\0\0", SDNA_IDX_ARMATURE, self.armature_ptr, 1, &self.armature);
         for (ptr, data) in &self.bones {
             write_block(out, b"DATA", SDNA_IDX_BONE, *ptr, 1, data);

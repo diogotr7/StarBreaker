@@ -190,7 +190,7 @@ fn allocate_cycles_scene_props(ptrs: &mut PtrAlloc, more: &[(&str, i32)]) -> Cyc
     }
 }
 
-fn write_cycles_scene_props(out: &mut Vec<u8>, props: &CyclesSceneProps) {
+fn write_cycles_scene_props(out: &mut dyn starbreaker_blend::BlendSink, props: &CyclesSceneProps) {
     write_block(out, b"DATA", SDNA_IDX_IDPROPERTY, props.root_ptr, 1, &props.root);
     write_block(
         out,
@@ -1748,7 +1748,8 @@ pub fn write_decomposed_export_blend(
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
         .collect();
-    let (scene_blend_bytes, scene_materials, foreign_meshes, raised_sheets) = create_scene_blend_and_materials(
+    let (scene_writer, scene_materials, foreign_meshes, raised_sheets) = create_scene_blend_and_materials(
+        starbreaker_blend::PackedBlendWriter::default(),
         &scene_package_name,
         &scene_entity_name,
         &scene_mesh_instances,
@@ -1765,11 +1766,8 @@ pub fn write_decomposed_export_blend(
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
         ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref())),
     )?;
-    log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
-    log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
-    
-    // Zstd frames with a seek table, as Blender saves
-    let compressed_scene = starbreaker_blend::compress_blend_bytes(&scene_blend_bytes);
+    log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_writer.raw_len());
+    let compressed_scene = scene_writer.finish();
     log::info!("[blend-debug] Compressed scene size: {} bytes", compressed_scene.len());
     log::info!("[blend-debug] First 20 bytes of compressed: {:?}", &compressed_scene[..20.min(compressed_scene.len())]);
     log_phase(format_args!("scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32()));
@@ -4187,16 +4185,18 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     package_files: Option<&package_files::PackageFiles<'_>>,
 ) -> Result<Vec<u8>, Error> {
     let scene = create_scene_blend_and_materials(
+        Vec::new(),
         package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
         &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
     );
     scene.map(|(bytes, ..)| bytes)
 }
 
-/// The bytes of `scene.blend`, its finished materials, the meshes that the relief decals over other objects
-/// changed, and the raised sheets. `None`: that pass is not finished.
+/// Writes `scene.blend` to the supplied sink and returns it with the finished materials, the meshes
+/// that the relief decals over other objects changed, and the raised sheets. `None`: that pass is not finished.
 #[allow(clippy::too_many_arguments)]
-fn create_scene_blend_and_materials(
+fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
+    mut out: S,
     package_name: &str,
     root_entity_name: &str,
     mesh_instances_input: &[LinkedMeshInstance],
@@ -4212,7 +4212,7 @@ fn create_scene_blend_and_materials(
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
-) -> Result<(Vec<u8>, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>, Option<raised_sheets::RaisedSheets>), Error> {
+) -> Result<(S, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>, Option<raised_sheets::RaisedSheets>), Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
     let mut light_source_names = HashMap::new();
@@ -5487,7 +5487,6 @@ fn create_scene_blend_and_materials(
     }
     
     // Assemble .blend file
-    let mut out: Vec<u8> = Vec::with_capacity(1024 * 1024);
     out.extend_from_slice(BLEND_MAGIC);
     
     let file_global = build_file_global(STARTUP_UI_SCREEN_PTR, scene_ptr, view_layer_ptr);
@@ -5638,7 +5637,6 @@ fn create_scene_blend_and_materials(
     write_block(&mut out, b"DNA1", SDNA_IDX_DNA1, 0x01, 1, DNA1_BYTES);
     write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
     
-    // Return uncompressed for now (Phase 2 will handle compression)
     Ok((out, scene_materials, foreign_meshes, raised_sheets))
 }
 

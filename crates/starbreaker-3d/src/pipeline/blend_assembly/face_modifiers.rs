@@ -83,7 +83,7 @@ impl FaceModifiers {
     }
 
     /// The node groups of the modifiers.
-    pub(super) fn write_groups(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_groups(&self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), Error> {
         let mut groups = self.nodraw_faces.0.values().chain(self.glass_panes.0.values());
         groups.try_for_each(|group| group.write(out)).map_err(|error| Error::Other(format!("face modifiers of scene.blend: {error}")))
     }

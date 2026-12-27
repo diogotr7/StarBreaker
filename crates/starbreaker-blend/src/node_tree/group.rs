@@ -149,7 +149,7 @@ impl NodeGroup {
     }
 
     /// Write the group as an ID block of its own, not between another ID and its data.
-    pub fn write(&self, out: &mut Vec<u8>) -> Result<(), NodeTreeError> {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) -> Result<(), NodeTreeError> {
         check_text("group name", &self.name, ID_NAME_BYTES)?;
         let mut item_ptrs = Vec::new();
         let mut next_uid = 0;
@@ -185,7 +185,7 @@ impl NodeGroup {
 }
 
 impl InterfaceSocket {
-    fn write(&self, out: &mut Vec<u8>, side: i32) {
+    fn write(&self, out: &mut dyn crate::BlendSink, side: i32) {
         let [item_ptr, name_ptr, identifier_ptr, type_ptr, value_ptr] = self.ptrs;
         let value = self.spec.default_record();
         let mut item = Record::new("bNodeTreeInterfaceSocket");

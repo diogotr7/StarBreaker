@@ -40,7 +40,7 @@ mod light_tree_point;
 mod nodes_modifier;
 mod ui_prefix;
 
-pub use compression::{compress_blend_bytes, decompress_blend_bytes_if_needed};
+pub use compression::{BlendSink, PackedBlendWriter, compress_blend_bytes, decompress_blend_bytes_if_needed};
 pub use idprop::{
     allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks, MaterialPointer, MaterialPointerError, MaterialPointers,
     Properties,
@@ -224,7 +224,7 @@ impl PtrAlloc {
 ///
 /// Layout: `code[4] + sdna_idx[u32] + old_ptr[u64] + data_len[u32] + zero[u32] + count[u32] + zero[u32]`
 pub fn write_block_header(
-    out: &mut Vec<u8>,
+    out: &mut dyn BlendSink,
     code: &[u8; 4],
     sdna_idx: u32,
     old_ptr: u64,
@@ -242,7 +242,7 @@ pub fn write_block_header(
 
 /// Write a complete block (header + data).
 pub fn write_block(
-    out: &mut Vec<u8>,
+    out: &mut dyn BlendSink,
     code: &[u8; 4],
     sdna_idx: u32,
     old_ptr: u64,
@@ -1722,7 +1722,7 @@ pub fn build_empty_shader_node_tree_named(owner_material_ptr: u64, tree_name: &s
 /// (they are referenced by the Scene block). All additional block pointers are
 /// allocated here via `ptrs`.
 pub fn write_world_with_sky_shader(
-    out: &mut Vec<u8>,
+    out: &mut dyn BlendSink,
     world_name: &str,
     world_ptr: u64,
     world_node_tree_ptr: u64,

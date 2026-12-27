@@ -106,7 +106,7 @@ impl MeshModifiers {
     /// Write the present modifiers' blocks (part of the object's DATA chain).
     /// `armature_object_ptr` is the deforming armature object (used when
     /// `armature` is set); `decal_strength` the Displace strength.
-    pub fn write(&self, out: &mut Vec<u8>, armature_object_ptr: u64, decal_strength: f32) {
+    pub fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, armature_object_ptr: u64, decal_strength: f32) {
         if self.armature != 0 {
             let (next, prev) = self.neighbours(self.armature);
             write_block(out, b"DATA", SDNA_IDX_ARMATURE_MODIFIER, self.armature, 1,

@@ -248,7 +248,7 @@ impl<'a> MeshBlocks<'a> {
     }
 
     /// Write the meshes, those from one linked mesh next to each other.
-    pub(super) fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, ptrs: &mut PtrAlloc) -> Result<(), Error> {
         let mut order: Vec<&PlacedMesh> = self.meshes.iter().collect();
         order.sort_by_key(|placed| (placed.library, &placed.mesh.stored.name));
         for PlacedMesh { mesh, ptr, name, slots, properties, .. } in order {

@@ -289,7 +289,7 @@ impl ProjectedDecals {
     }
 
     /// Put `blocks` and then the materials in the file, when each glow has its emission sampling.
-    pub(super) fn write_into(self, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_into(self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), Error> {
         out.extend_from_slice(&self.blocks);
         drop(self.blocks);
         // Each copy is freed when it is written.

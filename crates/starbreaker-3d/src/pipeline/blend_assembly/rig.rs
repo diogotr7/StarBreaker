@@ -306,7 +306,7 @@ impl RigObject {
 
     /// Write the `OB` block and its `AnimData`, the armature and its bones,
     /// then the actions.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn starbreaker_blend::BlendSink) {
         write_block(out, b"OB\0\0", SDNA_IDX_OBJECT, self.object_ptr, 1, &self.object);
         if let Some((ptr, data)) = &self.anim {
             write_block(out, b"DATA", SDNA_IDX_ANIM_DATA, *ptr, 1, data);
