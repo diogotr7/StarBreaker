@@ -130,7 +130,8 @@ impl Texels {
 }
 
 /// The sample points of the faces of `mesh` in each of `slots`. A slot with no face has none, and
-/// so has a mesh with no UV map.
+/// so has a mesh with no UV map. A slot can come more than once: the objects of a linked mesh can show different
+/// materials in it, and each of them has all its faces.
 fn mesh_points(mesh: &Mesh, slots: &[usize]) -> Result<Vec<Points>, String> {
     let mut points = vec![Points::default(); slots.len()];
     // The map that the add-on makes active: `UVMap`, else the first one.
@@ -147,12 +148,17 @@ fn mesh_points(mesh: &Mesh, slots: &[usize]) -> Result<Vec<Points>, String> {
     let triangles = loop_triangles(&arrays.positions, &arrays.corner_verts, &arrays.face_offsets, None);
     for (face, range) in arrays.face_offsets.windows(2).enumerate() {
         let slot = if arrays.material_index.is_empty() { 0 } else { *arrays.material_index.get(face).ok_or("a face has no slot")? };
-        let Some(place) = slots.iter().position(|&wanted| i32::try_from(wanted) == Ok(slot)) else { continue };
+        let mut places = (0..slots.len()).filter(|&place| i32::try_from(slots[place]) == Ok(slot)).peekable();
+        if places.peek().is_none() {
+            continue;
+        }
+        let mut of_face = Points::default();
         // A face has two triangles fewer than corners.
         for corners in &triangles[range[0] as usize - 2 * face..range[1] as usize - 2 * (face + 1)] {
             let corners = corners.map(|corner| corner as usize);
-            points[place].add(corners.map(|corner| uv[corner]), triangle_area(corners.map(|corner| arrays.positions[arrays.corner_verts[corner] as usize])));
+            of_face.add(corners.map(|corner| uv[corner]), triangle_area(corners.map(|corner| arrays.positions[arrays.corner_verts[corner] as usize])));
         }
+        places.for_each(|place| points[place].extend(of_face.clone()));
     }
     Ok(points)
 }
