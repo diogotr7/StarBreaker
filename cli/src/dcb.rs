@@ -1,3 +1,5 @@
+//! DataCore record extraction and property queries.
+
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
@@ -8,6 +10,7 @@ use starbreaker_datacore::query::value::Value;
 
 use crate::common::{load_dcb, load_dcb_bytes, matches_filter};
 use crate::error::{CliError, Result};
+use crate::path_glob::PathGlob;
 
 #[derive(Clone, ValueEnum)]
 pub enum DcbFormat {
@@ -120,6 +123,8 @@ fn extract(
         DcbFormat::Xml | DcbFormat::Unp4k => "xml",
     };
 
+    let glob = filter.as_deref().map(PathGlob::new);
+
     // By default only export main records (matching C#'s behavior), using the
     // file path from the DataCore as the output directory structure. With
     // --all, non-main records (earlier records sharing a file name) are
@@ -132,7 +137,7 @@ fn extract(
                 return false;
             }
             let file_name = db.resolve_string(r.file_name_offset);
-            matches_filter(file_name, filter.as_deref(), None)
+            matches_filter(file_name, glob.as_ref(), None)
         })
         .collect();
 
@@ -197,7 +202,7 @@ fn extract(
         let all_records: Vec<_> = db
             .records()
             .iter()
-            .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), filter.as_deref(), None))
+            .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), glob.as_ref(), None))
             .collect();
         let path = output.join(format!("{dcb_stem}.xml"));
         eprintln!("Writing {} records to {}...", all_records.len(), path.display());
@@ -230,6 +235,7 @@ fn query(
         return Err(CliError::NotFound(format!("unknown record type: {type_name}")));
     }
 
+    let glob = filter.as_deref().map(PathGlob::new);
     // Collect matching records.
     let records: Vec<_> = db
         .records_by_type_name(type_name)
@@ -238,7 +244,7 @@ fn query(
                 return false;
             }
             let name = db.resolve_string2(r.name_offset);
-            matches_filter(name, filter.as_deref(), None)
+            matches_filter(name, glob.as_ref(), None)
         })
         .collect();
 

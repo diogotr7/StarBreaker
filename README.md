@@ -48,6 +48,9 @@ starbreaker p4k list --filter '**/*.mtl'
 starbreaker p4k extract -o ./out --filter '**/AEGS/Gladius/**'
 ```
 
+In path filters, `*` stays within one component and `**` traverses directories. Both slash styles work.
+For example, `**/*_normal.dds` matches a texture even under folders whose names contain underscores.
+
 #### Filtering
 
 Paths inside the P4k look like `Data/Objects/Spaceships/Ships/AEGS/Gladius/texture.dds`.
