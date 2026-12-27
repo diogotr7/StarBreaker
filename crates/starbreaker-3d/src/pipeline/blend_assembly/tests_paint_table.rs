@@ -6,7 +6,7 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, i32_at, ptr_at, Block, BlendFile};
 
 use super::package_files::PackageFiles;
-use super::tests_scene_materials::{file, finished, instance, package_files, palette_graph, record, slot, text_with, write_scene, SIDECAR};
+use super::tests_scene_materials::{file, finished, fixed_groups, instance, package_files, palette_graph, record, slot, text_with, write_scene, SIDECAR};
 use super::tests_scene_state::passes;
 use super::*;
 
@@ -244,16 +244,37 @@ fn a_slot_that_the_exporter_cannot_finish_is_for_the_add_on_in_each_paint() {
     assert_eq!(properties.numbers("Second", "starbreaker_paint_slots_1"), None);
 }
 
-/// There is nothing to build in a slot with no record, so it must not start the builder of the add-on.
+/// The Idris-P has three hull decals at places that the `.mtl` of its Blackout paint does not have. The
+/// add-on gives such a slot a NoDraw material with the name of the submaterial in the own paint.
 #[test]
-fn a_slot_with_no_record_in_any_paint_stays_as_it_is() {
+fn a_slot_that_the_file_of_a_paint_does_not_have_draws_nothing_in_that_paint() {
+    let paints = json!([row("palette/red", Some(PAINTED), json!([]))]);
+    let slots = vec![slot("leather", 1), slot("emblem", 5)];
+    let bytes = write_scene(&files(vec![record("leather", 1), record("emblem", 5)], Value::Null, paints), &ship(slots), None);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let root = root_name(&blend).unwrap();
+    let shown = [0, 1].map(|paint| Properties { blend: &blend }.slots(&root, "Hull", paint)[1].clone());
+    assert_eq!(shown, ["seat:emblem", "seat_red:emblem"].map(|name| Some(name.to_string())));
+
+    let identity = text_with(&bytes, "|no_record|").expect("the identity of the material");
+    assert!(identity.starts_with(&format!("runtime_material_v15|{PAINTED}|5|no_record|")), "{identity}");
+    let stored: Value = serde_json::from_str(&text_with(&bytes, "\"no_record\"").unwrap()).unwrap();
+    assert_eq!(stored, json!({
+        "index": 5, "record_key": "no_record", "shader": "NoDraw", "shader_family": "NoDraw", "submaterial_name": "emblem",
+    }));
+    assert!(fixed_groups(&bytes).iter().any(|name| name == "StarBreaker Runtime NoDraw"));
+}
+
+/// There is nothing to build in a slot with no ID, so it must not start the builder of the add-on.
+#[test]
+fn a_slot_with_no_id_stays_as_it_is_in_each_paint() {
     let paints = json!([row("palette/blue", None, json!([]))]);
     let slots = vec![slot("leather", 1), slot("unknown", 9), BlendMaterialSlot { source_id: None, ..slot("plain", 1) }];
     let bytes = write_scene(&files(vec![record("leather", 1)], Value::Null, paints), &ship(slots), None);
     let blend = BlendFile::parse(&bytes).unwrap();
     for paint in [0, 1] {
         let row = Properties { blend: &blend }.numbers("Hull", &format!("starbreaker_paint_slots_{paint}")).unwrap();
-        assert!(row[0] >= 0 && row[1..] == [-3, -3], "{row:?}");
+        assert!(row[0] >= 0 && row[1] >= 0 && row[2] == -3, "{row:?}");
     }
 }
 

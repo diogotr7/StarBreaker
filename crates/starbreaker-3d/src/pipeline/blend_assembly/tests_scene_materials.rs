@@ -196,9 +196,9 @@ fn scene_with(changes: &[(&str, Value)]) -> Vec<u8> {
 fn a_slot_that_needs_a_later_step_is_not_finished() {
     let change = |path: &str, value: Value| finished(&scene_with(&[(path, value)]));
     assert_eq!(change("/index", json!(1)), ["seat:leather"]);
+    assert_eq!(change("/index", json!(2)), ["seat:slot_1"], "the file has no record for the slot, so nothing draws it");
     assert_eq!(change("/shader_graph/slot_defaults", json!({})), ["seat:leather"], "a character with no texture slot");
     for (path, value) in [
-        ("/index", json!(2)),
         ("/blender_material_name", json!("")),
         ("/record_key", json!("")),
         ("/missing_data", json!({"cause": "retired"})), // beside its graph

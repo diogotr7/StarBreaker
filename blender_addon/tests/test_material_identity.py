@@ -13,6 +13,7 @@ import bpy  # noqa: E402
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime.constants import PROP_MATERIAL_IDENTITY  # noqa: E402
 from starbreaker_addon.runtime.importer.missing_data import UI_MISSING_DATA_FIELD, submaterial_for_ui_object  # noqa: E402
+from starbreaker_addon.runtime.importer.slot_ids import hidden_submaterial  # noqa: E402
 from starbreaker_addon.runtime.importer.utils import _material_identity, _material_name  # noqa: E402
 
 SIDECAR_PATH = "Data/Objects/Ships/hull_TEX0.materials.json"
@@ -51,6 +52,15 @@ class MaterialIdentityTests(unittest.TestCase):
     def test_a_record_with_no_key_gets_the_v14_hash(self) -> None:
         # The fleet's v14, from before the record key: a file saved with it still finds its materials.
         self.assertEqual(self.identity(record(None)), "8f265f297e1a6ca7a04ded4a9f1bd266")
+
+    def test_a_slot_that_the_sidecar_lacks_has_the_identity_that_the_exporter_writes(self) -> None:
+        # WOR-4101: the exporter finishes it (``scene_materials.rs``, ``record_of_no_record``).
+        hidden = hidden_submaterial(49, record())
+        self.assertEqual(self.identity(hidden), f"runtime_material_v15|{SIDECAR_PATH}|49|no_record|scope")
+        self.assertEqual(hidden.raw, {
+            "index": 49, "record_key": "no_record", "shader": "NoDraw", "shader_family": "NoDraw",
+            "submaterial_name": record().submaterial_name,
+        })
 
     def test_a_ui_copy_of_a_record_has_its_own_material(self) -> None:
         # The copy keeps the record key (WOR-3226: the two objects never share a material).
