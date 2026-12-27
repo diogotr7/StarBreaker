@@ -723,9 +723,18 @@ pub(crate) fn sidecar_material_view(
     let Some(materials) = materials else {
         return (None, Vec::new());
     };
+    let (projected, indices) = project_sidecar_materials(materials, include_nodraw, paint_drawn);
+    (Some(projected), indices)
+}
+
+fn project_sidecar_materials(
+    materials: &MtlFile,
+    include_nodraw: bool,
+    paint_drawn: &BTreeSet<u32>,
+) -> (MtlFile, Vec<u32>) {
     if include_nodraw {
         let identity = (0..materials.materials.len() as u32).collect();
-        return (Some(materials.clone()), identity);
+        return (materials.clone(), identity);
     }
     let mut filtered_materials = Vec::with_capacity(materials.materials.len());
     let mut sidecar_original_indices = Vec::with_capacity(materials.materials.len());
@@ -741,7 +750,7 @@ pub(crate) fn sidecar_material_view(
         paint_override: materials.paint_override.clone(),
         material_set: materials.material_set.clone(),
     };
-    (Some(non_hidden_materials), sidecar_original_indices)
+    (non_hidden_materials, sidecar_original_indices)
 }
 
 /// Filtered mesh view for a per-mesh GLB payload. Only the GLB format writes
@@ -1960,12 +1969,6 @@ pub(crate) fn write_decomposed_export(
                         }
                         continue;
                     };
-                    let (interior_sidecar_materials, interior_sidecar_original_indices) =
-                        sidecar_material_view(
-                            materials.as_ref(),
-                            opts.include_nodraw,
-                            paint_drawn.for_materials(materials.as_ref()),
-                        );
                     let requested_mesh_asset = mesh_naming.path(
                         &entry.cgf_path,
                         &entry.name,
@@ -1973,7 +1976,7 @@ pub(crate) fn write_decomposed_export(
                         materials.as_ref(),
                         true,
                     );
-                    let requested_material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
+                    let requested_material_sidecar = materials.as_ref().map(|materials| {
                         projected_material_sidecar_path(
                             p4k,
                             materials,
@@ -1984,19 +1987,11 @@ pub(crate) fn write_decomposed_export(
                             &mut mtl_cache,
                         )
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
-                    let material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
-                        if opts.ui_only_files {
-                            projected_material_sidecar_path(
-                                p4k,
-                                materials,
-                                entry.material_path.as_deref().unwrap_or(""),
-                                &entry.cgf_path,
-                                &entry.name,
-                                opts.texture_mip,
-                                &mut mtl_cache,
-                            )
-                        } else {
-                            write_material_sidecar(
+                    let material_sidecar = if opts.ui_only_files {
+                        requested_material_sidecar.clone()
+                    } else {
+                        materials.as_ref().map(|materials| {
+                            write_material_sidecar_with(
                                 &mut files,
                                 p4k,
                                 &mut png_cache,
@@ -2008,16 +2003,20 @@ pub(crate) fn write_decomposed_export(
                                 &entry.cgf_path,
                                 entry.material_path.as_deref().unwrap_or(""),
                                 materials,
-                                &interior_sidecar_original_indices,
+                                SidecarSlots::Interior {
+                                    include_nodraw: opts.include_nodraw,
+                                    paint_drawn: paint_drawn.for_materials(Some(materials)),
+                                },
                                 opts.texture_mip,
                                 existing_asset_paths,
                                 &mut mtl_cache,
                                 opts.texture_container,
                                 shader_graphs.as_mut(),
+                                false,
                                 opts.reuse_existing_sidecars,
                             )
-                        }
-                    }).map(|path| normalize_material_source_for_manifest(p4k, &path));
+                        }).map(|path| normalize_material_source_for_manifest(p4k, &path))
+                    };
                     let reusable_mesh_asset = if files.contains_key(&requested_mesh_asset) {
                         Some(requested_mesh_asset.clone())
                     } else {
@@ -2166,7 +2165,7 @@ pub(crate) fn write_decomposed_export(
                     let path = write_material_sidecar_with(
                         &mut files, p4k, &mut png_cache, &mut texture_cache, &mut ddna_status_cache,
                         &mut roughness_cache, &palettes_manifest_path, &fallback_name, &source, &source,
-                        &materials, &indices, opts.texture_mip, existing_asset_paths, &mut mtl_cache,
+                        &materials, SidecarSlots::Projected(&indices), opts.texture_mip, existing_asset_paths, &mut mtl_cache,
                         opts.texture_container, shader_graphs.as_mut(), true, opts.reuse_existing_sidecars,
                     );
                     normalize_material_source_for_manifest(p4k, &path)
@@ -2403,6 +2402,10 @@ pub(crate) fn write_decomposed_export(
         }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log::info!(
+        "[decomposed] material sidecar reuse hits: {}",
+        files.material_sidecar_reuse_hits
+    );
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
 
     let mut streamed_paths = std::collections::HashSet::new();
@@ -2865,7 +2868,7 @@ fn write_material_sidecar(
     write_material_sidecar_with(
         files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
         palettes_manifest_path, fallback_name, geometry_path, material_path, materials,
-        original_indices, texture_mip, existing_asset_paths, mtl_cache, texture_container,
+        SidecarSlots::Projected(original_indices), texture_mip, existing_asset_paths, mtl_cache, texture_container,
         shader_graphs, false, reuse_existing,
     )
 }
@@ -2919,6 +2922,17 @@ fn write_holo_card_sidecars(
     }
 }
 
+/// The caller can supply a projected material list or let the writer project
+/// an interior's slots after checking reuse.
+#[derive(Clone, Copy)]
+enum SidecarSlots<'a> {
+    Projected(&'a [u32]),
+    Interior {
+        include_nodraw: bool,
+        paint_drawn: &'a BTreeSet<u32>,
+    },
+}
+
 /// [`write_material_sidecar`], and with `declared_defaults` each submaterial also
 /// gets `declared_param_defaults`: the parameter defaults its game shader declares
 /// for its flags (only with shader graphs on, which opens the shader cache). A
@@ -2938,7 +2952,7 @@ fn write_material_sidecar_with(
     geometry_path: &str,
     material_path: &str,
     materials: &MtlFile,
-    original_indices: &[u32],
+    slots: SidecarSlots<'_>,
     texture_mip: u32,
     existing_asset_paths: Option<&ExistingAssetPaths>,
     mtl_cache: &mut MtlCache,
@@ -2956,19 +2970,27 @@ fn write_material_sidecar_with(
     );
     let relative_path =
         material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip);
-    let (sidecar_materials, sidecar_original_indices) = canonical_sidecar_materials_from_source(
-        p4k,
-        &source_material_path,
-        materials,
-        original_indices,
-        mtl_cache,
-    );
+    let source = load_mtl_cached(p4k, mtl_cache, &source_material_path);
     // Every mesh of a source .mtl shares its sidecar, unless the mesh has
     // slots past it (engine default material): that content differs, and
     // `insert_canonical` gives it its own path.
-    let past_source = load_mtl_cached(p4k, mtl_cache, &source_material_path)
-        .is_some_and(|source| sidecar_original_indices.iter().any(|&i| i as usize >= source.materials.len()));
-    let on_disk = existing_asset(existing_asset_paths, &relative_path).filter(|_| reuse_existing);
+    let past_source = source.as_ref().is_some_and(|source| {
+        let source_count = source.materials.len();
+        match slots {
+            SidecarSlots::Projected(indices) => indices.iter().take(materials.materials.len())
+                .any(|&index| index as usize >= source_count),
+            SidecarSlots::Interior { include_nodraw, paint_drawn } => {
+                (source_count..materials.materials.len()).any(|index| {
+                    include_nodraw || !crate::paint_drawn::hidden(materials, index, paint_drawn)
+                })
+            }
+        }
+    });
+    let on_disk = if reuse_existing {
+        existing_asset(existing_asset_paths, &relative_path)
+    } else {
+        None
+    };
     let reusable = if past_source {
         None
     } else if files.contains_key(&relative_path) {
@@ -2978,8 +3000,22 @@ fn write_material_sidecar_with(
     };
     if let Some(path) = reusable {
         files.material_sidecar_sources.insert(path.clone(), source_material_path);
+        files.material_sidecar_reuse_hits += 1;
         return path;
     }
+    let (sidecar_materials, sidecar_original_indices) = match slots {
+        SidecarSlots::Projected(indices) => canonical_sidecar_materials_from_source(
+            source.as_deref(), materials, indices,
+        ),
+        SidecarSlots::Interior { include_nodraw, paint_drawn } => {
+            let (projected, indices) = project_sidecar_materials(materials, include_nodraw, paint_drawn);
+            if source.is_some() {
+                canonical_sidecar_materials_from_source(source.as_deref(), &projected, &indices)
+            } else {
+                (projected, indices)
+            }
+        }
+    };
     let extracted = sidecar_materials
         .materials
         .iter()
@@ -3069,17 +3105,15 @@ fn add_declared_param_defaults(
     }
 }
 
-/// The sidecar content of `source_material_path`, reloaded from the source so
+/// The sidecar content from the parsed source, so
 /// every mesh of one `.mtl` writes the same sidecar. A submaterial the source
 /// hides is left out unless `fallback_indices` lists it.
 fn canonical_sidecar_materials_from_source(
-    p4k: &MappedP4k,
-    source_material_path: &str,
+    source: Option<&MtlFile>,
     fallback_materials: &MtlFile,
     fallback_indices: &[u32],
-    mtl_cache: &mut MtlCache,
 ) -> (MtlFile, Vec<u32>) {
-    if let Some(parsed) = load_mtl_cached(p4k, mtl_cache, source_material_path) {
+    if let Some(parsed) = source {
         let mut original_indices = Vec::new();
         let mut non_hidden = Vec::new();
         let source_count = parsed.materials.len() as u32;
@@ -5101,6 +5135,7 @@ pub(crate) struct OutputFiles {
     case_index: HashMap<String, String>,
     /// Canonical .mtl source for each written or reused material sidecar.
     material_sidecar_sources: HashMap<String, String>,
+    material_sidecar_reuse_hits: usize,
     /// When set, binary payloads inserted via [`Self::insert_canonical_streamed`]
     /// are written straight to `<stream_root>/<canonical path>` and dropped from
     /// memory. This is what keeps a capital-ship export from holding its whole
@@ -5117,6 +5152,7 @@ impl OutputFiles {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
             material_sidecar_sources: HashMap::new(),
+            material_sidecar_reuse_hits: 0,
             stream_root,
         }
     }
@@ -5999,13 +6035,9 @@ pub(crate) fn prewarm_decomposed_textures(
             geometry_path,
             &mut mtl_cache,
         );
-        let (sidecar_materials, _indices) = canonical_sidecar_materials_from_source(
-            p4k,
-            &source_material_path,
-            materials,
-            &[],
-            &mut mtl_cache,
-        );
+        let source = load_mtl_cached(p4k, &mut mtl_cache, &source_material_path);
+        let (sidecar_materials, _indices) =
+            canonical_sidecar_materials_from_source(source.as_deref(), materials, &[]);
         for key in texture_load_keys_from_materials(p4k, &sidecar_materials, texture_mip) {
             requests.insert(key);
         }
