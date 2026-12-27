@@ -134,7 +134,19 @@ def exclude_collection():
     bpy.context.view_layer.layer_collection.children["SB Area room"].exclude = True
 
 
-def build(faces=((0, 1, 2, 3), (1, 4, 5, 2))) -> None:
+def add_vertex_groups(hull, names) -> None:
+    """A weight on some vertices, as the decal offset has it; the order of ``names`` numbers the groups."""
+    weights = {"Lift": 0.5, "Edge": 1.0}
+    for name in names:
+        hull.vertex_groups.new(name=name).add([0, 1, 2], weights[name], "REPLACE")
+
+
+def lose_weights():
+    hull = bpy.data.objects["hull"]
+    hull.vertex_groups["Lift"].remove(range(len(hull.data.vertices)))
+
+
+def build(faces=((0, 1, 2, 3), (1, 4, 5, 2)), groups=("Lift", "Edge")) -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     tint = group()
     paint, metal = (material(name, tint, image(name.lower())) for name in ("Paint", "Metal"))
@@ -161,6 +173,7 @@ def build(faces=((0, 1, 2, 3), (1, 4, 5, 2))) -> None:
         bpy.context.scene.collection.objects.link(obj)
     for slot, block in zip(hull.material_slots, (paint, metal)):
         slot.link, slot.material = "OBJECT", block
+    add_vertex_groups(hull, groups)
     add_modifiers(hull)
     add_fade_driver(lamp)
     add_package_passes(hull, lamp)
@@ -344,6 +357,9 @@ FAULTS = {
     "leftover": leftover,
     "flipped_face": flip_faces,
     "moved_uv": move_uv,
+    "lost_weights": lose_weights,
+    "changed_weight": lambda: bpy.data.objects["hull"].vertex_groups["Edge"].add([1], 0.25, "REPLACE"),
+    "renamed_group": edit("D.objects['hull'].vertex_groups['Lift'].name", "Other"),
     "wrong_palette": wrong_palette,
     "modifier_setting": edit("D.objects['hull'].modifiers['Offset'].strength", 0.1),
     "modifier_input": set_node_input,
@@ -363,8 +379,8 @@ def save(name: str) -> None:
 
 
 for save_name, fault in {"base": None, "again": None, **FAULTS}.items():
-    # Another run can number the same faces and edges differently, and start a face at another corner.
-    build(((4, 5, 2, 1), (2, 3, 0, 1))) if save_name == "again" else build()
+    # Another run can number the same faces, edges and vertex groups differently, and start a face at another corner.
+    build(((4, 5, 2, 1), (2, 3, 0, 1)), ("Edge", "Lift")) if save_name == "again" else build()
     first, second = "cd" if save_name == "again" else "ab"
     add_palettes({"outside": first * 32, "inside": second * 32})
     if save_name == "again":  # what differs between two runs of the add-on

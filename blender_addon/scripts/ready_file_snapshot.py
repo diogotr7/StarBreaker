@@ -160,6 +160,7 @@ class Snapshot:
     def __init__(self) -> None:
         self.table: dict[str, object] = {}
         self.refs: dict[int, str] = {}  # block pointer -> reference
+        self.vertex_groups: dict[int, dict] = {}  # mesh pointer -> its groups
         self.reached: set[int] = set()
         self.problems: list[str] = []
         self.features: Counter = Counter()
@@ -373,6 +374,13 @@ class Snapshot:
 
     # -- objects and scene ---------------------------------------------------------
 
+    def _vertex_groups(self, obj) -> dict:
+        """The groups are saved in the mesh, but only an object of it gives their names."""
+        key = obj.data.as_pointer()
+        if key not in self.vertex_groups:
+            self.vertex_groups[key] = ready_file_mesh.vertex_groups(obj)
+        return self.vertex_groups[key]
+
     def _drivers(self, block) -> list:
         animation = getattr(block, "animation_data", None)
         rows = [
@@ -476,6 +484,7 @@ class Snapshot:
                                 for layer in scene.view_layers if obj.hide_get(view_layer=layer)),
             "light_linking": self._linking(obj),
             "modifiers": [self._modifier(modifier) for modifier in obj.modifiers],
+            "vertex_groups": self._vertex_groups(obj) if obj.type == "MESH" else None,
             "evaluated_slots": self._evaluated_slots(obj) if obj.type == "MESH" else None,
             "drivers": self._drivers(obj), "custom": self.custom(obj),
         }

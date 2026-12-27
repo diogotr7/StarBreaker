@@ -99,6 +99,7 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   files hold the same materials and package passes (exit 0 same, 1 not, 2 not checked).
   Numbering of faces and edges, and the random palette scopes, are not a difference.
   Nor is the number of equal copies of a material: measure open time and block counts apart.
+  Vertex groups go by name: a lost or changed weight is a difference, their order is not.
   `--require probes,fog` also fails a file that has none of a feature (the report prints the counts).
   Run it through `aqua-slot run blender`. More pairs in one call: `<a1> <b1> <a2> <b2>`. With `--cache <folder>`
   a file that was read before is not opened again, and `--slot "<command> --"` asks the queue for one turn

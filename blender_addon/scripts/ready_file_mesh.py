@@ -4,7 +4,7 @@ how the faces, the edges, and the corners inside a face are numbered.
 ``bmesh.ops`` can number the faces and edges of one shape differently on every run, and start a
 face at another corner. So a face starts at its lowest vertex, and faces and edges go in the
 order of their vertices; what belongs to a face (its material slot too) goes with it. The order
-of the vertices and the winding of a face stay as saved.
+of the vertices and the winding of a face stay as saved. Vertex groups go by name, not by number.
 """
 
 from __future__ import annotations
@@ -67,6 +67,22 @@ def attribute_digest(attribute, orders: dict[str, object]) -> str | None:
     if attribute.name == ".edge_verts":
         data = np.sort(data, axis=1)
     return hashlib.sha256((data if order is None else data[order]).tobytes()).hexdigest()
+
+
+def vertex_groups(obj) -> dict[str, list]:
+    """Group name -> how many vertices it has, and a digest of those vertices and their weights."""
+    names = [group.name for group in obj.vertex_groups]
+    if not names:
+        return {}
+    # Blender has no ``foreach_get`` for weights.
+    rows = [(item.group, vertex.index, item.weight) for vertex in obj.data.vertices for item in vertex.groups]
+    data = np.array(rows, dtype=[("group", np.int32), ("vertex", np.int32), ("weight", np.float32)])
+    out = {}
+    for number, name in enumerate(names):
+        members = data[data["group"] == number]
+        digest = hashlib.sha256(members["vertex"].tobytes() + members["weight"].tobytes()).hexdigest()
+        out[name] = [len(members), digest]
+    return out
 
 
 def geometry(mesh) -> dict[str, object]:
