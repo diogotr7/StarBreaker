@@ -6,6 +6,9 @@
 //! `scene.blend` before the file is complete, so the matrices and the order are those that Blender
 //! gives. What a material is comes from its record (`relief_facts.rs`), also for one that the add-on
 //! builds. An error is the reason why the add-on must do the pass.
+//!
+//! The pass starts from the linked mesh. In a paint that gives the object another decal host split it starts from the mesh
+//! of that split (`paint_splits.rs`), whose added slots count as slots of the pass.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -22,6 +25,7 @@ use starbreaker_blend::scene_matrices::{rest_bones, world_matrices};
 use super::decal_host::{HOST_COLOR_LAYER, HOST_UV2_LAYER, HOST_UV_LAYER};
 use super::decal_rules::Role;
 use super::package_files::{Package, PackageFiles};
+use super::paint_splits::{Start, Starts};
 use super::scene_materials::{PaintedSlots, SceneMaterials, Unbound};
 use super::{paint_lifts, LinkedMeshInstance};
 
@@ -82,6 +86,17 @@ pub(super) struct PaintAnswer {
     pub(super) keys: Vec<Option<usize>>,
     /// Paints with equal input share it.
     pub(super) answer: Arc<Answer>,
+    /// The objects whose mesh before the pass is not the linked one (`paint_splits.rs`), with their slots then.
+    pub(super) starts: Vec<(u32, Arc<Start>, Vec<Slot>)>,
+}
+
+/// An object of the pass in one paint.
+struct Shown {
+    instance: usize,
+    /// The decal offset: how far, and the group.
+    lift: Option<(f32, Option<u32>)>,
+    /// `None`: the linked mesh.
+    start: Option<Arc<Start>>,
 }
 
 /// All of the input that a paint can change.
@@ -92,6 +107,8 @@ struct PaintInput {
     lifts: Vec<Option<(f32, Option<u32>)>>,
     materials: Vec<Material>,
     refused: BTreeSet<(u32, u32)>,
+    /// The address of the mesh of each object before the pass.
+    meshes: Vec<usize>,
 }
 
 /// The runs of the pass so far.
@@ -139,8 +156,10 @@ impl Numbers {
 
 impl SceneMaterials {
     /// `paints`: the materials of each paint, first the one of the export. An error is for that one.
+    /// `splits`: instance -> its mesh in each paint, where that is not the linked one (`paint_splits.rs`).
     pub(super) fn find_foreign_hosts(
         &self, package: &Package, instances: &[LinkedMeshInstance], paints: &[&PaintedSlots], blocks: &ObjectBlocks,
+        splits: &HashMap<usize, Vec<Option<&StoredMesh>>>,
     ) -> Result<ForeignHosts, String> {
         let scene = BlendFile::parse(&blocks.file)?;
         let drawn = drawn_meshes(&scene, blocks.package_root);
@@ -174,13 +193,29 @@ impl SceneMaterials {
         let mut maps = AlphaMaps { files: package.files, maps: Vec::new() };
         let mut done = Done::default();
         let mut answers = Vec::new();
+        let mut starts = Starts::default();
         for (paint, slots) in paints.iter().enumerate() {
-            let lift = |(object, instance): (&u64, &usize)| {
-                let instance = &instances[*instance];
-                blocks.lift(*object, paint, &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)].1.group_names)
+            let in_paint = |(object, &index): (&u64, &usize)| {
+                let instance = &instances[index];
+                let linked = &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)];
+                let start = match splits.get(&index).and_then(|splits| splits[paint]) {
+                    Some(split) => starts.of(split, linked)?,
+                    None => None,
+                };
+                let (mesh, stored) = start.as_ref().map_or((&linked.0, &linked.1), |start| (&start.mesh, &start.stored));
+                Ok((mesh.clone(), Shown { instance: index, lift: blocks.lift(*object, paint, &stored.group_names), start }))
             };
-            let lifts = drawn.iter().zip(&shown).map(lift).collect();
-            match self.hosts_in_paint(instances, &shown, slots, lifts, &mut objects, &mut maps, &mut done) {
+            let in_paint = drawn.iter().zip(&shown).map(in_paint).collect::<Result<Vec<_>, String>>();
+            let found = in_paint.and_then(|in_paint| {
+                let place = |(object, (mesh, shown)): (&mut Object, (_, Shown))| {
+                    object.mesh = mesh;
+                    object.added_slots = shown.start.as_ref().map(|start| start.added_slots.clone()).unwrap_or_default();
+                    shown
+                };
+                let shown: Vec<_> = objects.iter_mut().zip(in_paint).map(place).collect();
+                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done)
+            });
+            match found {
                 Ok(answer) => answers.push(answer),
                 Err(reason) if answers.is_empty() => return Err(reason),
                 Err(reason) => {
@@ -201,25 +236,36 @@ impl SceneMaterials {
         })
     }
 
-    /// `shown`: the instance of each of the `objects`, which get their slots here.
+    /// `shown`: each of the `objects` in the paint. They have their mesh, and get their slots here.
     fn hosts_in_paint(
-        &self, instances: &[LinkedMeshInstance], shown: &[usize], slots: &PaintedSlots, lifts: Vec<Option<(f32, Option<u32>)>>,
-        objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Done,
+        &self, instances: &[LinkedMeshInstance], shown: &[Shown], slots: &PaintedSlots, objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Done,
     ) -> Result<PaintAnswer, String> {
         let start = Instant::now();
         let mut numbers = Numbers::default();
-        let slots_of = |&index: &usize| {
-            let instance = &instances[index];
-            (0..instance.material_slots.len()).map(|slot| self.slot(instance, slots, (index, slot), &mut numbers)).collect()
+        let slots_of = |Shown { instance: index, start, .. }: &Shown| {
+            let instance = &instances[*index];
+            // The pair of a split slot that the paint does not use can have no meaning in it.
+            let is_unused = |slot: usize| instance.material_slots[slot].host_slot.is_some() && start.as_ref().is_some_and(|start| !start.uses(slot));
+            let own = 0..instance.material_slots.len();
+            let mut all = own.map(|slot| if is_unused(slot) { Ok(Slot::Empty) } else { self.slot(instance, slots, (*index, slot), &mut numbers) }).collect::<Result<Vec<_>, _>>()?;
+            for &(decal, host) in start.iter().flat_map(|start| &start.added) {
+                all.push(self.added_slot(instance, slots, (*index, decal), (*index, host), &mut numbers)?);
+            }
+            Ok(all)
         };
         let slots = shown.iter().map(slots_of).collect::<Result<Vec<Vec<Slot>>, String>>()?;
         let materials = self.materials_of(&numbers, maps)?;
         let refused = self.refused(&numbers, &materials);
-        let input = PaintInput { slots, lifts, materials, refused };
+        let starts = (0..).zip(shown).zip(&slots).filter_map(|((object, shown), slots)| Some((object, shown.start.clone()?, slots.clone()))).collect();
+        let meshes = objects.iter().map(|object| Arc::as_ptr(&object.mesh) as usize).collect();
+        let input = PaintInput { slots, lifts: shown.iter().map(|shown| shown.lift).collect(), materials, refused, meshes };
         let known = done.runs.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
         let answer = match known {
             Some(answer) => answer,
             None => {
+                if done.runs.last().is_some_and(|(last, _)| last.meshes != input.meshes) {
+                    done.kept = relief_hosts::Kept::default(); // it is for other meshes
+                }
                 for (object, slots) in objects.iter_mut().zip(&input.slots) {
                     object.slots.clone_from(slots);
                 }
@@ -239,7 +285,7 @@ impl SceneMaterials {
             }
         };
         self.check_hosts(&numbers, &answer)?;
-        Ok(PaintAnswer { keys: numbers.keys, answer })
+        Ok(PaintAnswer { keys: numbers.keys, answer, starts })
     }
 
     fn slot(&self, instance: &LinkedMeshInstance, slots: &PaintedSlots, place: (usize, usize), numbers: &mut Numbers) -> Result<Slot, String> {
@@ -256,6 +302,19 @@ impl SceneMaterials {
         let host = instance.material_slots[place.1].host_slot.ok_or("a copy of a host with no host slot")?;
         let host = numbers.of(slots.keys.get(&(place.0, host)).copied());
         Ok(Slot::Variant { decal: number, variant: Variant::Host(host) })
+    }
+
+    /// A slot that the split of the paint adds, as `bind_relief_hosts` binds one of the mesh file.
+    fn added_slot(&self, instance: &LinkedMeshInstance, slots: &PaintedSlots, decal: (usize, usize), host: (usize, usize), numbers: &mut Numbers) -> Result<Slot, String> {
+        let number = numbers.of(slots.keys.get(&decal).copied());
+        let Some(name) = slots.names.get(&decal).filter(|name| self.materials[*name].role == Role::Relief) else { return Ok(Slot::Material(number)) };
+        let Some(host_name) = slots.names.get(&host) else {
+            return Err(format!("the add-on builds the host of slot {} in {}", instance.material_slots[decal.1].name, instance.name));
+        };
+        if !self.can_host(host_name) || !self.library.has_relief(&self.materials[name].tree) {
+            return Ok(Slot::Material(number));
+        }
+        Ok(Slot::Variant { decal: number, variant: Variant::Host(numbers.of(slots.keys.get(&host).copied())) })
     }
 
     fn materials_of(&self, numbers: &Numbers, maps: &mut AlphaMaps) -> Result<Vec<Material>, String> {

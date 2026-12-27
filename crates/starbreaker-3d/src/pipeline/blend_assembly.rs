@@ -1108,7 +1108,10 @@ pub fn write_decomposed_export_blend(
     let mut mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     let mut child_mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     let mut decal_alpha = decal_paint::DecalAlphaCache::new();
-    
+    // The meshes from before the cuts, of the objects with other materials in another paint.
+    let repainted = paint_splits::repainted(&input);
+    let mut uncut_meshes: HashMap<String, Mesh> = HashMap::new();
+
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn = crate::paint_drawn::PaintDrawnIds::of_input(&input);
     let palette_art = crate::paint_art::PaletteArt::of_input(&input, |path| {
@@ -1131,6 +1134,9 @@ pub fn write_decomposed_export_blend(
     let mut materials = root_material_view.glb_materials.or(root_material_view.sidecar_materials);
     let pictures = palette_art.for_materials(input.root_materials.as_ref());
     decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials, pictures);
+    if repainted.contains(&paint_table::HULL) {
+        uncut_meshes.insert(root_mesh_asset.to_ascii_lowercase(), root_material_view.mesh.clone());
+    }
     mesh_data_map.insert(
         root_mesh_asset.to_ascii_lowercase(),
         MeshDataEntry::new(
@@ -1142,7 +1148,7 @@ pub fn write_decomposed_export_blend(
     );
     
     let mut child_mesh_assets = Vec::with_capacity(input.children.len());
-    for child in &input.children {
+    for (child, place) in input.children.iter().zip(0..) {
         let mesh_asset = mesh_naming.path(
             &child.geometry_path, &child.entity_name, &child.material_path, child.materials.as_ref(), false,
         );
@@ -1157,6 +1163,9 @@ pub fn write_decomposed_export_blend(
         let mut materials = child_material_view.glb_materials.or(child_material_view.sidecar_materials);
         let pictures = palette_art.for_materials(child.materials.as_ref());
         decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials, pictures);
+        if repainted.contains(&place) {
+            uncut_meshes.insert(mesh_asset.to_ascii_lowercase(), child_material_view.mesh.clone());
+        }
         let entry = MeshDataEntry::new(
             child_material_view.mesh,
             materials,
@@ -1170,8 +1179,12 @@ pub fn write_decomposed_export_blend(
         mesh_data_map.insert(mesh_key, entry);
     }
     let hull_mesh_asset = root_mesh_asset.to_ascii_lowercase();
-    let mut paint_lifts =
-        paint_lifts::PaintLifts::find(&mesh_data_map, &paint_lifts::worn(&input, &hull_mesh_asset, &child_mesh_assets));
+    let worn = paint_lifts::worn(&input, &hull_mesh_asset, &child_mesh_assets);
+    let mut paint_lifts = paint_lifts::PaintLifts::find(&mesh_data_map, &worn);
+    let mut paint_splits = paint_splits::PaintSplits::find(&uncut_meshes, &mesh_data_map, &worn, &paint_lifts, |mesh, materials, paint| {
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, mesh, materials, palette_art.for_materials(Some(paint)));
+    });
+    drop((worn, uncut_meshes));
     log::info!("[timing][blend] precollect_mesh_data: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
     
@@ -1451,6 +1464,7 @@ pub fn write_decomposed_export_blend(
             if let Some(vertex_groups) = mesh_vertex_groups.get(&original_key).cloned() {
                 mesh_vertex_groups.insert(override_key.clone(), vertex_groups);
             }
+            paint_splits.copy_asset(&original_key, &override_key);
             let mesh_name = native_asset_mesh_name(&override_path);
             blend_asset_jobs.push(BlendAssetJob {
                 blend_path: override_path.clone(),
@@ -1541,6 +1555,7 @@ pub fn write_decomposed_export_blend(
             blend_files.push(file);
         }
     }
+    paint_splits.make_meshes(&blend_asset_jobs, &scene_clips)?;
     log::info!("[timing][blend] build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
 
@@ -1713,6 +1728,7 @@ pub fn write_decomposed_export_blend(
         &light_projector_texture_map,
         &decal_mesh_refs,
         &paint_lifts,
+        &paint_splits,
         &custom_normal_mesh_refs,
         hull_decal_lift,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips: &scene_clips }),
@@ -2824,6 +2840,54 @@ fn reusable_native_blend_asset(
     }))
 }
 
+/// The `.blend` bytes of a mesh asset, not compressed.
+fn mesh_asset_blend(
+    mesh_name: &str,
+    mesh_entry: &MeshDataEntry,
+    vertex_groups: Option<&Vec<VertexGroup>>,
+    clips: &[crate::clip::Clip],
+) -> Result<Vec<u8>, Error> {
+    let interior_rig = (mesh_entry.space == AssetSpace::InteriorRig)
+        .then_some(mesh_entry.nmc.as_ref())
+        .flatten()
+        .filter(|nmc| !nmc.nodes.is_empty());
+    if let Some(nmc) = interior_rig {
+        mesh_to_blend_hierarchy(
+            mesh_name,
+            &mesh_entry.mesh,
+            &mesh_entry.materials,
+            &nmc_under_scene_axes(nmc, mesh_name),
+            vertex_groups,
+            mesh_entry.parts.as_deref(),
+        )
+    } else {
+        let mut placement_mesh;
+        let placement_name;
+        let (mesh_name, mesh, nmc) = if mesh_entry.space != AssetSpace::Entity {
+            placement_name =
+                interior_placement_object_name(mesh_name, &mesh_entry.mesh, mesh_entry.nmc.as_ref());
+            placement_mesh = mesh_entry.mesh.clone();
+            convert_mesh_geometry_to_scene_axes(&mut placement_mesh);
+            (placement_name.as_str(), &placement_mesh, None)
+        } else {
+            (mesh_name, &mesh_entry.mesh, mesh_entry.nmc.as_ref())
+        };
+        // The scene-axes copy keeps the face order, so the parts still apply.
+        mesh_parts_to_blend(
+            mesh_name,
+            mesh,
+            &mesh_entry.materials,
+            nmc,
+            vertex_groups,
+            // Linked by scene.blend, which owns the armature (create_scene_blend);
+            // the shape keys animate here, with their mesh.
+            &[],
+            clips,
+            mesh_entry.parts.as_deref(),
+        )
+    }
+}
+
 fn build_native_blend_asset(
     job: &BlendAssetJob,
     mesh_data_map: &HashMap<String, MeshDataEntry>,
@@ -2852,45 +2916,7 @@ fn build_native_blend_asset(
             job.blend_path
         )));
     };
-    let interior_rig = (mesh_entry.space == AssetSpace::InteriorRig)
-        .then_some(mesh_entry.nmc.as_ref())
-        .flatten()
-        .filter(|nmc| !nmc.nodes.is_empty());
-    let blend_bytes = if let Some(nmc) = interior_rig {
-        mesh_to_blend_hierarchy(
-            &job.mesh_name,
-            &mesh_entry.mesh,
-            &mesh_entry.materials,
-            &nmc_under_scene_axes(nmc, &job.mesh_name),
-            vgroups.as_ref(),
-            mesh_entry.parts.as_deref(),
-        )?
-    } else {
-        let mut placement_mesh;
-        let placement_name;
-        let (mesh_name, mesh, nmc) = if mesh_entry.space != AssetSpace::Entity {
-            placement_name =
-                interior_placement_object_name(&job.mesh_name, &mesh_entry.mesh, mesh_entry.nmc.as_ref());
-            placement_mesh = mesh_entry.mesh.clone();
-            convert_mesh_geometry_to_scene_axes(&mut placement_mesh);
-            (placement_name.as_str(), &placement_mesh, None)
-        } else {
-            (job.mesh_name.as_str(), &mesh_entry.mesh, mesh_entry.nmc.as_ref())
-        };
-        // The scene-axes copy keeps the face order, so the parts still apply.
-        mesh_parts_to_blend(
-            mesh_name,
-            mesh,
-            &mesh_entry.materials,
-            nmc,
-            vgroups.as_ref(),
-            // Linked by scene.blend, which owns the armature (create_scene_blend);
-            // the shape keys animate here, with their mesh.
-            &[],
-            clips,
-            mesh_entry.parts.as_deref(),
-        )?
-    };
+    let blend_bytes = mesh_asset_blend(&job.mesh_name, mesh_entry, vgroups.as_ref(), clips)?;
     // Extract link data from uncompressed bytes before compressing for storage
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     if linked_mesh_refs.is_empty() {
@@ -4110,7 +4136,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
 ) -> Result<Vec<u8>, Error> {
     let scene = create_scene_blend_and_materials(
         package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
-        &paint_lifts::PaintLifts::default(), custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
+        &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
     );
     scene.map(|(bytes, _)| bytes)
 }
@@ -4125,6 +4151,7 @@ fn create_scene_blend_and_materials(
     light_projector_texture_map: &HashMap<String, String>,
     decal_mesh_refs: &HashSet<(String, String)>,
     paint_lifts: &paint_lifts::PaintLifts,
+    paint_splits: &paint_splits::PaintSplits,
     // (lowercase mesh asset, source object) whose mesh carries `custom_normal`:
     // their wrappers get no Weld / Weighted Normal (see mesh_modifiers).
     custom_normal_mesh_refs: &HashSet<(String, String)>,
@@ -5106,7 +5133,7 @@ fn create_scene_blend_and_materials(
                 .collect(),
         };
         let paints: Vec<_> = std::iter::once(scene_materials.slots()).chain(paint_table.other_paints()).collect();
-        let found = scene_materials.find_foreign_hosts(package, mesh_instances_input, &paints, &blocks);
+        let found = scene_materials.find_foreign_hosts(package, mesh_instances_input, &paints, &blocks, &paint_table.splits(mesh_instances_input, &scene_places, paint_splits));
         let count = paints.len();
         let made = found.and_then(|found| {
             let meshes = scene_materials.make_foreign_meshes(&mut ptrs, mesh_instances_input, &found, count)?;
@@ -5761,6 +5788,7 @@ mod package_files;
 mod choice_table;
 mod material_registry;
 pub(crate) mod paint_lifts;
+mod paint_splits;
 mod paint_table;
 mod relief_facts;
 mod relief_hosts;
@@ -5779,6 +5807,8 @@ mod tests_paint_decals;
 
 #[cfg(test)]
 mod tests_paint_lifts;
+#[cfg(test)]
+mod tests_paint_splits;
 #[cfg(test)]
 mod tests_paint_table;
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! The result of the relief pass over other objects in `scene.blend`: [`SceneMaterials::make_foreign_meshes`]
 //! gives each object that the pass (`foreign_hosts.rs`) changed its own mesh, and the materials of the slots
 //! that the pass added. The pass runs for every paint of the ship: an object has one mesh for each different
-//! result ([`ObjectMeshes`]), and the paint table says which one each paint shows.
+//! result ([`ObjectMeshes`]), and the paint table says which one each paint shows. A paint in which the object has another
+//! decal host split (`paint_splits.rs`) has a mesh of its own too, also where the pass changes nothing.
 //!
 //! The file then holds what the add-on's `importer/relief_pom_host_foreign.py` leaves: a local copy of the
 //! linked mesh with the new faces, slots and host values. The added slots belong to the mesh, the others to
@@ -63,7 +64,7 @@ impl ObjectMeshes {
 
 /// One new mesh. The paints that share it can have other materials in its added slots.
 pub(super) struct ForeignMesh {
-    /// The mesh of the library, for all but the arrays.
+    /// The mesh of the library, or of the split of the paint, for all but the arrays.
     pub(super) stored: Arc<StoredMesh>,
     pub(super) mesh: Arc<relief_hosts::Mesh>,
     /// The numbers of the slots that the pass added.
@@ -111,19 +112,25 @@ impl SceneMaterials {
         &mut self, ptrs: &mut PtrAlloc, instances: &[LinkedMeshInstance], found: &ForeignHosts, paint: usize,
         objects: &mut BTreeMap<usize, ObjectMeshes>,
     ) -> Result<(), String> {
-        let PaintAnswer { keys, answer } = &found.paints[paint];
-        for object in &answer.objects {
-            let ObjectAnswer { object, mesh: Some(mesh), slots, added_slots, .. } = object else { continue };
-            let instance = found.instances[*object as usize];
+        let PaintAnswer { keys, answer, starts } = &found.paints[paint];
+        // The mesh that the split of the paint gives an object stays where the pass changes nothing.
+        let mut changed: BTreeMap<u32, (&Arc<relief_hosts::Mesh>, &[Slot], &[u32])> =
+            starts.iter().map(|(object, start, slots)| (*object, (&start.mesh, &**slots, &*start.added_slots))).collect();
+        for ObjectAnswer { object, mesh, slots, added_slots, .. } in &answer.objects {
+            changed.extend(mesh.as_ref().map(|mesh| (*object, (mesh, &**slots, &**added_slots))));
+        }
+        let started: HashMap<u32, &Arc<StoredMesh>> = starts.iter().map(|(object, start, _)| (*object, &start.stored)).collect();
+        for (object, (mesh, slots, added_slots)) in changed {
+            let instance = found.instances[object as usize];
+            let source = &instances[instance];
+            let stored = *started.get(&object).unwrap_or(&&found.meshes[&(source.mesh_asset.clone(), source.mesh_name.clone())].1);
             let own = instances[instance].material_slots.len();
             let added = slots[own..].iter().map(|slot| self.material_of(ptrs, keys, slot)).collect::<Result<_, _>>()?;
             let added_slots: Vec<i32> = added_slots.iter().map(|&slot| slot as i32).collect();
             let of_object = objects.entry(instance).or_insert_with(|| ObjectMeshes { instance, meshes: Vec::new(), paints: Vec::new() });
-            let is_same = |other: &ForeignMesh| other.added_slots == added_slots && (Arc::ptr_eq(&other.mesh, mesh) || other.mesh == *mesh);
+            let is_same = |other: &ForeignMesh| Arc::ptr_eq(&other.stored, stored) && other.added_slots == added_slots && (Arc::ptr_eq(&other.mesh, mesh) || other.mesh == *mesh);
             let place = of_object.meshes.iter().position(is_same).unwrap_or_else(|| {
-                let source = &instances[instance];
-                let stored = found.meshes[&(source.mesh_asset.clone(), source.mesh_name.clone())].1.clone();
-                of_object.meshes.push(ForeignMesh { stored, mesh: mesh.clone(), added_slots });
+                of_object.meshes.push(ForeignMesh { stored: stored.clone(), mesh: mesh.clone(), added_slots });
                 of_object.meshes.len() - 1
             });
             of_object.paints.resize(paint, ObjectInPaint::default());

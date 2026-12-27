@@ -103,7 +103,7 @@ fn room_of(
     let vertex_counts = HashMap::from([((key, "Hull".to_string()), 4)]);
     let rig = clips.map(|clips| SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips });
     create_scene_blend_and_materials(
-        "Seat", "Seat", &[hull], lamps, &HashMap::new(), &HashSet::new(), lifts, &refs, LARGE_HULL_DECAL_LIFT, rig.as_ref(),
+        "Seat", "Seat", &[hull], lamps, &HashMap::new(), &HashSet::new(), lifts, &paint_splits::PaintSplits::default(), &refs, LARGE_HULL_DECAL_LIFT, rig.as_ref(),
         Some(&package_files::PackageFiles::new(&files, None, None, None)),
     )
     .unwrap()

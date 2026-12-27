@@ -230,7 +230,7 @@ pub(super) fn is_light(sub: &SubMaterial) -> bool {
 }
 
 /// Whether relief over `sub` must not hide it: a painted marking or a light.
-fn is_cover(sub: &SubMaterial) -> bool {
+pub(super) fn is_cover(sub: &SubMaterial) -> bool {
     let marks = || is_palette_stencil(sub) || sub.decal_alpha.as_ref().is_some_and(|alpha| alpha.is_marking());
     is_light(sub) || is_colour_decal(sub) && marks()
 }

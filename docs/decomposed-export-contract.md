@@ -2187,7 +2187,10 @@ has no `paints.json`.
   that the exporter cannot finish: the add-on builds it at a paint change.
   The number -3 is a slot with no material record in any paint: it stays as it is. An object with no row looks the
   same in each paint. `starbreaker_paint_looks` names the material sidecar and the palette of the object in each paint.
-- On each object that has its own mesh for relief decals over other objects in some paint (WOR-3848):
+- On each object that has its own mesh for relief decals in some paint: for those over other objects (WOR-3848), or
+  because the materials of the paint give it another decal host split than the mesh file has (WOR-4081). Such a mesh is
+  split from the mesh before the cuts. A pair of a decal and a host that the mesh file does not have gets a slot after
+  those of the object, and `starbreaker_decal_foreign_host_slots` lists it with the slots of the other pass:
   `starbreaker_paint_mesh_<k>`, a pointer to each different mesh, and `starbreaker_paint_meshes`, the `k` for each
   paint. The rows of this object have a number for the added slots too. Paints with the same cuts share the mesh, also
   when the added slots have other materials. `hosts` in `starbreaker_paints` is true when every paint has this

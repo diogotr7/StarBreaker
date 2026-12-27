@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
+use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_nodes::to_python_json;
 
@@ -28,6 +29,7 @@ use super::foreign_meshes::ObjectMeshes;
 use super::material_registry::MaterialRegistry;
 use super::package_files::{text, Package};
 use super::paint_lifts::{self, PaintLifts};
+use super::paint_splits::PaintSplits;
 use super::raised_sheets::SheetSlots;
 use super::scene_materials::{Counts, PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
@@ -292,6 +294,17 @@ impl PaintTable {
             "[blend] other paints give {} objects other decal offsets; {} of them have no decal in the own paint",
             self.lifts.len(), self.lifts.values().filter(gained).count(),
         );
+    }
+
+    /// The mesh of the split of each paint, for the objects that have one ([`PaintSplits::of_object`]).
+    pub(super) fn splits<'s>(
+        &self, instances: &[LinkedMeshInstance], places: &[Option<i32>], splits: &'s PaintSplits,
+    ) -> HashMap<usize, Vec<Option<&'s StoredMesh>>> {
+        let of_object = |(index, instance): (usize, &LinkedMeshInstance)| {
+            let place = places.get(instance.scene_instance_id).copied().flatten();
+            Some((index, splits.of_object(instance, place, self.paints.iter().skip(1).map(|paint| &*paint.id))?))
+        };
+        instances.iter().enumerate().filter_map(of_object).collect()
     }
 
     pub(super) fn lifts(&self) -> &HashMap<usize, Vec<i32>> {

@@ -79,6 +79,8 @@ pub(super) fn worn<'a>(input: &'a DecomposedInput, hull: &'a str, assets: &'a [S
 pub(super) struct PaintLifts {
     /// Mesh asset -> its groups, number 1 first.
     groups: HashMap<String, Vec<VertexGroup>>,
+    /// Mesh asset -> its materials in the paint of each group, number 1 first.
+    materials: HashMap<String, Vec<MtlFile>>,
     /// The object of `scene.json` and the ID of the paint -> the number of the group in its mesh.
     pub(super) numbers: HashMap<(i32, String), i32>,
     /// Mesh asset and source object -> the groups that have a vertex of it.
@@ -166,18 +168,19 @@ impl PaintLifts {
 
     /// The number of the new group. `None`: the mesh has no decal with these materials.
     fn add_group(&mut self, asset: &str, entry: &MeshDataEntry, painted: MtlFile) -> Option<i32> {
-        // By number: a submesh has the name of the own material.
-        let mut mesh = entry.mesh.clone();
-        for submesh in &mut mesh.submeshes {
-            (submesh.material_name, submesh.source_material_id) = (None, None);
-        }
-        let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(&painted))]).ok()?.pop()?;
-        let mut group = decal_vertex_groups(entry, &mesh, &Some(painted), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())?;
-        let groups = self.groups.entry(asset.to_string()).or_default();
-        let number = groups.len() as i32 + 1;
-        group.name = group_name(number)?;
-        groups.push(group);
+        let number = self.groups.get(asset).map_or(0, Vec::len) as i32 + 1;
+        let group = painted_group(asset, entry, &painted, number)?;
+        self.groups.entry(asset.to_string()).or_default().push(group);
+        self.materials.entry(asset.to_string()).or_default().push(painted);
         Some(number)
+    }
+
+    /// All decal groups of a mesh asset on another cut of it, `entry`: that of its `own` materials, then those of the paints.
+    pub(super) fn groups_on(&self, asset: &str, entry: &MeshDataEntry, own: &MtlFile) -> Vec<VertexGroup> {
+        let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(own))]).ok().and_then(|mut decals| decals.pop());
+        let own = decals.and_then(|decals| decal_vertex_groups(entry, &entry.mesh, &Some(own.clone()), &decals));
+        let painted = (1..).zip(self.materials.get(asset).into_iter().flatten());
+        own.into_iter().flatten().chain(painted.filter_map(|(number, painted)| painted_group(asset, entry, painted, number))).collect()
     }
 
     /// Give each mesh its groups, after the one of the own paint.
@@ -208,6 +211,19 @@ impl PaintLifts {
     }
 }
 
+/// The decal group with this number, for a paint with these materials. `None`: the mesh has no decal with them.
+fn painted_group(asset: &str, entry: &MeshDataEntry, painted: &MtlFile, number: i32) -> Option<VertexGroup> {
+    // By number: a submesh has the name of the own material.
+    let mut mesh = entry.mesh.clone();
+    for submesh in &mut mesh.submeshes {
+        (submesh.material_name, submesh.source_material_id) = (None, None);
+    }
+    let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(painted))]).ok()?.pop()?;
+    let mut group = decal_vertex_groups(entry, &mesh, &Some(painted.clone()), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())?;
+    group.name = group_name(number)?;
+    Some(group)
+}
+
 /// Take out each group of another paint that is the same as the one of the own paint: an object with no group for a
 /// paint keeps the own one.
 pub(super) fn drop_repeats(groups: &mut Vec<VertexGroup>) {
@@ -217,7 +233,7 @@ pub(super) fn drop_repeats(groups: &mut Vec<VertexGroup>) {
 
 /// The materials of a mesh in another paint. The mesh has numbers of its own, and each submesh has the number in
 /// the file. A number that the paint does not have keeps the own material.
-fn in_paint(mesh: &Mesh, own: &MtlFile, paint: &MtlFile) -> MtlFile {
+pub(super) fn in_paint(mesh: &Mesh, own: &MtlFile, paint: &MtlFile) -> MtlFile {
     let mut painted = own.clone();
     for submesh in &mesh.submeshes {
         let source = submesh.source_material_id.unwrap_or(submesh.material_id) as usize;
