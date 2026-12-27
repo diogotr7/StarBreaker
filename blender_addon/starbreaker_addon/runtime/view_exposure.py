@@ -39,6 +39,7 @@ import numpy as np
 
 from .auto_exposure import Metering, auto_exposure
 from .constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP
+from .scene_values import set_scene_value
 
 
 def camera_fov_deg(scene: bpy.types.Scene) -> float:
@@ -93,8 +94,8 @@ def apply_view_exposure(scene: bpy.types.Scene, metering: Metering) -> float:
 
 def set_exposure_state(scene: bpy.types.Scene, adapted_luminance: float, mean_log_luminance: float) -> None:
     """Write the frame's ``ExposureState`` to the scene settings the translated graphs read."""
-    scene[SCENE_ADAPTED_LUMINANCE_PROP] = adapted_luminance
-    scene[SCENE_MEAN_LOG_LUMINANCE_PROP] = mean_log_luminance
+    set_scene_value(scene, SCENE_ADAPTED_LUMINANCE_PROP, adapted_luminance)
+    set_scene_value(scene, SCENE_MEAN_LOG_LUMINANCE_PROP, mean_log_luminance)
 
 
 # The settle loop: a DBA_GLOBAL screen's light depends on the adapted luminance, and the

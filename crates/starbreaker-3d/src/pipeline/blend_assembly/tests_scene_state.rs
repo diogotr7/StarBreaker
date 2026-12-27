@@ -257,15 +257,19 @@ fn a_glow_that_cannot_be_read_leaves_the_game_match_pass_open() {
     }
 }
 
-/// The emission gate of each material reads it at render time.
+/// A material that reads one that is missing gets 0 when the add-on is off.
 #[test]
-fn a_scene_opens_in_the_realistic_lighting_mode() {
+fn a_scene_has_each_value_that_a_material_reads_at_render_time() {
     let bytes = scene_with(None, Vec::new());
     let blend = BlendFile::parse(&bytes).unwrap();
     let properties = blend.block(ptr_at(only(&blend, b"SC").data, layout("Scene").offset("id.properties"))).expect("the scene has properties");
     let property = |field: &str| layout("IDProperty").offset(field);
-    let [flag] = blend.list(properties.data, property("data.group"))[..] else { panic!("one property") };
-    assert_eq!(cstr(flag.data, property("name"), 64), "starbreaker_game_match");
     const IDP_DOUBLE: u8 = 8;
-    assert_eq!((flag.data[property("type")], &flag.data[property("data.val")..][..8]), (IDP_DOUBLE, &0f64.to_le_bytes()[..]));
+    let written: Vec<_> = blend.list(properties.data, property("data.group")).iter().map(|value| {
+        assert_eq!(value.data[property("type")], IDP_DOUBLE);
+        let number = f64::from_le_bytes(value.data[property("data.val")..][..8].try_into().unwrap());
+        (cstr(value.data, property("name"), 64).to_string(), number)
+    }).collect();
+    let wanted: Vec<_> = SceneValue::ALL.iter().map(|value| (value.property().to_string(), value.at_start())).collect();
+    assert_eq!(written, wanted);
 }

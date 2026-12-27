@@ -8,6 +8,7 @@ use starbreaker_shadergraph::{GraphInput, InputClass, MeshAttribute, ValueType};
 
 use super::{Body, Setting, CAMERA, GEOMETRY};
 use crate::builder::Constant;
+use crate::scene_value::SceneValue;
 
 /// Window (0..1 from the bottom) -> the game's screen position (from the top, z = 0).
 const SCREEN_FLIP: [[f64; 3]; 2] = [[1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
@@ -76,9 +77,9 @@ impl Body<'_, '_> {
             View::CameraFront => self.camera_direction("Camera Back", [0.0, 0.0, -1.0]),
             View::Time => self.time(),
             View::TimeBuffer => unreachable!("`refusal` lets only `separate` read the time buffer"),
-            View::Season => self.scene_setting("starbreaker_season"),
-            View::AdaptedLuminance => self.scene_setting("starbreaker_adapted_luminance"),
-            View::MeanLogLuminance => self.scene_setting("starbreaker_mean_log_luminance"),
+            View::Season => self.scene_value(SceneValue::Season),
+            View::AdaptedLuminance => self.scene_value(SceneValue::AdaptedLuminance),
+            View::MeanLogLuminance => self.scene_value(SceneValue::MeanLogLuminance),
         };
         self.views.push((view, socket));
         socket
@@ -138,9 +139,9 @@ impl Body<'_, '_> {
         (node, 0)
     }
 
-    /// A setting of the scene, read at render time.
-    fn scene_setting(&mut self, property: &str) -> SocketRef {
-        let node = self.attribute_node("", "VIEW_LAYER", property);
+    fn scene_value(&mut self, value: SceneValue) -> SocketRef {
+        let node = self.node("ShaderNodeAttribute", "");
+        value.set_on(&mut self.builder, node);
         self.builder.output(node, "Fac")
     }
 }

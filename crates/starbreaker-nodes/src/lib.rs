@@ -14,6 +14,7 @@
 //! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
+//! - [`SceneValue`]: the values of the scene that a material reads at render time.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
 //!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads.
@@ -60,6 +61,7 @@ mod projector;
 mod python_json;
 mod raised_sheet;
 mod relief;
+mod scene_value;
 mod skin_medium;
 mod skybox;
 mod support;
@@ -80,6 +82,7 @@ pub use palette::Palette;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogProbe, ProbeFrame};
 pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
+pub use scene_value::SceneValue;
 pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PROP_DECAL_PROJECTOR};
 pub use python_json::{to_compact_python_json, to_python_json};
 pub use skybox::{skybox_tree, NEW_WORLD_COLOR};

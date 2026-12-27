@@ -707,6 +707,17 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 1, "holo_volume
   `starbreaker_ui_pilot_view_only`. No mark when the exporter cannot read the texture or the faces of a glow.
   The add-on does the pass again after a pass that it needs and that is not finished (`needs` in `PACKAGE_PASSES`).
 
+Values that a material reads from the scene at render time (WOR-4100). An Attribute node of the type View Layer reads 0
+when the scene has no such property, so the scene always has all of them, as custom properties (`SceneValue` in
+`crates/starbreaker-nodes/src/scene_value.rs`):
+
+- `starbreaker_game_match`: 0.
+- `starbreaker_season`: 0.
+- `starbreaker_adapted_luminance`: 0.18, and `starbreaker_mean_log_luminance`: its log2, the engine at exposure 1.
+
+They belong to the scene of the file. An object that is appended or linked into another scene reads the values of that
+scene: 0 when it has none and the add-on is off, the defaults above when the add-on is on.
+
 Materials of the Game match lighting mode (WOR-3857). No object uses them in the state of the file; the package root
 keeps them in it with two custom properties:
 

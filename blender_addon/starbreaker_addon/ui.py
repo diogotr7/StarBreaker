@@ -25,6 +25,7 @@ from .runtime.package_settings import package_wear, sync_wear
 from .runtime.parallax import sync_parallax
 from .runtime.projected_decal_control import sync_projected_decals
 from .runtime.render_rule import match_viewport_denoise
+from .runtime.scene_values import scene_value_property
 from . import system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -1981,7 +1982,8 @@ def register() -> None:
     setattr(
         bpy.types.Scene,
         SCENE_SEASON_PROP,
-        FloatProperty(
+        scene_value_property(
+            SCENE_SEASON_PROP,
             name="Season",
             description=(
                 "For translated materials: the season at the camera, 0 to 1 over one year. "
@@ -1996,7 +1998,8 @@ def register() -> None:
     setattr(
         bpy.types.Scene,
         SCENE_ADAPTED_LUMINANCE_PROP,
-        FloatProperty(
+        scene_value_property(
+            SCENE_ADAPTED_LUMINANCE_PROP,
             name="Adapted Luminance",
             description=(
                 "For translated materials: the game's adapted scene luminance, 0.18 / exposure. "
@@ -2011,7 +2014,8 @@ def register() -> None:
     setattr(
         bpy.types.Scene,
         SCENE_MEAN_LOG_LUMINANCE_PROP,
-        FloatProperty(
+        scene_value_property(
+            SCENE_MEAN_LOG_LUMINANCE_PROP,
             name="Mean Log Luminance",
             description=(
                 "For translated materials: the game's metered mean log2 scene luminance. "

@@ -12,6 +12,7 @@ use crate::glow::{GATED_LABEL, GATE_LABEL};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::palette::{channel_output, palette_node, Palette};
+use crate::scene_value::SceneValue;
 
 pub(crate) const SHADOWLESS_GROUP: &str = "StarBreaker Runtime Shadowless Wrapper";
 const SHADOWLESS_LABEL: &str = "StarBreaker Shadowless";
@@ -19,8 +20,6 @@ const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
 const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
 const ROUGHNESS_GROUP: &str = "StarBreaker Runtime DDNA Roughness";
 const ROUGHNESS_LABEL: &str = "StarBreaker DDNA Roughness";
-/// The scene property that is 1 in Game match (`SCENE_GAME_MATCH_FLAG_PROP`).
-const GAME_MATCH_FLAG: &str = "starbreaker_game_match";
 /// The add-on's own values, for what the record does not say.
 const NO_ROUGHNESS: f64 = 0.45;
 const NO_HEIGHT: f64 = 0.02;
@@ -246,8 +245,7 @@ impl Builder<'_> {
     pub(crate) fn emission_gate(&mut self) -> SocketRef {
         let path = self.add("ShaderNodeLightPath");
         let flag = self.labelled("ShaderNodeAttribute", "Game Match");
-        self.set(flag, "attribute_type", Setting::Text("VIEW_LAYER"));
-        self.set(flag, "attribute_name", Setting::Text(GAME_MATCH_FLAG));
+        SceneValue::GameMatch.set_on(self, flag);
         // The diffuse and glossy bounces of the ray, for each of its two readers.
         let [of_reflected, of_glass] = [(), ()].map(|()| {
             let [diffuse, glossy] = ["Diffuse Depth", "Glossy Depth"].map(|name| self.output(path, name));

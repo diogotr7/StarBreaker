@@ -24,6 +24,9 @@ The scene settings `starbreaker_adapted_luminance` / `starbreaker_mean_log_lumin
 (defaults 0.18 / log2 0.18) are the `view` inputs `adapted_luminance` / `mean_log_luminance`,
 read the same way: DBA_GLOBAL screens scale by `adapted / 0.18`. Auto Exposure and
 `render_shots.py` set them (`view_exposure.settle_exposure_state`, WOR-1547).
+The exporter writes these three into the scene of `scene.blend` as custom properties, and Blender reads a custom
+property before a registered setting. So the settings are views of the custom properties (`runtime/scene_values.py`,
+WOR-4100): never register a plain `FloatProperty` for a value that a View Layer Attribute node reads.
 The engine glow control writes the graph input `Emission Strength` (linear
 glow) only while "Engines: Thrust" is on (`starbreaker_engine_glow_on`, WOR-1967): a
 package starts idle (`default_state`), targets keep their own glow, and turning it off

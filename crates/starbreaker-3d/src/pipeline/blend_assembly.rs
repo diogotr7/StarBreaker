@@ -27,6 +27,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use starbreaker_common::progress::{report as report_progress, Progress};
 use starbreaker_datacore::Database;
+use starbreaker_nodes::SceneValue;
 use starbreaker_p4k::MappedP4k;
 use starbreaker_blend::{
     allocate_idprop_blocks,
@@ -67,10 +68,6 @@ use crate::mtl::MtlFile;
 /// Cycles ends a ray after this many transparent surfaces and draws black. The engine has no such
 /// limit, so a package has the maximum of Cycles (`TRANSPARENT_MAX_BOUNCES` in the add-on).
 const TRANSPARENT_DEPTH: (&str, i32) = ("transparent_max_bounces", 1024);
-
-/// The scene property that the emission gate of each material reads: 1 in Game match, 0 in
-/// Realistic (`SCENE_GAME_MATCH_FLAG_PROP` in the add-on).
-const GAME_MATCH_FLAG: &str = "starbreaker_game_match";
 
 const DECAL_OFFSET_GROUP_NAME: &str = "starbreaker_decal_offset";
 const DECAL_OFFSET_MODIFIER_NAME: &str = "StarBreaker Decal Offset";
@@ -4655,8 +4652,8 @@ fn create_scene_blend_and_materials(
         world_ptr,
         "CYCLES",
     );
-    // The lighting mode of a new scene is Realistic (`sync_game_match_flag` in the add-on).
-    let scene_idprops = allocate_idprop_blocks(&mut ptrs, vec![(GAME_MATCH_FLAG.to_string(), IdPropValue::Double(0.0))]);
+    let scene_values = SceneValue::ALL.iter().map(|value| (value.property().to_string(), IdPropValue::Double(value.at_start()))).collect();
+    let scene_idprops = allocate_idprop_blocks(&mut ptrs, scene_values);
     write_ptr(&mut scene_data, ID_PROPERTIES_OFFSET, scene_idprops.as_ref().map_or(0, |properties| properties.root_ptr));
     if let Some(end) = rig::clips_end_frame(rig.map_or(&[][..], |r| r.clips)) {
         starbreaker_blend::write_i32(&mut scene_data, 1040, end); // r.efra: play every clip through
