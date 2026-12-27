@@ -62,16 +62,23 @@ fn write_number(out: &mut String, value: &Number) {
 }
 
 /// `repr(value)` of a Python `float`: the shortest digits that give the same number, with an
-/// exponent when it is below -4 or above 15.
+/// exponent when it is below -4 or above 15. When two texts of that length are equally near,
+/// Python takes the even one and Rust's shortest form does not, so the number is written
+/// again with a fixed count of digits, which rounds a tie to even.
 pub(crate) fn python_float(value: f64) -> String {
     let shortest = format!("{value:e}");
     let (digits, exponent) = shortest.split_once('e').expect("a number in `e` form");
     let exponent: i32 = exponent.parse().expect("an exponent");
+    let places = digits.split_once('.').map_or(0, |(_, fraction)| fraction.len());
+    let same = |text: &String| text.parse() == Ok(value);
     if value != 0.0 && !(-4..16).contains(&exponent) {
+        let even = Some(format!("{value:.places$e}")).filter(same).unwrap_or_else(|| shortest.clone());
+        let (digits, _) = even.split_once('e').expect("a number in `e` form");
         let sign = if exponent < 0 { '-' } else { '+' };
         format!("{digits}e{sign}{:02}", exponent.abs())
     } else {
-        format!("{value:?}")
+        let decimals = (places as i32 - exponent).max(1) as usize;
+        Some(format!("{value:.decimals$}")).filter(same).unwrap_or_else(|| format!("{value:?}"))
     }
 }
 
@@ -109,6 +116,8 @@ mod tests {
             (1.0, "1.0"), (0.1, "0.1"), (-0.0, "-0.0"), (0.0001, "0.0001"), (0.00001, "1e-05"), (1.5e-7, "1.5e-07"),
             (1e15, "1000000000000000.0"), (1e16, "1e+16"), (1.25e22, "1.25e+22"), (3.4028235e38, "3.4028235e+38"),
             (123456789012345680.0, "1.2345678901234568e+17"), (5e-324, "5e-324"), (1.0 / 3.0, "0.3333333333333333"),
+            // Two texts of the shortest length are equally near: the even one.
+            (0.67954254150390625, "0.6795425415039062"), (2f64.powi(-25), "2.9802322387695312e-08"),
         ] {
             assert_eq!(to_python_json(&json!(number)), text);
         }
