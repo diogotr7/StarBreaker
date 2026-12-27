@@ -45,7 +45,7 @@ def material(name: str, picture: Path | None = None):
     node = made.node_tree.nodes.new("ShaderNodeGroup")
     node.node_tree, node.name = tree, "probe settings"
     if picture is not None:
-        made.node_tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.load(str(picture))
+        made.node_tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.load(str(picture), check_existing=True)
     return made
 
 
@@ -75,6 +75,35 @@ def write_items(file: str, *names: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     bpy.data.libraries.write(str(path), {material(name, picture) for name in names}, fake_user=True)
     clear()
+
+
+def staged(name: str, detail: str):
+    """A material that reads two stamped groups: `SB Stage` is the same in each file, and its inner group
+    `SB Detail` is too when `detail` is. The value and the link of the node are of the material."""
+    inner = bpy.data.node_groups.get("SB Detail") or bpy.data.node_groups.new("SB Detail", "ShaderNodeTree")
+    inner["starbreaker_variant_key"] = detail
+    if not inner.nodes:
+        inner.nodes.new("ShaderNodeTexImage").image = bpy.data.images.load(str(FOLDER / "Data/cloth.png"), check_existing=True)
+    stage = bpy.data.node_groups.get("SB Stage")
+    if stage is None:
+        stage = bpy.data.node_groups.new("SB Stage", "ShaderNodeTree")
+        stage["starbreaker_variant_key"] = "stage"
+        stage.interface.new_socket("Amount", in_out="INPUT", socket_type="NodeSocketFloat")
+        stage.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+        stage.nodes.new("ShaderNodeGroup").node_tree = inner
+    made = material(name, FOLDER / "Data/cloth.png")
+    node = made.node_tree.nodes.new("ShaderNodeGroup")
+    node.name, node.node_tree = "stage", stage
+    node.inputs["Amount"].default_value = 0.25
+    output = next(n for n in made.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+    made.node_tree.links.new(node.outputs["Shader"], output.inputs["Surface"])
+    return made
+
+
+def write_staged(file: str, detail: str, *names: str) -> None:
+    bpy.data.libraries.write(str(FOLDER / PACKAGE / file), {staged(name, detail) for name in names}, fake_user=True)
+    clear()
+    bpy.data.batch_remove(list(bpy.data.node_groups))
 
 
 def block(file: str | None, mesh: str, row: list, left: tuple = ()) -> dict:
@@ -110,6 +139,9 @@ def setUpModule() -> None:
     write_items("item_suit_1.blend", "cloth", "metal")
     write_items("item_helmet_1.blend", "metal")
     write_items("item_jacket_1.blend", "cloth")
+    write_staged("item_suit_2.blend", "a", "silk", "wool")
+    write_staged("item_helmet_2.blend", "a", "steel")
+    write_staged("item_jacket_2.blend", "b", "felt", "lace")  # another `SB Detail`, so also another `SB Stage`
     (FOLDER / PACKAGE / "scene.json").write_text(json.dumps({
         "version": 1, "children": [], "root_entity": {
             "entity_name": "syn", "mesh_asset": "Data/head.blend", "character": {"outfit": outfit()}}}))
@@ -168,6 +200,26 @@ class FinishedItemsTests(unittest.TestCase):
         self.assertEqual(self.mesh("helmet").material_slots[0].material, self.mesh("suit").material_slots[1].material)
         self.assertEqual(len([i for i in bpy.data.images if i.filepath]), 1)
         self.assertEqual(self.calls[-1]["objects"], ["helmet"])  # the suit stays
+
+    def test_the_items_share_the_groups_and_pictures_that_are_the_same(self) -> None:
+        suit = piece("suit", block("item_suit_2.blend", "suit", ["silk", "wool"]))
+        helmet = piece("helmet", block("item_helmet_2.blend", "helmet", ["steel"]))
+        jacket = piece("jacket", block("item_jacket_2.blend", "jacket", ["felt", "lace"]))
+        for pieces, names in (((suit, helmet), ["SB Detail", "SB Stage"]),
+                              ((suit, helmet, jacket), ["SB Detail", "SB Detail.001", "SB Stage", "SB Stage.001"])):
+            self.wear(*pieces)
+            # The refresh merges doubles too: it is a recorder here, so these come from the load.
+            # A group with no stamp (`Probe Settings`) is not shared.
+            self.assertEqual(sorted(t.name for t in bpy.data.node_groups if t.name.startswith("SB ")), names)
+            self.assertEqual([(i.name, i.library) for i in bpy.data.images if i.filepath], [("cloth.png", None)])
+            self.assertFalse([lib.filepath for lib in bpy.data.libraries if "item_" in lib.filepath])
+        for name in ("suit", "helmet", "jacket"):
+            for slot in self.mesh(name).material_slots:
+                node = slot.material.node_tree.nodes["stage"]
+                self.assertEqual(node.node_tree.name, "SB Stage.001" if name == "jacket" else "SB Stage")
+                self.assertEqual(node.inputs["Amount"].default_value, 0.25)
+                self.assertTrue(node.outputs["Shader"].is_linked)
+        self.assertEqual(self.slots("suit"), ["silk", "wool"])
 
     def test_a_part_that_stays_keeps_what_the_user_set(self) -> None:
         self.wear(SUIT)

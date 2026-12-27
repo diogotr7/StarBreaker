@@ -69,6 +69,10 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
   So has 5.2. Up to 5.1, `inputs[0]`/`[1]` are the disabled float pair: a link there does nothing and INT compares 0 == 0.
   Use `inputs["A"]`/`["B"]`, which give the enabled pair in all of them (WOR-3859).
+- An append (`libraries.load(link=False)`), `ID.make_local()` and `ID.user_remap()` go through all blocks of the
+  scene for each block: 5 to 15 ms each with about 500 node groups. For many blocks, link the file, `ID.copy()`
+  what you need (about 1 ms), set the pointers in the copies and remove the links with one `batch_remove`. A copy
+  gets a `.001` name: rename it after the remove (`importer/shared_groups.py`, `load_shared`, WOR-4002).
 - `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
   that uses it (WOR-2168: a version bump left a saved ship black). Rebuild a stale group's nodes only;
   `graph_emit.set_interface` keeps an unchanged interface; `shared_groups.tree_to_rebuild` spares a paint table.

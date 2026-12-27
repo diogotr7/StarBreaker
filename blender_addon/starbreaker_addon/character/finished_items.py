@@ -171,7 +171,7 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
     """Put the finished materials of `plan` on, build what is left, and run the closing passes."""
     if not plan.outfit_changed and not added:
         return
-    from ..runtime.importer.shared_groups import merge_double_images
+    from ..runtime.importer.shared_groups import load_shared
     from ..runtime.validators import _purge_orphaned_managed_materials
 
     touched = dict.fromkeys(added)
@@ -190,12 +190,10 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
         for slot in obj.material_slots[:len(row)]:
             slot.link, slot.material = "OBJECT", None
     _purge_orphaned_managed_materials()  # their names are free for the load
-    images = set(bpy.data.images)
-    for file, names in sorted(_needed(plan.parts, changed).items()):
-        loaded = _load(plan.export_root / file, sorted(names - known.keys()))
-        set_wear(loaded.values(), package_wear(root, context.scene))
-        known.update(loaded)
-    merge_double_images(set(bpy.data.images) - images)
+    needed = {file: sorted(names - known.keys()) for file, names in sorted(_needed(plan.parts, changed).items())}
+    loaded = load_shared({str(plan.export_root / file): names for file, names in needed.items() if names})
+    set_wear(loaded.values(), package_wear(root, context.scene))
+    known.update(loaded)
     for obj, row in rows.items():
         placeholders = obj.data.materials
         for index, (slot, name) in enumerate(zip(obj.material_slots, row)):
@@ -216,14 +214,6 @@ def _put_back_meshes(root: Any) -> list[Any]:
     changed = [obj for obj, pointer in zip(objects, before) if obj.data.as_pointer() != pointer]
     bpy.data.batch_remove([mesh for mesh in replaced if mesh.users == 0])
     return changed
-
-
-def _load(path: Path, names: list[str]) -> dict[str, Any]:
-    if not names:
-        return {}
-    with bpy.data.libraries.load(str(path), link=False) as (_source, target):
-        target.materials = list(names)
-    return dict(zip(names, target.materials))  # by the name in the file: Blender can add a suffix
 
 
 def _add_palette_scopes(root: Any, finished: dict[str, Any]) -> None:

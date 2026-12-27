@@ -19,6 +19,8 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   that keeps its materials can have a slot of the user). A loaded material gets the wear of the character. A change that
   touches no material still runs the passes that read the whole outfit (decals over another item, the skin medium). The mesh of a decal over another item keeps its source
   (`runtime/source_mesh.py`), so the pass can start again. Test: `tests/test_finished_items_blender.py` (synthetic).
+  The item files are linked and only the new groups and pictures are copied (`importer/shared_groups.py`, `load_shared`,
+  WOR-4002). Do not append them: see `docs/agents/cycles-and-bpy-pitfalls.md`.
 - A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,
   publishes no `head_tags` and owns no row needs no call: `character/take_off.py` (bpy-free) gives the outfit less the item,
   `armour_ops.take_off` applies it (~0.4 s). An item that owns rows (a backpack) is local too when they are empty: the result's

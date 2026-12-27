@@ -9,14 +9,15 @@ it never builds the materials of a paint table (``runtime/paint_table.py``).
   in with an appended package, has a Blender suffix.
 - ``merge_double_groups()``: call it after an append, before a build. The builders look for a shared
   group by its exact name, so a second ``SB To Principled Standard.001`` is one they do not know.
-- ``merge_double_images(loaded)``: call it after a load of materials from a file of this package.
+- ``load_shared(files)``: finished materials from files of this package, as local copies that use the
+  groups and images that the scene has already (WOR-4002).
 """
 
 from __future__ import annotations
 
 import os
 import re
-from typing import Any, Iterable
+from typing import Any
 
 import bpy
 
@@ -51,17 +52,7 @@ def merge_double_groups() -> int:
     A double has the same name without the Blender suffix, the same stamp (the custom properties of
     the builder) and reads the same images, objects and groups (``_image_key``). A group with no stamp is not
     ours, and one of another version waits for its builder. Returns the number of removed groups."""
-    kept: dict[Any, Any] = {}
-    doubles = []
-    signatures: dict[Any, Any] = {}
-    # The exact name before .001: it is the name that the builders look for.
-    for tree in sorted((t for t in bpy.data.node_groups if t.library is None), key=lambda t: (len(t.name), t.name)):
-        stamped = any(key.startswith("starbreaker_") for key in tree.keys())
-        if not stamped and group_base_name(tree.name) != TINT_DECAL_ADAPTOR_GROUP:
-            continue
-        first = kept.setdefault(_signature(tree, signatures), tree)
-        if first != tree:
-            doubles.append((tree, first))
+    doubles = _shared_groups({})[1]
     for tree, first in doubles:
         tree.user_remap(first)
     if doubles:
@@ -69,31 +60,91 @@ def merge_double_groups() -> int:
     return len(doubles)
 
 
-def merge_double_images(loaded: Iterable[Any]) -> int:
-    """Move the users of each image in ``loaded`` to an older image of the same file, colour space, alpha mode
-    and decode, and remove it. Returns the number of removed images."""
-    loaded = set(loaded)
-    if not loaded:
-        return 0
-    keys = {image: _shared_image_key(image) for image in bpy.data.images}  # once: a real path is slow to find
-    loaded = {image for image in loaded if keys[image] is not None}
-    kept = {key: image for image, key in keys.items() if image not in loaded}
+def _shared_groups(signatures: dict[Any, Any]) -> tuple[dict[Any, Any], list[tuple[Any, Any]]]:
+    """The first local group of each signature, and each double with the group that it repeats."""
+    kept: dict[Any, Any] = {}
     doubles = []
-    for image in sorted(loaded, key=lambda i: (len(i.name), i.name)):
-        first = kept.setdefault(keys[image], image)
-        if first != image:
-            image.user_remap(first)
-            doubles.append(image)
-    if doubles:
-        bpy.data.batch_remove(doubles)
-    return len(doubles)
+    # The exact name before .001: it is the name that the builders look for.
+    for tree in sorted((t for t in bpy.data.node_groups if t.library is None), key=lambda t: (len(t.name), t.name)):
+        if _is_shared(tree):
+            first = kept.setdefault(_signature(tree, signatures), tree)
+            if first != tree:
+                doubles.append((tree, first))
+    return kept, doubles
+
+
+def _is_shared(tree: Any) -> bool:
+    return any(key.startswith("starbreaker_") for key in tree.keys()) or group_base_name(tree.name) == TINT_DECAL_ADAPTOR_GROUP
+
+
+def load_shared(files: dict[str, list[str]]) -> dict[str, Any]:
+    """The materials ``files[path]`` of each file, by name, local. A group or an image that the scene or an earlier
+    file has is not loaded again. The files hold only materials, node groups and images.
+
+    It links the files, copies what is new and removes the links. Blender goes through all blocks of the scene for
+    each block that an append makes local and for each ``user_remap`` (about 5 to 15 ms each); a copy takes about 1 ms."""
+    if not files:
+        return {}
+    old = {*bpy.data.materials, *bpy.data.node_groups, *bpy.data.images, *bpy.data.libraries}
+    linked: dict[str, Any] = {}
+    for path, wanted in files.items():
+        names = [name for name in wanted if name not in linked]
+        with bpy.data.libraries.load(path, link=True) as (_source, target):
+            target.materials = names[:]
+        linked.update(zip(names, target.materials))
+    signatures: dict[Any, Any] = {}
+    groups = _shared_groups(signatures)[0]
+    images = {key: image for image in bpy.data.images if image.library is None and (key := _shared_image_key(image)) is not None}
+    local: dict[Any, Any] = {}  # linked block -> the local one
+    named: list[tuple[Any, str]] = []
+
+    def copy(block: Any) -> Any:
+        new = block.copy()
+        new.use_fake_user = block.use_fake_user
+        named.append((new, block.name))
+        return new
+
+    def use_local(tree: Any) -> None:
+        for node in tree.nodes:
+            image, group = getattr(node, "image", None), getattr(node, "node_tree", None)
+            if image is not None and image.library is not None:
+                node.image = local_image(image)
+            if group is not None and group.library is not None:
+                node.node_tree = local_group(group)
+
+    def local_image(image: Any) -> Any:
+        if image not in local:
+            key = _shared_image_key(image)
+            local[image] = copy(image) if key is None else images.get(key) or images.setdefault(key, copy(image))
+        return local[image]
+
+    def local_group(tree: Any) -> Any:
+        if tree not in local:
+            key = _signature(tree, signatures) if _is_shared(tree) else tree
+            if key not in groups:
+                groups[key] = copy(tree)
+                use_local(groups[key])
+            local[tree] = groups[key]
+        return local[tree]
+
+    loaded = {}
+    for name, material in linked.items():
+        loaded[name] = copy(material)
+        use_local(loaded[name].node_tree)
+    bpy.data.batch_remove([
+        block for kind in ("materials", "node_groups", "images", "libraries") for block in getattr(bpy.data, kind)
+        if block not in old and (kind == "libraries" or block.library is not None)
+    ])
+    for block, name in named:  # the linked block had it
+        block.name = name
+    return loaded
 
 
 def _shared_image_key(image: Any) -> Any:
-    """``None``: not a plain picture file of this ``.blend``."""
-    if image.library is not None or image.source != "FILE" or not image.filepath or image.packed_file or image.is_dirty:
+    """``None``: not a plain picture file."""
+    if image.source != "FILE" or not image.filepath or image.packed_file or image.is_dirty:
         return None
-    path = os.path.realpath(bpy.path.abspath(image.filepath))
+    path = os.path.realpath(bpy.path.abspath(image.filepath, library=image.library))
     return path, image.colorspace_settings.name, image.alpha_mode, bool(image.get(PROP_IMAGE_STORED_VALUES))
 
 
@@ -125,6 +176,6 @@ def _image_key(image: Any) -> Any:
         return "mip", image[PROP_MIP_LEVEL]
     if not image.filepath:
         return "name", image.name
-    path = bpy.path.abspath(image.filepath).replace("\\", "/")
+    path = bpy.path.abspath(image.filepath, library=image.library).replace("\\", "/")
     path = path.rpartition("/Data/")[2]  # the whole path when the file is not below Data
     return "file", path, image.colorspace_settings.name, image.alpha_mode
