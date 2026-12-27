@@ -8,6 +8,7 @@
 //! the add-on builds it as before. [`SceneMaterials::plan`] logs each material with its
 //! variant, its slots and the reason. A relief decal then gets a copy of its host (`relief_hosts.rs`).
 //!
+//! A slot whose ID the `.mtl` of a paint does not have draws nothing in that paint (`unlisted_record`).
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
 //! (missing data) get their fixed group. A sky, a water, a beam and the like have no shader graph by
 //! design and are made by hand (`hand_made.rs`). The other materials are their shader graph ([`Surface`]).
@@ -33,7 +34,7 @@ use starbreaker_shadergraph::ShaderGraph;
 use super::decal_rules::Role;
 use super::foreign_meshes::{ForeignMesh, MeshBlocks};
 use super::hand_made::{is_excluded_family, HandMade, NO_GRAPH_REASON, REFUSED};
-use super::material_source::{shader, About, CardSource, Translation};
+use super::material_source::{shader, unlisted_name, unlisted_record, About, CardSource, Translation};
 use super::material_template::{culls_back, is_active, template, Template};
 use super::package_files::{lacks_palette_decal, text, Package, ReadFiles};
 use super::paint_table::PaintLook;
@@ -306,8 +307,13 @@ impl SceneMaterials {
             };
             slots.looks.insert(instance_index, (worn_sidecar.map(str::to_string), palette.map(str::to_string)));
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
-                let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {
-                    log::debug!("[blend] the add-on builds slot {}: no record", slot.name);
+                let Some(path) = worn_sidecar else {
+                    // Neither the mesh nor the object names a `.mtl`. The add-on builds nothing for such an object.
+                    log::debug!("[blend] slot {} keeps its placeholder: its object has no material file", slot.name);
+                    continue;
+                };
+                let Some(source_id) = slot.source_id else {
+                    log::debug!("[blend] the add-on builds slot {}: the mesh gives it no ID", slot.name);
                     continue;
                 };
                 let sidecar = ReadFiles::sidecar(&mut read.sidecars, package.files, path);
@@ -322,7 +328,7 @@ impl SceneMaterials {
                     let about = format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
                     let (has_record, facts) = (record.is_some(), record.map(ReliefFacts::of).unwrap_or_default());
                     let is_panel = record.is_some_and(is_opaque_panel);
-                    let made = self.material(ptrs, package, read, path, &key).map(|(preferred, identity, material)| {
+                    let made = self.material(ptrs, package, read, path, instance.material_sidecar.as_deref(), &key).map(|(preferred, identity, material)| {
                         let name = self.free_name(&preferred, &identity, &placeholders);
                         self.materials.insert(name.clone(), material);
                         name
@@ -504,14 +510,21 @@ impl SceneMaterials {
     }
 
     /// The name in the record, the identity and the material of `key`, or why the add-on builds it.
-    /// `path`: the sidecar as the instance names it.
+    /// `path`: the sidecar as the instance names it. `own`: the one that it has in the export.
     fn material(
-        &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, path: &str, key: &MaterialKey,
+        &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, path: &str, own: Option<&str>, key: &MaterialKey,
     ) -> Result<(String, String, SceneMaterial), String> {
         let ReadFiles { sidecars, graphs } = read;
+        let own_record = own.and_then(|own| ReadFiles::sidecar(sidecars, package.files, own)?.record(key.source_id));
+        let unlisted = unlisted_record(key.source_id, own_record.and_then(|record| text(record, "submaterial_name")).unwrap_or_default());
         let sidecar = ReadFiles::sidecar(sidecars, package.files, path).ok_or("the sidecar is not in the export")?;
-        let record = sidecar.record(key.source_id).ok_or("the sidecar has no record for the slot")?;
-        let name = text(record, "blender_material_name").filter(|name| !name.is_empty()).ok_or("the record has no material name")?.to_string();
+        let (record, name) = match sidecar.record(key.source_id) {
+            Some(record) => (record, text(record, "blender_material_name").unwrap_or_default().to_string()),
+            None => (&unlisted, unlisted_name(&sidecar.path, &unlisted)),
+        };
+        if name.is_empty() {
+            return Err("the record has no material name".into());
+        }
         let template = template(record);
         let record_key = text(record, "record_key").filter(|key| !key.is_empty()).ok_or("the record has no key")?;
         let palette = key.palette.as_deref();

@@ -22,6 +22,9 @@ from ..package_ops import _canonical_source_name, _scene_instance_from_object
 # Versioned native library suffix written by the WOR-3039 exporter.
 _NATIVE_LAYOUT_SUFFIX = re.compile(r"__m1-[0-9a-f]{24}_LOD[0-9]+(?:__child)?\.blend\Z", re.IGNORECASE)
 
+# The ``record_key`` of a slot that the sidecar has no record for (``NO_RECORD_KEY`` in the exporter).
+NO_RECORD_KEY = "no_record"
+
 DECAL_HOST_VARIANT_MARKERS = ("__decal_", "__host_mat_", "__host_rgb_", "__host_")
 _DECAL_HOST_VARIANT_PROPS = (
     "starbreaker_decal_host_material_key",
@@ -203,8 +206,13 @@ def unresolved_placeholder_submaterial(target: MaterialSidecar) -> SubmaterialRe
 
 
 def hidden_submaterial(index: int, source_submaterial: SubmaterialRecord | None) -> SubmaterialRecord:
-    """The NoDraw record of an ID the target sidecar hides."""
+    """The NoDraw record of an ID the target sidecar hides.
+
+    The exporter writes the same one with the same key, so an identity finds its material (WOR-4101)."""
     name = source_submaterial.submaterial_name if source_submaterial is not None else ""
     return SubmaterialRecord.from_value(
-        {"index": index, "submaterial_name": name, "shader": "NoDraw", "shader_family": "NoDraw"}
+        {
+            "index": index, "submaterial_name": name, "record_key": NO_RECORD_KEY,
+            "shader": "NoDraw", "shader_family": "NoDraw",
+        }
     )

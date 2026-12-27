@@ -1899,6 +1899,10 @@ The add-on finds a finished material again by its custom property
 runtime_material_v15|<sidecar path>|<index>|<record key>|<palette scope>
 ```
 
+A paint can have a `.mtl` with fewer submaterials than the one of the ship, so that
+its sidecar has no record for a slot. The slot draws nothing in that paint: it gets
+a NoDraw material with the text `no_record` as record key (WOR-4101).
+
 `|missing_data` follows when the record has that field, also when only the
 add-on's copy for an object with a UI has it; then `|ui:<image path>` for a
 screen with a UI image.

@@ -68,6 +68,29 @@ fn one_record(sidecar: &Sidecar) -> Result<&Map<String, Value>, String> {
     }
 }
 
+/// The `record_key` of [`unlisted_record`] (`NO_RECORD_KEY` in the add-on).
+const NO_RECORD_KEY: &str = "no_record";
+
+/// The record of a slot whose ID the sidecar does not have, as the add-on's `hidden_submaterial`: the
+/// surface is not drawn. `name`: the submaterial with that ID in the paint of the export, or nothing.
+pub(super) fn unlisted_record(source_id: u32, name: &str) -> Map<String, Value> {
+    let fields = [
+        ("index", source_id.into()), ("submaterial_name", name.into()), ("record_key", NO_RECORD_KEY.into()),
+        ("shader", "NoDraw".into()), ("shader_family", "NoDraw".into()),
+    ];
+    fields.into_iter().map(|(field, value): (&str, Value)| (field.to_string(), value)).collect()
+}
+
+/// The material name of an [`unlisted_record`] (`_derived_material_name`).
+pub(super) fn unlisted_name(sidecar: &str, record: &Map<String, Value>) -> String {
+    let file = sidecar.rsplit('/').next().unwrap_or(sidecar);
+    let stem = file.strip_suffix(".materials.json").or_else(|| file.strip_suffix(".json")).unwrap_or(file);
+    match text(record, "submaterial_name").filter(|name| !name.is_empty()) {
+        Some(name) => format!("{stem}:{name}"),
+        None => format!("{stem}:slot_{}", record["index"]),
+    }
+}
+
 /// What each finished material says of its source.
 pub(super) struct About<'a> {
     pub(super) record: &'a Map<String, Value>,

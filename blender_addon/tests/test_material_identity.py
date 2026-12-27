@@ -54,7 +54,7 @@ class MaterialIdentityTests(unittest.TestCase):
         self.assertEqual(self.identity(record(None)), "8f265f297e1a6ca7a04ded4a9f1bd266")
 
     def test_a_slot_that_the_sidecar_lacks_has_the_identity_that_the_exporter_writes(self) -> None:
-        # WOR-4101: the exporter finishes it (``scene_materials.rs``, ``record_of_no_record``).
+        # WOR-4101: the exporter finishes it (``material_source.rs``, ``unlisted_record``).
         hidden = hidden_submaterial(49, record())
         self.assertEqual(self.identity(hidden), f"runtime_material_v15|{SIDECAR_PATH}|49|no_record|scope")
         self.assertEqual(hidden.raw, {
