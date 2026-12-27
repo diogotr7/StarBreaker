@@ -6956,7 +6956,7 @@
    "links": [["Group Input", "Socket_0", "Group Output", "Socket_4"], ["Group Input", "Socket_1", "Group Output", "Socket_5"], ["Group Input", "Socket_2", "Group Output", "Socket_6"], ["Group Input", "Socket_3", "Group Output", "Socket_7"]]
   },
   "SB Projected Decal Layer": {
-   "properties": {"starbreaker_graph_emitter_version": 1},
+   "properties": {"starbreaker_graph_emitter_version": 2},
    "interface": [
     {
      "identifier": "Socket_12",
@@ -7151,7 +7151,7 @@
      "idname": "NodeGroupInput",
      "label": "",
      "group": null,
-     "location": [-2520.0, 92.03889],
+     "location": [-2520.0, 72.93846],
      "width": 140.0,
      "hide": false,
      "type": 7,
@@ -7284,17 +7284,17 @@
      ],
      "outputs": []
     },
-    "Separate XYZ": {
-     "idname": "ShaderNodeSeparateXYZ",
+    "Vector Math": {
+     "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
-     "location": [-2310.0, -255.26666],
+     "location": [-2310.0, -330.26666],
      "width": 140.0,
      "hide": false,
-     "type": 188,
-     "custom": [0, 0, 0.0, 0.0],
+     "type": 116,
+     "custom": [7, 0, 0.0, 0.0],
      "storage": null,
-     "settings": {},
+     "settings": {"operation": "DOT_PRODUCT"},
      "inputs": [
       {
        "identifier": "Vector",
@@ -7304,12 +7304,92 @@
        "flag": 68,
        "limit": 1,
        "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -10000.0, "max": 10000.0, "dimensions": 3}
-      }
+      },
+      {
+       "identifier": "Vector_001",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 64,
+       "limit": 1,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [1.0, 0.0, 0.0, 0.0], "min": -10000.0, "max": 10000.0, "dimensions": 3}
+      },
+      {
+       "identifier": "Vector_002",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 72,
+       "limit": 1,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -10000.0, "max": 10000.0, "dimensions": 3}
+      },
+      {"identifier": "Scale", "name": "Scale", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 1.0, "min": -10000.0, "max": 10000.0}}
      ],
      "outputs": [
-      {"identifier": "X", "name": "X", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}},
-      {"identifier": "Y", "name": "Y", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}},
-      {"identifier": "Z", "name": "Z", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
+      {
+       "identifier": "Vector",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 72,
+       "limit": 4095,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+      },
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
+     ]
+    },
+    "Vector Math.001": {
+     "idname": "ShaderNodeVectorMath",
+     "label": "",
+     "group": null,
+     "location": [-2310.0, -108.26667],
+     "width": 140.0,
+     "hide": false,
+     "type": 116,
+     "custom": [7, 0, 0.0, 0.0],
+     "storage": null,
+     "settings": {"operation": "DOT_PRODUCT"},
+     "inputs": [
+      {
+       "identifier": "Vector",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 68,
+       "limit": 1,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -10000.0, "max": 10000.0, "dimensions": 3}
+      },
+      {
+       "identifier": "Vector_001",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 64,
+       "limit": 1,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 1.0, 0.0, 0.0], "min": -10000.0, "max": 10000.0, "dimensions": 3}
+      },
+      {
+       "identifier": "Vector_002",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 72,
+       "limit": 1,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -10000.0, "max": 10000.0, "dimensions": 3}
+      },
+      {"identifier": "Scale", "name": "Scale", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 1.0, "min": -10000.0, "max": 10000.0}}
+     ],
+     "outputs": [
+      {
+       "identifier": "Vector",
+       "name": "Vector",
+       "idname": "NodeSocketVector",
+       "type": 1,
+       "flag": 72,
+       "limit": 4095,
+       "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+      },
+      {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
      ]
     },
     "Math": {
@@ -7456,7 +7536,7 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Vector Math": {
+    "Vector Math.002": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7528,7 +7608,7 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Vector Math.001": {
+    "Vector Math.003": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7582,7 +7662,7 @@
       {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
      ]
     },
-    "Vector Math.002": {
+    "Vector Math.004": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7636,7 +7716,7 @@
       {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
      ]
     },
-    "Vector Math.003": {
+    "Vector Math.005": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7690,7 +7770,7 @@
       {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
      ]
     },
-    "Vector Math.004": {
+    "Vector Math.006": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7744,7 +7824,7 @@
       {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
      ]
     },
-    "Vector Math.005": {
+    "Vector Math.007": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7816,7 +7896,7 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Vector Math.006": {
+    "Vector Math.008": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7888,7 +7968,7 @@
      ],
      "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 68, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
     },
-    "Vector Math.007": {
+    "Vector Math.009": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7942,7 +8022,7 @@
       {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
      ]
     },
-    "Vector Math.008": {
+    "Vector Math.010": {
      "idname": "ShaderNodeVectorMath",
      "label": "",
      "group": null,
@@ -7998,9 +8078,10 @@
     }
    },
    "links": [
-    ["Group Input", "Socket_2", "Separate XYZ", "Vector"],
-    ["Separate XYZ", "Y", "Math", "Value"],
-    ["Separate XYZ", "X", "Math.001", "Value"],
+    ["Group Input", "Socket_2", "Vector Math", "Vector"],
+    ["Group Input", "Socket_2", "Vector Math.001", "Vector"],
+    ["Vector Math.001", "Value", "Math", "Value"],
+    ["Vector Math", "Value", "Math.001", "Value"],
     ["Math", "Value", "Math.002", "Value"],
     ["Math", "Value", "Math.002", "Value_001"],
     ["Math.001", "Value", "Math.003", "Value"],
@@ -8010,32 +8091,32 @@
     ["Math.004", "Value", "Math.005", "Value_001"],
     ["Math.005", "Value", "Math.006", "Value"],
     ["Math.006", "Value", "Math.007", "Value"],
-    ["Group Input", "Socket_9", "Vector Math", "Vector"],
-    ["Math", "Value", "Vector Math", "Scale"],
+    ["Group Input", "Socket_9", "Vector Math.002", "Vector"],
+    ["Math", "Value", "Vector Math.002", "Scale"],
     ["Math.001", "Value", "Math.008", "Value"],
-    ["Group Input", "Socket_10", "Vector Math.001", "Vector"],
-    ["Math.008", "Value", "Vector Math.001", "Scale"],
-    ["Vector Math", "Vector", "Vector Math.002", "Vector"],
-    ["Vector Math.001", "Vector", "Vector Math.002", "Vector_001"],
-    ["Group Input", "Socket_11", "Vector Math.003", "Vector"],
-    ["Math.007", "Value", "Vector Math.003", "Scale"],
+    ["Group Input", "Socket_10", "Vector Math.003", "Vector"],
+    ["Math.008", "Value", "Vector Math.003", "Scale"],
     ["Vector Math.002", "Vector", "Vector Math.004", "Vector"],
     ["Vector Math.003", "Vector", "Vector Math.004", "Vector_001"],
-    ["Group Input", "Socket_0", "Vector Math.005", "Vector"],
-    ["Group Input", "Socket_6", "Vector Math.005", "Vector_001"],
+    ["Group Input", "Socket_11", "Vector Math.005", "Vector"],
+    ["Math.007", "Value", "Vector Math.005", "Scale"],
+    ["Vector Math.004", "Vector", "Vector Math.006", "Vector"],
+    ["Vector Math.005", "Vector", "Vector Math.006", "Vector_001"],
+    ["Group Input", "Socket_0", "Vector Math.007", "Vector"],
+    ["Group Input", "Socket_6", "Vector Math.007", "Vector_001"],
     ["Group Input", "Socket_1", "Math.009", "Value"],
     ["Group Input", "Socket_5", "Math.009", "Value_001"],
-    ["Vector Math.004", "Vector", "Vector Math.006", "Vector"],
+    ["Vector Math.006", "Vector", "Vector Math.008", "Vector"],
     ["Group Input", "Socket_3", "Math.010", "Value"],
     ["Group Input", "Socket_8", "Math.010", "Value_001"],
-    ["Group Input", "Socket_4", "Vector Math.007", "Vector"],
-    ["Group Input", "Socket_7", "Vector Math.007", "Vector_001"],
-    ["Vector Math.007", "Vector", "Vector Math.008", "Vector"],
-    ["Vector Math.005", "Vector", "Group Output", "Socket_12"],
+    ["Group Input", "Socket_4", "Vector Math.009", "Vector"],
+    ["Group Input", "Socket_7", "Vector Math.009", "Vector_001"],
+    ["Vector Math.009", "Vector", "Vector Math.010", "Vector"],
+    ["Vector Math.007", "Vector", "Group Output", "Socket_12"],
     ["Math.009", "Value", "Group Output", "Socket_13"],
-    ["Vector Math.006", "Vector", "Group Output", "Socket_14"],
+    ["Vector Math.008", "Vector", "Group Output", "Socket_14"],
     ["Math.010", "Value", "Group Output", "Socket_15"],
-    ["Vector Math.008", "Value", "Group Output", "Socket_16"]
+    ["Vector Math.010", "Value", "Group Output", "Socket_16"]
    ]
   },
   "SB To Principled Clear_Coat": {
