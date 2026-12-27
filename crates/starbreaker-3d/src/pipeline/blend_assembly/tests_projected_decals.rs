@@ -35,6 +35,11 @@ fn decal_record() -> Value {
     })
 }
 
+/// The material sidecar of [`projector`].
+pub(super) fn decal_file() -> ExportedFile {
+    file(DECAL_SIDECAR, json!({"submaterials": [decal_record()]}).to_string())
+}
+
 /// A room with one square hull of this record, 3 m wide around the point of the projectors.
 fn room(hull: Value, projectors: Vec<Value>, has_normals: bool) -> Vec<u8> {
     room_with(hull, projectors, has_normals, &[], Vec::new())
@@ -63,7 +68,7 @@ pub(super) fn room_in(
     files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
     files.extend([
         file("Packages/Seat/scene.json", scene.to_string()),
-        file(DECAL_SIDECAR, json!({"submaterials": [decal_record()]}).to_string()),
+        decal_file(),
         file(HULL, mesh_to_blend("Hull", &mesh, &None, None, None, &[], &[]).unwrap()),
     ]);
     files.extend(more);

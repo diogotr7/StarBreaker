@@ -7,7 +7,7 @@ use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
 use super::tests_relief_hosts::relief;
-use super::tests_scene_materials::{file, instance, package_files, record, slot, text_with, write_scene_of, GRAPH};
+use super::tests_scene_materials::{file, instance, package_files, record, slot, text_with, write_scene_of, GRAPH, VARIANT};
 use super::*;
 use crate::types::SubMesh;
 
@@ -145,13 +145,20 @@ fn glowing_panel_of(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f
     write_scene_of(&PackageFiles::new(&files, None, None, None), &[panel])
 }
 
-/// The files of the package of [`glowing_panel_of`], and the panel.
-pub(super) fn glowing_panel_files(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f32) -> (Vec<ExportedFile>, LinkedMeshInstance) {
+/// Let each material of the package glow with `Colour`, whose left tenth is lit.
+pub(super) fn glow_files(files: &mut [ExportedFile]) {
     let mut graph: Value = serde_json::from_str(GRAPH).unwrap();
     graph["outputs"]["emission"] = json!({"op": "colour", "output": "color"});
-    let mut files = package_files(&graph.to_string(), records);
-    files.retain(|file| file.relative_path != "Data/Colour.png");
-    files.push(file("Data/Colour.png", png_of(100, 4, |x| if x < 10 { [255; 4] } else { [0, 0, 0, 255] })));
+    let colour = png_of(100, 4, |x| if x < 10 { [255; 4] } else { [0, 0, 0, 255] });
+    for (path, bytes) in [(format!("Data/ShaderGraphs/{VARIANT}.json"), graph.to_string().into_bytes()), ("Data/Colour.png".to_string(), colour)] {
+        files.iter_mut().find(|file| file.relative_path == path).expect("the package has it").bytes = bytes;
+    }
+}
+
+/// The files of the package of [`glowing_panel_of`], and the panel.
+pub(super) fn glowing_panel_files(records: Vec<Value>, slots: Vec<BlendMaterialSlot>, width: f32) -> (Vec<ExportedFile>, LinkedMeshInstance) {
+    let mut files = package_files(GRAPH, records);
+    glow_files(&mut files);
     let submesh = SubMesh {
         zone: None, material_name: None, material_id: 0, source_material_id: None, first_index: 0, num_indices: 6, first_vertex: 0,
         num_vertices: 4, node_parent_index: 0,

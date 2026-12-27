@@ -5794,6 +5794,8 @@ mod holo_volumes;
 #[cfg(test)]
 mod tests_scene_state;
 #[cfg(test)]
+mod tests_glow_sampling;
+#[cfg(test)]
 mod tests_game_match;
 #[cfg(test)]
 mod tests_scene_volumes;
