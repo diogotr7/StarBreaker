@@ -73,6 +73,19 @@ class ReadyFileCheckTests(unittest.TestCase):
             lost = {"path": files[0]["path"], "bytes": None}
             self.assertEqual(len(rows(snapshot({"f": files[0]}), snapshot({"f": lost}))), 1)
 
+    def test_only_a_compare_that_asks_for_it_ignores_the_case_of_a_picture_name(self) -> None:
+        def picture(path: str, digest: str = "1", size: int | None = 4) -> dict:
+            return snapshot({"f": {"path": path, "bytes": size, "sha256": digest}})
+
+        def found(other: dict, **rule: bool) -> int:
+            return len(Comparison(picture("/a/genericGrime.png"), other, **rule).rows)
+        self.assertEqual(found(picture("/b/genericgrime.png"), any_case=True), 0)
+        self.assertEqual(found(picture("/b/genericgrime.png")), 1, "strict unless asked")
+        self.assertEqual(found(picture("/b/genericgrime.png", digest="2"), any_case=True), 1, "other content")
+        self.assertEqual(found(picture("/b/genericgrime.png", size=5), any_case=True), 1, "other size")
+        self.assertEqual(found(picture("/b/genericgrime.png", size=None), any_case=True), 1, "missing")
+        self.assertEqual(found(picture("/b/generic_grime.png"), any_case=True), 1, "another name")
+
     def test_a_saved_snapshot_needs_no_pictures_and_still_finds_a_changed_one(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             picture, saved = Path(folder, "hull.png"), Path(folder, "old.json.gz")

@@ -88,6 +88,16 @@ class FleetCompareTests(unittest.TestCase):
         rows, kept = paint_rows(fresh, snapshot(0.2, "Paint", "palette/a"), {1})
         self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["hull", "wing"], 2))
 
+    def test_the_case_of_a_picture_name_counts_for_the_ship_and_not_for_a_paint(self) -> None:
+        def ship(name: str, digest: str = "1") -> dict:
+            made = snapshot(0.1, "Paint", "palette/a")
+            for block in made["table"].values():
+                block["file"] = {"path": f"/x/Data/{name}.png", "bytes": 4, "sha256": digest}
+            return made
+        self.assertEqual(paint_rows(ship("genericGrime"), ship("genericgrime"), {1}), ([], 0))
+        self.assertTrue(paint_rows(ship("genericGrime"), ship("genericgrime", "2"), {1})[0], "another picture")
+        self.assertTrue(own_rows(ship("genericGrime"), ship("genericgrime")), "the ship as it is stays strict")
+
     def test_a_paint_compares_what_a_pass_made_and_not_the_interior(self) -> None:
         fresh, changed = snapshot(0.1, "Paint", "palette/a"), snapshot(0.2, "Paint", "palette/a")
         for row in (fresh, changed):  # a projected decal: no object of the package, so it can be on the hull

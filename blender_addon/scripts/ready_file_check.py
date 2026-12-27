@@ -187,10 +187,11 @@ def _without_axis_rounding(a: list, b: list) -> list:
 
 
 class Comparison:
-    """The differences between two snapshots, one row for each place that differs."""
+    """The differences between two snapshots, one row for each place that differs. With ``any_case``, the file name of a
+    picture may differ in upper and lower case when its size and content are the same."""
 
-    def __init__(self, a: dict, b: dict) -> None:
-        self.a, self.b = a, b
+    def __init__(self, a: dict, b: dict, any_case: bool = False) -> None:
+        self.a, self.b, self.any_case = a, b, any_case
         self.rows: list[dict] = []
         self.seen: dict[tuple[str, str], bool] = {}  # pair of references -> do they differ
         # A reference holds the path and size of a picture, not its content. The pictures of a saved
@@ -257,7 +258,10 @@ class Comparison:
         return text.replace(export, "<export>") if len(export) > 1 else text
 
     def _compare_files(self, a: dict, b: dict, path: str) -> bool:
-        if a["bytes"] == b["bytes"] is not None and os.path.basename(a["path"]) == os.path.basename(b["path"]):
+        names = [os.path.basename(file["path"]) for file in (a, b)]
+        if self.any_case:
+            names = [name.lower() for name in names]
+        if a["bytes"] == b["bytes"] is not None and names[0] == names[1]:
             saved = "sha256" in a or "sha256" in b  # the file at that path can have changed since
             if a["path"] == b["path"] and not saved:
                 return False

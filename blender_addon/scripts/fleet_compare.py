@@ -166,7 +166,8 @@ def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict],
     """The differences between a fresh export with a paint and a change to that paint, and how many are on objects that the
     paint does not name: these keep the look of the export after a change (the owner's ruling, WOR-3930). That holds for a
     part in no row and for the interior: an object of the package with no number. An object that a pass made is compared, but not
-    the materials of a projected decal on a kept object with another look: they are copies of the materials of that object."""
+    the materials of a projected decal on a kept object with another look: they are copies of the materials of that object.
+    Two exports can write the name of one picture in another case, so here only its size and content count (WOR-4111)."""
     named = named | {HULL}
     before, after = (snapshot["content"]["objects"] for snapshot in (fresh, changed))
     children = {name: obj["custom"].get("starbreaker_scene_child") for name, obj in after.items()}
@@ -174,7 +175,7 @@ def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict],
             if child not in named and (child is not None or "starbreaker_instance_json" in after[name]["custom"])}
     pairs = {tuple(objects[name]["custom"].get("starbreaker_palette_id") for objects in (before, after)) for name, child in children.items() if child in named and name in before}
     old, new = with_palette_names(look(fresh), {pair for pair in pairs if all(pair)}), look(changed)
-    rows = Comparison(old, with_split_glows(old, new, kept)).rows
+    rows = Comparison(old, with_split_glows(old, new, kept), any_case=True).rows
     receivers = kept & {row["where"].split("/")[1] for row in rows}
     copies = {name for name, obj in after.items() if obj["custom"].get("starbreaker_decal_projector") is not None
               and obj["parent"] and obj["parent"][0] in receivers}
