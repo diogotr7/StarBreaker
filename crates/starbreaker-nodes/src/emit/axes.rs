@@ -14,7 +14,9 @@ const NUMBER: usize = 1;
 pub fn read_used_axes(ptrs: &mut PtrAlloc, tree: &mut NodeTree) {
     let is_used = |tree: &NodeTree, output| tree.links().any(|(from, _)| from == output);
     let mut replaced = Vec::new();
-    for node in (0..tree.nodes().len()).filter(|&node| tree.node_ref(node).idname() == "ShaderNodeSeparateXYZ") {
+    let is_separate = |&node: &usize| tree.node_ref(node).idname() == "ShaderNodeSeparateXYZ";
+    let separates: Vec<usize> = (0..tree.nodes().len()).filter(is_separate).collect();
+    for node in separates {
         let used: Vec<usize> = (0..3).filter(|&axis| is_used(tree, (node, axis))).collect();
         if used.len() == 3 {
             continue;
