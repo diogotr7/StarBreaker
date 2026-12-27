@@ -2129,6 +2129,8 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
   its container palette first. Records exported solely for these defaults carry
   `"role": "material_default"` and are available by exact ID. Blender excludes
   these records from alias matching, automatic fallback and palette menus.
+  `palettes.json` also has the default of each part that has no palette only in a paint
+  of `paints.json`, of the file that the paint brings or, without one, of the part's own.
 - Each package has one record with `"role": "no_palette_default"`: the DataCore
   record `TintPaletteTree.default`, read at export time. A consumer uses it for a
   surface that has no palette of its own, from its container, from its material

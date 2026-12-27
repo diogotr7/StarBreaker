@@ -1409,8 +1409,9 @@ pub(crate) fn write_decomposed_export(
 
     // Export material sidecars for each paint variant and build the paints.json manifest.
     let mut paint_variant_json: Vec<serde_json::Value> = Vec::new();
-    // Files of parts that draw with the default palette of their material in a paint.
-    let mut paint_default_sidecars: BTreeSet<String> = BTreeSet::new();
+    // Parts that draw with the default palette of their material in a paint: the index in
+    // the children, and the file that the paint brings.
+    let mut paint_default_parts: BTreeSet<(usize, Option<String>)> = BTreeSet::new();
     for variant in &input.paint_variants {
         register_paint_variant_palette(&mut palette_records, variant);
         let Some(palette_id) = variant.palette_id.as_ref() else {
@@ -1480,7 +1481,7 @@ pub(crate) fn write_decomposed_export(
                 if wears_the_hulls { palette_id.clone() } else { register_palette(&mut palette_records, palette) }
             });
             if part_palette.is_none() {
-                paint_default_sidecars.extend(sidecar.clone());
+                paint_default_parts.insert((part.child, sidecar.clone()));
             }
             rows.entry((sidecar, part_palette)).or_default().push(part.child);
         }
@@ -2360,7 +2361,7 @@ pub(crate) fn write_decomposed_export(
         let mut default_sidecars = material_default_sidecars(
             root_palette_id.as_deref(), &child_instances, &interior_records,
         );
-        default_sidecars.extend(paint_default_sidecars.iter().map(String::as_str));
+        default_sidecars.extend(paint_default_sidecars(&paint_default_parts, &child_instances));
         if !default_sidecars.is_empty() {
             register_material_default_palettes(
                 &mut palette_records, &files.material_sidecar_sources,
@@ -4494,6 +4495,15 @@ fn material_default_sidecars<'a>(
         .filter(|placement| placement.palette_id.is_none())
         .filter_map(|placement| placement.material_sidecar.as_deref());
     parts.chain(placements).collect()
+}
+
+/// The same for the `parts` without a palette in a paint: each has its index in `children`
+/// and the file that the paint brings. Without one the part keeps its file of the scene.
+fn paint_default_sidecars<'a>(
+    parts: &'a BTreeSet<(usize, Option<String>)>,
+    children: &'a [SceneInstanceRecord],
+) -> impl Iterator<Item = &'a str> {
+    parts.iter().filter_map(|(child, brought)| brought.as_deref().or(children[*child].material_sidecar.as_deref()))
 }
 
 /// Resolve defaults only for sidecars referenced by eligible placements.
@@ -7644,13 +7654,8 @@ mod tests {
         }
     }
 
-    /// The root's palette does not hide the material default of a part without
-    /// one, but it goes before the default of an interior placement. A part that
-    /// wears the root's paint (`pipeline::root_paint`) carries the root's ID and
-    /// must not bring its material default.
-    #[test]
-    fn a_part_without_a_palette_brings_its_material_default_also_under_a_root_palette() {
-        let part = |sidecar: &str, palette_id: Option<&str>| SceneInstanceRecord {
+    fn part(sidecar: &str, palette_id: Option<&str>) -> SceneInstanceRecord {
+        SceneInstanceRecord {
             landing_gear_index: None,
             item_type: None,
             thruster_anim_driver: None,
@@ -7671,7 +7676,15 @@ mod tests {
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             ui_bindings: Vec::new(),
-        };
+        }
+    }
+
+    /// The root's palette does not hide the material default of a part without
+    /// one, but it goes before the default of an interior placement. A part that
+    /// wears the root's paint (`pipeline::root_paint`) carries the root's ID and
+    /// must not bring its material default.
+    #[test]
+    fn a_part_without_a_palette_brings_its_material_default_also_under_a_root_palette() {
         let root = Some("palette/root");
         let children = [part("plain", None), part("wears_root_paint", root), part("own", Some("palette/own"))];
         let interiors = [InteriorContainerRecord {
@@ -7700,6 +7713,17 @@ mod tests {
         }];
         assert_eq!(material_default_sidecars(root, &children, &interiors), ["plain"]);
         assert_eq!(material_default_sidecars(None, &children, &interiors), ["plain", "placement"]);
+    }
+
+    /// A part can wear the ship's palette in the scene and none in a paint: the paint brings
+    /// the hull another file, and the part keeps its own. `palettes.json` must then have the
+    /// default of the kept file, or a reader takes a palette with a similar name.
+    #[test]
+    fn a_part_that_loses_its_palette_in_a_paint_brings_the_default_of_the_file_it_keeps() {
+        let root = Some("palette/root");
+        let children = [part("kept", root), part("replaced", root), part("not_in_the_paint", root)];
+        let parts = BTreeSet::from([(0, None), (1, Some("brought".to_string()))]);
+        assert_eq!(paint_default_sidecars(&parts, &children).collect::<Vec<_>>(), ["kept", "brought"]);
     }
 
     #[test]
