@@ -214,9 +214,10 @@ fn a_relief_on_a_glow_has_the_sampling_of_its_own_faces() {
     }
 }
 
-/// The other paint has a glow of its own, which no slot shows: the add-on samples it at a paint change.
+/// The other paint has a glow of its own, which no slot shows. It is no mesh light, as after the pass of the add-on, which
+/// samples it again at a paint change. The lit glow of the export stays one.
 #[test]
-fn a_glow_of_another_paint_is_not_judged_by_the_faces_that_it_does_not_have() {
+fn a_glow_of_another_paint_that_no_slot_shows_is_no_mesh_light() {
     const PAINTED: &str = "Data/Objects/seat_red.materials.json";
     let bytes = glowing_panel(0.1, |files| {
         let hull = json!({"palette_id": null, "mesh_asset": "Data/Objects/hull.blend"});
@@ -229,7 +230,12 @@ fn a_glow_of_another_paint_is_not_judged_by_the_faces_that_it_does_not_have() {
         ]);
     });
     assert_eq!(super::tests_scene_materials::finished(&bytes), ["seat:leather", "seat:red leather"]);
-    assert_eq!(number(&bytes, "emission_sampling"), None);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let is_light = |name: &str| {
+        let material = blend.ids(b"MA").find(|material| material.id_name() == name).expect(name);
+        ptr_at(material.data, layout("Material").offset("id.system_properties")) == 0
+    };
+    assert_eq!(["seat:leather", "seat:red leather"].map(is_light), [true, false]);
     let mut marks = every_pass_with_meshes();
     marks["shared_glow"] = json!(1); // The package has a table of paints.
     assert_eq!(passes(&bytes), marks);
