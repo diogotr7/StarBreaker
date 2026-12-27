@@ -20,10 +20,9 @@ pub struct BonePose {
 /// Y-up `xyzw` convention) into the Blender Z-up `wxyz` form used by our
 /// animation sidecars. Skeleton pose baking must keep the native Y-up basis.
 ///
-/// Must match the position axis swap used by `clip_to_json` and the static
-/// import's `_scene_position_to_blender`: `(cx, cy, cz) → (cx, -cz, cy)`.
-/// Applying the same basis change to a quaternion's vector component gives
-/// `(qx, qy, qz, qw) → (qw, qx, -qz, qy)` in Blender WXYZ form.
+/// Must match the position axis swap used by `clip_to_json` and by the static export: `(cx, cy, cz)
+/// → (cx, -cz, cy)`. Applying the same basis change to a quaternion's vector component gives `(qx,
+/// qy, qz, qw) → (qw, qx, -qz, qy)` in Blender WXYZ form.
 pub fn cry_xyzw_to_blender_wxyz(q: [f32; 4]) -> [f32; 4] {
     let [x, y, z, w] = q;
     [w, x, -z, y]

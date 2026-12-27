@@ -1,7 +1,7 @@
 //! An object as the render shows it, and the decal meshes that projectors cut from it (`ReceiverSource`).
 //!
-//! The add-on computes with `numpy` in `f64` and gives the result to Blender as `f32`. The order of
-//! each addition is the one of numpy.
+//! The rounding is that of `numpy` in `f64`, with the result stored as `f32`. The order of each
+//! addition is the one of numpy.
 
 use std::ops::Range;
 use std::sync::Arc;

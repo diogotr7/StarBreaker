@@ -1,6 +1,6 @@
-//! Tests of what the add-on's per-object step (`rebuild_object_materials`) leaves on a mesh object, read back from
-//! `scene.blend`: the modifiers for NoDraw faces and glass panes (`face_modifiers`), the palette and the mark
-//! of a screen that is off. Then `starbreaker_ready` has the mark of the step (`materials`).
+//! Tests of the per-object step on a mesh object, read back from `scene.blend`: the modifiers for NoDraw faces and
+//! glass panes (`face_modifiers`), the palette and the mark of a screen that is off. Then `starbreaker_ready` has
+//! the mark of the step (`materials`).
 
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
@@ -98,7 +98,7 @@ fn a_slot_with_no_face_and_glass_that_shows_both_sides_change_nothing() {
     assert!(groups(&BlendFile::parse(&bytes).unwrap()).is_empty());
 }
 
-/// The add-on then makes the modifiers.
+/// The step `materials` then stays open.
 #[test]
 fn an_object_whose_mesh_is_not_in_the_export_has_no_modifier() {
     let bytes = scene(true, false, &[object("Pane", &["glass", "stencil"])]);
@@ -161,7 +161,7 @@ fn modifiers_that_the_add_on_makes_leave_the_step_open() {
     assert_eq!(mark(&scene(true, false, &[object("Pane", &["glass", "stencil"])])), None);
 }
 
-/// Only the add-on finds the UI of another object with the same mesh.
+/// The exporter does not find the UI of another object with the same mesh.
 #[test]
 fn a_mark_from_the_ui_of_another_object_leaves_the_step_open() {
     let marks = |ui: Value, sidecar: Option<&str>| {

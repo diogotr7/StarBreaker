@@ -1,12 +1,13 @@
 //! The radar holograms of `scene.blend`: [`HoloVolumes::plan`], the port of the add-on's
-//! `importer/holo_volumes.py` and `holo_volume_utils.py`, which have the engine's rules.
+//! `importer/holo_volumes.py` and `holo_volume_utils.py` at the tag `last-material-builder`, which
+//! have the engine's rules.
 //!
 //! A `Sphere3D` map display has no screen mesh. The engine builds its hologram at the helper
-//! of the UI binding. Here, as in the add-on, it is one card under the empty of that helper,
-//! with the material of the export's card sidecar, which shows the image of the binding.
+//! of the UI binding. Here it is one card under the empty of that helper, with the material of the
+//! export's card sidecar, which shows the image of the binding.
 //!
-//! When one card needs something that the exporter cannot give, it writes no card at all: the
-//! add-on then makes them all, as before.
+//! When one card needs something that the exporter cannot give, it writes no card at all, and the
+//! pass stays open.
 
 use std::collections::HashSet;
 
@@ -45,7 +46,7 @@ pub(super) struct HoloVolumes {
     pub(super) blocks: Vec<u8>,
     /// The address of each object, and whether it is in the interior collection.
     pub(super) objects: Vec<(u64, bool)>,
-    /// A glow of a card has no emission sampling: only the add-on can read its picture.
+    /// A glow of a card has no emission sampling: its picture cannot be read here.
     pub(super) has_unknown_glow: bool,
 }
 
@@ -92,7 +93,7 @@ struct Card<'a> {
 }
 
 impl HoloVolumes {
-    /// `None`: the add-on makes the holograms of this package.
+    /// `None`: the holograms of this package are not finished.
     pub(super) fn plan(
         ptrs: &mut PtrAlloc, package: &Package, materials: &mut SceneMaterials, helpers: &[HelperEmpty],
     ) -> Result<Option<Self>, Error> {
@@ -100,7 +101,7 @@ impl HoloVolumes {
         let cards = match cards(package, helpers) {
             Ok(cards) => cards,
             Err(reason) => {
-                log::info!("[blend] the add-on makes the radar holograms: {reason}");
+                log::info!("[blend] the radar holograms are not finished: {reason}");
                 return Ok(None);
             }
         };
@@ -162,7 +163,7 @@ pub(super) fn free_name(used: &mut HashSet<String>, base: &str) -> String {
     name
 }
 
-/// The cards of the package. A binding with no helper of its own gives none, as in the add-on.
+/// The cards of the package. A binding with no helper of its own gives none.
 fn cards<'a>(package: &Package, helpers: &'a [HelperEmpty<'a>]) -> Result<Vec<Card<'a>>, String> {
     let scene = &package.scene;
     let children = scene.get("children").and_then(Value::as_array).into_iter().flatten();
@@ -211,7 +212,7 @@ fn card<'a>(package: &Package, helpers: &'a [HelperEmpty<'a>], entity: &str, bin
     }))
 }
 
-/// `is_helper_object` of the add-on, for the names of `scene_source_empty_name`:
+/// True for the empty of this helper, by the names that `scene_source_empty_name` gives:
 /// `{instance}_{index}_{node}`, with `_NNN` when the node's name is taken.
 fn is_helper(name: &str, helper: &str) -> bool {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
@@ -227,7 +228,7 @@ fn is_helper(name: &str, helper: &str) -> bool {
 pub(super) struct PngImage {
     /// Width by height.
     aspect: f64,
-    /// The name that Blender has for the encoding of the pixels (`image_encoding.py`).
+    /// The name that Blender has for the encoding of the pixels.
     pub(super) color_space: &'static str,
 }
 

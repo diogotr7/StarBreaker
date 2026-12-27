@@ -20,7 +20,7 @@ pub(super) const WRITER: &str = "starbreaker_material_writer";
 pub(super) const WRITER_VERSION: u32 = 1;
 /// The scene's wear slider when the add-on opens the file.
 const DEFAULT_WEAR: f64 = 0.0;
-/// The add-on finds a finished material by it (`PROP_MATERIAL_IDENTITY`).
+/// What the material was made from (`PROP_MATERIAL_IDENTITY` in the add-on).
 pub(super) const IDENTITY: &str = "starbreaker_material_identity";
 /// How the material is built (`PROP_MATERIAL_SOURCE`), and from which variant (`PROP_TRANSLATED_VARIANT`).
 pub(super) const SOURCE: &str = "starbreaker_material_source";
@@ -78,7 +78,7 @@ pub(super) struct About<'a> {
 }
 
 impl About<'_> {
-    /// The custom properties that the add-on gives each material, and the writer's mark.
+    /// The custom properties of each material, and the writer's mark.
     pub(super) fn properties(self, built_as: &str, template_key: &str) -> Vec<(String, IdPropValue)> {
         let text_property = |value: &str| IdPropValue::String(value.to_string());
         let properties = [

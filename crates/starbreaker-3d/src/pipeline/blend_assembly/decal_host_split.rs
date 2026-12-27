@@ -1,5 +1,6 @@
 //! The decal host split's border cut (`docs/decomposed-export-contract.md`,
-//! "Decal host split"; the add-on's `relief_pom_host_split.py`, WOR-2488).
+//! "Decal host split"; WOR-2488). In this file "the old cut" is the one with `bmesh` that the
+//! add-on once did.
 //!
 //! In the game a mesh decal blends per pixel over the G-buffer of the surface
 //! under it, so where a POM decal face lies across the line between two host
@@ -23,38 +24,32 @@
 //!   again.
 //!   A light inside one face, which no run crosses, is cut out too: the face is
 //!   first cut in two through the light (WOR-3643). A light that blends (a glow
-//!   card) is no host, but its border cuts too: the add-on draws the part of a
-//!   relief over a light clear, and keeps the relief beside it (WOR-3725).
-//! - [`cut_decal_faces`]: the same on polygon faces (the add-on's `bmesh` port,
-//!   used by the tests with polygon input).
+//!   card) is no host, but its border cuts too: the part of a relief over a light is drawn clear,
+//!   and the relief beside it stays (WOR-3725).
+//! - [`cut_decal_faces`]: the same on polygon faces (used by the tests with polygon input).
 //!
 //! A host border is a host edge with one host face, or with host faces of
 //! different materials. Edges are matched by position: the exporter's meshes
-//! hold a copy of a vertex for each side of a UV or normal seam, and the
-//! add-on's `bmesh` (by vertex index) takes every such seam for a border; on a
-//! ship hull that is most of the host edges, and each one cuts. Border edges
-//! join into chains (`decal_host_cut_path`). A chain may cross a decal face when
-//! one of its edges meets the face's bounding box grown by the face size: the
-//! cut uses only chain points within the face size of the face plane, so an
-//! edge that crosses the face there passes within that box. The face size is
-//! the face's diameter (`face_diameter`), not the add-on's `_face_size` (the
-//! largest distance from the first corner): with that, the band changed with
-//! the corner order of each cut part (WOR-2548). The add-on tests
-//! walls (each edge raised and lowered along the host normal by the largest
-//! decal face size of the mesh) against the face; one large decal face makes
-//! those walls tall for every face, which on a ship hull (about 10^5 decal
-//! faces) does not end. This set holds every chain that can cut the face, and
-//! `cut_runs` decides each. Every chain stops at a junction of three or more
-//! border edges, so a junction inside a face ends each chain there and none
-//! cuts; the face also tries the paths through each junction in that same box
-//! (`junction_paths`, WOR-2537), after the chains. A cut vertex on an edge blends the two
-//! edge ends; a cut vertex inside a face blends the corners of the part's
-//! triangle that holds it (`decal_host_polygon::blend_vertex`), so the decal
-//! keeps its own UVs and its authored normals.
+//! hold a copy of a vertex for each side of a UV or normal seam, and a match by vertex index, as in
+//! the old cut, takes every such seam for a border; on a ship hull that is most of the host edges,
+//! and each one cuts. Border edges join into chains (`decal_host_cut_path`). A chain may cross a
+//! decal face when one of its edges meets the face's bounding box grown by the face size: the cut
+//! uses only chain points within the face size of the face plane, so an edge that crosses the face
+//! there passes within that box. The face size is the face's diameter (`face_diameter`), not
+//! `face_size` (the largest distance from the first corner): with that, the band changed with the
+//! corner order of each cut part (WOR-2548). The old cut tested walls (each edge raised and lowered
+//! along the host normal by the largest decal face size of the mesh) against the face; one large
+//! decal face made those walls tall for every face, which on a ship hull (about 10^5 decal faces)
+//! did not end. This set holds every chain that can cut the face, and `cut_runs` decides each.
+//! Every chain stops at a junction of three or more border edges, so a junction inside a face ends
+//! each chain there and none cuts; the face also tries the paths through each junction in that same
+//! box (`junction_paths`, WOR-2537), after the chains. A cut vertex on an edge blends the two edge
+//! ends; a cut vertex inside a face blends the corners of the part's triangle that holds it
+//! (`decal_host_polygon::blend_vertex`), so the decal keeps its own UVs and its authored normals.
 //!
-//! Unlike the add-on, a run that would not cut (its ends at one corner, or at
-//! the two ends of one edge with no corner between) is refused before any edge
-//! is split, so no stray vertex is left on the face.
+//! Unlike in the old cut, a run that would not cut (its ends at one corner, or at the two ends of
+//! one edge with no corner between) is refused before any edge is split, so no stray vertex is left
+//! on the face.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -226,7 +221,7 @@ pub(super) fn cut_decal_faces(
 /// seam inside one host material is no border (on the Aurora Mk2 nose about
 /// 84% of the index borders are such seams). A border edge names the first
 /// host vertex at each end position. An edge whose host faces' normals sum to
-/// zero (two faces back to back) is no border: the add-on's wall on it is flat.
+/// zero (two faces back to back) is no border.
 fn host_borders(mesh: &Mesh, faces: &[Vec<u32>], host: &[usize], face_material: &[u32]) -> Vec<(u32, u32)> {
     // The first host vertex at each position stands for every copy there.
     let mut first_at: HashMap<[u32; 3], u32> = HashMap::new();

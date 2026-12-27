@@ -1,6 +1,6 @@
 //! Where a host border runs across a decal face, in the face's own plane
-//! (`docs/decomposed-export-contract.md`, "Decal host split"; the add-on's
-//! `relief_pom_host_cut_path.py`, WOR-2488).
+//! (`docs/decomposed-export-contract.md`, "Decal host split"; WOR-2488). Ported from the add-on's
+//! `relief_pom_host_cut_path.py` at the tag `last-material-builder`.
 //!
 //! A host border is a chain of short host edges (a curved panel line is many
 //! of them). A decal face is cut along the chain itself: in at one point of the

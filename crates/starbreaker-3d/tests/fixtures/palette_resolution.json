@@ -1,5 +1,5 @@
 {
-  "about": "Which palette a request gets. Read by scene_palettes.rs (exporter) and by blender_addon/tests/test_palette_resolution_parity.py (add-on). A case is [request, paint, palette].",
+  "about": "Which palette a request gets. Read by scene_palettes.rs. The answers were checked against the add-on's palette.py at the tag last-material-builder; a package with add_on_only is not read. A case is [request, paint, palette].",
   "packages": {
     "a ship with a palette": {
       "equipped": "palette/hull_default",

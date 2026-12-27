@@ -1,5 +1,6 @@
-//! The geometry of the projected decals of a scene, bit for bit as the add-on makes it (a port of
-//! `runtime/projected_decal_utils.py`, `projected_decal_geometry.py` and of `ReceiverSource` in
+//! The geometry of the projected decals of a scene, bit for bit as the old add-on made it at the
+//! tag `last-material-builder` (a port of `runtime/projected_decal_utils.py`,
+//! `projected_decal_geometry.py` and of `ReceiverSource` in
 //! `runtime/importer/projected_decal_meshes.py`; the rules and their reasons are in those files).
 //!
 //! A projector is an oriented box ([`Frame`]: the unit cube to the world). For each object that it
@@ -13,8 +14,8 @@
 //! - `receiver`: an object as the render shows it ([`Receiver`]), and its decal meshes ([`Receiver::cut`]). [`safe_bounds`] finds the objects
 //!   that no projector reaches, without that work.
 //!
-//! The add-on reads the evaluated mesh. An object with a modifier that [`Modifiers`] does not have is
-//! the caller's to refuse.
+//! The input is the evaluated mesh. An object with a modifier that [`Modifiers`] does not have is the
+//! caller's to refuse.
 
 mod clip;
 mod frames;

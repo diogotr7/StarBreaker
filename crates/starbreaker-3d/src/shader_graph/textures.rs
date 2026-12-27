@@ -139,8 +139,8 @@ const PREMULTIPLIED: [Channel; 4] =
 
 /// The virtual file of a slot whose image is the decal texture of the
 /// object's tint palette. The record is for all objects that use the
-/// material file, so its path is this name, and the add-on replaces it with
-/// the palette's decal texture (`docs/shader-graph-contract.md`).
+/// material file, so its path is this name, and the material gets the palette's decal texture
+/// (`docs/shader-graph-contract.md`).
 pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
 
 /// A texture with no file: the table's assumed channels. These say nothing

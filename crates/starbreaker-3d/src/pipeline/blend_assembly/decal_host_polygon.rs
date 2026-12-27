@@ -1,7 +1,7 @@
 //! Polygon helpers for the decal host split (`decal_host_split`).
 //!
-//! - [`newell_normal`], [`face_size`], [`plane_basis`]: a polygon's plane, as
-//!   Blender's `face.normal`, the add-on's `_face_size` and `Vector.orthogonal`.
+//! - [`newell_normal`], [`face_size`], [`plane_basis`]: a polygon's plane, as Blender's
+//!   `face.normal`, the largest distance from the first corner, and `Vector.orthogonal`.
 //! - [`face_diameter`]: the largest corner-to-corner distance (the split's
 //!   plane band; it does not depend on the corner order, WOR-2548).
 //! - [`blend_vertex`]: appends a vertex to a [`Mesh`] as a weighted blend of

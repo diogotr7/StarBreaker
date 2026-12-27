@@ -1,5 +1,5 @@
 //! [`AlphaMap`]: the alpha of the `TexSlot1` map of a decal, as `relief_pom_host_foreign_cover.py`
-//! reads it (`_read_map`), and whether the map paints a marking.
+//! at the tag `last-material-builder` read it (`_read_map`), and whether the map paints a marking.
 
 /// A map is reduced to at most this many pixels on a side.
 const MAX_MAP_SIDE: usize = 1024;

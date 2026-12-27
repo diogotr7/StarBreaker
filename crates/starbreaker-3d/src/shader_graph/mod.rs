@@ -1,6 +1,6 @@
 //! Shader graphs in the decomposed export: the compiled shader of each
-//! material, translated to a graph file that the Blender add-on makes node
-//! groups from (`docs/shader-graph-contract.md`).
+//! material, translated to a graph file that `starbreaker-nodes` makes node groups from
+//! (`docs/shader-graph-contract.md`).
 //!
 //! [`ShaderGraphs`] holds the state of one export: the shader cache, the
 //! binding tables, each compiled shader translated one time, the index of
@@ -19,13 +19,12 @@
 //! - [`ShaderGraphs::material_graph_inventory`] retains exporter provenance
 //!   alongside survey graphs, without treating assumptions as acceptance.
 //!
-//! A material with no graph is not an error of the export: the report gives
-//! the reason, and the add-on uses its hand-made shader for it. A material
-//! whose graph needs data that the game does not have (`missing_data`) gets
-//! the sidecar field `missing_data` with its cause instead, and the add-on
-//! gives it the shared missing-data group. A material whose pass only marks
-//! the stencil buffer gets the sidecar field `stencil_only` (`stencil`): the
-//! add-on makes it invisible, as NoDraw.
+//! A material with no graph is not an error of the export: the report gives the reason, and
+//! `blend_assembly/hand_made.rs` says what its slot gets. A material whose graph needs data that
+//! the game does not have (`missing_data`) gets the sidecar field `missing_data` with its cause
+//! instead, and its material has the shared missing-data group. A material whose pass only marks
+//! the stencil buffer gets the sidecar field `stencil_only` (`stencil`): its material is invisible,
+//! as NoDraw.
 //!
 //! Parts: `select` (the shader cache: which compiled shader a material
 //! selects, what its inputs are from the vertex shaders, and the parameter
@@ -441,9 +440,9 @@ fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
 /// The shader family that the game draws only as a projector. Its shader's
 /// `technique General` pairs `ProjectedDecalVS` with `ProjectedDecalPS` on a
 /// decal proxy box, and the shader cache has no other pass but its debug
-/// pass: the game draws no Decal material on a mesh. The add-on composes the
-/// projector records of the family (`projected_decal_utils.decal_material`;
-/// the owner's rule on WOR-1078, the route chosen on WOR-1119).
+/// pass: the game draws no Decal material on a mesh. The exporter composes the projector records of
+/// the family (`blend_assembly/projected_decal_material.rs`; the owner's rule on WOR-1078, the
+/// route chosen on WOR-1119).
 pub(crate) const PROJECTOR_FAMILY: &str = "Decal";
 
 /// The refusal of a material whose family has no binding table. A material of
@@ -618,8 +617,8 @@ impl Shared {
                 return Err("not supported: a screen derivative of the mesh in a variant that the table's mesh_steps rule does not name (the exporter writes no mesh steps for it)".to_owned());
             }
         }
-        // The add-on makes the pixel derivatives from the UV metric, which the
-        // exporter writes only for a family with `Table::pixel_derivatives`.
+        // The material makes the pixel derivatives from the UV metric, which the exporter writes
+        // only for a family with `Table::pixel_derivatives`.
         if self.tables[table].pixel_derivatives.is_none() {
             let reads_pixel = variant.graph.live(&variant.roots).into_iter().any(|n| match &variant.graph.node(n).op {
                 Op::Leaf(leaf) => starbreaker_shadergraph::bind::parse_mesh_leaf(leaf).is_some_and(|(a, _)| a.is_pixel()),
@@ -1017,9 +1016,8 @@ impl Shared {
         let mut empty = self.empty_slots(p4k, Some(source), table, sub);
         let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source), &mut empty);
         textures::missing_layer_files(&mut textures, &self.tables[table], sub, &mut |file| self.default_texel(p4k, file));
-        // The record is for all objects that use the material file. An object
-        // with no palette is the add-on's case: it has no value for the
-        // palette inputs and uses its hand-made shader.
+        // The record is for all objects that use the material file. An object with no palette has
+        // no value for the palette inputs: `blend_assembly/scene_materials.rs` handles it.
         let (mut variant, mesh) = self.specialized(
             source,
             table,
@@ -1319,9 +1317,9 @@ fn with_size_reason(reason: String, textures: &MaterialTextures) -> String {
 ///
 /// `cloth` and `clear_coat` are the standard lighting plus one layer (sheen,
 /// coat) with an amount, and the amount is 0 on each pixel of another model
-/// (`only_for` in `tidy::surface`). The add-on gives each of these groups the
-/// coat, so standard, clear coat and cloth mix as the largest of them: cloth,
-/// else clear coat (WOR-932, WOR-934).
+/// (`only_for` in `tidy::surface`). Each of these groups has the coat (`starbreaker-nodes`), so
+/// standard, clear coat and cloth mix as the largest of them: cloth, else clear coat (WOR-932,
+/// WOR-934).
 fn mixed_lighting_type(types: &[LightingType]) -> Option<LightingType> {
     use LightingType::{ClearCoat, Cloth, Standard};
     let rank = |t: &LightingType| [Standard, ClearCoat, Cloth].iter().position(|x| x == t);
@@ -1368,7 +1366,7 @@ fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
 /// The versions of this exporter that change the graph files of a material:
 /// contract, variant, translator, select and exporter bindings. Part of each index context, and
 /// of a character package's build record (WOR-2117): a package of other
-/// versions names graph files the add-on may refuse, so it is exported again.
+/// versions names graph files that this exporter may refuse, so it is exported again.
 pub fn graph_versions() -> String {
     // WOR-3057 invalidates refusals for BC5 images skipped by the normal loader.
     // WOR-2753 invalidates cached refusals and absent-channel bindings;
@@ -1525,8 +1523,7 @@ impl ShaderGraphs {
 
     /// [`Self::material_graph`] and the JSON files that the export writes for
     /// it (path in the export root, bytes): the graph files and the engine
-    /// textures. The inventory (`shader_variants --inventory`) gives them to
-    /// the add-on's import decision.
+    /// textures. The inventory (`shader_variants --inventory`) writes them too.
     pub fn material_graph_files(
         &mut self,
         p4k: &MappedP4k,

@@ -214,8 +214,8 @@ fn a_mesh_pattern_follows_the_binding_of_the_pixel_inputs() {
 /// A colour that reads no light (flags of the material turn the lighting of
 /// the pass off, `LightingResult lighting = 0`) is the rest alone: no light
 /// term, smoothness and reflectance 0 (nothing reads them). The normal is the
-/// pixel input that fits the normal rule, which the refraction of the add-on
-/// reads. With no input that fits, the shader is refused.
+/// pixel input that fits the normal rule, which the refraction of the material reads. With no input
+/// that fits, the shader is refused.
 #[test]
 fn a_colour_that_reads_no_light_has_the_normal_of_the_mesh_inputs() {
     use starbreaker_shadergraph::MeshAttribute;

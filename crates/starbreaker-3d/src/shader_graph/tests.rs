@@ -756,9 +756,9 @@ fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
         asked.push(path.to_owned());
         info(path)
     });
-    // The image is the decal texture of the object's palette: the add-on
-    // replaces the path with it. Its file is not known here, so it has no
-    // size, and it is not the table's value for a slot with no file.
+    // The image is the decal texture of the object's palette: the material gets its path. Its file
+    // is not known here, so it has no size, and it is not the table's value for a slot with no
+    // file.
     let stencil = &t.inputs["Stencil"];
     assert_eq!((stencil.class, stencil.encoding), (InputClass::Texture, Encoding::Linear));
     assert_eq!(t.paths["Stencil"], PALETTE_DECAL_TEXTURE);
@@ -854,7 +854,7 @@ fn the_values_of_a_material_are_by_input_name() {
         live("Base Col", Some(0), LiveClass::PackedField, Some(0.25)),
         // The graph does not read the second component: it is 0 in the record.
         live("Base Col", Some(2), LiveClass::PackedField, Some(0.75)),
-        // A palette entry has no value in the record: the add-on connects it.
+        // A palette entry has no value in the record: the material reads it from the palette group.
         live("Palette Entry 1 Gloss", None, palette, None),
     ]);
     let values = input_values(&inputs);

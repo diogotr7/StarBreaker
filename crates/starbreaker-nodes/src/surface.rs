@@ -1,5 +1,6 @@
 //! The material of a surface whose shader has no graph: the port of `_build_principled_material` in
-//! the add-on's `importer/builders.py`. The game's sky, water, beams, particles and planets get it.
+//! the add-on's `importer/builders.py` at the tag `last-material-builder`. The game's sky, water,
+//! beams, particles and planets get it.
 //!
 //! [`Library::surface_tree`] reads a [`HandMadeSurface`]. [`Library::surface_output`] and
 //! [`Builder::emission_gate`] are also for the other materials.
@@ -20,7 +21,7 @@ const BACKFACE_CULL_GROUP: &str = "StarBreaker Runtime Backface Cull";
 const BACKFACE_CULL_LABEL: &str = "StarBreaker Backface Cull";
 const ROUGHNESS_GROUP: &str = "StarBreaker Runtime DDNA Roughness";
 const ROUGHNESS_LABEL: &str = "StarBreaker DDNA Roughness";
-/// The add-on's own values, for what the record does not say.
+/// Chosen values, not game data, for what the record does not say.
 const NO_ROUGHNESS: f64 = 0.45;
 const NO_HEIGHT: f64 = 0.02;
 const EMISSION_STRENGTH: f64 = 2.0;
@@ -226,7 +227,8 @@ impl Builder<'_> {
         (mix, 0)
     }
 
-    /// The normal that `color`, a normal map of the game, gives (`importer/game_normal.py`).
+    /// The normal that `color`, a normal map of the game, gives (ported from
+    /// `importer/game_normal.py` at the tag `last-material-builder`).
     fn game_normal(&mut self, color: SocketRef) -> SocketRef {
         let split = self.labelled("ShaderNodeSeparateColor", "Game normal colour");
         self.link(color, (split, 0));

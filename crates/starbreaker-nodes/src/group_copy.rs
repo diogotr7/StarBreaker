@@ -1,7 +1,8 @@
 //! Copies of node groups with some of their reads changed: the port of
 //! `importer/layer_group_copy.py`, `importer/relief_pom_game_tangent.py`, `_whiten_vertex_rgb`
 //! (`importer/relief_pom_overlay.py`) and `_point_at_host_layers`
-//! (`importer/relief_pom_host_material.py`), which have the reasons.
+//! (`importer/relief_pom_host_material.py`) at the tag `last-material-builder`, which have the
+//! reasons.
 //!
 //! [`Library::change_reads`] changes the nodes of a tree for one [`GroupCopy`]. A group with
 //! such a read is a shared copy then, `<name><suffix>`, one for each source group.
@@ -219,7 +220,7 @@ impl Fed {
     }
 }
 
-/// The input of a group node by the name that the add-on uses.
+/// The input of a group node by its name.
 pub(crate) fn named_input(tree: &NodeTree, node: usize, name: &str) -> Option<SocketRef> {
     tree.node_ref(node).inputs().position(|socket| socket.name == name).map(|index| (node, index))
 }

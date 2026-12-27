@@ -1,6 +1,6 @@
-//! The materials of the Game match lighting mode in `scene.blend`: [`GameMatch::plan`], the port of
-//! the add-on's `importer/environment_probes.py` and of the ambient light in `importer/fog_volumes.py`.
-//! Those two files have the engine's rules.
+//! The materials of the Game match lighting mode in `scene.blend`: [`GameMatch::plan`], those of the
+//! probe boxes and of the fog volumes with ambient light. The add-on's `importer/environment_probes.py`
+//! and `importer/fog_volumes.py` place them and have the engine's rules.
 //!
 //! No object uses these materials in the Realistic mode, the mode of the file. The package root has
 //! a table of them, whose pointers keep them in the file:
@@ -14,8 +14,8 @@
 //!
 //! The materials hold places in the world, so [`Placements`] must know where each interior is.
 //! `places` has the first three rows of each one's world matrix: the add-on uses the materials only
-//! while the interiors are there. When one part cannot be made, the file has no table: the add-on
-//! then makes them all.
+//! while the interiors are there. When one part cannot be made, the file has no table: Game match
+//! then has no probe light and no lit fog.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -174,12 +174,12 @@ impl GameMatch {
             Err(reason) => Err(reason),
         };
         Ok(made.unwrap_or_else(|reason| {
-            log::warn!("[blend] the add-on makes the materials of the Game match mode: {reason}");
+            log::warn!("[blend] the materials of the Game match mode are not in the file: {reason}");
             Self::default()
         }))
     }
 
-    /// The outer error stops the export, the inner one leaves the materials to the add-on.
+    /// The outer error stops the export, the inner one leaves the file with no table.
     fn make(
         ptrs: &mut PtrAlloc, package: &Package, fog: &FogVolumes, placements: &Placements, probes: &[PlacedProbe], lights: &[AmbientLight],
     ) -> Result<Result<Self, String>, Error> {

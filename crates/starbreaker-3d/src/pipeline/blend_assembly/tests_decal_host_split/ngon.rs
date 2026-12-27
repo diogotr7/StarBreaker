@@ -1,8 +1,7 @@
-//! WOR-2582: the `.blend` writers write each cut decal part as one polygon, as
-//! the add-on's `bmesh` cut does. A part with a short edge (a cut end just past
-//! the snap tolerance from a corner) written as triangles holds a needle
-//! triangle, which the `StarBreaker Decal Offset` Displace modifier flips; the
-//! flipped face turns the corner fan and the decoded custom normals.
+//! WOR-2582: the `.blend` writers write each cut decal part as one polygon. A part with a short
+//! edge (a cut end just past the snap tolerance from a corner) written as triangles holds a needle
+//! triangle, which the `StarBreaker Decal Offset` Displace modifier flips; the flipped face turns
+//! the corner fan and the decoded custom normals.
 
 use starbreaker_blend::custom_normals::decode_polygon_normals;
 use starbreaker_blend::reader::{cstr, i32_at, ptr_at, BlendFile, Block};

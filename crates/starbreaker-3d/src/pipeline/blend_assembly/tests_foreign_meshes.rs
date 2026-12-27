@@ -93,7 +93,7 @@ fn a_relief_over_another_object_draws_in_a_copy_of_that_surface() {
     assert_eq!(blend.ids(b"ME").count(), 1, "the hull keeps its linked mesh");
 }
 
-/// A change of the outfit can take the host of a decal away (`PROP_KEEP_SOURCE_MESHES` in the add-on).
+/// A change of the outfit can take the host of a decal away, so the source meshes stay.
 #[test]
 fn a_character_keeps_the_mesh_before_the_pass() {
     for is_character in [true, false] {
@@ -226,8 +226,8 @@ fn a_paint_with_another_result_has_another_mesh() {
     assert_eq!(lengths, [2, 2, 1]);
 }
 
-/// The add-on builds the hull of the paint `red`, so it finds the hosts at a paint change. The file still opens with
-/// the hosts of its own paint.
+/// The hull of the paint `red` is not finished, so its hosts are not known. The file still opens with the hosts of
+/// its own paint.
 #[test]
 fn a_paint_that_the_exporter_cannot_finish_leaves_the_pass_to_the_add_on() {
     let mut open = solid();

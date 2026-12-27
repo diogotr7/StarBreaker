@@ -27,7 +27,7 @@ pub(super) enum SceneWorld {
     /// The package has no skybox: nothing to do.
     None,
     Skybox(Skybox),
-    /// The add-on makes the world, or says what is wrong with the record.
+    /// The record or its image cannot be used: the pass `world` stays open.
     Unfinished,
 }
 
@@ -50,7 +50,7 @@ impl SceneWorld {
                 Self::Skybox(Skybox::new(ptrs, package, environment, strength))
             }
             Err(reason) => {
-                log::warn!("[blend] the add-on makes the skybox world: {reason}");
+                log::warn!("[blend] the skybox world cannot be made: {reason}");
                 Self::Unfinished
             }
         }

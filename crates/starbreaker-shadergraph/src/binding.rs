@@ -292,7 +292,7 @@ pub struct InstanceField {
     pub component: Option<u8>,
     pub shift: u32,
     pub width: u32,
-    /// False: the add-on controls this value, so it stays an input at 0.
+    /// False: the material controls this value, so it stays an input at 0.
     #[serde(default = "yes")]
     pub fold: bool,
 }
@@ -503,7 +503,7 @@ pub struct ViewField {
     pub width: u32,
     /// The name of the float `view` input ([`crate::bind::NAMED_VIEW_INPUTS`]).
     pub input: String,
-    /// What the field is in the engine, and why the add-on gives it.
+    /// What the field is in the engine, and why the material gives it.
     pub why: String,
 }
 
@@ -514,7 +514,7 @@ pub struct ViewField {
 pub struct ViewInput {
     /// The name of the float `view` input ([`crate::bind::NAMED_VIEW_INPUTS`]).
     pub input: String,
-    /// What the value is in the engine, and why the add-on gives it.
+    /// What the value is in the engine, and why the material gives it.
     pub why: String,
 }
 
@@ -526,7 +526,8 @@ pub struct ViewInput {
 pub struct Absent {
     pub channels: [f32; 4],
     /// Why this value. It starts with the word "assumed" and names the place
-    /// in the hand-made shader of the add-on that does the same thing.
+    /// in the hand-made shader that does the same thing. A path of `blender_addon/` in it is that
+    /// of the tag `last-material-builder`.
     pub assumed: String,
 }
 
@@ -1270,24 +1271,24 @@ pub enum MeshSource {
     /// The vertex shader makes it from data of the instance. The name is a
     /// key of [`Table::instance_floats`] and the name of the input.
     Instance(String),
-    /// The distance from the camera to the point. The add-on gives it: the
-    /// `view` input `view_distance` of the graph.
+    /// The distance from the camera to the point. The material gives it: the `view` input
+    /// `view_distance` of the graph.
     ViewDistance,
     /// The depth of the point along the camera axis: the clip-space `w`
-    /// ([`Component::ViewDepth`]). The add-on gives it: the `view` input
-    /// `view_depth` of the graph.
+    /// ([`Component::ViewDepth`]). The material gives it: the `view` input `view_depth` of the
+    /// graph.
     ViewDepth,
     /// One axis of the vector from the point to the camera in the tangent
-    /// frame ([`Component::ViewTangent`]). The add-on gives it: the `view`
-    /// input `view_tangent` of the graph.
+    /// frame ([`Component::ViewTangent`]). The material gives it: the `view` input `view_tangent`
+    /// of the graph.
     ViewTangent(u8),
     /// One axis of the position of the point on the screen
-    /// ([`Component::Screen`]). The add-on gives it: the `view` input
-    /// `screen_position` of the graph.
+    /// ([`Component::Screen`]). The material gives it: the `view` input `screen_position` of the
+    /// graph.
     Screen(u8),
     /// One axis of the camera's right direction in the world, length 1
-    /// (a uniform of the view, [`Table::uniform_sources`]). The add-on gives
-    /// it: the `view` input `camera_right` of the graph.
+    /// (a uniform of the view, [`Table::uniform_sources`]). The material gives it: the `view` input
+    /// `camera_right` of the graph.
     CameraRight(u8),
     /// Affine UV coefficients whose texture matrix cells the material moves
     /// with time ([`crate::vertex::AffineCells`]): the variant writes each
@@ -1473,8 +1474,7 @@ enum Leaf<'a> {
     Other,
 }
 
-/// The graph input of a palette field. It is never folded: the add-on
-/// connects it.
+/// The graph input of a palette field. It is never folded: the material connects it.
 fn palette_live(entry: u32, f: &PaletteField) -> Live {
     let part = match f.part {
         PalettePart::Diffuse => "Diffuse",
@@ -1968,11 +1968,10 @@ impl Binding for TableBinding<'_> {
 
     /// With [`Table::mesh_steps`]: the derivative of the position or of a
     /// UV set is the mesh step of it (exact up to the handedness of the
-    /// screen, which the add-on sets). Else, with
-    /// [`Table::screen_derivative`]: the screen x axis follows the tangent of
-    /// the surface, the y axis the bitangent: the derivatives of the
-    /// position are the tangent frame (one axis for each texture
-    /// coordinate), so they are not parallel.
+    /// screen, which the material sets). Else, with [`Table::screen_derivative`]: the screen x axis
+    /// follows the tangent of the surface, the y axis the bitangent: the derivatives of the
+    /// position are the tangent frame (one axis for each texture coordinate), so they are not
+    /// parallel.
     fn derivative_input(&self, which: Deriv, leaf: &str) -> Option<String> {
         let &MeshSource::Attribute { attribute, component } = self.material.mesh.get(leaf)? else {
             return None;

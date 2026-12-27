@@ -1,7 +1,7 @@
 //! A hand-made graph with two stages, from its file to the blocks of a material.
 //!
-//! `fixtures/two_stages.plan.json` is what the add-on gives for the same graph: its test
-//! `blender_addon/tests/test_graph_plan_parity.py` writes and checks it.
+//! `fixtures/two_stages.plan.json` is what the old add-on gave for the same graph:
+//! `blender_addon/tests/test_graph_plan_parity.py` at the tag `last-material-builder` wrote it.
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
@@ -73,7 +73,7 @@ fn the_plan_is_the_one_of_the_add_on() {
     assert_eq!(names[..3], [golden["region_names"][0].as_str().unwrap(), "SB Test 01234567 [1/2]", "SB Test 01234567 [2/2]"]);
 }
 
-/// The nodes in the order in which the add-on makes them, which gives their names.
+/// The nodes in the order in which they are made, which gives their names.
 #[test]
 fn the_tree_of_a_material_is_the_one_that_the_add_on_builds() {
     let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));

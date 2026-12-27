@@ -1,7 +1,8 @@
 //! The change of the UV set from one pixel to the next: [`Body::uv_pixel`].
 //!
-//! The port of `importer/graph_emit_pixel.py`, which has the method and the reasons. The
-//! size of a pixel comes from drivers on the camera and the render settings.
+//! The port of `importer/graph_emit_pixel.py` at the tag `last-material-builder`, which has the
+//! method and the reasons. The size of a pixel comes from drivers on the camera and the render
+//! settings.
 
 use starbreaker_blend::node_tree::{DriverVariable, SocketRef};
 

@@ -359,8 +359,8 @@ fn a_cut_part_binds_as_one_from_its_largest_triangle() {
 }
 
 /// WOR-2659: a decal face a few µm under its own host binds that host, not the
-/// back of another surface the ray down meets first (as the add-on's foreign
-/// pass, WOR-2657): a triangle that faces away from the decal is no host.
+/// back of another surface the ray down meets first (as the pass over other objects, WOR-2657): a
+/// triangle that faces away from the decal is no host.
 #[test]
 fn a_back_face_under_the_decal_is_no_host() {
     let mut mesh = scene();
@@ -485,8 +485,8 @@ fn alpha_map(alpha: impl Fn(u32, u32) -> u8) -> Option<std::sync::Arc<super::dec
     Some(std::sync::Arc::new(super::decal_paint::DecalAlpha::new(100, 100, pixels)))
 }
 
-/// WOR-3323: a relief face over a painted decal binds no host, so the add-on
-/// multiplies it over the decal and does not hide it with a copy of the host.
+/// WOR-3323: a relief face over a painted decal binds no host, so it is multiplied over the decal
+/// and does not hide it with a copy of the host.
 #[test]
 fn a_relief_face_over_a_colour_decal_binds_no_host() {
     const PAINT: (&str, &str) = ("Illum", "%DECAL%DECAL_OPACITY_MAP");
@@ -624,8 +624,8 @@ fn a_relief_face_over_a_light_that_blends_binds_no_host() {
     assert_eq!(host(r#"Shader="Illum""#, 0.19, 0.0103), Some(0), "no glow");
 }
 
-/// WOR-3725: the border of a light that blends cuts the relief face, so the
-/// add-on can clear the part over the light and keep the relief beside it.
+/// WOR-3725: the border of a light that blends cuts the relief face, so the part over the light can
+/// be clear and the relief beside it stays.
 #[test]
 fn a_light_that_blends_is_cut_out_of_a_relief_face() {
     let split = |attributes: &str| {

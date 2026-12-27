@@ -1,5 +1,6 @@
 //! Cuts relief decal faces along the host border of another object under them: a port of the
-//! add-on's `relief_pom_host_foreign_cut.py`, where the rules are written.
+//! add-on's `relief_pom_host_foreign_cut.py` at the tag `last-material-builder`, where the rules
+//! are written.
 //!
 //! [`Borders`] is the host border of one object in the world. [`cut_at_foreign_borders`] cuts
 //! the faces of one object along the chains of those borders that cross them.

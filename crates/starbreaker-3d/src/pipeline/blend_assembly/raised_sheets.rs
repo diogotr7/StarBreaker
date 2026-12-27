@@ -1,5 +1,6 @@
-//! The raised opaque sheets of `scene.blend` that cast no shadow, in every paint: [`FoundSheets::find`], the port of the
-//! add-on's `importer/raised_sheets.py`, which has the rule and its reason (WOR-3324).
+//! The raised opaque sheets of `scene.blend` that cast no shadow, in every paint: [`FoundSheets::find`], the port of
+//! the add-on's `importer/raised_sheets.py` at the tag `last-material-builder`, which has the rule and its reason
+//! (WOR-3324).
 //!
 //! Paint stripes can be opaque sheets a few millimetres above the panel. `starbreaker_blend::raised_sheets`
 //! finds the slots with such a sheet, in each mesh object and in each decal mesh of the projected decals.
@@ -7,7 +8,7 @@
 //! and the original material stay, so other slots with that material keep their shadow.
 //!
 //! The pass comes after the relief decals over other objects and the projected decals, and draws on their
-//! result. An error is the reason why the add-on must do the pass, and then the file has nothing of it.
+//! result. An error is the reason why the pass stays open, and then the file has nothing of it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -117,8 +118,8 @@ fn opaque_slots(is_panel: impl Iterator<Item = bool>) -> BTreeSet<u32> {
 
 impl FoundSheets {
     /// The sheets in each of the `paints`, first the one of the export. `scene`: the scene in the paint with that
-    /// number. `decals`: the projected decals in each paint. Only the paint of the export when the add-on must do
-    /// the pass in another one.
+    /// number. `decals`: the projected decals in each paint. Only the paint of the export when the pass cannot be
+    /// done in another one.
     pub(super) fn find<'a>(
         materials: &SceneMaterials, paints: &[&'a PaintedSlots], scene: impl Fn(usize) -> Scene<'a>, decals: &'a [FoundDecals],
     ) -> Result<Vec<Self>, String> {
@@ -131,7 +132,7 @@ impl FoundSheets {
             if count == 1 {
                 return Err(reason);
             }
-            log::info!("[blend] at a paint change the add-on raises the sheets: {reason}");
+            log::info!("[blend] the raised sheets are not finished in every paint: {reason}");
             find(1)
         })
     }
@@ -172,8 +173,8 @@ impl FoundSheets {
             }
         }
 
-        // As the add-on's `sheets_of`: one entry for each mesh, its slots and its scale in millionths. So paints in
-        // which an object has the same solid slots share it too.
+        // One entry for each mesh, its slots and its scale in millionths. So paints in which an object has the same
+        // solid slots share it too.
         let mut tasks: BTreeMap<(usize, BTreeSet<u32>, String), Task> = BTreeMap::new();
         for (mesh, object, opaque, user) in uses {
             let scale = largest_scale(&scene.hosts.worlds[&object]);
@@ -191,7 +192,7 @@ impl FoundSheets {
                         let names = slots_of(paint, instance);
                         let sheet = |&slot: &u32| match names[slot as usize].0 {
                             Some(name) => Ok((slot as usize, name.to_string())),
-                            None => Err(format!("the add-on makes the material of slot {slot} of {}, which is a raised sheet", scene.instances[instance].name)),
+                            None => Err(format!("the material of slot {slot} of {}, which is a raised sheet, is not finished", scene.instances[instance].name)),
                         };
                         found[paint].objects.insert(instance, sheets.iter().map(sheet).collect::<Result<_, _>>()?);
                     }
@@ -254,7 +255,7 @@ impl SceneMaterials {
 }
 
 /// `_shadowless_copy`: a copy of the material `name` that shadow rays pass through, and its name is
-/// [`raised_name`]. `None`: it draws nothing. It has no mark of the exporter, as each copy of the add-on.
+/// [`raised_name`]. `None`: it draws nothing. It has no mark of the exporter, as each copy.
 pub(super) fn raised_copy(ptrs: &mut PtrAlloc, library: &mut Library, source: &SceneMaterial, name: &str) -> Option<SceneMaterial> {
     let tree = library.raised_sheet_tree(ptrs, &source.tree)?;
     // Not the material that a rebuild looks up by its identity.

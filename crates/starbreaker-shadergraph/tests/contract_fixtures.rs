@@ -1,10 +1,8 @@
 //! Shader graph contract v13 against the shared synthetic fixtures.
 //!
-//! The add-on runs the same files (`blender_addon/tests/test_shader_graph.py`):
-//! both sides must read every file in `valid/` and refuse every case in
-//! `invalid_cases.json` with the code that the case names. A case is
-//! `valid/full.json` with one change (`set`, `delete` or `append` at `path`),
-//! or a whole `document`.
+//! The reader must read every file in `valid/` and refuse every case in `invalid_cases.json` with
+//! the code that the case names. A case is `valid/full.json` with one change (`set`, `delete` or
+//! `append` at `path`), or a whole `document`.
 
 use std::collections::BTreeSet;
 use std::fs;

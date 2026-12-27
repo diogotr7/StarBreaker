@@ -64,7 +64,7 @@ fn a_decal_has_the_material_of_each_paint_and_one_mesh() {
     assert_eq!(properties.numbers(DECAL, "starbreaker_paint_meshes"), Some(vec![0, 0]));
     assert_eq!((meshes(&blend), properties.numbers(DECAL, HIDDEN)), (1, None));
 
-    // The table counts the objects without the decals: the add-on can make those again.
+    // The table counts the objects without the decals.
     let header: Value = serde_json::from_str(&properties.text(&root, "starbreaker_paints").unwrap()).unwrap();
     assert_eq!((&header["objects"], &header["slots"]), (&json!(1), &json!(1)));
     let texts = properties.text("projector_cabin_c3_o16", "starbreaker_paint_texts").expect("the empty names the material");

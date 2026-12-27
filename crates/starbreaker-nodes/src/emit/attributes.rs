@@ -1,7 +1,7 @@
 //! The mesh attributes of a graph, in the game's convention: [`Body::attribute`].
 //!
-//! The port of the `_attribute_*` functions in `importer/graph_emit.py`, which has the
-//! reasons. Each one is made one time in a group.
+//! The port of the `_attribute_*` functions in `importer/graph_emit.py` at the tag
+//! `last-material-builder`, which has the reasons. Each one is made one time in a group.
 
 use starbreaker_blend::node_tree::{SocketRef, SocketValue};
 use starbreaker_shadergraph::MeshAttribute;

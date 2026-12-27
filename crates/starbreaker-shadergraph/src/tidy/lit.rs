@@ -38,9 +38,8 @@
 //!    weights `1 - g` and `g` pass `1`). The blend share of the picture
 //!    behind (`colour + (1 - opacity) * behind`) is the `transmission`,
 //!    `1 - opacity`: that light passes straight through and is never bent.
-//!    The two are apart because the add-on draws them apart. The rest of the
-//!    rest is the `emission`. [`glass`] puts the other blends in the same
-//!    form.
+//!    The two are apart because the material draws them apart. The rest of the rest is the
+//!    `emission`. [`glass`] puts the other blends in the same form.
 //!
 //! A shader can light a default surface layer whose smoothness and
 //! reflectance are constants (`UIMesh`): they fold into the light code, so
@@ -505,7 +504,7 @@ pub fn cut(
 /// `LightingResult lighting = 0`). The colour is the rest; it has no light
 /// terms, and the smoothness and the reflectance are 0, as nothing reads
 /// them. The normal is the pixel input of the mesh that fits the normal
-/// rule, for the refraction of the add-on. No such input: refused.
+/// rule, for the refraction of the material. No such input: refused.
 fn unlit(g: &mut Graph, mesh: &BTreeMap<String, MeshSource>, roles: &Roles, parts: &[cut::Linear]) -> Result<LitCut, String> {
     let inputs: Vec<NodeId> = mesh
         .iter()

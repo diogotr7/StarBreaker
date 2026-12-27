@@ -1,8 +1,8 @@
 //! JSON as Python's `json.dumps(value, sort_keys=True)` writes it: [`to_python_json`], and
 //! with no spaces (`separators=(",", ":")`): [`to_compact_python_json`].
 //!
-//! The add-on makes names from the hash of such a text and stores such a text on a
-//! material, so the exporter must write the same bytes.
+//! The names of some groups have the hash of such a text, and a material stores such a text. The
+//! add-on reads and writes some of them too, so the bytes must be the same.
 
 use std::fmt::Write;
 

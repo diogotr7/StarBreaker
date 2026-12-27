@@ -1,5 +1,6 @@
-//! The groups of each graph in `tests/fixtures/emitted_groups.json` are the ones that the
-//! add-on makes. `blender_addon/tests/test_graph_plan_parity.py` writes the file.
+//! The groups of each graph in `tests/fixtures/emitted_groups.json` are the ones that the old
+//! add-on made. `blender_addon/tests/test_graph_plan_parity.py` at the tag `last-material-builder`
+//! wrote the file.
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
@@ -90,7 +91,7 @@ fn check(place: &str, group: &NodeGroup, library: &Library, want: &Map<String, V
             }
             match values("inputs", socket) {
                 Some(value) => assert_eq!(json_value(spec.value), value, "{place}: input {socket}"),
-                // A value that the add-on does not set is Blender's own.
+                // A value that is not in the file is Blender's own.
                 None => assert_eq!(Some(spec.value), made.inputs().nth(socket).map(|s| s.value), "{place}: input {socket}"),
             }
         }
@@ -135,7 +136,7 @@ fn the_groups_are_the_ones_that_the_add_on_makes() {
         let textures: FxHashMap<&str, Option<String>> = graph.inputs.iter().map(|input| (&*input.name, Some(format!("//{}.png", input.name)))).collect();
         let mut library = Library::default();
         let mut ptrs = PtrAlloc::new(0x1000);
-        // The size of the add-on's image (`emitted` in the Python test).
+        // The size of the image in the recorded groups.
         let image = || mip_file(4, 2);
         library.add_mips(&mut ptrs, &graph, &textures, |_| Some(image())).unwrap();
         stage_groups(&mut library, &mut ptrs, &graph, &plan_graph(&graph), &textures);

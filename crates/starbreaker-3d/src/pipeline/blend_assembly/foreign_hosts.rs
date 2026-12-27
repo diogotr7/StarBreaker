@@ -2,10 +2,11 @@
 //! makes the input of `starbreaker_blend::relief_hosts` from the scene and runs it.
 //!
 //! The port of the start of `bind_relief_pom_foreign_hosts` in the add-on's
-//! `importer/relief_pom_host_foreign.py`. The objects come from [`ObjectBlocks`], the object blocks of
-//! `scene.blend` before the file is complete, so the matrices and the order are those that Blender
-//! gives. What a material is comes from its record (`relief_facts.rs`), also for one that the add-on
-//! builds. An error is the reason why the add-on must do the pass.
+//! `importer/relief_pom_host_foreign.py` at the tag `last-material-builder`. The objects come from
+//! [`ObjectBlocks`], the object blocks of `scene.blend` before the file is complete, so the matrices
+//! and the order are those that Blender gives. What a material is comes from its record
+//! (`relief_facts.rs`), also for one that is not finished. An error is the reason why the pass stays
+//! open.
 //!
 //! The pass starts from the linked mesh. In a paint that gives the object another decal host split it starts from the mesh
 //! of that split (`paint_splits.rs`), whose added slots count as slots of the pass.
@@ -76,7 +77,7 @@ pub(super) struct ForeignHosts {
     pub(super) rest_bones: HashMap<u64, HashMap<String, Mat4>>,
     /// The linked meshes by asset and name: the arrays, and the rest of the datablock.
     pub(super) meshes: HashMap<(String, String), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>,
-    /// For each paint. Only the one of the export when the add-on must do the pass in another paint.
+    /// For each paint. Only the one of the export when the pass cannot be done in another paint.
     pub(super) paints: Vec<PaintAnswer>,
 }
 
@@ -219,7 +220,7 @@ impl SceneMaterials {
                 Ok(answer) => answers.push(answer),
                 Err(reason) if answers.is_empty() => return Err(reason),
                 Err(reason) => {
-                    log::warn!("[blend] at a paint change the add-on finds the hosts of relief over other objects: {reason}");
+                    log::warn!("[blend] the hosts of relief over other objects are not finished in every paint: {reason}");
                     answers.truncate(1);
                     break;
                 }
@@ -292,7 +293,7 @@ impl SceneMaterials {
         let key = slots.keys.get(&place).copied();
         let number = numbers.of(key);
         if slots.unbound.get(&place) == Some(&Unbound::HostNotWritten) {
-            return Err(format!("the add-on builds the host of slot {} in {}", instance.material_slots[place.1].name, instance.name));
+            return Err(format!("the host of slot {} in {} is not finished", instance.material_slots[place.1].name, instance.name));
         }
         let own = key.and_then(|key| self.finished(key));
         if slots.names.get(&place).map(String::as_str) == own {
@@ -309,7 +310,7 @@ impl SceneMaterials {
         let number = numbers.of(slots.keys.get(&decal).copied());
         let Some(name) = slots.names.get(&decal).filter(|name| self.materials[*name].role == Role::Relief) else { return Ok(Slot::Material(number)) };
         let Some(host_name) = slots.names.get(&host) else {
-            return Err(format!("the add-on builds the host of slot {} in {}", instance.material_slots[decal.1].name, instance.name));
+            return Err(format!("the host of slot {} in {} is not finished", instance.material_slots[decal.1].name, instance.name));
         };
         if !self.can_host(host_name) || !self.library.has_relief(&self.materials[name].tree) {
             return Ok(Slot::Material(number));
@@ -324,7 +325,7 @@ impl SceneMaterials {
             // A decal whose graph the game does not have draws no relief.
             material.is_relief &= match &planned.made {
                 Ok(name) => self.materials[name].role == Role::Relief,
-                Err(reason) if material.is_relief => return Err(format!("the add-on builds the relief {}): {reason}", planned.about)),
+                Err(reason) if material.is_relief => return Err(format!("the relief is not finished: {}): {reason}", planned.about)),
                 Err(_) => false,
             };
             material.alpha_map = planned.facts.alpha_map.as_ref().map(|path| maps.number(path));
@@ -352,7 +353,7 @@ impl SceneMaterials {
             let Slot::Variant { variant: Variant::Host(host), .. } = slot else { continue };
             let planned = numbers.keys[*host as usize].and_then(|key| self.planned(key)).ok_or("a decal lies over a material with no record")?;
             if let Err(reason) = &planned.made {
-                return Err(format!("the add-on builds the host {}): {reason}", planned.about));
+                return Err(format!("the host is not finished: {}): {reason}", planned.about));
             }
         }
         Ok(())

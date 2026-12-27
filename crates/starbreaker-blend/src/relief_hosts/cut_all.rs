@@ -1,13 +1,14 @@
 //! Cuts the relief decal faces of all objects at the borders of the hosts in other objects:
 //! [`cut_all`].
 //!
-//! The add-on cuts one object after the other, and reads the host border of an object once, when the
-//! first other object needs it. So the border is the one before or after the cuts of that object
-//! itself: a cut that ends on an edge shared with a host face puts a point on the border.
+//! The result is that of the old add-on (tag `last-material-builder`), which cut one object after
+//! the other and read the host border of an object once, when the first other object needed it. So
+//! the border is the one before or after the cuts of that object itself: a cut that ends on an edge
+//! shared with a host face puts a point on the border.
 //!
 //! Here all objects are cut at the same time, with the borders before any cut. Then each object, in
-//! the order of the add-on, is checked against the borders that the add-on would have read. When one
-//! is another border, the object is cut again with the right ones.
+//! the order of the scene, is checked against the borders that it would have read there. When one is
+//! another border, the object is cut again with the right ones.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -99,7 +100,7 @@ pub(super) fn cut_all(
 
     let mut rounds = Vec::new();
     let mut is_cut = BTreeSet::new();
-    // The borders that the add-on reads.
+    // The borders that a cut in turn reads.
     let mut borders: BTreeMap<u32, Arc<Borders>> = BTreeMap::new();
     for (work, mut cut) in all {
         let mut read = |parts: &[Part], other: u32| -> Result<Arc<Borders>, String> {
@@ -170,7 +171,7 @@ mod tests {
         Object { slots: slots.iter().map(|&material| Slot::Material(material)).collect(), ..object(mesh, 0) }
     }
 
-    /// The cuts one object after the other, as the add-on does them.
+    /// The cuts one object after the other.
     fn cut_in_turn(parts: &mut [Part], relief: &[(u32, BTreeMap<u32, u32>)], hosts: &HostTree, host_slots: &[Vec<bool>]) -> Vec<CutRound> {
         let (mut rounds, mut borders) = (Vec::new(), BTreeMap::new());
         for (number, decals) in relief {

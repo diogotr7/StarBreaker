@@ -1,6 +1,5 @@
-//! The material of a fog volume: [`fog_tree`], the port of `_fog_material` in the add-on's
-//! `importer/fog_volumes.py`. The add-on's `fog_volume_utils.py` has the engine's rule for the
-//! density.
+//! The material of a fog volume: [`fog_tree`]. The add-on's `fog_volume_utils.py` has the engine's
+//! rule for the density.
 //!
 //! In the Game match lighting mode the fog also has the light of the environment probes
 //! ([`crate::probe`]).
@@ -85,7 +84,7 @@ impl From<f64> for Operand {
     }
 }
 
-/// Adds the nodes in the add-on's order: the number in the name of a node comes from it.
+/// Adds the nodes in a fixed order: the number in the name of a node comes from it.
 struct Fog<'a>(Builder<'a>);
 
 impl Fog<'_> {

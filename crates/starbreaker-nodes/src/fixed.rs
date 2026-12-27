@@ -1,4 +1,4 @@
-//! The groups that need no graph, from the dump of the add-on's own: [`build`].
+//! The groups that need no graph, from `data/fixed_groups.json`: [`build`].
 
 use serde_json::Value;
 use starbreaker_blend::node_tree::{NodeGroup, NODE_DO_OUTPUT};

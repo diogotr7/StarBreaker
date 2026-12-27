@@ -1,12 +1,11 @@
 //! Finished materials in `scene.blend`: [`SceneMaterials`].
 //!
-//! The add-on builds the material of each slot from its record in the material sidecar.
-//! Here the exporter builds the ones that it can (`starbreaker-nodes`), with the custom
-//! properties that the add-on gives a finished material, and marks them
-//! (`starbreaker_material_writer`): the add-on keeps the slot
-//! (`runtime/material_handoff.py`). Each other slot keeps its placeholder with no mark, and
-//! the add-on builds it as before. [`SceneMaterials::plan`] logs each material with its
-//! variant, its slots and the reason. A relief decal then gets a copy of its host (`relief_hosts.rs`).
+//! The exporter makes the material of each slot from its record in the material sidecar
+//! (`starbreaker-nodes`), with its custom properties and a mark (`starbreaker_material_writer`, read
+//! by the add-on's `runtime/material_handoff.py`). A slot that it cannot finish keeps its placeholder
+//! with no mark, and the step `materials` stays open: the add-on makes no material.
+//! [`SceneMaterials::plan`] logs each material with its variant, its slots and the reason. A relief
+//! decal then gets a copy of its host (`relief_hosts.rs`).
 //!
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
 //! (missing data) get their fixed group. A sky, a water, a beam and the like have no shader graph by
@@ -45,7 +44,7 @@ use super::LinkedMeshInstance;
 use crate::error::Error;
 use crate::shader_graph::missing_data;
 
-/// The add-on's schema of `starbreaker_material_identity` (`MATERIAL_IDENTITY_SCHEMA`).
+/// The schema of `starbreaker_material_identity`.
 const IDENTITY_SCHEMA: &str = "runtime_material_v15";
 /// How a relief decal draws (`PROP_MESH_DECAL_MATERIAL_MODE`), and its value without a host
 /// (`RELIEF_POM_MULTIPLY_MODE`).
@@ -93,7 +92,7 @@ pub(super) enum Counted {
 #[derive(Default)]
 pub(super) struct Counts {
     pub(super) translated: usize,
-    /// The materials that are made by hand, as the add-on reports them.
+    /// The materials that are made by hand, for the report on the package root.
     pub(super) fallbacks: Vec<Value>,
     /// Cause -> materials.
     pub(super) missing_data: BTreeMap<String, usize>,
@@ -180,28 +179,29 @@ pub(super) struct SceneMaterials {
 pub(super) struct PaintedSlots {
     /// The name of the finished material.
     pub(super) names: HashMap<(usize, usize), String>,
-    /// The number of the [`MaterialKey`]: slots with another number look different, also when the
-    /// add-on builds them.
+    /// The number of the [`MaterialKey`]: slots with another number look different, also when they
+    /// are not finished.
     pub(super) keys: HashMap<(usize, usize), usize>,
-    /// The slots that the add-on builds from a graph whose light does not scatter in the skin.
+    /// The slots with no finished material whose graph has a light that does not scatter in the
+    /// skin.
     plain: HashSet<(usize, usize)>,
-    /// The decal slots whose material is not the last one: the add-on must still bind their host.
+    /// The decal slots whose material is not the last one: their host is not bound yet.
     pub(super) unbound: HashMap<(usize, usize), Unbound>,
     /// Instance -> its material sidecar and its palette.
     pub(super) looks: HashMap<usize, (Option<String>, Option<String>)>,
 }
 
-/// What a decal slot still needs from the add-on.
+/// Why the host of a decal slot is not bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unbound {
-    /// Its host is in the object, and the add-on builds the material of it.
+    /// Its host is in the object, and the material of it is not finished.
     HostNotWritten,
     /// Its object has no host: another one can have it.
     OtherObject,
 }
 
 /// Everything that decides how a slot looks. Slots with one key share one finished material, and
-/// no other slot has it. The add-on's side is `material_for_submaterial` in `importer/materials.py`.
+/// no other slot has it.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct MaterialKey {
     /// [`Sidecar::path`].
@@ -217,7 +217,7 @@ pub(super) struct Planned {
     number: usize,
     /// The name in the record, the family and the variant, for the log.
     pub(super) about: String,
-    /// The name of the material, or why the add-on builds it.
+    /// The name of the material, or why it is not finished.
     pub(super) made: Result<String, String>,
     /// What it is for the relief decals over it, whoever builds it.
     pub(super) facts: ReliefFacts,
@@ -225,7 +225,7 @@ pub(super) struct Planned {
     has_record: bool,
     /// It is a solid surface, which can be a raised sheet, whoever builds it.
     is_panel: bool,
-    /// The add-on builds it from a graph whose light does not scatter in the skin.
+    /// It is not finished, and its graph has a light that does not scatter in the skin.
     is_plain: bool,
     slots: usize,
 }
@@ -235,7 +235,7 @@ impl Planned {
         let Self { about, made, slots, .. } = self;
         match made {
             Ok(_) => format!("the exporter finishes material {about}, {slots} slots)"),
-            Err(reason) => format!("the add-on builds material {about}, {slots} slots): {reason}"),
+            Err(reason) => format!("not finished: material {about}, {slots} slots): {reason}"),
         }
     }
 }
@@ -307,7 +307,7 @@ impl SceneMaterials {
             slots.looks.insert(instance_index, (worn_sidecar.map(str::to_string), palette.map(str::to_string)));
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
                 let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {
-                    log::debug!("[blend] the add-on builds slot {}: no record", slot.name);
+                    log::debug!("[blend] not finished: slot {}: no record", slot.name);
                     continue;
                 };
                 let sidecar = ReadFiles::sidecar(&mut read.sidecars, package.files, path);
@@ -348,8 +348,8 @@ impl SceneMaterials {
         slots
     }
 
-    /// As the add-on's `_material_name`: the first material of a record has the name in the
-    /// record, and each other one has a hash after it.
+    /// The first material of a record has the name in the record, and each other one has a hash
+    /// after it.
     fn free_name(&self, preferred: &str, identity: &str, placeholders: &HashSet<&str>) -> String {
         let taken = |name: &str| self.materials.contains_key(name) || placeholders.contains(name);
         if !taken(preferred) {
@@ -433,7 +433,8 @@ impl SceneMaterials {
     }
 
     /// An instance with this number of slots is part of a skin medium: one of its materials scatters
-    /// light by random walk. `None`: only the add-on knows, or the medium needs a material that it builds.
+    /// light by random walk. `None`: that is not known, or the medium needs a material that is not
+    /// finished.
     pub(super) fn is_skin(&self, instance: usize, slots: usize) -> Option<bool> {
         let (mut scatters, mut is_finished) = (false, true);
         for slot in (0..slots).map(|slot| (instance, slot)) {
@@ -503,7 +504,7 @@ impl SceneMaterials {
         properties
     }
 
-    /// The name in the record, the identity and the material of `key`, or why the add-on builds it.
+    /// The name in the record, the identity and the material of `key`, or why it cannot be made.
     /// `path`: the sidecar as the instance names it.
     fn material(
         &mut self, ptrs: &mut PtrAlloc, package: &Package, read: &mut ReadFiles, path: &str, key: &MaterialKey,
@@ -570,7 +571,7 @@ impl SceneMaterials {
         }
         let scope = self.scope(package, palette);
         let mut identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
-        // The add-on keeps the copy of a record with missing data apart (`_material_identity`).
+        // The copy of a record with missing data has an identity of its own.
         if stored.contains_key(missing_data::SIDECAR_FIELD) {
             identity += "|missing_data";
         }
@@ -611,14 +612,13 @@ impl SceneMaterials {
         self.scopes.entry(palette.map(str::to_string)).or_insert_with(|| palette_scope(package.folder_name(), palette)).clone()
     }
 
-    /// The material of a hologram card that shows `canvas` (`_translated_card_material` in the
-    /// add-on's `importer/holo_volumes.py`).
+    /// The material of a hologram card that shows `canvas` (`holo_volumes.rs`).
     pub(super) fn card(&mut self, ptrs: &mut PtrAlloc, package: &Package, card: &CardSource, canvas: Canvas) -> Result<SceneMaterial, String> {
         let record = card.record()?;
         self.has_card_cover |= ReliefFacts::of(record).material.cover.is_some();
         let translation = Translation::read(package, record, None, None)?;
         let tree = self.library.card_tree(ptrs, &card.graph, translation.inputs(None), canvas);
-        // The add-on gives a card no palette, not the one of the package.
+        // A card has no palette, not the one of the package.
         let scope = self.scope(package, None);
         let identity = format!("{}|holo:{}", card.sidecar.path, canvas.card_id);
         let about = About { record, sidecar: &card.sidecar.path, palette: None, scope: &scope, identity };

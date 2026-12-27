@@ -1,8 +1,8 @@
 //! The materials that need no graph: one fixed group on the output.
 //!
-//! [`Library::nodraw_tree`] is `_build_nodraw_material` in `importer/material_build.py`: a surface
-//! that the game does not draw. [`Library::missing_data_tree`] is `_build_missing_data_material` in
-//! `importer/missing_data.py`: a shader whose data the game does not have.
+//! Ported from `importer/material_build.py` and `importer/missing_data.py` at the tag
+//! `last-material-builder`. [`Library::nodraw_tree`]: a surface that the game does not draw.
+//! [`Library::missing_data_tree`]: a shader whose data the game does not have.
 
 use starbreaker_blend::node_tree::{NodeTree, NODE_DO_OUTPUT};
 use starbreaker_blend::PtrAlloc;
@@ -44,7 +44,7 @@ impl Library {
 mod tests {
     use super::*;
 
-    /// The nodes, labels and link of the add-on's two builders.
+    /// The nodes, labels and link of the two materials.
     #[test]
     fn a_material_with_no_graph_is_its_fixed_group_on_the_output() {
         let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));

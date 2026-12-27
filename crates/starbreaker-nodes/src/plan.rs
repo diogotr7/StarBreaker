@@ -1,5 +1,5 @@
-//! From a shader graph to its stages: the port of `plan_graph` in
-//! `runtime/shader_graph_plan.py`, which has the reasons.
+//! From a shader graph to its stages: the port of `plan_graph` in `runtime/shader_graph_plan.py` at
+//! the tag `last-material-builder`, which has the reasons.
 //!
 //! A Blender node group has no image input, so each Image Texture node of a material
 //! texture is in the tree of the material. [`plan_graph`] cuts the operations between them
@@ -7,8 +7,8 @@
 //! texture reads. Each stage is one node group. An operation goes into the latest stage
 //! that all its users permit.
 //!
-//! The order of the sockets is a part of the result: the add-on uses a finished group
-//! with the sockets in its own order.
+//! The order of the sockets is a part of the result: the recorded groups in `tests/fixtures/` have
+//! the same one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_shadergraph::{Encoding, GraphInput, InputClass, MeshAttribute, Op, OpOutputs, Ref, Region, ShaderGraph, Signature, ValueType};

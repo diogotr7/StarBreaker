@@ -1,8 +1,8 @@
 //! What a projected decal reads from its material, or why it is not drawn: [`decal_material`].
 //!
 //! The port of `projector_refusals` and `decal_material` in the add-on's
-//! `runtime/projected_decal_utils.py`, which has the reasons. Each refusal is a name that the empty of
-//! the projector and the report of the package keep.
+//! `runtime/projected_decal_utils.py` at the tag `last-material-builder`, which has the reasons. Each
+//! refusal is a name that the empty of the projector and the report of the package keep.
 
 use std::collections::BTreeSet;
 
@@ -81,7 +81,7 @@ fn texture_slot<'r>(record: &'r Map<String, Value>, role: &str) -> Option<&'r Ma
     slots.into_iter().find(|slot| text(slot, "role") == Some(role) && text(slot, "export_path").is_some_and(|path| !path.is_empty()))
 }
 
-/// The number as the add-on writes it in the name of a refusal.
+/// The number as Python writes it, in the name of a refusal.
 fn shown(value: f64) -> String {
     if value.fract() == 0.0 { format!("{value:.0}") } else { value.to_string() }
 }

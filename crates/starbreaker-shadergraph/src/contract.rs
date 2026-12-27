@@ -67,8 +67,7 @@ pub enum MeshAttribute {
     /// A step on the surface along the screen x axis (object space): the
     /// screen derivative `ddx` of the position. Any pair of steps on the
     /// tangent plane gives the same frame (`docs/shader-graph-contract.md`,
-    /// mesh steps); the add-on turns the pair so that it follows the screen.
-    /// Since version 10.
+    /// mesh steps); the material turns the pair so that it follows the screen. Since version 10.
     PositionStepX,
     /// The step along the screen y axis ([`MeshAttribute::PositionStepX`]).
     PositionStepY,
@@ -83,8 +82,8 @@ pub enum MeshAttribute {
     Uv2StepY,
     /// The change of the UV set (`(du, dv, 0)`, the game's UV convention)
     /// from one pixel of the render to the next along the screen x axis: the
-    /// exact screen derivative `ddx` of the UV set. The add-on makes it from
-    /// the camera and the UV metric of the mesh. Since version 12.
+    /// exact screen derivative `ddx` of the UV set. The material makes it from the camera and the
+    /// UV metric of the mesh. Since version 12.
     UvPixelX,
     /// The same along the screen y axis (`ddy`).
     UvPixelY,
@@ -98,8 +97,8 @@ impl MeshAttribute {
     }
 
     /// True for a pixel derivative ([`MeshAttribute::UvPixelX`] and
-    /// [`MeshAttribute::UvPixelY`]): the add-on needs the UV metric that the
-    /// exporter writes only for some meshes.
+    /// [`MeshAttribute::UvPixelY`]): the material needs the UV metric that the exporter writes only
+    /// for some meshes.
     pub fn is_pixel(self) -> bool {
         matches!(self, Self::UvPixelX | Self::UvPixelY)
     }

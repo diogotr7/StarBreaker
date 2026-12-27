@@ -1,5 +1,6 @@
-//! The add-on's template of a material: the port of `template_plan_for_submaterial` in
-//! `templates.py`. [`template`] gives the key, the blend mode and the shadow.
+//! The template of a material: the port of `template_plan_for_submaterial` in the add-on's
+//! `templates.py` at the tag `last-material-builder`. [`template`] gives the key, the blend mode
+//! and the shadow.
 
 use serde_json::{Map, Value};
 
@@ -39,7 +40,7 @@ pub(super) fn is_active(record: &Map<String, Value>) -> bool {
     state.is_none_or(|state| state == "active")
 }
 
-/// `None`: the game does not draw the surface (the add-on's template `nodraw`).
+/// `None`: the game does not draw the surface (the template `nodraw`).
 pub(super) fn template(record: &Map<String, Value>) -> Option<Template> {
     let family = record.get("shader_family").and_then(Value::as_str).unwrap_or_default();
     let has_stencil = has_feature(record, "has_stencil_map");

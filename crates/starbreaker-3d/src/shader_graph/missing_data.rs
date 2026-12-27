@@ -2,16 +2,14 @@
 //! really does not have ([`MissingCause::of`]).
 //!
 //! A material whose graph needs such data gets the sidecar field
-//! [`SIDECAR_FIELD`] (`{"cause": <id>, "reason": <refusal>}`) in place of a
-//! graph, and the add-on gives it the one shared group `SB_MissingData`
-//! with visibly synthetic values. The export report and the census count
-//! these materials apart from refusals. Every other refusal stays a
-//! refusal. The causes are registered in `docs/retirement/missing-data-register.md`;
-//! a cause is listed only after the material, its layers, the DataCore
-//! record and the engine default (shader cache, Data.p4k) have no value.
-//! [`runtime_loop`] names a loop over a value that the engine sets at run
-//! time. [`with_undefined_math`] names a failed proof whose math is undefined with
-//! the material's values ([`undefined_math`]).
+//! [`SIDECAR_FIELD`] (`{"cause": <id>, "reason": <refusal>}`) in place of a graph, and its material
+//! has the one shared group `SB_MissingData` with visibly synthetic values. The export report and
+//! the census count these materials apart from refusals. Every other refusal stays a refusal. The
+//! causes are registered in `docs/retirement/missing-data-register.md`; a cause is listed only
+//! after the material, its layers, the DataCore record and the engine default (shader cache,
+//! Data.p4k) have no value. [`runtime_loop`] names a loop over a value that the engine sets at run
+//! time. [`with_undefined_math`] names a failed proof whose math is undefined with the material's
+//! values ([`undefined_math`]).
 
 use std::collections::BTreeMap;
 

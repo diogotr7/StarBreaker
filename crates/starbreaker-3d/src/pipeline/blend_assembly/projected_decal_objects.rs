@@ -4,10 +4,9 @@
 //! of a copy needs the faces of all the decal meshes (`glow_sampling.rs`). They go directly into the file, because a
 //! large room has gigabytes of them (WOR-4062).
 //!
-//! The file then holds what the add-on's `importer/projected_decals.py` leaves, for every paint of the ship:
-//! one object for each projector on each object ([`DecalObject`]), one mesh for each different result, and rows
-//! in the paint table for what changes with the paint (`paint_table/decals.rs`). An object that the paint of the
-//! export does not have is hidden.
+//! The file then holds, for every paint of the ship: one object for each projector on each object
+//! ([`DecalObject`]), one mesh for each different result, and rows in the paint table for what changes with the
+//! paint (`paint_table/decals.rs`). An object that the paint of the export does not have is hidden.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -306,7 +305,7 @@ impl FoundDecals {
 }
 
 /// A copy of a material with the group at `chain` in front of its lighting. The exporter's mark is not
-/// on it, as on each copy of the add-on.
+/// on it, as on each copy.
 fn decal_material(ptrs: &mut PtrAlloc, materials: &mut SceneMaterials, receiver: &str, chain: u64, key: &str) -> SceneMaterial {
     let source = &materials.materials[receiver];
     let tree = materials.library.projected_decal_tree(ptrs, &source.tree, chain, key);

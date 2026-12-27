@@ -28,16 +28,15 @@ const FIRST_TILE: i32 = 1001;
 const PROP_STORED_VALUES: &str = "starbreaker_stored_values";
 const PROP_SOURCE_TIME: &str = "starbreaker_source_mtime_ns";
 const PROP_PACKED_ALPHA: &str = "starbreaker_image_packed_alpha";
-/// The add-on finds the one image of [`ImageKind::Empty`] by this mark (`PROP_IMAGE_NO_IMAGE`).
+/// The mark of the one image of [`ImageKind::Empty`].
 const PROP_NO_IMAGE: &str = "starbreaker_render_target_no_image";
 const NO_IMAGE_NAME: &str = "SB Render Target No Image";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImageKind {
-    /// A file as a graph reads it: the colour of a texel does not depend on its alpha
-    /// (`_translated_image` in `importer/translated.py`).
+    /// A file as a graph reads it: the colour of a texel does not depend on its alpha.
     Stored,
-    /// A colour file as a palette reads it (`_image_node` in `importer/materials.py`).
+    /// A colour file as a palette reads it.
     Color,
     /// A texture whose colour does not depend on its alpha, which is another value: a glow or a
     /// projected decal (`_load_image_for_color_space` with `channel_packed`).
@@ -180,10 +179,10 @@ impl Library {
         let free = |wanted: &str| free_name(wanted, |name| self.images.iter().any(|image| image.name == name));
         let mut name = free(&wanted);
         if kind == ImageKind::PackedAlpha {
-            // Blender names the image when it loads it, and the add-on adds to that name.
+            // The name that Blender gives the image when it loads it, with an addition.
             name = free(&format!("{name} [packed alpha]"));
         }
-        // The add-on writes the time of the file: it is not final yet (`stamp_exporter_images`).
+        // The time of the file is not final yet, so it is empty.
         let time = (PROP_SOURCE_TIME, IdPropValue::String(String::new()));
         let marks = match kind {
             ImageKind::Stored => vec![(PROP_STORED_VALUES, IdPropValue::Bool(true))],

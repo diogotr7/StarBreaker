@@ -32,7 +32,7 @@ pub(super) struct ShownObject<'a> {
     pub(super) materials: Vec<Option<&'a SceneMaterial>>,
 }
 
-/// Each slot of the objects has a finished material. The add-on's per-object step visits only an object with a sidecar.
+/// Each slot of the objects has a finished material. An object with no sidecar does not count.
 pub(super) fn have_finished_slots(objects: &[ShownObject]) -> bool {
     objects.iter().filter(|object| object.instance.material_sidecar.is_some()).all(|object| object.materials.iter().all(Option::is_some))
 }
@@ -61,7 +61,8 @@ pub(super) struct FaceModifiers {
 }
 
 impl FaceModifiers {
-    /// An error: a linked mesh cannot be read, and the add-on must make the modifiers.
+    /// An error: a linked mesh cannot be read. The file then has no such modifiers, and the step
+    /// `materials` stays open.
     pub(super) fn plan(ptrs: &mut PtrAlloc, files: &PackageFiles, objects: Vec<ShownObject>) -> Result<Self, String> {
         let with_slots = objects.into_iter().filter_map(|object| {
             let slots = modifiers(&object.materials, None, None);

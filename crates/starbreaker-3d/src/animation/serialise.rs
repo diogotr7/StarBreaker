@@ -32,10 +32,9 @@ pub fn clip_to_json(clip: &AnimationClip) -> serde_json::Value {
         for keyframe in &channel.positions {
             let p = keyframe.value;
             // CryEngine Y-up → Blender Z-up axis swap: (x, y, z) → (x, -z, y).
-            // Must match the static-import convention used by the addon's
-            // `_scene_position_to_blender` (runtime/importer/utils.py); both
-            // sides need to put CryEngine X into Blender X so that animation
-            // deltas land in the same frame as the bone's bind position.
+            // Must match the static-import convention of `scene.blend` and the mesh assets: both
+            // need to put CryEngine X into Blender X so that animation deltas land in the same
+            // frame as the bone's bind position.
             position_array.push(serde_json::json!([p[0], -p[2], p[1]]));
             position_time_array.push(serde_json::json!(keyframe.time));
         }

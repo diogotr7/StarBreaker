@@ -1,4 +1,5 @@
-//! The names and the marks of the graph groups, as `importer/graph_emit.py` gives them.
+//! The names and the marks of the graph groups, as `importer/graph_emit.py` at the tag
+//! `last-material-builder` gave them.
 //!
 //! A stage group belongs to one variant ([`stage_names`]). A region group is named after
 //! its content ([`region_key`]), so variants with the same region share it.
@@ -14,10 +15,10 @@ use crate::python_json::to_python_json;
 
 pub const PROP_VARIANT_KEY: &str = "starbreaker_variant_key";
 pub const PROP_EMITTER_VERSION: &str = "starbreaker_graph_emitter_version";
-/// The add-on cuts the name of a region group to this many bytes.
+/// The name of a region group is cut to this many bytes.
 const REGION_NAME_BYTES: usize = 63;
 
-/// The marks of a finished group: the add-on uses it as its own.
+/// The marks of a finished group.
 pub fn group_marks(key: &str) -> Vec<(String, IdPropValue)> {
     vec![
         (PROP_VARIANT_KEY.into(), IdPropValue::String(key.into())),
@@ -59,7 +60,8 @@ pub fn region_key<'g>(family: &str, region: &'g Region, inputs: impl IntoIterato
     Sha256::digest(to_python_json(&content)).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-// The fields below are those of the dataclasses in `runtime/shader_graph.py`.
+// The fields below are those of the dataclasses in `runtime/shader_graph.py` at the tag
+// `last-material-builder`.
 
 fn text(value: impl Serialize) -> Value {
     serde_json::to_value(value).expect("an enum of the contract is a text")

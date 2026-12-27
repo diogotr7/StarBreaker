@@ -154,7 +154,7 @@ fn painted_cabin(hull: Value, red: Value) -> Vec<u8> {
     })
 }
 
-/// As the add-on: it looks at every object, also at a decal that the paint hides, and a glow in no slot has no faces.
+/// Every object counts, also a decal that the paint hides, and a glow in no slot has no faces.
 #[test]
 fn a_glow_of_another_paint_is_a_mesh_light_only_when_a_hidden_decal_draws_it() {
     let decal = |name: &str| format!("{name} + {PROJECTOR}");
@@ -180,7 +180,7 @@ fn each_material_in_a_slot_of_a_shared_mesh_has_the_faces_of_the_slot() {
     }
 }
 
-/// The other passes are done, and only this one stays for the add-on.
+/// The other passes are done, and only this one stays open.
 #[test]
 fn a_copy_whose_glow_cannot_be_read_leaves_the_game_match_pass_open() {
     let unreadable = |files: &mut Vec<ExportedFile>| files.iter_mut().find(|file| file.relative_path == "Data/Colour.png").unwrap().bytes.clear();

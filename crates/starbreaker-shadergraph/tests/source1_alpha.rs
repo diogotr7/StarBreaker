@@ -22,8 +22,8 @@ fn source_one_alpha_scales_colour_and_background() {
         assert_eq!(graph.const_bits(root), Some(([0.125f32, 0.25, 0.375][channel] * 0.625).to_bits()));
     }
     assert!(unlit(&mut graph, blend, &roots[..5]).is_err());
-    // Exercise the existing wire contract as well as the scalar blend. The
-    // captured JSON can also be rendered by the add-on's headless probe.
+    // Exercise the existing wire contract as well as the scalar blend. The captured JSON can also
+    // be rendered in Blender.
     let bindings = starbreaker_shadergraph::tidy::Bindings::default();
     let meta = starbreaker_shadergraph::tidy::Meta {
         source: starbreaker_shadergraph::Source {

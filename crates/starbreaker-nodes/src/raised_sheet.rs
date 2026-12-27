@@ -1,5 +1,5 @@
 //! The material of a raised sheet: [`Library::raised_sheet_tree`], a copy that casts no shadow.
-//! `importer/raised_sheets.py` in the add-on has the reason.
+//! `importer/raised_sheets.py` of the add-on at the tag `last-material-builder` has the reason.
 
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::PtrAlloc;

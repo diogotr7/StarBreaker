@@ -1,5 +1,6 @@
 //! Which faces of a relief stamp would close a hole with a host clone: a port of the add-on's
-//! `relief_pom_host_foreign_hole.py`, where the rule and its reasons are written.
+//! `relief_pom_host_foreign_hole.py` at the tag `last-material-builder`, where the rule and its
+//! reasons are written.
 //!
 //! [`mounted_on`] gives the objects of the items mounted on the item of a stamp (only a part of
 //! those can be in a hole), [`hole_faces`] the faces that must take no clone.

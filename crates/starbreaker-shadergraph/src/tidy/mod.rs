@@ -1,7 +1,7 @@
 //! Tidy pass: the scalar graph of one variant to a contract [`ShaderGraph`].
 //!
 //! The scalar graph has one node for each float. This pass makes what a
-//! person can read, and what the add-on can make from single Blender nodes:
+//! person can read, and what `starbreaker-nodes` can make from single Blender nodes:
 //!
 //! - `surface`: the surface values before the G-buffer encode ([`Surface`]).
 //! - `lit`: the surface values of a forward pass with lighting, from its lit

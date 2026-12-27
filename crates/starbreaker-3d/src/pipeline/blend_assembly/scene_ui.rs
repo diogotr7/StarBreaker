@@ -1,10 +1,10 @@
 //! The UI that the game draws into the screens of an object: [`ObjectUis::of`].
 //!
 //! The port of `_ui_binding_for_object` and `_object_can_show_ui` in the add-on's
-//! `importer/orchestration.py`. [`MaterialUi::new`] says what of it changes the look of one
-//! record, and is a part of the key of a finished material. [`is_pilot_view_only`] says which
-//! objects Game match hides, and [`is_off`] which screens the game shows only after a start.
-//! [`has_mark_of_same_mesh`] says when only the add-on can tell.
+//! `importer/orchestration.py` at the tag `last-material-builder`. [`MaterialUi::new`] says what of
+//! it changes the look of one record, and is a part of the key of a finished material.
+//! [`is_pilot_view_only`] says which objects Game match hides, and [`is_off`] which screens the
+//! game shows only after a start. [`has_mark_of_same_mesh`] says when that is not known here.
 
 use std::collections::HashSet;
 
@@ -30,8 +30,8 @@ pub(super) enum ObjectUi<'a> {
     None,
     /// A UI does. The image is its picture, relative to the export root, if the export has one.
     Own(Option<&'a str>),
-    /// Only a child of the scene with the same mesh has a UI. The add-on looks for the one that
-    /// belongs to this object in the scene (`_manifest_ui_bindings_for_object`).
+    /// Only a child of the scene with the same mesh has a UI. The exporter does not look for the
+    /// one that belongs to this object.
     OfSameMesh,
 }
 
@@ -75,8 +75,8 @@ pub(super) fn has_pilot_view_owner<'t>(mut tags: impl Iterator<Item = &'t str>) 
     tags.any(|tag| tag == PILOT_VIEW_OWNER_TAG)
 }
 
-/// The UI of the object shows only from the pilot's seat. The add-on marks an object with
-/// [`ObjectUi::OfSameMesh`], and it gives an object with no sidecar no mark.
+/// The UI of the object shows only from the pilot's seat. An object with [`ObjectUi::OfSameMesh`]
+/// or with no sidecar gets no mark here.
 pub(super) fn is_pilot_view_only(instance: &LinkedMeshInstance) -> bool {
     instance.material_sidecar.is_some() && binding(instance).is_some_and(is_of_pilot)
 }
@@ -96,7 +96,7 @@ fn is_binding_off(binding: &Value) -> bool {
 }
 
 /// An object with no UI of its own can get one of the two marks from the UI of a child with the same mesh
-/// ([`ObjectUi::OfSameMesh`]). Only the add-on finds that UI, so it must visit the objects.
+/// ([`ObjectUi::OfSameMesh`]). That UI is not looked for, so the step `materials` stays open.
 pub(super) fn has_mark_of_same_mesh(instances: &[LinkedMeshInstance]) -> bool {
     let marked = ObjectUis::with(instances, |binding| is_of_pilot(binding) || is_binding_off(binding));
     instances.iter().any(|instance| instance.material_sidecar.is_some() && marked.of(instance) == ObjectUi::OfSameMesh)
@@ -136,7 +136,7 @@ pub(super) struct MaterialUi {
     pub picture: Option<String>,
     /// The game sets a value of this screen at run time, so the export does not have it.
     pub has_missing_data: bool,
-    /// The add-on must find the UI ([`ObjectUi::OfSameMesh`]).
+    /// The UI is not known ([`ObjectUi::OfSameMesh`]).
     pub is_of_same_mesh: bool,
 }
 

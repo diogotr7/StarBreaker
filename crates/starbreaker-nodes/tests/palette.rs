@@ -1,7 +1,7 @@
-//! The node group of a palette is the one that the add-on makes, and a material reads it.
+//! The node group of a palette is the one that the old add-on made, and a material reads it.
 //!
-//! `fixtures/palette_group.json` has the add-on's groups:
-//! `blender_addon/tests/test_palette_group_parity.py` writes and checks it.
+//! `fixtures/palette_group.json` has its groups: `blender_addon/tests/test_palette_group_parity.py`
+//! at the tag `last-material-builder` wrote it.
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
@@ -70,7 +70,7 @@ fn link_names(tree: &NodeTree) -> Vec<Value> {
     links
 }
 
-/// As `summary` in the add-on's test.
+/// What the fixture has of a group.
 fn summary(group: &NodeGroup) -> Value {
     let socket = |socket: &SocketSpec, side: &str| {
         let kind = match socket.value {
@@ -133,7 +133,7 @@ fn a_material_reads_its_palette_through_one_node() {
     assert_eq!(library.groups().filter(|group| group.name().starts_with("StarBreaker Palette ")).count(), 1, "of {groups}");
 }
 
-/// As `check_binding`: the add-on then builds the missing-data material.
+/// The caller then makes no material from the graph.
 #[test]
 fn a_palette_with_no_value_for_an_input_builds_nothing() {
     let palettes = palettes();

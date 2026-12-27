@@ -2,9 +2,9 @@
 //! `SCItemDoor` leaf) keeps its NMC nodes in its native `.blend` asset, so a
 //! door clip finds the node it moves by name; the hierarchy is turned to scene
 //! axes (where an interior CGF turns its vertices) by an `<asset>_scene_axes`
-//! node below the wrapper, which stays identity because the add-on resets an
-//! interior template's root (WOR-1569). An interior CGA asset left on disk by
-//! an older export (flat, or with no scene-axes node) is written again.
+//! node below the wrapper, which stays identity because an importer may reset it (WOR-1569). An
+//! interior CGA asset left on disk by an older export (flat, or with no scene-axes node) is written
+//! again.
 
 use super::*;
 use crate::pipeline::{ExportFormat, ExportKind};
@@ -80,9 +80,9 @@ fn interior_cga_asset_keeps_the_node_a_clip_moves() {
         .expect("the clip target node is an object of the asset");
     assert_eq!(leaf.object_loc, [1.0, 2.0, 3.0], "the node keeps its local transform (its bind pose)");
 
-    // The add-on's import_package resets the root of an interior template, so
-    // the wrapper stays identity and a node below it turns the hierarchy to
-    // scene axes, as the flat path turns its vertices: (x, y, z) -> (x, -z, y).
+    // An importer may reset the root of an interior template, so the wrapper stays identity and a
+    // node below it turns the hierarchy to scene axes, as the flat path turns its vertices: (x, y,
+    // z) -> (x, -z, y).
     let names = leaf.ancestors.iter().map(|a| a.name.as_str()).collect::<Vec<_>>();
     assert_eq!(names, ["door_asset", "door_asset_scene_axes", "door_asset_mesh"]);
     let quat = |q: [f32; 4]| glam::Quat::from_xyzw(q[1], q[2], q[3], q[0]);
@@ -124,7 +124,7 @@ fn an_interior_cga_asset_on_disk_without_its_scene_axes_node_is_written_again() 
     };
     let stored = |space| build(space).file.expect("a new asset").bytes;
     // A rig asset written before WOR-1569: the hierarchy with no scene-axes
-    // node (WOR-1540 turned it at the wrapper, which the add-on resets).
+    // node (WOR-1540 turned it at the wrapper).
     let entry = door_entry(AssetSpace::InteriorRig);
     let wrapper_turned = mesh_to_blend_hierarchy(
         &job.mesh_name,

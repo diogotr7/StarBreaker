@@ -129,7 +129,7 @@ fn has_medium(blend: &BlendFile) -> bool {
     blend.ids(b"NT").any(|group| group.id_name() == GROUP)
 }
 
-/// The add-on knows only then which meshes scatter, or it makes a material of the medium.
+/// It is not known which meshes scatter, or a material of the medium is not finished.
 #[test]
 fn a_skeleton_whose_medium_needs_a_material_of_the_add_on_has_none() {
     for change in [(3, "missing_data", json!({"cause": "retired"})), (1, "record_key", json!(""))] {
@@ -146,7 +146,7 @@ fn a_skeleton_whose_medium_needs_a_material_of_the_add_on_has_none() {
 fn a_plain_material_of_the_add_on_is_no_reason_to_leave_the_medium() {
     let bytes = scene(Some((3, "record_key", json!(""))), |_| {});
     let blend = BlendFile::parse(&bytes).unwrap();
-    assert!(!blend.ids(b"MA").any(|material| material.id_name() == "seat:cloth"), "the add-on makes it");
+    assert!(!blend.ids(b"MA").any(|material| material.id_name() == "seat:cloth"), "it is not finished");
     assert!(has_medium(&blend));
     assert_eq!(passes(&bytes)["skin_media"], 1);
 }

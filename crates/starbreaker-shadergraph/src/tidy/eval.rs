@@ -12,8 +12,9 @@
 //! Where IEEE arithmetic gives no finite number, the table has the rule of
 //! Blender's Math node: `x / 0` is 0, the root of a negative is 0, a negative
 //! base with a fractional exponent is 0. These rules are written from the
-//! behaviour of the nodes. This crate does not measure them: the add-on's
-//! comparison in Blender does.
+//! behaviour of the nodes. This crate does not measure them. The add-on at the tag
+//! `last-material-builder` has the comparison in Blender
+//! (`blender_addon/tests/shader_graph_eval.py`).
 
 use std::collections::HashMap;
 

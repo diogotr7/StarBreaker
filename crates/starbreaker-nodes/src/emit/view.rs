@@ -1,7 +1,7 @@
 //! The camera and scene inputs of a graph (class `view`): [`View`] and [`Body::view`].
 //!
-//! The port of `_view`, `scene_time` and the `view` part of `attribute` in
-//! `importer/graph_emit.py`, which has the reasons. Each one is made one time in a group.
+//! The port of `_view`, `scene_time` and the `view` part of `attribute` in `importer/graph_emit.py`
+//! at the tag `last-material-builder`, which has the reasons. Each one is made one time in a group.
 
 use starbreaker_blend::node_tree::{DriverVariable, SocketRef};
 use starbreaker_shadergraph::{GraphInput, InputClass, MeshAttribute, ValueType};
@@ -16,7 +16,8 @@ const SCREEN_FLIP: [[f64; 3]; 2] = [[1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
 const TIME_EXPRESSION: &str = "(frame - start) * base / fps";
 const TIME_VARIABLES: [(&str, &str); 3] = [("start", "frame_start"), ("fps", "render.fps"), ("base", "render.fps_base")];
 
-/// A `view` input with a source in Blender (`VIEW_INPUTS` in `shader_graph_plan.py`).
+/// A `view` input with a source in Blender (`VIEW_INPUTS` in `shader_graph_plan.py` at the tag
+/// `last-material-builder`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Distance,
@@ -87,7 +88,7 @@ impl Body<'_, '_> {
 
     /// A direction of the camera, in world axes.
     fn camera_direction(&mut self, text: &str, axis: [f64; 3]) -> SocketRef {
-        self.once(CAMERA); // the add-on makes it for each input of the camera
+        self.once(CAMERA); // made for each input of the camera
         self.camera_axis(text, axis)
     }
 

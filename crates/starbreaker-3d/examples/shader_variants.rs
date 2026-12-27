@@ -42,12 +42,10 @@
 //! of the images), and the `shader_graph` record or the reason why it has
 //! none. A third argument, a material file list, reads only those files
 //! (as for `--families`). The
-//! graph files go to `<out dir>/export/`, as in an export, so that the
-//! add-on's import decision can read them
-//! (`blender_addon/tests/translation_inventory.py`). `CENSUS_SHARD=k/n` as
-//! for `--families`.
-//! Inventory rows also retain the exporter's assumption and missing-runtime
-//! metadata under `provenance`; neither is an acceptance or parity claim.
+//! graph files go to `<out dir>/export/`, as in an export, so that they can be read as those of an
+//! export. `CENSUS_SHARD=k/n` as for `--families`. Inventory rows also retain the exporter's
+//! assumption and missing-runtime metadata under `provenance`; neither is an acceptance or parity
+//! claim.
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)

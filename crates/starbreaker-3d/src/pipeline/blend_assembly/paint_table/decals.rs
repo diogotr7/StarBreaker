@@ -2,8 +2,7 @@
 //!
 //! A decal object that some paint changes has a row for each paint, as the other objects, and its slots all belong
 //! to its mesh. It has the list of its meshes too, and one that says which paints hide it. The mark
-//! [`HAS_DECALS`] on the package root says that the file has the decals of every paint. The add-on takes it off when
-//! it makes the decals itself.
+//! [`HAS_DECALS`] on the package root says that the file has the decals of every paint.
 //!
 //! The empties of the projectors and the root have texts about the decals: [`PaintTable::changing_texts`] gives
 //! those of the other paints.

@@ -9,7 +9,8 @@ use crate::blender_matrix::IDENTITY;
 
 #[test]
 fn a_colour_that_no_face_changes_keeps_its_bytes() {
-    // The add-on reads and writes the whole layer; the port writes only the corners of bound faces.
+    // The reference reads and writes the whole layer; the port writes only the corners of bound
+    // faces.
     for value in 0..=255 {
         let bytes = [value, 255 - value, value / 2, value];
         assert_eq!(srgb::to_bytes(srgb::from_bytes(bytes)), bytes);

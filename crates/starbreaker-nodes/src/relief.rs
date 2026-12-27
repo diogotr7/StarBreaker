@@ -1,6 +1,6 @@
-//! How a decal draws on the surface below it. The add-on's side has the reasons:
-//! `importer/relief_pom_overlay.py`, `importer/relief_pom_host_material.py` and
-//! `_add_cycles_edge_output` in `importer/decals.py`.
+//! How a decal draws on the surface below it. Ported from the add-on at the tag
+//! `last-material-builder`, which has the reasons: `importer/relief_pom_overlay.py`,
+//! `importer/relief_pom_host_material.py` and `_add_cycles_edge_output` in `importer/decals.py`.
 //!
 //! - [`Library::relief_overlay`]: a relief decal is a multiply of what is below it.
 //! - [`Library::relief_host_tree`]: a relief decal in a copy of the material of its host.
@@ -116,8 +116,8 @@ fn upstream(tree: &NodeTree, sources: impl Iterator<Item = SocketRef>) -> Vec<us
     order
 }
 
-/// The tree of a relief decal for its faces over a light (`ensure_relief_pom_clear_variant` in
-/// `importer/relief_pom_host_binding.py`).
+/// The tree of a relief decal for its faces over a light (`importer/relief_pom_host_binding.py` at
+/// the tag `last-material-builder`).
 pub fn relief_clear_tree(ptrs: &mut PtrAlloc) -> NodeTree {
     let mut tree = NodeTree::default();
     let mut builder = Builder { ptrs, tree: &mut tree };
@@ -275,7 +275,7 @@ impl Library {
         let clear = builder.clear("");
         let mix = builder.drawn((drawn, 0), (clear, 0), shade, "Relief POM on its host (WOR-1388)");
         builder.tree.relink(builder.ptrs, mix, (output, 0));
-        // Before the edge, as in the add-on: both add group nodes. It can remove nodes of the decal.
+        // Before the edge: both add group nodes. It can remove nodes of the decal.
         self.change_reads(ptrs, &mut tree, decal_nodes, GroupCopy::GameTangent);
         let mix = tree.source((output, 0)).expect("the output has its mix").0;
         self.relief_edge(ptrs, &mut tree, mix);

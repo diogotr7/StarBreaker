@@ -2,9 +2,10 @@
 //! [`decal_surface`] and [`Role`].
 //!
 //! The port of `importer/relief_pom_kind.py`, `_is_painted_decal` (`importer/decals.py`) and
-//! `_material_is_mesh_decal_host_candidate` (`importer/builders.py`) in the add-on, which have the
-//! reasons. `shader_graph::relief_decal` and `decal_host::submaterial_role` are the same rules on
-//! the game's material file, before the record is written.
+//! `_material_is_mesh_decal_host_candidate` (`importer/builders.py`) of the add-on at the tag
+//! `last-material-builder`, which have the reasons. `shader_graph::relief_decal` and
+//! `decal_host::submaterial_role` are the same rules on the game's material file, before the record
+//! is written.
 
 use serde_json::{Map, Value};
 use starbreaker_nodes::DecalSurface;

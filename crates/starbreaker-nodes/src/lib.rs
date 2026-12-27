@@ -1,7 +1,8 @@
 //! Blender material nodes for the decomposed export: a translated shader graph
-//! becomes the node tree that the add-on would build for it.
+//! becomes a node tree. This crate is the only place that makes materials: the Blender add-on makes
+//! none.
 //!
-//! - [`refusal`]: why a graph cannot be written yet. Its material stays for the add-on.
+//! - [`refusal`]: why a graph cannot be written. Its slot then has no finished material.
 //! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
 //! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
 //! - [`Library::projected_decal_tree`]: a material with a projected decal on it ([`projector`]).
@@ -19,20 +20,18 @@
 //!   gives the tree of one material and adds the groups and images that it needs.
 //!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads.
 //!
-//! The add-on's side is `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py`
-//! ([`plan`]), `importer/graph_emit.py` ([`names`], [`emit`]) and `importer/translated.py`
-//! ([`material`], [`print`]), `importer/palette.py` ([`palette`]), `importer/graph_emit_mip.py` with
-//! `mip_chain.py` ([`mip`], [`mip_chain`]). The decals are in [`relief`] and [`group_copy`].
-//! A surface with no graph is `_build_principled_material` in `importer/builders.py` ([`surface`]) or
-//! `importer/glow_surfaces.py` ([`glow_surface`]).
-//! For a character also `character/face_controls.py` and `character/face_nodes.py` ([`controls`]),
-//! and `importer/skin_medium.py` ([`skin_medium`]). Both sides give the same groups, node names, settings and links, so the
-//! add-on uses a group of this crate as its own. `blender_addon/scripts/ready_file_check.py`
-//! compares the two.
+//! The code was ported from the add-on at the tag `last-material-builder`, folder
+//! `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py` ([`plan`]), `importer/graph_emit.py` ([`names`],
+//! [`emit`]) and `importer/translated.py` ([`material`], [`print`]), `importer/palette.py` ([`palette`]),
+//! `importer/graph_emit_mip.py` with `mip_chain.py` ([`mip`], [`mip_chain`]). The decals are in [`relief`] and
+//! [`group_copy`]. A surface with no graph is `_build_principled_material` in `importer/builders.py` ([`surface`]) or
+//! `importer/glow_surfaces.py` ([`glow_surface`]). For a character also `character/face_controls.py` and
+//! `character/face_nodes.py` ([`controls`]), and `importer/skin_medium.py` ([`skin_medium`]). "The old add-on" in a
+//! comment is that one. Its files have the reasons for many rules. The add-on still has its side of the face controls,
+//! the skin medium and [`face_modifiers`]: change these on both sides.
 //!
-//! [`data`] reads the node data that `blender_addon/scripts/dump_node_data.py` writes with
-//! Blender 5.1. Do not edit those files by hand: `blender_addon/tests/test_node_data_blender.py`
-//! finds old ones. [`builder`] makes nodes from it, [`fixed`] the groups that need no graph.
+//! [`data`] reads the node data that was recorded with Blender 5.1 (`data/README.md`). Do not edit
+//! those files by hand. [`builder`] makes nodes from it, [`fixed`] the groups that need no graph.
 
 mod builder;
 mod card;

@@ -288,7 +288,7 @@ fn a_word_that_a_structural_index_selects_is_live_after_the_selection() {
     let v = specialize(&g, &[gloss], &t).unwrap();
     assert_eq!(v.structural, BTreeMap::from([("mat.index".to_owned(), 1)]));
     assert_eq!(leaves(&v), ["live:palette.entry1[16:16]"]);
-    // The palette has no value here: the add-on connects it.
+    // The palette has no value here: the material connects it.
     let live = &v.live["live:palette.entry1[16:16]"];
     assert_eq!(live.value, None);
     assert_eq!(live.live.class, LiveClass::Palette { entry: 1, part: PalettePart::Gloss });

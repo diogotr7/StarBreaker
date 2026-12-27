@@ -1,8 +1,9 @@
 //! The node data files, read one time: [`catalogue`] and [`fixed_groups`]. `mesh_object` reads
 //! `mesh_objects.json`.
 //!
-//! The shape is in the header of `blender_addon/scripts/dump_node_data.py`.
-//! [`spec`] turns the stored form of a node into a [`NodeSpec`].
+//! `data/README.md` says where the files come from; `blender_addon/scripts/dump_node_data.py` at
+//! the tag `last-material-builder` has their shape in its header. [`spec`] turns the stored form of
+//! a node into a [`NodeSpec`].
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -13,10 +14,11 @@ use serde_json::{Map, Value};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::{NodeSpec, SocketRange, SocketSpec, SocketValue, SOCK_HIDDEN, SOCK_HIDE_VALUE, SOCK_MULTI_INPUT, SOCK_UNAVAILABLE};
 
-/// The add-on's fixed node groups: nodes, settings, sockets, links, version stamps.
+/// The node groups that do not depend on a material: nodes, settings, sockets, links, version
+/// stamps.
 pub const FIXED_GROUPS_JSON: &str = include_str!("../data/fixed_groups.json");
 
-/// Each node type that the add-on uses: its number, storage, settings and sockets.
+/// Each node type that a material uses: its number, storage, settings and sockets.
 pub const NODE_CATALOGUE_JSON: &str = include_str!("../data/node_catalogue.json");
 
 #[derive(Debug, Deserialize)]

@@ -1,10 +1,10 @@
-//! New mesh objects with one of the add-on's fixed shapes and one material: [`MeshObject`]. New
-//! objects that show a mesh from elsewhere, or nothing: [`SceneObject`]; [`new_mesh`] is the block
-//! of a mesh for the first.
+//! New mesh objects with one of the fixed shapes and one material: [`MeshObject`]. New objects that
+//! show a mesh from elsewhere, or nothing: [`SceneObject`]; [`new_mesh`] is the block of a mesh for
+//! the first.
 //!
 //! `data/mesh_objects.json` has the shapes, and the fields of an object and a mesh that Blender
-//! has just made (`blender_addon/scripts/mesh_object_data.py`). The edges are made here: Blender
-//! gives them no fixed order.
+//! has just made (recorded with `blender_addon/scripts/mesh_object_data.py` at the tag
+//! `last-material-builder`). The edges are made here: Blender gives them no fixed order.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -40,7 +40,7 @@ pub const HIDE_DIFFUSE: i16 = 1 << 4;
 pub const HIDE_GLOSSY: i16 = 1 << 5;
 pub const HIDE_SHADOW: i16 = 1 << 8;
 
-/// A mesh that the add-on makes the same each time.
+/// A mesh that is the same each time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     /// The box from -1 to 1.

@@ -1,12 +1,13 @@
-//! The node groups of a plan: the port of `importer/graph_emit.py`, which has the reasons.
+//! The node groups of a plan: the port of `importer/graph_emit.py` at the tag
+//! `last-material-builder`, which has the reasons.
 //!
 //! [`stage_groups`] gives the stage groups of a variant and makes the ones that the
 //! [`Library`] does not have, with the region groups in them. [`Body`] adds the nodes of
-//! one group in the add-on's order: Blender numbers nodes of one type in the order they
-//! are made, and the numbers are in their names. `attributes` has the mesh attributes, with
-//! the mesh steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and
-//! scene inputs; `operations` names the settings of the math nodes.
-//! `parity` compares all of it with what the add-on makes.
+//! one group in the order of that file: Blender numbers nodes of one type in the order they are
+//! made, and the numbers are in their names. `attributes` has the mesh attributes, with the mesh
+//! steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and scene inputs;
+//! `operations` names the settings of the math nodes. `parity` compares all of it with what that
+//! file made.
 
 mod attributes;
 mod operations;

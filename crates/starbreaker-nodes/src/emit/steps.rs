@@ -1,7 +1,8 @@
 //! The mesh steps of a graph, which stand for its screen derivatives: [`Body::step`].
 //!
-//! The port of the `_attribute_*_step_*` functions in `importer/graph_emit.py`, which has
-//! the reasons. The exporter writes the steps as point attributes (`mesh_steps.rs`).
+//! The port of the `_attribute_*_step_*` functions in `importer/graph_emit.py` at the tag
+//! `last-material-builder`, which has the reasons. The exporter writes the steps as point
+//! attributes (`mesh_steps.rs`).
 
 use starbreaker_blend::node_tree::SocketRef;
 use starbreaker_shadergraph::MeshAttribute;

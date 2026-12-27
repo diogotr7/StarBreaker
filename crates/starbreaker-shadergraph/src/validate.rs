@@ -3,8 +3,7 @@
 //! [`parse_graph`] / [`parse_graph_value`] read a file: the version first,
 //! then the shape (serde), then [`validate`]. [`validate`] checks the rules
 //! between the parts and is also what a writer runs before it writes.
-//! A refusal is a [`ContractError`] with an [`ErrorCode`]; the codes are part
-//! of the contract and the add-on reader gives the same code for the same defect.
+//! A refusal is a [`ContractError`] with an [`ErrorCode`]; the codes are part of the contract.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -133,7 +132,7 @@ pub fn validate(graph: &ShaderGraph) -> Check {
         return refuse(UnknownVersion, format!("contract version {}", graph.contract_version));
     }
     // First the shape of the whole file, then the rules between its parts, in the
-    // document's order. The add-on reader has the same order, so the code is the same.
+    // document's order. The order decides the code of a file with more than one defect.
     check_shape(graph)?;
     unique("input", graph.inputs.iter().map(|i| i.name.as_str()))?;
     let mut inputs = HashMap::new();

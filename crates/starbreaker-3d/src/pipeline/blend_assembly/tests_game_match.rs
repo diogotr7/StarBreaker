@@ -159,7 +159,7 @@ fn a_probe_that_the_add_on_does_not_draw_has_no_material() {
     }
 }
 
-/// A part that cannot be made leaves all of them to the add-on: the file has no table.
+/// When one part cannot be made, the file has no table.
 #[test]
 fn a_cube_that_cannot_be_read_leaves_the_materials_to_the_add_on() {
     let room = json!({"environment_probes": [probe("front", 0.0, 0)], "fog_volumes": [fog("mist", 0.0)]});

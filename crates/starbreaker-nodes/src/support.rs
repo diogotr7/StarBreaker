@@ -1,15 +1,17 @@
 //! What this crate can write now: [`refusal`], and [`card_refusal`] for a hologram card.
 //!
-//! A refused graph is no error. The slot gets no mark, and the add-on builds the material.
+//! A refused graph is no error. The slot gets no mark, and the step `materials` of the package
+//! stays open.
 
 use starbreaker_shadergraph::{InputClass, LightingType, MeshAttribute, Op, OpKind, Ref, ShaderGraph};
 
 use crate::emit::View;
 
-/// Why the tree of this graph cannot be written, or `None`. The add-on builds the material then.
+/// Why the tree of this graph cannot be written, or `None`.
 ///
-/// It is what the add-on also refuses (`check_binding` in `shader_graph_plan.py`), and names that
-/// Blender cuts. [`Library::add_mips`](crate::Library::add_mips) can refuse a texture that is read at a level.
+/// It is what `check_binding` in `shader_graph_plan.py` at the tag `last-material-builder` refused, and names
+/// that Blender cuts. [`Library::add_mips`](crate::Library::add_mips) can refuse a texture that is read at a
+/// level.
 pub fn refusal(graph: &ShaderGraph) -> Option<String> {
     let inputs = || graph.inputs.iter();
     if let Some(input) = inputs().find(|input| input.class == InputClass::View && View::of(input).is_none()) {

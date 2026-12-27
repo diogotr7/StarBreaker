@@ -1,5 +1,5 @@
 //! Tests of the fog volumes and the radar holograms of `scene.blend` (`fog_volumes`,
-//! `holo_volumes`) and of the marks that keep the add-on from making them again (`handoff`).
+//! `holo_volumes`) and of their marks (`handoff`).
 
 use serde_json::{json, Value};
 use starbreaker_blend::dna::layout;
@@ -251,7 +251,7 @@ fn a_card_has_the_shape_of_its_image() {
     }
 }
 
-/// A card that the exporter cannot make stays for the add-on, with the pass.
+/// When the exporter cannot make a card, the pass stays open.
 #[test]
 fn a_card_that_cannot_be_written_leaves_the_pass_open() {
     let mut decal = card_record();
@@ -279,7 +279,7 @@ fn upholstered() -> LinkedMeshInstance {
     LinkedMeshInstance { material_slots: vec![slot("leather", 1)], material_sidecar: Some(SIDECAR.into()), ..dashboard() }
 }
 
-/// No card, as in the add-on: another kind of display, no radius, no helper or two of them.
+/// No card: another kind of display, no radius, no helper or two of them.
 #[test]
 fn a_binding_that_is_no_hologram_gives_no_card() {
     let change = |path: &str, value: Value| {

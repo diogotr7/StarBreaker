@@ -1,6 +1,6 @@
 //! The materials that are made by hand, from no graph: `Library::surface_tree` and
-//! `Library::glow_surface_tree`. `blender_addon/scripts/ready_file_check.py` compares them with the
-//! add-on's own in Blender.
+//! `Library::glow_surface_tree`. They were compared with those of the add-on at the tag
+//! `last-material-builder`.
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
@@ -36,7 +36,7 @@ fn glow(kind: GlowKind, slots: &[&'static str], parameters: &[(&'static str, f64
     (library, tree)
 }
 
-/// The add-on removes the nodes that do not reach an output (`_sweep_unreachable_nodes`).
+/// A tree has no node that does not reach an output.
 fn assert_all_nodes_are_used(tree: &NodeTree) {
     let mut used: Vec<usize> = (0..tree.nodes().len()).filter(|node| tree.node_ref(*node).idname() == "ShaderNodeOutputMaterial").collect();
     assert_eq!(used.len(), 1);
@@ -153,8 +153,9 @@ fn a_glow_has_only_the_nodes_that_it_uses() {
     }
 }
 
-/// Blender numbers the nodes of one type as they are made. The add-on makes each node of the shader
-/// and then removes those with no use, so a name can be left out. The names here are the add-on's.
+/// Blender numbers the nodes of one type as they are made. A node with no use is counted but not
+/// kept, so a name can be left out. The names here are those of the old add-on (tag
+/// `last-material-builder`).
 #[test]
 fn the_nodes_of_a_glow_have_the_names_of_the_add_on() {
     let name = |tree: &NodeTree, label: &str| tree.nodes().iter().find(|node| node.label == label).unwrap_or_else(|| panic!("no {label}")).name().to_string();
