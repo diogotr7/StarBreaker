@@ -6,7 +6,7 @@
 //! as `None`, so a block's index is always its position in the file: DBA
 //! metadata entry `i` names block `i`.
 
-use super::anim_info::AnimInfo;
+use super::anim_info::{AimInfo, AnimInfo};
 use super::chunk_types;
 use super::codec;
 use super::{AnimationClip, AnimationDatabase, BoneChannel, Keyframe};
@@ -26,7 +26,7 @@ struct ControllerEntry {
     pos_data_offset: u32,
 }
 
-/// Parse a `.caf` file from raw bytes.
+/// Parse a loose `.caf` or `.aim` clip from raw bytes.
 pub fn parse_caf(data: &[u8]) -> Result<AnimationDatabase, Error> {
     parse_caf_mode(data, false)
 }
@@ -38,21 +38,19 @@ pub(super) fn parse_caf_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
         ChunkFile::CrCh(_) => return Err(Error::UnsupportedFormat),
     };
 
-    let anim_info = ivo
-        .chunks()
-        .iter()
-        .find(|c| c.chunk_type == chunk_types::ANIM_INFO)
-        .and_then(|c| AnimInfo::parse(ivo.chunk_data(c)));
-    let fps = anim_info.filter(|i| i.fps != 0).map(|i| i.fps as f32).unwrap_or(30.0);
-
-    let caf_chunk = ivo
-        .chunks()
-        .iter()
-        .find(|c| c.chunk_type == chunk_types::CAF_DATA)
-        .ok_or_else(|| Error::Other("No CAF data chunk found".into()))?;
-
-    let data_bytes = ivo.chunk_data(caf_chunk);
-    let blocks = parse_animation_blocks_mode(data_bytes, endpoints)?;
+    let chunk = |kind| ivo.chunks().iter().find(|c| c.chunk_type == kind);
+    let (data, fps) = if let Some(caf) = chunk(chunk_types::CAF_DATA) {
+        let fps = chunk(chunk_types::ANIM_INFO)
+            .and_then(|c| AnimInfo::parse(ivo.chunk_data(c)))
+            .filter(|i| i.fps != 0)
+            .map_or(30, |i| i.fps);
+        (caf, fps)
+    } else if let Some(aim) = chunk(chunk_types::AIM_DATA) {
+        (aim, AimInfo::from_ivo(ivo)?.fps)
+    } else {
+        return Err(Error::Other("No CAF or AIM data chunk found".into()));
+    };
+    let blocks = parse_animation_blocks_mode(ivo.chunk_data(data), endpoints)?;
 
     let clips = blocks
         .into_iter()
@@ -60,9 +58,9 @@ pub(super) fn parse_caf_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
         .filter_map(|(i, channels)| Some((i, channels?)))
         .map(|(i, channels)| AnimationClip {
             name: format!("clip_{i}"),
-            fps,
+            fps: f32::from(fps),
             channels,
-            // `.caf` files have no DBA metadata block, so the data-backed
+            // Loose clips have no DBA metadata block, so the data-backed
             // start anchor is unavailable here. The addon falls back to
             // first-sample anchoring for these clips (see
             // `_apply_best_channel_transform` in `package_ops.py`).

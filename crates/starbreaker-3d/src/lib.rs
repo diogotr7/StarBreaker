@@ -38,6 +38,8 @@ pub mod ui_pipeline;
 #[cfg(test)]
 pub(crate) mod test_p4k;
 #[cfg(test)]
+mod test_archive;
+#[cfg(test)]
 pub(crate) mod test_xml;
 
 pub use error::Error;

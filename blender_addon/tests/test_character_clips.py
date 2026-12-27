@@ -61,7 +61,17 @@ class CatalogueTests(unittest.TestCase):
 
     def test_wrong_version_is_refused(self) -> None:
         with self.assertRaises(clips.ClipError):
-            clips.Catalogue.parse(json.dumps(dict(CATALOGUE, version=2)))
+            clips.Catalogue.parse(json.dumps(dict(CATALOGUE, version=3)))
+
+    def test_catalogue_and_asset_path_accept_an_aim_clip_beside_a_caf(self) -> None:
+        caf = CATALOGUE["clips"][0]
+        aim_id = caf["id"].removesuffix(".caf") + ".aim"
+        data = dict(CATALOGUE, version=2, clips=[caf, dict(caf, id=aim_id)])
+        catalogue = clips.Catalogue.parse(json.dumps(data))
+        self.assertIsNotNone(catalogue.clip(caf["id"]))
+        self.assertIsNotNone(catalogue.clip(aim_id))
+        self.assertEqual(clips.asset_relative(aim_id), f"Data/{aim_id}.clip.json")
+        self.assertNotEqual(clips.asset_relative(aim_id), clips.asset_relative(caf["id"]))
 
     def test_load_catalogue_reads_again_when_the_file_changes(self) -> None:
         with tempfile.TemporaryDirectory() as root:

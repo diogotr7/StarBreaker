@@ -4,7 +4,8 @@
 //! on a character's armature (contract `docs/decomposed-export-contract.md`,
 //! "Character clips").
 //!
-//! - [`clip_asset_path`]: `Data/<id without extension>.clip.json`.
+//! - [`clip_asset_path`]: `Data/<id without extension>.clip.json`, with the
+//!   `.aim` extension retained to distinguish a CAF with the same stem.
 //! - [`clip_asset_json`]: the file's JSON for a catalogue entry and its
 //!   [`Clip`] ([`crate::animation::shared_clip`] over the skeleton's bone
 //!   names: values parent-relative, as `Clip::bones` holds them).
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use starbreaker_p4k::MappedP4k;
 
 use super::build::{BuildError, ExportRootLock, WriteReport, write_atomic};
-use super::clip_catalogue::{ClipCatalogue, ClipEntry, read};
+use super::clip_catalogue::{ClipCatalogue, ClipEntry, is_aim_path, read};
 use crate::animation::{AnimationClip, parse_caf, parse_dba, shared_clip};
 use crate::clip::{Clip, Keys};
 
@@ -28,6 +29,9 @@ pub const CLIP_ASSET_VERSION: u32 = 1;
 /// The export-root path of the asset of the clip `id` (case kept).
 pub fn clip_asset_path(id: &str) -> String {
     let id = id.replace('\\', "/");
+    if is_aim_path(&id) {
+        return format!("Data/{id}.clip.json");
+    }
     let file = id.rfind('/').map_or(0, |i| i + 1);
     let stem = match id[file..].rfind('.') {
         Some(dot) if dot > 0 => &id[..file + dot],
@@ -141,6 +145,10 @@ fn skeleton_bone_names(p4k: &MappedP4k, skeleton: &str) -> Result<Vec<String>, B
         .ok_or_else(|| BuildError::new("game_data", format!("{skeleton}: no CompiledBones")))?;
     Ok(bones.into_iter().map(|b| b.name).collect())
 }
+
+#[cfg(test)]
+#[path = "clip_archive_tests.rs"]
+mod archive_tests;
 
 #[cfg(test)]
 mod tests {
