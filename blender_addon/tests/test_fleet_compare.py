@@ -94,6 +94,23 @@ class FleetCompareTests(unittest.TestCase):
         rows, kept = paint_rows(fresh, changed, {1})
         self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["decal", "hull", "wing"], 2))
 
+    def test_the_light_sampling_of_a_glow_that_a_kept_part_shares_is_not_compared(self) -> None:
+        def glow(sampling: str, seat: str, colour: float = 0.1) -> dict:
+            row = snapshot(colour, "Glow", "palette/a")
+            (ref, block), = row["table"].items()
+            row["table"] = {f"{ref}{kind}": {**block, "cycles": {"emission_sampling": kind, "other": 1}} for kind in {sampling, seat}}
+            for name, obj in row["content"]["objects"].items():
+                obj["slots"] = [{"material": f"{ref}{seat if name in ('seat', 'bed') else sampling}"}]
+            return row
+        fresh, changed = glow("AUTO", "AUTO"), glow("NONE", "AUTO")
+        self.assertEqual(paint_rows(fresh, changed, {1}), ([], 0))
+        self.assertTrue(paint_rows(glow("AUTO", "NONE"), changed, {1})[0], "no kept part shared it")
+        self.assertTrue(paint_rows(fresh, glow("NONE", "NONE"), {1})[0], "the material was not split")
+        self.assertTrue(paint_rows(fresh, glow("NONE", "AUTO", 0.2), {1})[0], "another colour")
+        for block in changed["table"].values():
+            block["cycles"]["other"] = 2
+        self.assertTrue(paint_rows(fresh, changed, {1})[0], "another setting")
+
     def test_a_paint_has_another_palette_name_on_the_ship_than_in_the_table(self) -> None:
         def named(colour: float, palette: str, seat: str) -> dict:
             row = snapshot(colour, "Paint", palette)

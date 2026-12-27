@@ -137,6 +137,24 @@ def with_palette_names(fresh: dict, pairs: set[tuple[str, str]]) -> dict:
     return json.loads(text)
 
 
+def with_split_glows(fresh: dict, changed: dict, kept: set[str]) -> dict:
+    """``changed`` with the light sampling of ``fresh`` for a glow that a part in ``kept`` shares there and not here.
+    The add-on picks it from how evenly the glow is lit over all faces of the material (``emission_gate.py``). A fresh export has one
+    material for the kept and the painted parts; after a change the kept parts have their own, so each is measured over fewer
+    faces and both values are right. It changes the noise of a render and not the light (WOR-4045)."""
+    def slots(snapshot: dict) -> dict[tuple[str, int], str]:
+        return {(name, index): ref for name, obj in snapshot["content"]["objects"].items() for index, ref in enumerate(obj["slots"]) if ref}
+    before, after, table = slots(fresh), slots(changed), dict(changed["table"])
+    shared = {ref for (name, _), ref in before.items() if name in kept}
+    split = set(after.values()) - {ref for (name, _), ref in after.items() if name in kept}
+    for ref in split:
+        old = {before.get(slot) for slot, shown in after.items() if shown == ref}
+        cycles = [snapshot["table"][key].get("cycles") or {} for snapshot, key in ((changed, ref), *((fresh, key) for key in old & shared))]
+        if len(old) == 1 and old <= shared and all("emission_sampling" in values for values in cycles):
+            table[ref] = {**table[ref], "cycles": {**cycles[0], "emission_sampling": cycles[1]["emission_sampling"]}}
+    return {**changed, "table": table}
+
+
 HULL = -1  # its ``starbreaker_scene_child``: ``paints.json`` has no number for it, and each paint changes it
 
 
@@ -150,7 +168,8 @@ def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict],
     kept = {name for name, child in children.items()
             if child not in named and (child is not None or "starbreaker_instance_json" in after[name]["custom"])}
     pairs = {tuple(objects[name]["custom"].get("starbreaker_palette_id") for objects in (before, after)) for name, child in children.items() if child in named and name in before}
-    rows = Comparison(with_palette_names(look(fresh), {pair for pair in pairs if all(pair)}), look(changed)).rows
+    old, new = with_palette_names(look(fresh), {pair for pair in pairs if all(pair)}), look(changed)
+    rows = Comparison(old, with_split_glows(old, new, kept)).rows
     ours = [row for row in rows if row["where"].split("/")[1] not in kept]
     return ours, len(rows) - len(ours)
 
