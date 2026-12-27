@@ -1,6 +1,7 @@
 //! The geometry is that of the add-on in Blender, bit for bit: `tests/data/projected_decals_fixture.py`
 //! runs the add-on's code and says how to read its records. Then hand-made cases of the cut.
 
+use std::collections::HashSet;
 use std::iter::Peekable;
 use std::str::Lines;
 use std::sync::Arc;
@@ -193,7 +194,7 @@ fn decal_meshes_are_those_of_the_add_on() {
         assert_eq!(hidden.bounds(), safe_bounds(&mesh, &matrix, &Modifiers::default()), "{}: no face left", words[1]);
         while let Some(line) = lines.next_if(|line| line.starts_with("box ")) {
             let words: Vec<&str> = line.split(' ').collect();
-            let cut = receiver.cut(&frame(words[1]), &list(words[3]), numbers(words[2], f64::from_le_bytes)[0]).unwrap();
+            let cut = receiver.cut(&frame(words[1]), &list(words[3]), numbers(words[2], f64::from_le_bytes)[0], &mut Hidden::default()).unwrap();
             let answer = lines.next().unwrap();
             let Some(slots) = answer.strip_prefix("cut ") else {
                 assert!(cut.is_none(), "object {objects}: a cut that the add-on does not make");
@@ -229,4 +230,52 @@ fn a_mesh_without_authored_normals_is_an_error() {
     let mesh = Mesh { arrays: crate::blender_bmesh::MeshArrays { face_offsets: vec![0], ..Default::default() }, ..Mesh::default() };
     let error = Receiver::new(Arc::new(mesh), &[], &crate::blender_matrix::IDENTITY, &Modifiers::default()).unwrap_err();
     assert!(error.contains("normals"), "{error}");
+}
+
+/// Two squares side by side, in the slots 0 and 1, with the point layers `read` and `unread`.
+fn two_squares() -> Receiver {
+    let mut mesh = Mesh::default();
+    mesh.arrays.positions = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [0.0, 1.0], [1.0, 1.0], [2.0, 1.0]].map(|[x, y]| [x, y, 0.0]).to_vec();
+    mesh.arrays.corner_verts = vec![0, 1, 4, 3, 1, 2, 5, 4];
+    mesh.arrays.face_offsets = vec![0, 4, 8];
+    mesh.arrays.material_index = vec![0, 1];
+    mesh.vert_names = vec!["read".into(), "unread".into()];
+    mesh.arrays.vert_layers = vec![Layer::Float(vec![1.0; 6]), Layer::Float(vec![2.0; 6])];
+    Receiver::plain(mesh)
+}
+
+fn cube(center: [f64; 3], half: f64) -> Frame {
+    std::array::from_fn(|row| std::array::from_fn(|column| if column == 3 { *center.get(row).unwrap_or(&1.0) } else if row == column { half } else { 0.0 }))
+}
+
+/// The later decal has the earlier one in its material. So only a solid surface hides what is under it, and only
+/// where all of the face is under it.
+#[test]
+fn a_decal_has_no_face_under_a_solid_one() {
+    let (all, second) = (cube([1.0, 0.5, 0.0], 2.0), cube([1.5, 0.5, 0.0], 0.9));
+    let slots = |cut: Option<Cut>| cut.map_or(Vec::new(), |cut| cut.slots);
+    let use_of = |is_solid| SlotUse { is_solid, layers: None };
+    for (what, solid, top, want) in [
+        ("both are solid", [true, true], &all, vec![]),
+        ("the second lets light through", [true, false], &all, vec![1]),
+        ("the first is only in part under it", [true, true], &second, vec![0]),
+        ("nothing is known", [false, false], &all, vec![0, 1]),
+    ] {
+        let receiver = two_squares().with_uses(solid.map(use_of).to_vec(), Vec::new());
+        let mut hidden = Hidden::default();
+        assert!(receiver.cut(top, &[0, 1], 0.002, &mut hidden).unwrap().is_some());
+        assert_eq!(slots(receiver.cut(&all, &[0, 1], 0.001, &mut hidden).unwrap()), want, "{what}");
+    }
+}
+
+#[test]
+fn a_decal_has_the_layers_that_its_materials_read() {
+    let reads = |name: &str| SlotUse { is_solid: false, layers: Some(Arc::new(HashSet::from([name.to_string()]))) };
+    let names = |uses: Vec<SlotUse>, shown: &[&str]| {
+        let receiver = two_squares().with_uses(uses, shown.iter().map(|name| name.to_string()).collect());
+        receiver.cut(&cube([0.5, 0.5, 0.0], 0.5), &[0], 0.0, &mut Hidden::default()).unwrap().unwrap().mesh.vert_names
+    };
+    assert_eq!(names(vec![reads("read"), reads("unread")], &[]), ["read"], "the mesh has no face of the second slot");
+    assert_eq!(names(vec![reads("other")], &["unread"]), ["unread"]);
+    assert_eq!(names(Vec::new(), &[]), ["read", "unread"]);
 }

@@ -12,6 +12,9 @@
 //! (`decal_receiver.rs`). An object in a box with a modifier that this module does not know is an error. So is a slot whose material the add-on
 //! makes. An error is the reason why the add-on must do the pass, and then the file has nothing of it.
 //!
+//! A decal mesh does not have what no picture shows: a face under a higher decal with a solid material, which has
+//! this decal in it too, and a mesh layer that no material of the mesh reads (WOR-4056).
+//!
 //! A paint changes the materials of a few objects, and the mesh of those with relief over other objects. Each
 //! other object keeps its decals: an object with a look that it had in a paint before is not cut again.
 
@@ -25,10 +28,10 @@ use serde_json::{json, Value};
 use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::projected_decals::{
-    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Modifiers, Reach, Receiver, RestPose,
+    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Hidden, Modifiers, Reach, Receiver, RestPose, SlotUse,
 };
 use starbreaker_blend::relief_hosts::Mesh;
-use starbreaker_nodes::TakesProjectors;
+use starbreaker_nodes::{SurfaceUses, TakesProjectors};
 
 use super::decal_receiver::modifiers;
 use super::foreign_hosts::{ForeignHosts, ObjectBlocks};
@@ -36,7 +39,7 @@ use super::foreign_meshes::ForeignMeshes;
 use super::holo_volumes::free_name;
 use super::package_files::Package;
 use super::projected_decal_material::{decal_material, Decal};
-use super::scene_materials::{PaintedSlots, SceneMaterials, Unbound};
+use super::scene_materials::{PaintedSlots, SceneMaterial, SceneMaterials, Unbound};
 use super::{interior_parent_empty_name, LinkedMeshInstance};
 
 /// The most projectors in one decal material (`PROJECTOR_COMPOSE_LIMIT`).
@@ -160,6 +163,8 @@ struct Look {
     displace: Option<Displace>,
 }
 
+/// Material -> what it shows of a mesh.
+type Uses = HashMap<String, SlotUse>;
 /// Instance -> each look that it had so far, and its decals.
 type Done = HashMap<usize, Vec<(Look, Arc<OnObject>)>>;
 
@@ -199,10 +204,11 @@ impl FoundDecals {
         materials: &SceneMaterials, paints: &[&PaintedSlots], scene: impl Fn(usize) -> Scene<'a>, anchor: impl Fn(&str) -> Option<u64>,
     ) -> Result<Vec<Self>, String> {
         let (projectors, boxes) = place_projectors(&scene(0), anchor)?;
+        let uses = uses_of(materials);
         let mut done = Done::new();
         let mut found = Vec::new();
         for (paint, slots) in paints.iter().enumerate() {
-            match Self::in_paint(materials, slots, &scene(paint), projectors.clone(), &boxes, &mut done) {
+            match Self::in_paint((materials, &uses), slots, &scene(paint), projectors.clone(), &boxes, &mut done) {
                 Ok(decals) => found.push(decals),
                 Err(reason) if paint == 0 => return Err(reason),
                 Err(reason) => {
@@ -218,7 +224,7 @@ impl FoundDecals {
     }
 
     fn in_paint(
-        materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, mut projectors: Vec<Projector>, boxes: &[(usize, Reach)], done: &mut Done,
+        (materials, uses): (&SceneMaterials, &Uses), slots: &PaintedSlots, scene: &Scene, mut projectors: Vec<Projector>, boxes: &[(usize, Reach)], done: &mut Done,
     ) -> Result<Self, String> {
         let changed = scene.changed_meshes();
         let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
@@ -228,7 +234,7 @@ impl FoundDecals {
             if let Some((_, known)) = done.get(&instance).into_iter().flatten().find(|(other, _)| *other == look) {
                 return Ok((instance, None, known.clone()));
             }
-            let made = on_object(materials, &projectors, boxes, scene, (object, instance), (mesh, stored), &look);
+            let made = on_object((materials, uses), &projectors, boxes, scene, (object, instance), (mesh, stored), &look);
             let made = made.map_err(|error| format!("{}: {error}", source.name))?;
             Ok((instance, Some(look), Arc::new(made)))
         });
@@ -371,9 +377,18 @@ pub(super) fn displace(scene: &Scene, object: u64, stored: &StoredMesh) -> Optio
     scene.blocks.lift(object, scene.paint, &stored.group_names).map(|(strength, group)| Displace { strength, group })
 }
 
+fn uses_of(materials: &SceneMaterials) -> Uses {
+    let surfaces = SurfaceUses::new(&materials.library);
+    let of = |(name, material): (&String, &SceneMaterial)| {
+        let surface = surfaces.of(&material.tree);
+        (name.clone(), SlotUse { is_solid: surface.is_solid, layers: Some(Arc::new(surface.layers)) })
+    };
+    materials.materials.iter().map(of).collect()
+}
+
 /// `boxes`: the projectors that draw.
 fn on_object(
-    materials: &SceneMaterials, projectors: &[Projector], boxes: &[(usize, Reach)], scene: &Scene, (object, instance): (u64, usize),
+    (materials, uses): (&SceneMaterials, &Uses), projectors: &[Projector], boxes: &[(usize, Reach)], scene: &Scene, (object, instance): (u64, usize),
     (mesh, stored): (&Arc<Mesh>, &Arc<StoredMesh>), look: &Look,
 ) -> Result<OnObject, String> {
     let world = &scene.hosts.worlds[&object];
@@ -411,11 +426,18 @@ fn on_object(
     if allowed.is_empty() {
         return Ok(made);
     }
-    for &projector in &made.reaching {
+    let of_slots = slots.iter().map(|name| name.as_ref().map(|name| uses[name].clone()).unwrap_or_default()).collect();
+    let receiver = receiver.with_uses(of_slots, stored.shown_layers(mesh).into_iter().flatten().collect());
+    let mut hidden = Hidden::default();
+    // The highest decal first: it hides the others.
+    let mut from_top = made.reaching.clone();
+    from_top.sort_by_key(|&projector| std::cmp::Reverse(projectors[projector].depth));
+    for projector in from_top {
         let Projector { world, depth, .. } = &projectors[projector];
-        let Some(cut) = receiver.cut(world, &allowed, f64::from(*depth) * LIFT)? else { continue };
+        let Some(cut) = receiver.cut(world, &allowed, f64::from(*depth) * LIFT, &mut hidden)? else { continue };
         let materials = cut.slots.iter().map(|&slot| slots[slot as usize].clone().expect("a slot that takes a decal has a material")).collect();
         made.pieces.push(Arc::new(Piece { projector, instance, object, source: stored.clone(), cut, materials }));
     }
+    made.pieces.sort_by_key(|piece| piece.projector);
     Ok(made)
 }

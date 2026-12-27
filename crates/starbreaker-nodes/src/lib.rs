@@ -68,6 +68,7 @@ mod skin_medium;
 mod skybox;
 mod support;
 mod surface;
+mod surface_use;
 
 pub use builder::is_set_to as has_setting;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
@@ -92,3 +93,4 @@ pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
 pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};
 pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
+pub use surface_use::{SurfaceUse, SurfaceUses};

@@ -3,6 +3,7 @@
 //! The add-on computes with `numpy` in `f64` and gives the result to Blender as `f32`. The order of
 //! each addition is the one of numpy.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -28,7 +29,24 @@ pub struct Receiver {
     corner_normals: Vec<V3>,
     world: Frame,
     bounds: Option<(P3, P3)>,
+    /// What the material of each slot does with a decal mesh. A slot with no entry: [`SlotUse::default`].
+    uses: Vec<SlotUse>,
+    /// The layers that a decal mesh always has.
+    shown: Vec<String>,
 }
+
+/// What a decal mesh can leave out in a slot, because its material does not show it.
+#[derive(Debug, Clone, Default)]
+pub struct SlotUse {
+    /// The material hides all that is behind it.
+    pub is_solid: bool,
+    /// The mesh layers that the material reads. `None`: not known.
+    pub layers: Option<Arc<HashSet<String>>>,
+}
+
+/// The faces of an object that lie under a decal which hides them. [`Receiver::cut`] adds to it.
+#[derive(Debug, Clone, Default)]
+pub struct Hidden(HashSet<usize>);
 
 /// The decal mesh of one projector on one object, in the space of the object.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +78,24 @@ impl Receiver {
         let Shown { mesh, positions, corner_normals } = modifiers.apply(mesh)?;
         // `Object.bound_box` is the box of the mesh with no modifier when the modifiers leave no vertex.
         let bounds = world_bounds(&positions, &world, 0.0).or_else(|| world_bounds(&own.arrays.positions, &world, 0.0));
-        Ok(Self { positions, corner_normals, world, bounds, face_names: face_names.to_vec(), mesh })
+        Ok(Self { positions, corner_normals, world, bounds, face_names: face_names.to_vec(), mesh, uses: Vec::new(), shown: Vec::new() })
+    }
+
+    /// An object in the place of the world that no modifier changes, with flat faces that look up.
+    #[cfg(test)]
+    pub(super) fn plain(mesh: Mesh) -> Self {
+        let world = frame_of(&crate::blender_matrix::IDENTITY);
+        Self {
+            bounds: world_bounds(&mesh.arrays.positions, &world, 0.0), face_names: Vec::new(), positions: mesh.arrays.positions.clone(), corner_normals: vec![[0.0, 0.0, 1.0]; mesh.arrays.corner_verts.len()],
+            world, uses: Vec::new(), shown: Vec::new(), mesh: Arc::new(mesh),
+        }
+    }
+
+    /// Leave out of the decal meshes what the materials do not show. `uses`: by slot. `shown`: the layers that
+    /// stay also when no material names them.
+    pub fn with_uses(mut self, uses: Vec<SlotUse>, shown: Vec<String>) -> Self {
+        (self.uses, self.shown) = (uses, shown);
+        self
     }
 
     /// The bounds of the object in the world, from the box around it in its own space. `None` for a mesh with no vertex.
@@ -70,8 +105,11 @@ impl Receiver {
 
     /// The decal mesh of a projector: the faces in `slots` that reach its box, cut to it and moved
     /// `lift` metres (in the world) along their normals. `None`: no such face reaches it.
-    pub fn cut(&self, projector: &Frame, slots: &[u32], lift: f64) -> Result<Option<Cut>, String> {
-        let Some(faces) = self.faces_inside(projector, slots) else { return Ok(None) };
+    ///
+    /// `hidden`: the faces under the decals that were cut before, with a larger `lift`. The mesh does not have
+    /// them: such a decal draws the same surface above, with this projector in its material.
+    pub fn cut(&self, projector: &Frame, slots: &[u32], lift: f64, hidden: &mut Hidden) -> Result<Option<Cut>, String> {
+        let Some(faces) = self.faces_inside(projector, slots, hidden) else { return Ok(None) };
         let arrays = &self.mesh.arrays;
         let count = faces.corners.len() - 1;
         let position = |corner: usize| wide(self.positions[arrays.corner_verts[corner] as usize]);
@@ -108,6 +146,10 @@ impl Receiver {
         let custom = encode_corner_normals(&corner_mesh(&new, &vec![false; count]), None, &normals)?;
         new.sharp_edge = custom.sharp_edges;
 
+        let is_copied = |name: &str, layer: &Layer| {
+            let is_read = |slot: &i32| self.use_of(*slot).and_then(|slot| slot.layers.as_ref()).is_none_or(|layers| layers.contains(name));
+            is_copied(name, layer) && (self.shown.iter().any(|shown| shown == name) || used.iter().any(is_read))
+        };
         let mut cut = Cut { mesh: Mesh::default(), face_names: Vec::new(), slots: used.iter().map(|&slot| slot as u32).collect() };
         for (name, layer) in self.mesh.vert_names.iter().zip(&arrays.vert_layers).filter(|(name, layer)| is_copied(name, layer)) {
             cut.mesh.vert_names.push(name.clone());
@@ -127,8 +169,13 @@ impl Receiver {
         Ok(Some(cut))
     }
 
-    /// The faces in `slots` that reach the box. First those inside it, then those that it cuts.
-    fn faces_inside(&self, projector: &Frame, slots: &[u32]) -> Option<Faces> {
+    fn use_of(&self, slot: i32) -> Option<&SlotUse> {
+        self.uses.get(usize::try_from(slot).ok()?)
+    }
+
+    /// The faces in `slots` that reach the box and are not `hidden`. First those inside it, then those that it cuts.
+    /// Hides those inside it that are solid.
+    fn faces_inside(&self, projector: &Frame, slots: &[u32], hidden: &mut Hidden) -> Option<Faces> {
         let arrays = &self.mesh.arrays;
         let to_box = np_times(&np_inverse(projector), &self.world);
         let local: Vec<P3> = self
@@ -141,7 +188,7 @@ impl Receiver {
         for (face, range) in arrays.face_offsets.windows(2).enumerate() {
             let range = range[0] as usize..range[1] as usize;
             let slot = arrays.material_index.get(face).map_or(0, |&slot| slot);
-            if range.len() < 3 || !slots.iter().any(|&allowed| i64::from(allowed) == i64::from(slot)) {
+            if hidden.0.contains(&face) || range.len() < 3 || !slots.iter().any(|&allowed| i64::from(allowed) == i64::from(slot)) {
                 continue;
             }
             let (shared, either) = arrays.corner_verts[range.clone()].iter().fold((u8::MAX, 0), |(shared, either), &vert| {
@@ -149,6 +196,9 @@ impl Receiver {
                 (shared & code, either | code)
             });
             if either == 0 {
+                if self.use_of(slot).is_some_and(|slot| slot.is_solid) {
+                    hidden.0.insert(face);
+                }
                 whole.push((face, range));
             } else if shared == 0 {
                 crossing.push((face, range));

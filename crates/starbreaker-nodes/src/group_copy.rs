@@ -26,7 +26,7 @@ const HOST_UV: &str = "starbreaker_decal_host_uv";
 const HOST_UV2: &str = "starbreaker_decal_host_uv2";
 const HOST_COLOR: &str = "starbreaker_decal_host_color";
 /// The settings that name a mesh layer.
-const LAYER_SETTINGS: [&str; 3] = ["uv_map", "layer_name", "attribute_name"];
+pub(crate) const LAYER_SETTINGS: [&str; 3] = ["uv_map", "layer_name", "attribute_name"];
 const TANGENT: &str = "ShaderNodeTangent";
 const NORMAL_MAP: &str = "ShaderNodeNormalMap";
 const UV_MAP: &str = "ShaderNodeUVMap";

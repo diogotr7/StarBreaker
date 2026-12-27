@@ -9,6 +9,8 @@
 //!
 //! It knows the attributes that the exporter writes. Another one is an error, never left out.
 
+use std::collections::{HashMap, HashSet};
+
 use zerocopy::IntoBytes;
 
 use crate::blender_bmesh::{Layer, VertexGroups};
@@ -198,15 +200,7 @@ impl StoredMesh {
     /// mesh. It shows the UV map and the colours that this one shows. Where this one names none, it
     /// shows the first ones, as Blender does when a script adds the layers.
     pub fn new_like(&self, block: Record, mesh: &Mesh, face_names: Vec<String>) -> Self {
-        let first = |is: fn(&Layer) -> bool| {
-            let points = mesh.vert_names.iter().zip(&mesh.arrays.vert_layers);
-            let mut layers = points.chain(mesh.corner_names.iter().zip(&mesh.arrays.corner_layers));
-            layers.find(|(_, layer)| is(layer)).map(|(name, _)| name.clone())
-        };
-        let is_there = |name: &&String| mesh.corner_names.contains(name) || mesh.vert_names.contains(name);
-        let shown = |own: &Option<String>, first: &Option<String>| own.as_ref().filter(is_there).cloned().or_else(|| first.clone());
-        let uv = first(|layer| matches!(layer, Layer::Float2(_)));
-        let color = first(|layer| matches!(layer, Layer::ByteColor(_) | Layer::FloatColor(_)));
+        let [active_uv, default_uv, active_color, default_color] = self.shown_layers(mesh);
         Self {
             name: self.name.clone(),
             mesh: Mesh::default(),
@@ -216,11 +210,25 @@ impl StoredMesh {
             materials: Vec::new(),
             int_properties: Vec::new(),
             block: block.into_bytes(),
-            active_uv: shown(&self.active_uv, &uv),
-            default_uv: shown(&self.default_uv, &uv),
-            active_color: shown(&self.active_color, &color),
-            default_color: shown(&self.default_color, &color),
+            active_uv,
+            default_uv,
+            active_color,
+            default_color,
         }
+    }
+
+    /// The layers that a new datablock for `mesh` shows: the active and the default UV map, then the colours.
+    pub fn shown_layers(&self, mesh: &Mesh) -> [Option<String>; 4] {
+        let first = |is: fn(&Layer) -> bool| {
+            let points = mesh.vert_names.iter().zip(&mesh.arrays.vert_layers);
+            let mut layers = points.chain(mesh.corner_names.iter().zip(&mesh.arrays.corner_layers));
+            layers.find(|(_, layer)| is(layer)).map(|(name, _)| name.clone())
+        };
+        let is_there = |name: &&String| mesh.corner_names.contains(name) || mesh.vert_names.contains(name);
+        let shown = |own: &Option<String>, first: &Option<String>| own.as_ref().filter(is_there).cloned().or_else(|| first.clone());
+        let uv = first(|layer| matches!(layer, Layer::Float2(_)));
+        let color = first(|layer| matches!(layer, Layer::ByteColor(_) | Layer::FloatColor(_)));
+        [shown(&self.active_uv, &uv), shown(&self.default_uv, &uv), shown(&self.active_color, &color), shown(&self.default_color, &color)]
     }
 
     /// Write the datablock at `ptr` with the name `name` and the arrays of `mesh`, which came from this
@@ -260,7 +268,13 @@ impl StoredMesh {
             }
         }
 
-        let heads: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
+        let mut heads: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
+        // Equal arrays are in the file once. Blender shares them again in RAM, but only inside one datablock.
+        let mut first_with: HashMap<(i16, &[u8]), u64> = HashMap::new();
+        for ((_, kind, _, _, data), head) in attributes.iter().zip(&mut heads).filter(|((.., data), _)| !data.is_empty()) {
+            head[2] = *first_with.entry((*kind, *data)).or_insert(head[2]);
+        }
+        let mut written = HashSet::new();
         let (heads_ptr, offsets_ptr) = (ptrs.alloc(), ptrs.alloc());
         let materials_ptr = if materials.is_empty() { 0 } else { ptrs.alloc() };
         let name_ptr = |ptrs: &mut PtrAlloc, name: &Option<String>| if name.is_some() { ptrs.alloc() } else { 0 };
@@ -308,7 +322,9 @@ impl StoredMesh {
         for ((name, _, _, size, data), [name_ptr, array_ptr, raw_ptr]) in attributes.iter().zip(&heads) {
             write_text(out, *name_ptr, name);
             write_block(out, b"DATA", SDNA_IDX_ATTRIBUTE_ARRAY, *array_ptr, 1, &build_attribute_array(*raw_ptr, *size as i64));
-            write_block(out, b"DATA", 0, *raw_ptr, 1, data);
+            if written.insert(*raw_ptr) {
+                write_block(out, b"DATA", 0, *raw_ptr, 1, data);
+            }
         }
         for (ptr, name) in [
             (active_uv_ptr, &self.active_uv),
@@ -379,4 +395,32 @@ fn int_properties(file: &BlendFile, root: u64) -> Result<Vec<(String, IdPropValu
             value.map(|value| (name.clone(), value)).ok_or_else(|| format!("the custom property {name} is no whole number"))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BLEND_MAGIC;
+
+    /// Blender reads a shared array again as one (`blo_read_shared_impl`), but only of the same datablock.
+    #[test]
+    fn equal_arrays_of_a_mesh_are_in_the_file_once() {
+        let mut mesh = Mesh::default();
+        mesh.arrays.positions = vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        mesh.arrays.edges = vec![[0, 1], [1, 2], [2, 0]];
+        mesh.arrays.corner_verts = vec![0, 1, 2];
+        mesh.arrays.corner_edges = vec![0, 1, 2];
+        mesh.arrays.face_offsets = vec![0, 3];
+        let empty = StoredMesh {
+            name: String::new(), mesh: Mesh::default(), edge_names: Vec::new(), face_names: Vec::new(), group_names: Vec::new(), materials: Vec::new(),
+            int_properties: Vec::new(), block: vec![0; layout("Mesh").size], active_uv: None, default_uv: None, active_color: None, default_color: None,
+        };
+        let (mut out, mut ptrs) = (BLEND_MAGIC.to_vec(), PtrAlloc::new(0x1000));
+        let ptr = ptrs.alloc();
+        empty.write(&mut out, &mut ptrs, ptr, "one", &mesh, &[], &Properties::default()).unwrap();
+        let file = BlendFile::parse(&out).unwrap();
+        assert_eq!(StoredMesh::read(&file, "one").unwrap().mesh, mesh);
+        let corners: Vec<u8> = [0u32, 1, 2].iter().flat_map(|corner| corner.to_le_bytes()).collect();
+        assert_eq!(file.blocks().filter(|block| block.data == corners).count(), 1);
+    }
 }

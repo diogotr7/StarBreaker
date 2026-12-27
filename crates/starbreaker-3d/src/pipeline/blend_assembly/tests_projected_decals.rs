@@ -214,6 +214,19 @@ fn overlapping_projectors_draw_one_above_the_other() {
     assert_eq!(report(&bytes)["assumed"], json!({"projector_draw_order_assumed": 2, "projector_instance_opacity_assumed": 2}));
 }
 
+/// The faces of the earlier decal are all under the later one, which has it in its material (WOR-4056).
+#[test]
+fn a_decal_under_a_larger_solid_one_has_no_mesh() {
+    let bytes = room(record("hull", 1), vec![projector(16, json!(1.0)), projector(48, json!(2.0))], true);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let decals: Vec<&str> = blend.ids(b"OB").map(|object| object.id_name()).filter(|name| name.starts_with("decal ")).map(|name| name.split(' ').nth(1).unwrap()).collect();
+    assert_eq!(decals, ["projector_cabin_c3_o48"]);
+    // Under a smaller one, the rest of the earlier decal shows.
+    let bytes = room(record("hull", 1), vec![projector(16, json!(2.0)), projector(48, json!(1.0))], true);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    assert_eq!(blend.ids(b"OB").filter(|object| object.id_name().starts_with("decal ")).count(), 2);
+}
+
 #[test]
 fn a_projector_with_no_proved_box_is_only_an_empty() {
     let mut unproved = projector(16, json!(1.0));

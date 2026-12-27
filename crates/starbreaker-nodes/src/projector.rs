@@ -137,7 +137,7 @@ impl Column<'_, '_> {
 
 impl Library {
     /// The lighting groups in `tree`: (node, the game lights it in a forward pass).
-    fn lighting_nodes<'t>(&'t self, tree: &'t NodeTree) -> impl Iterator<Item = (usize, bool)> + 't {
+    pub(crate) fn lighting_nodes<'t>(&'t self, tree: &'t NodeTree) -> impl Iterator<Item = (usize, bool)> + 't {
         tree.nodes().iter().enumerate().filter_map(|(node, group)| {
             let group = self.with_ptr(Some(group.id_ptr).filter(|&ptr| ptr != 0)?)?;
             let lighting = self.groups[group].name().strip_prefix(SURFACE_GROUP_PREFIX)?;
