@@ -270,9 +270,28 @@ impl StoredMesh {
 
         let mut heads: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
         // Equal arrays are in the file once. Blender shares them again in RAM, but only inside one datablock.
-        let mut first_with: HashMap<(i16, &[u8]), u64> = HashMap::new();
-        for ((_, kind, _, _, data), head) in attributes.iter().zip(&mut heads).filter(|((.., data), _)| !data.is_empty()) {
-            head[2] = *first_with.entry((*kind, *data)).or_insert(head[2]);
+        // Sort indices by kind and byte length, then by original order to keep the first pointer.
+        let mut by_kind_and_len: Vec<_> = attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, (.., data))| !data.is_empty())
+            .map(|(index, (_, kind, _, _, data))| ((*kind, data.len()), index))
+            .collect();
+        by_kind_and_len.sort_unstable();
+        // A pair needs one comparison. Hash larger groups to avoid all-pairs byte comparisons.
+        for group in by_kind_and_len.chunk_by(|a, b| a.0 == b.0) {
+            match group {
+                [_, _, _, ..] => {
+                    let mut first_with: HashMap<&[u8], u64> = HashMap::new();
+                    for &(_, index) in group {
+                        heads[index][2] = *first_with.entry(attributes[index].4).or_insert(heads[index][2]);
+                    }
+                }
+                [(_, first), (_, second)] if attributes[*first].4 == attributes[*second].4 => {
+                    heads[*second][2] = heads[*first][2];
+                }
+                _ => {}
+            }
         }
         let mut written = HashSet::new();
         let (heads_ptr, offsets_ptr) = (ptrs.alloc(), ptrs.alloc());
@@ -404,13 +423,20 @@ mod tests {
 
     /// Blender reads a shared array again as one (`blo_read_shared_impl`), but only of the same datablock.
     #[test]
-    fn equal_arrays_of_a_mesh_are_in_the_file_once() {
+    fn mesh_arrays_share_only_the_first_pointer_of_the_same_kind_and_bytes() {
         let mut mesh = Mesh::default();
         mesh.arrays.positions = vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         mesh.arrays.edges = vec![[0, 1], [1, 2], [2, 0]];
         mesh.arrays.corner_verts = vec![0, 1, 2];
         mesh.arrays.corner_edges = vec![0, 1, 2];
         mesh.arrays.face_offsets = vec![0, 3];
+        mesh.arrays.sharp_edge = vec![true, false, true];
+        mesh.arrays.uv_seam = mesh.arrays.sharp_edge.clone();
+        mesh.vert_names = vec!["other integers".into(), "same bytes as corners".into()];
+        mesh.arrays.vert_layers = vec![
+            Layer::Int(vec![2, 1, 0]),
+            Layer::Float([0, 1, 2].map(f32::from_bits).to_vec()),
+        ];
         let empty = StoredMesh {
             name: String::new(), mesh: Mesh::default(), edge_names: Vec::new(), face_names: Vec::new(), group_names: Vec::new(), materials: Vec::new(),
             int_properties: Vec::new(), block: vec![0; layout("Mesh").size], active_uv: None, default_uv: None, active_color: None, default_color: None,
@@ -420,7 +446,31 @@ mod tests {
         empty.write(&mut out, &mut ptrs, ptr, "one", &mesh, &[], &Properties::default()).unwrap();
         let file = BlendFile::parse(&out).unwrap();
         assert_eq!(StoredMesh::read(&file, "one").unwrap().mesh, mesh);
-        let corners: Vec<u8> = [0u32, 1, 2].iter().flat_map(|corner| corner.to_le_bytes()).collect();
-        assert_eq!(file.blocks().filter(|block| block.data == corners).count(), 1);
+        // The original allocation order reserves three pointers for every attribute,
+        // even when its raw data is shared.
+        let mut expected_ptrs = PtrAlloc::new(ptr);
+        expected_ptrs.alloc();
+        let heads: [[u64; 3]; 8] = std::array::from_fn(|_| std::array::from_fn(|_| expected_ptrs.alloc()));
+        let (table_ptr, offsets_ptr) = (expected_ptrs.alloc(), expected_ptrs.alloc());
+        let first_raw = [0, 1, 2, 2, 4, 4, 6, 7];
+
+        let table = file.block(table_ptr).unwrap();
+        assert_eq!(table.sdna, SDNA_IDX_ATTRIBUTE);
+        assert_eq!(table.data.len(), heads.len() * crate::ATTRIBUTE_SIZE);
+        let mut block_order = vec![ptr, table_ptr];
+        let attributes = table.data.chunks_exact(crate::ATTRIBUTE_SIZE);
+        for (index, (attribute, &[name_ptr, array_ptr, raw_ptr])) in attributes.zip(&heads).enumerate() {
+            assert_eq!(ptr_at(attribute, 0), name_ptr);
+            assert_eq!(ptr_at(attribute, 16), array_ptr);
+            let first = first_raw[index];
+            assert_eq!(ptr_at(file.block(array_ptr).unwrap().data, 0), heads[first][2]);
+            block_order.extend([name_ptr, array_ptr]);
+            if first == index {
+                block_order.push(raw_ptr);
+            }
+        }
+        block_order.push(offsets_ptr);
+        assert_eq!(file.blocks().map(|block| block.old_ptr).collect::<Vec<_>>(), block_order);
+        assert_eq!(ptrs.alloc(), expected_ptrs.alloc());
     }
 }
