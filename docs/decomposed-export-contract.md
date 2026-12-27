@@ -1444,6 +1444,12 @@ Every submaterial also carries `alpha_config`:
   graph binding tables use the same value. Whether it hides or blends depends
   on the shader's pass (WOR-2125). Raw attribute presence remains available in
   `authored_attributes`.
+- `pass_opacity`: the scalar opacity used by the bundled GLB approximation.
+  A known pass that blends by the material's `Opacity` uses that value.
+  A pass that ignores it uses 1. An unknown shader family keeps the parsed
+  opacity. This field is available with shader graphs disabled and does not
+  describe texture alpha, cutout coverage or per-colour glass transmission.
+  Older version-2 sidecars may omit it.
 
 Forward emissive cards need soft coverage: reconstruct them as additive or
 translucent unlit surfaces, without imposing a host's default mask threshold.

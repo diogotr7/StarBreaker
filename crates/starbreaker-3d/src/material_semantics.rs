@@ -1,6 +1,6 @@
 //! Curated emissive and MeshDecal sidecar semantics from authored shader data.
 //! Slot references join the submaterial's texture_slots array; no texture-name heuristics.
-//! `alpha_config` carries the authored coverage flags; [`cull_back`] decides from the
+//! `alpha_config` carries authored coverage flags and the scalar pass opacity; [`cull_back`] decides from the
 //! effect's techniques whether the engine culls back faces (`alpha_config.cull_back`).
 use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
 use serde_json::{Value, json};
@@ -36,13 +36,14 @@ pub(crate) fn emissive(material: &SubMaterial) -> Value {
         "alpha_glow_cutoff": cutoff, "glow": material.glow})
 }
 
-/// Raw coverage controls from the authored MtlFlags and alpha attributes.
+/// Authored coverage controls and the scalar opacity used by the selected pass.
 /// This does not replace the bundled glTF alpha approximation in SubMaterial.
 pub(crate) fn alpha_config(material: &SubMaterial) -> Value {
     json!({
         "two_sided": material.authored_two_sided(),
         "alpha_test": material.alpha_test,
         "opacity": material.opacity,
+        "pass_opacity": crate::shader_graph::pass_opacity::pass_opacity(material),
     })
 }
 
@@ -220,14 +221,14 @@ mod tests {
             ));
             assert_eq!(
                 alpha_config(&m),
-                json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625})
+                json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625, "pass_opacity":0.625})
             );
         }
         let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0" Opacity="1"/>"#);
         assert!(m.is_double_sided()); // Existing glTF policy is deliberately separate.
         assert_eq!(
             alpha_config(&m),
-            json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0})
+            json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0, "pass_opacity":1.0})
         );
         // No `Opacity`: the engine's value is 0 (WOR-2125).
         let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
