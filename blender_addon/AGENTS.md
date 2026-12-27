@@ -20,11 +20,11 @@ on every add-on task and stays in context for the whole run.
   exports (`STARBREAKER_TEST_WORKSPACE`), UI screenshots under a private Xvfb.
 - [docs/agents/cycles-and-bpy-pitfalls.md](docs/agents/cycles-and-bpy-pitfalls.md) — read when
   a render is black or wrong for no clear reason (SVM stack, transparent bounces, light-link
-  limits), when building node trees in bulk (cost), or saving/linking `.blend` files and meshes.
+  limits), or when saving/linking `.blend` files and meshes.
 - [docs/agents/importer-pipeline.md](docs/agents/importer-pipeline.md) — read when touching
-  `runtime/importer/` mixins, translated materials, scene settings, glow or projected decals.
+  the passes that run after a file opens, scene settings, glow, wear or projected decals.
 - [docs/agents/material-pipeline.md](docs/agents/material-pipeline.md) — read when touching
-  material build/reuse/refresh, glass, sidedness, POM decals, emission gate, normals, colour spaces.
+  finished materials, the paint table, old exports, glass, sidedness, relief decals or emission sampling.
 - [docs/agents/light-pipeline.md](docs/agents/light-pipeline.md) — read when touching lamps,
   light power, light states, lighting modes, environment probes or fog volumes.
 - [docs/agents/character-builder.md](docs/agents/character-builder.md) — read when touching
@@ -52,12 +52,16 @@ on every add-on task and stays in context for the whole run.
   `REALISTIC` for the side effect and compensate there in a realistic way: one rule for all
   ships, from game data where possible, never so far that it looks wrong (a glowing strip must
   still look lit). Not sure it is "less real"? Keep it in `GAME_MATCH` only and ask.
-- **`scene.blend` lamps are written by the exporter** (`blend_assembly.rs`), not by
-  `create_light` (that runs only for the `import_package` API). Change both.
-- **Headless validation** (`blender -b --factory-startup --python x.py`): the load-post
-  material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
+- **The add-on makes no material** (the owner, WOR-3924). The exporter makes every material, node group and lamp
+  of `scene.blend` (`../crates/starbreaker-nodes`, `../crates/starbreaker-3d/src/pipeline/blend_assembly/`). A fault in a
+  material needs a fix there and a new export: never repair it here. `tests/test_no_material_builder.py`
+  fails on add-on code that makes a material, a shader group or a shader node; only the trees of a light and of the world
+  are allowed. The add-on may pick a finished material, change values in a copy, and show or hide objects.
+  The old code is at the tag `last-material-builder`.
+- **Headless validation** (`blender -b --factory-startup --python x.py`): the work after a
+  file load is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
-  (opening a file drops it), then `package_ops.refresh_materials_for_package_root`.
+  (opening a file drops it), then `runtime.package_passes.complete_package(bpy.context, root)`.
   Use `--python-exit-code 1`. More in `docs/agents/testing-and-probes.md`.
 - **Reset a live scene only with** `bpy.ops.wm.read_homefile(app_template="")`; never clear it
   by hand (see `docs/agents/driving-blender-mcp.md`).
@@ -85,10 +89,10 @@ blender_addon/
 ├── starbreaker_addon/          # the addon itself (what gets deployed)
 │   ├── __init__.py             # bl_info, register/unregister
 │   ├── manifest.py             # scene.json → dataclass parsers
-│   ├── templates.py            # template plan of a submaterial (blend mode, nodraw)
-│   ├── palette.py              # palette / livery record handling
+
 │   ├── shader_inventory.py     # CLI: shader-family usage summary of an export root
-│   ├── ui.py                   # N-panel + operators
+│   ├── ui.py                   # N-panel + operators, the timers after a load or an append
+│   ├── old_export_ui.py        # the message for an old or unfinished export
 │   ├── preferences.py          # add-on preferences (incl. starbreaker program, Data.p4k)
 │   ├── character/              # character builder: link to `starbreaker character build`
 │   │                           #   (cli_command / cli_job / cli_result / source / app_link bpy-free;
@@ -96,35 +100,24 @@ blender_addon/
 │   │                           #   face_*, choices*, face_shape*, body_shape*, clips*: sections 2 to 6)
 │   └── runtime/
 │       ├── constants.py        # tuning knobs (light gain, cd→W, …)
-│       ├── package_ops.py      # apply_paint / apply_palette / apply_light_state
+│       ├── package_ops.py      # apply_paint, apply_light_state, glow, animations
 │       ├── animation_tools.py  # MCP-friendly animation wrappers
-│       ├── node_utils.py       # shared node-graph helpers
-│       ├── palette_utils.py
-│       ├── record_utils.py
-│       ├── validators.py
-│       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
+│       ├── package_passes.py   # the passes after a load, an append or a change of the outfit
+│       ├── material_handoff.py # bpy-free: what the exporter finished (`starbreaker_ready`)
+│       ├── paint_table.py      # the paint switch
+│       ├── validators.py       # purge of unused data
 │       ├── render_rule.py      # bpy-free: the render rule (GPU denoise, 64 / 256 samples)
-│       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
-│       └── importer/           # package import pipeline (mixins)
+│       └── importer/           # the passes themselves: probes, fog, lamps, glow sampling, modifiers
 ├── docs/agents/                # agent reference notes (see "Reference docs")
 ├── tests/                      # unittest suite (stubs bpy)
 └── scripts/                    # headless verification scripts
 ```
 
-### PackageImporter composition (runtime/importer/)
+### The passes (runtime/package_passes.py)
 
-`PackageImporter` is composed from mixins in this order:
-`(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
-BuildersMixin, TranslatedMixin, GroupsMixin,
-ProjectedDecalsMixin, EnvironmentProbesMixin, FogVolumesMixin,
-HoloVolumesMixin, AreaLightsMixin, SkinMediumMixin, OrchestrationMixin)`.
-Detail of each mixin and the scene settings: `docs/agents/importer-pipeline.md`.
-Tests that stub mixin modules by name
-(`test_scene_instances.py`) must list every mixin module.
-
-Orchestration owns `create_light`, interior placement, and the
-top-level import loop. When adding a new per-entity behaviour, add it
-as its own mixin rather than bloating orchestration.
+`PackagePasses` is composed from `EnvironmentProbesMixin`, `FogVolumesMixin` and `AreaLightsMixin`; the other passes are
+functions. On a finished export in a new scene none runs. Detail and the scene settings:
+`docs/agents/importer-pipeline.md`.
 
 ## Coding Practices
 
@@ -132,17 +125,12 @@ See the project-wide `Coding Practices` and `Troubleshooting` sections in
 [../AGENTS.md](../AGENTS.md) (root cause, no hard-coding, ask how Star
 Engine handles it). Addon-specific reinforcements:
 
-- **Keep module files small.** The addon already splits imports into
+- **Keep module files small.** The addon already splits its passes into
   mixins and runtime helpers; when a file passes ~500 lines, extract
   a sibling module (`runtime/<thing>_utils.py`) or a new mixin
   instead of letting it grow.
-- **Prefer the runtime helpers.** `runtime/node_utils.py`,
-  `palette_utils.py`, and `record_utils.py` exist so operators and
-  mixins stay focused on orchestration. Reach for them before
-  inlining ad-hoc node or palette code.
 - **Tune via `runtime/constants.py`.** Visible knobs
-  (`LIGHT_VISUAL_GAIN`, `LIGHT_CANDELA_TO_WATT`, shadow-radius
-  floors, custom-property names) live there. Never hard-code a
+  (light gain, custom-property names) live there. Never hard-code a
   magic number inside a mixin.
 - **Never leave the scene dirty for the next test.** If an operator
   mutates `bpy.data` in a way that another test might observe, unwind
@@ -185,12 +173,8 @@ python3 -m unittest discover -s tests -q
 
 The suite must pass with **zero failures** after every change; the
 skips are bpy-only tests that require a real `bpy` and run only under
-Blender — do not try to make them pass headless. Three tests
-(`test_layer_manifest_preserves_texture_slots`,
-`test_representative_textures_pick_exportable_maps`,
-`test_smoothness_texture_reference_falls_back_to_layer_texture_slots`)
-read `component_master_01_TEX0.materials.json` from a decomposed export at
-`../../ships/Data` and skip when that export is absent.
+Blender — do not try to make them pass headless. Some tests in `test_manifest.py`
+read a decomposed export at `../../ships/` and skip when it is absent.
 CI (`.github/workflows/ci.yml`, job `addon`) runs this suite on Ubuntu and Windows,
 and on Windows also `test_character_cli_blender.py` in a downloaded Blender. That test
 compiles its fake `starbreaker` from `tests/fake_starbreaker.rs` with `rustc`.

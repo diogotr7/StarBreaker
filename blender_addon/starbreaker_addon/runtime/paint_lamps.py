@@ -4,7 +4,7 @@ In the Realistic mode a lamp can leave meshes out of its shadows: a collection o
 (``importer/lamp_blockers.py``). The rays that find them meet the faces that the paint draws, so the collection can
 be another one in another paint. The exporter found them in every paint, and a swap takes them from the file.
 The exporter counted the light sets of its own file only. ``show_blockers`` gives a collection only while the whole scene
-stays within the limit of Cycles, and ``lamps_are_open`` tells a manual refresh to run the pass again (WOR-4057).
+stays within the limit of Cycles, and ``lamps_are_open`` tells an append to run the pass again (WOR-4057).
 ``lamps_over_link_limit`` in the Realistic report: the lamps that got none because of other packages in the scene.
 In the Game match mode no lamp has one, and a change back to Realistic finds them again for the paint of then.
 """

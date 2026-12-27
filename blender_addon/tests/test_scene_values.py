@@ -9,7 +9,6 @@ Blender has its own ``/tmp``: set ``TMPDIR`` to a folder under your home.
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 import shutil
@@ -25,7 +24,6 @@ fake_nodes.install()
 
 from starbreaker_addon.runtime import constants  # noqa: E402
 from starbreaker_addon.runtime.auto_exposure import MIDDLE_GREY  # noqa: E402
-from starbreaker_addon.runtime.importer import emission_gate, graph_emit  # noqa: E402
 
 TABLE = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-nodes" / "src" / "scene_value.rs"
 PROBE = Path(__file__).resolve().parent / "scene_values_blender_probe.py"
@@ -44,7 +42,6 @@ class SceneValueTests(unittest.TestCase):
             constants.SCENE_ADAPTED_LUMINANCE_PROP: "MIDDLE_GREY",
             constants.SCENE_MEAN_LOG_LUMINANCE_PROP: "MIDDLE_GREY.log2()",
         })
-        self.assertEqual(set(rows), {emission_gate.SCENE_GAME_MATCH_FLAG_PROP, *graph_emit.SCENE_VIEW_INPUTS.values()})
 
 
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")

@@ -2,12 +2,12 @@
 
 The exporter (WOR-3903) writes the materials that each option gives its linked objects (the scalp takes
 the material file of the hair) and which one goes in which slot: "Choice Table" in
-`docs/decomposed-export-contract.md`. A change from the table builds nothing.
+`docs/decomposed-export-contract.md`. A change sets slots, nothing else.
 
 - `read(root, slot_id, option_id)` -> the materials of each mesh that the option changes, in slot order.
-  The rows are checked before the first change (`ChoiceTableError`). Empty: no table (an older exporter),
-  or an option that the exporter could not finish; the caller builds its materials.
-- `apply(context, root, materials)` sets the slots and runs the closing passes.
+  The rows are checked before the first change (`ChoiceTableError`). Empty: no table, or an
+  option that changes no mesh.
+- `apply(context, root, materials)` sets the slots and runs the passes that follow them.
 """
 
 from __future__ import annotations

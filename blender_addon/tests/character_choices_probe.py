@@ -55,7 +55,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 bpy.ops.wm.open_mainfile(filepath=package_blend)
 starbreaker_addon.register()
 from starbreaker_addon.character import armour_scene, choices, choices_scene, state  # noqa: E402
-from starbreaker_addon.runtime.package_ops import refresh_materials_for_package_root  # noqa: E402
+from starbreaker_addon.runtime.package_passes import complete_package  # noqa: E402
 
 ROOT_NAME = next(o.name for o in bpy.data.objects if o.get(PROP_PACKAGE_ROOT) and o.parent is None)
 
@@ -67,7 +67,7 @@ def root_object():
 root = root_object()
 root["starbreaker_export_root"] = str(Path(package_blend).parents[2])
 state.get(bpy.context.scene).package_root = root
-refresh_materials_for_package_root(bpy.context, root)
+complete_package(bpy.context, root)
 armour_scene.apply_outfit(bpy.context, root, None)
 bare = json.loads(Path(bare_path).read_text())["outfit"]
 helmet = json.loads(Path(helmet_path).read_text())["outfit"]

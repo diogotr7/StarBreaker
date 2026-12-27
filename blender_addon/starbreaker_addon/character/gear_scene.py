@@ -19,7 +19,7 @@ for each mesh object of an asset, so a package object can have several.
   has no such node, on the bone of that name of the character's armature, from
   the bone's head (a bone child sits at the tail); else on the entity root.
 
-The caller makes the undo step and refreshes the materials of the returned meshes.
+The caller makes the undo step.
 """
 
 from __future__ import annotations

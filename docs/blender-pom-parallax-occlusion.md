@@ -1,18 +1,23 @@
-# Relief decals and parallax in the add-on
+# Relief decals and parallax in Blender
 
-The add-on has no parallax code of its own. The parallax of a material comes from the game's
+The exporter makes these materials and meshes; the add-on makes none (WOR-3924). The parallax of a material comes from the game's
 shader, as a graph that the exporter translates (`docs/shader-graph-contract.md`). When the scene
 setting `starbreaker_translated_parallax` is off, the depth of that graph is 0: the material stays
 the same (`blender_addon/docs/agents/importer-pipeline.md`).
 
-## Code map (`blender_addon/starbreaker_addon/runtime/importer/`)
+## Code map
 
-- `translated.py`: builds the material from the graph and picks the variant.
-- `relief_pom_kind.py`: which decals are relief-only.
-- `relief_pom_host_binding.py`, `relief_pom_host_material.py`: a relief-only decal draws a clone
-  of its host's material with the relief in it.
-- `relief_pom_host_foreign.py`: the same for a host that is another object.
-- `relief_pom_game_tangent.py`: the decal's tangent frame, from the game's tangents.
+In `crates/starbreaker-nodes/src/`:
+
+- `plan.rs`, `emit.rs`, `material.rs`: the material from the graph.
+- `relief.rs`: a relief-only decal draws a clone of its host's material with the relief in it, in the decal's tangent
+  frame from the game's tangents.
+
+In `crates/starbreaker-3d/src/pipeline/blend_assembly/`:
+
+- `decal_rules.rs`: which decals are relief-only.
+- `decal_host.rs`: the host in the same mesh. `foreign_hosts.rs`, `foreign_meshes.rs`, with
+  `crates/starbreaker-blend/src/relief_hosts.rs`: the host in another object.
 
 The rules of each step: `blender_addon/docs/agents/material-pipeline.md`.
 
@@ -20,8 +25,7 @@ The rules of each step: `blender_addon/docs/agents/material-pipeline.md`.
 
 - **Relief decal faces drawn as glass (jagged triangles at a lens edge).** A MeshDecal is a
   deferred decal: only opaque G-buffer surfaces get it, never a forward-drawn transparent one
-  (glass, holograms: `templates.FORWARD_TRANSPARENT_FAMILIES`).
-  `_material_is_mesh_decal_host_candidate` rejects those families, so a decal frame around a lens
+  (glass, holograms). The host rules reject those families, so a decal frame around a lens
   binds to the hull, not the lens (WOR-2488).
 - **Small decals need LOD0**: those on HUDs and weapons are culled at LOD1.
 - **A wrong parallax direction does not show in a still.** Orbit the view, and compare the UV

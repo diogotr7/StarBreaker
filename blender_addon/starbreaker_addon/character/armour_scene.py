@@ -17,9 +17,8 @@ writer did for a fresh package:
   Armature modifier: its vertex groups are bone names).
 - Rigid items (a backpack, carried items and their loadout parts): by object
   name, placed on their port as the writer places them (`gear_scene.apply_rigid`).
-- The materials come from the item files that the exporter wrote (`finished_items`, WOR-3920); the
-  add-on builds only the slots that the exporter could not finish. An outfit of an older exporter
-  names no such file: the materials of each new object are built (`refresh_materials_for_package_root`).
+- The materials come from the item files that the exporter wrote (`finished_items`, WOR-3920). An
+  outfit that the exporter did not finish is an error before the first change.
 - Zones: each piece with the `starbreaker_zone` face attribute gets the Geometry
   Nodes modifier `StarBreaker Zones`, which deletes the faces of its
   `covered_zones` (step C1's measured choice); none when nothing is covered.
@@ -215,8 +214,8 @@ def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict, source_nam
     """`source_name`: the name of the object in its mesh asset; without it a stored one stays."""
     source_name = source_name or finished_items.source_object_name(obj)
     sidecar = str(item.get("material_sidecar") or "")
-    # The piece's tint palette in the package's palettes.json (WOR-1915). The material refresh
-    # reads the property, as the exporter writes it.
+    # The piece's tint palette in the package's palettes.json (WOR-1915). The exporter
+    # writes the property too.
     palette_id = item.get("palette_id") or None
     if palette_id is not None:
         obj[PROP_PALETTE_ID] = palette_id
@@ -398,33 +397,28 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
     for asset in change.remove:
         _remove(anchors.pop(asset))
     _add_bones(context, armature, outfit.get("bones") or [])
-    refresh: list[bpy.types.Object] = []
+    fresh: list[bpy.types.Object] = []
     for asset in change.add:
-        refresh += _add_garment(root, entity_root, armature, new_items[asset])
+        fresh += _add_garment(root, entity_root, armature, new_items[asset])
     try:
-        refresh += gear_scene.apply_rigid(root, entity_root, armature, previous, outfit)
+        fresh += gear_scene.apply_rigid(root, entity_root, armature, previous, outfit)
     except ValueError as exc:
         raise OutfitError(str(exc)) from exc
     anchors = _anchors(root)
     for asset in change.restyle:
         for obj in [anchors[asset], *_meshes(anchors[asset])]:
             _stamp(obj, root, new_items[asset])
-        refresh += _meshes(anchors[asset])
+        fresh += _meshes(anchors[asset])
 
     for asset, item in new_items.items():
         for obj in _meshes(anchors[asset]):
             _set_zones(obj, list(item.get("covered_zones") or []))
     set_visibility(root, outfit, scene)
 
-    if finished is not None:
-        try:
-            finished_items.apply(context, root, finished, refresh)
-        except finished_items.ItemFileError as exc:
-            raise OutfitError(str(exc)) from exc
-    elif refresh:
-        from ..runtime.package_ops import refresh_materials_for_package_root
-
-        refresh_materials_for_package_root(context, root, target_objects=refresh)
+    try:
+        finished_items.apply(context, root, finished, fresh)
+    except finished_items.ItemFileError as exc:
+        raise OutfitError(str(exc)) from exc
     root[PROP_OUTFIT] = json.dumps(outfit, sort_keys=True)
     if any(v != 1.0 for v in body_shape_scene.values(root).values()):
         body_shape_scene.apply(root)  # a new piece's bones get the body scales too

@@ -15,7 +15,7 @@ one commit share the pictures and meshes that do not change (``--skip-existing-a
 
 ``<folder>/bin/starbreaker-<sha>`` is the exporter of a commit. The one of ``--commit`` is built with
 ``fleet_compare_placeholders.patch``: with ``SB_PLACEHOLDERS_ONLY`` set it leaves every material to the add-on. The add-on comes
-from git. Results: ``<folder>/ships/<ship>/<part>.json.gz`` (``ready_file_check.py`` reads them) and ``state.json``
+from git: for the old way of a commit after WOR-3924, the last one with a material builder (the tag ``last-material-builder``). Results: ``<folder>/ships/<ship>/<part>.json.gz`` (``ready_file_check.py`` reads them) and ``state.json``
 with the times, the reasons and what each snapshot was made from.
 
 A part that is there is not made again, unless a file that makes the old way changed (``fleet_compare_sources.py``). When one
@@ -49,7 +49,7 @@ import time
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
-from fleet_compare_sources import accept, accepted, addon_folder, made_from, still_counts  # noqa: E402
+from fleet_compare_sources import accept, accepted, addon_folder, builder_commit, made_from, still_counts  # noqa: E402
 
 PARTS = ("own", "paints", "approved", "new")
 PAINT_PORT = "hardpoint_paint"
@@ -191,7 +191,8 @@ class Ship:
         out = self.work / f"{label}-out"
         out.mkdir()
         states = ["own", *paints, "back"] if paints else ["own"]
-        build = self.blender(f"build-{label}", {"do": "build", "addon": str(addon_folder(self.args.folder, source["commit"])), "scene": str(scene),
+        addon = source["commit"] if paints is not None else builder_commit(source["commit"])
+        build = self.blender(f"build-{label}", {"do": "build", "addon": str(addon_folder(self.args.folder, addon)), "scene": str(scene),
                                                 "out": str(out), "finished": paints is not None, "paints": paints or {}})
         times = next(json.loads(line[6:]) for line in reversed((self.logs / f"build-{label}.log").read_text(errors="replace").splitlines())
                      if line.startswith("TIMES "))
@@ -206,7 +207,7 @@ class Ship:
         self.state["parts"][label] = {
             "made_from": source, "seconds": {"export": self.exports[label][1], "build": build, "read": read, "save": round(time.time() - start, 1), "steps": times},
             "bytes": sum((self.folder / f"{label if s == 'own' else f'{label}-{s}'}.json.gz").stat().st_size for s in states),
-            "features": found["own"]["features"], "not_in_sources": self.not_in_sources(label, source), "problems": file_problems(found["own"], [])[:20]}
+            "features": found["own"]["features"], "not_in_sources": [] if paints is not None else self.not_in_sources(label, source), "problems": file_problems(found["own"], [])[:20]}
         return found
 
     def not_in_sources(self, label: str, source: dict) -> list[str]:

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 class FixtureExportTests(unittest.TestCase):
     def test_fixture_helpers_use_the_datacore_name(self):
-        for name in ("test_manifest.py", "test_templates.py"):
+        for name in ("test_manifest.py",):
             with self.subTest(helper=name):
                 path = Path(__file__).with_name(name)
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

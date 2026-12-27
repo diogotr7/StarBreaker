@@ -1,7 +1,7 @@
 """Pilot-view-only UI screens (WOR-2196): hidden from the render in Game match, shown in Realistic.
 
 Game fact (WOR-2191): a UI owner tagged ``Vehicle`` shows only in the seated pilot view; the
-Game match compares are free-cam frames. The tags come from ``ui_bindings[].owner_visibility_tags``.
+Game match compares are free-cam frames. The exporter marks the screens.
 """
 
 import importlib.util
@@ -25,10 +25,6 @@ def _load_lighting_mode():
     constants.SCENE_GAME_MATCH_FLAG_PROP = "starbreaker_game_match"
     constants.PROP_UI_PILOT_VIEW_ONLY = PROP
     constants.PROP_UI_PILOT_VIEW_HIDDEN = HIDDEN
-    # The real tag set, read from constants.py so the test tracks it.
-    source = (RUNTIME / "constants.py").read_text()
-    line = next(row for row in source.splitlines() if row.startswith("PILOT_VIEW_OWNER_TAGS"))
-    constants.PILOT_VIEW_OWNER_TAGS = eval(line.split("=", 1)[1])
     sys.modules[package.__name__] = package
     sys.modules[constants.__name__] = constants
     spec = importlib.util.spec_from_file_location(package.__name__ + ".lighting_mode", RUNTIME / "lighting_mode.py")
@@ -44,13 +40,6 @@ class _Obj(dict):
 class PilotViewUiTests(unittest.TestCase):
     def setUp(self):
         self.lm = _load_lighting_mode()
-
-    def test_vehicle_tag_marks_pilot_view_only(self):
-        self.assertTrue(self.lm.is_pilot_view_only({"owner_visibility_tags": ["Vehicle"]}))
-
-    def test_untagged_and_older_exports_are_not_pilot_view_only(self):
-        self.assertFalse(self.lm.is_pilot_view_only({"owner_visibility_tags": []}))
-        self.assertFalse(self.lm.is_pilot_view_only({}))
 
     def test_game_match_hides_marked_objects_and_realistic_shows_them(self):
         hud, mfd = _Obj({PROP: True}), _Obj()
@@ -75,17 +64,6 @@ class PilotViewUiTests(unittest.TestCase):
         self.lm.sync_pilot_view_ui([hud], True)
         self.lm.sync_pilot_view_ui([hud], False)
         self.assertFalse(hud.hide_render)
-
-    def test_removed_mark_undoes_the_game_match_hide(self):
-        hud = _Obj({PROP: True})
-        self.lm.sync_pilot_view_ui([hud], True)
-        self.lm.clear_pilot_view_mark(hud)  # a re-export dropped the tag
-        self.assertFalse(hud.hide_render)
-        self.assertNotIn(PROP, hud)
-        self.assertNotIn(HIDDEN, hud)
-        self.lm.sync_pilot_view_ui([hud], True)
-        self.assertFalse(hud.hide_render)
-
 
 if __name__ == "__main__":
     unittest.main()

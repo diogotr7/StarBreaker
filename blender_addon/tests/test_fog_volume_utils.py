@@ -87,18 +87,6 @@ class FogVolumeUtilsTests(unittest.TestCase):
     def test_noise_offset_is_clamped_like_the_engine(self):
         self.assertEqual(self.fvu.fog_medium(_params(densityNoiseOffset=3.0))["noise_offset"], 1.0)
 
-    def test_soft_edge_profile_matches_engine(self):
-        # Engine: box -> sphere map, 1 - |q|^2, x invSoftEdgeLerp, clamp, smoothstep.
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((0.0, 0.0, 0.0), "box", 1.0), 1.0)
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((1.0, 0.0, 0.0), "box", 1.0), 0.0)
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((1.0, 1.0, 1.0), "box", 1.0), 0.0)
-        # The box map pulls a diagonal point in (the corner lands on the unit sphere); an
-        # ellipsoid point does not move, so the box keeps more density off the axes.
-        self.assertGreater(self.fvu.soft_edge_weight((0.5, 0.5, 0.0), "box", 1.0),
-                           self.fvu.soft_edge_weight((0.5, 0.5, 0.0), "ellipsoid", 1.0))
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((0.5, 0.0, 0.0), "ellipsoid", 1.0), 0.84375)
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((0.9, 0.0, 0.0), "box", None), 1.0)
-
     def test_unmodelled_fields_are_reported(self):
         row = self.fvu.fog_report_row(_record(_params()), "interior")
         self.assertEqual(row["not_modelled"], {"fallOffScale": 9.0})

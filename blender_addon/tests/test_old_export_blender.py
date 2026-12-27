@@ -19,7 +19,7 @@ import blender_user_config
 
 PROBE = Path(__file__).resolve().parent / "old_export_blender_probe.py"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
-PAINT = {"apply_paint", "apply_palette", "apply_livery", "refresh_materials"}
+PAINT = {"apply_paint"}
 ITEMS = {"character_pick", "character_clear", "character_set", "character_fill_magazines",
          "character_choice", "character_choice_clear"}
 NEEDS_CHARACTER = {"character_set", "character_fill_magazines"}
@@ -53,7 +53,7 @@ class OldExportBlenderTests(unittest.TestCase):
                 found = self.result[name]
                 self.assertEqual(found["printed"], [f"StarBreaker: {text(package)}"])
                 self.assertEqual(found["box"], text(package))
-                self.assertEqual((found["loads"], found["changed"]), ([], False))
+                self.assertEqual((found["ran"], found["changed"]), ({package: []}, False))
                 self.assertEqual(on(found["buttons"][package]) & PAINT, set())
         self.assertEqual(on(self.result["old_character"]["buttons"]["Person"]), set())
 
@@ -62,7 +62,8 @@ class OldExportBlenderTests(unittest.TestCase):
             with self.subTest(name):
                 found = self.result[name]
                 self.assertEqual((found["printed"], found["box"]), ([], ""))
-                self.assertEqual(len(found["loads"]), 1, "its empty slot is loaded")
+                self.assertEqual([*found["ran"].values()], [[]], "nothing is left to run")
+                self.assertFalse(found["changed"], "also not its empty slot")
         self.assertEqual(on(self.result["new_ship"]["buttons"]["Ship"]), PAINT | ITEMS - NEEDS_CHARACTER)
         self.assertEqual(on(self.result["new_character"]["buttons"]["Person"]), PAINT | ITEMS)
 
@@ -74,18 +75,22 @@ class OldExportBlenderTests(unittest.TestCase):
         self.assertEqual(found["box"], "")
         self.assertTrue(PAINT <= on(found["buttons"]["Ship"]))
 
+    def test_an_open_pass_of_the_add_on_runs_and_changes_no_material(self) -> None:
+        found = self.result["open_pass"]
+        self.assertEqual((found["ran"], found["changed"]), ({"Ship": ["transparent_depth"]}, False))
+
     def test_two_packages_of_which_one_is_old(self) -> None:
         found = self.result["two"]
         self.assertEqual(found["printed"], [f"StarBreaker: {text('Old')}"])
-        self.assertEqual((found["box"], found["loads"], found["changed"]), (text("Old"), ["New"], False))
+        self.assertEqual((found["box"], found["ran"], found["changed"]), (text("Old"), {"New": [], "Old": []}, False))
         self.assertTrue(PAINT <= on(found["buttons"]["New"]))
         self.assertEqual(on(found["buttons"]["Old"]) & PAINT, set())
 
     def test_an_append_and_the_character_builder_warn_too(self) -> None:
         self.assertEqual(self.result["append_old_ship"], {"printed": [f"StarBreaker: {text('Ship')}"], "box": text("Ship")})
         self.assertEqual(self.result["append_new_ship"], {"printed": [], "box": ""})
-        self.assertEqual(self.result["import_old_character"], {"printed": [f"StarBreaker: {text('Person')}"], "refreshed": []})
-        self.assertEqual(self.result["import_new_character"], {"printed": [], "refreshed": ["Person"]})
+        self.assertEqual(self.result["import_old_character"], {"printed": [f"StarBreaker: {text('Person')}"], "depth": 8})
+        self.assertEqual(self.result["import_new_character"], {"printed": [], "depth": 1024})
 
 
 if __name__ == "__main__":

@@ -9,6 +9,11 @@ Formulas are paraphrased; decoded shader source is game content and is not
 committed. Companion note for the final image: `docs/game-tone-map-and-exposure.md`
 (WOR-1319 branch).
 
+**Where the code is (WOR-3924).** The exporter makes every lamp, fog and probe material. The add-on code that this
+document names as a second maker (`create_light`, `importer/light_power.py` for the lamp parts,
+`importer/environment_probe_nodes.py`) and its tests (`test_light_window_blender.py`) are at the tag
+`last-material-builder`. The measurements stay valid.
+
 ## 1. Punctual lights (Omni, SoftOmni, Projector)
 
 Sources: `ShadeLib` (`GetPhysicalLightAttenuation`, `GetLightForcedDistanceFade`,

@@ -101,13 +101,22 @@ class FleetCompareTests(unittest.TestCase):
         old = {"made_from": self.digests()}
         for path in ("ui.py", "preferences.py", "character/operators.py", "character/finished_items.py"):
             self.assertTrue(still_counts(old, self.digests(file=sources.ADDON + path), "own"), path)
-        for path in ("runtime/importer/builders.py", "runtime/importer/raised_sheets.py", "runtime/constants.py", "manifest.py"):
+        for path in ("runtime/importer/emission_gate.py", "runtime/paint_table.py", "runtime/constants.py", "manifest.py"):
             self.assertFalse(still_counts(old, self.digests(file=sources.ADDON + path), "own"), path)
         self.assertTrue(still_counts(old, self.digests(file="crates/a/tests/b.rs"), "own"))
         self.assertFalse(still_counts(old, self.digests(file="crates/starbreaker-3d/src/pipeline/blend_assembly/rig.rs"), "paints"))
         self.assertFalse(still_counts(old, self.digests(file=sources.ADDON + "ui.py"), "new"))
         self.assertFalse(still_counts(old | {"why": "the export failed"}, self.digests(), "own"))
         self.assertFalse(still_counts(None, self.digests(), "own"))
+
+    def test_the_old_way_of_a_commit_with_no_builder_is_made_by_the_last_one_that_has_it(self) -> None:
+        def git(*arguments: str) -> bytes:
+            asked.append(arguments)
+            return b"100644 blob" if arguments[:2] == ("ls-tree", "old") else b"" if arguments[0] == "ls-tree" else b"last\n"
+        asked: list[tuple[str, ...]] = []
+        with mock.patch.object(sources, "git", git):
+            self.assertEqual((sources.builder_commit("old"), sources.builder_commit("new")), ("old", "last"))
+        self.assertEqual(asked[-1], ("rev-parse", "last-material-builder^{commit}"))
 
     def test_new_code_is_accepted_only_when_the_old_way_of_the_seen_ships_is_the_same(self) -> None:
         def write(root: Path, code: str, colour: float) -> None:

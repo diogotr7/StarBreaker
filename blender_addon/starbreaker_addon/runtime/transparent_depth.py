@@ -13,8 +13,7 @@ fewer layers.
 
 - ``apply(cycles)``: raise a scene's ``cycles.transparent_max_bounces`` to the maximum;
   returns True when it changed the value.
-- ``apply_to_context(context)``: the same on the context's scene (package import and
-  material refresh call it).
+- ``apply_to_context(context)``: the same on the context's scene (``package_passes.py`` calls it).
 """
 
 from __future__ import annotations

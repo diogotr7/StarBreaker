@@ -35,7 +35,7 @@ class AppendExportRootBlenderTests(unittest.TestCase):
                 raise AssertionError(run.stdout[-3000:] + run.stderr[-3000:])
             cls.report = json.loads(result.read_text(encoding="utf-8"))
 
-    def test_each_appended_ship_refreshes_from_its_own_export(self) -> None:
+    def test_each_appended_ship_reads_its_own_export(self) -> None:
         for way in ("by_collection", "by_objects", "by_script"):
             with self.subTest(way=way):
                 self.assertEqual(self.report[way], [{"export": "one", "meshes": 1}, {"export": "two", "meshes": 1}])

@@ -5,26 +5,23 @@ with its finished materials and the material of each slot ("Finished materials o
 `docs/decomposed-export-contract.md`). The exporter plans them for the whole outfit, so the result is that
 of a fresh export in that outfit.
 
-- `plan(root, export_root, previous, outfit)` before the first change: the parts whose materials change, or
-  `None` when the exporter did not finish the outfit (the caller builds, as before). It reads each file, and
-  raises `ItemFileError` when one is missing, damaged or of another package, or when a part that stays in the
-  scene must take other materials and does not have the slots that they are for (the user added one).
+- `plan(root, export_root, previous, outfit)` before the first change: the parts whose materials change. It
+  reads each file, and raises `ItemFileError` when the exporter did not finish the outfit, when a file is missing,
+  damaged or of another package, or when a part that stays in the scene must take other materials and does not
+  have the slots that they are for (the user added one).
 - `apply(context, root, plan, added)` when the objects are in place (`added`: the meshes that are new).
 
 Only a part whose `finished` block changed gets new slots: a part that stays has the same materials, and
 what the user set on them stays, also a slot that the user added. A loaded material gets the wear of the
 character (`package_settings.package_wear`): the exporter writes it with none. The names of one outfit are
-one set, so two parts that name the same material share it. The old materials go before the load, so the loaded ones keep their names, which the
-material refresh reads. A slot that the exporter could not finish (`null`) goes back to the placeholder of
-its mesh, and the refresh builds it. The materials are local: a saved file does not need the item files.
+one set, so two parts that name the same material share it. The old materials go before the load, so the
+loaded ones keep their names. The materials are local: a saved file does not need the item files.
 
 A relief decal over another item has a slot of its own, on a changed copy of the mesh. The exporter writes that
-mesh in the item file, for this outfit, and the add-on looks for no host (`relief_meshes.py`, WOR-4064). When it did
-not do so (`other_object`), or the user edited such a mesh, each one goes back to the mesh before it
-(`runtime/source_mesh.py`) and the pass looks for the hosts again. The skin medium runs on each change.
+mesh in the item file, for this outfit, and the add-on looks for no host (`relief_meshes.py`, WOR-4064). Such a mesh
+that the user edited stays, with the decals of the outfit before. The skin medium runs on each change.
 
-`starbreaker_translation_report` counts the materials that the last change put on, loaded or built, as it
-does for a change that the add-on builds.
+`starbreaker_translation_report` counts the materials that the last change put on.
 """
 
 from __future__ import annotations
@@ -44,20 +41,15 @@ from ..runtime.constants import (
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
     PROP_MESH_ASSET,
-    PROP_PACKAGE_READY,
-    PROP_PALETTE_SCOPE,
-    PROP_PALETTE_SCOPE_MAP,
     PROP_SCENE_PATH,
     PROP_TRANSLATION_REPORT,
 )
-from ..runtime.material_handoff import POM_FOREIGN_HOSTS, is_finished_material, set_steps_finished
+from ..runtime.material_handoff import is_finished_material
+from ..runtime.old_export import is_old_export, old_export_message
 from ..runtime.package_settings import package_wear, set_wear
 from . import armour, gear_scene, relief_meshes
 
 FINISHED_SCHEMA = 1
-#: The closing passes that read other parts of the outfit than the changed ones. The refresh also runs what needs them.
-OUTFIT_PASSES = {POM_FOREIGN_HOSTS, "skin_media"}
-
 
 class ItemFileError(RuntimeError):
     """The finished materials of the outfit cannot be used (a plain message)."""
@@ -66,7 +58,6 @@ class ItemFileError(RuntimeError):
 @dataclass(frozen=True)
 class Plan:
     export_root: Path
-    finished: dict[str, Any]  # `outfit.finished`
     parts: dict[str, dict[str, Any]]  # each part of the new outfit, by object name: its `finished` block
     changed: frozenset[str]  # the parts that need other materials
     outfit_changed: bool
@@ -78,16 +69,16 @@ def _parts(outfit: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {str(item["object"]): item["finished"] for item in items if item.get("finished")}
 
 
-def plan(root: Any, export_root: Path, previous: dict[str, Any], outfit: dict[str, Any]) -> Plan | None:
-    finished = outfit.get("finished")
-    if not finished or finished.get("schema") != FINISHED_SCHEMA:
-        return None
+def plan(root: Any, export_root: Path, previous: dict[str, Any], outfit: dict[str, Any]) -> Plan:
     old, new = _parts(previous), _parts(outfit)
     changed = frozenset(name for name, block in new.items() if old.get(name) != block)
+    if previous != outfit:
+        if is_old_export(root):
+            raise ItemFileError(old_export_message(root))
+        _check_finished(outfit.get("finished") or {}, new, changed)
     package = PurePosixPath(str(root.get(PROP_SCENE_PATH) or "")).parent
-    with_meshes = relief_meshes.hosts_are_done(finished)
-    materials = _needed(new, changed, with_meshes)
-    meshes = _needed_meshes(new[name] for name in changed) if with_meshes else {}
+    materials = _needed(new, changed)
+    meshes = _needed_meshes(new[name] for name in changed)
     for file in sorted(materials.keys() | meshes.keys()):
         if PurePosixPath(file).parent != package:
             raise ItemFileError(f"The materials {file} are of another character. Nothing was changed.")
@@ -96,7 +87,20 @@ def plan(root: Any, export_root: Path, previous: dict[str, Any], outfit: dict[st
             if missing:
                 raise ItemFileError(f"The item file {file} has no {kind} {min(missing)}. Nothing was changed.")
     _check_slots(root, outfit, new, changed)
-    return Plan(export_root, finished, new, changed, previous != outfit)
+    return Plan(export_root, new, changed, previous != outfit)
+
+
+def _check_finished(finished: dict[str, Any], parts: dict[str, dict[str, Any]], changed: frozenset[str]) -> None:
+    """The exporter left nothing to do on the parts that get other materials."""
+    if finished.get("schema") != FINISHED_SCHEMA:
+        raise ItemFileError("The StarBreaker program did not write the materials of this outfit for this add-on. "
+                            "Nothing was changed. Export the character again with the newest program.")
+    unfinished = [] if relief_meshes.hosts_are_done(finished) else ["the decals over another item"]
+    unfinished += sorted(name for name in changed if parts[name]["left"]
+                         or any(m is None for row in parts[name]["material_slots"].values() for m in row))
+    if unfinished:
+        raise ItemFileError(f"The exporter did not finish the materials of this outfit ({', '.join(unfinished[:5])}). "
+                            "Nothing was changed. This is a fault of the exporter: please report it.")
 
 
 def _check_slots(root: Any, outfit: dict[str, Any], parts: dict[str, dict[str, Any]], changed: frozenset[str]) -> None:
@@ -119,14 +123,12 @@ def _check_slots(root: Any, outfit: dict[str, Any], parts: dict[str, dict[str, A
                                         "Nothing was changed. Remove the slots that you added, or take the item off first.")
 
 
-def _needed(parts: dict[str, dict[str, Any]], names: Iterable[str], with_meshes: bool) -> dict[str, set[str]]:
-    """The material names that the parts `names` need from each item file. `with_meshes`: also for the added
-    slots of its relief meshes."""
+def _needed(parts: dict[str, dict[str, Any]], names: Iterable[str]) -> dict[str, set[str]]:
+    """The material names that the parts `names` need from each item file."""
     needed: dict[str, set[str]] = {}
     for name in names:
         rows = [*parts[name]["material_slots"].values()]
-        if with_meshes:
-            rows += [relief["added_slots"] for relief in parts[name]["relief_meshes"].values()]
+        rows += [relief["added_slots"] for relief in parts[name]["relief_meshes"].values()]
         found = {m for row in rows for m in row if m is not None}
         if found:
             needed.setdefault(str(parts[name]["materials_file"]), set()).update(found)
@@ -163,9 +165,9 @@ def _entry(obj: Any, entries: dict[str, Any]) -> Any:
     return next((entries[name] for name in names if name in entries), None)
 
 
-def _find_row(obj: Any, block: dict[str, Any]) -> list[str | None] | None:
+def _find_row(obj: Any, block: dict[str, Any]) -> list[str] | None:
     """The material name of each slot of `obj`, or `None` when it has other slots. A slot after them is one
-    that the pass for decals over another object added, in a scene from before the source meshes: the pass finds its decal in it."""
+    that the pass for decals over another object added."""
     row = _entry(obj, block["material_slots"])
     added = set(obj.data.get(PROP_DECAL_FOREIGN_HOST_SLOTS, ()))
     if row is None or set(range(len(obj.material_slots))) - added != set(range(len(row))):
@@ -173,9 +175,9 @@ def _find_row(obj: Any, block: dict[str, Any]) -> list[str | None] | None:
     return row
 
 
-def _row(obj: Any, block: dict[str, Any]) -> list[str | None]:
+def _row(obj: Any, block: dict[str, Any]) -> list[str]:
     row = _find_row(obj, block)
-    if row is None:
+    if row is None or None in row:
         raise ItemFileError(f"The object {obj.name} does not have the slots that StarBreaker names: "
                             "undo, and export the character again.")
     return row
@@ -191,7 +193,7 @@ def _meshes_of(top: Any, name: str) -> list[Any]:
 
 
 def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
-    """Put the finished materials of `plan` on, build what is left, and run the closing passes."""
+    """Put the finished materials of `plan` on, and run the passes that follow them."""
     if not plan.outfit_changed and not added:
         return
     from ..runtime.importer.shared_groups import load_meshes, load_shared
@@ -200,9 +202,7 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
     meshes, new = _meshes(root), set(added)
     changed = [n for n in plan.parts if n in plan.changed or new.intersection(meshes.get(n, ()))]
     reliefs, swap = _reliefs(root, plan, meshes, changed)
-    from_files = swap is not None
-    touched = dict.fromkeys(added)
-    touched.update(dict.fromkeys(_put_back_meshes(swap if from_files else root.children_recursive)))
+    touched = dict.fromkeys([*added, *_put_back_meshes(swap)])
     rows = {obj: _row(obj, plan.parts[n]) for n in changed for obj in meshes.get(n, ())}
     known: dict[str, Any] = {}
     for name in plan.parts.keys() - set(changed):
@@ -218,41 +218,34 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
         for slot in obj.material_slots[:len(row)]:
             slot.link, slot.material = "OBJECT", None
     _purge_orphaned_managed_materials()  # their names are free for the load
-    needed = {file: sorted(names - known.keys()) for file, names in sorted(_needed(plan.parts, changed, from_files).items())}
+    needed = {file: sorted(names - known.keys()) for file, names in sorted(_needed(plan.parts, changed).items())}
     loaded = load_shared({str(plan.export_root / file): names for file, names in needed.items() if names})
-    set_wear(loaded.values(), package_wear(root, context.scene))
+    set_wear(loaded.values(), package_wear(root))
     known.update(loaded)
-    if from_files:
-        files = _needed_meshes(plan.parts[name] for name in changed)
-        new_meshes = load_meshes({str(plan.export_root / file): sorted(names) for file, names in files.items()})
-        for name in changed:
-            for obj in meshes.get(name, ()):
-                if obj in reliefs:
-                    path = str(plan.export_root / plan.parts[name]["materials_file"])
-                    _put_on_relief(obj, new_meshes[path, reliefs[obj]["mesh"]], reliefs[obj], known)
-        bpy.data.batch_remove([mesh for mesh in new_meshes.values() if mesh.users == 0])
+    files = _needed_meshes(plan.parts[name] for name in changed)
+    new_meshes = load_meshes({str(plan.export_root / file): sorted(names) for file, names in files.items()})
+    for name in changed:
+        for obj in meshes.get(name, ()):
+            if obj in reliefs:
+                path = str(plan.export_root / plan.parts[name]["materials_file"])
+                _put_on_relief(obj, new_meshes[path, reliefs[obj]["mesh"]], reliefs[obj], known)
+    bpy.data.batch_remove([mesh for mesh in new_meshes.values() if mesh.users == 0])
     for obj, row in rows.items():
-        placeholders = obj.data.materials
-        for index, (slot, name) in enumerate(zip(obj.material_slots, row)):
-            slot.material = placeholders[index] if name is None else known[name]
-    _add_palette_scopes(root, plan.finished)
-    put_on = {known[name] for row in rows.values() for name in row if name is not None}
-    close(context, root, list({**touched, **dict.fromkeys(rows)}), put_on, hosts_are_done=from_files)
+        for slot, name in zip(obj.material_slots, row):
+            slot.material = known[name]
+    close(context, root, list({**touched, **dict.fromkeys(rows)}), {known[name] for row in rows.values() for name in row})
 
 
 def _reliefs(root: Any, plan: Plan, meshes: dict[str, list[Any]],
-             changed: list[str]) -> tuple[dict[Any, dict[str, Any]], list[Any] | None]:
-    """The entry of each object with a relief mesh in the item files, and the objects that take another mesh.
-    `None`: the add-on does the pass for decals over another object."""
-    # A root with no mark: its other materials are not of the exporter, and each refresh runs every pass.
-    if not relief_meshes.hosts_are_done(plan.finished) or root.get(PROP_PACKAGE_READY) is None:
-        return {}, None
+             changed: list[str]) -> tuple[dict[Any, dict[str, Any]], list[Any]]:
+    """The entry of each object with a relief mesh in the item files, without the ones that the user edited, and
+    the objects that take another mesh."""
     found = {obj: _entry(obj, plan.parts[name]["relief_meshes"]) for name in plan.parts for obj in meshes.get(name, ())}
     reliefs = {obj: relief for obj, relief in found.items() if relief is not None}
     stays = {obj for name in plan.parts.keys() - set(changed) for obj in meshes.get(name, ())}
     objects = [obj for obj in root.children_recursive if obj.type == "MESH"]
-    swap = relief_meshes.plan_swap(objects, reliefs, stays)
-    return ({}, None) if swap is None else (reliefs, swap)
+    swap, edited = relief_meshes.plan_swap(objects, reliefs, stays)
+    return {obj: relief for obj, relief in reliefs.items() if obj not in edited}, swap
 
 
 def _put_on_relief(obj: Any, mesh: Any, relief: dict[str, Any], materials: dict[str, Any]) -> None:
@@ -262,38 +255,22 @@ def _put_on_relief(obj: Any, mesh: Any, relief: dict[str, Any], materials: dict[
                             "undo, and export the character again.")
 
 
-def _put_back_meshes(candidates: Iterable[Any]) -> list[Any]:
+def _put_back_meshes(objects: list[Any]) -> list[Any]:
     """Each mesh that the pass for decals over another object changed is again as before it; those objects."""
     from ..runtime.paint_changes import Changes
     from ..runtime.source_mesh import has_source, put_back_sources
 
-    objects = [obj for obj in candidates if has_source(obj)]
-    before = [obj.data.as_pointer() for obj in objects]
-    replaced = put_back_sources(Changes(), objects)
-    changed = [obj for obj, pointer in zip(objects, before) if obj.data.as_pointer() != pointer]
+    changed = [obj for obj in objects if has_source(obj)]
+    replaced = put_back_sources(Changes(), changed)
     bpy.data.batch_remove([mesh for mesh in replaced if mesh.users == 0])
     return changed
 
 
-def _add_palette_scopes(root: Any, finished: dict[str, Any]) -> None:
-    """A material that the add-on builds shares the palette group of the loaded ones."""
-    if finished.get("palette_scope") and not root.get(PROP_PALETTE_SCOPE):
-        root[PROP_PALETTE_SCOPE] = finished["palette_scope"]
-    scopes = json.loads(root.get(PROP_PALETTE_SCOPE_MAP) or "{}")
-    root[PROP_PALETTE_SCOPE_MAP] = json.dumps({**(finished.get("palette_scopes") or {}), **scopes}, sort_keys=True)
-
-
-def close(context: Any, root: Any, objects: list[Any], put_on: set[Any], *, hosts_are_done: bool = False) -> None:
-    """The refresh that keeps finished slots, builds the others of `objects` and runs the closing passes.
-    `put_on`: the finished materials that this change set. `hosts_are_done`: the meshes of the decals over another
-    object are those of the exporter, and the refresh must not look for their hosts."""
-    from ..runtime.package_ops import refresh_materials_for_package_root
+def close(context: Any, root: Any, objects: list[Any], put_on: set[Any]) -> None:
+    """The passes after a change of `objects`. `put_on`: the finished materials that this change set."""
+    from ..runtime.package_passes import after_a_change_of_parts
 
     translated = sum(m.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED for m in put_on)
-    root[PROP_TRANSLATION_REPORT] = json.dumps(  # the refresh adds what it builds
+    root[PROP_TRANSLATION_REPORT] = json.dumps(
         {"translated": translated, "fallbacks": [], "missing_data": {}, "missing_data_examples": {}}, sort_keys=True)
-    set_steps_finished(root, OUTFIT_PASSES, False)
-    if hosts_are_done:
-        set_steps_finished(root, {POM_FOREIGN_HOSTS}, True)
-    refresh_materials_for_package_root(context, root, target_objects=objects, only_unloaded=True,
-                                       hosts_are_done=hosts_are_done)
+    after_a_change_of_parts(context, root, objects)

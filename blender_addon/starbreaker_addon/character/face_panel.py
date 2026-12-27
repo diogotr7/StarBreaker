@@ -6,7 +6,7 @@ exporter's order (the game's customizer features: skin, eyes, hair colour,
 the three makeup layers, tattoo, then the patterns of the character file).
 A colour is a swatch, an amount a slider over its range; both write the one
 node of the control in `SB Character Controls <package>` (`face_nodes.py`),
-so the materials change with no rebuild. A pattern is an on/off switch
+so the materials change. A pattern is an on/off switch
 (`STARBREAKER_OT_character_pattern`). The face choices (WOR-1671: styles and
 patterns, `choices_ops.draw_choice`) go first in the fold-out of the control
 group whose id is the slot's; a slot with no such group has its own fold-out,
@@ -69,7 +69,7 @@ class STARBREAKER_OT_character_pattern(bpy.types.Operator):
         tree = face_nodes.find_group(package)
         control = next((c for c in controls if c.id == self.control and c.kind == PATTERN), None)
         if tree is None or control is None:
-            self.report({"ERROR"}, "The character has no such pattern: refresh its materials")
+            self.report({"ERROR"}, "The character has no such pattern: export it again")
             return {"CANCELLED"}
         face_nodes.set_pattern(tree, control, self.on)
         return {"FINISHED"}
@@ -86,7 +86,7 @@ def _draw_control(layout: bpy.types.UILayout, tree, control: Control) -> None:
         return
     node = face_nodes.control_node(tree, control)
     if node is None:
-        layout.label(text=f"{control_label(control)}: refresh the materials", icon="ERROR")
+        layout.label(text=f"{control_label(control)}: export the character again", icon="ERROR")
         return
     row = layout.row()
     row.prop(node.outputs[0], "default_value", text=control_label(control), slider=control.kind != "colour")
@@ -114,7 +114,7 @@ def draw_face(layout: bpy.types.UILayout, context: bpy.types.Context, character)
             face_shape_ops.draw_shape(body, context, character.package_root)
     tree = face_nodes.find_group(package) if controls else None
     if controls and tree is None:
-        layout.label(text="Refresh the materials to edit the face", icon="INFO")
+        layout.label(text="Export the character again to edit the face", icon="INFO")
     folds = choices.panel_folds(panel_groups(controls), block)
     for index, (group, title, slots, members) in enumerate(folds):
         header, body = layout.panel(_panel_id(group), default_closed=index > 0 or has_shape)

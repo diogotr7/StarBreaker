@@ -143,21 +143,21 @@ out["female_status"] = run_to_end()
 out["female"] = snapshot()
 
 # A failed import after the append leaves the scene as it was (WOR-1482).
-from starbreaker_addon.runtime import package_ops  # noqa: E402
+from starbreaker_addon.runtime import package_passes  # noqa: E402
 
-refresh = package_ops.refresh_materials_for_package_root
-
-
-def failing_refresh(context, root):
-    raise RuntimeError("probe: refresh failed")
+complete = package_passes.complete_package
 
 
-package_ops.refresh_materials_for_package_root = failing_refresh
+def failing_passes(context, root, **_options):
+    raise RuntimeError("probe: a pass failed")
+
+
+package_passes.complete_package = failing_passes
 try:
     assert sorted(bpy.ops.starbreaker.character_new(gender="male")) == ["FINISHED"]
     out["failed_status"] = run_to_end()
 finally:
-    package_ops.refresh_materials_for_package_root = refresh
+    package_passes.complete_package = complete
 out["after_failure"] = snapshot()
 
 # A result with no export folder gives a plain message.
@@ -183,7 +183,7 @@ out["reopened"] = snapshot()
 out["reopened_sections"] = [reopened.show_character, reopened.show_face, reopened.show_body]
 
 # A replace whose result has no outfit block drops the old outfit (WOR-1511 review).
-from starbreaker_addon.character import operators, outfit, state  # noqa: E402
+from starbreaker_addon.character import outfit  # noqa: E402
 
 bpy.context.preferences.addons["starbreaker_addon"].preferences.starbreaker_program = program
 

@@ -5,23 +5,21 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
 - The character builder never adds to `ui.py` / `package_ops.py` (plan WOR-1431): new code
   goes in `character/`.
 - A character package goes into an open scene by appending the collection that holds the
-  package root from its `scene.blend` (`character/scene_import.py`): `package_ops.import_package`
-  builds no armature for a character (WOR-1440).
+  package root from its `scene.blend` (`character/scene_import.py`, WOR-1440).
 - An armour swap adds pieces with no new `scene.blend` (`character/armour_scene.py`): link the asset's
   objects (`libraries.load(link=True)`), `obj.copy()` each (a local object, its mesh stays linked), then
   remove the linked objects. Probe `tests/character_armour_swap_probe.py` checks a swap against a fresh export.
   A pick and most clears start a build; `armour_ops.apply_outfit` changes the block and pushes the undo step
   when the result arrives: `tests/character_apply_outfit_probe.py` checks it (synthetic, WOR-1723).
 - The materials of a change come from the export (WOR-3920): `character/finished_items.py` loads the item files
-  that `outfit.finished` names, `character/choice_table.py` reads the hair table of `scene.blend`. The add-on builds only
-  a slot that the exporter left (`null`), a style with no row, or an outfit of an exporter without these fields. Each part
+  that `outfit.finished` names, `character/choice_table.py` reads the hair table of `scene.blend`. The add-on
+  makes no material: a slot that the exporter left (`null`, `left`), or an outfit of an exporter without these fields, is an error and
+  changes nothing. A style with no row leaves its linked object as it is. Each part
   of the plan is checked before the first change, also the slots of a part that stays and takes other materials (a part
   that keeps its materials can have a slot of the user). A loaded material gets the wear of the character. A change that
-  touches no material still runs the passes that read the whole outfit (decals over another item, the skin medium). The mesh of a decal over another item keeps its source
-  (`runtime/source_mesh.py`), so the pass can start again. With `pom_foreign_hosts` in `outfit.finished.passes` that mesh comes
-  from the item file (`character/relief_meshes.py`, WOR-4064) and no pass looks for hosts: an item of a swap is about 1e-7 off
-  its place in a fresh export, which is enough for another host. The pass still runs when the user edited such a mesh, on a
-  full refresh and on a change of the hair. Test: `tests/test_finished_items_blender.py` (synthetic).
+  touches no material still runs the passes that read the whole outfit (`package_passes.after_a_change_of_parts`). The mesh of a decal over another item comes
+  from the item file (`character/relief_meshes.py`, WOR-4064) and keeps its source (`runtime/source_mesh.py`); the add-on looks for no
+  hosts. One that the user edited stays, with the decals of the outfit before. Item files have no raised sheets yet. Test: `tests/test_finished_items_blender.py` (synthetic).
   The item files are linked and only the new groups and pictures are copied (`importer/shared_groups.py`, `load_shared`,
   WOR-4002). Do not append them: see `docs/agents/cycles-and-bpy-pitfalls.md`.
 - A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,
@@ -40,14 +38,14 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   Probes: `tests/character_gear_blender_probe.py` (synthetic), `character_gear_export_probe.py` (game data).
 - Face controls (WOR-1670, `character/face_controls.py`, `face_nodes.py`, `face_panel.py`): one node group
   `SB Character Controls <package>` per character, one Value/RGB node per control, linked by
-  `translated.py` into each target socket; a slider writes that node. A pattern switch swaps the sample
-  node's image: both images need `use_fake_user`, or the refresh purge and a save drop the unused one.
+  the exporter (`../crates/starbreaker-nodes/src/controls.rs`) into each target socket; a slider writes that node. A pattern switch swaps the sample
+  node's image: both images need `use_fake_user`, or the purge (`runtime/validators.py`) and a save drop the unused one.
   Probes: `tests/character_face_controls_probe.py` (live = baked, one change reaches head and body),
   `tests/character_face_screens.py` (section 2 screenshot).
 - Face choices (WOR-1671, `character/choices.py`, `choices_scene.py`, `choices_ops.py`, `choices_export.py`): the
   chosen options are the package root's `starbreaker_character_choices`; item choices hide through
   `armour_scene.set_visibility` (with `covered_objects`), pattern choices swap the image of the sample nodes that
-  `translated.py` stamps `starbreaker_texture_slot` (from `slot_defaults` only). Export-root paths in `scene.json`
+  the exporter stamps `starbreaker_texture_slot` (from `slot_defaults` only). Export-root paths in `scene.json`
   can differ in case from the file on disk: resolve with `armour.resolve_any_case`. Probe:
   `tests/character_choices_probe.py` (`STARBREAKER_CHOICES_PROBE`); panel shot `tests/character_choices_screens.py`
   opens fold-outs by simulated clicks at points read from a first shot (`event_simulate` y is from the bottom).

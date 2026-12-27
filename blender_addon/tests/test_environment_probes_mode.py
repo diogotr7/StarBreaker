@@ -1,7 +1,6 @@
 """Environment probe pass in the Realistic lighting mode (WOR-1897): no fill, the last run undone.
 
-The Game match fill itself (boxes, weights, hidden rooms, lamp MIS) renders in Cycles in
-``test_environment_probe_blender.py``, which also switches the mode both ways.
+The exporter makes the material of the Game match fill.
 """
 
 import importlib.util
@@ -37,7 +36,6 @@ def _load_environment_probes():
         package.__name__ + ".game_match_table": SimpleNamespace(PROBES=None, stored_materials=None),
         package.__name__ + ".instance_glow": SimpleNamespace(state_glow=None),
         importer.__name__ + ".light_power": SimpleNamespace(affects_surfaces=None, is_ambient=None),
-        importer.__name__ + ".environment_probe_nodes": SimpleNamespace(build_fill_material=None),
     }
     removed = []
     bpy = SimpleNamespace(data=SimpleNamespace(objects=SimpleNamespace(remove=removed.append)))
@@ -63,29 +61,6 @@ class _Object(dict):
         self.data = None
 
 
-class _Images(list):
-    """``bpy.data.images``: a new image with a used name gets a number, as in Blender."""
-
-    def __init__(self):
-        super().__init__()
-        self.removed = []
-
-    def get(self, name):
-        return next((image for image in self if image.name == name), None)
-
-    def new(self, name):
-        taken, number = name, 0
-        while self.get(taken) is not None:
-            number += 1
-            taken = f"{name}.{number:03d}"
-        self.append(_Object(taken, "IMAGE"))
-        return self[-1]
-
-    def remove(self, image):
-        self.removed.append(image.name)
-        self[:] = [other for other in self if other is not image]
-
-
 class RealisticProbeTests(unittest.TestCase):
     def test_realistic_mode_removes_the_fill_and_gives_back_visibility_and_mis(self):
         module, removed = _load_environment_probes()
@@ -108,7 +83,8 @@ class RealisticProbeTests(unittest.TestCase):
         importer = Importer()
         importer.package = SimpleNamespace(scene=SimpleNamespace(interiors=[SimpleNamespace(environment_probes=["probe"])]))
         importer.context = SimpleNamespace(scene=SimpleNamespace(**{MODE_PROP: REALISTIC}))
-        self.assertEqual(importer.apply_environment_probes(root), [])
+        importer.package_root = root
+        self.assertEqual(importer.apply_environment_probes(), [])
         self.assertEqual(removed, [box])
         self.assertTrue(room.visible_diffuse and room.visible_glossy)
         self.assertNotIn(module.PROP_ENV_PROBE_HID_DIFFUSE, room)
@@ -156,32 +132,6 @@ class RealisticProbeTests(unittest.TestCase):
         module._world_aabb = lambda obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda *args: True
         self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)]), 1)
-
-    def test_two_cubes_with_one_file_name_keep_their_own_images(self):
-        """WOR-3880: two folders of one ship can hold different cubes with the same file name. The
-        second one removed the image of the first, which the same run still used. A second run
-        makes no new image."""
-        module, _ = _load_environment_probes()
-        module.ENV_PROBE_EQUIRECT_SIZE = (4, 2)
-        images = _Images()
-        module.bpy.data.images = images
-        module._read_stacked_cube = lambda path: SimpleNamespace(shape=(6, 8, 8, 3), path=path)
-        module.epu.cube_to_equirect = lambda faces, width, height, convention: (faces.path, width, height)
-
-        def packed(name, bake, tag):
-            image = images.new(name)
-            image.bake, image[module.PROP_ENV_PROBE_SOURCE] = bake, tag
-            return image
-
-        module._packed_image = packed
-        cubes = ("Data/one/light_cm.exr", "Data/two/light_cm.exr")
-        first = [module._equirect_images(Path("/export") / cube, cube, "probe_axes") for cube in cubes]
-        for cube, pair in zip(cubes, first):
-            self.assertEqual([image.bake for image in pair], [(Path("/export") / cube, 4, 2), (Path("/export") / cube, 32, 16)])
-        self.assertEqual(images.removed, [])
-        again = [module._equirect_images(Path("/export") / cube, cube, "probe_axes") for cube in cubes]
-        self.assertEqual([[image.name for image in pair] for pair in again], [[image.name for image in pair] for pair in first])
-        self.assertEqual(len(images), 4)
 
     def test_realistic_is_the_default(self):
         module, _ = _load_environment_probes()

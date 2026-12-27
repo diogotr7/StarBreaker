@@ -13,12 +13,12 @@ from ..light_link_budget import grant_receivers, scene_links
 def _geom_link_meshes(scene, anchors, container, brush_key):
     if brush_key is None or (anchor := anchors.get(container)) is None:
         return set()
-    from .utils import _scene_matrix_to_blender
 
     placement = next((p for p in scene.interiors[container].placements if p.raw.get("brush_key") == brush_key), None)
     if placement is None or placement.mesh_asset is None:
         return set()
-    transform = _scene_matrix_to_blender(placement.transform)
+    # `scene.json` stores the columns as rows, in the axes of the game.
+    transform = C.SCENE_AXIS_CONVERSION @ mathutils.Matrix(placement.transform).transposed() @ C.SCENE_AXIS_CONVERSION.inverted()
     meshes = set()
     # The manifest holds the brush key. Existing scene.blend files identify the
     # placed instance by its asset and container-local transform.
@@ -35,7 +35,7 @@ def _geom_link_meshes(scene, anchors, container, brush_key):
 def link_local_blockers(context, package_root, scene, anchors, lamps):
     """Exclude the GeomLink brush and mesh hits strictly inside the lamp-origin tolerance.
     The number of lamps with an exclusion, and of those that got none only because other packages use the light sets
-    of the scene. A lamp that gets none with its package alone in the scene does not count: no refresh can help it."""
+    of the scene. A lamp that gets none with its package alone in the scene does not count: another run of the pass cannot help it."""
     if not lamps:
         return 0, 0
     depsgraph = context.evaluated_depsgraph_get()

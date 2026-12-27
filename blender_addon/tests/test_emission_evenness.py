@@ -65,9 +65,9 @@ def quad(material: object, u0: float, u1: float, size: float = 1.0) -> types.Sim
 class EmissionEvennessTests(unittest.TestCase):
     def setUp(self) -> None:
         fake_nodes.install(self)
-        from starbreaker_addon.runtime.importer.emission_gate import emission_gate, sync_emission_sampling
+        from starbreaker_addon.runtime.importer.emission_gate import sync_emission_sampling
 
-        self.gate, self.sync = emission_gate, sync_emission_sampling
+        self.sync = sync_emission_sampling
         # The left tenth of the texture is lit, the rest is dark: a lamp sheet.
         texels = np.zeros((4, 100, 4))
         texels[:, :10], texels[..., 3] = 1.0, 1.0
@@ -80,7 +80,7 @@ class EmissionEvennessTests(unittest.TestCase):
         gated, texture = nodes.new("ShaderNodeVectorMath"), nodes.new("ShaderNodeTexImage")
         gated.operation, gated.label, texture.image = "SCALE", "Emission Gated", image(texels)
         links.new(texture.outputs[socket], gated.inputs[0])
-        links.new(self.gate(nodes, links), gated.inputs[3])
+        links.new(fake_nodes.emission_gate(nodes, links), gated.inputs[3])
         return material
 
     def sampling(self, material: object, *objects: object, game_match: bool = False) -> str:

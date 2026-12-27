@@ -117,21 +117,6 @@ def fog_medium(params: dict) -> dict[str, Any]:
     }
 
 
-def soft_edge_weight(p: tuple[float, float, float], shape: str, inv_soft_edge: float | None) -> float:
-    """The engine's soft-edge factor at object-space point ``p`` (reference for the node graph)."""
-    if inv_soft_edge is None:
-        return 1.0
-    x2, y2, z2 = (value * value for value in p)
-    if shape == "box":
-        sq = (x2 * (1 - y2 / 2 - z2 / 2 + y2 * z2 / 3),
-              y2 * (1 - z2 / 2 - x2 / 2 + z2 * x2 / 3),
-              z2 * (1 - x2 / 2 - y2 / 2 + x2 * y2 / 3))
-    else:
-        sq = (x2, y2, z2)
-    t = min(max(min(max(1.0 - sum(sq), 0.0), 1.0) * inv_soft_edge, 0.0), 1.0)
-    return t * t * (3.0 - 2.0 * t)
-
-
 def fog_probe_weight(cube: Any) -> np.ndarray:
     """A probe's weight on the fog at box coordinates ``cube`` (box faces at ±1; module doc)."""
     return probe_attenuation(cube, FOG_PROBE_FALLOFF_MAX)

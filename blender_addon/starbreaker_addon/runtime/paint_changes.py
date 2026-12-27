@@ -45,7 +45,7 @@ class Changes:
 
     def set_mesh_slot(self, obj: Any, index: int, material: Any, sheet: Any) -> bool:
         """Set a slot that belongs to the mesh. ``sheet``: the object draws this copy in its place, and the mesh keeps
-        ``material`` (``importer/raised_sheets.py``); ``None`` for no copy."""
+        ``material`` (a raised sheet of the exporter); ``None`` for no copy."""
         slot = obj.material_slots[index]
         shown = slot.material
         if obj.data in self._shared_meshes:

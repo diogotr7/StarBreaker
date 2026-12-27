@@ -3,8 +3,7 @@
 ``blender -b --factory-startup --python-exit-code 1 --python paint_settings_blender_probe.py -- <folder>``
 
 The ship is the one of ``paint_table_blender_probe.py`` with a paint table. Each material of each paint gets a
-glow, a wear input and a record of a glow decal; ``variant`` has its own material file, as the Tyilui has. The
-material builder fails in every test, unless the test is about a slot that the exporter could not finish.
+glow, a wear input and a record of a glow decal; ``variant`` has its own material file, as the Tyilui has.
 """
 from __future__ import annotations
 
@@ -18,12 +17,10 @@ import bpy
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS)]
 import paint_table_blender_probe as paints  # noqa: E402
-import material_handoff_blender_probe as ship  # noqa: E402
+import probe_package as ship  # noqa: E402
 import starbreaker_addon  # noqa: E402
-from starbreaker_addon.runtime import package_ops, paint_table  # noqa: E402
-from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime import package_ops, package_passes, package_settings, paint_table  # noqa: E402
 from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
-from starbreaker_addon.runtime.importer.relief_pom_host_material import _copy_node  # noqa: E402
 
 FOLDER = paints.FOLDER
 SECOND = paints.TABLE.with_name("second.blend")  # Blender cannot append from the file that is open
@@ -32,7 +29,7 @@ ENGINE, ENGINE_ON = "starbreaker_engine_glow_strength", "starbreaker_engine_glow
 PARALLAX = "starbreaker_translated_parallax"
 MODE, TARGETS = "starbreaker_lighting_mode", "starbreaker_shared_glow_control"
 OWN = 4.0  # 400 * 0.1 ** 2: the linear glow of the authored 0.1
-SIDECARS = {"authored": "Data/ship.materials.json", "variant": "Data/paint.materials.json", "other": "Data/ship.materials.json"}
+SIDECARS = ship.SIDECARS
 
 
 def glow_record(record: dict) -> dict:
@@ -52,7 +49,6 @@ def finish_materials(root) -> None:
         material.node_tree.nodes.new("ShaderNodeMath").label = GATE_LABEL
         material["starbreaker_translated_wear"] = 0.0
         material["starbreaker_submaterial_json"] = json.dumps(glow_record(json.loads(material["starbreaker_submaterial_json"])))
-        material["starbreaker_material_writer"] = "exporter:1"
 
 
 def make_file() -> None:
@@ -89,7 +85,6 @@ def lit(strength: float) -> float:
 class Case(paints.Case):
     def setUp(self) -> None:
         super().setUp()
-        self.no_builder()
         self.table = {number: m for number, m in self.root[paints.REGISTRY].items()}
 
     def slide(self, name: str, value, root=None) -> None:
@@ -138,11 +133,11 @@ class GlowTests(Case):
                 self.assertEqual({t["material_sidecar"] for t in targets}, {SIDECARS[paint]})
 
     def test_a_swap_changes_no_material_of_the_table(self) -> None:
-        before = {n: paints.maker.digest(m) for n, m in self.table.items()}
+        before = {n: ship.digest(m) for n, m in self.table.items()}
         self.slide(GLOW, 2.0)
         self.swap("variant")
         self.slide(GLOW, 0.0)
-        self.assertEqual({n: paints.maker.digest(m) for n, m in self.root[paints.REGISTRY].items()}, before)
+        self.assertEqual({n: ship.digest(m) for n, m in self.root[paints.REGISTRY].items()}, before)
 
     def test_a_failed_swap_keeps_the_glow(self) -> None:
         self.slide(GLOW, 2.0)
@@ -167,7 +162,7 @@ class GlowTests(Case):
         bpy.ops.wm.save_as_mainfile(filepath=str(FOLDER / "glow.blend"))
         bpy.ops.wm.open_mainfile(filepath=str(FOLDER / "glow.blend"))
         self.root, self.mesh = ship.package()
-        self.assertFalse(package_ops.package_root_needs_material_refresh(self.root))
+        self.assertEqual(package_passes.complete_package(bpy.context, self.root), set())
         self.swap("authored")
         self.assertEqual(shown(self.mesh), [(lit(2.0), 0.0)] * 2)
         self.slide(GLOW, 0.0)
@@ -262,7 +257,7 @@ class ParallaxTests(Case):
         setattr(bpy.context.scene, PARALLAX, is_on)
 
     def test_off_and_on_reach_every_paint_at_once(self) -> None:
-        before = {n: paints.maker.digest(m) for n, m in self.table.items()}
+        before = {n: ship.digest(m) for n, m in self.table.items()}
         flat = dict.fromkeys(self.depths, 0.0)
         for paint in ("variant", "other", "authored"):
             with self.subTest(paint=paint):
@@ -274,7 +269,7 @@ class ParallaxTests(Case):
                 self.turn(False)  # twice: the depth is not lost
                 self.turn(True)
                 self.assertEqual(self.now(), self.depths)
-        self.assertEqual({n: paints.maker.digest(m) for n, m in self.table.items()}, before)
+        self.assertEqual({n: ship.digest(m) for n, m in self.table.items()}, before)
 
     def test_off_survives_a_saved_file(self) -> None:
         self.turn(False)
@@ -289,13 +284,11 @@ class ParallaxTests(Case):
         self.assertEqual(self.now(), self.depths)
 
     def test_a_copy_made_while_it_is_off_gets_the_depth_back(self) -> None:
-        """A glow copy, the copy of another ship, and a decal that is a copy of its host."""
+        """A glow copy, and the copy of another ship."""
         self.turn(False)
         self.slide(GLOW, 2.0)
         source = self.in_row("authored")[0]
-        clone = bpy.data.materials.new("clone")
-        clone.use_nodes = True
-        _copy_node(source.node_tree.nodes["probe depth"], clone.node_tree).name = "probe depth"
+        clone = source.copy()
         glows = [slot.material for slot in self.mesh.material_slots]
         self.assertEqual([self.depth(m) for m in (clone, *glows)], [0.0] * 3)
         self.turn(True)
@@ -303,13 +296,13 @@ class ParallaxTests(Case):
         self.assertEqual([self.depth(m) for m in glows], [self.depths[m.name] for m in self.in_row("authored")])
 
     def test_a_material_that_arrives_while_it_is_off(self) -> None:
-        """New clothes, or a slot that the add-on built: the closing passes set it."""
+        """New clothes, or an appended ship: the closing passes set it."""
         self.turn(False)
         new = self.in_row("authored")[0].copy()
         node = new.node_tree.nodes["probe depth"]
         del node["starbreaker_parallax_depth"]
         node.inputs[0].default_value = 0.5
-        package_ops._sync_settings(bpy.context, self.root)
+        package_passes._sync_settings(bpy.context, self.root)
         self.assertEqual(self.depth(new), 0.0)
         self.turn(True)
         self.assertEqual(self.depth(new), 0.5)
@@ -390,43 +383,28 @@ class TwoShipsTests(TwoShips):
         for call in later:
             call()
 
-    def without_table(self, ready: bool):
-        """A package with no paint table: a character (``ready``), or one that the add-on built."""
+    def without_table(self):
+        """A package with no paint table, as a character."""
         root = bpy.data.objects.new("StarBreaker No Table", None)
         bpy.context.scene.collection.objects.link(root)
         for name in ("package_root", "scene_path", "export_root", "package_name"):
             root[f"starbreaker_{name}"] = self.root[f"starbreaker_{name}"]
-        if ready:
-            root["starbreaker_ready"] = json.dumps({"schema": 1, "material_version": 1, "materials": 1, "passes": {}})
+        root[ship.READY] = ship.ready_mark()
         return root
 
-    def built_wear(self, root) -> float:
-        importer = paints.mock.Mock(package_root=root, context=bpy.context)
-        return round(PackageImporter._wear_strength(importer), 3)
-
     def test_a_package_with_no_table_keeps_its_wear_when_a_ship_is_selected(self) -> None:
-        root = self.without_table(ready=True)
+        root = self.without_table()
         self.select(root)
         setattr(bpy.context.scene, WEAR, 0.5)
         self.select(self.root)
-        self.assertEqual((getattr(bpy.context.scene, WEAR), self.built_wear(root)), (0.0, 0.5))
+        self.assertEqual((getattr(bpy.context.scene, WEAR), package_settings.package_wear(root)), (0.0, 0.5))
         self.select(root)
         self.assertEqual(getattr(bpy.context.scene, WEAR), 0.5)
 
     def test_a_finished_package_starts_with_no_wear(self) -> None:
         self.select(self.root)
         setattr(bpy.context.scene, WEAR, 0.5)
-        self.assertEqual(self.built_wear(self.without_table(ready=True)), 0.0)
-
-    def test_the_wear_of_an_older_file_is_the_slider_until_a_ship_changes_it(self) -> None:
-        from starbreaker_addon import ui
-
-        with paints.mock.patch.object(ui, "_CONTROL_PROP_SYNCING", True):  # stored in the file, no slider moves
-            setattr(bpy.context.scene, WEAR, 0.5)
-        root = self.without_table(ready=False)
-        self.assertEqual(self.built_wear(root), 0.5)
-        self.select(self.root)
-        self.assertEqual((getattr(bpy.context.scene, WEAR), self.built_wear(root)), (0.0, 0.5))
+        self.assertEqual(package_settings.package_wear(self.without_table()), 0.0)
 
 
 class TableMeshTests(TwoShips):
@@ -533,44 +511,7 @@ class TableMeshTests(TwoShips):
         self.assertEqual((shown(part), shown(dark), shown(self.mesh)), ([(7.0, 0.0)], [(OWN, 0.0)], [(OWN, 0.0)] * 3))
 
 
-class UnfinishedSlotTests(Case):
-    def no_builder(self) -> None:
-        """The second slot is one that the add-on builds."""
-
-    def test_a_built_slot_gets_the_settings_too(self) -> None:
-        for number in range(3):
-            self.mesh[paints.ROW + str(number)] = [self.mesh[paints.ROW + str(number)][0], paint_table.ADD_ON_BUILDS]
-        self.mesh["starbreaker_scene_child"] = -1
-        real = PackageImporter._build_managed_material
-
-        def build(importer, material, *args, **kwargs):
-            real(importer, material, *args, **kwargs)
-            node = material.node_tree.nodes.new("ShaderNodeGroup")
-            node.node_tree, node.name = bpy.data.node_groups["Probe Settings"], "probe settings"
-            node.inputs["Emission Strength"].default_value = OWN
-            node.inputs["Instance Wear"].default_value = importer._wear_strength()
-            material["starbreaker_translated_wear"] = importer._wear_strength()
-
-        self.mesh.material_slots[1].material = self.mesh.material_slots[1].material.copy()
-        with paints.mock.patch.object(PackageImporter, "_build_managed_material", build):
-            self.slide(GLOW, 2.0)
-            self.slide(WEAR, 0.5)
-            for paint in ("variant", "other", "authored"):
-                with self.subTest(paint=paint):
-                    self.swap(paint)
-                    self.assertEqual(shown(self.mesh), [(lit(2.0), 0.5)] * 2)
-            self.slide(GLOW, 0.0)
-        self.assertEqual((shown(self.mesh), copies()), ([(OWN, 0.5)] * 2, []))
-
-
 class LightingModeTests(Case):
-    def no_builder(self) -> None:
-        """The switch itself makes an importer, for its probe and lamp passes: only a build fails."""
-        for name in ("rebuild_object_materials", "_build_managed_material"):
-            patch = paints.mock.patch.object(PackageImporter, name, side_effect=AssertionError("the builder was called"))
-            patch.start()
-            self.addCleanup(patch.stop)
-
     def look(self) -> dict:
         view = {o.name: (o.hide_viewport, o.hide_render) for o in (self.root, *self.root.children_recursive)}
         return {"hidden": view, "sampling": [s.material.cycles.emission_sampling for s in self.mesh.material_slots],

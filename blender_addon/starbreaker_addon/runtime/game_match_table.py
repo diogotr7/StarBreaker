@@ -1,8 +1,7 @@
 """The finished materials of the Game match mode that the exporter wrote in the file (WOR-3857, WOR-3858).
 
-The probe pass (``importer/environment_probes.py``) and the fog pass (``importer/fog_volumes.py``) make
-their objects at each switch of the lighting mode. They take the materials from here and build only one
-that is not here. On the package root (``docs/decomposed-export-contract.md``):
+The probe pass (``importer/environment_probes.py``) and the fog pass (``importer/fog_volumes.py``) take their
+materials from here at each switch of the lighting mode. They make none. On the package root (``docs/decomposed-export-contract.md``):
 
 - ``starbreaker_game_match_materials``, a JSON text: the number of the material of each probe box and
   each fog volume with light, by the id of its object, and ``places``, the place of each interior.
@@ -11,8 +10,7 @@ that is not here. On the package root (``docs/decomposed-export-contract.md``):
   Game match. The pointers are users, so Blender keeps the materials on save, clean-up and append.
 
 The Game match materials hold places in the world. When an interior is not where the exporter put it (the
-user moved the ship), ``stored_materials`` gives none and the passes build them for the new place. A file
-with no table works as before. The exporter puts no ``starbreaker_material_writer`` on these materials: the
+user moved the ship), ``stored_materials`` gives none and says so. The exporter puts no ``starbreaker_material_writer`` on these materials: the
 schema of the table says if they are current. No bpy at import.
 """
 
@@ -31,9 +29,9 @@ from .constants import (
     PROP_GAME_MATCH_REGISTRY,
 )
 
-#: Raise it here and in ``blend_assembly/game_match.rs`` when the add-on builds one of these materials in
-#: another way: the passes then build them for an older file.
+#: The version of ``blend_assembly/game_match.rs`` that this add-on reads.
 TABLE_SCHEMA = 2
+NO_TABLE, MOVED = "no_materials_in_file", "interior_moved"
 PROBES, FOG = "environment_probes", "fog_volumes"
 REALISTIC_PREFIX = "realistic:"
 
@@ -64,19 +62,21 @@ def _usable_with_one_id(pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     return {key: material for key, material in pairs if count[key] == 1 and _is_usable(material)}
 
 
-def stored_materials(package_root: Any, part: str, anchor_of: Callable[[int], Any]) -> dict[str, Any]:
-    """The Game match materials of ``part`` (``PROBES`` or ``FOG``) by the id of their object. Empty when
-    an interior (``anchor_of`` its index) has moved. Needs a fresh ``matrix_world``."""
+def stored_materials(package_root: Any, part: str, anchor_of: Callable[[int], Any]) -> tuple[dict[str, Any], str | None]:
+    """The Game match materials of ``part`` (``PROBES`` or ``FOG``) by the id of their object, and why there are
+    none: ``NO_TABLE``, or ``MOVED`` for an interior (``anchor_of`` its index) in another place. Needs a fresh
+    ``matrix_world``."""
     table = _table(package_root)
-    if table is None or not all(_is_at(anchor_of(index), place) for index, place in table["places"]):
-        return {}
+    if table is None:
+        return {}, NO_TABLE
+    if not all(_is_at(anchor_of(index), place) for index, place in table["places"]):
+        return {}, MOVED
     registry = package_root[PROP_GAME_MATCH_REGISTRY]
-    return _usable_with_one_id((key, registry.get(str(number))) for key, number in table[part])
+    return _usable_with_one_id((key, registry.get(str(number))) for key, number in table[part]), None
 
 
 def keep_realistic_fog(package_root: Any) -> dict[str, Any]:
-    """The Realistic material of each fog volume by its id. Call it before the fog objects are removed: it
-    puts those that an object shows now into the registry."""
+    """The Realistic material of each fog volume by its id. It puts those that an object shows now into the registry."""
     if _table(package_root) is None:
         return {}
     registry = package_root[PROP_GAME_MATCH_REGISTRY]

@@ -18,11 +18,19 @@ from pathlib import Path
 import bpy
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ADDON_ROOT))
+sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
+import probe_package  # noqa: E402
+
 export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 NAME = "Syn_LOD0_TEX0"
 SCENE_REL = f"Packages/{NAME}/scene.json"
 ZONE = 0xC0FFEE01  # a synthetic zone hash above 2^31 (stored as a negative i32)
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1}}  # the exporter finished the materials of the outfit
+
+
+def no_slots(mesh: str) -> dict:
+    """The materials of an item whose mesh has no slot."""
+    return {"materials_file": None, "material_slots": {mesh: []}, "left": [], "relief_meshes": {}}
 
 
 def write_asset(rel: str, name: str, verts, faces, *, zones=None, group=None, helper=False) -> None:
@@ -73,6 +81,7 @@ root["starbreaker_package_root"] = 1
 root["starbreaker_scene_path"] = SCENE_REL
 root["starbreaker_export_root"] = str(export_root)
 root["starbreaker_package_name"] = NAME
+root[probe_package.READY] = probe_package.ready_mark()
 entity = bpy.data.objects.new("syn", None)
 entity.parent = root
 head = bpy.data.objects.new("head_anchor", None)
@@ -100,12 +109,10 @@ bpy.ops.object.mode_set(mode="OBJECT")
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import armour_scene  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
+from starbreaker_addon.runtime import package_passes  # noqa: E402
 
 refreshed = []
-package_ops.refresh_materials_for_package_root = lambda context, root, target_objects=None: refreshed.extend(
-    o.name for o in target_objects or []
-)
+package_passes.after_a_change_of_parts = lambda context, root, objects: refreshed.extend(o.name for o in objects)
 
 
 def visible_faces(obj) -> int:
@@ -120,14 +127,16 @@ dressed = {
     "body": dict(body_item, covered_zones=[ZONE]),
     "pieces": [{"class": "syn_suit", "object": "suit", "mesh_asset": "Data/suit.blend",
                 "material_sidecar": "Data/suit.json", "port_path": ["body_itemport", "Armor_Undersuit"],
-                "covered_zones": []}],
+                "covered_zones": [], "finished": no_slots("suit")}],
     "rigid": [{"class": "syn_pack", "object": "pack", "mesh_asset": "Data/pack.blend",
                "material_sidecar": "Data/pack.json", "bone": "Strap", "bone_to_item": item_to_bone,
                "parent_entity_name": "syn", "parent_node_name": "Strap", "source_transform_basis": "gltf_y_up",
-               "local_transform_sc": [item_to_bone[c:c + 4] for c in range(0, 16, 4)]}],
+               "local_transform_sc": [item_to_bone[c:c + 4] for c in range(0, 16, 4)],
+               "finished": no_slots("pack")}],
     "bones": [{"name": "Strap", "parent": "Hips", "head": [0, 0, 1.2], "length": 0.2,
                "rotation": [[1, 0, 0], [0, 0, 1], [0, -1, 0]]}],
     "covered_objects": ["syn"],
+    "finished": FINISHED,
 }
 out["added"] = armour_scene.apply_outfit(bpy.context, root, dressed)
 strap = armature.data.bones.get("Strap")
@@ -153,7 +162,7 @@ out["hidden"] = {"head": head.hide_get(), "armature": armature.hide_get(), "pack
 out["refreshed"] = sorted(refreshed)
 out["linked_objects_left"] = sum(1 for o in bpy.data.objects if o.library is not None)
 
-undressed = {"body": body_item, "pieces": [], "rigid": [], "bones": [], "covered_objects": []}
+undressed = {"body": body_item, "pieces": [], "rigid": [], "bones": [], "covered_objects": [], "finished": FINISHED}
 armour_scene.apply_outfit(bpy.context, root, undressed)
 out["after_undress"] = {
     "assets": sorted(armour_scene._anchors(root)),

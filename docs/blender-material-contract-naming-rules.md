@@ -127,14 +127,13 @@ Control-only POM note:
 - a MeshDecal POM with a surface of its own keeps its material on each host. A MeshDecal
   blends over the G-buffer of the surface under each pixel (`MeshDecalZPassPS`,
   `SetGBufferBlending`), and so does the translated material. A file of an older add-on
-  can have a `Host Tint` clone (`__host_<channel>`, `__host_rgb_<key>`, `__host_<key>`):
-  a refresh gives its faces back to the decal (WOR-3904, WOR-3911).
+  can have a `Host Tint` clone (`__host_<channel>`, `__host_rgb_<key>`, `__host_<key>`): export the ship again (WOR-3904, WOR-3911).
 - a translated (shader-graph) relief-only MeshDecal POM, or Illum relief decal
-  (`relief_pom_kind.py`, WOR-3529), on ships and FPS weapons: each
+  (`pipeline/blend_assembly/decal_rules.rs`, WOR-3529), on ships and FPS weapons: each
   face draws `<decal>__host_relief_<host key>`, a clone of the host face's material
-  with the decal's diffuse and normal in it (`relief_pom_host_binding.py`, WOR-1388);
+  with the decal's diffuse and normal in it (`crates/starbreaker-nodes/src/relief.rs`, WOR-1388);
   with no translated host it is a multiply over the surface below
-  (`relief_pom_overlay.py`, WOR-1378).
+  (WOR-1378).
 
 ## UIPlane
 

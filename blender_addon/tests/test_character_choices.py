@@ -109,16 +109,6 @@ class ChoicesTests(unittest.TestCase):
         record = {"shader_graph": {"slot_defaults": {"LipsMap": {"slot": "TexSlotT", "image": "Data/test/empty.png"}}}}
         self.assertEqual(choices.slot_default(record, "texslott"), "Data/test/empty.png")
         self.assertIsNone(choices.slot_default(record, "TexSlotU"))
-        self.assertEqual(choices.slot_textures(record), {"LipsMap": "TexSlotT"})
-
-    def test_the_stored_pattern_reaches_only_its_target(self) -> None:
-        parsed = block(LIPS)
-        chosen = {"LipsSelect": "lips_a"}
-        found = choices.stored_pattern(parsed, chosen, "Data/Characters/test/head.mtl", 0, "TexSlotT")
-        self.assertEqual((found[0].id, found[1]), ("LipsSelect", "lips_a"))
-        self.assertIsNone(choices.stored_pattern(parsed, chosen, HEAD, 1, "TexSlotT"))
-        self.assertIsNone(choices.stored_pattern(parsed, chosen, "Characters/test/body.mtl", 0, "TexSlotT"))
-        self.assertIsNone(choices.stored_pattern(parsed, {"LipsSelect": ""}, HEAD, 0, "TexSlotT"))
 
     def test_a_not_exported_option_says_how_to_get_it(self) -> None:
         slot = block(LIPS).slot("LipsSelect")

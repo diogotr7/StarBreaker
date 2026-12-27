@@ -4,8 +4,8 @@ inside Blender:
 ``blender -b --factory-startup --python-exit-code 1 --python finished_items_blender_probe.py -- <folder>``
 
 No game data: made-up meshes, and item files as the exporter writes them ("Finished materials of an outfit" in
-``docs/decomposed-export-contract.md``). The material refresh is a recorder: what it does with a finished or an
-empty slot is in ``material_handoff_blender_probe.py``.
+``docs/decomposed-export-contract.md``). The passes after a change are a recorder. An outfit that the exporter did not
+finish is an error, and nothing changes.
 """
 from __future__ import annotations
 
@@ -17,25 +17,27 @@ from unittest import mock
 
 import bpy
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 NAME = "Syn_LOD0_TEX0"
 PACKAGE = f"Packages/{NAME}"
 PORT = "body_itemport"
 
+import probe_package  # noqa: E402
 import starbreaker_addon  # noqa: E402
 from starbreaker_addon.character import armour_scene, choice_table  # noqa: E402
-from starbreaker_addon.runtime import package_ops, source_mesh  # noqa: E402
+from starbreaker_addon.runtime import package_passes, source_mesh  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_KEEP_SOURCE_MESHES, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE)
+    PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE)
 
-REPORT, READY = "starbreaker_translation_report", "starbreaker_ready"
+REPORT = "starbreaker_translation_report"
 
 
 def material(name: str, picture: Path | None = None):
     made = bpy.data.materials.new(name)
     made.use_nodes = True
-    made["starbreaker_material_writer"] = "exporter:1"
+    made[probe_package.WRITER] = probe_package.FINISHED
     made["starbreaker_material_identity"] = f"identity {name}"
     made["starbreaker_material_source"] = "translated"
     made["starbreaker_translated_wear"] = 0.0
@@ -125,8 +127,9 @@ def write_relief(file: str, name: str, slots: int, *names: str) -> None:
     clear()
 
 
-def block(file: str | None, mesh: str, row: list, left: tuple = ()) -> dict:
-    return {"materials_file": file and f"{PACKAGE}/{file}", "material_slots": {mesh: row}, "left": list(left), "skin": False}
+def block(file: str | None, mesh: str, row: list, left: tuple = (), relief: dict | None = None) -> dict:
+    return {"materials_file": file and f"{PACKAGE}/{file}", "material_slots": {mesh: row}, "left": list(left), "skin": False,
+            "relief_meshes": relief or {}}
 
 
 def piece(name: str, finished: dict | None) -> dict:
@@ -136,23 +139,18 @@ def piece(name: str, finished: dict | None) -> dict:
 
 
 BODY = {"object": "body", "mesh_asset": "Data/body.blend", "material_sidecar": "Data/body.json", "covered_zones": []}
-FINISHED = {"schema": 1, "palette_scope": "scope", "palette_scopes": {"palette/syn": "scope syn"}}
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1}}
 SUIT = piece("suit", block("item_suit_1.blend", "suit", ["cloth", "metal"]))
 HELMET = piece("helmet", block("item_helmet_1.blend", "helmet", ["metal"]))  # the same material as the suit
-JACKET = piece("jacket", block("item_jacket_1.blend", "jacket", ["cloth", None], ({"object": "jacket", "slot": 1, "reason": "not_written"},)))
-
-#: An exporter that did the pass for decals over another object (WOR-4058).
-WITH_HOSTS = {**FINISHED, "passes": {"pom_foreign_hosts": 1}}
+JACKET = piece("jacket", block("item_jacket_1.blend", "jacket", ["cloth", "lining"]))
 
 
-def with_relief(item: dict, relief: dict | None = None) -> dict:
-    return {**item, "finished": {**item["finished"], "relief_meshes": relief or {}}}
+def relief_suit(relief: dict) -> dict:
+    return piece("suit", block("item_suit_3.blend", "suit", ["cloth", "metal"], relief={"suit": relief}))
 
 
-#: The suit under the helmet: its first face shows the clone of the helmet.
-RELIEF_SUIT = with_relief(piece("suit", block("item_suit_3.blend", "suit", ["cloth", "metal"])),
-                          {"suit": {"mesh": "suit", "added_slots": ["clone"]}})
-PLAIN_SUIT, PLAIN_HELMET, PLAIN_JACKET = map(with_relief, (SUIT, HELMET, JACKET))
+#: The suit under the helmet: its first face shows the clone of the helmet (WOR-4058).
+RELIEF_SUIT = relief_suit({"mesh": "suit", "added_slots": ["clone"]})
 
 
 def outfit(*pieces: dict, finished: dict | None = FINISHED) -> dict:
@@ -170,7 +168,7 @@ def setUpModule() -> None:
         write_asset(name, slots)
     write_items("item_suit_1.blend", "cloth", "metal")
     write_items("item_helmet_1.blend", "metal")
-    write_items("item_jacket_1.blend", "cloth")
+    write_items("item_jacket_1.blend", "cloth", "lining")
     write_staged("item_suit_2.blend", "a", "silk", "wool")
     write_staged("item_helmet_2.blend", "a", "steel")
     write_staged("item_jacket_2.blend", "b", "felt", "lace")  # another `SB Detail`, so also another `SB Stage`
@@ -183,24 +181,20 @@ def setUpModule() -> None:
 class FinishedItemsTests(unittest.TestCase):
     def setUp(self) -> None:
         clear()
-        self.calls: list[dict] = []
-        patch = mock.patch.object(package_ops, "refresh_materials_for_package_root", self.refresh)
+        self.calls: list[list[str]] = []  # the objects of each run of the passes
+        patch = mock.patch.object(package_passes, "after_a_change_of_parts",
+                                  lambda _context, _root, objects: self.calls.append(sorted(o.name for o in objects)))
         patch.start()
         self.addCleanup(patch.stop)
         self.root = self.empty(f"StarBreaker {NAME}", None, {
             "package_root": 1, "scene_path": f"{PACKAGE}/scene.json", "export_root": str(FOLDER), "package_name": NAME,
-            "ready": json.dumps({"schema": 1, "materials": 1, "passes": {"skin_media": 1, "pom_foreign_hosts": 1, "world": 1}})})
+            "ready": probe_package.ready_mark()})
         entity = self.empty("syn", self.root, {"entity_name": "syn"})
         self.empty("body_anchor", entity, {"entity_name": "body", "mesh_asset": "Data/body.blend",
                                            "material_sidecar": "Data/body.json"})
         armature = bpy.data.objects.new("syn_armature", bpy.data.armatures.new("syn_armature"))
         bpy.context.scene.collection.objects.link(armature)
         armature.parent = entity
-
-    def refresh(self, context, root, palette_id=None, *, target_objects=None, only_unloaded=False, hosts_are_done=False) -> None:
-        self.calls.append({"objects": sorted(o.name for o in target_objects), "only_unloaded": only_unloaded,
-                           "passes": json.loads(root[READY])["passes"]})
-        self.hosts_are_done = hosts_are_done
 
     @staticmethod
     def empty(name: str, parent, properties: dict):
@@ -224,16 +218,15 @@ class FinishedItemsTests(unittest.TestCase):
         self.wear(SUIT)
         self.assertEqual(self.slots("suit"), ["cloth", "metal"])
         self.assertTrue(all(slot.link == "OBJECT" and slot.material.library is None for slot in self.mesh("suit").material_slots))
-        self.assertEqual(self.calls, [{"objects": ["suit"], "only_unloaded": True, "passes": {"world": 1}}])
+        self.assertEqual(self.calls, [["suit"]])
         self.assertEqual(json.loads(self.root[REPORT])["translated"], 2)
-        self.assertEqual(json.loads(self.root["starbreaker_palette_scope_map"]), FINISHED["palette_scopes"])
 
     def test_two_parts_with_one_material_share_it_and_its_picture(self) -> None:
         self.wear(SUIT)
         self.wear(SUIT, HELMET)
         self.assertEqual(self.mesh("helmet").material_slots[0].material, self.mesh("suit").material_slots[1].material)
         self.assertEqual(len([i for i in bpy.data.images if i.filepath]), 1)
-        self.assertEqual(self.calls[-1]["objects"], ["helmet"])  # the suit stays
+        self.assertEqual(self.calls[-1], ["helmet"])  # the suit stays
 
     def test_the_items_share_the_groups_and_pictures_that_are_the_same(self) -> None:
         suit = piece("suit", block("item_suit_2.blend", "suit", ["silk", "wool"]))
@@ -242,7 +235,6 @@ class FinishedItemsTests(unittest.TestCase):
         for pieces, names in (((suit, helmet), ["SB Detail", "SB Stage"]),
                               ((suit, helmet, jacket), ["SB Detail", "SB Detail.001", "SB Stage", "SB Stage.001"])):
             self.wear(*pieces)
-            # The refresh merges doubles too: it is a recorder here, so these come from the load.
             # A group with no stamp (`Probe Settings`) is not shared.
             self.assertEqual(sorted(t.name for t in bpy.data.node_groups if t.name.startswith("SB ")), names)
             self.assertEqual([(i.name, i.library) for i in bpy.data.images if i.filepath], [("cloth.png", None)])
@@ -308,7 +300,7 @@ class FinishedItemsTests(unittest.TestCase):
         self.wear(SUIT)
         self.add_slot("suit")
         self.wear({**JACKET, "object": "syn_suit"})
-        self.assertEqual(self.slots("suit"), ["cloth", "jacket:1"])
+        self.assertEqual(self.slots("suit"), ["cloth", "lining"])
 
     def test_there_and_back_leaves_no_double(self) -> None:
         for pieces in ((SUIT,), (JACKET,), (SUIT,)):
@@ -316,10 +308,26 @@ class FinishedItemsTests(unittest.TestCase):
         self.assertEqual(self.slots("suit"), ["cloth", "metal"])
         self.assertEqual(sorted(m.name for m in bpy.data.materials if m.library is None), ["cloth", "metal"])
 
-    def test_a_slot_that_is_left_has_the_placeholder_and_is_refreshed(self) -> None:
-        self.wear(JACKET)
-        self.assertEqual(self.slots("jacket"), ["cloth", "jacket:1"])
-        self.assertEqual(self.calls[-1]["objects"], ["jacket"])
+    def refused(self, why: str, *pieces: dict, **options) -> None:
+        """An error before the first change."""
+        worn = self.root.get("starbreaker_character_outfit")
+        look = {o.name: (o.data, [slot.material for slot in o.material_slots]) for o in self.root.children_recursive if o.type == "MESH"}
+        materials, calls = set(bpy.data.materials), len(self.calls)
+        with self.assertRaisesRegex(armour_scene.OutfitError, why):
+            self.wear(*pieces, **options)
+        self.assertEqual({o.name: (o.data, [slot.material for slot in o.material_slots])
+                          for o in self.root.children_recursive if o.type == "MESH"}, look)
+        self.assertEqual((self.root.get("starbreaker_character_outfit"), set(bpy.data.materials), len(self.calls)), (worn, materials, calls))
+
+    def test_a_slot_that_the_exporter_left_changes_nothing(self) -> None:
+        self.wear(SUIT)
+        reason = {"object": "jacket", "slot": 1, "reason": "not_written"}
+        for name, finished in {
+            "left": block("item_jacket_1.blend", "jacket", ["cloth", None], (reason,)),
+            "empty": block("item_jacket_1.blend", "jacket", ["cloth", None]),
+        }.items():
+            with self.subTest(name):
+                self.refused("did not finish the materials of this outfit .*syn_jacket.*Nothing was changed", piece("jacket", finished))
 
     def test_a_part_that_stays_with_another_plan_gets_its_new_materials(self) -> None:
         self.wear(SUIT)
@@ -329,39 +337,21 @@ class FinishedItemsTests(unittest.TestCase):
     def test_a_take_off_runs_the_passes_that_read_the_outfit(self) -> None:
         self.wear(SUIT, HELMET)
         self.wear(SUIT)
-        self.assertEqual(self.calls[-1], {"objects": [], "only_unloaded": True, "passes": {"world": 1}})
+        self.assertEqual(self.calls[-1], [])
 
     def test_the_same_outfit_again_does_nothing(self) -> None:
         self.wear(SUIT)
         self.wear(SUIT)
         self.assertEqual(len(self.calls), 1)
 
-    def test_a_decal_over_another_item_looks_for_its_host_again(self) -> None:
-        self.wear(SUIT, HELMET)
-        suit = self.mesh("suit")
-        self.root[PROP_KEEP_SOURCE_MESHES] = True  # what the pass for decals over another object does
-        mesh = source_mesh.own_mesh(suit)
-        mesh.materials.append(material("clone of the helmet"))
-        mesh[PROP_DECAL_FOREIGN_HOST_SLOTS] = [2]
-        mesh.polygons[0].material_index = 2
-        source_mesh.record_shapes([suit])
-        self.wear(SUIT)
-        self.assertEqual(self.slots("suit"), ["cloth", "metal"])
-        self.assertEqual([p.material_index for p in suit.data.polygons], [0, 1])
-        self.assertEqual(self.calls[-1]["objects"], ["suit"])
-        self.assertNotIn("clone of the helmet", bpy.data.materials)
-
     # -- the relief meshes of the item files (WOR-4064) --------------------------------
-
-    def wear_relief(self, *pieces: dict) -> None:
-        self.wear(*pieces, finished=WITH_HOSTS)
 
     def faces(self, name: str) -> list[int]:
         return [p.material_index for p in self.mesh(name).data.polygons]
 
     def test_a_decal_over_another_item_takes_the_mesh_of_its_item_file(self) -> None:
         self.root["starbreaker_wear_strength"] = 0.5
-        self.wear_relief(RELIEF_SUIT, PLAIN_HELMET)
+        self.wear(RELIEF_SUIT, HELMET)
         mesh = self.mesh("suit").data
         self.assertEqual((self.slots("suit"), self.faces("suit")), (["cloth", "metal", "clone"], [2, 1]))
         self.assertEqual([m.name for m in mesh.materials], ["suit:0", "suit:1", "clone"])
@@ -371,101 +361,104 @@ class FinishedItemsTests(unittest.TestCase):
         self.assertEqual([m.name for m in source.materials], ["suit:0", "suit:1"])
         self.assertIsNone(mesh.library)
         self.assertFalse(source_mesh.is_edited(mesh))
-        self.assertTrue(self.hosts_are_done)
-        self.assertEqual(self.calls[-1]["passes"], {"pom_foreign_hosts": 1, "world": 1})
         self.assertFalse([lib.filepath for lib in bpy.data.libraries if "item_" in lib.filepath])
 
     def test_the_relief_goes_with_its_host_and_comes_back(self) -> None:
         for _ in range(2):
-            self.wear_relief(RELIEF_SUIT, PLAIN_HELMET)
+            self.wear(RELIEF_SUIT, HELMET)
             self.assertEqual((self.slots("suit"), self.faces("suit")), (["cloth", "metal", "clone"], [2, 1]))
-            self.wear_relief(PLAIN_SUIT)
+            self.wear(SUIT)
             self.assertEqual((self.slots("suit"), self.faces("suit")), (["cloth", "metal"], [0, 1]))
-            self.assertTrue(self.hosts_are_done)
         self.assertEqual(sorted(m.name for m in bpy.data.materials if m.library is None), ["cloth", "metal"])
         self.assertEqual([m.name for m in bpy.data.meshes if m.library is None and not m.users], [])
         self.assertEqual(len([m for m in bpy.data.meshes if m.library is None]), 1)
 
     def test_a_relief_that_stays_keeps_what_the_user_set(self) -> None:
-        self.wear_relief(RELIEF_SUIT)
+        self.wear(RELIEF_SUIT)
         mesh = self.mesh("suit").data
         mesh.materials[2]["mine"] = 1
-        self.wear_relief(RELIEF_SUIT, PLAIN_HELMET)
+        self.wear(RELIEF_SUIT, HELMET)
         self.assertEqual(self.mesh("suit").data, mesh)
         self.assertEqual(mesh.materials[2].get("mine"), 1)
 
-    def test_a_host_that_only_the_add_on_found_goes(self) -> None:
-        self.wear_relief(PLAIN_SUIT)
-        self.root[PROP_KEEP_SOURCE_MESHES] = True
-        mesh = source_mesh.own_mesh(self.mesh("suit"))
-        mesh.materials.append(material("clone of the add-on"))
+    def add_relief(self, name: str, source) -> None:
+        """A changed mesh of ``source`` with an added slot, as a file of an older add-on can have."""
+        mesh = source.copy()
+        mesh[PROP_SOURCE_MESH] = source
+        mesh.materials.append(material("clone of an older file"))
         mesh[PROP_DECAL_FOREIGN_HOST_SLOTS] = [2]
-        source_mesh.record_shapes([self.mesh("suit")])
-        self.wear_relief(PLAIN_SUIT, PLAIN_HELMET)
-        self.assertEqual(self.slots("suit"), ["cloth", "metal"])
+        mesh[PROP_SOURCE_MESH_SHAPE] = source_mesh._shape(mesh)
+        self.mesh(name).data = mesh
 
-    def test_an_edit_of_the_user_stays_and_the_pass_runs(self) -> None:
-        self.wear_relief(RELIEF_SUIT)
-        self.mesh("suit").data.vertices[0].co.x = 5.0
-        self.wear_relief(PLAIN_SUIT)
-        self.assertEqual(self.mesh("suit").data.vertices[0].co.x, 5.0)
-        self.assertFalse(self.hosts_are_done)
-        self.assertEqual(self.calls[-1]["passes"], {"world": 1})
-
-    def test_an_edit_that_the_pass_took_as_the_source_stays_too(self) -> None:
-        self.wear_relief(PLAIN_SUIT)
-        obj = self.mesh("suit")
-        obj.data = obj.data.copy()
-        obj.data.vertices[0].co.x = 5.0
-        self.root[PROP_KEEP_SOURCE_MESHES] = True
-        source_mesh.own_mesh(obj)
-        source_mesh.record_shapes([obj])
-        self.wear_relief(RELIEF_SUIT)
-        self.assertEqual(self.mesh("suit").data.vertices[0].co.x, 5.0)
-        self.assertFalse(self.hosts_are_done)
-
-    def test_an_export_without_the_mark_runs_the_pass(self) -> None:
+    def test_a_relief_that_no_item_file_names_goes(self) -> None:
+        self.wear(SUIT)
+        self.add_relief("suit", self.mesh("suit").data)
+        self.assertEqual(len(self.slots("suit")), 3)
         self.wear(SUIT, HELMET)
-        self.assertFalse(self.hosts_are_done)
-        self.assertEqual(self.calls[-1]["passes"], {"world": 1})
+        self.assertEqual((self.slots("suit"), self.calls[-1]), (["cloth", "metal"], ["helmet", "suit"]))
+
+    def test_an_edit_of_the_user_stays_with_the_decals_of_before(self) -> None:
+        self.wear(RELIEF_SUIT)
+        mesh = self.mesh("suit").data
+        mesh.vertices[0].co.x = 5.0
+        self.wear(SUIT)
+        self.assertEqual((self.mesh("suit").data, mesh.vertices[0].co.x), (mesh, 5.0))
+        self.assertEqual(self.slots("suit"), ["cloth", "metal", "clone"])
+
+    def test_an_edit_of_the_mesh_that_the_decals_come_from_stays_too(self) -> None:
+        for has_relief in (False, True):
+            with self.subTest(has_relief=has_relief):
+                self.wear(SUIT)
+                obj = self.mesh("suit")
+                obj.data = obj.data.copy()
+                obj.data.vertices[0].co.x = 5.0
+                if has_relief:
+                    self.add_relief("suit", obj.data)
+                self.wear(RELIEF_SUIT)
+                self.assertEqual(self.mesh("suit").data.vertices[0].co.x, 5.0)
+                self.wear()
+
+    def test_an_export_without_the_pass_for_decals_over_another_item_changes_nothing(self) -> None:
+        self.wear(SUIT)
+        self.refused("did not finish .*the decals over another item.*Nothing was changed", SUIT, HELMET, finished={"schema": 1})
 
     def test_an_item_file_without_the_relief_mesh_changes_nothing(self) -> None:
-        self.wear_relief(PLAIN_HELMET)
+        self.wear(HELMET)
         for name, relief in {"mesh": {"mesh": "gone", "added_slots": ["clone"]}, "material": {"mesh": "suit", "added_slots": ["gone"]}}.items():
             with self.subTest(name), self.assertRaisesRegex(armour_scene.OutfitError, "gone.*Nothing was changed"):
-                self.wear_relief(with_relief(RELIEF_SUIT, {"suit": relief}))
+                self.wear(relief_suit(relief))
             self.assertIsNone(self.mesh("suit"))
 
     def test_a_bad_item_file_changes_nothing(self) -> None:
         self.wear(SUIT)
         (FOLDER / PACKAGE / "item_broken.blend").write_bytes(b"no blend file")
         cases = {
-            "missing": block("item_gone.blend", "jacket", ["cloth", None]),
-            "damaged": block("item_broken.blend", "jacket", ["cloth", None]),
-            "no such material": block("item_jacket_1.blend", "jacket", ["silk", None]),
+            "missing": block("item_gone.blend", "jacket", ["cloth", "lining"]),
+            "damaged": block("item_broken.blend", "jacket", ["cloth", "lining"]),
+            "no such material": block("item_jacket_1.blend", "jacket", ["silk", "lining"]),
         }
         cases["another character"] = {**cases["missing"], "materials_file": "Packages/Other/item_jacket_1.blend"}
         for name, finished in cases.items():
-            with self.subTest(name), self.assertRaises(armour_scene.OutfitError):
-                self.wear(piece("jacket", finished))
-            self.assertEqual(self.slots("suit"), ["cloth", "metal"])
-            self.assertIsNone(self.mesh("jacket"))
+            with self.subTest(name):
+                self.refused("", piece("jacket", finished))
 
-    def test_an_outfit_of_an_older_exporter_is_built(self) -> None:
-        self.wear(piece("suit", None), finished=None)
-        self.assertEqual([(c["objects"], c["only_unloaded"]) for c in self.calls], [(["suit"], False)])
-        self.wear(SUIT)  # the same piece, now with an item file
-        self.assertEqual(self.slots("suit"), ["cloth", "metal"])
+    def test_an_outfit_or_a_package_of_an_older_exporter_changes_nothing(self) -> None:
+        self.wear(SUIT)
+        for finished in (None, {**FINISHED, "schema": 2}):
+            with self.subTest(finished=finished):
+                self.refused("did not write the materials of this outfit.*Nothing was changed", piece("jacket", None), finished=finished)
+        self.root[probe_package.READY] = probe_package.ready_mark(material_version=0)
+        self.refused("old export", JACKET)
 
     def test_an_object_of_an_older_add_on_is_found_by_its_name(self) -> None:
-        self.wear(piece("suit", None), finished=None)
+        self.wear(SUIT)
         obj = self.mesh("suit")
         record = json.loads(obj["starbreaker_instance_json"])
         self.assertEqual(record.pop("source_object_name"), "suit")
         obj["starbreaker_instance_json"] = json.dumps(record)
         obj.name = "suit.001"
-        self.wear(SUIT)
-        self.assertEqual(self.slots("suit"), ["cloth", "metal"])
+        self.wear(piece("suit", block("item_suit_1.blend", "suit", ["metal", "cloth"])))
+        self.assertEqual(self.slots("suit"), ["metal", "cloth"])
 
     # -- the hair table ---------------------------------------------------------------
 
@@ -492,10 +485,10 @@ class FinishedItemsTests(unittest.TestCase):
             self.assertEqual(row, {found["scalp"]: [found[f"{option} scalp"]]})
             choice_table.apply(bpy.context, self.root, row)
             self.assertEqual(found["scalp"].material_slots[0].material, found[f"{option} scalp"])
-            self.assertEqual((self.calls[-1]["objects"], self.calls[-1]["only_unloaded"]), (["scalp"], True))
+            self.assertEqual(self.calls[-1], ["scalp"])
             self.assertEqual(json.loads(self.root[REPORT])["translated"], 1)
 
-    def test_a_style_with_no_row_is_built(self) -> None:
+    def test_a_style_with_no_row_has_no_materials(self) -> None:
         self.assertEqual(choice_table.read(self.root, "HairSelect", "long"), {})  # no table
         self.hair()
         self.assertEqual(choice_table.read(self.root, "HairSelect", "none"), {})

@@ -2,12 +2,11 @@
 
 `import_character` appends the package collection from the package's
 `scene.blend` (the exporter's rig: one armature, skinned meshes linked from the
-shared `Data/` files), records the export root on the package root, builds the
-materials (`package_ops.refresh_materials_for_package_root`) and then removes the
+shared `Data/` files), records the export root on the package root, runs the
+passes that this scene needs (`package_passes.complete_package`) and then removes the
 character that it replaces. Each mesh's decal offset gets the same limit as an
 item swapped in later (`link_item`, WOR-2310 / WOR-2317). If a step fails, it removes what it appended and the
-scene stays as it was (WOR-1482). The scene.json importer (`package_ops.import_package`)
-is not used: it builds no armature for a character package.
+scene stays as it was (WOR-1482).
 The caller makes the undo step (plan WOR-1431, section 4.2).
 """
 
@@ -88,8 +87,7 @@ def import_character(
     replace: bpy.types.Object | None = None,
 ) -> bpy.types.Object:
     """Append the package of `scene_rel` to `scene`; return its package root."""
-    from ..runtime.old_export import is_old_export
-    from ..runtime.package_ops import refresh_materials_for_package_root
+    from ..runtime.package_passes import complete_package
 
     root_dir = Path(export_root).resolve()
     blend = (root_dir / scene_rel).with_name("scene.blend")
@@ -101,8 +99,7 @@ def import_character(
         root[PROP_EXPORT_ROOT] = str(root_dir)
         for obj in collection.all_objects:
             limit_template_decal_offset(obj)
-        if not is_old_export(root):  # an old StarBreaker program made it: the panel says so
-            refresh_materials_for_package_root(context, root)
+        complete_package(context, root, appended=True)
     except BaseException:
         # Leave the scene as it was: the old character stays (WOR-1482).
         remove_collection_tree(collection)

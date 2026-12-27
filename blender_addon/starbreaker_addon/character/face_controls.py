@@ -7,8 +7,7 @@ character file, its range and the materials it reaches; and one pattern
 control per texture slot that the character file fills (on or off).
 
 `parse_controls` reads the block. `controls_for` gives the controls of one
-submaterial (by its material's source path and index), so the material
-builder links each input to its control. `panel_groups` gives the fold-out
+submaterial (by its material's source path and index). `panel_groups` gives the fold-out
 groups of section 2, in the exporter's order. The node side is
 `face_nodes.py`, the panel `face_panel.py`.
 """
@@ -134,8 +133,3 @@ def control_label(control: Control) -> str:
     """The row label of a control: its item (a dye of one item) and its label or input."""
     label = control.label or control.input
     return f"{control.item}: {label}" if control.item else label
-
-
-def signature(controls: list[Control]) -> str:
-    """What the node group of the controls is made from: a new build that changes it resets the group."""
-    return "|".join(f"{c.id}:{c.kind}:{c.value}:{c.range}" for c in controls)

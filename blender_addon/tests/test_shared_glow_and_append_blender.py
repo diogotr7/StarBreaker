@@ -52,8 +52,7 @@ class SharedGlowAndAppendBlenderTests(unittest.TestCase):
     def test_an_append_leaves_no_double_of_a_shared_group(self) -> None:
         append = self.report["append"]
         shared, cull = "SB To Principled Standard", "StarBreaker Runtime Backface Cull"
-        self.assertIn(f"{shared}.001", append["before"]["groups"])
-        self.assertFalse(append["before"]["backface"], "the test looks for the exact name")
+        self.assertIn(f"{shared}.001", append["before"])
         self.assertEqual((append["removed"], append["again"]), (5, 0))
         # Kept: another version, a group that reads an object of its package or another texture, and a group
         # of the user. "SB One Texture" reads one texture from two export folders.
@@ -61,7 +60,6 @@ class SharedGlowAndAppendBlenderTests(unittest.TestCase):
             shared, cull, "SB Outer", "SB Other Version.001", "SB Decal Box.001",
             "SB One Texture", "SB Other Texture.001", "SB_Tint_Decal_Adaptor", "User Group.001"])
         self.assertNotIn(f"{shared}.001", append["groups"])
-        self.assertTrue(append["backface"])
 
     def test_an_append_merges_the_groups_of_one_texture_and_not_of_one_file_name(self) -> None:
         textures = self.report["textures"]

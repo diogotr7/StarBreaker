@@ -1,17 +1,22 @@
 # Shader Graph Contract
 
-A shader graph file carries one translated shader variant from the exporter to
-the Blender add-on. The exporter translates a compiled pixel shader to a graph
-of simple operations. The add-on makes shared node groups from each graph: all
+A shader graph file carries one translated shader variant from the translator to
+the writer of the Blender materials. The exporter translates a compiled pixel shader to a graph
+of simple operations, and makes shared node groups from each graph: all
 materials of the variant use them.
+
+**Who makes the nodes.** Until WOR-3924 the Blender add-on made them. Now the exporter
+does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no graph. In the notes and
+counts below, "the add-on" as the maker of a node or a material is that old code (tag
+`last-material-builder`); the rules are the same in the exporter.
 
 This document is the format. Version: **13**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
-| Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
+| Writer of the Blender nodes | `crates/starbreaker-nodes` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -35,26 +40,24 @@ Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
 reader of version 13 refuses an earlier version (`unknown_version`). So an
 export made with version 12 or earlier needs
 a new export:
-until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
+until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
-are in `docs/decomposed-export-contract.md`, section "Shader Graphs". The
-add-on makes nodes from a graph: see
-[The add-on's emitter](#the-add-ons-emitter).
+are in `docs/decomposed-export-contract.md`, section "Shader Graphs". How
+nodes are made from a graph: see [The emitter](#the-emitter).
 
 ## Version rule
 
 `contract_version` is an integer. A reader reads it before all other fields.
 
 - A reader refuses a version that it does not know (`unknown_version`). It
-  does not try to read the other fields. The add-on then uses its hand-made
-  shader for that material.
+  does not try to read the other fields. The material then has no graph.
 - Each change to what a valid file is gets a new version. This includes a new
   field, a new operation, a new input class and a new enum word. So a reader
   also refuses a field or a word that it does not know (`malformed`).
 - A meaning for a name that is already valid (the `view` input
   `view_distance`) is not a change to what a valid file is, and keeps the
-  version. A reader that does not know the meaning reads the file; the add-on
-  then has no source for the input and uses its hand-made shader.
+  version. A reader that does not know the meaning reads the file; the
+  emitter then has no source for the input and refuses the graph.
 
 ## File
 
@@ -164,10 +167,11 @@ by the active scene's camera and render size), moved along the view ray onto
 the surface (`w = e - D (N . e) / (N . D)`, `N` the true normal), and turned
 into a UV change with the deformed UV tangent frame and the mesh's UV metric
 (`starbreaker_uv_metric`, `docs/decomposed-export-contract.md`, "UV metric";
-add-on `runtime/importer/graph_emit_pixel.py`). The metric does not change
+`crates/starbreaker-nodes`). The metric does not change
 when an armature turns the mesh. A Blender test renders these inputs and the
 UV of a tilted, scaled plane, and compares them with the UV change from one
-rendered pixel to the next (`tests/test_translated_uv_pixel.py`).
+rendered pixel to the next (`tests/test_translated_uv_pixel.py` at the tag
+`last-material-builder`).
 
 ### Texture encodings
 
@@ -341,7 +345,7 @@ Blender semantics, where the shader's result is not a finite number:
 - The add-on makes the mip chain of the image with a 2 by 2 box filter, as the
   game's DDS mips. It samples trilinear: `L = clamp(level + log2(W), 0, K)`,
   `K` the last mip, and mixes the two nearest levels by `fract(L)`
-  (`runtime/importer/graph_emit_mip.py`, group `SB Mip <image>`).
+  (`crates/starbreaker-nodes/src/mip.rs`, group `SB Mip <image>`).
 - A `sample_level` node has no texture-slot property and no pattern binding.
   A later texture-slot swap does not rebuild its mips; the mips stay those of
   the image at import.
@@ -402,8 +406,8 @@ hair reflection lobes. Its outputs are `albedo`, `normal`, `emission`,
 hair_reflection(hair_tangent_secondary, hair_exponent_secondary,
 hair_colour_secondary) + emission + transmission * behind`. A writer writes the
 six hair outputs only with this lighting type, and all six together. The
-add-on's emitter for this type is described under
-[The add-on's emitter](#the-add-ons-emitter).
+emitter for this type is described under
+[The emitter](#the-emitter).
 
 Lighting type `unlit`: the game does not light the surface. Its picture is
 `emission + (1 - alpha) * behind`, where `behind` is what the surface covers.
@@ -437,32 +441,31 @@ An optional field that is `null` is the same as an absent field.
 
 ## Tests
 
-- `valid/*.json`: both readers must read each file. `all_ops.json` uses each
-  operation. Each side checks that the operations in that file are equal to
-  its own operation table.
+- `valid/*.json`: the reader must read each file. `all_ops.json` uses each
+  operation. A test checks that the operations in that file are equal to
+  the operation table.
 - `invalid_cases.json`: each case is `valid/full.json` with one change, and
-  names the code. Both readers must refuse it with that code.
+  names the code. The reader must refuse it with that code.
 - The fixtures are synthetic. They contain no game data.
 
-When you change the contract: change this document, the two readers and the
+When you change the contract: change this document, the reader, the emitter and the
 fixtures in the same change, and give the contract a new version where the
 [version rule](#version-rule) asks for one.
 
-## The add-on's emitter
+## The emitter
 
-This section is not part of the format. It says what the add-on makes from a
-valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py`
-(no `bpy`), and `graph_emit.py`, `to_principled.py` and `translated.py` in
-`runtime/importer/`.
+This section is not part of the format. It says what the exporter makes from a
+valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emit.rs` (the operations) and
+`material.rs` (the material).
 
 - **Source.** Each material with a usable graph is translated; there is no
   scene setting for it (WOR-2431). A material with no usable graph gets the shared
   `SB_MissingData` group (cause `refused`); only a family that the owner
   excluded from the retirement (`EXCLUDED_FAMILIES` in
-  `runtime/importer/missing_data.py`) gets the hand-made principled shader.
-  The import report gives the reason.
+  `pipeline/blend_assembly/hand_made.rs`) gets the hand-made principled shader.
+  `starbreaker_translation_report` gives the reason.
 - **Stages.** The Image Texture node of a `texture` input is in the tree of
-  the material. So the add-on cuts the top-level operations at each such
+  the material. So the emitter cuts the top-level operations at each such
   `sample` into stages. Each stage is one shared node group. A graph with no
   `sample` whose `uv` needs another `sample` has one stage.
 - **Names.** `SB <Family> <short key>` for a stage (`[1/3]`, `[2/3]` ... after
@@ -472,7 +475,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   first 12 hex characters of a SHA-256 of the family, the region (operations,
   outputs, sockets) and the definition of each graph input that the region
   reads (its `sample` textures and `input` references). Blender keeps 63
-  bytes of a name, so the add-on cuts a longer region name to 63 bytes; the
+  bytes of a name, so the emitter cuts a longer region name to 63 bytes; the
   content key comes before the region name, so only the region name is cut.
   The inputs of a stage have the names of the graph inputs.
 - **Shared.** A group is made one time. A stage is used by all materials of
@@ -560,11 +563,9 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   the vertex normal. Blender's world light replaces the game's environment
   probes and sky irradiance.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
-  the group node, except `Instance Wear`: it gets the value of the scene's
-  wear slider when the material is built (import, or a paint that builds the
-  materials again), as for the hand-made shader. "Refresh Materials" keeps a
-  material that is built, so it does not read the slider again. A `palette_entry` is a link from the palette group of the
-  package (`StarBreaker Palette ...`), so a palette change needs no rebuild.
+  the group node, except `Instance Wear`: it is 0 in the file, and the wear
+  slider of the add-on writes it in the materials of the package. A `palette_entry` is a link from the palette group of the
+  package (`StarBreaker Palette ...`), which has the colours of that palette.
 - **Palette outputs.** Entry `1`, `2`, `3` of the part `diffuse`,
   `specular` or `gloss` links from the output `<Channel>`,
   `<Channel> SpecColor` or `<Channel> Glossiness` of the palette group.
@@ -574,11 +575,11 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   palette (`decal_red`, `decal_green`, `decal_blue` of the palette record).
   The part `glass` (entry 1) links from the output `Glass Color`, the glass
   colour of the palette (`glass` of the palette record).
-  Code: `palette_output` in `shader_graph_plan.py`.
+  Code: `crates/starbreaker-nodes/src/palette.rs`.
 - **Material settings.** The blend mode, the shadow mode, the backface
-  setting and the shadowless wrapper come from the same template plan and the
-  same code as in the hand-made builders.
-- **A relief-only POM decal draws on its host (add-on rule, WOR-1378, WOR-1388).**
+  setting and the shadowless wrapper follow the same rules as for the hand-made
+  materials (`material.rs`).
+- **A relief-only POM decal draws on its host (WOR-1378, WOR-1388).**
   A `MeshDecal` with parallax and no colour signal (`relief_only` in
   `material_semantics.rs`) has a light-grey relief map as its diffuse. The
   decoded `MeshDecalZPassPS` writes its normal, diffuse and reflectance over the
@@ -595,16 +596,16 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   puts the decal faces over each host in their own slot and writes the host's
   corner values on them in `starbreaker_decal_host_uv` / `_uv2` / `_color`
   (WOR-2500); the host part of the clone reads those, the decal part the
-  graph's own layers (WOR-2511). Code: `relief_pom_host_material.py`,
-  `relief_pom_host_binding.py`. A face whose host material has no translated
-  surface keeps the WOR-1378 overlay (`relief_pom_overlay.py`): a camera-ray
+  graph's own layers (WOR-2511). Code:
+  `crates/starbreaker-nodes/src/relief.rs`. A face whose host material has no translated
+  surface keeps the WOR-1378 overlay: a camera-ray
   Transparent BSDF of colour `lerp(1, albedo, c)`, so the host renders through
   it; it keeps the decal's own surface on an inactive output for the clones.
   Both replace the host tint of WOR-854 (`SB_ReliefPOMHostTint`), which
   multiplied the decal's diffuse by one flat host colour and took a black
   channel as white.
   An `Illum` `%DECAL` decal whose `MtlFlags` has bit 0x20000000, with no
-  stencil, blend layer or tint signal (`relief_pom_kind.py`, WOR-2435), is
+  stencil, blend layer or tint signal (`pipeline/blend_assembly/decal_rules.rs`, WOR-2435), is
   drawn as a multiply too. The decoded `IllumDecalPS` selects the pass by the
   runtime flag `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it
   the pass writes `MaterialAttribs_ForwardMultiplyBlend`,
@@ -614,8 +615,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   normal in it, and its diffuse multiplies the host's albedo and reflectance
   (WOR-3529). A clone is opaque and hides a painted marking between the decal
   and its host, so the exporter gives such a decal no host (WOR-3323,
-  WOR-3528); without a host it keeps the camera-ray multiply overlay
-  (`relief_pom_overlay.py`). An opaque `Illum` surface is a host for a relief
+  WOR-3528); without a host it keeps the camera-ray multiply overlay. An opaque `Illum` surface is a host for a relief
   decal (WOR-3172, WOR-3174).
   The graph also multiplies its albedo by the RGB of the vertex colour. The
   overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
@@ -637,15 +637,15 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   (`GlowLink_INT` of the Cutlasses). With parallax `Emissive` changes nothing.
   **Open:** the name of the bit is not known, and no frame capture shows which
   pass draws these decals (WOR-2438).
-- **Fallback.** The add-on's hand-made shader builds the material when the
+- **No graph.** The material gets the shared `SB_MissingData` group when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
-  `decal` part when the palette has no decal colour for that channel). The import report
+  `decal` part when the palette has no decal colour for that channel). The report
   (on the package root, `starbreaker_translation_report`, and in the panel)
   lists each such material with the reason.
 
-**The material record.** The add-on reads, in a submaterial record of
+**The material record.** The emitter reads, in a submaterial record of
 `*.materials.json`:
 
 ```json
@@ -1441,7 +1441,7 @@ has no other writer. `source.translator_version` is `tidy-27` (WOR-3875: a zero 
     alpha. The game blends the normal and the reflectance with the opacity,
     so where `DecalDiffuseOpacity` is below 1 they show less in Blender than
     in the game. The hand-made shader does the same. A relief decal that the
-    add-on multiplies over the surface below (`relief_pom_kind.py`; the
+    add-on multiplies over the surface below (`decal_rules.rs`; the
     exporter's `relief_decal.rs` has the same rules) has the opacity of its
     normal instead, without `DecalDiffuseOpacity`: many hull decals with
     vents and panel lines have 0 there and showed nothing (WOR-3465). If the reflectance has
@@ -1719,7 +1719,7 @@ has no other writer. `source.translator_version` is `tidy-27` (WOR-3875: a zero 
   `LayerDetailSampler`) has the neutral value of each channel: 0.5 for red
   (colour) and blue (gloss), 128/255 for green and alpha (normal x and y),
   so the detail changes nothing (`UnpackDetailMap`; assumed, see
-  `blender_addon/starbreaker_addon/runtime/detail_utils.py`). An empty blend
+  `runtime/detail_utils.py` of the add-on at the tag `last-material-builder`). An empty blend
   slot (`TexSlot8`, `LayerBlendSampler`) is 1, so the layer has no wear
   (assumed, as for `HardSurface`). Before these rules 1194 submaterials with
   an empty detail slot and 375 with an empty blend slot had no graph.
