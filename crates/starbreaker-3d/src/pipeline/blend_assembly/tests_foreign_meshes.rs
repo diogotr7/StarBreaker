@@ -17,7 +17,7 @@ const DECAL: &str = "Data/Objects/decal.blend";
 const CARD: &str = "Data/Objects/card.blend";
 
 /// A square from `low` to `high` at this height that looks up.
-fn square(low: f32, high: f32, height: f32) -> Mesh {
+pub(super) fn square(low: f32, high: f32, height: f32) -> Mesh {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[low, low, height], [high, low, height], [high, high, height], [low, high, height]];
     mesh.indices = vec![0, 1, 2, 0, 2, 3];
@@ -91,6 +91,38 @@ fn a_relief_over_another_object_draws_in_a_copy_of_that_surface() {
     assert!(finished(&bytes).iter().any(|name| name == copy));
     let blend = BlendFile::parse(&bytes).unwrap();
     assert_eq!(blend.ids(b"ME").count(), 1, "the hull keeps its linked mesh");
+}
+
+/// A change of the outfit can take the host of a decal away (`PROP_KEEP_SOURCE_MESHES` in the add-on).
+#[test]
+fn a_character_keeps_the_mesh_before_the_pass() {
+    for is_character in [true, false] {
+        let mut manifest = json!({"root_entity": {"palette_id": null}});
+        if is_character {
+            manifest["root_entity"]["character"] = json!({"source": "chf"});
+        }
+        let bytes = scene_on(GRAPH, solid(), vec![file("Packages/Seat/scene.json", manifest.to_string())]);
+        assert_eq!(passes(&bytes)["pom_foreign_hosts"], 1);
+        let blend = BlendFile::parse(&bytes).unwrap();
+        let [_, mesh] = decal_properties(&blend);
+        assert_eq!(mesh.get("starbreaker_source_mesh").map(Block::id_name), is_character.then_some("Decal"));
+        assert_eq!(mesh.contains_key("starbreaker_source_mesh_shape"), is_character);
+        let names = property_names(&blend, ptr_at(root(&blend).data, starbreaker_blend::ID_PROPERTIES_OFFSET));
+        assert!(names.iter().any(|name| name == "starbreaker_ready"), "{names:?}");
+        assert_eq!(names.iter().any(|name| name == "starbreaker_keep_source_meshes"), is_character, "{names:?}");
+    }
+}
+
+fn property_names(blend: &BlendFile, group: u64) -> Vec<String> {
+    let field = |name: &str| layout("IDProperty").offset(name);
+    let properties = blend.list(blend.block(group).unwrap().data, field("data.group"));
+    properties.iter().map(|property| starbreaker_blend::reader::cstr(property.data, field("name"), 64).to_string()).collect()
+}
+
+/// The package root: the first object of the file with properties and no parent.
+fn root<'a>(blend: &'a BlendFile) -> Block<'a> {
+    let is_root = |object: &Block| ptr_at(object.data, layout("Object").offset("parent")) == 0 && ptr_at(object.data, starbreaker_blend::ID_PROPERTIES_OFFSET) != 0;
+    blend.ids(b"OB").find(is_root).expect("the package root")
 }
 
 /// A glow card: an `Illum` that glows and blends, so no decal can draw in a copy of it.

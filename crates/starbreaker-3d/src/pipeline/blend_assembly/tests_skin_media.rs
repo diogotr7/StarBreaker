@@ -7,8 +7,9 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, i16_at, ptr_at, Block, BlendFile};
 
 use super::package_files::PackageFiles;
+use super::tests_foreign_meshes::square;
 use super::tests_rig::bones;
-use super::tests_scene_materials::{instance, package_files, record, slot, GRAPH};
+use super::tests_scene_materials::{file, instance, package_files, record, slot, GRAPH};
 use super::tests_scene_state::passes;
 use super::*;
 
@@ -41,6 +42,8 @@ fn scene(material: Option<(usize, &str, Value)>, change: impl Fn(&mut LinkedMesh
     files.push(ExportedFile {
         relative_path: "Data/ShaderGraphs/skin.json".into(), bytes: graph.to_string().into(), kind: ExportedFileKind::PackageManifest,
     });
+
+    files.extend(MESHES.map(|(name, ..)| file(&format!("Data/{name}.blend"), mesh_to_blend(name, &square(0.0, 1.0, 0.0), &None, None, None, &[], &[]).unwrap())));
 
     let instances = MESHES.map(|(name, _, (material, id))| {
         let mut mesh = LinkedMeshInstance {
@@ -108,6 +111,18 @@ fn the_largest_skin_mesh_renders_the_skin_of_its_skeleton() {
     assert!(blend.blocks().any(|block| block.data == b"visible_volume_scatter\0"));
     assert_eq!(blend.blocks().filter(|block| block.data == b"body\0").count(), 2, "each source names its host");
     assert_eq!(passes(&bytes)["skin_media"], 1);
+}
+
+/// The passes over all objects (relief hosts, projected decals, raised sheets, lamps) need the place of each one.
+#[test]
+fn the_drivers_of_a_source_do_not_hide_its_place() {
+    let bytes = scene(None, |_| {});
+    let blend = BlendFile::parse(&bytes).unwrap();
+    assert!(is_driven(&blend, "head"));
+    let passes = passes(&bytes);
+    for pass in ["pom_foreign_hosts", "projected_decals", "raised_sheets", "area_lights"] {
+        assert_eq!(passes[pass], 1, "{pass}");
+    }
 }
 
 fn has_medium(blend: &BlendFile) -> bool {

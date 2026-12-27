@@ -8,11 +8,12 @@
 #[allow(dead_code)]
 mod fixture;
 
-use starbreaker_blend::action::ID_ADT_OFFSET;
+use starbreaker_blend::action::{ID_ADT_OFFSET, SDNA_IDX_ANIM_DATA};
 use starbreaker_blend::blender_matrix::IDENTITY;
-use starbreaker_blend::reader::BlendFile;
+use starbreaker_blend::constraint::OBJECT_CONSTRAINTS_OFFSET;
+use starbreaker_blend::reader::{i16_at, ptr_at, Block, BlendFile};
 use starbreaker_blend::scene_matrices::world_matrices;
-use starbreaker_blend::write_ptr;
+use starbreaker_blend::{write_i16, write_ptr};
 
 /// Compares each object, and gives the number of objects.
 fn compare(blend: &[u8], reference: &str) -> usize {
@@ -56,6 +57,51 @@ fn an_animated_object_is_an_error() {
     write_ptr(&mut blend[object..], ID_ADT_OFFSET, 0x10);
     let error = world_matrices(&BlendFile::parse(&blend).unwrap()).unwrap_err();
     assert!(error.contains("object 0") && error.contains("animation"), "{error}");
+}
+
+/// The error for the fixture after `change` of the bytes of the file.
+fn error_after(change: impl FnOnce(&mut Vec<u8>)) -> String {
+    let mut blend = fixture::fixture();
+    change(&mut blend);
+    world_matrices(&BlendFile::parse(&blend).unwrap()).unwrap_err()
+}
+
+#[test]
+fn a_driver_that_can_move_or_hide_an_object_is_an_error() {
+    // Each path fits in the place of the first one.
+    for path in ["location\0", "scale\0", "delta_scale\0", "hide_viewport\0"] {
+        let error = error_after(|blend| {
+            let at = blend.windows(15).position(|w| w == b"visible_camera\0").unwrap();
+            blend[at..at + path.len()].copy_from_slice(path.as_bytes());
+        });
+        assert!(error.contains("animation"), "{path}: {error}");
+    }
+}
+
+#[test]
+fn an_action_next_to_the_drivers_is_an_error() {
+    let error = error_after(|blend| {
+        let file = BlendFile::parse(blend).unwrap();
+        let anim = file.ids(b"OB").map(|object| ptr_at(object.data, ID_ADT_OFFSET)).find(|&ptr| ptr != 0).unwrap();
+        // The header of a block is 32 bytes: DATA, the number of the struct, its address. `AnimData.action` is the first field.
+        let header = [&b"DATA"[..], &SDNA_IDX_ANIM_DATA.to_le_bytes(), &anim.to_le_bytes()].concat();
+        let head = blend.windows(16).position(|w| w == header).unwrap();
+        write_ptr(&mut blend[head + 32..], 0, 0x10);
+    });
+    assert!(error.contains("animation"), "{error}");
+}
+
+/// Blender's local space of a constraint takes the armature as the parent, not the bone. No export has both.
+#[test]
+fn a_bone_link_on_an_object_that_is_on_a_bone_is_an_error() {
+    let error = error_after(|blend| {
+        let file = BlendFile::parse(blend).unwrap();
+        let has_link = |object: &Block| ptr_at(object.data, OBJECT_CONSTRAINTS_OFFSET) != 0 && i16_at(object.data, 1082) & 1 == 0;
+        let link = file.ids(b"OB").find(has_link).unwrap().data;
+        let at = blend.windows(link.len()).position(|w| w == link).unwrap();
+        write_i16(&mut blend[at..], 418, 7); // partype: PARBONE
+    });
+    assert!(error.contains("on a bone"), "{error}");
 }
 
 #[test]

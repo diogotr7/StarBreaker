@@ -2,7 +2,8 @@
 //!
 //! `scene_matrices_fixture <out.blend>` writes it. It has more than an export has: lengths and
 //! scales that are not 1, negative and zero scales, delta transforms, Euler angles and parent
-//! inverses. A third of the objects is hidden, so some are not evaluated.
+//! inverses. A third of the objects is hidden, so some are not evaluated. Some have drivers that keep
+//! them out of some rays, as the skin of a character has, and some are on a bone, as its backpack is.
 //! `tests/data/scene_matrices_fixture.py` gives Blender's matrices; `tests/scene_matrices.rs`
 //! compares them.
 
@@ -12,7 +13,9 @@ mod node_tree_fixture;
 
 use node_tree_fixture::{blend_file, Content};
 use starbreaker_blend::armature::{build_armature_object, vec_roll_to_mat3, ArmatureData, BoneRest};
+use starbreaker_blend::action::ID_ADT_OFFSET;
 use starbreaker_blend::constraint::{set_object_constraints, CopyTransforms};
+use starbreaker_blend::node_tree::{DriverVariable, ObjectDrivers};
 use starbreaker_blend::*;
 
 const OBJECTS: usize = 120;
@@ -78,6 +81,7 @@ fn scene(ptrs: &mut PtrAlloc) -> Content {
     let mut random = Random(3894);
     let mut content = Content { objects: Vec::new(), blocks: Vec::new() };
     let mut armatures = Vec::new();
+    let mut bone_lengths: Vec<Vec<f32>> = Vec::new();
     for i in 0..OBJECTS {
         let name = format!("object {i}");
         let parent = if i == 0 || random.one_in(12) { 0 } else { content.objects[random.below(i)] };
@@ -91,7 +95,9 @@ fn scene(ptrs: &mut PtrAlloc) -> Content {
         let (location, rotation) = (random.vector(3.0), random.vector(1.5));
 
         let armature = if i % 9 == 1 {
-            Some(ArmatureData::new(&format!("armature {i}"), &bones(&mut random), ptrs).expect("the bones are valid"))
+            let bones = bones(&mut random);
+            bone_lengths.push(bones.iter().map(|bone| bone.length).collect());
+            Some(ArmatureData::new(&format!("armature {i}"), &bones, ptrs).expect("the bones are valid"))
         } else {
             None
         };
@@ -99,6 +105,11 @@ fn scene(ptrs: &mut PtrAlloc) -> Content {
             Some(armature) => build_armature_object(&name, armature.armature_ptr, location, rotation, scale, parent),
             None => build_empty_object(&name, location, rotation, scale, parent),
         };
+        let is_on_bone = i % 5 == 2 && !armatures.is_empty();
+        if is_on_bone {
+            let (rig, bone) = (i % armatures.len(), i % BONES);
+            parent_to_bone(&mut data, armatures[rig], &format!("bone {bone}"), bone_lengths[rig][bone]);
+        }
         if random.one_in(5) {
             write_i16(&mut data, 1040, 1); // rotmode: XYZ
             write_all(&mut data, 796, &random.vector::<6>(3.0)); // rot, drot
@@ -122,14 +133,25 @@ fn scene(ptrs: &mut PtrAlloc) -> Content {
         } else {
             None
         };
+        let link = link.filter(|_| !is_on_bone);
         if let Some(link) = &link {
             set_object_constraints(&mut data, link.ptr);
+        }
+        let drivers = (i % 7 == 3).then(|| {
+            let hidden = DriverVariable { name: "hidden".into(), object: Some(content.objects[0]), data_path: "hide_render".into(), fallback: None };
+            ObjectDrivers::new(ptrs, &["visible_camera", "visible_shadow"], "hidden", &hidden)
+        });
+        if let Some(drivers) = &drivers {
+            write_ptr(&mut data, ID_ADT_OFFSET, drivers.anim_data_ptr());
         }
 
         let object = ptrs.alloc();
         write_block(&mut content.blocks, b"OB\0\0", SDNA_IDX_OBJECT, object, 1, &data);
         if let Some(link) = &link {
             link.write(&mut content.blocks);
+        }
+        if let Some(drivers) = &drivers {
+            drivers.write(&mut content.blocks);
         }
         if let Some(armature) = &armature {
             armature.write(&mut content.blocks);
