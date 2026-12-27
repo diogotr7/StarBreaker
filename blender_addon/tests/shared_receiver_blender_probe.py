@@ -206,6 +206,21 @@ class SharedReceiverTests(unittest.TestCase):
         self.assertEqual({(link.from_node.name, link.to_socket.name, link.is_muted) for link in group.links if link.to_node == copied},
                          {(value.name, math.inputs[0].name, False), (still.name, math.inputs[2].name, True)})
 
+    def test_each_copy_has_the_name_of_its_node(self) -> None:
+        """A relief host has nodes whose names are not in order, so a copy can have the name of a later one."""
+        source = receiver("Host", bpy.data.node_groups["SB Probe"])
+        nodes = source.node_tree.nodes
+        first, second = nodes.new("ShaderNodeValue"), nodes.new("ShaderNodeValue")
+        first.name = "first"
+        second.name = "Value"
+        first.name = "Value.001"
+        first.outputs[0].default_value, second.outputs[0].default_value = 0.25, 0.75
+        projector = SimpleNamespace(key="five", empty=SimpleNamespace(name="five"))
+        decal = _decal_material(source, projector, ensure_projected_decal_chain_group())
+        group = next(node.node_tree for node in decal.node_tree.nodes if node.label == "Receiver")
+        self.assertEqual({node.name: node.outputs[0].default_value for node in group.nodes if node.bl_idname == "ShaderNodeValue"},
+                         {"Value.001": 0.25, "Value": 0.75})
+
     def test_two_receiver_groups_are_not_merged(self) -> None:
         """They can differ only in the value of a socket, which the merge does not compare."""
         twin = receiver("Hull", bpy.data.node_groups["SB Probe"])  # Hull.001

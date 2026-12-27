@@ -465,6 +465,9 @@ def _shared_receiver(tree: Any, name: str) -> None:
     group = bpy.data.node_groups.new(f"SB Receiver {name}", "ShaderNodeTree")
     group[PROP_DECAL_RECEIVER] = name
     copies = copy_nodes(tree, [node for node in tree.nodes if node.name not in draws], group)
+    # A new node has a name that a later copy can need, and Blender does not give one name twice.
+    for number, copy in enumerate(copies.values()):
+        copy.name = f"SB copy {number}"
     for old, copy in copies.items():
         copy.name = old
         for key, value in tree.nodes[old].items():
