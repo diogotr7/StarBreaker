@@ -488,26 +488,26 @@ fn resolve_sub_geometry(idx: &EntityIndex, children: &mut [LoadoutNode]) {
 
     // Second pass: for unmatched children, assign the variant not claimed by siblings.
     for &ui in &unmatched {
-        if !should_use_unclaimed_sub_geometry_fallback(children[ui].geometry_path.as_deref()) {
-            log::debug!(
-                "  SubGeometry: {} kept default geometry {} after selector miss",
-                children[ui].entity_name,
-                children[ui].geometry_path.as_deref().unwrap_or("")
-            );
-            continue;
-        }
-        let variants = idx.query_sub_geometry(&children[ui].record);
-        let entity = children[ui].entity_name.clone();
-        // Collect geometry paths already assigned to siblings with the same entity
-        let claimed: Vec<String> = children.iter()
+        let child = &children[ui];
+        let entity = &child.entity_name;
+        let siblings = children
+            .iter()
             .enumerate()
-            .filter(|(j, c)| *j != ui && c.entity_name == entity)
-            .filter_map(|(_, c)| c.geometry_path.clone())
-            .collect();
-        if let Some(v) = variants.iter().find(|v| !claimed.contains(&v.geometry_path)) {
-            log::info!("  SubGeometry: {} tag='{}' (fallback, unclaimed) -> {}", entity, v.tag, v.geometry_path);
-            children[ui].geometry_path = Some(v.geometry_path.clone());
-            if !v.material_path.is_empty() { children[ui].material_path = Some(v.material_path.clone()); }
+            .filter(|(j, c)| *j != ui && &c.entity_name == entity)
+            .map(|(_, c)| c.geometry_path.as_deref());
+        if let Some(variant) = unclaimed_variant(child.geometry_path.as_deref(), siblings, || {
+            idx.query_sub_geometry(&child.record)
+        }) {
+            log::info!(
+                "  SubGeometry: {} tag='{}' (fallback, unclaimed) -> {}",
+                entity,
+                variant.tag,
+                variant.geometry_path
+            );
+            children[ui].geometry_path = Some(variant.geometry_path);
+            if !variant.material_path.is_empty() {
+                children[ui].material_path = Some(variant.material_path);
+            }
         }
     }
 
@@ -524,8 +524,20 @@ fn should_attempt_sub_geometry_resolution(
     geometry_path.is_some() || !variants.is_empty()
 }
 
-fn should_use_unclaimed_sub_geometry_fallback(geometry_path: Option<&str>) -> bool {
-    geometry_path.is_none()
+/// Choose a variant from the paths that identical siblings have left unclaimed.
+fn unclaimed_variant<'p>(
+    default_geometry: Option<&str>,
+    siblings: impl Iterator<Item = Option<&'p str>>,
+    variants: impl FnOnce() -> Vec<SubGeometryVariant>,
+) -> Option<SubGeometryVariant> {
+    let mut siblings = siblings.peekable();
+    if default_geometry.is_some() || siblings.peek().is_none() {
+        return None;
+    }
+    let claimed: Vec<_> = siblings.flatten().collect();
+    variants()
+        .into_iter()
+        .find(|variant| !claimed.contains(&variant.geometry_path.as_str()))
 }
 
 fn has_multiple_geometry_variants(variants: &[SubGeometryVariant]) -> bool {
@@ -1051,12 +1063,36 @@ mod tests {
         assert!(!should_attempt_sub_geometry_resolution(None, &[]));
     }
 
+    fn unclaimed_test_variants() -> Vec<SubGeometryVariant> {
+        ["display", "spare"]
+            .into_iter()
+            .map(|tag| SubGeometryVariant {
+                tag: tag.into(),
+                geometry_path: format!("synthetic/{tag}.cgf"),
+                material_path: String::new(),
+                deformer_type: String::new(),
+            })
+            .collect()
+    }
+
     #[test]
-    fn unclaimed_sub_geometry_fallback_preserves_default_geometry() {
-        assert!(!should_use_unclaimed_sub_geometry_fallback(Some(
-            "Objects/fps_weapons/attachments/magazines/behr/mgzn_s03_behr_5rb_01.cgf"
-        )));
-        assert!(should_use_unclaimed_sub_geometry_fallback(None));
+    fn a_lone_unmatched_item_does_not_take_an_unclaimed_variant() {
+        assert!(unclaimed_variant(None, std::iter::empty(), unclaimed_test_variants).is_none());
+    }
+
+    #[test]
+    fn an_unclaimed_variant_is_shared_between_siblings_without_a_default() {
+        let variants = unclaimed_test_variants();
+        let claimed = Some(variants[0].geometry_path.as_str());
+        let picked =
+            unclaimed_variant(None, [claimed].into_iter(), unclaimed_test_variants).unwrap();
+        assert_eq!(picked.tag, "spare");
+        assert!(
+            unclaimed_variant(Some("default.cgf"), [claimed].into_iter(), || panic!(
+                "default geometry already selected"
+            ))
+            .is_none()
+        );
     }
 }
 

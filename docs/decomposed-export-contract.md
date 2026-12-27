@@ -503,6 +503,11 @@ Each `children[]` entry (`scene_instance_json`) carries:
 
 `port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
 
+When no `SubGeometry` tag matches, a lone loadout item uses its authored
+default geometry. If its default is empty, the export adds no mesh for that
+item. The unclaimed-variant fallback distributes variants among siblings of
+the same entity class.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that
