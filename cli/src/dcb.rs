@@ -1,3 +1,5 @@
+//! DataCore record extraction and property queries.
+
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
@@ -8,6 +10,7 @@ use starbreaker_datacore::query::value::Value;
 
 use crate::common::{load_dcb, load_dcb_bytes, matches_filter};
 use crate::error::{CliError, Result};
+use crate::path_glob::PathGlob;
 
 #[derive(Clone, ValueEnum)]
 pub enum DcbFormat {
@@ -110,6 +113,7 @@ fn extract(
     if combined && !matches!(format, DcbFormat::Unp4k) {
         return Err(CliError::InvalidInput("--combined writes unforge's combined document: it needs --format unp4k".into()));
     }
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let (_p4k, dcb_bytes, dcb_stem) = load_dcb(p4k_path.as_deref(), dcb_path.as_deref())?;
     let db = Database::from_bytes(&dcb_bytes)?;
 
@@ -132,7 +136,7 @@ fn extract(
                 return false;
             }
             let file_name = db.resolve_string(r.file_name_offset);
-            matches_filter(file_name, filter.as_deref(), None)
+            matches_filter(file_name, glob.as_ref(), None)
         })
         .collect();
 
@@ -197,7 +201,7 @@ fn extract(
         let all_records: Vec<_> = db
             .records()
             .iter()
-            .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), filter.as_deref(), None))
+            .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), glob.as_ref(), None))
             .collect();
         let path = output.join(format!("{dcb_stem}.xml"));
         eprintln!("Writing {} records to {}...", all_records.len(), path.display());
@@ -218,6 +222,7 @@ fn query(
     path: String,
     filter: Option<String>,
 ) -> Result<()> {
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let (_p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), dcb_path.as_deref())?;
     let db = Database::from_bytes(&dcb_bytes)?;
 
@@ -238,7 +243,7 @@ fn query(
                 return false;
             }
             let name = db.resolve_string2(r.name_offset);
-            matches_filter(name, filter.as_deref(), None)
+            matches_filter(name, glob.as_ref(), None)
         })
         .collect();
 

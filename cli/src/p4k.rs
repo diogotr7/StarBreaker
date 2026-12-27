@@ -1,3 +1,5 @@
+//! Archive listing, extraction and optional file conversion.
+
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -8,6 +10,7 @@ use starbreaker_p4k::{MappedP4k, P4kArchive, P4kEntry};
 
 use crate::common::{load_p4k, matches_filter};
 use crate::error::Result;
+use crate::path_glob::PathGlob;
 
 const FILTER_HELP: &str = "\
 Glob pattern to filter entries by path.
@@ -169,6 +172,7 @@ fn extract(
     max_threads: Option<usize>,
     conv: ConvertFlags,
 ) -> Result<()> {
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let p4k = load_p4k(p4k_path.as_deref())?;
     let p4k_file_path = p4k.path().to_path_buf();
 
@@ -182,7 +186,7 @@ fn extract(
     let mut entries: Vec<P4kEntry> = p4k
         .entries()
         .iter()
-        .filter(|e| matches_filter(&e.name, filter.as_deref(), re.as_ref()))
+        .filter(|e| matches_filter(&e.name, glob.as_ref(), re.as_ref()))
         .filter(|e| e.uncompressed_size > 0)
         .cloned()
         .collect();
@@ -469,6 +473,7 @@ fn list(
     filter: Option<String>,
     regex_pattern: Option<String>,
 ) -> Result<()> {
+    let glob = filter.as_deref().map(PathGlob::new).transpose()?;
     let p4k = load_p4k(p4k_path.as_deref())?;
     let re = regex_pattern
         .as_deref()
@@ -479,7 +484,7 @@ fn list(
     let mut count = 0u64;
 
     for entry in p4k.entries() {
-        if matches_filter(&entry.name, filter.as_deref(), re.as_ref()) {
+        if matches_filter(&entry.name, glob.as_ref(), re.as_ref()) {
             println!("{}\t{}", entry.name, entry.uncompressed_size);
             count += 1;
         }

@@ -1,3 +1,5 @@
+//! Command-line entry point and command dispatch.
+
 mod animation;
 mod armour;
 mod character;
@@ -13,6 +15,7 @@ mod error;
 mod glb;
 mod nmc;
 mod p4k;
+mod path_glob;
 mod riglogic;
 mod skin;
 mod skybox;

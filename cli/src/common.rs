@@ -158,16 +158,14 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
     }
 }
 
-/// Filter entries by glob or regex.
-///
-/// For glob patterns, both the pattern and name are normalized to forward
-/// slashes before matching — P4k entries use backslashes internally but
-/// users shouldn't have to care.
-pub fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Regex>) -> bool {
-    if let Some(pattern) = filter {
-        let norm_name = name.replace('\\', "/");
-        let norm_pattern = pattern.replace('\\', "/");
-        return glob_match::glob_match(&norm_pattern, &norm_name);
+/// Filter entries by a precomputed glob or regex.
+pub fn matches_filter(
+    name: &str,
+    filter: Option<&crate::path_glob::PathGlob>,
+    regex: Option<&regex::Regex>,
+) -> bool {
+    if let Some(glob) = filter {
+        return glob.matches(name);
     }
     if let Some(re) = regex {
         return re.is_match(name);
@@ -178,6 +176,11 @@ pub fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Regex>) -> bool {
+        let glob = filter.map(crate::path_glob::PathGlob::new).transpose().unwrap();
+        super::matches_filter(name, glob.as_ref(), regex)
+    }
 
     #[test]
     fn decomposed_format_is_explicit_and_defaults_to_blend() {
@@ -198,6 +201,59 @@ mod tests {
         assert!(starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs);
         assert!(starbreaker_3d::ExportOptions::from(&glb.opts).shader_graphs);
     }
+
+    // Synthetic names exercise the same directory-prefix ambiguity as archive paths.
+    #[test]
+    fn recursive_globs_continue_past_a_partial_directory_match() {
+        let name = r"Data\assets\demo_7\parts\sample_normal.dds";
+        for pattern in [
+            "**/*_normal.dds",
+            "Data/**/demo_*/**/*_normal.dds",
+            "**/*_{color,normal}.dds",
+            "Data/{levels,assets/{plain,demo_7}}/**/*_normal.dds",
+        ] {
+            assert!(matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+        for pattern in [
+            "Data/*_normal.dds",
+            "**/demo_7/*_normal.dds",
+            "!**/*_normal.dds",
+            "**/*_normal.dds/**",
+        ] {
+            assert!(!matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn path_filters_keep_legacy_matches() {
+        let cases = [
+            ("**.xml", "map.xml"),
+            ("Data/**.dds", "Data/paint.dds"),
+            ("**aurora**", "aurora/parts/detail/mesh.cgf"),
+            ("Data/part**", "Data/parts/deep/paint.dds"),
+            ("**/*.xml", "Data/levels/one/map.xml"),
+            ("Data/{levels,assets/current}/**", "Data/assets/current/detail.dds"),
+            ("Data/[a-z]/**", "Data/a/one/map.xml"),
+            ("!**/*.xml", "Data/levels/one/map.dds"),
+        ];
+        let lost: Vec<_> = cases
+            .into_iter()
+            .filter(|(pattern, name)| {
+                assert!(glob_match::glob_match(pattern, name), "{pattern:?} on {name:?}");
+                !matches_filter(name, Some(pattern), None)
+            })
+            .collect();
+        assert!(lost.is_empty(), "legacy matches lost: {lost:?}");
+    }
+
+    #[test]
+    fn recursive_filter_recovers_a_missed_path() {
+        let pattern = "**/*_x";
+        let name = "a_b/c_x";
+        assert!(!glob_match::glob_match(pattern, name));
+        assert!(matches_filter(name, Some(pattern), None));
+    }
+
 
     // Typical P4k entry paths (backslash-separated, rooted at Data\).
     const XML_DEEP: &str = r"Data\Libs\Subsumption\Missions\mission.xml";
