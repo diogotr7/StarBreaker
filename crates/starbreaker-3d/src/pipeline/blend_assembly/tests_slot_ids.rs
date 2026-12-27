@@ -41,7 +41,7 @@ fn a_reused_mesh_file_gives_its_own_ids() {
     };
     // The mesh of this export has the IDs 4, 9 and 12.
     let entry = MeshDataEntry {
-        mesh: scene_with_authored_slots(), materials: plain_mtl(), nmc: None, space: AssetSpace::Entity, parts: None,
+        mesh: scene_with_authored_slots(), materials: plain_mtl(), nmc: None, space: AssetSpace::Entity, parts: None, cut_time: std::time::Duration::ZERO,
     };
     let map = HashMap::from([(job.blend_key.clone(), entry)]);
     let reused_ids = |stored: &Mesh| {

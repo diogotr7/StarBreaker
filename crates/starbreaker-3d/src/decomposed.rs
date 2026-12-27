@@ -775,8 +775,23 @@ pub(crate) fn build_decomposed_material_view(
     include_shields: bool,
     paint_drawn: &BTreeSet<u32>,
 ) -> DecomposedMaterialView {
+    build_decomposed_material_view_with_clone(
+        mesh, materials, nmc, include_nodraw, include_shields, paint_drawn, Mesh::clone,
+    )
+}
+
+/// Let the native Blend interior loader time the geometry copy separately from filtering.
+pub(crate) fn build_decomposed_material_view_with_clone(
+    mesh: &Mesh,
+    materials: Option<&MtlFile>,
+    nmc: Option<&NodeMeshCombo>,
+    include_nodraw: bool,
+    include_shields: bool,
+    paint_drawn: &BTreeSet<u32>,
+    clone_mesh: impl FnOnce(&Mesh) -> Mesh,
+) -> DecomposedMaterialView {
     let Some(materials) = materials else {
-        let filtered_mesh = filter_mesh_geometry(mesh, None, nmc, include_nodraw, include_shields);
+        let filtered_mesh = filter_cloned_geometry(mesh, clone_mesh(mesh), None, nmc, include_nodraw, include_shields);
         let (filtered_mesh, filtered_nmc) =
             filter_nmc_hierarchy(filtered_mesh, nmc, include_nodraw, include_shields);
         return DecomposedMaterialView {
@@ -790,7 +805,7 @@ pub(crate) fn build_decomposed_material_view(
 
     if include_nodraw {
         let mut filtered_mesh =
-            filter_mesh_geometry(mesh, Some(materials), nmc, include_nodraw, include_shields);
+            filter_cloned_geometry(mesh, clone_mesh(mesh), Some(materials), nmc, include_nodraw, include_shields);
         for submesh in &mut filtered_mesh.submeshes {
             if (submesh.material_id as usize) < materials.materials.len() {
                 submesh.source_material_id.get_or_insert(submesh.material_id);
@@ -855,7 +870,7 @@ pub(crate) fn build_decomposed_material_view(
     };
 
     let mut dropped_out_of_range = false;
-    let mut filtered_mesh = mesh.clone();
+    let mut filtered_mesh = clone_mesh(mesh);
 
     // Collect surviving submeshes first
     let surviving_submeshes: Vec<(usize, crate::types::SubMesh)> = mesh
@@ -1031,11 +1046,21 @@ pub(crate) fn filter_mesh_geometry(
     include_nodraw: bool,
     include_shields: bool,
 ) -> Mesh {
+    filter_cloned_geometry(mesh, mesh.clone(), materials, nmc, include_nodraw, include_shields)
+}
+
+fn filter_cloned_geometry(
+    mesh: &Mesh,
+    mut filtered_mesh: Mesh,
+    materials: Option<&MtlFile>,
+    nmc: Option<&NodeMeshCombo>,
+    include_nodraw: bool,
+    include_shields: bool,
+) -> Mesh {
     if include_shields && include_nodraw {
-        return mesh.clone();
+        return filtered_mesh;
     }
 
-    let mut filtered_mesh = mesh.clone();
     filtered_mesh.submeshes = mesh
         .submeshes
         .iter()

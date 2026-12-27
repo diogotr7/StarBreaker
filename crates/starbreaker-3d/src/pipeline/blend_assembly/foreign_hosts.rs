@@ -118,6 +118,7 @@ struct Done {
     runs: Vec<(PaintInput, Arc<Answer>)>,
     /// What the next run can take from them.
     kept: relief_hosts::Kept,
+    timing: relief_hosts::RunTiming,
 }
 
 impl Done {
@@ -196,6 +197,7 @@ impl SceneMaterials {
         let mut answers = Vec::new();
         let mut starts = Starts::default();
         for (paint, slots) in paints.iter().enumerate() {
+            let paint_start = Instant::now();
             let in_paint = |(object, &index): (&u64, &usize)| {
                 let instance = &instances[index];
                 let linked = &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)];
@@ -214,7 +216,7 @@ impl SceneMaterials {
                     shown
                 };
                 let shown: Vec<_> = objects.iter_mut().zip(in_paint).map(place).collect();
-                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done)
+                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done, paint_start)
             });
             match found {
                 Ok(answer) => answers.push(answer),
@@ -240,8 +242,8 @@ impl SceneMaterials {
     /// `shown`: each of the `objects` in the paint. They have their mesh, and get their slots here.
     fn hosts_in_paint(
         &self, instances: &[LinkedMeshInstance], shown: &[Shown], slots: &PaintedSlots, objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Done,
+        start: Instant,
     ) -> Result<PaintAnswer, String> {
-        let start = Instant::now();
         let mut numbers = Numbers::default();
         let slots_of = |Shown { instance: index, start, .. }: &Shown| {
             let instance = &instances[*index];
@@ -262,7 +264,10 @@ impl SceneMaterials {
         let input = PaintInput { slots, lifts: shown.iter().map(|shown| shown.lift).collect(), materials, refused, meshes };
         let known = done.runs.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
         let answer = match known {
-            Some(answer) => answer,
+            Some(answer) => {
+                log_counts(&answer, objects.len(), start, start.elapsed(), None, None);
+                answer
+            }
             None => {
                 if done.runs.last().is_some_and(|(last, _)| last.meshes != input.meshes) {
                     done.kept = relief_hosts::Kept::default(); // it is for other meshes
@@ -273,15 +278,20 @@ impl SceneMaterials {
                 for (object, lift) in objects.iter_mut().zip(&input.lifts) {
                     (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
                 }
-                let answer = relief_hosts::find_foreign_hosts_in_paint(&relief_hosts::Scene {
+                let prepare = start.elapsed();
+                let answer = relief_hosts::find_foreign_hosts_timed(&relief_hosts::Scene {
                     objects,
                     materials: &input.materials,
                     refused: &input.refused,
                     alpha_map: &|number| maps.read(number),
                     layers: &LAYERS,
-                }, &mut done.kept)?;
+                }, &mut done.kept, &mut done.timing)?;
                 maps.error()?;
-                log_counts(&answer, objects.len(), start);
+                // The last solver input is the baseline of the cut cache, even after a whole-answer hit.
+                let changes = done.runs.last().map(|(last, _)| {
+                    relief_hosts::changed_objects(&last.meshes, &input.meshes)
+                });
+                log_counts(&answer, objects.len(), start, prepare, Some(&done.timing), changes);
                 done.add(input, answer)
             }
         };
@@ -360,13 +370,38 @@ impl SceneMaterials {
     }
 }
 
-fn log_counts(answer: &Answer, objects: usize, start: Instant) {
+fn log_counts(
+    answer: &Answer, objects: usize, start: Instant, prepare: std::time::Duration,
+    timing: Option<&relief_hosts::RunTiming>, mesh_changes: Option<usize>,
+) {
+    if !log::log_enabled!(log::Level::Info) {
+        return;
+    }
+    let whole_reused = timing.is_none();
+    let unused = relief_hosts::RunTiming::default();
+    let timing = timing.unwrap_or(&unused);
+    let cut_reused = if whole_reused { "skipped" } else if timing.cut_reused { "yes" } else { "no" };
+    let changes = match (mesh_changes, &timing.changes) {
+        (Some(meshes), Some(changes)) => format!(
+            "meshes={meshes} hosts={} lights={} relief={} lift={}",
+            changes.hosts, changes.lights, changes.relief, changes.lifts,
+        ),
+        _ if whole_reused || timing.cut_reused => "skipped".to_string(),
+        _ => "first_solver_run".to_string(),
+    };
     let sum = |count: fn(&relief_hosts::ObjectAnswer) -> usize| answer.objects.iter().map(count).sum::<usize>();
     log::info!(
-        "[blend] relief over other objects: {} cuts, {} faces over others, {} hidden, {} clear, {} bound; {objects} objects, {:.1} s",
+        "[blend] relief over other objects: {} cuts, {} faces over others, {} hidden, {} clear, {} bound; {objects} objects, {:.1} s; \
+         prepare={:.3}s trees={:.3}s first_border_query_worker_sum={:.3}s cut_worker_sum={:.3}s \
+         cut_parallel_wall={:.3}s cut_reconcile_wall={:.3}s \
+         post_cut_rays={:.3}s bind={:.3}s whole_reused={whole_reused} cut_reused={cut_reused} changed_objects={changes}",
         answer.rounds.iter().map(|round| round.cuts).sum::<usize>(),
         sum(|object| object.over.len()), sum(|object| object.hidden.len()), sum(|object| object.clear.len()), sum(|object| object.bound),
         start.elapsed().as_secs_f64(),
+        (prepare + timing.prepare).as_secs_f64(), timing.trees.as_secs_f64(),
+        timing.cut.first_query.as_secs_f64(), timing.cut.worker_cut.as_secs_f64(),
+        timing.cut.parallel.as_secs_f64(), timing.cut.reconcile.as_secs_f64(),
+        timing.rays.as_secs_f64(), timing.bind.as_secs_f64(),
     );
 }
 
