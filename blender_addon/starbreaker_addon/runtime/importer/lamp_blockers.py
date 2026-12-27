@@ -34,7 +34,8 @@ def _geom_link_meshes(scene, anchors, container, brush_key):
 
 def link_local_blockers(context, package_root, scene, anchors, lamps):
     """Exclude the GeomLink brush and mesh hits strictly inside the lamp-origin tolerance.
-    The number of lamps with an exclusion, and of those that got none because of the limit of Cycles."""
+    The number of lamps with an exclusion, and of those that got none only because other packages use the light sets
+    of the scene. A lamp that gets none with its package alone in the scene does not count: no refresh can help it."""
     if not lamps:
         return 0, 0
     depsgraph = context.evaluated_depsgraph_get()
@@ -63,6 +64,9 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
     memberships, collections = scene_links(context.scene.objects, "blocker_collection")
     # Cycles applies its collection and set limits independently to shadow links.
     granted = grant_receivers(memberships, len(collections), ((blockers, blockers) for blockers in planned))
+    package = {package_root, *package_root.children_recursive}
+    memberships, collections = scene_links([obj for obj in context.scene.objects if obj in package], "blocker_collection")
+    granted_alone = grant_receivers(memberships, len(collections), ((blockers, blockers) for blockers in planned))
     for blockers in granted:
         lamps_for_set = planned[blockers]
         collection = bpy.data.collections.new(f"SB Shadow Exclusions {lamps_for_set[0].name}")
@@ -74,4 +78,4 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
         for lamp in lamps_for_set:
             lamp.light_linking.blocker_collection = collection
     linked = sum(len(planned[blockers]) for blockers in granted)
-    return linked, sum(map(len, planned.values())) - linked
+    return linked, sum(len(planned[blockers]) for blockers in set(granted_alone).difference(granted))

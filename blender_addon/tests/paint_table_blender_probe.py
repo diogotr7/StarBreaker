@@ -29,6 +29,7 @@ from starbreaker_addon.runtime import (  # noqa: E402
     constants, material_handoff, package_ops, paint_build, paint_table, skybox_world, source_mesh, transparent_depth,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime.importer import area_lights  # noqa: E402
 from starbreaker_addon.runtime.importer.area_lights import remove_area_lights  # noqa: E402
 from starbreaker_addon.runtime.importer.emission_gate import GATE_LABEL  # noqa: E402
 from starbreaker_addon.runtime.paint_build import object_look  # noqa: E402
@@ -1034,6 +1035,47 @@ class LampTests(Case):
         self.root["starbreaker_area_light_report"] = json.dumps({"lighting_mode": "REALISTIC", "lamps_over_link_limit": 1})
         package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
         self.assertNotIn("lamps_over_link_limit", json.loads(self.root["starbreaker_area_light_report"]))
+
+    def add_buried_lamps(self, count: int):
+        """Lamps of the ship, each with its origin in a small mesh of its own: the pass wants one blocker set for each."""
+        data = bpy.data.meshes.new("shell")
+        data.from_pydata([(-0.1, -0.1, 0.01), (0.1, -0.1, 0.01), (0, 0.1, 0.01)], [], [(0, 1, 2)])
+        for number in range(count):
+            shell, lamp = bpy.data.objects.new(f"shell {number}", data), self.new_lamp(f"buried {number}", None)
+            self.root.users_collection[0].objects.link(shell)
+            shell.parent = self.root
+            shell.location = lamp.location = (number, 500, 0)
+        return mock.patch.object(area_lights.alr, "lamp_record", side_effect=lambda records, owner, name: (
+            {"shadow_casting": False} if name.startswith("buried") else None))
+
+    def refresh_with_the_pass(self) -> int:
+        with mock.patch.object(PackageImporter, "apply_area_lights", autospec=True, side_effect=PackageImporter.apply_area_lights) as run:
+            package_ops.refresh_materials_for_package_root(bpy.context, self.root, "authored")
+        return run.call_count
+
+    def buried(self) -> int:
+        return sum(obj.name.startswith("buried") and obj.light_linking.blocker_collection is not None for obj in self.root.children_recursive)
+
+    def test_a_package_over_the_limit_alone_has_the_report_of_the_exporter(self) -> None:
+        """No refresh can give its last lamps room, so the pass must not run at each one."""
+        with self.add_buried_lamps(70):
+            PackageImporter(bpy.context, package_ops._load_package_from_root(self.root), package_root=self.root, create_template_collection=False).apply_area_lights()
+            self.assertEqual((self.sets(), self.buried()), (64, 63))
+            self.assertNotIn("lamps_over_link_limit", json.loads(self.root["starbreaker_area_light_report"]))
+            self.assertEqual([self.refresh_with_the_pass() for _ in range(2)], [0, 0])
+
+    def test_only_the_lamps_that_lost_their_room_to_another_package_count(self) -> None:
+        self.add_other_package(40)
+        with self.add_buried_lamps(70):
+            for name in ("steady", "lamp"):
+                bpy.data.objects[name].light_linking.blocker_collection = None
+            self.root["starbreaker_area_light_report"] = json.dumps({"lighting_mode": "REALISTIC", "lamps_over_link_limit": 1})
+            self.assertEqual((self.refresh_with_the_pass(), self.sets(), self.buried()), (1, 64, 23))
+            self.assertEqual(json.loads(self.root["starbreaker_area_light_report"])["lamps_over_link_limit"], 40)
+            for obj in (self.other, *self.other.children_recursive):
+                bpy.data.objects.remove(obj)
+            self.assertEqual((self.refresh_with_the_pass(), self.buried()), (1, 63))
+            self.assertEqual(self.refresh_with_the_pass(), 0)
 
     def test_a_paint_change_beside_another_package_stays_within_the_limit(self) -> None:
         """The steady lamp and 62 far ones with the default set are 64. The mesh of the ship has one set in ``authored``

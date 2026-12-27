@@ -36,7 +36,8 @@ Cycles allows 64 receiver collections and 64 light sets in a whole scene, all pa
 (``runtime/light_link_budget.py``, WOR-1892). Rooms get sets in order of their lamp count while the
 scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
 unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``). In the Realistic mode the
-same limit holds for the blocker collections; the report has ``lamps_over_link_limit`` only when a lamp got none.
+same limit holds for the blocker collections; the report has ``lamps_over_link_limit`` only when a lamp
+got none because of other packages. A package that is over the limit alone has the report of the exporter (WOR-4057).
 
 Each run first removes the receiver and blocker collections of the last run, but not the blocker collections of the
 paint table: a paint change in the Realistic mode takes those and does not run this pass (``paint_lamps.py``, WOR-3916).
@@ -257,7 +258,8 @@ class AreaLightsMixin:
                   "lamps_linked": 0, "lamps_with_shadow_exclusions": linked, **game_terms}
         if over_limit:
             report["lamps_over_link_limit"] = over_limit
-            print(f"StarBreaker area lights: Cycles light linking limit reached; {over_limit} lamps have no shadow exclusion")
+            print(f"StarBreaker area lights: Cycles light linking limit reached; {over_limit} lamps have no "
+                  "shadow exclusion because of other packages")
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: realistic lighting, {len(lamps)} lamps cast shadows, "
               f"{linked} with local exclusions")

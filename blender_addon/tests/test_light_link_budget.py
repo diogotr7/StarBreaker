@@ -30,7 +30,6 @@ class GrantReceiversTests(unittest.TestCase):
         self.assertEqual(grant_receivers(scene, 63, [("a", ["mesh"]), ("b", ["mesh"])]), ["a"])
 
 
-
 class _Emitter:
     def __init__(self, receiver=None, blocker=None):
         self.light_linking = SimpleNamespace(receiver_collection=receiver, blocker_collection=blocker)
