@@ -9,8 +9,9 @@
 //! - Blender does not evaluate an object that is hidden in the viewport, unless an evaluated object
 //!   has it as parent or as armature. Such an object keeps the identity matrix.
 //!
-//! An object that this module does not know (animation or drivers, a bone parent, another
+//! An object that this module does not know (an action, a driver of its place, another
 //! constraint) is an error, not a near value. The exporter writes these only for characters.
+//! A driver that only keeps the object out of some rays is no such thing: the skin of a character has it.
 //! It hides objects with `Object.visibility_flag`, never with a collection or a view layer, so only
 //! the flag counts here.
 
@@ -19,12 +20,17 @@ use std::collections::{HashMap, HashSet};
 use crate::action::ID_ADT_OFFSET;
 use crate::blender_matrix::{self as matrix, IDENTITY, Mat4, Rotation, Transform};
 use crate::constraint::{CONSTRAINT_SPACE_LOCAL, CONSTRAINT_TYPE_TRANSLIKE, OBJECT_CONSTRAINTS_OFFSET, TRANSLIKE_MIX_AFTER_FULL};
+use crate::dna::layout;
 use crate::reader::{Block, BlendFile, cstr, f32_at, i16_at, i32_at, ptr_at};
 
 const OB_HIDE_VIEWPORT: i16 = 1;
 const ROT_MODE_QUAT: i16 = 0;
 const ROT_MODE_XYZ: i16 = 1;
 const ARM_RESTPOS: i32 = 1;
+const PAROBJECT: i16 = 0;
+const PARBONE: i16 = 7;
+/// The start of the RNA path of each property that says which rays see an object (`visible_camera`, ...).
+const RAY_VISIBILITY: &str = "visible_";
 
 fn floats<const N: usize>(data: &[u8], offset: usize) -> [f32; N] {
     std::array::from_fn(|i| f32_at(data, offset + 4 * i))
@@ -74,6 +80,23 @@ fn refuse<T>(object: &Block, what: &str) -> Result<T, String> {
     Err(format!("object '{}': no world matrix for {what}", object.id_name()))
 }
 
+/// No animation of `object` can change its place or hide it: it has none, or only drivers of
+/// [`RAY_VISIBILITY`].
+fn is_still(file: &BlendFile, object: &Block) -> bool {
+    let animation = ptr_at(object.data, ID_ADT_OFFSET);
+    if animation == 0 {
+        return true;
+    }
+    let Some(animation) = file.block(animation) else { return false };
+    let is_empty = |field: &str| ptr_at(animation.data, layout("AnimData").offset(field)) == 0;
+    let path_offset = layout("FCurve").offset("rna_path");
+    let sees_rays = |driver: &Block| {
+        file.block(ptr_at(driver.data, path_offset)).is_some_and(|path| cstr(path.data, 0, path.data.len()).starts_with(RAY_VISIBILITY))
+    };
+    ["action", "tmpact", "nla_tracks", "overrides"].into_iter().all(is_empty)
+        && file.list(animation.data, layout("AnimData").offset("drivers")).iter().all(sees_rays)
+}
+
 struct BoneLink<'a> {
     armature: u64,
     bone: &'a str,
@@ -107,6 +130,7 @@ struct RestBone {
     pose: Mat4,
     /// The transform of the bone's parent (`BoneParentTransform`), for rotation, scale and location.
     from_parent: Mat4,
+    length: f32,
 }
 
 struct Scene<'a> {
@@ -128,19 +152,23 @@ impl<'a> Scene<'a> {
             Some(None) => return refuse(&object, "a loop of parents or bone links"),
             None => {}
         }
-        if ptr_at(object.data, ID_ADT_OFFSET) != 0 {
-            return refuse(&object, "an object with animation data");
+        if !is_still(self.file, &object) {
+            return refuse(&object, "an object with animation data that can move it");
         }
         let own = own_transform(&object)?;
         let world = match parent(&object) {
             None => own,
             Some(parent) => {
-                if i16_at(object.data, 418) != 0 {
-                    return refuse(&object, "a parent that is not the whole object");
-                }
-                let space = matrix::mul(&self.world(parent)?, &matrix_at(object.data, 884));
+                let link = bone_link(self.file, &object)?;
+                let parent = match i16_at(object.data, 418) {
+                    PAROBJECT => self.world(parent)?,
+                    PARBONE if link.is_some() => return refuse(&object, "a bone link of an object that is on a bone"),
+                    PARBONE => matrix::mul(&self.world(parent)?, &self.bone_tail(&object, parent)?),
+                    _ => return refuse(&object, "a parent that is not the whole object or a bone"),
+                };
+                let space = matrix::mul(&parent, &matrix_at(object.data, 884));
                 let world = matrix::mul(&space, &own);
-                match bone_link(self.file, &object)? {
+                match link {
                     None => world,
                     Some(link) => {
                         let local = matrix::mul(&matrix::inverse_safe(&space), &world);
@@ -154,18 +182,33 @@ impl<'a> Scene<'a> {
         Ok(world)
     }
 
+    fn bone(&mut self, object: &Block, armature: u64, name: &str) -> Result<&RestBone, String> {
+        if !self.bones.contains_key(&armature) {
+            self.bones.insert(armature, rest_bones(self.file, armature)?);
+        }
+        match self.bones[&armature].get(name) {
+            Some(bone) => Ok(bone),
+            None => refuse(object, "a bone that the armature does not have"),
+        }
+    }
+
+    /// The matrix of the bone that `object` is on, moved to the tail of the bone (`ob_parbone`).
+    fn bone_tail(&mut self, object: &Block, armature: u64) -> Result<Mat4, String> {
+        let bone = self.bone(object, armature, cstr(object.data, 432, 64))?;
+        let mut tail = bone.pose;
+        for axis in 0..3 {
+            tail[3][axis] += tail[1][axis] * bone.length;
+        }
+        Ok(tail)
+    }
+
     /// The target matrix of a bone link: the pose of the bone, to world space and back to the local
     /// space of the bone (`BKE_constraint_mat_convertspace`, `BKE_armature_mat_pose_to_bone`).
     fn bone_local(&mut self, object: &Block, link: &BoneLink) -> Result<Mat4, String> {
         // Blender's plain inverse gives zeros for a singular matrix.
         let inverse = |m: &Mat4| matrix::inverse(m).unwrap_or([[0.0; 4]; 4]);
         let armature = self.world(link.armature)?;
-        if !self.bones.contains_key(&link.armature) {
-            self.bones.insert(link.armature, rest_bones(self.file, link.armature)?);
-        }
-        let Some(bone) = self.bones[&link.armature].get(link.bone) else {
-            return refuse(object, "a link to a bone that the armature does not have");
-        };
+        let bone = self.bone(object, link.armature, link.bone)?;
         let world = matrix::mul(&armature, &bone.pose);
         let pose = matrix::mul(&inverse(&armature), &world);
         Ok(place(&inverse(&bone.from_parent), &pose))
@@ -230,7 +273,7 @@ fn rest_bones(file: &BlendFile, armature_object: u64) -> Result<HashMap<&str, Re
             }
         }
         open.extend(file.list(data, 48).into_iter().map(|child| (child, Some((pose, f32_at(data, 332))))));
-        bones.insert(cstr(data, 64, 64), RestBone { pose, from_parent });
+        bones.insert(cstr(data, 64, 64), RestBone { pose, from_parent, length: f32_at(data, 332) });
     }
     Ok(bones)
 }

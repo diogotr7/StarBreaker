@@ -5091,6 +5091,8 @@ fn create_scene_blend_and_materials(
             write_block(&mut file, b"OB\0\0", SDNA_IDX_OBJECT, ptr, 1, data);
             rigs.write_link(&mut file, ptr);
         }
+        // The place of an object is known only with the paths of its drivers.
+        (0..local_mesh_object_data.len()).for_each(|entry| skin_media.write_drivers(&mut file, entry));
         rigs.objects().iter().for_each(|rig_object| rig_object.write(&mut file));
         file.extend_from_slice(&fog_volumes.blocks);
         file.extend_from_slice(holo_volumes.as_ref().map_or(&[], |holo| &holo.blocks));
@@ -5238,6 +5240,9 @@ fn create_scene_blend_and_materials(
         0,
         0,
     );
+    // A change of the paint or of the outfit can take the host of a decal away.
+    let is_character = package.as_ref().is_some_and(package_files::Package::is_character);
+    let keep_source = !paint_table.is_empty() || is_character;
     let mut mesh_blocks = foreign_meshes::MeshBlocks::default();
     let changed_objects = || foreign_meshes.iter().flat_map(|found| &found.objects);
     let mut new_meshes: HashMap<usize, Vec<u64>> = HashMap::new(); // instance -> the address of each mesh
@@ -5254,7 +5259,7 @@ fn create_scene_blend_and_materials(
                     .collect();
                 let (mesh, library, _) = linked_mesh_ids[object.instance];
                 let linked = foreign_meshes::LinkedMesh { mesh, library };
-                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, !paint_table.is_empty())?;
+                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, keep_source)?;
                 new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
                 if is_shown {
                     let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
@@ -5343,6 +5348,10 @@ fn create_scene_blend_and_materials(
             raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
             engine_glow.is_some(), objects_finished,
         ));
+    }
+    if is_character && foreign_meshes.is_some() {
+        // `PROP_KEEP_SOURCE_MESHES` in the add-on, which sets it in the pass over other objects.
+        root_properties.push(("starbreaker_keep_source_meshes".to_string(), IdPropValue::Bool(true)));
     }
     if let Some(files) = package_files.filter(|_| world.is_some() && paint_table.is_empty()) {
         root_properties.extend(shared_glow_root::root_properties(files, mesh_instances_input.iter().filter_map(|instance| instance.material_sidecar.as_deref())));

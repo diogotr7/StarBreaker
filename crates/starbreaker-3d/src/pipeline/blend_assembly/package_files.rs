@@ -182,6 +182,11 @@ impl<'a> Package<'a> {
         Some(Self { name, files, scene, palettes, face })
     }
 
+    /// As `_is_character` in the add-on's `importer/relief_pom_host_foreign.py`.
+    pub(super) fn is_character(&self) -> bool {
+        self.scene["root_entity"]["character"].is_object()
+    }
+
     /// The name of the package in the add-on (`PackageBundle.package_name`).
     pub(super) fn folder_name(&self) -> &'a str {
         self.name.rsplit('/').next().unwrap_or(self.name)

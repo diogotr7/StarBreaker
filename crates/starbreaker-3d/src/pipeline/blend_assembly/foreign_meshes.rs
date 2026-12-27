@@ -173,7 +173,7 @@ pub(super) struct MeshBlocks {
 
 impl MeshBlocks {
     /// Write `new`, which came from `linked`; its address. `materials`: the address of the material in each
-    /// added slot, 0 for none. `keep_source`: the package has a paint table.
+    /// added slot, 0 for none. `keep_source`: the package has a paint table, or is a character.
     pub(super) fn add(
         &mut self, ptrs: &mut PtrAlloc, new: &ForeignMesh, linked: LinkedMesh, materials: &[u64], keep_source: bool,
     ) -> Result<u64, Error> {

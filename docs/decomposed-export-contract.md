@@ -730,13 +730,14 @@ colour of its own:
   of the one in the mesh file, which stays as it is. Its decal faces are cut at the borders of the surfaces below,
   the `starbreaker_decal_host_*` layers have the values of those surfaces, and its added slots
   (`starbreaker_decal_foreign_host_slots`) belong to the mesh: `<decal>__host_relief_<key>`, or
-  `<decal>__host_over_light`, which draws nothing, for a face over a light. In a file with a paint table the mesh
+  `<decal>__host_over_light`, which draws nothing, for a face over a light. In a file with a paint table, and in one of a character, the mesh
   has `starbreaker_source_mesh`, a pointer to the linked mesh, and `starbreaker_source_mesh_shape`, the digest with
   which the add-on knows a mesh that the user edited; the table has the result for each paint (see "Paint Table").
   A copy of a glow has the emission sampling of the faces that it has in the file, and so has its original.
   The add-on keeps this result in the first load, also when it builds other slots. It does the pass again for a
   stale material, and at a paint change only when the table does not have the result. No mark, and no new mesh, when the add-on builds the relief decal or its
-  host, when a hologram card can cover a relief, and for a character.
+  host, or when a hologram card can cover a relief. The root of a character has `starbreaker_keep_source_meshes` with
+  the mark: a change of the outfit can take the host of a decal away, and the add-on starts again from the linked mesh.
 
 A `MeshDecal` with parallax that is no relief has a surface of its own, and its material blends over what is
 under it. It takes nothing from its host, so its material is the last one, on each host (WOR-3904).
@@ -753,8 +754,7 @@ empty with the name, place and properties that the add-on gives it, in the colle
 
 The faces come from the object as Blender shows it after the import: with no NoDraw faces, with the glass moved off
 its surface, and with the decal offset. When an object in a box has other modifiers (weld, weighted normals, armature),
-or a material that the add-on builds, the file has nothing of this pass and no mark, and the add-on does all of it. The
-same is true for a character. The add-on keeps the result in the first load only while it also keeps
+or a material that the add-on builds, the file has nothing of this pass and no mark, and the add-on does all of it. The add-on keeps the result in the first load only while it also keeps
 `pom_foreign_hosts`.
 
 What a raised sheet changes (`raised_sheets`, WOR-3850). A paint stripe can be an opaque sheet 0.5 to 12 mm above the
