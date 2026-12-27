@@ -702,6 +702,20 @@ has no other writer. `source.translator_version` is `tidy-28` (WOR-4305: an inte
   `dot(tangent, camera - position)`, or with the bitangent or the normal, is
   the `view` input `view_tangent`, component 0, 1 or 2
   (`Component::ViewTangent`).
+- **Function of the view angle.** A pixel input that the vertex shader makes
+  only from the cosine between the mesh normal and the direction to the
+  camera, from constants and from uniforms with a material value, is that
+  function (`Component::Facing`, `vertex_facing.rs`, WOR-4065). The graph
+  computes the cosine as `view_tangent`, component 2, divided by
+  `view_distance`. Illum and Vegetation raise the alpha cut-off so
+  (`ComputeParallelAlphaClipValue` of the include `ShadeLib`):
+  `a = 1 - abs(cosine)`, and the cut-off is the alpha reference plus
+  `a * OpacityViewFalloff` where `a >= OpacityMaxAngle`. With
+  `OpacityMaxAngle` 1, the shader's default, there is no fade and the input
+  stays a constant. The game computes the function at each vertex and
+  interpolates it; the graph computes it at each shaded point, so the two are
+  equal at the vertices and can differ a little between them. The vertex
+  shaders that link to the pixel shader must all give the same function.
 - **Products of uniforms.** A pixel input that the vertex shader makes only
   by multiplying float constants and uniforms (no vertex stream) is one
   number for each material (`Component::Uniforms`): the constants times the
