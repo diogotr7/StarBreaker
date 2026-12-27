@@ -6215,10 +6215,19 @@ pub fn extract_lights_from_interiors(
             let rotation_blend = convert_quaternion_sc_to_blender(light_info.rotation, is_spotlight);
 
             let plane_size = light_info.plane_width_m.zip(light_info.plane_height_m);
+            let window = light_power::cycles_window(
+                lamp_type,
+                light_info.bulb_radius_m,
+                light_info.outer_angle,
+                light_info.attenuation_tweak,
+                radius,
+                plane_size,
+            );
             let power_per_intensity = light_power::power_per_intensity(
                 lamp_type,
                 light_info.attenuation_tweak,
                 plane_size,
+                window.as_ref(),
             );
             let energy_watts = match power_per_intensity {
                 Some(factor) => intensity_raw.max(0.0) * factor,
@@ -6284,14 +6293,6 @@ pub fn extract_lights_from_interiors(
                 _ => (radius, 0.0),
             };
             let cutoff_distance = if lamp_type == 1 { 0.0 } else { radius };
-            let window = light_power::cycles_window(
-                lamp_type,
-                light_info.bulb_radius_m,
-                light_info.outer_angle,
-                light_info.attenuation_tweak,
-                radius,
-                plane_size,
-            );
             let lamp = ExtractedLight {
                 name: light_info.name.clone(),
                 parent_empty_name: Some(interior_parent_empty_name(
