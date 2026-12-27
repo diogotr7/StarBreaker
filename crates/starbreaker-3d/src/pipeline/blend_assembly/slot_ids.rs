@@ -20,11 +20,11 @@ const OBJECT_IDS_PROPERTY: &str = "starbreaker_source_material_ids";
 
 /// The block of the property `name` of type `kind`, in the custom properties at `properties_ptr`
 /// (a root group). Offsets: `starbreaker_blend::build_idproperty`.
-fn property<'d>(properties_ptr: u64, data_by_ptr: &'d HashMap<u64, Vec<u8>>, name: &str, kind: u8) -> Option<&'d [u8]> {
+fn property<'d>(properties_ptr: u64, data_by_ptr: &HashMap<u64, &'d [u8]>, name: &str, kind: u8) -> Option<&'d [u8]> {
     let mut next = ptr_at(data_by_ptr.get(&properties_ptr)?, 96)?;
     let mut visited = HashSet::new();
     while visited.insert(next) {
-        let property = data_by_ptr.get(&next)?;
+        let property = *data_by_ptr.get(&next)?;
         let found = property.get(20..84)?.split(|&byte| byte == 0).next()?;
         if found == name.as_bytes() && property[16] == kind {
             return Some(property);
@@ -39,13 +39,13 @@ fn ptr_at(data: &[u8], at: usize) -> Option<u64> {
 }
 
 /// The authored ID in the custom properties of a material.
-pub(super) fn source_id(properties_ptr: u64, data_by_ptr: &HashMap<u64, Vec<u8>>) -> Option<u32> {
+pub(super) fn source_id(properties_ptr: u64, data_by_ptr: &HashMap<u64, &[u8]>) -> Option<u32> {
     let value = property(properties_ptr, data_by_ptr, SOURCE_ID_PROPERTY, IDP_INT)?.get(120..124)?;
     u32::try_from(i32::from_le_bytes(value.try_into().expect("4 bytes"))).ok()
 }
 
 /// The host slot of each slot in the custom properties of a mesh. Empty: the mesh has no split.
-pub(super) fn host_slots(properties_ptr: u64, data_by_ptr: &HashMap<u64, Vec<u8>>) -> Vec<Option<usize>> {
+pub(super) fn host_slots(properties_ptr: u64, data_by_ptr: &HashMap<u64, &[u8]>) -> Vec<Option<usize>> {
     let values = property(properties_ptr, data_by_ptr, HOST_SLOTS_PROPERTY, IDP_ARRAY).and_then(|array| data_by_ptr.get(&ptr_at(array, 88)?));
     let slots = values.into_iter().flat_map(|values| values.chunks_exact(4)).map(|slot| i32::from_le_bytes(slot.try_into().expect("4 bytes")));
     slots.map(|slot| usize::try_from(slot).ok()).collect()

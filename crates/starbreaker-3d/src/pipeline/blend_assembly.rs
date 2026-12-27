@@ -2610,7 +2610,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 materials_by_ptr.insert(old_ptr, (String::from_utf8_lossy(&raw[..end]).to_string(), properties_ptr));
             }
         } else if code == b"DATA" {
-            data_by_ptr.insert(old_ptr, blend_bytes[data_start..data_end].to_vec());
+            data_by_ptr.insert(old_ptr, &blend_bytes[data_start..data_end]);
             let sdna = u32::from_le_bytes(blend_bytes[offset + 4..offset + 8].try_into().unwrap());
             sdna_by_ptr.insert(old_ptr, sdna);
         } else if code == b"OB\0\0" {
