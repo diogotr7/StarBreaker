@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rayon::prelude::*;
 use starbreaker_blend::blender_bmesh::Layer;
+use starbreaker_blend::blender_mesh::{check_mesh, loop_triangles, triangle_area};
 use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_blend::PtrAlloc;
 use starbreaker_nodes::{Glows, GlowTexture, Image, Shape};
@@ -136,18 +137,21 @@ fn mesh_points(mesh: &Mesh, slots: &[usize]) -> Result<Vec<Points>, String> {
     let first = || mesh.arrays.corner_layers.iter().find(|layer| matches!(layer, Layer::Float2(_)));
     let Some(Layer::Float2(uv)) = mesh.corner_layer("UVMap").or_else(first) else { return Ok(points) };
     let arrays = &mesh.arrays;
-    let corner = |corner: usize| -> Result<(glam::Vec3, [f32; 2]), String> {
-        let vertex = *arrays.corner_verts.get(corner).ok_or("a face has no corner")?;
-        let position = *arrays.positions.get(vertex as usize).ok_or("a corner has no vertex")?;
-        Ok((position.into(), *uv.get(corner).ok_or("a corner has no UV")?))
-    };
+    if arrays.corner_verts.is_empty() {
+        return Ok(points);
+    }
+    check_mesh(arrays.positions.len(), &arrays.corner_verts, &arrays.face_offsets)?;
+    if uv.len() < arrays.corner_verts.len() {
+        return Err("a corner has no UV".into());
+    }
+    let triangles = loop_triangles(&arrays.positions, &arrays.corner_verts, &arrays.face_offsets, None);
     for (face, range) in arrays.face_offsets.windows(2).enumerate() {
         let slot = if arrays.material_index.is_empty() { 0 } else { *arrays.material_index.get(face).ok_or("a face has no slot")? };
         let Some(place) = slots.iter().position(|&wanted| i32::try_from(wanted) == Ok(slot)) else { continue };
-        let [first, end] = [range[0], range[1]].map(|corner| corner as usize);
-        for second in first + 1..end.saturating_sub(1) {
-            let [a, b, c] = [corner(first)?, corner(second)?, corner(second + 1)?];
-            points[place].add([a.1, b.1, c.1], (b.0 - a.0).cross(c.0 - a.0).length() / 2.0);
+        // A face has two triangles fewer than corners.
+        for corners in &triangles[range[0] as usize - 2 * face..range[1] as usize - 2 * (face + 1)] {
+            let corners = corners.map(|corner| corner as usize);
+            points[place].add(corners.map(|corner| uv[corner]), triangle_area(corners.map(|corner| arrays.positions[arrays.corner_verts[corner] as usize])));
         }
     }
     Ok(points)
