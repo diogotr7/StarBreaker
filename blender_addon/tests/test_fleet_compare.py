@@ -94,6 +94,18 @@ class FleetCompareTests(unittest.TestCase):
         rows, kept = paint_rows(fresh, changed, {1})
         self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["decal", "hull", "wing"], 2))
 
+    def test_the_number_in_the_name_of_a_relief_copy_is_not_compared(self) -> None:
+        def ship(name: str, receivers: list[str]) -> dict:
+            row = snapshot(0.1, name, "palette/a")
+            for obj in row["content"]["objects"].values():
+                obj["custom"]["starbreaker_projector_receivers"] = {"json": [[receiver, 1] for receiver in receivers]}
+            return row
+        old = ship("pom__host_relief_1abde558 + projector_o1", ["a__host_relief_00000001", "b__host_relief_00000002"])
+        new = ship("pom__host_relief_22f7d561 + projector_o1", ["a__host_relief_00000004", "b__host_relief_00000003"])
+        self.assertEqual(own_rows(old, new), [])
+        self.assertTrue(own_rows(old, ship("pom__host_relief_22f7d561 + projector_o2", ["a__host_relief_00000004", "b__host_relief_00000003"])))
+        self.assertTrue(own_rows(old, ship("pom__host_relief_22f7d561 + projector_o1", ["a__host_relief_00000004"])))
+
     def test_the_light_sampling_of_a_glow_that_a_kept_part_shares_is_not_compared(self) -> None:
         def glow(sampling: str, seat: str, colour: float = 0.1) -> dict:
             row = snapshot(colour, "Glow", "palette/a")

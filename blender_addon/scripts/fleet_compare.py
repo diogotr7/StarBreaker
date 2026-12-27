@@ -115,16 +115,23 @@ NOTES = {"starbreaker_scene_child", "starbreaker_game_match_materials", "starbre
 GLOW = "starbreaker_shared_glow_control"
 
 
+def without_relief_numbers(snapshot: dict) -> dict:
+    """``snapshot`` without the number in the name of a relief decal's copy (``pom__host_relief_1abde558 + projector_o1``). It is a
+    hash of the identity of the host, which is random on each load (``PER_RUN_PROPS``). A snapshot has no such number at the
+    end of a name, but it has the ones in the middle and in the list of a projector. The copy itself is compared (WOR-4045)."""
+    return json.loads(re.sub(r"(__host_relief)_[0-9a-f]{8}(?![0-9a-zA-Z_])", r"\1", json.dumps(snapshot)))
+
+
 def own_rows(old: dict, new: dict, back: bool = False) -> list[dict]:
-    """The differences between the two ways of a ship as it is: everything but the ``NOTES``. ``back``: after a paint change and
-    back, the ``GLOW`` list may be gone. A list that is there is compared."""
+    """The differences between the two ways of a ship as it is: everything but the ``NOTES`` and the numbers
+    of the relief copies. ``back``: after a paint change and back, the ``GLOW`` list may be gone. A list that is there is compared."""
     def without_notes(snapshot: dict) -> dict:
         objects = {}
         for name, obj in snapshot["content"]["objects"].items():
             gone = back and GLOW not in new["content"]["objects"].get(name, {"custom": {GLOW: 1}})["custom"]
             objects[name] = {**obj, "custom": {key: value for key, value in obj["custom"].items() if key not in NOTES and not (gone and key == GLOW)}}
         return {**snapshot, "content": {**snapshot["content"], "objects": objects}}
-    return Comparison(without_notes(old), without_notes(new)).rows
+    return Comparison(*(without_relief_numbers(without_notes(snapshot)) for snapshot in (old, new))).rows
 
 
 def with_palette_names(fresh: dict, pairs: set[tuple[str, str]]) -> dict:
