@@ -7,6 +7,8 @@
 //!   what the record says about its clip.
 //! - [`caf_anim_info`]: the record of a `.caf` file, without decoding its
 //!   keyframes.
+//! - [`AimInfo::from_bytes`]: timing and flags from a loose `.aim` file's
+//!   separate 16-byte header.
 //!
 //! ## Layout (little endian)
 //! ```text

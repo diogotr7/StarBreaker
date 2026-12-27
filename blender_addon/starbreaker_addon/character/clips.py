@@ -2,8 +2,9 @@
 
 bpy-free. `starbreaker character clips` writes the catalogue
 `<export root>/character_clips_<gender>.json` (the clips of the skeleton's
-`.chrparams` animation list) and, per clip, the asset
-`<export root>/Data/<id without extension>.clip.json` (bone-local tracks).
+`.chrparams` animation list, including loose AIM files) and, per clip, the
+asset `<export root>/Data/<id without extension>.clip.json` (bone-local
+tracks). AIM assets retain the source extension as `.aim.clip.json`.
 `gender_of` reads the gender of a build record.
 `load_catalogue` reads the catalogue (again only when the file changes);
 `Catalogue.playable` leaves out the additive clips (they need a base pose);

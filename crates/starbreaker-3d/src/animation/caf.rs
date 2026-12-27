@@ -1,6 +1,8 @@
-//! CAF (Animation Clip) and shared full/sparse block-parsing helpers.
+//! Loose CAF and AIM clip decoding and shared full/sparse block-parsing helpers.
 //!
-//! Both `.dba` and `.caf` use the same block format internally;
+//! [`parse_caf`] and [`parse_caf_mode`] read CAF chunks. [`parse_aim`] reads the
+//! AIM chunks used by the character clip exporter. Both forms share a block
+//! format with DBA files.
 //! [`parse_animation_blocks_mode`] and [`parse_single_block`] are called from
 //! [`super::dba`] as well. A block that fails to decode stays in the block list
 //! as `None`, so a block's index is always its position in the file: DBA
@@ -26,31 +28,42 @@ struct ControllerEntry {
     pos_data_offset: u32,
 }
 
-/// Parse a loose `.caf` or `.aim` clip from raw bytes.
+/// Parse a loose `.caf` clip from raw bytes.
 pub fn parse_caf(data: &[u8]) -> Result<AnimationDatabase, Error> {
     parse_caf_mode(data, false)
 }
 
 pub(super) fn parse_caf_mode(data: &[u8], endpoints: bool) -> Result<AnimationDatabase, Error> {
-    let chunk_file = ChunkFile::from_bytes(data)?;
-    let ivo = match &chunk_file {
-        ChunkFile::Ivo(ivo) => ivo,
-        ChunkFile::CrCh(_) => return Err(Error::UnsupportedFormat),
+    let ChunkFile::Ivo(ivo) = ChunkFile::from_bytes(data)? else {
+        return Err(Error::UnsupportedFormat);
     };
 
     let chunk = |kind| ivo.chunks().iter().find(|c| c.chunk_type == kind);
-    let (data, fps) = if let Some(caf) = chunk(chunk_types::CAF_DATA) {
-        let fps = chunk(chunk_types::ANIM_INFO)
-            .and_then(|c| AnimInfo::parse(ivo.chunk_data(c)))
-            .filter(|i| i.fps != 0)
-            .map_or(30, |i| i.fps);
-        (caf, fps)
-    } else if let Some(aim) = chunk(chunk_types::AIM_DATA) {
-        (aim, AimInfo::from_ivo(ivo)?.fps)
-    } else {
-        return Err(Error::Other("No CAF or AIM data chunk found".into()));
+    let caf = chunk(chunk_types::CAF_DATA)
+        .ok_or_else(|| Error::Other("No CAF data chunk found".into()))?;
+    let fps = chunk(chunk_types::ANIM_INFO)
+        .and_then(|c| AnimInfo::parse(ivo.chunk_data(c)))
+        .filter(|i| i.fps != 0)
+        .map_or(30, |i| i.fps);
+    parse_loose_blocks(ivo.chunk_data(caf), fps, endpoints)
+}
+
+/// Parse a loose `.aim` file for export as a character clip asset.
+pub(crate) fn parse_aim(data: &[u8]) -> Result<AnimationDatabase, Error> {
+    let ChunkFile::Ivo(ivo) = ChunkFile::from_bytes(data)? else {
+        return Err(Error::UnsupportedFormat);
     };
-    let blocks = parse_animation_blocks_mode(ivo.chunk_data(data), endpoints)?;
+    let aim = ivo
+        .chunks()
+        .iter()
+        .find(|c| c.chunk_type == chunk_types::AIM_DATA)
+        .ok_or_else(|| Error::Other("No AIM data chunk found".into()))?;
+    let fps = AimInfo::from_ivo(&ivo)?.fps;
+    parse_loose_blocks(ivo.chunk_data(aim), fps, false)
+}
+
+fn parse_loose_blocks(data: &[u8], fps: u16, endpoints: bool) -> Result<AnimationDatabase, Error> {
+    let blocks = parse_animation_blocks_mode(data, endpoints)?;
 
     let clips = blocks
         .into_iter()

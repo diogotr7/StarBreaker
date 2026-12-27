@@ -1,4 +1,4 @@
-//! Synthetic archive tests for catalogue sources and exported clip assets.
+//! Synthetic archive tests for catalogue sources, clip assets and skeleton animation extraction.
 
 use super::*;
 use crate::character::Gender;
@@ -86,6 +86,48 @@ fn dba(clip_id: &str) -> Vec<u8> {
     metadata.extend_from_slice(clip_id.as_bytes());
     metadata.push(0);
     ivo(&[(0xF7351608, &metadata), (0x194FBC50, &block(b"#dba"))])
+}
+
+#[test]
+fn skeleton_animation_extraction_ignores_explicit_aim_entries() {
+    let archive = |extra| {
+        let params = crate::test_xml::encode(&format!(
+            r#"<Params><AnimationList>
+            <Animation name="stand" path="animations/test/loose/stand.caf"/>
+            {extra}
+            </AnimationList></Params>"#,
+        ));
+        test_archive::archive(&[
+            (r"Data\Objects\Test\rig.chr", skeleton()),
+            (r"Data\Objects\Test\rig.chrparams", params),
+            (r"Data\animations\test\loose\stand.caf", caf()),
+            (r"Data\animations\test\loose\turn.aim", aim(5)),
+        ])
+    };
+    let caf_only = archive("");
+    let caf_and_aim =
+        archive(r#"<Animation name="aim_grid" path="animations/test/loose/turn.aim"/>"#);
+    for endpoints in [false, true] {
+        let extract = |p4k| {
+            crate::animation::extraction::extract_skeleton_json(p4k, SKELETON, true, endpoints)
+                .unwrap()
+                .unwrap()
+        };
+        let expected = extract(&caf_only.p4k);
+        assert_eq!(expected.as_array().unwrap().len(), 1);
+        assert_eq!(expected[0]["name"], "stand");
+        let actual = extract(&caf_and_aim.p4k);
+        let names = |value: &Value| {
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|clip| clip["name"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&actual), names(&expected), "endpoints={endpoints}");
+        assert_eq!(actual, expected, "endpoints={endpoints}");
+    }
 }
 
 #[test]

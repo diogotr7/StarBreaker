@@ -20,6 +20,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::build::{BuildError, ExportRootLock, WriteReport, write_atomic};
 use super::clip_catalogue::{ClipCatalogue, ClipEntry, is_aim_path, read};
+use crate::animation::caf::parse_aim;
 use crate::animation::{AnimationClip, parse_caf, parse_dba, shared_clip};
 use crate::clip::{Clip, Keys};
 
@@ -83,7 +84,16 @@ fn decode_source(p4k: &MappedP4k, entry: &ClipEntry) -> Result<BTreeMap<String, 
         let db = parse_dba(&bytes).map_err(|e| failed(e.to_string()))?;
         Ok(db.clips.into_iter().map(|c| (c.name.replace('\\', "/").to_lowercase(), c)).collect())
     } else {
-        let clip = parse_caf(&bytes).map_err(|e| failed(e.to_string()))?.clips.into_iter().next();
+        let decoded = if is_aim_path(&entry.source) {
+            parse_aim(&bytes)
+        } else {
+            parse_caf(&bytes)
+        };
+        let clip = decoded
+            .map_err(|e| failed(e.to_string()))?
+            .clips
+            .into_iter()
+            .next();
         let mut clip = clip.ok_or_else(|| failed("no clip block".into()))?;
         clip.name = entry.id.clone();
         Ok(BTreeMap::from([(entry.id.clone(), clip)]))
