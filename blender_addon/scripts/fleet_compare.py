@@ -240,6 +240,13 @@ class Ship:
     def export(self, label: str, commit: str, paint: str | None = None, **environment: str) -> tuple[Path, float]:
         """Export the ship. Returns its scene.blend and the seconds."""
         root, base = self.work / label, self.bases.get(commit)
+        made = self.args.made and self.args.made / folder_name(self.name) / label
+        if made and made.is_dir():
+            # Real copies: ``do_exports`` sets the times of the files, and others can use the ready export.
+            shutil.copytree(made, root)
+            self.bases.setdefault(commit, root)
+            scene, = root.glob("Packages/*/scene.blend")
+            return scene, 0.0
         command = [self.args.folder / "bin" / f"starbreaker-{commit}", "socpak" if ".socpak" in self.name else "entity", "export", self.name, root, "--p4k", self.args.p4k,
                    "--kind", "decomposed", "--lod", "0", "--mip", "4", "--materials", "all"]
         if paint:
@@ -503,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--blender", default=os.environ.get("BLENDER_BIN") or shutil.which("blender"))
     parser.add_argument("--full-exports", action="store_true", help="share no file between the exports of a ship")
     parser.add_argument("--every-paint", action="store_true", help="every paint of the ship, with no builder and an old glow copy that the compare must find (WOR-3919)")
+    parser.add_argument("--made", type=Path, help="a folder with ready exports, <ship>/<part>, made with the same code and options: they are copied and not made again")
     parser.add_argument("--free", type=int, default=75, help="GiB that the disk must have free before a ship")
     parser.add_argument("--table", action="store_true", help="only print the table")
     parser.add_argument("--compare", action="store_true", help="the verdicts again from what is saved, then the table")

@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -357,6 +358,16 @@ class FleetCompareTests(unittest.TestCase):
             fleet_compare.main([*command, "--compare"])
             self.assertEqual(json.loads(path.read_text())["compare"], verdicts, "the same verdicts from what is saved")
             self.assertEqual((folder / "ran").read_text(), before, "with no export and no Blender")
+            for part in ("own", "new"):  # ready exports
+                subprocess.run([exporter, "entity", "export", "C", folder / "made" / "C" / part], check=True)
+            pictures = [folder / "made" / "C" / part / "Data" / "a.png" for part in ("own", "new")]
+            times = [picture.stat().st_mtime_ns for picture in pictures]
+            (folder / "ran").unlink()
+            fleet_compare.main([*command, "--ships", "C", "--made", str(folder / "made")])
+            self.assertEqual((folder / "ran").read_text().splitlines(), ["C paint_mtl True True", "C paint_colours True True"], "only what is not ready is exported")
+            self.assertEqual([picture.stat().st_mtime_ns for picture in pictures], times, "the ready exports stay as they are")
+            state = json.loads((folder / "ships" / "C" / "state.json").read_text())
+            self.assertEqual({row["verdict"] for row in state["compare"].values()}, {"SAME"})
 
     def test_every_paint_is_in_the_proof_or_named(self) -> None:
         more = [*VARIANTS, {"palette_id": "palette/d", "subgeometry_tag": "Paint_D"}, {"palette_id": "palette/e", "subgeometry_tag": None}]
@@ -383,7 +394,7 @@ class FleetCompareTests(unittest.TestCase):
 
     def test_a_room_has_no_paints_and_its_path_is_no_folder(self) -> None:
         with tempfile.TemporaryDirectory() as name:
-            args = argparse.Namespace(folder=Path(name), p4k="data", archive_id="1", full_exports=False, paint_ships=None, every_paint=False)
+            args = argparse.Namespace(folder=Path(name), p4k="data", archive_id="1", full_exports=False, paint_ships=None, every_paint=False, made=None)
             ship = fleet_compare.Ship(args, "pu\\hab\\room_a.socpak")
             self.assertEqual(ship.folder, Path(name, "ships", "pu_hab_room_a.socpak"))
             commands = []
