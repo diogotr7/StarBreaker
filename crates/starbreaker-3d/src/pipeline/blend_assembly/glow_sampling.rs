@@ -285,6 +285,8 @@ impl SceneMaterials {
 
 #[cfg(test)]
 mod tests {
+    use starbreaker_blend::blender_bmesh::MeshArrays;
+
     use super::*;
 
     /// A quad over `u0..u1` of the width of a texture whose left tenth is lit.
@@ -297,6 +299,19 @@ mod tests {
         points.add([[u0, 0.0], [u1, 1.0], [u0, 1.0]], 0.5);
         let values: Vec<_> = points.0.iter().map(|(uv, _)| texels.at(*uv, false)).collect();
         share(&values, &points)
+    }
+
+    /// The relief passes leave faces with many corners. The area in the notch of a concave one is no part of it.
+    #[test]
+    fn a_face_with_many_corners_is_cut_as_blender_cuts_it() {
+        let outline = [[2.0, 0.0], [2.0, 1.0], [1.0, 1.0], [1.0, 2.0], [0.0, 2.0], [0.0, 0.0]];
+        let arrays = MeshArrays {
+            positions: outline.map(|[x, y]| [x, y, 0.0]).to_vec(), corner_verts: (0..6).collect(), face_offsets: vec![0, 6],
+            corner_layers: vec![Layer::Float2(outline.map(|corner| corner.map(|x| x / 2.0)).to_vec())], ..Default::default()
+        };
+        let points = mesh_points(&Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".into()] }, &[0]).unwrap().remove(0);
+        assert!(points.0.iter().all(|([u, v], _)| *u < 0.5 || *v < 0.5), "a point is in the notch");
+        assert!((points.0.iter().map(|(_, area)| area).sum::<f64>() - 3.0).abs() < 1e-6);
     }
 
     /// The cases of `test_emission_evenness.py`.
