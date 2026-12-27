@@ -1,7 +1,8 @@
 //! The datablocks of the projected decals (`projected_decals.rs`) in `scene.blend`:
-//! [`ProjectedDecals::write`] writes the empty of each projector, the decal meshes with their objects and
-//! materials, and the report of the package root. The materials come last, with [`ProjectedDecals::write_materials`]: the
-//! emission sampling of a copy needs the faces of all the decal meshes (`glow_sampling.rs`).
+//! [`ProjectedDecals::write`] writes the empty of each projector, the decal meshes with their objects, and the
+//! report of the package root. The materials come last, with [`ProjectedDecals::write_into`]: the emission sampling
+//! of a copy needs the faces of all the decal meshes (`glow_sampling.rs`). They go directly into the file, because a
+//! large room has gigabytes of them (WOR-4062).
 //!
 //! The file then holds what the add-on's `importer/projected_decals.py` leaves, for every paint of the ship:
 //! one object for each projector on each object ([`DecalObject`]), one mesh for each different result, and rows
@@ -31,13 +32,11 @@ use crate::error::Error;
 /// The projected decals of one `scene.blend`.
 #[derive(Default)]
 pub(super) struct ProjectedDecals {
-    /// The datablocks of the objects, meshes and materials.
+    /// The datablocks of the objects and meshes, without the materials.
     pub(super) blocks: Vec<u8>,
     /// The address of each object, and whether it is in the interior collection.
     pub(super) objects: Vec<(u64, bool)>,
-    /// The address and the name of each material in `blocks`.
-    pub(super) materials: Vec<(u64, String)>,
-    /// The materials that are not in `blocks` yet, by address.
+    /// The name of each material and the material, by address.
     pub(super) copies: BTreeMap<u64, (String, SceneMaterial)>,
     /// The mesh that each decal object shows, and the address of the material that it draws in each slot. A hidden
     /// object is one too.
@@ -262,11 +261,13 @@ impl ProjectedDecals {
         Ok(made)
     }
 
-    /// Put the materials in `blocks`, when each glow has its emission sampling.
-    pub(super) fn write_materials(&mut self) -> Result<(), Error> {
-        for (ptr, (name, material)) in std::mem::take(&mut self.copies) {
-            material.write(&mut self.blocks, &name, ptr)?;
-            self.materials.push((ptr, name));
+    /// Put `blocks` and then the materials in the file, when each glow has its emission sampling.
+    pub(super) fn write_into(self, out: &mut Vec<u8>) -> Result<(), Error> {
+        out.extend_from_slice(&self.blocks);
+        drop(self.blocks);
+        // Each copy is freed when it is written.
+        for (ptr, (name, material)) in self.copies {
+            material.write(out, &name, ptr)?;
         }
         Ok(())
     }

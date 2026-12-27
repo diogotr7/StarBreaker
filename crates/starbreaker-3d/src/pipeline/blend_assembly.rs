@@ -5161,7 +5161,6 @@ fn create_scene_blend_and_materials(
         let finished = glow_sampling::Finished { instances: mesh_instances_input, hosts, foreign: foreign_meshes.as_ref(), raised: raised_sheets.as_ref() };
         scene_materials.sample_glows(&mut ptrs, package, &finished, projected_decals.as_mut())
     });
-    projected_decals.as_mut().map_or(Ok(()), projected_decal_objects::ProjectedDecals::write_materials)?;
     for &(object_ptr, is_interior) in projected_decals.iter().flat_map(|decals| &decals.objects) {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
@@ -5267,7 +5266,8 @@ fn create_scene_blend_and_materials(
         }
     }
     // The materials of the slots that the pass adds in the other paints. Those of the decal meshes have their blocks.
-    let decal_materials: &[(u64, String)] = projected_decals.as_ref().map_or(&[], |decals| &decals.materials);
+    let decal_materials: Vec<(u64, String)> =
+        projected_decals.iter().flat_map(|decals| &decals.copies).map(|(ptr, (name, _))| (*ptr, name.clone())).collect();
     let of_decals: HashSet<&String> = decal_materials.iter().map(|(_, name)| name).collect();
     for name in paint_table.materials().iter().filter(|name| !of_decals.contains(name)) {
         material_block(&mut ptrs, &mut scene_material_order, name);
@@ -5354,7 +5354,7 @@ fn create_scene_blend_and_materials(
         root_properties.extend(shared_glow_root::root_properties(files, mesh_instances_input.iter().filter_map(|instance| instance.material_sidecar.as_deref())));
     }
     root_properties.extend(engine_glow.unwrap_or_default());
-    let material_blocks: Vec<_> = scene_material_order.iter().chain(decal_materials).cloned().collect();
+    let material_blocks: Vec<_> = scene_material_order.iter().chain(&decal_materials).cloned().collect();
     root_properties.extend(paint_table.root_properties(&material_blocks)?);
     let reports = projected_decals.as_ref().map(|decals| (projected_decal_objects::REPORT_PROPERTY, decals.reports.clone()));
     root_properties.extend(paint_table.changing_texts(reports.as_slice()));
@@ -5506,7 +5506,9 @@ fn create_scene_blend_and_materials(
         scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
     mesh_blocks.write(&mut out, &mut ptrs)?;
-    out.extend_from_slice(projected_decals.as_ref().map_or(&[], |decals| &decals.blocks));
+    if let Some(decals) = projected_decals {
+        decals.write_into(&mut out)?;
+    }
     out.extend_from_slice(&fog_volumes.blocks);
     if let Some(holo_volumes) = &holo_volumes {
         out.extend_from_slice(&holo_volumes.blocks);
