@@ -35,7 +35,7 @@ import json, os, pathlib, sys
 folder, words = pathlib.Path("{folder}"), sys.argv
 if "query" in words:
     print("EntityClassDefinition.Class_B\\tx @Paint_B\\nEntityClassDefinition.Class_C\\tx @Paint_C"); sys.exit()
-print(words[3], bool(os.environ.get("SB_PLACEHOLDERS_ONLY")), file=open(folder / "ran", "a"))
+print(words[3], pathlib.Path(words[4]).name, bool(os.environ.get("SB_PLACEHOLDERS_ONLY")), "--skip-existing-assets" in words, file=open(folder / "ran", "a"))
 rows, root = json.loads((folder / "variants.json").read_text()), pathlib.Path(words[4])
 if "--loadout-aliases" in words:
     paint = json.loads(pathlib.Path(words[words.index("--loadout-aliases") + 1]).read_text())["additions"][0]["class"]
@@ -111,6 +111,14 @@ class FleetCompareTests(unittest.TestCase):
         self.assertIn("starbreaker_scene_child", new["content"]["objects"]["wing"]["custom"], "the snapshot stays as it was")
         new["content"]["objects"]["hull"]["custom"]["starbreaker_other"] = 1
         self.assertEqual([row["where"] for row in own_rows(old, new)], ["objects/hull/custom/starbreaker_other"])
+
+    def test_the_glow_list_may_be_gone_only_after_back(self) -> None:
+        old, new = snapshot(0.1, "Paint", "palette/a"), snapshot(0.1, "Paint", "palette/a")
+        old["content"]["objects"]["hull"]["custom"]["starbreaker_shared_glow_control"] = "a"
+        self.assertTrue(own_rows(old, new))
+        self.assertEqual(own_rows(old, new, back=True), [])
+        new["content"]["objects"]["hull"]["custom"]["starbreaker_shared_glow_control"] = "b"
+        self.assertTrue(own_rows(old, new, back=True), "a wrong list is a difference")
 
     def digests(self, **changed: str) -> dict[str, str]:
         """``made_from`` of the add-on in this checkout, with one file changed for each name in ``changed``."""
@@ -199,6 +207,9 @@ class FleetCompareTests(unittest.TestCase):
                 self.assertEqual({name: row["differences"] for name, row in state["compare"].items()}, dict.fromkeys(("own", "paint_mtl", "paint_colours", "back"), 0))
                 self.assertFalse((folder / "work" / ship).exists())
             before = (folder / "ran").read_text()
+            self.assertEqual([line for line in before.splitlines() if line.startswith("A ")],
+                             ["A own True False", "A paint_mtl True True", "A paint_colours True True", "A new False False"],
+                             "the two ways of the ship as it is are both full exports")
             fleet_compare.main(command)
             self.assertEqual((folder / "ran").read_text(), before, "a ship that is done is not done twice")
             path = folder / "ships" / "A" / "state.json"

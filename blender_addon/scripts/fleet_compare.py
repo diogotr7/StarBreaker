@@ -7,7 +7,8 @@
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --ships <A,B> --accept <other folder>
 
 One ship after the other: export, finish in Blender, save what is in the files, compare, delete the export. The exports of
-one commit share the pictures and meshes that do not change (``--skip-existing-assets``; ``--full-exports`` does not). The parts:
+one commit share the pictures and meshes that do not change (``--skip-existing-assets``; ``--full-exports`` does not), but
+``own`` and ``new`` are always full. The parts:
 
 - ``own``: the old way of the ship as it is. - ``paints``: the old way of two test paints, each a fresh export with that
   paint on the ship: the first with its own ``.mtl`` and the first with colours only. - ``approved``: ``own`` with the
@@ -110,11 +111,18 @@ NOTES = {"starbreaker_scene_child", "starbreaker_game_match_materials", "starbre
          "starbreaker_palette_scope_map", "starbreaker_export_root"}
 
 
-def own_rows(old: dict, new: dict) -> list[dict]:
-    """The differences between the two ways of a ship as it is: everything but the ``NOTES``."""
+# The add-on takes this list away at a paint change and makes it again when it needs it (``forget_shared_glow_targets``).
+GLOW = "starbreaker_shared_glow_control"
+
+
+def own_rows(old: dict, new: dict, back: bool = False) -> list[dict]:
+    """The differences between the two ways of a ship as it is: everything but the ``NOTES``. ``back``: after a paint change and
+    back, the ``GLOW`` list may be gone. A list that is there is compared."""
     def without_notes(snapshot: dict) -> dict:
-        objects = {name: {**obj, "custom": {key: value for key, value in obj["custom"].items() if key not in NOTES}}
-                   for name, obj in snapshot["content"]["objects"].items()}
+        objects = {}
+        for name, obj in snapshot["content"]["objects"].items():
+            gone = back and GLOW not in new["content"]["objects"].get(name, {"custom": {GLOW: 1}})["custom"]
+            objects[name] = {**obj, "custom": {key: value for key, value in obj["custom"].items() if key not in NOTES and not (gone and key == GLOW)}}
         return {**snapshot, "content": {**snapshot["content"], "objects": objects}}
     return Comparison(without_notes(old), without_notes(new)).rows
 
@@ -202,7 +210,9 @@ class Ship:
                 "entity": f"EntityClassDefinition.{self.name}", "archive_build_id": self.args.archive_id, "aliases": [],
                 "additions": [{"port": PAINT_PORT, "class": paint, "evidence": "fleet_compare.py: the test paint is on the ship"}]}))
             command += ["--loadout-aliases", aliases]
-        if base and not self.args.full_exports:
+        # ``own`` is the first export. An export that shares files names them as they are on the disk, and takes another picture for
+        # some lights, so ``new`` is a full one too: the two ways of the ship are made in the same way.
+        if base and label != "new" and not self.args.full_exports:
             # Hard links: the exporter puts a new file in place of an old one and never writes into it.
             shutil.copytree(base / "Data", root / "Data", copy_function=os.link)
             command += ["--skip-existing-assets"]
@@ -295,7 +305,7 @@ class Ship:
             if state in paints:
                 rows, kept = paint_rows(old, snapshot, set(paints[state]["named"]))
             else:
-                rows = own_rows(old, snapshot)
+                rows = own_rows(old, snapshot, back=state == "back")
             problems = file_problems(snapshot, [])
             (self.folder / f"differences-{state}.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
             self.state["compare"][state] = {
