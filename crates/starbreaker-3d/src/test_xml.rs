@@ -18,7 +18,7 @@ pub(crate) fn encode(text: &str) -> Vec<u8> {
     let mut reader = Reader::from_str(text);
     let mut nodes: Vec<Node> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
-    let mut strings = Vec::new();
+    let mut strings = vec![0]; // Node content offsets point at the empty string.
     loop {
         match reader.read_event().unwrap() {
             Event::Start(e) | Event::Empty(e) => {

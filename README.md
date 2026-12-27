@@ -345,7 +345,8 @@ starbreaker dds merge texture.dds
 
 ### CryXML conversion
 
-Convert CryEngine binary XML files to readable XML:
+Convert CryEngine binary XML files to readable XML. Conversion preserves element text, including particle effect
+references in material-effect libraries, and escapes XML delimiters in it.
 
 ```sh
 # Single file
