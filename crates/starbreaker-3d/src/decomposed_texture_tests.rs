@@ -1,6 +1,7 @@
 //! Container defaults and package texture path contract, independent of game data.
 use super::*;
 use crate::TextureContainer;
+use crate::mtl;
 #[test]
 fn png_container_is_the_unchanged_default() {
     let opts = ExportOptions::default();
@@ -55,6 +56,43 @@ fn dds_paths_cover_generic_normal_and_smoothness() {
 #[path = "decomposed_texture_fixture.rs"]
 mod fixture;
 use fixture::archive;
+
+#[test]
+fn normal_gloss_ddna_sources_include_semantic_slots_outside_texslot2() {
+    let archive = archive();
+    let mut material = super::tests::sample_submaterial();
+    material.shader = "HardSurface".into();
+    material.normal_tex = None;
+    material.texture_slots = vec![mtl::TextureSlotBinding {
+        slot: "TexSlot1".into(),
+        path: "Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".into(),
+        is_virtual: false,
+    }];
+
+    assert_eq!(
+        normal_gloss_ddna_source_paths(&archive.p4k, &material),
+        vec!["Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".to_string()]
+    );
+}
+
+#[test]
+fn normal_gloss_ddna_sources_deduplicate_normalized_paths() {
+    let archive = archive();
+    let mut material = super::tests::sample_submaterial();
+    material.shader = "HardSurface".into();
+    material.normal_tex =
+        Some("Data\\Objects\\FPS_Weapons\\Test\\brfl_fps_behr_p6lr_ddna.tif".into());
+    material.texture_slots = vec![mtl::TextureSlotBinding {
+        slot: "TexSlot1".into(),
+        path: "Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".into(),
+        is_virtual: false,
+    }];
+
+    assert_eq!(
+        normal_gloss_ddna_source_paths(&archive.p4k, &material),
+        vec!["Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".to_string()]
+    );
+}
 
 #[test]
 fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
