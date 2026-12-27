@@ -61,6 +61,20 @@ def one_op(op: str) -> dict[str, Any]:
     return document(f"op-{op}", inputs, ops, {"albedo": {"op": "result"}})
 
 
+def some_axes() -> dict[str, Any]:
+    """Separations of which not each component is read: one, two and a constant vector."""
+    inputs = [parameter("VA", "vector"), parameter("VB", "vector")]
+    ops = [
+        {"id": "one", "op": "separate", "args": [{"input": "VA"}], "label": "The one"},
+        {"id": "two", "op": "separate", "args": [{"input": "VB"}]},
+        {"id": "fixed", "op": "separate", "args": [[0.25, 0.5, 0.75]]},
+        {"id": "twice", "op": "mul", "args": [{"op": "one", "output": "y"}, {"op": "one", "output": "y"}]},
+        {"id": "sum", "op": "madd", "args": [{"op": "two", "output": "x"}, {"op": "two", "output": "z"}, {"op": "fixed", "output": "z"}]},
+        {"id": "all", "op": "combine", "args": [{"op": "one", "output": "y"}, {"op": "twice"}, {"op": "sum"}]},
+    ]
+    return document("some-axes", inputs, ops, {"albedo": {"op": "all"}})
+
+
 def constants() -> dict[str, Any]:
     """Constants where an operand, a region output and a texture coordinate are wanted."""
     region = {

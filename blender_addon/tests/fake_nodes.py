@@ -237,6 +237,12 @@ class Nodes(list):
         """As ``bpy_prop_collection.get``: the node of that name."""
         return next((node for node in self if node.name == name), None)
 
+    def remove(self, node: Node) -> None:
+        """As ``Nodes.remove``: the links of the node go too."""
+        super().remove(node)
+        for link in [link for link in self.tree.links if node in (link.from_node, link.to_node)]:
+            self.tree.links.remove(link)
+
     def clear(self) -> None:
         del self[:]
         del self.tree.links[:]

@@ -166,6 +166,7 @@ def cases() -> list[dict[str, Any]]:
         samples.constants(),
         samples.parallax(2),
         _levels(),
+        samples.some_axes(),
     ]
 
 

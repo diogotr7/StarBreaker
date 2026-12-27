@@ -33,7 +33,7 @@ PROJECTED_DECAL_LAYER_GROUP = "SB Projected Decal Layer"
 PROJECTED_DECAL_CHAIN_GROUP = "SB Projected Decal Chain"
 #: Bumped when the content of a group changes.
 PROJECTED_DECAL_VERSION = 1
-PROJECTED_DECAL_LAYER_VERSION = 1
+PROJECTED_DECAL_LAYER_VERSION = 2
 PROJECTED_DECAL_CHAIN_VERSION = 1
 
 #: The receiver values, as the inputs of ``SB To Principled``: (socket, type).
@@ -224,7 +224,8 @@ def _compose(b: _Body, v: dict[str, Any]) -> dict[str, Any]:
 
 
 def _layer(b: _Body, v: dict[str, Any]) -> dict[str, Any]:
-    red, green, _ = b.separate(v["Normal Texel"])
+    # Not Separate XYZ: its free Z would keep a stack place in each layer (``separate_axes.py``).
+    red, green = (b.vmath("DOT_PRODUCT", v["Normal Texel"], axis) for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
     # UnpackNormalMap: shader x from the texel's green, y from its red (``detail_utils``).
     nx = b.math("MULTIPLY_ADD", green, 2.0, -1.0)
     ny = b.math("MULTIPLY_ADD", red, 2.0, -1.0)

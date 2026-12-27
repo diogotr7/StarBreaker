@@ -5,10 +5,11 @@
 //! one group in the add-on's order: Blender numbers nodes of one type in the order they
 //! are made, and the numbers are in their names. `attributes` has the mesh attributes, with
 //! the mesh steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and
-//! scene inputs; `operations` names the settings of the math nodes.
+//! scene inputs; `operations` names the settings of the math nodes; `axes` leaves no component unread.
 //! `parity` compares all of it with what the add-on makes.
 
 mod attributes;
+mod axes;
 mod operations;
 #[cfg(test)]
 mod parity;
@@ -125,6 +126,7 @@ impl<'g> Emitter<'_, 'g> {
         // Show only the sockets in use.
         let linked: Vec<usize> = group.tree.links().filter(|((node, _), _)| *node == input).map(|((_, socket), _)| socket).collect();
         group.tree.node_mut(input).flag_sockets(|_| 0, |socket| if linked.contains(&socket) { 0 } else { SOCK_HIDDEN });
+        axes::read_used_axes(self.ptrs, &mut group.tree);
         arrange(&mut group.tree);
         group.set_properties(self.ptrs, group_marks(key));
         self.library.insert(group, Some(key))

@@ -46,6 +46,7 @@ from ..shader_graph_plan import (
 from .graph_emit_mip import ensure_mip_group
 from .graph_emit_pixel import PIXEL_EXPRESSIONS, uv_pixel
 from .graph_layout import arrange
+from .separate_axes import read_used_axes
 from .shared_groups import tree_to_rebuild
 
 #: The float ``view`` inputs that are scene settings, to the property that holds each.
@@ -57,7 +58,7 @@ SCENE_VIEW_INPUTS = {
 
 #: A change to the nodes that this module makes for the same graph gets a new
 #: number. A group of another number is built again.
-EMITTER_VERSION = 4
+EMITTER_VERSION = 5
 GROUP_PREFIX = "SB "
 PROP_VARIANT_KEY = "starbreaker_variant_key"
 PROP_EMITTER_VERSION = "starbreaker_graph_emitter_version"
@@ -205,6 +206,7 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
         fill(body)
         for socket in body.group_input.outputs:  # show only the sockets in use
             socket.hide = not socket.is_linked
+        read_used_axes(tree)
         arrange(tree)
         tree[PROP_VARIANT_KEY] = key
         tree[PROP_EMITTER_VERSION] = EMITTER_VERSION

@@ -351,7 +351,20 @@ class ProjectedDecalsMixin:
         coords.object = projector.empty
         uv = tag(nodes.new("ShaderNodeVectorMath"), "uv")
         uv.operation = "MULTIPLY_ADD"  # Blender image UV of the clip coordinates: (u, 1 - v)
-        links.new(coords.outputs["Object"], uv.inputs[0])
+        local = coords.outputs["Object"]
+        # The projector starts after the values below it. Cycles runs each node as soon as it can, and
+        # the object's own values come last: without this, the values of all projectors wait for them
+        # on its stack (``separate_axes.py``). Times 0: only the order changes. Cycles does not
+        # simplify a multiply-add with a link.
+        for name in ("Albedo", "Normal", "Smoothness", "Reflectance"):
+            if target.inputs[name].is_linked:
+                wait = tag(nodes.new("ShaderNodeVectorMath"), "wait")
+                wait.operation = "MULTIPLY_ADD"
+                links.new(target.inputs[name].links[0].from_socket, wait.inputs[0])
+                wait.inputs[1].default_value = (0.0, 0.0, 0.0)
+                links.new(local, wait.inputs[2])
+                local = wait.outputs[0]
+        links.new(local, uv.inputs[0])
         uv.inputs[1].default_value = uv.inputs[2].default_value = (0.5, 0.5, 0.0)
         layer = tag(nodes.new("ShaderNodeGroup"), "layer")
         layer.node_tree = ensure_projected_decal_layer_group()
@@ -381,7 +394,7 @@ class ProjectedDecalsMixin:
                 links.new(image.outputs[output], layer.inputs[socket])
         compose = tag(nodes.new("ShaderNodeGroup"), ROLE_COMPOSE)
         compose.node_tree = ensure_projected_decal_group()
-        links.new(coords.outputs["Object"], compose.inputs["Projector Local"])
+        links.new(local, compose.inputs["Projector Local"])
         compose.inputs["Projector Z"].default_value = z_axis
         for name in ("Albedo", "Alpha", "Normal", "Smoothness", "Reflectance"):
             links.new(layer.outputs[name], compose.inputs[f"Decal {name}"])

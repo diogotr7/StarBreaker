@@ -292,6 +292,13 @@ class SameValuesTests(TranslatedCase):
         for a, base in ((0.0, 2.0), (-1.0, 2.0), (2.0, -1.0), (2.0, 1.0)):
             self.assertEqual(FLOAT_OPS["log"](a, base), 0.0)
 
+    def test_a_component_that_no_node_reads_has_no_output(self) -> None:
+        # Cycles never frees the stack place of such an output (WOR-4053).
+        self.assert_same_as_graph(samples.some_axes(), {"VA": [0.1, 0.7, 0.3], "VB": [0.6, 0.2, 0.9]})
+        nodes = [node for group in bpy.data.node_groups if group.name.startswith("SB Synthetic ") for node in group.nodes]
+        self.assertEqual([node.name for node in nodes if node.bl_idname == "ShaderNodeSeparateXYZ"], [])
+        self.assertEqual(sum(getattr(node, "operation", "") == "DOT_PRODUCT" for node in nodes), 4)
+
     def test_constants_in_each_place(self) -> None:
         self.assert_same_as_graph(samples.constants(), {})
 
@@ -343,7 +350,8 @@ class SameValuesTests(TranslatedCase):
         # One camera, one geometry, and the mesh attributes' own nodes for the frame.
         for kind in ("ShaderNodeCameraData", "ShaderNodeNewGeometry", "ShaderNodeTangent", "ShaderNodeNormalMap"):
             self.assertEqual(kinds.count(kind), 1, kind)
-        self.assertEqual(sum(getattr(n, "operation", None) == "DOT_PRODUCT" for n in nodes), 3)
+        # One for each axis of the frame, and one for the component that the graph reads (``separate_axes.py``).
+        self.assertEqual(sum(getattr(n, "operation", None) == "DOT_PRODUCT" for n in nodes), 4)
 
     def group_nodes(self, document: dict) -> list:
         """The nodes in the stage group of a graph."""
