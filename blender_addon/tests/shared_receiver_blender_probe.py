@@ -182,6 +182,30 @@ class SharedReceiverTests(unittest.TestCase):
         value.outputs[0].driver_add("default_value").driver.expression = next(iter(graph_emit.PIXEL_EXPRESSIONS.values()))
         self.assertTrue(graph_emit.needs_pixel_driver_refresh(tree))
 
+    def test_the_group_keeps_what_its_nodes_had(self) -> None:
+        source = receiver("Driven", bpy.data.node_groups["SB Probe"])
+        nodes, links = source.node_tree.nodes, source.node_tree.links
+        stage = next(node for node in nodes if "Instance Wear" in node.inputs)
+        value, still, math = nodes.new("ShaderNodeValue"), nodes.new("ShaderNodeValue"), nodes.new("ShaderNodeMath")
+        value.name, value["mark"], still.name, still.outputs[0].default_value = "Wear value", "kept", "Still", 0.25
+        value.outputs[0].driver_add("default_value").driver.expression = "0.5 + 0.25"
+        math.name, math.operation, math.mute, math.inputs[1].default_value = "Sum", "SUBTRACT", True, 3.0
+        links.new(value.outputs[0], math.inputs[0])
+        links.new(still.outputs[0], math.inputs[2]).is_muted = True
+        links.new(math.outputs[0], stage.inputs["Instance Wear"])
+        projector = SimpleNamespace(key="four", empty=SimpleNamespace(name="four"))
+        decal = _decal_material(source, projector, ensure_projected_decal_chain_group())
+        self.assertFalse({"Wear value", "Still", "Sum"} & {node.name for node in decal.node_tree.nodes})
+        group = next(node.node_tree for node in decal.node_tree.nodes if node.label == "Receiver")
+        self.assertEqual([(d.data_path, d.driver.expression) for d in group.animation_data.drivers],
+                         [('nodes["Wear value"].outputs[0].default_value', "0.5 + 0.25")])
+        copies = group.nodes
+        self.assertEqual((copies["Wear value"]["mark"], copies["Still"].outputs[0].default_value), ("kept", 0.25))
+        copied = copies["Sum"]
+        self.assertEqual((copied.operation, copied.mute, copied.inputs[1].default_value), ("SUBTRACT", True, 3.0))
+        self.assertEqual({(link.from_node.name, link.to_socket.name, link.is_muted) for link in group.links if link.to_node == copied},
+                         {(value.name, math.inputs[0].name, False), (still.name, math.inputs[2].name, True)})
+
     def test_two_receiver_groups_are_not_merged(self) -> None:
         """They can differ only in the value of a socket, which the merge does not compare."""
         twin = receiver("Hull", bpy.data.node_groups["SB Probe"])  # Hull.001

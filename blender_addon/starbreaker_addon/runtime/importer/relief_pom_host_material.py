@@ -170,10 +170,24 @@ def _copy_node(node: Any, tree: Any) -> Any:
             new[PROP_PARALLAX_DEPTH] = depth  # the Parallax control is off (``parallax.py``)
     if hasattr(node, "image"):
         new.image = node.image
-    for old, fresh in zip(node.inputs, new.inputs):
+    new.mute = node.mute
+    # A Value or RGB node has its value on its output.
+    for old, fresh in (*zip(node.inputs, new.inputs), *zip(node.outputs, new.outputs)):
         if hasattr(old, "default_value"):
             fresh.default_value = old.default_value
     return new
+
+
+def copy_nodes(source: Any, nodes: Iterable[Any], tree: Any) -> dict[str, Any]:
+    """Copy ``nodes`` of the tree ``source``, with the links between them, into ``tree``: old name -> new node."""
+    made = {node.name: _copy_node(node, tree) for node in nodes}
+    for link in source.links:
+        if link.from_node.name in made and link.to_node.name in made:
+            from_index = list(link.from_node.outputs).index(link.from_socket)
+            to_index = list(link.to_node.inputs).index(link.to_socket)
+            tree.links.new(made[link.from_node.name].outputs[from_index],
+                           made[link.to_node.name].inputs[to_index]).is_muted = link.is_muted
+    return made
 
 
 def _copy_decal_values(decal_tree: Any, tree: Any) -> dict[str, Any] | None:
@@ -186,14 +200,7 @@ def _copy_decal_values(decal_tree: Any, tree: Any) -> dict[str, Any] | None:
     if any(socket is None for socket in inputs.values()):
         return None
     sources = {name: _source(socket) for name, socket in inputs.items()}
-    made: dict[str, Any] = {}
-    for node in _upstream([s for s in sources.values() if s is not None]):
-        made[node.name] = _copy_node(node, tree)
-    for link in decal_tree.links:
-        if link.from_node.name in made and link.to_node.name in made:
-            from_index = list(link.from_node.outputs).index(link.from_socket)
-            to_index = list(link.to_node.inputs).index(link.to_socket)
-            tree.links.new(made[link.from_node.name].outputs[from_index], made[link.to_node.name].inputs[to_index])
+    made = copy_nodes(decal_tree, _upstream([s for s in sources.values() if s is not None]), tree)
     values: dict[str, Any] = {}
     for name, source in sources.items():
         if source is None:

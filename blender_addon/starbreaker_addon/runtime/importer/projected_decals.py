@@ -75,6 +75,7 @@ from .projected_decal_nodes import (
     ensure_projected_decal_group,
     ensure_projected_decal_layer_group,
 )
+from .relief_pom_host_material import copy_nodes
 from .shared_groups import group_base_name
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 from .utils import _scene_matrix_to_blender
@@ -460,9 +461,18 @@ def _shared_receiver(tree: Any, name: str) -> None:
                     values.setdefault((source.name, index), []).append((socket, link.is_muted))
     if not values:
         return
-    group = tree.copy()
-    group.name = f"SB Receiver {name}"
+    # Not ``tree.copy()``: the copy of a material's own tree is not a node group, and a save loses it.
+    group = bpy.data.node_groups.new(f"SB Receiver {name}", "ShaderNodeTree")
     group[PROP_DECAL_RECEIVER] = name
+    copies = copy_nodes(tree, [node for node in tree.nodes if node.name not in draws], group)
+    for old, copy in copies.items():
+        copy.name = old
+        for key, value in tree.nodes[old].items():
+            copy[key] = value
+    paths = tuple(f'nodes["{bpy.utils.escape_identifier(old)}"]' for old in copies)
+    for driver in tree.animation_data.drivers if tree.animation_data else ():
+        if driver.data_path.startswith(paths):
+            (group.animation_data or group.animation_data_create()).drivers.from_existing(src_driver=driver)
     for (source, index), readers in values.items():
         group.interface.new_socket(
             name=readers[0][0].name, in_out="OUTPUT", socket_type=_GROUP_SOCKETS[tree.nodes[source].outputs[index].type])
@@ -475,12 +485,10 @@ def _shared_receiver(tree: Any, name: str) -> None:
     shared.label = "Receiver"
     shared.location = (left.location.x - 600.0, left.location.y)
     for number, ((source, index), readers) in enumerate(values.items()):
-        group.links.new(group.nodes[source].outputs[index], output.inputs[number])
+        group.links.new(copies[source].outputs[index], output.inputs[number])
         for socket, is_muted in readers:
             tree.links.new(shared.outputs[number], socket).is_muted = is_muted
     kept = {*draws, shared.name}
-    for node in [node for node in group.nodes if node.name in draws]:
-        group.nodes.remove(node)
     for node in [node for node in tree.nodes if node.name not in kept]:
         tree.nodes.remove(node)
 
