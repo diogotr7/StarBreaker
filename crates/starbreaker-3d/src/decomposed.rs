@@ -2139,9 +2139,13 @@ pub(crate) fn write_decomposed_export(
                 lights.push(value);
             }
         }
-        let environment_probes = container.environment_probes.iter()
-            .map(|probe| env_probes::probe_record(probe, &mut files, p4k, existing_asset_paths, &mut probe_cube_cache))
-            .collect::<Result<Vec<_>, _>>()?;
+        let environment_probes = env_probes::probe_records(
+            &container.environment_probes,
+            &mut files,
+            p4k,
+            existing_asset_paths,
+            &mut probe_cube_cache,
+        )?;
         interior_light_elapsed += light_start.elapsed();
 
         interior_records.push(InteriorContainerRecord {
