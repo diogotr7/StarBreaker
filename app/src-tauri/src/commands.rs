@@ -1677,6 +1677,33 @@ fn app_export_options() -> starbreaker_3d::ExportOptions {
     }
 }
 
+/// The options of a socpak (room) export: the CLI's `socpak export` ones. WOR-4099: the
+/// animations are the doors and elevators, which become children of the package.
+fn socpak_export_options(request: &SocpakExportRequest) -> starbreaker_3d::ExportOptions {
+    let material_mode = match request.material_mode.to_lowercase().as_str() {
+        "none" => starbreaker_3d::MaterialMode::None,
+        "colors" => starbreaker_3d::MaterialMode::Colors,
+        "all" => starbreaker_3d::MaterialMode::All,
+        _ => starbreaker_3d::MaterialMode::Textures,
+    };
+    starbreaker_3d::ExportOptions {
+        kind: starbreaker_3d::ExportKind::Decomposed,
+        format: starbreaker_3d::ExportFormat::Blend,
+        material_mode,
+        include_attachments: true,
+        include_interior: true,
+        include_lights: request.include_lights,
+        include_nodraw: request.include_nodraw,
+        texture_mip: request.mip,
+        lod_level: request.lod,
+        threads: 0,
+        include_animations: true,
+        apply_default_animation_pose: false,
+        socpak_path_filter: request.socpak_path_filter.as_ref().map(normalize_socpak_path_filter),
+        ..app_export_options()
+    }
+}
+
 #[tauri::command]
 pub async fn export_socpaks(
     app: AppHandle,
@@ -1704,28 +1731,7 @@ pub async fn export_socpaks(
 
     tokio::task::spawn_blocking(move || -> Result<SocpakExportDone, AppError> {
         let db = starbreaker_datacore::database::Database::from_bytes(&dcb_bytes)?;
-        let material_mode = match request.material_mode.to_lowercase().as_str() {
-            "none" => starbreaker_3d::MaterialMode::None,
-            "colors" => starbreaker_3d::MaterialMode::Colors,
-            "all" => starbreaker_3d::MaterialMode::All,
-            _ => starbreaker_3d::MaterialMode::Textures,
-        };
-        let opts = starbreaker_3d::ExportOptions {
-            kind: starbreaker_3d::ExportKind::Decomposed,
-            format: starbreaker_3d::ExportFormat::Blend,
-            material_mode,
-            include_attachments: false,
-            include_interior: true,
-            include_lights: request.include_lights,
-            include_nodraw: request.include_nodraw,
-            texture_mip: request.mip,
-            lod_level: request.lod,
-            threads: 0,
-            include_animations: false,
-            apply_default_animation_pose: false,
-            socpak_path_filter: request.socpak_path_filter.as_ref().map(normalize_socpak_path_filter),
-            ..app_export_options()
-        };
+        let opts = socpak_export_options(&request);
         let output_root = PathBuf::from(&request.output_dir);
         let mut existing = (!request.overwrite_existing_assets)
             .then(|| collect_existing_decomposed_assets(&output_root, &p4k))
@@ -2367,11 +2373,16 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "export_compare_tests.rs"]
+mod export_compare_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         app_export_options, decomposed_package_directory_name, export_entity_name,
         prepare_decomposed_output_root, sanitize_export_name, should_skip_existing_decomposed_asset,
-        snapshot_export_progress, source_asset_candidates, ExportProgressSlot,
+        snapshot_export_progress, socpak_export_options, source_asset_candidates, ExportProgressSlot,
+        SocpakExportRequest,
     };
     use starbreaker_common::Progress;
     use std::sync::Arc;
@@ -2382,6 +2393,23 @@ mod tests {
     fn every_app_export_writes_shader_graph_records() {
         // WOR-2508: a graphless sidecar would replace a shared one with records.
         assert!(app_export_options().shader_graphs);
+    }
+
+    #[test]
+    fn a_socpak_export_has_animations() {
+        // WOR-4099: without them the doors and elevators of a room are static meshes.
+        let request = SocpakExportRequest {
+            socpak_paths: Vec::new(),
+            output_dir: String::new(),
+            lod: 0,
+            mip: 0,
+            material_mode: "all".into(),
+            include_lights: true,
+            overwrite_existing_assets: true,
+            include_nodraw: false,
+            socpak_path_filter: None,
+        };
+        assert!(socpak_export_options(&request).include_animations);
     }
 
     #[test]
