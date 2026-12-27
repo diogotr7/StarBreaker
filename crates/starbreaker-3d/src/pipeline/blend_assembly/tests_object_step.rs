@@ -150,10 +150,15 @@ fn the_step_is_finished_when_each_slot_is() {
 fn one_slot_for_the_add_on_leaves_the_step_open() {
     let mut open = object("Open", &["frame", "frame"]);
     open.material_slots[1].source_id = None;
-    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass"]), open])), None, "a slot with no record");
-    let mut open = object("Open", &["frame"]);
-    open.material_slots[0].source_id = Some(9);
-    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass"]), open])), None, "a record that the sidecar does not have");
+    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass"]), open])), None, "a slot with no ID");
+}
+
+/// The exporter finishes it: nothing draws it (`unlisted_record`).
+#[test]
+fn a_slot_whose_id_the_sidecar_does_not_have_is_finished() {
+    let mut unlisted = object("Unlisted", &["frame"]);
+    unlisted.material_slots[0].source_id = Some(9);
+    assert_eq!(mark(&scene(true, true, &[object("Pane", &["glass"]), unlisted])), Some(json!(1)));
 }
 
 #[test]
