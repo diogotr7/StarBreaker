@@ -971,6 +971,7 @@ def _material_slot_can_refresh(
 
 
 def _canonical_source_name(name: str) -> str:
+    """The submaterial name in a material name, stripped as the keys of ``_submaterials_by_name`` are (WOR-4045)."""
     if len(name) > 4 and name[-4] == "." and name[-3:].isdigit():
         name = name[:-4]
     if "_mtl_" in name:
@@ -986,7 +987,7 @@ def _canonical_source_name(name: str) -> str:
         name = name.split("__", 1)[0]
     if "#" in name:
         name = name.split("#", 1)[0]
-    return name
+    return name.strip()
 
 
 def _slot_mapping_for_object(obj: bpy.types.Object) -> list[int | None] | None:

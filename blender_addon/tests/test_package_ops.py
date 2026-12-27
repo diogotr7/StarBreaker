@@ -2346,6 +2346,20 @@ class PackageOpsTests(unittest.TestCase):
         self.assertTrue(po._material_slot_can_refresh(obj, 0, material, sidecar))
         self.assertTrue(po._object_needs_material_refresh(obj, sidecar))
 
+    def test_a_name_that_ends_with_a_space_is_refreshable(self) -> None:
+        """The .mtl of a paint can name a submaterial with a space at the end (WOR-4045). An object with
+        only that slot was skipped at the load and stayed white."""
+        po = self.package_ops
+        record = types.SimpleNamespace(index=20, submaterial_name="metal_Primary_Stencil ")
+        sidecar = types.SimpleNamespace(submaterials=[record])
+        material = FakeMaterial("ship_camo_mtl_metal_Primary_Stencil _08")
+        obj = FakeObject("door")
+        obj.type = "MESH"
+        obj.material_slots = [FakeSlot(material)]
+
+        self.assertTrue(po._object_needs_material_refresh(obj, sidecar))
+        self.assertIs(po._source_submaterial_for_slot(obj, 0, material, sidecar), record)
+
     def test_mesh_without_slots_needs_a_refresh_only_with_faces(self) -> None:
         """The exporter gives a mesh with no faces no slot (WOR-4003): there is nothing to build."""
         po = self.package_ops
