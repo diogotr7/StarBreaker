@@ -1289,6 +1289,7 @@ pub fn write_decomposed_export_blend(
         prewarmed_png_cache.len(),
         prewarmed_mtl_cache.len(),
     ));
+    drop(prewarm_assets);
     let prewarm_rough_start = Instant::now();
     let prewarmed_roughness_cache =
         crate::decomposed::prewarm_decomposed_roughness(p4k, &prewarm_ddna_sources, opts.texture_mip, opts.texture_container);
@@ -1477,6 +1478,7 @@ pub fn write_decomposed_export_blend(
         }
         child_override_by_original.insert(original_key, override_path);
     }
+    drop(child_mesh_data_map);
     if !child_override_by_original.is_empty() {
         for file in &mut manifest_files {
             if !file.relative_path.ends_with("scene.json") {
@@ -1558,6 +1560,10 @@ pub fn write_decomposed_export_blend(
             blend_files.push(file);
         }
     }
+    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
+        .into_iter()
+        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset, skin.joint_names.clone())))
+        .collect();
     paint_splits.make_meshes(&blend_asset_jobs, &scene_clips)?;
     log_phase(format_args!("build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
@@ -1715,10 +1721,6 @@ pub fn write_decomposed_export_blend(
     // Library paths are relative to scene.blend location, which is in Packages/{package}/
     // So we need ../../Data/Objects to reach the shared assets
     log::info!("[blend-debug] Creating scene.blend with {} children and {} lights", children_for_scene.len(), extracted_lights.len());
-    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
-        .iter()
-        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset.clone(), skin.joint_names.clone())))
-        .collect();
     let vertex_counts: HashMap<(String, String), usize> = refs_by_asset
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
