@@ -3,7 +3,7 @@
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> [--approved <sha>] \
         --ships <A,B or a file> [--parts own,paints,approved,new] [--paint-ships <file>] [--export-slot "<command> --"] [--slot "<command> --"] \
         [--p4k <Data.p4k>] [--blender <program>]
-    uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --table
+    uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --table | --compare
     uv run python blender_addon/scripts/fleet_compare.py <folder> --commit <sha> --ships <A,B> --accept <other folder>
 
 One ship after the other: export, finish in Blender, save what is in the files, compare, delete the export. The exports of
@@ -20,7 +20,9 @@ with the times, the reasons and what each snapshot was made from.
 
 A part that is there is not made again, unless a file that makes the old way changed (``fleet_compare_sources.py``). When one
 changed: make the old way of a few ships with the new commit in another folder, then ``--accept`` that folder. When they are
-the same, all saved ones stay. A stopped run goes on where it was.
+the same, all saved ones stay. A stopped run goes on where it was. When a rule of the compare
+changed: ``--compare`` gives new verdicts from what is saved. Not compared: materials that the new way keeps in the file for another
+lighting mode or paint and that no object uses now.
 
 A name with ``.socpak`` in it is a room: the text that finds it in the archive (``<folder>\\<room>.socpak``). It has the
 parts ``own``, ``approved`` and ``new``, and no paints. Another Blender version needs its own ``<folder>``.
@@ -102,12 +104,39 @@ def look(snapshot: dict) -> dict:
     return {"blend": snapshot["blend"], "content": {"objects": objects}, "table": table}
 
 
+# What the exporter notes in the file for a later change, and folders. The add-on's own way does not write them, and nothing
+# in the file is drawn from them: the materials that they point to are used at a switch of the lighting mode or the paint.
+NOTES = {"starbreaker_scene_child", "starbreaker_game_match_materials", "starbreaker_game_match_registry",
+         "starbreaker_palette_scope_map", "starbreaker_export_root"}
+
+
+def own_rows(old: dict, new: dict) -> list[dict]:
+    """The differences between the two ways of a ship as it is: everything but the ``NOTES``."""
+    def without_notes(snapshot: dict) -> dict:
+        objects = {name: {**obj, "custom": {key: value for key, value in obj["custom"].items() if key not in NOTES}}
+                   for name, obj in snapshot["content"]["objects"].items()}
+        return {**snapshot, "content": {**snapshot["content"], "objects": objects}}
+    return Comparison(without_notes(old), without_notes(new)).rows
+
+
+def with_palette_names(fresh: dict, pairs: set[tuple[str, str]]) -> dict:
+    """``fresh`` with the palette names of the other file. A paint on the ship has the name of its record, and in the paint
+    table the name of its row. Only a name that always goes with one other name changes; the colours stay and are compared."""
+    text = json.dumps(fresh)
+    for a, b in pairs:
+        if a != b and sum(a == x for x, _ in pairs) == sum(b == y for _, y in pairs) == 1 and f"<palette {b}>" not in text:
+            text = text.replace(f"<palette {a}>", f"<palette {b}>")
+    return json.loads(text)
+
+
 def paint_rows(fresh: dict, changed: dict, named: set[int]) -> tuple[list[dict], int]:
     """The differences between a fresh export with a paint and a change to that paint, and how many are on objects that the
     paint does not name: these keep the look of the export after a change (the owner's ruling, WOR-3930)."""
-    rows = Comparison(look(fresh), look(changed)).rows
-    children = {name: obj["custom"].get("starbreaker_scene_child") for name, obj in changed["content"]["objects"].items()}
+    before, after = (snapshot["content"]["objects"] for snapshot in (fresh, changed))
+    children = {name: obj["custom"].get("starbreaker_scene_child") for name, obj in after.items()}
     kept = {name for name, child in children.items() if child is not None and child not in named}
+    pairs = {tuple(objects[name]["custom"].get("starbreaker_palette_id") for objects in (before, after)) for name, child in children.items() if child in named and name in before}
+    rows = Comparison(with_palette_names(look(fresh), {pair for pair in pairs if all(pair)}), look(changed)).rows
     ours = [row for row in rows if row["where"].split("/")[1] not in kept]
     return ours, len(rows) - len(ours)
 
@@ -243,6 +272,20 @@ class Ship:
         paints = {} if self.not_chosen else self.state["paints"] or {}
         found = self.finish("new", self.exports["new"][0], self.args.commit_from, {name: paint["id"] for name, paint in paints.items()})
         start = time.time()
+        self.compare(found, self.args.commit_from)
+        self.state["parts"]["new"]["seconds"]["compare"] = round(time.time() - start, 1)
+
+    def compare_saved(self) -> None:
+        """The verdicts again, from the saved snapshots: after a change of the rules, with no export and no Blender."""
+        if "made_from" in self.state["parts"].get("new", {}):
+            files = {state: self.folder / f"new{'' if state == 'own' else f'-{state}'}.json.gz" for state in ("own", *(self.state["paints"] or {}), "back")}
+            self.compare({state: read_snapshot(file) for state, file in files.items() if file.is_file()},
+                         self.state["parts"]["new"]["made_from"])
+            self.store()
+
+    def compare(self, found: dict[str, dict], source: dict) -> None:
+        """The verdict of each state of the new way against the old way."""
+        paints = self.state["paints"] or {}
         for state, snapshot in found.items():
             reference = self.folder / f"{'own' if state == 'back' else state}.json.gz"
             if not reference.is_file():
@@ -252,15 +295,14 @@ class Ship:
             if state in paints:
                 rows, kept = paint_rows(old, snapshot, set(paints[state]["named"]))
             else:
-                rows = Comparison(old, snapshot).rows
+                rows = own_rows(old, snapshot)
             problems = file_problems(snapshot, [])
             (self.folder / f"differences-{state}.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
             self.state["compare"][state] = {
                 "verdict": "NOT THE SAME" if rows else "SAME, BUT NOT READY" if problems else "SAME", "differences": len(rows),
-                "kept_by_ruling": kept, "problems": problems[:20], "commit": self.args.commit_from["commit"],
+                "kept_by_ruling": kept, "problems": problems[:20], "commit": source["commit"],
                 "materials": sum(ref.startswith("@Material:") for ref in snapshot["table"]),
                 "nodes": sum(ref.startswith("@Node:") for ref in snapshot["table"])}
-        self.state["parts"]["new"]["seconds"]["compare"] = round(time.time() - start, 1)
 
     def do_exports(self) -> None:
         """All exports of the ship. ``exports.json`` in its work folder says what the Blender turn has to do."""
@@ -376,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full-exports", action="store_true", help="share no file between the exports of a ship")
     parser.add_argument("--free", type=int, default=75, help="GiB that the disk must have free before a ship")
     parser.add_argument("--table", action="store_true", help="only print the table")
+    parser.add_argument("--compare", action="store_true", help="the verdicts again from what is saved, then the table")
     parser.add_argument("--accept", type=Path, help="a folder with the old way of --ships from new code: when it is the same as here, all saved ones count")
     arguments = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(arguments)
@@ -390,7 +433,10 @@ def main(argv: list[str] | None = None) -> int:
     args.same = accepted(args.folder)
     args.commit_from = made_from(args.folder, args.commit)
     args.approved_from = made_from(args.folder, args.approved) if args.approved else None
-    if args.table:
+    if args.compare:
+        for name in args.ships:
+            Ship(args, name).compare_saved()
+    if args.table or args.compare:
         return bool(table(args))
     if not args.blender or not args.p4k:
         parser.error("give --blender and --p4k")

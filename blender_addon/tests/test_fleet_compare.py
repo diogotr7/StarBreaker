@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from fleet_compare import named_children, paint_classes, paint_rows, test_paints  # noqa: E402
+from fleet_compare import named_children, own_rows, paint_classes, paint_rows, test_paints  # noqa: E402
 import fleet_compare  # noqa: E402
 import fleet_compare_sources as sources  # noqa: E402
 from fleet_compare_sources import still_counts  # noqa: E402
@@ -86,6 +86,31 @@ class FleetCompareTests(unittest.TestCase):
         self.assertEqual(paint_rows(fresh, snapshot(0.1, "Paint of the table", "palette/b"), {1}), ([], 0))
         rows, kept = paint_rows(fresh, snapshot(0.2, "Paint", "palette/a"), {1})
         self.assertEqual(([row["where"].split("/")[1] for row in rows], kept), (["hull", "wing"], 1))
+
+    def test_a_paint_has_another_palette_name_on_the_ship_than_in_the_table(self) -> None:
+        def named(colour: float, palette: str, seat: str) -> dict:
+            row = snapshot(colour, "Paint", palette)
+            for part in ("hull", "seat"):  # no number, and a part that the paint does not name
+                row["content"]["objects"][part]["custom"]["starbreaker_palette_id"] = seat
+            tree, = (block["tree"] for block in row["table"].values())
+            tree["links"] = {f"PALETTE_<palette {palette}> [Color]": [f"PALETTE_<palette {palette}> [UV]"]}
+            return row
+        fresh = named(0.1, "palette/paint_b", "palette/paint_b")
+        self.assertEqual(paint_rows(fresh, named(0.1, "palette/b", "palette/a"), {1}), ([], 0))
+        self.assertTrue(paint_rows(fresh, named(0.2, "palette/b", "palette/a"), {1})[0], "other colours under the other name")
+        both = named(0.1, "palette/b", "palette/a")
+        both["content"]["objects"]["wing"]["custom"]["starbreaker_palette_id"] = "palette/c"
+        self.assertTrue(paint_rows(fresh, both, {1, 3})[0], "one palette there is two palettes here")
+
+    def test_the_ship_as_it_is_compares_all_but_the_notes_of_the_new_way(self) -> None:
+        old, new = snapshot(0.1, "Paint", "palette/a"), snapshot(0.1, "Paint", "palette/a")
+        for obj in old["content"]["objects"].values():
+            obj["custom"].pop("starbreaker_scene_child", None)
+        new["content"]["objects"]["hull"]["custom"] |= {"starbreaker_export_root": "/x/new", "starbreaker_game_match_materials": "{}"}
+        self.assertEqual(own_rows(old, new), [])
+        self.assertIn("starbreaker_scene_child", new["content"]["objects"]["wing"]["custom"], "the snapshot stays as it was")
+        new["content"]["objects"]["hull"]["custom"]["starbreaker_other"] = 1
+        self.assertEqual([row["where"] for row in own_rows(old, new)], ["objects/hull/custom/starbreaker_other"])
 
     def digests(self, **changed: str) -> dict[str, str]:
         """``made_from`` of the add-on in this checkout, with one file changed for each name in ``changed``."""
@@ -176,6 +201,13 @@ class FleetCompareTests(unittest.TestCase):
             before = (folder / "ran").read_text()
             fleet_compare.main(command)
             self.assertEqual((folder / "ran").read_text(), before, "a ship that is done is not done twice")
+            path = folder / "ships" / "A" / "state.json"
+            state = json.loads(path.read_text())
+            verdicts = state["compare"]
+            path.write_text(json.dumps(state | {"compare": {}}))
+            fleet_compare.main([*command, "--compare"])
+            self.assertEqual(json.loads(path.read_text())["compare"], verdicts, "the same verdicts from what is saved")
+            self.assertEqual((folder / "ran").read_text(), before, "with no export and no Blender")
 
     def test_a_room_has_no_paints_and_its_path_is_no_folder(self) -> None:
         with tempfile.TemporaryDirectory() as name:
