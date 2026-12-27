@@ -10,11 +10,11 @@ use super::tests_scene_state::passes;
 use super::*;
 use crate::types::SubMesh;
 
-const HULL: &str = "Data/Objects/hull.blend";
-const COPY: &str = "seat:stripe__raised_sheet";
+pub(super) const HULL: &str = "Data/Objects/hull.blend";
+pub(super) const COPY: &str = "seat:stripe__raised_sheet";
 
 /// A panel (slot 0) and a stripe at `height` above it (slot 1).
-fn hull(height: f32) -> Vec<u8> {
+pub(super) fn hull(height: f32) -> Vec<u8> {
     let mut mesh = Mesh::empty();
     let square = |half: f32, z: f32| [[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]];
     mesh.positions = [square(1.5, 0.0), square(0.2, height)].concat();
@@ -29,7 +29,7 @@ fn hull(height: f32) -> Vec<u8> {
     mesh_to_blend("Hull", &mesh, &None, None, None, &[], &[]).unwrap()
 }
 
-fn object(name: &str, slots: [&str; 2]) -> LinkedMeshInstance {
+pub(super) fn object(name: &str, slots: [&str; 2]) -> LinkedMeshInstance {
     let id = |name: &str| if name == "hull" { 1 } else { 2 };
     LinkedMeshInstance {
         name: name.into(), source_object_name: name.into(), mesh_name: "Hull".into(), mesh_asset: HULL.into(), blend_path: format!("//../../{HULL}"),

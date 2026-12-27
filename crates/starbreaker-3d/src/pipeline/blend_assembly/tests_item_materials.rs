@@ -7,6 +7,7 @@ use starbreaker_blend::MDEFORMVERT_SIZE;
 
 use super::package_files::PackageFiles;
 use super::tests_foreign_meshes::{numbers, object, pointer_properties, solid, square};
+use super::tests_raised_sheets::{hull, COPY, HULL};
 use super::tests_relief_hosts::relief;
 use super::tests_scene_state::{glowing_panel_files, number};
 use super::tests_scene_materials::{file, finished, instance, package_files, record, slot, GRAPH};
@@ -21,12 +22,12 @@ fn dress(records: Vec<Value>, outfit: Value, instances: &[LinkedMeshInstance]) -
 fn dress_with(mut files: Vec<ExportedFile>, outfit: Value, instances: &[LinkedMeshInstance]) -> (Value, Vec<ExportedFile>) {
     // `controls` has the form of a character with none.
     files[0].bytes = json!({"root_entity": {"palette_id": null, "character": {"outfit": outfit}}}).to_string().into_bytes();
-    let (_, materials, foreign) = create_scene_blend_and_materials(
+    let (_, materials, foreign, raised) = create_scene_blend_and_materials(
         "Seat", "Seat", instances, &[], &HashMap::new(), &HashSet::new(), &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
         Some(&PackageFiles::new(&files, None, None, None)),
     )
     .unwrap();
-    let items = item_materials::write("Seat", instances, &materials, foreign.as_ref(), &mut files).unwrap();
+    let items = item_materials::write("Seat", instances, &materials, foreign.as_ref(), raised.as_ref(), &mut files).unwrap();
     let scene: Value = serde_json::from_slice(&files[0].bytes).unwrap();
     (scene["root_entity"]["character"]["outfit"].clone(), items)
 }
@@ -110,6 +111,21 @@ fn an_item_file_has_all_that_its_materials_use_and_nothing_else() {
     assert!(blend.ids(b"NT").any(|group| group.id_name() == "SB Test 01234567 [1/2]"));
 }
 
+/// WOR-4116: an outfit change shows what a new export of the outfit has.
+#[test]
+fn a_raised_sheet_of_an_item_draws_the_copy_that_casts_no_shadow() {
+    for (height, stripe) in [(0.006, COPY), (0.05, "seat:stripe")] {
+        let mut files = package_files(GRAPH, vec![record("hull", 1), record("stripe", 2)]);
+        files.push(file(HULL, hull(height)));
+        let vest = LinkedMeshInstance { entity_name: "vest".to_string(), ..tests_raised_sheets::object("Hull", ["hull", "stripe"]) };
+        let (outfit, items) = dress_with(files, json!({"pieces": [{"object": "vest"}]}), &[vest]);
+        assert_eq!(outfit["finished"]["passes"]["raised_sheets"], 1);
+        let vest = &outfit["pieces"][0]["finished"];
+        assert_eq!((&vest["material_slots"], &vest["left"]), (&json!({"Hull": ["seat:hull", stripe]}), &json!([])), "a stripe {height} m above");
+        assert_eq!(finished(&items[0].bytes), ["seat:hull", stripe], "no slot shows the original of a sheet");
+    }
+}
+
 /// The settings of Cycles are blocks of their own, as `scene.blend` has them (WOR-3846).
 #[test]
 fn a_mostly_dark_glow_of_an_item_is_no_mesh_light() {
@@ -160,7 +176,7 @@ const LIFT: &str = "starbreaker_decal_offset";
 #[test]
 fn an_item_file_has_the_mesh_that_a_relief_over_another_item_cut() {
     let (outfit, items) = armed(Some(solid()), 0.0005);
-    assert_eq!(outfit["finished"]["passes"], json!({"pom_foreign_hosts": 1}));
+    assert_eq!(outfit["finished"]["passes"], json!({"pom_foreign_hosts": 1, "raised_sheets": 1}));
     let (rifle, magazine) = (&outfit["rigid"][0]["finished"], &outfit["rigid"][0]["loadout"][0]["finished"]);
     assert_eq!((&rifle["left"], &magazine["left"]), (&json!([]), &json!([])));
     assert_eq!(rifle["relief_meshes"], json!({}), "nothing lies over another object");
@@ -194,7 +210,7 @@ fn the_block_of_an_item_changes_when_the_host_of_its_decal_does() {
     let with_rifle = armed_part(&armed(Some(solid()), 0.0005).0);
     let (outfit, items) = armed(None, 0.0005);
     let alone = armed_part(&outfit);
-    assert_eq!(outfit["finished"]["passes"], json!({"pom_foreign_hosts": 1}), "the pass looked, and there is no host");
+    assert_eq!(outfit["finished"]["passes"], json!({"pom_foreign_hosts": 1, "raised_sheets": 1}), "the pass looked, and there is no host");
     assert_eq!((&alone["left"], &alone["relief_meshes"]), (&json!([]), &json!({})));
     assert_eq!(BlendFile::parse(&items[0].bytes).unwrap().ids(b"ME").count(), 0);
     assert_ne!(alone, with_rifle);

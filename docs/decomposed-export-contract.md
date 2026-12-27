@@ -3831,7 +3831,7 @@ the package has `finished`:
 | Field | Meaning |
 |---|---|
 | `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, and the meshes of `relief_meshes`, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
-| `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. `null`: the add-on builds the slot |
+| `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. A raised sheet has the name of its copy (see below). `null`: the add-on builds the slot |
 | `relief_meshes` | The objects that a relief decal over another object changed (WOR-4058, see below): `{<object>: {mesh, added_slots}}`, by the same names as `material_slots`. `mesh`: the name of its new mesh in `materials_file`. `added_slots`: the material name of each slot after those of `material_slots`; `null` is an empty slot. An object that is not here shows the mesh of `mesh_asset` |
 | `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it. Only when `outfit.finished.passes` has no `pom_foreign_hosts` |
 | `skin` | A material of the item scatters light by random walk (it is part of the skin medium). `null`: a slot in `left` can change the answer |
@@ -3865,6 +3865,12 @@ and against the slots of the mesh files on disk. So a swap gives the files that 
 new package in that outfit has. The name of a material can differ from the name
 that the same surface has in `scene.blend` or in another outfit (a hash after it):
 find it by its name in its own file. Files of earlier outfits stay in the package.
+
+**Raised sheets of an item** (WOR-4116). A slot that is a raised sheet (see "What a raised sheet changes") has the name
+`<material>__raised_sheet` in `material_slots`, or in `added_slots`, and the file has that copy. The original is in the
+file only when another slot of the item shows it. With `"raised_sheets": 1` in `outfit.finished.passes` the exporter
+looked at every item, so a slot with another name is no sheet. Without the mark no slot has a copy: the exporter could not
+do the pass, or it could not do the one for `relief_meshes`.
 
 A glow in these files has the emission sampling of the Realistic lighting mode, and the result does not
 say when the exporter could not read the texture or the faces of one. So the add-on does the

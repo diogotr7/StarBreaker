@@ -217,6 +217,13 @@ pub(super) struct RaisedSheets {
     pub(super) paints: Vec<SheetSlots>,
 }
 
+impl RaisedSheets {
+    /// The copy that the slot of the object draws in the paint of the export. `None`: it is no raised sheet.
+    pub(super) fn exported(&self, instance: usize, slot: usize) -> Option<&str> {
+        self.paints[0].get(&instance)?.iter().find(|(sheet, ..)| *sheet == slot).map(|(_, _, copy)| &**copy)
+    }
+}
+
 impl SceneMaterials {
     /// Give each sheet of the objects its copy, which is there once in all paints. A material that draws nothing
     /// gets none.

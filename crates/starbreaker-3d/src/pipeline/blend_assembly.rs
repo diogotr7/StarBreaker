@@ -1717,7 +1717,7 @@ pub fn write_decomposed_export_blend(
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
         .collect();
-    let (scene_blend_bytes, scene_materials, foreign_meshes) = create_scene_blend_and_materials(
+    let (scene_blend_bytes, scene_materials, foreign_meshes, raised_sheets) = create_scene_blend_and_materials(
         &scene_package_name,
         &scene_entity_name,
         &scene_mesh_instances,
@@ -1744,7 +1744,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[timing][blend] scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
 
-    let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, foreign_meshes.as_ref(), &mut manifest_files)?;
+    let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, foreign_meshes.as_ref(), raised_sheets.as_ref(), &mut manifest_files)?;
     log::info!("[timing][blend] item_materials: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
     
@@ -4138,8 +4138,8 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     scene.map(|(bytes, ..)| bytes)
 }
 
-/// The bytes of `scene.blend`, its finished materials, and the meshes that the relief decals over other objects
-/// changed. `None`: the add-on does that pass.
+/// The bytes of `scene.blend`, its finished materials, the meshes that the relief decals over other objects
+/// changed, and the raised sheets. `None`: the add-on does that pass.
 #[allow(clippy::too_many_arguments)]
 fn create_scene_blend_and_materials(
     package_name: &str,
@@ -4157,7 +4157,7 @@ fn create_scene_blend_and_materials(
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
-) -> Result<(Vec<u8>, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>), Error> {
+) -> Result<(Vec<u8>, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>, Option<raised_sheets::RaisedSheets>), Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
     let mut light_source_names = HashMap::new();
@@ -5583,7 +5583,7 @@ fn create_scene_blend_and_materials(
     write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
     
     // Return uncompressed for now (Phase 2 will handle compression)
-    Ok((out, scene_materials, foreign_meshes))
+    Ok((out, scene_materials, foreign_meshes, raised_sheets))
 }
 
 fn linked_collection_object_data(entries: &[(u64, u64)]) -> Vec<(u64, Vec<u8>)> {
