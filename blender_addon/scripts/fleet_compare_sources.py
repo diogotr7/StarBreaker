@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tarfile
@@ -114,16 +115,23 @@ def still_counts(old: dict | None, now: dict, part: str, same: list[dict] = ()) 
     return before == after or any([row["from"], row["to"]] == [before, after] for row in same)
 
 
+def without_relief_numbers(snapshot: dict) -> dict:
+    """``snapshot`` without the number in the name of a relief decal's copy (``pom__host_relief_1abde558 + projector_o1``). It is a
+    hash of the identity of the host, which is random on each load (``PER_RUN_PROPS``). A snapshot has no such number at the
+    end of a name, but it has the ones in the middle and in the list of a projector. The copy itself is compared (WOR-4045)."""
+    return json.loads(re.sub(r"(__host_relief)_[0-9a-f]{8}(?![0-9a-zA-Z_])", r"\1", json.dumps(snapshot)))
+
+
 def accept(folder: Path, fresh: Path, ships: list[str]) -> bool:
     """Compare the old way of ``ships`` in the folder ``fresh``, made with new code, with the saved one. When all are the
-    same, the snapshots of the old code count for the new code too."""
+    same, the snapshots of the old code count for the new code too. The random number of a relief copy is not compared."""
     pairs, bad = set(), 0
     for ship in ships:
         old, new = (json.loads((root / "ships" / ship / "state.json").read_text())["parts"] for root in (folder, fresh))
         parts = [part for part in new if part not in ("new", "approved")]
         for part in parts:
             why = new[part].get("why") or old.get(part, {"why": "not saved"}).get("why")
-            rows = [] if why else Comparison(*(read_snapshot(root / "ships" / ship / f"{part}.json.gz") for root in (folder, fresh))).rows
+            rows = [] if why else Comparison(*(without_relief_numbers(read_snapshot(root / "ships" / ship / f"{part}.json.gz")) for root in (folder, fresh))).rows
             bad += bool(why or rows)
             print(f"{ship} {part}: {why or (f'{len(rows)} differences, first {rows[0]}' if rows else 'the same')}", flush=True)
             if not why:

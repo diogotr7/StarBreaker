@@ -52,7 +52,7 @@ import time
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
-from fleet_compare_sources import accept, accepted, addon_folder, made_from, still_counts  # noqa: E402
+from fleet_compare_sources import accept, accepted, addon_folder, made_from, still_counts, without_relief_numbers  # noqa: E402
 
 PARTS = ("own", "paints", "approved", "new")
 PAINT_PORT = "hardpoint_paint"
@@ -111,25 +111,13 @@ NOTES = {"starbreaker_scene_child", "starbreaker_game_match_materials", "starbre
          "starbreaker_palette_scope_map", "starbreaker_export_root"}
 
 
-# The add-on takes this list away at a paint change and makes it again when it needs it (``forget_shared_glow_targets``).
-GLOW = "starbreaker_shared_glow_control"
-
-
-def without_relief_numbers(snapshot: dict) -> dict:
-    """``snapshot`` without the number in the name of a relief decal's copy (``pom__host_relief_1abde558 + projector_o1``). It is a
-    hash of the identity of the host, which is random on each load (``PER_RUN_PROPS``). A snapshot has no such number at the
-    end of a name, but it has the ones in the middle and in the list of a projector. The copy itself is compared (WOR-4045)."""
-    return json.loads(re.sub(r"(__host_relief)_[0-9a-f]{8}(?![0-9a-zA-Z_])", r"\1", json.dumps(snapshot)))
-
-
-def own_rows(old: dict, new: dict, back: bool = False) -> list[dict]:
+def own_rows(old: dict, new: dict) -> list[dict]:
     """The differences between the two ways of a ship as it is: everything but the ``NOTES`` and the numbers
-    of the relief copies. ``back``: after a paint change and back, the ``GLOW`` list may be gone. A list that is there is compared."""
+    of the relief copies."""
     def without_notes(snapshot: dict) -> dict:
         objects = {}
         for name, obj in snapshot["content"]["objects"].items():
-            gone = back and GLOW not in new["content"]["objects"].get(name, {"custom": {GLOW: 1}})["custom"]
-            objects[name] = {**obj, "custom": {key: value for key, value in obj["custom"].items() if key not in NOTES and not (gone and key == GLOW)}}
+            objects[name] = {**obj, "custom": {key: value for key, value in obj["custom"].items() if key not in NOTES}}
         return {**snapshot, "content": {**snapshot["content"], "objects": objects}}
     return Comparison(*(without_relief_numbers(without_notes(snapshot)) for snapshot in (old, new))).rows
 
@@ -337,7 +325,7 @@ class Ship:
             if state in paints:
                 rows, kept = paint_rows(old, snapshot, set(paints[state]["named"]))
             else:
-                rows = own_rows(old, snapshot, back=state == "back")
+                rows = own_rows(old, snapshot)
             problems = file_problems(snapshot, [])
             (self.folder / f"differences-{state}.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
             self.state["compare"][state] = {

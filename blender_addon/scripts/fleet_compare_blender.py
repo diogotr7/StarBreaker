@@ -11,7 +11,9 @@ materials: a scene that is not what the caller expects is an error, so an old wa
 with no add-on.
 
 The saved states do not have the marks of the exporter and the paint table. They are the intended
-difference between the two ways. What only the other paints use has no user then, and is purged.
+difference between the two ways. What only the other paints use has no user then, and is purged. The hidden decals and the
+offset modifiers of the other paints go too (``fleet_compare_other_paint.py``). The list of the shared glow is made before the
+save, as the panel of the add-on does when it asks for it, so it is compared too.
 """
 
 from __future__ import annotations
@@ -22,6 +24,9 @@ import sys
 import time
 
 import bpy
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fleet_compare_other_paint import NOTE, OFFSET_MODIFIER, kept_for_another_paint, lift_kept, paint_number, plain_offsets  # noqa: E402
 
 READY, WRITER = "starbreaker_ready", "starbreaker_material_writer"
 MARKS = {READY, WRITER, "starbreaker_source_mesh", "starbreaker_source_mesh_shape", "starbreaker_active_paint"}
@@ -36,9 +41,22 @@ def plain(value):
     return list(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
 
 
-def save(path: Path) -> None:
+def note_other_paints(root) -> list:
+    """Note on each object what it keeps for another paint; ``read`` leaves that out. Returns the objects with a note."""
+    paint, noted = paint_number(root.get("starbreaker_paints"), root.get("starbreaker_active_paint")), []
+    for obj in bpy.data.objects:
+        modifier = obj.modifiers.get(OFFSET_MODIFIER)
+        note = kept_for_another_paint(obj, paint, hide_render=obj.hide_render, hide_viewport=obj.hide_viewport) or (
+            modifier and lift_kept(obj, paint, modifier.vertex_group, modifier.show_render or modifier.show_viewport))
+        if note:
+            obj[NOTE] = note
+            noted.append(obj)
+    return noted
+
+
+def save(path: Path, root) -> None:
     """Save without the marks; the session keeps them."""
-    kept = []
+    kept, noted = [], note_other_paints(root)
     for owner in (*bpy.data.materials, *bpy.data.objects, *bpy.data.meshes):
         if owner.library is not None:
             continue
@@ -50,6 +68,8 @@ def save(path: Path) -> None:
     bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True)
     for owner, name, value in kept:
         owner[name] = value
+    for obj in noted:
+        del obj[NOTE]
 
 
 def note_files(addon: str) -> set[str]:
@@ -86,7 +106,8 @@ def build(job: dict) -> None:
         start = time.time()
         call()
         times[name] = round(time.time() - start, 1)
-        save(out / f"{name}.blend")
+        package_ops.shared_glow_control_enabled(root)  # with a table of paints the list is made when the panel asks
+        save(out / f"{name}.blend", root)
 
     step("own", lambda: package_ops.refresh_materials_for_package_root(bpy.context, root, only_unloaded=True))
     if job["paints"]:
@@ -100,14 +121,15 @@ def build(job: dict) -> None:
 
 
 def read(job: dict) -> None:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from ready_file_snapshot import Snapshot
 
     for source, target in job["files"].items():
         bpy.ops.wm.open_mainfile(filepath=source, load_ui=False)
+        for obj in [obj for obj in bpy.data.objects if obj.get(NOTE) == "decal"]:
+            bpy.data.objects.remove(obj)
         bpy.data.orphans_purge(do_recursive=True)
         with open(target, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(Snapshot().take()))  # json.dump writes piece by piece: 3 times slower
+            handle.write(json.dumps(plain_offsets(Snapshot().take())))  # json.dump writes piece by piece: 3 times slower
 
 
 if __name__ == "__main__":

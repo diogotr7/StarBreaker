@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from fleet_compare import named_children, own_rows, paint_classes, paint_rows, test_paints  # noqa: E402
 import fleet_compare  # noqa: E402
+import fleet_compare_other_paint as other_paint  # noqa: E402
 import fleet_compare_sources as sources  # noqa: E402
 from fleet_compare_sources import still_counts  # noqa: E402
 from ready_file_check import save_snapshot  # noqa: E402
@@ -148,13 +149,42 @@ class FleetCompareTests(unittest.TestCase):
         new["content"]["objects"]["hull"]["custom"]["starbreaker_other"] = 1
         self.assertEqual([row["where"] for row in own_rows(old, new)], ["objects/hull/custom/starbreaker_other"])
 
-    def test_the_glow_list_may_be_gone_only_after_back(self) -> None:
+    def test_a_glow_list_that_is_gone_or_wrong_is_a_difference(self) -> None:
         old, new = snapshot(0.1, "Paint", "palette/a"), snapshot(0.1, "Paint", "palette/a")
         old["content"]["objects"]["hull"]["custom"]["starbreaker_shared_glow_control"] = "a"
         self.assertTrue(own_rows(old, new))
-        self.assertEqual(own_rows(old, new, back=True), [])
         new["content"]["objects"]["hull"]["custom"]["starbreaker_shared_glow_control"] = "b"
-        self.assertTrue(own_rows(old, new, back=True), "a wrong list is a difference")
+        self.assertTrue(own_rows(old, new))
+        new["content"]["objects"]["hull"]["custom"]["starbreaker_shared_glow_control"] = "a"
+        self.assertEqual(own_rows(old, new), [])
+
+    def test_only_what_the_table_keeps_for_another_paint_is_left_out(self) -> None:
+        paints, active = json.dumps({"paints": [{"id": "a"}, {"id": "b"}]}), "b"
+        shown = {"hide_render": False, "hide_viewport": False}
+        hidden = {"hide_render": True, "hide_viewport": True}
+        kept = lambda custom, **state: other_paint.kept_for_another_paint(custom, other_paint.paint_number(paints, active), **state)
+        decal = {"starbreaker_decal_projector": "x", "starbreaker_paint_hidden": [0, 1]}
+        self.assertEqual(kept(decal, **hidden), "decal")
+        self.assertIsNone(kept(decal, **shown), "a decal that another paint draws and that shows now is a fault")
+        self.assertIsNone(kept(decal | {"starbreaker_paint_hidden": [1, 0]}, **hidden), "a decal of this paint that is hidden is a fault")
+        self.assertIsNone(kept({"starbreaker_paint_hidden": [0, 1]}, **hidden), "only the decals of a projector: the old way has every other object")
+        lift = lambda number, group, on: other_paint.lift_kept({"starbreaker_paint_lifts": [0, number]}, 1, group, on)
+        self.assertEqual(lift(-1, "starbreaker_decal_offset", False), "off")
+        self.assertIsNone(lift(-1, "starbreaker_decal_offset", True), "this paint has no decal there, and the modifier is on")
+        self.assertEqual(lift(3, "starbreaker_decal_offset_3", True), "group")
+        self.assertIsNone(lift(3, "starbreaker_decal_offset_2", True), "the group of another paint")
+        self.assertIsNone(lift(3, "starbreaker_decal_offset_3", False))
+        self.assertIsNone(lift(0, "starbreaker_decal_offset", True))
+        self.assertIsNone(other_paint.paint_number(None, None), "a file with no table")
+
+    def test_the_offset_of_another_paint_goes_and_the_group_of_this_one_has_the_plain_name(self) -> None:
+        offset = {"name": "StarBreaker Decal Offset", "vertex_group": "starbreaker_decal_offset_3", "strength": 1.0}
+        objects = {name: {"custom": {other_paint.NOTE: note} if note else {}, "modifiers": [{"name": "Other"}, dict(offset)]}
+                   for name, note in (("off", "off"), ("group", "group"), ("plain", None))}
+        other_paint.plain_offsets({"content": {"objects": objects}})
+        self.assertEqual(objects["off"], {"custom": {}, "modifiers": [{"name": "Other"}]})
+        self.assertEqual(objects["group"], {"custom": {}, "modifiers": [{"name": "Other"}, offset | {"vertex_group": "starbreaker_decal_offset"}]})
+        self.assertEqual(objects["plain"]["modifiers"][1], offset)
 
     def digests(self, **changed: str) -> dict[str, str]:
         """``made_from`` of the add-on in this checkout, with one file changed for each name in ``changed``."""
@@ -192,7 +222,11 @@ class FleetCompareTests(unittest.TestCase):
             self.assertFalse(sources.accept(saved, fresh, ["A"]))
             self.assertFalse(still_counts(old, now, "own", sources.accepted(saved)))
             write(fresh, "2", 0.1)
-            self.assertTrue(sources.accept(saved, fresh, ["A"]))
+            with mock.patch.object(sources, "without_relief_numbers", lambda snapshot: snapshot | {"blend": "random"}):
+                seen = []
+                with mock.patch.object(sources, "Comparison", lambda old, new: seen.append((old["blend"], new["blend"])) or argparse.Namespace(rows=[])):
+                    self.assertTrue(sources.accept(saved, fresh, ["A"]))
+            self.assertEqual(seen, [("random", "random")], "the random number of a relief copy is no new code")
             self.assertTrue(still_counts(old, now, "own", sources.accepted(saved)))
             self.assertFalse(still_counts(old, now | {"addon": "3"}, "own", sources.accepted(saved)))
 
