@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use super::arithmetic::{P3, narrow, np_cross, np_dot, np_norm, np_sub, power, row_times, wide};
 use super::hole::{Sample, hole_faces, mounted_on};
 use super::part::Part;
-use super::rays::{GRID, HostTree, LARGEST_DECAL_LIFT};
+use super::rays::{GRID, HostTree, LARGEST_DECAL_LIFT, Surface};
 use super::{AlphaMap, Cover, Scene, slots_with};
 use crate::blender_bmesh::Layer;
 
@@ -263,13 +263,16 @@ impl<'a> Covers<'a> {
     ) -> BTreeSet<u32> {
         let mut out = BTreeSet::new();
         let part = &self.parts[number as usize];
-        let triangles: Vec<Relief> = stamp
+        let of_stamp: Vec<(u32, usize)> = stamp
             .iter()
             .flat_map(|&face| {
                 let corners = part.face_corners(face);
                 let first = corners.start - 2 * face as usize;
                 (first..first + corners.len() - 2).map(move |triangle| (face, triangle))
             })
+            .collect();
+        let triangles: Vec<Relief> = of_stamp
+            .into_par_iter()
             .filter_map(|(face, triangle)| {
                 let (corners, area) = (geometry.points[triangle], np_norm(geometry.normals[triangle]));
                 if area <= 0.0 {
@@ -282,16 +285,17 @@ impl<'a> Covers<'a> {
             })
             .collect();
         // How far under a point its host is, with the object and the material of the host.
-        let host_of = |relief: &Relief, point: P3| {
-            let surface = hosts.top_host(narrow(point), narrow(relief.normal), relief.reach, lift);
+        let hosts_over = |relief: &Relief| hosts.over(relief.corners.map(narrow), narrow(relief.normal), relief.reach, lift);
+        let host_of = |surface: Option<Surface>| {
             surface.map_or((f64::INFINITY, None), |surface| {
                 let owner = hosts.owner(surface);
                 (surface.depth, Some((owner.object, self.parts[owner.object as usize].material_of(owner.slot))))
             })
         };
-        let is_deep = triangles.iter().filter(|relief| over.contains_key(&relief.face)).any(|relief| {
+        let is_deep = triangles.par_iter().filter(|relief| over.contains_key(&relief.face)).any(|relief| {
             let [a, b, c] = relief.corners;
-            let (depth, host) = host_of(relief, std::array::from_fn(|i| (0.0 + a[i] + b[i] + c[i]) / 3.0));
+            let centre: P3 = std::array::from_fn(|i| (0.0 + a[i] + b[i] + c[i]) / 3.0);
+            let (depth, host) = host_of(hosts.top_host(narrow(centre), narrow(relief.normal), relief.reach, lift));
             largest_lift < depth && host.is_some_and(|(object, _)| mounted.contains(&object))
         });
         if !is_deep && triangles.iter().all(|relief| relief.near.is_empty()) {
@@ -300,7 +304,7 @@ impl<'a> Covers<'a> {
         // The alpha of the relief at the grid of each triangle.
         let map = self.scene.map_of(decal);
         let alphas: Option<Vec<Vec<f32>>> = map.as_ref().map(|map| {
-            triangles.iter().map(|relief| GRID.iter().map(|&weights| map.at(row_times(weights, &relief.uvs))).collect()).collect()
+            triangles.par_iter().map(|relief| GRID.iter().map(|&weights| map.at(row_times(weights, &relief.uvs))).collect()).collect()
         });
         let strongest = alphas.iter().flatten().flatten().copied().fold(0.0f32, f32::max);
         let shows = COVERING_ALPHA.min(0.5 * f64::from(strongest)) as f32;
@@ -309,19 +313,27 @@ impl<'a> Covers<'a> {
         }
         let alpha_at = |triangle: usize, sample: usize| alphas.as_ref().map(|alphas| alphas[triangle][sample]);
         if is_deep {
-            let samples = triangles.iter().enumerate().flat_map(|(place, relief)| {
-                let shown = (0..GRID.len()).filter(move |&sample| alpha_at(place, sample).is_none_or(|alpha| alpha >= shows));
-                shown.map(|sample| {
-                    let (depth, host) = host_of(relief, row_times(GRID[sample], &relief.corners));
-                    Sample { face: relief.face, area: relief.area, depth, host }
+            let samples: Vec<Vec<Sample>> = triangles
+                .par_iter()
+                .enumerate()
+                .map(|(place, relief)| {
+                    let surfaces = hosts_over(relief);
+                    let shown = (0..GRID.len()).filter(|&sample| alpha_at(place, sample).is_none_or(|alpha| alpha >= shows));
+                    shown
+                        .map(|sample| {
+                            let point = row_times(GRID[sample], &relief.corners);
+                            let (depth, host) = host_of(surfaces.top_host(narrow(point)));
+                            Sample { face: relief.face, area: relief.area, depth, host }
+                        })
+                        .collect()
                 })
-            });
-            let closing = hole_faces(samples, mounted, lift, largest_lift, MIN_HIDDEN_SHARE);
+                .collect();
+            let closing = hole_faces(samples.into_iter().flatten(), mounted, lift, largest_lift, MIN_HIDDEN_SHARE);
             out.extend(closing.into_iter().filter(|face| over.contains_key(face)));
         }
-        // For the lights, the paint, and either of them under strong relief.
-        let (mut covered, mut hidden) = ([0.0f64; 3], [0.0f64; 3]);
-        for (place, relief) in triangles.iter().enumerate() {
+        // The samples of a triangle that are covered and hidden: for the lights, the paint, and either of
+        // them under strong relief.
+        let count_of = |(place, relief): (usize, &Relief)| {
             let samples: Vec<(P3, bool, bool)> = GRID
                 .iter()
                 .enumerate()
@@ -334,27 +346,39 @@ impl<'a> Covers<'a> {
                     }
                 })
                 .collect();
-            let count = |is_counted: fn(&(P3, bool, bool)) -> bool| samples.iter().filter(|s| is_counted(s)).count() as f64;
-            covered[0] += relief.area * samples.len() as f64;
-            covered[1] += relief.area * count(|sample| sample.1);
-            covered[2] += relief.area * count(|sample| sample.2);
+            let count = |is_counted: fn(&(P3, bool, bool)) -> bool| samples.iter().filter(|s| is_counted(s)).count();
+            let covered = [samples.len(), count(|sample| sample.1), count(|sample| sample.2)];
+            let mut hidden = [0; 3];
             if relief.near.is_empty() || samples.is_empty() {
-                continue;
+                return (covered, hidden);
             }
             let own_margin = if over.contains_key(&relief.face) { SAME_SURFACE } else { -SAME_SURFACE };
+            let surfaces = hosts_over(relief);
             let points: Vec<P3> = samples.iter().map(|sample| sample.0).collect();
             for (gaps, &(point, is_shown, is_strong)) in self.gaps(number, &points, relief, lift).iter().zip(&samples) {
                 if gaps.own_light.min(gaps.other_light).min(gaps.glow_decal).min(gaps.paint) == f64::INFINITY {
                     continue;
                 }
-                let (depth, _) = host_of(relief, point);
+                let (depth, _) = host_of(surfaces.top_host(narrow(point)));
                 let under = depth + if depth < 0.0 { lift } else { MIN_DECAL_LIFT };
                 let is_light =
                     gaps.own_light < depth + own_margin || gaps.other_light < depth + SAME_SURFACE || gaps.glow_decal < under;
                 let is_painted = gaps.paint < under;
-                hidden[0] += if is_light { relief.area } else { 0.0 };
-                hidden[1] += if is_painted && is_shown { relief.area } else { 0.0 };
-                hidden[2] += if (is_light || is_painted) && is_strong { relief.area } else { 0.0 };
+                hidden[0] += usize::from(is_light);
+                hidden[1] += usize::from(is_painted && is_shown);
+                hidden[2] += usize::from((is_light || is_painted) && is_strong);
+            }
+            (covered, hidden)
+        };
+        let counts: Vec<([usize; 3], [usize; 3])> = triangles.par_iter().enumerate().map(count_of).collect();
+        // The sums in the order of the add-on, which adds the area of a hidden sample each time.
+        let (mut covered, mut hidden) = ([0.0f64; 3], [0.0f64; 3]);
+        for (relief, (of_covered, of_hidden)) in triangles.iter().zip(counts) {
+            for kind in 0..3 {
+                covered[kind] += relief.area * of_covered[kind] as f64;
+                for _ in 0..of_hidden[kind] {
+                    hidden[kind] += relief.area;
+                }
             }
         }
         if hidden.iter().zip(covered).any(|(&hidden, covered)| hidden > 0.0 && hidden >= MIN_HIDDEN_SHARE * covered) {

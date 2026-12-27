@@ -19,7 +19,7 @@
 //! - `arithmetic`: the rounding of `mathutils`, `numpy` and Python.
 //! - `scene`: the input types; `part`: an object at work, its triangles and its slots.
 //! - `rays`: the ray trees and the hosts under a face.
-//! - `cut_path`, `cut`: the cuts at host borders.
+//! - `cut_path`, `cut`, `cut_all`: the cuts at host borders, of a face, an object and all objects.
 //! - `alpha_map`, `cover`, `hole`: the faces that must take no clone.
 //! - `bind`: the slots and the host values of the corners, and the faces over a light; `srgb`: byte
 //!   colours.
@@ -29,6 +29,7 @@ pub(crate) mod arithmetic;
 mod bind;
 mod cover;
 mod cut;
+mod cut_all;
 mod cut_path;
 mod hole;
 pub(crate) mod part;
@@ -47,7 +48,8 @@ pub use alpha_map::AlphaMap;
 pub use scene::{Cover, HostLayer, LightKind, Material, Mesh, Object, Scene, Slot, Variant};
 
 use cover::Covers;
-use part::Part;
+use cut_all::cut_all;
+use part::{Part, Shape};
 use rays::HostTree;
 
 /// A decal face that lies over more than one host.
@@ -112,43 +114,6 @@ fn relief_faces(scene: &Scene, parts: &[Part]) -> Vec<(u32, BTreeMap<u32, u32>)>
         .collect()
 }
 
-/// Cut the decal faces at the borders of the hosts in other objects.
-fn cut_all(
-    parts: &mut [Part],
-    relief: &[(u32, BTreeMap<u32, u32>)],
-    hosts: &HostTree,
-    lights: Option<&HostTree>,
-    host_slots: &[Vec<bool>],
-) -> Result<Vec<CutRound>, String> {
-    // The rays of the first round see only uncut meshes, so all objects can go at once.
-    let first: Vec<BTreeMap<u32, Across>> = relief
-        .par_iter()
-        .map(|(number, decals)| hosts.faces_across_others(&parts[*number as usize], *number, decals.keys().copied(), lights))
-        .collect();
-    let (mut rounds, mut borders) = (Vec::new(), BTreeMap::new());
-    for ((number, decals), mut across) in relief.iter().zip(first) {
-        let own = *number as usize;
-        let mut faces: Vec<u32> = decals.keys().copied().collect();
-        while !across.is_empty() {
-            let corners = |part: &Part, face: u32| part.face_corners(face).len();
-            let before: Vec<usize> = faces.iter().map(|&face| corners(&parts[own], face)).collect();
-            let cuts = cut::cut_at_foreign_borders(parts, own, &across, host_slots, &mut borders)?;
-            // A cut that ends on a shared edge gives the face beyond it a corner there, on the
-            // border: that face can now show a host that no sample point met before (WOR-3760).
-            let part = &parts[own];
-            faces = faces
-                .into_iter()
-                .zip(before)
-                .filter(|&(face, before)| cuts > 0 && !across.contains_key(&face) && corners(part, face) != before)
-                .map(|(face, _)| face)
-                .collect();
-            rounds.push(CutRound { object: *number, across, cuts });
-            across = hosts.faces_across_others(part, *number, faces.iter().copied(), lights);
-        }
-    }
-    Ok(rounds)
-}
-
 /// The slots of each object that `is_wanted` for its material; generated variants never are.
 fn slots_with(scene: &Scene, parts: &[Part], is_wanted: impl Fn(&Object, &Material) -> bool) -> Vec<Vec<bool>> {
     parts
@@ -163,31 +128,80 @@ fn slots_with(scene: &Scene, parts: &[Part], is_wanted: impl Fn(&Object, &Materi
         .collect()
 }
 
-/// Find the hosts of the relief decals of `scene` that lie on another object (see the module
-/// text). Errors on a mesh that does not fit together.
-pub fn find_foreign_hosts(scene: &Scene) -> Result<Answer, String> {
-    let mut parts = Part::all(scene)?;
-    let host_slots = slots_with(scene, &parts, |object, material| object.takes_decals && material.is_host);
-    let mut relief = relief_faces(scene, &parts);
+/// Cut the relief decals of `parts`. `None` without a decal or without a host.
+fn cut_objects(scene: &Scene, parts: &mut [Part], input: &CutInput) -> Result<Option<CutObjects>, String> {
+    let relief = relief_faces(scene, parts);
     if relief.is_empty() {
-        return Ok(Answer::default());
+        return Ok(None);
     }
-    let Some(mut hosts) = HostTree::new(&parts, &host_slots, false)? else { return Ok(Answer::default()) };
-    let light_hosts = slots_with(scene, &parts, |object, m| object.takes_decals && m.is_host && m.light.is_some());
-    let blended_slots = slots_with(scene, &parts, |_, material| material.light == Some(LightKind::Blended));
-    let either: Vec<Vec<bool>> = light_hosts
-        .iter()
-        .zip(&blended_slots)
-        .map(|(a, b)| a.iter().zip(b).map(|(a, b)| *a || *b).collect())
-        .collect();
-    let lights = HostTree::new(&parts, &either, false)?;
-
-    let rounds = cut_all(&mut parts, &relief, &hosts, lights.as_ref(), &host_slots)?;
+    let Some(mut hosts) = HostTree::new(parts, &input.hosts, false)? else { return Ok(None) };
+    let lights = HostTree::new(parts, &input.lights, false)?;
+    let rounds = cut_all(parts, &relief, &hosts, lights.as_ref(), &input.hosts)?;
     if rounds.iter().any(|round| round.cuts > 0) {
         // The triangle numbers of a cut mesh are stale.
-        relief = relief_faces(scene, &parts);
-        hosts = HostTree::new(&parts, &host_slots, false)?.ok_or("relief hosts: no host after the cuts")?;
+        hosts = HostTree::new(parts, &input.hosts, false)?.ok_or("relief hosts: no host after the cuts")?;
     }
+    Ok(Some(CutObjects { rounds, shapes: parts.iter().map(|part| part.shape.clone()).collect(), hosts }))
+}
+
+/// All that the cuts depend on: for each slot of each object, and how far each object lifts its decals.
+#[derive(PartialEq)]
+struct CutInput {
+    hosts: Vec<Vec<bool>>,
+    /// The lights near which a face is looked at more closely.
+    lights: Vec<Vec<bool>>,
+    relief: Vec<Vec<bool>>,
+    /// `Object::decal_lift`. The cuts do not read the group: only the trees of the later steps have lifted lights.
+    lifts: Vec<f32>,
+}
+
+/// The objects after the cuts.
+struct CutObjects {
+    rounds: Vec<CutRound>,
+    shapes: Vec<Shape>,
+    hosts: HostTree,
+}
+
+/// What a run of the pass leaves for the next paint of the same objects: the cuts, which are most of
+/// the work, are the same in all paints with the same hosts, lights, relief decals and decal offsets.
+#[derive(Default)]
+pub struct Kept {
+    /// The objects before the cuts.
+    shapes: Vec<Shape>,
+    cut: Option<(CutInput, CutObjects)>,
+}
+
+/// [`find_foreign_hosts_in_paint`] for one paint alone.
+pub fn find_foreign_hosts(scene: &Scene) -> Result<Answer, String> {
+    find_foreign_hosts_in_paint(scene, &mut Kept::default())
+}
+
+/// Find the hosts of the relief decals of `scene` that lie on another object (see the module
+/// text). Errors on a mesh that does not fit together. `kept`: from the paints before this one, whose
+/// objects differ from these in their slots and their decal offset only.
+pub fn find_foreign_hosts_in_paint(scene: &Scene, kept: &mut Kept) -> Result<Answer, String> {
+    if kept.shapes.is_empty() {
+        kept.shapes = Shape::all(scene.objects)?;
+    }
+    let mut parts = Part::of(scene.objects, &kept.shapes);
+    let is_relief = |slot: &Slot| scene.relief_decal(slot).is_some();
+    let light_hosts = slots_with(scene, &parts, |object, m| object.takes_decals && m.is_host && m.light.is_some());
+    let blended_slots = slots_with(scene, &parts, |_, material| material.light == Some(LightKind::Blended));
+    let either = |(a, b): (&Vec<bool>, &Vec<bool>)| a.iter().zip(b).map(|(a, b)| *a || *b).collect();
+    let input = CutInput {
+        hosts: slots_with(scene, &parts, |object, material| object.takes_decals && material.is_host),
+        lights: light_hosts.iter().zip(&blended_slots).map(either).collect(),
+        relief: parts.iter().map(|part| part.slots.iter().map(is_relief).collect()).collect(),
+        lifts: scene.objects.iter().map(|object| object.decal_lift).collect(),
+    };
+    if kept.cut.as_ref().is_none_or(|(other, _)| *other != input) {
+        kept.cut = None; // the old one needs its memory no more
+        let Some(cut) = cut_objects(scene, &mut parts, &input)? else { return Ok(Answer::default()) };
+        kept.cut = Some((input, cut));
+    }
+    let CutObjects { rounds, shapes, hosts } = &kept.cut.as_ref().expect("made above").1;
+    let parts = Part::of(scene.objects, shapes);
+    let relief = relief_faces(scene, &parts);
     let blended = HostTree::new(&parts, &blended_slots, true)?;
     // From here on, an object changes only its own slots and host values, which no other object reads.
     let over: Vec<BTreeMap<u32, (u32, u32)>> = relief
@@ -203,11 +217,11 @@ pub fn find_foreign_hosts(scene: &Scene) -> Result<Answer, String> {
             let mut hidden = BTreeSet::new();
             let mut bound = 0;
             if let Some(covers) = covers.as_ref().filter(|_| !over.is_empty()) {
-                hidden = covers.hidden_faces(*number, decals, &over, &hosts);
+                hidden = covers.hidden_faces(*number, decals, &over, hosts);
                 part.unbind(hidden.iter().copied(), decals);
                 bound = part.bind(scene, &parts, over.iter().filter(|(face, _)| !hidden.contains(face)), decals)?;
             }
-            let clear = part.clear_over_lights(decals, &hosts, &light_hosts, blended.as_ref());
+            let clear = part.clear_over_lights(decals, hosts, &light_hosts, blended.as_ref());
             let changed = !Arc::ptr_eq(&part.shape.mesh, &part.object.mesh);
             Ok(ObjectAnswer {
                 object: *number,
@@ -222,5 +236,5 @@ pub fn find_foreign_hosts(scene: &Scene) -> Result<Answer, String> {
         })
         .collect::<Result<_, String>>()?;
     let is_plain = |o: &ObjectAnswer| o.mesh.is_none() && o.over.is_empty() && o.clear.is_empty();
-    Ok(Answer { rounds, objects: objects.into_iter().filter(|o| !is_plain(o)).collect() })
+    Ok(Answer { rounds: rounds.clone(), objects: objects.into_iter().filter(|o| !is_plain(o)).collect() })
 }

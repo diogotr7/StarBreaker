@@ -9,6 +9,8 @@
 //!
 //! It knows the attributes that the exporter writes. Another one is an error, never left out.
 
+use zerocopy::IntoBytes;
+
 use crate::blender_bmesh::{Layer, VertexGroups};
 use crate::dna::Record;
 use crate::reader::{cstr, i16_at, i32_at, ptr_at, Block, BlendFile};
@@ -67,9 +69,8 @@ fn flags(data: &[u8]) -> Vec<bool> {
     data.iter().map(|&byte| byte != 0).collect()
 }
 
-fn bytes<const N: usize, T: Copy>(values: impl IntoIterator<Item = T>, write: fn(T) -> [u8; N]) -> Vec<u8> {
-    values.into_iter().flat_map(write).collect()
-}
+// The arrays of a file are little-endian, and go to it as they are in memory.
+const _: () = assert!(cfg!(target_endian = "little"));
 
 fn layer_from(kind: i16, data: &[u8]) -> Option<Layer> {
     Some(match kind {
@@ -85,16 +86,16 @@ fn layer_from(kind: i16, data: &[u8]) -> Option<Layer> {
     })
 }
 
-fn layer_data(layer: &Layer) -> (i16, Vec<u8>) {
+fn layer_data(layer: &Layer) -> (i16, &[u8]) {
     match layer {
-        Layer::Float(values) => (ATTR_TYPE_FLOAT, bytes(values.iter().copied(), f32::to_le_bytes)),
-        Layer::Float2(values) => (ATTR_TYPE_FLOAT2, bytes(values.iter().flatten().copied(), f32::to_le_bytes)),
-        Layer::Float3(values) => (ATTR_TYPE_FLOAT3, bytes(values.iter().flatten().copied(), f32::to_le_bytes)),
-        Layer::FloatColor(values) => (ATTR_TYPE_FLOAT_COLOR, bytes(values.iter().flatten().copied(), f32::to_le_bytes)),
-        Layer::ByteColor(values) => (ATTR_TYPE_BYTE_COLOR, values.concat()),
-        Layer::Short2(values) => (ATTR_TYPE_INT16_2D, bytes(values.iter().flatten().copied(), i16::to_le_bytes)),
-        Layer::Int(values) => (ATTR_TYPE_INT, bytes(values.iter().copied(), i32::to_le_bytes)),
-        Layer::Bool(values) => (ATTR_TYPE_BOOL, values.iter().map(|&value| value.into()).collect()),
+        Layer::Float(values) => (ATTR_TYPE_FLOAT, values.as_bytes()),
+        Layer::Float2(values) => (ATTR_TYPE_FLOAT2, values.as_bytes()),
+        Layer::Float3(values) => (ATTR_TYPE_FLOAT3, values.as_bytes()),
+        Layer::FloatColor(values) => (ATTR_TYPE_FLOAT_COLOR, values.as_bytes()),
+        Layer::ByteColor(values) => (ATTR_TYPE_BYTE_COLOR, values.as_bytes()),
+        Layer::Short2(values) => (ATTR_TYPE_INT16_2D, values.as_bytes()),
+        Layer::Int(values) => (ATTR_TYPE_INT, values.as_bytes()),
+        Layer::Bool(values) => (ATTR_TYPE_BOOL, values.as_bytes()),
     }
 }
 
@@ -224,24 +225,24 @@ impl StoredMesh {
 
     /// Write the datablock at `ptr` with the name `name` and the arrays of `mesh`, which came from this
     /// one. `materials`: the address of the material in each slot, 0 for none.
-    pub fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, ptr: u64, name: &str, mesh: &Mesh, materials: &[u64], properties: &Properties) -> Result<(), String> {
+    pub fn write<'a>(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, ptr: u64, name: &str, mesh: &'a Mesh, materials: &[u64], properties: &Properties) -> Result<(), String> {
         let arrays = &mesh.arrays;
         let mut attributes = Vec::new();
-        let mut add = |name: &str, kind: i16, domain: u8, size: usize, data: Vec<u8>| {
+        let mut add = |name: &str, kind: i16, domain: u8, size: usize, data: &'a [u8]| {
             attributes.push((name.to_string(), kind, domain, size, data));
         };
-        add(POSITION, ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, arrays.positions.len(), bytes(arrays.positions.iter().flatten().copied(), f32::to_le_bytes));
-        add(EDGE_VERTS, ATTR_TYPE_INT32_2D, ATTR_DOMAIN_EDGE, arrays.edges.len(), bytes(arrays.edges.iter().flatten().copied(), u32::to_le_bytes));
-        add(CORNER_VERT, ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, arrays.corner_verts.len(), bytes(arrays.corner_verts.iter().copied(), u32::to_le_bytes));
-        add(CORNER_EDGE, ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, arrays.corner_edges.len(), bytes(arrays.corner_edges.iter().copied(), u32::to_le_bytes));
+        add(POSITION, ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, arrays.positions.len(), arrays.positions.as_bytes());
+        add(EDGE_VERTS, ATTR_TYPE_INT32_2D, ATTR_DOMAIN_EDGE, arrays.edges.len(), arrays.edges.as_bytes());
+        add(CORNER_VERT, ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, arrays.corner_verts.len(), arrays.corner_verts.as_bytes());
+        add(CORNER_EDGE, ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, arrays.corner_edges.len(), arrays.corner_edges.as_bytes());
         if !arrays.material_index.is_empty() {
-            add(MATERIAL_INDEX, ATTR_TYPE_INT, ATTR_DOMAIN_FACE, arrays.material_index.len(), bytes(arrays.material_index.iter().copied(), i32::to_le_bytes));
+            add(MATERIAL_INDEX, ATTR_TYPE_INT, ATTR_DOMAIN_FACE, arrays.material_index.len(), arrays.material_index.as_bytes());
         }
         for (name, domain, values) in
             [(SHARP_FACE, ATTR_DOMAIN_FACE, &arrays.sharp_face), (SHARP_EDGE, ATTR_DOMAIN_EDGE, &arrays.sharp_edge), (UV_SEAM, ATTR_DOMAIN_EDGE, &arrays.uv_seam)]
         {
             if !values.is_empty() {
-                add(name, ATTR_TYPE_BOOL, domain, values.len(), values.iter().map(|&value| value.into()).collect());
+                add(name, ATTR_TYPE_BOOL, domain, values.len(), values.as_bytes());
             }
         }
         for (domain, names, layers) in [
@@ -320,7 +321,7 @@ impl StoredMesh {
             }
         }
         if faces > 0 {
-            write_block(out, b"DATA", 0, offsets_ptr, 1, &bytes(arrays.face_offsets.iter().copied(), i32::to_le_bytes));
+            write_block(out, b"DATA", 0, offsets_ptr, 1, arrays.face_offsets.as_bytes());
         }
         for (index, name) in self.group_names.iter().enumerate() {
             let next = group_ptrs.get(index + 1).copied().unwrap_or(0);

@@ -6,6 +6,7 @@
 use sha1::{Digest, Sha1};
 use starbreaker_blend::blender_bmesh::Layer;
 use starbreaker_blend::relief_hosts::Mesh;
+use zerocopy::IntoBytes;
 
 /// The attribute with the normals of the corners.
 const CUSTOM_NORMAL: &str = "custom_normal";
@@ -16,31 +17,28 @@ pub(super) fn mesh_shape(mesh: &Mesh) -> String {
     let arrays = &mesh.arrays;
     let faces = arrays.face_offsets.windows(2);
     let mut digest = Sha1::new();
-    // An array that the file does not have is all zero. Many small updates are slow.
-    fn bytes<const N: usize>(values: impl Iterator<Item = [u8; N]>) -> Vec<u8> {
-        values.flatten().collect()
-    }
-    let or_zero = |values: Vec<u8>, len: usize| if values.is_empty() { vec![0; len] } else { values };
-    digest.update(bytes(arrays.positions.iter().flatten().map(|value| value.to_le_bytes())));
-    digest.update(bytes(arrays.corner_verts.iter().map(|vertex| vertex.to_le_bytes())));
-    digest.update(bytes(faces.clone().map(|face| (face[1] - face[0]).to_le_bytes())));
-    digest.update(or_zero(bytes(arrays.material_index.iter().map(|slot| slot.to_le_bytes())), 4 * faces.len()));
+    // An array that the file does not have is all zero.
+    let or_zero = |digest: &mut Sha1, values: &[u8], len: usize| if values.is_empty() { digest.update(vec![0; len]) } else { digest.update(values) };
+    digest.update(arrays.positions.as_bytes());
+    digest.update(arrays.corner_verts.as_bytes());
+    digest.update(faces.clone().map(|face| face[1] - face[0]).collect::<Vec<i32>>().as_bytes());
+    or_zero(&mut digest, arrays.material_index.as_bytes(), 4 * faces.len());
     for layer in &arrays.corner_layers {
         if let Layer::Float2(values) = layer {
-            digest.update(bytes(values.iter().flatten().map(|value| value.to_le_bytes())));
+            digest.update(values.as_bytes());
         }
     }
-    digest.update(or_zero(arrays.sharp_face.iter().map(|sharp| u8::from(*sharp)).collect(), faces.len()));
-    digest.update(or_zero(arrays.sharp_edge.iter().map(|sharp| u8::from(*sharp)).collect(), arrays.edges.len()));
+    or_zero(&mut digest, arrays.sharp_face.as_bytes(), faces.len());
+    or_zero(&mut digest, arrays.sharp_edge.as_bytes(), arrays.edges.len());
     if let Some(Layer::Short2(normals)) = mesh.corner_layer(CUSTOM_NORMAL) {
-        digest.update(bytes(normals.iter().flatten().map(|value| i32::from(*value).to_le_bytes())));
+        digest.update(normals.iter().flatten().map(|value| i32::from(*value)).collect::<Vec<i32>>().as_bytes());
     }
     let mut layers: Vec<_> = mesh.corner_names.iter().zip(&arrays.corner_layers).chain(mesh.vert_names.iter().zip(&arrays.vert_layers)).collect();
     layers.sort_by_key(|(name, _)| *name);
     for (name, layer) in layers {
         let colours = match layer {
-            Layer::ByteColor(values) => values.iter().flatten().copied().collect(),
-            Layer::FloatColor(values) => bytes(values.iter().flatten().map(|value| value.to_le_bytes())),
+            Layer::ByteColor(values) => values.as_bytes(),
+            Layer::FloatColor(values) => values.as_bytes(),
             _ => continue,
         };
         digest.update(name);

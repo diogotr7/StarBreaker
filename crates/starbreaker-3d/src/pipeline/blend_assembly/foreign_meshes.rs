@@ -87,7 +87,7 @@ impl SceneMaterials {
         let mut is_for_every_paint = found.paints.len() == paints;
         for paint in (1..paints).take_while(|_| found.paints.len() == paints) {
             if let Err(reason) = self.add_paint(ptrs, instances, found, paint, &mut objects) {
-                log::info!("[blend] at a paint change the add-on binds relief over other objects: {reason}");
+                log::warn!("[blend] at a paint change the add-on binds relief over other objects: {reason}");
                 is_for_every_paint = false;
                 break;
             }
@@ -161,22 +161,32 @@ pub(super) struct LinkedMesh {
     pub(super) library: u64,
 }
 
+/// A new mesh with what it gets in `scene.blend`.
+struct PlacedMesh<'a> {
+    mesh: &'a ForeignMesh,
+    linked: LinkedMesh,
+    ptr: u64,
+    name: String,
+    slots: Vec<u64>,
+    properties: Properties,
+}
+
 /// The mesh blocks for `scene.blend`.
 #[derive(Default)]
-pub(super) struct MeshBlocks {
-    pub(super) blocks: Vec<u8>,
+pub(super) struct MeshBlocks<'a> {
+    meshes: Vec<PlacedMesh<'a>>,
     /// Library -> the address and the stub of each material that a mesh of it has in its slots.
     pub(super) linked_materials: HashMap<u64, Vec<(u64, Vec<u8>)>>,
     addresses: HashMap<(u64, String), u64>,
     names: HashSet<String>,
 }
 
-impl MeshBlocks {
-    /// Write `new`, which came from `linked`; its address. `materials`: the address of the material in each
+impl<'a> MeshBlocks<'a> {
+    /// Give `new`, which came from `linked`, its place in the file; its address. `materials`: the address of the material in each
     /// added slot, 0 for none. `keep_source`: the package has a paint table, or is a character.
     pub(super) fn add(
-        &mut self, ptrs: &mut PtrAlloc, new: &ForeignMesh, linked: LinkedMesh, materials: &[u64], keep_source: bool,
-    ) -> Result<u64, Error> {
+        &mut self, ptrs: &mut PtrAlloc, new: &'a ForeignMesh, linked: LinkedMesh, materials: &[u64], keep_source: bool,
+    ) -> u64 {
         let mut slots: Vec<u64> =
             new.stored.materials.iter().map(|name| name.as_ref().map_or(0, |name| self.linked_material(ptrs, linked.library, name))).collect();
         slots.extend(materials);
@@ -198,8 +208,19 @@ impl MeshBlocks {
         }
         let (properties, ptr) = (Properties::new(ptrs, properties), ptrs.alloc());
         let name = self.free_name(&new.stored.name);
-        new.stored.write(&mut self.blocks, ptrs, ptr, &name, &new.mesh, &slots, &properties).map_err(Error::Other)?;
-        Ok(ptr)
+        self.meshes.push(PlacedMesh { mesh: new, linked, ptr, name, slots, properties });
+        ptr
+    }
+
+    /// Write the meshes. Those from one linked mesh are next to each other: most of their arrays are the
+    /// same, and the compression finds them only in the last 128 MiB.
+    pub(super) fn write(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc) -> Result<(), Error> {
+        let mut order: Vec<&PlacedMesh> = self.meshes.iter().collect();
+        order.sort_by_key(|placed| (placed.linked.library, &placed.mesh.stored.name));
+        for PlacedMesh { mesh, ptr, name, slots, properties, .. } in order {
+            mesh.stored.write(out, ptrs, *ptr, name, &mesh.mesh, slots, properties).map_err(Error::Other)?;
+        }
+        Ok(())
     }
 
     fn linked_material(&mut self, ptrs: &mut PtrAlloc, library: u64, name: &str) -> u64 {

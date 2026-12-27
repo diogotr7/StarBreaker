@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use super::arithmetic::{Place, V3, cross, length, sub, sum, transform};
-use super::{Mesh, Object, Scene, Slot};
+use super::{Mesh, Object, Slot};
 use crate::blender_bmesh::{Layer, MeshArrays};
 use crate::blender_mesh::{
     check_mesh, loop_triangles, polygon_normals, polygon_normals_from_corners, vertex_normals, vertex_normals_from_corners,
@@ -46,6 +46,29 @@ pub(super) struct Shape {
 impl Shape {
     pub(super) fn new(mesh: Arc<Mesh>) -> Result<Self, String> {
         Ok(Self { triangles: Arc::new(Triangles::new(&mesh.arrays)?), mesh })
+    }
+
+    /// The shape of each object; an empty one for an object that is not drawn.
+    pub(super) fn all(objects: &[Object]) -> Result<Vec<Self>, String> {
+        let mut unique: FxHashMap<*const Mesh, &Arc<Mesh>> = FxHashMap::default();
+        for object in objects.iter().filter(|object| object.is_drawn) {
+            unique.insert(Arc::as_ptr(&object.mesh), &object.mesh);
+        }
+        let shapes: FxHashMap<*const Mesh, Self> = unique
+            .into_values()
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .map(|mesh| Ok((Arc::as_ptr(mesh) as usize, Self::new(mesh.clone())?)))
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .map(|(place, shape)| (place as *const Mesh, shape))
+            .collect();
+        let empty = Self {
+            mesh: Arc::new(Mesh::default()),
+            triangles: Arc::new(Triangles { corners: Vec::new(), face: Vec::new() }),
+        };
+        let of = |object: &Object| shapes.get(&Arc::as_ptr(&object.mesh)).filter(|_| object.is_drawn).unwrap_or(&empty).clone();
+        Ok(objects.iter().map(of).collect())
     }
 
     /// The vertices of a triangle.
@@ -115,36 +138,16 @@ pub(super) struct Part<'a> {
 }
 
 impl<'a> Part<'a> {
-    /// The objects of a scene. One that is not drawn has no slots here, so nothing finds it.
-    pub(super) fn all(scene: &Scene<'a>) -> Result<Vec<Self>, String> {
-        let mut unique: FxHashMap<*const Mesh, &Arc<Mesh>> = FxHashMap::default();
-        for object in scene.objects.iter().filter(|object| object.is_drawn) {
-            unique.insert(Arc::as_ptr(&object.mesh), &object.mesh);
-        }
-        let shapes: FxHashMap<*const Mesh, Shape> = unique
-            .into_values()
-            .collect::<Vec<_>>()
-            .into_par_iter()
-            .map(|mesh| Ok((Arc::as_ptr(mesh) as usize, Shape::new(mesh.clone())?)))
-            .collect::<Result<Vec<_>, String>>()?
-            .into_iter()
-            .map(|(place, shape)| (place as *const Mesh, shape))
-            .collect();
-        let empty = Shape {
-            mesh: Arc::new(Mesh::default()),
-            triangles: Arc::new(Triangles { corners: Vec::new(), face: Vec::new() }),
+    /// The objects with their `shapes`. One that is not drawn has no slots here, so nothing finds it.
+    pub(super) fn of(objects: &'a [Object], shapes: &[Shape]) -> Vec<Self> {
+        let part = |(object, shape): (&'a Object, &Shape)| Self {
+            object,
+            shape: shape.clone(),
+            slots: if object.is_drawn { object.slots.clone() } else { Vec::new() },
+            added_slots: object.added_slots.clone(),
+            place: Arc::new(Place::new(&object.matrix)),
         };
-        Ok(scene
-            .objects
-            .iter()
-            .map(|object| Self {
-                object,
-                shape: shapes.get(&Arc::as_ptr(&object.mesh)).filter(|_| object.is_drawn).unwrap_or(&empty).clone(),
-                slots: if object.is_drawn { object.slots.clone() } else { Vec::new() },
-                added_slots: object.added_slots.clone(),
-                place: Arc::new(Place::new(&object.matrix)),
-            })
-            .collect())
+        objects.iter().zip(shapes).map(part).collect()
     }
 
     pub(super) fn face_count(&self) -> u32 {

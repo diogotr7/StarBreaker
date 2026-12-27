@@ -38,7 +38,7 @@ fn square(z: f32) -> Arc<Mesh> {
     Arc::new(Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".to_string()] })
 }
 
-fn object(mesh: Arc<Mesh>, material: u32) -> Object {
+pub(super) fn object(mesh: Arc<Mesh>, material: u32) -> Object {
     Object {
         mesh,
         matrix: IDENTITY,

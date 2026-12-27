@@ -8,5 +8,6 @@ rayon = { workspace = true }
 rustc-hash = { workspace = true }
 structured-zstd = { workspace = true }
 thiserror = { workspace = true }
+zerocopy = { workspace = true }
 
 [dev-dependencies]

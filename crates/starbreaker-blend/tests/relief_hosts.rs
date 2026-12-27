@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use dump::{Pass, filled};
 use starbreaker_blend::blender_bmesh::{Layer, MeshArrays};
-use starbreaker_blend::relief_hosts::{Answer, HostLayer, Mesh, ObjectAnswer, Scene, find_foreign_hosts};
+use starbreaker_blend::relief_hosts::{Answer, HostLayer, Material, Mesh, Kept, ObjectAnswer, Scene, find_foreign_hosts_in_paint};
 
 /// `HOST_LAYER_NAMES` of the add-on.
 const LAYERS: [HostLayer; 3] = [
@@ -25,15 +25,19 @@ const LAYERS: [HostLayer; 3] = [
 ];
 
 fn run(pass: &Pass) -> Answer {
+    run_after(pass, &mut Kept::default())
+}
+
+fn run_after(pass: &Pass, kept: &mut Kept) -> Answer {
     let alpha_map = |number: u32| pass.maps.get(number as usize).expect("a map that the add-on did not read").clone();
-    find_foreign_hosts(&Scene {
+    let scene = Scene {
         objects: &pass.objects,
         materials: &pass.materials,
         refused: &pass.refused,
         alpha_map: &alpha_map,
         layers: &LAYERS,
-    })
-    .unwrap()
+    };
+    find_foreign_hosts_in_paint(&scene, kept).unwrap()
 }
 
 /// The bits of a layer: a zero of the other sign is another value.
@@ -160,6 +164,42 @@ fn the_scenes_of_the_addon_probes_have_the_same_hosts() {
         })
         .collect();
     assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A paint after others of the same objects has the answer that it has alone.
+#[test]
+fn a_paint_keeps_nothing_wrong_from_the_one_before() {
+    let (mut with_other_cuts, mut with_other_cuts_of_lifts) = (0, 0);
+    for mut pass in dump::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/relief_hosts")) {
+        let mut kept = Kept::default();
+        let first = run_after(&pass, &mut kept);
+        assert_eq!(run_after(&pass, &mut kept), first);
+        let materials = pass.materials.clone();
+        let changes: [fn(&mut Material, usize); 4] = [
+            |material, _| material.light = None,
+            |material, number| material.is_host &= number % 2 == 0,
+            |material, number| material.is_relief &= number % 2 == 0,
+            |material, _| material.cover = None,
+        ];
+        for change in changes {
+            pass.materials.clone_from(&materials);
+            pass.materials.iter_mut().enumerate().for_each(|(number, material)| change(material, number));
+            let alone = run(&pass);
+            with_other_cuts += usize::from(alone.rounds != first.rounds);
+            assert_eq!(run_after(&pass, &mut kept), alone);
+        }
+        pass.materials = materials;
+        let lifts: Vec<f32> = pass.objects.iter().map(|object| object.decal_lift).collect();
+        for lift in [0.0, 0.05] {
+            pass.objects.iter_mut().for_each(|object| object.decal_lift = lift);
+            let alone = run(&pass);
+            with_other_cuts_of_lifts += usize::from(alone.rounds != first.rounds);
+            assert_eq!(run_after(&pass, &mut kept), alone);
+        }
+        pass.objects.iter_mut().zip(lifts).for_each(|(object, lift)| object.decal_lift = lift);
+        assert_eq!(run_after(&pass, &mut kept), first);
+    }
+    assert!(with_other_cuts > 0 && with_other_cuts_of_lifts > 0);
 }
 
 #[test]

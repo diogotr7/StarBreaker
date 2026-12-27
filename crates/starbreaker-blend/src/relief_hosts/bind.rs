@@ -16,31 +16,34 @@ use super::rays::{FaceRay, GRID, HostTree, face_rays};
 use super::{Mesh, Scene, Slot, Variant, srgb};
 use crate::blender_bmesh::Layer;
 
-/// The value of each corner of a mesh, with up to four numbers.
-type Values = Vec<[f32; 4]>;
-
-/// The `color` or `uv` of each value of a layer.
-fn read(layer: &Layer) -> Result<Values, String> {
-    Ok(match layer {
-        Layer::Float2(values) => values.iter().map(|&[u, v]| [u, v, 0.0, 0.0]).collect(),
-        Layer::FloatColor(values) => values.clone(),
-        Layer::ByteColor(values) => values.iter().map(|&bytes| srgb::from_bytes(bytes)).collect(),
-        _ => return Err("relief hosts: a graph layer is no UV map and no colour".to_string()),
-    })
+/// `_corner_values`: a graph layer on another mesh, read for each corner. A layer that the mesh does not
+/// have reads as zero, as Blender gives its material; a point colour is read at the vertex.
+struct CornerValues<'a> {
+    layer: Option<&'a Layer>,
+    /// The vertex of each corner, for a point colour.
+    verts: Option<&'a [u32]>,
 }
 
-/// `_corner_values`: the values of a graph layer on another mesh, for each corner. A layer that the
-/// mesh does not have reads as zero, as Blender gives its material; a point colour is read at the vertex.
-fn corner_values(mesh: &Mesh, name: &str, is_color: bool) -> Result<Values, String> {
-    if let Some(layer) = mesh.corner_layer(name) {
-        return read(layer);
-    }
-    match mesh.vert_layer(name).filter(|_| is_color) {
-        Some(layer) => {
-            let points = read(layer)?;
-            Ok(mesh.arrays.corner_verts.iter().map(|&vert| points[vert as usize]).collect())
+impl<'a> CornerValues<'a> {
+    fn new(mesh: &'a Mesh, name: &str, is_color: bool) -> Result<Self, String> {
+        let of_corners = mesh.corner_layer(name);
+        let of_points = if of_corners.is_none() && is_color { mesh.vert_layer(name) } else { None };
+        let layer = of_corners.or(of_points);
+        if layer.is_some_and(|layer| !matches!(layer, Layer::Float2(_) | Layer::FloatColor(_) | Layer::ByteColor(_))) {
+            return Err("relief hosts: a graph layer is no UV map and no colour".to_string());
         }
-        None => Ok(vec![[0.0; 4]; mesh.arrays.corner_verts.len()]),
+        Ok(Self { layer, verts: of_points.map(|_| &mesh.arrays.corner_verts[..]) })
+    }
+
+    /// The `color` or `uv` at a corner.
+    fn at(&self, corner: u32) -> [f32; 4] {
+        let place = self.verts.map_or(corner, |verts| verts[corner as usize]) as usize;
+        match self.layer {
+            Some(Layer::Float2(values)) => [values[place][0], values[place][1], 0.0, 0.0],
+            Some(Layer::FloatColor(values)) => values[place],
+            Some(Layer::ByteColor(values)) => srgb::from_bytes(values[place]),
+            _ => [0.0; 4],
+        }
     }
 }
 
@@ -176,8 +179,7 @@ impl Part<'_> {
         let mut free: Vec<u32> = self.added_slots.iter().copied().filter(is_free).collect();
 
         let to_local = matrix_inverse(&self.object.matrix).ok_or("relief hosts: an object with a flat matrix")?;
-        // Each other mesh is read once.
-        let mut sources: BTreeMap<*const Mesh, Vec<Values>> = BTreeMap::new();
+        let mut sources: BTreeMap<*const Mesh, Vec<CornerValues>> = BTreeMap::new();
         let mut bound = 0;
         for (face, clone, other, triangle) in plan {
             let matrix = matrix_mul(&to_local, &other.object.matrix);
@@ -188,12 +190,12 @@ impl Part<'_> {
             let Some(weights) = weights else { continue }; // a host triangle without area binds nothing
             let source = std::sync::Arc::as_ptr(&other.shape.mesh);
             if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(source) {
-                let values = layers.iter().map(|pair| corner_values(&other.shape.mesh, &pair.graph, pair.is_color));
+                let values = layers.iter().map(|pair| CornerValues::new(&other.shape.mesh, &pair.graph, pair.is_color));
                 entry.insert(values.collect::<Result<_, _>>()?);
             }
             let from = other.shape.triangles.corners[triangle];
             for (pair, values) in layers.iter().zip(&sources[&source]) {
-                let [a, b, c] = from.map(|corner| values[corner as usize].map(f64::from));
+                let [a, b, c] = from.map(|corner| values.at(corner).map(f64::from));
                 for (corner, w) in corners.clone().zip(&weights) {
                     let value: [f64; 4] = std::array::from_fn(|i| w[0] * a[i] + w[1] * b[i] + w[2] * c[i]);
                     let value = if pair.is_bytes { value.map(|c| c.max(0.0).min(1.0)) } else { value }.map(|c| c as f32);

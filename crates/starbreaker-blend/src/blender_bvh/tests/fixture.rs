@@ -186,7 +186,22 @@ impl Case {
         let origin = each(|i| target[i] - direction[i] * step);
         let limited = self.rng.below(3) == 0;
         let distance = if limited { (self.rng.unit() * 12.0) as f32 } else { RAY_DISTANCE_MAX };
-        self.bvh.ray_cast(round(origin), round(direction), distance).map(words)
+        let (from, direction) = (round(origin), round(direction));
+        let hit = self.bvh.ray_cast(from, direction, distance);
+        self.check_beam(from, direction, distance, hit);
+        hit.map(words)
+    }
+
+    /// A beam with the ray in it finds the same.
+    fn check_beam(&self, origin: [f32; 3], direction: [f32; 3], distance: f32, hit: Option<Hit>) {
+        let size = direction.map(f64::from).iter().map(|part| part * part).sum::<f64>().sqrt();
+        for distance in [distance.min(100.0), hit.map_or(1.0, |hit| hit.distance.next_up())] {
+            let end = round(each(|i| f64::from(origin[i]) + f64::from(direction[i]) / size.max(1e-30) * f64::from(distance)));
+            for area in [vec![origin, end], vec![origin, end, self.points[0]]] {
+                let beam = self.bvh.beam(direction, &area);
+                assert_eq!(self.bvh.ray_cast_in(&beam, origin, direction, distance), self.bvh.ray_cast(origin, direction, distance), "{}", self.name);
+            }
+        }
     }
 
     fn nearest(&mut self) -> Option<Vec<u32>> {

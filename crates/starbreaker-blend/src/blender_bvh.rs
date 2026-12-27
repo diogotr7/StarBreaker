@@ -7,6 +7,7 @@
 //!
 //! - [`BlenderBvh::from_triangles`]: `FromPolygons(points, triangles, all_triangles=True)`.
 //! - [`BlenderBvh::from_polygons`]: `FromPolygons(points, polygons)`; the tessellator is a parameter.
+//! - [`BlenderBvh::ray_cast_in`]: `ray_cast` for many rays side by side, faster, with the same results.
 //! - [`BlenderBvh::ray_cast`], [`BlenderBvh::find_nearest`], [`BlenderBvh::find_nearest_range`],
 //!   [`BlenderBvh::overlap`]: the Python methods of the same name.
 //!
@@ -24,13 +25,25 @@ use geometry::{
     ShearedRay, V3, dot, flat_axes, distance_squared, nearest_on_triangle, newell_normal, normalized,
     point_along, triangle_normal, triangles_cross,
 };
-use tree::{BoxRay, Node, Pending, Tree, boxes_meet, distance_squared_to_box, on_axes};
+use tree::{BoxRay, Node, Pending, Tree, boxes_meet, distance_squared_to_box, on_axes, wide_bounds};
 
 /// The default `distance` of `ray_cast`. Do not use infinity: then, as in Blender, a triangle that the
 /// ray misses is a hit at this distance.
 pub const RAY_DISTANCE_MAX: f32 = f32::MAX;
 /// The default `distance` of `find_nearest` and `find_nearest_range`: its square is still finite.
 pub const NEAREST_DISTANCE_MAX: f32 = 1.844_674_3e19;
+
+/// The most nodes in a [`Beam`]. Each of its rays tests them all.
+const BEAM_NODES: usize = 16;
+
+/// Where rays with one direction and one area start their walk, from [`BlenderBvh::beam`]: below the
+/// branches that all of them would pass.
+pub struct Beam {
+    /// In the order in which a ray meets them in the walk from the root.
+    nodes: Vec<u32>,
+    #[cfg(debug_assertions)]
+    direction: V3,
+}
 
 /// What a query found: the tuple `(position, normal, index, distance)` of the Python methods.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,24 +133,72 @@ impl BlenderBvh {
 
     /// `BLI_bvhtree_ray_cast`: [`Self::ray_cast`] for a `direction` that has length 1, taken as it is.
     pub(crate) fn ray_cast_along(&self, origin: [f32; 3], direction: [f32; 3], distance: f32) -> Option<Hit> {
+        self.first_on_ray(&[self.tree.root()?], origin, direction, distance)
+    }
+
+    /// The beam of the rays along `direction` that stay between the points of `area`, from the origin
+    /// to the largest distance: each such ray is inside the box around the points.
+    ///
+    /// A box around a triangle is inside the boxes of all branches above it, so a ray that meets the
+    /// first one meets the others too. Thus nodes away from the area can be left out, and a walk can
+    /// start below the root, without a change of what a ray meets or of the order.
+    pub fn beam(&self, direction: [f32; 3], area: &[[f32; 3]]) -> Beam {
+        let along = BoxRay::new([0.0; 3], normalized(direction)).direction;
+        let bounds = wide_bounds(area);
+        let meets = |node: &u32| boxes_meet(self.tree.bounds(*node), &bounds);
+        let mut nodes: Vec<u32> = self.tree.root().into_iter().filter(meets).collect();
+        loop {
+            let mut below = Vec::with_capacity(BEAM_NODES);
+            for &node in &nodes {
+                match self.tree.node(node) {
+                    Node::Leaf(_) => below.push(node),
+                    Node::Branch(branch) if along[usize::from(branch.axis)] > 0.0 => {
+                        below.extend(branch.children().iter().copied().filter(meets));
+                    }
+                    Node::Branch(branch) => below.extend(branch.children().iter().rev().copied().filter(meets)),
+                }
+            }
+            if below.len() > BEAM_NODES || below == nodes {
+                return Beam {
+                    nodes,
+                    #[cfg(debug_assertions)]
+                    direction,
+                };
+            }
+            nodes = below;
+        }
+    }
+
+    /// [`Self::ray_cast`] for a ray of `beam`: with its direction, and in its area.
+    pub fn ray_cast_in(&self, beam: &Beam, origin: [f32; 3], direction: [f32; 3], distance: f32) -> Option<Hit> {
+        #[cfg(debug_assertions)]
+        assert_eq!(direction, beam.direction, "a ray of another beam");
+        self.first_on_ray(&beam.nodes, origin, normalized(direction), distance)
+    }
+
+    /// The walk of a ray from each of the `nodes`. `direction` has length 1.
+    fn first_on_ray(&self, nodes: &[u32], origin: V3, direction: V3, distance: f32) -> Option<Hit> {
         let through_boxes = BoxRay::new(origin, direction);
         let through_triangles = ShearedRay::new(origin, direction);
         let mut limit = distance;
         let mut found = None;
-        let mut pending = Pending::new(self.tree.root()?);
-        while let Some(node) = pending.next() {
-            if through_boxes.distance(self.tree.bounds(node), limit) >= limit {
-                continue;
-            }
-            match self.tree.node(node) {
-                Node::Branch(branch) => {
-                    pending.add(branch, through_boxes.direction[usize::from(branch.axis)] > 0.0);
+        let mut pending = Pending::new();
+        for &start in nodes {
+            pending.start(start);
+            while let Some(node) = pending.next() {
+                if through_boxes.distance(self.tree.bounds(node), limit) >= limit {
+                    continue;
                 }
-                Node::Leaf(triangle) => {
-                    let distance = through_triangles.distance(self.corners(triangle));
-                    if distance >= 0.0 && distance < limit {
-                        limit = distance;
-                        found = Some(triangle);
+                match self.tree.node(node) {
+                    Node::Branch(branch) => {
+                        pending.add(branch, through_boxes.direction[usize::from(branch.axis)] > 0.0);
+                    }
+                    Node::Leaf(triangle) => {
+                        let distance = through_triangles.distance(self.corners(triangle));
+                        if distance >= 0.0 && distance < limit {
+                            limit = distance;
+                            found = Some(triangle);
+                        }
                     }
                 }
             }
@@ -151,7 +212,8 @@ impl BlenderBvh {
         let on_box_axes = on_axes(origin);
         let mut limit = distance * distance;
         let mut found = None;
-        let mut pending = Pending::new(self.tree.root()?);
+        let mut pending = Pending::new();
+        pending.start(self.tree.root()?);
         while let Some(node) = pending.next() {
             if distance_squared_to_box(on_box_axes, self.tree.bounds(node)) >= limit {
                 continue;
@@ -181,7 +243,8 @@ impl BlenderBvh {
         let limit = distance * distance;
         let mut hits = Vec::new();
         let Some(root) = self.tree.root() else { return hits };
-        let mut pending = Pending::new(root);
+        let mut pending = Pending::new();
+        pending.start(root);
         while let Some(node) = pending.next() {
             let is_near = distance_squared_to_box(origin, self.tree.bounds(node)) < limit;
             match self.tree.node(node) {

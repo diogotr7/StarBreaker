@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use super::arithmetic::{P3, V3, add, dot, length, lerp, mix, narrow, negated, np_norm, scale, sub, transform, wide};
 use super::part::Part;
 use super::{Across, Slot};
-use crate::blender_bvh::BlenderBvh;
+use crate::blender_bvh::{Beam, BlenderBvh};
 use crate::blender_mesh::{polygon_normal, triangle_area, triangle_center};
 
 /// How far a corner sample point moves toward the point inside the face (WOR-2594).
@@ -97,6 +97,67 @@ pub(super) fn face_rays(part: &Part, faces: impl Iterator<Item = u32>) -> Vec<Fa
         .collect()
 }
 
+/// What one object gives to a [`HostTree`].
+struct Triangles {
+    /// In the world.
+    points: Vec<V3>,
+    triangles: Vec<[u32; 3]>,
+    owners: Vec<Owner>,
+}
+
+impl Triangles {
+    fn new(part: &Part, object: u32, slots: &[bool], lifted: bool) -> Result<Self, String> {
+        let shape = &part.shape;
+        let (mut verts_of, mut owners) = (Vec::new(), Vec::new());
+        for (triangle, &face) in (0..).zip(&shape.triangles.face) {
+            let slot = part.slot_of(face);
+            if slots.get(slot as usize) == Some(&true) {
+                verts_of.push(shape.triangle_verts(triangle as usize));
+                owners.push(Owner { object, triangle, slot });
+            }
+        }
+        let mut used: Vec<u32> = verts_of.iter().flatten().copied().collect();
+        used.sort_unstable();
+        used.dedup();
+        let lifts: Vec<f64> = if lifted { used.iter().map(|&vert| part.light_lift(vert)).collect() } else { Vec::new() };
+        let normals = if lifts.iter().any(|&lift| lift != 0.0) { Some(shape.vert_normals()?) } else { None };
+        let mut place_of = vec![0; shape.mesh.arrays.positions.len()];
+        let mut points = Vec::with_capacity(used.len());
+        for (place, &vert) in used.iter().enumerate() {
+            place_of[vert as usize] = place as u32;
+            let mut point = part.place.point(wide(shape.position(vert)));
+            if let Some(normals) = &normals {
+                let normal = part.place.normal(wide(normals[vert as usize]));
+                let norm = np_norm(normal);
+                point = std::array::from_fn(|i| point[i] + normal[i] / norm * lifts[place]);
+            }
+            points.push(narrow(point));
+        }
+        let turned = |verts: [u32; 3]| {
+            let [a, b, c] = verts.map(|vert| place_of[vert as usize]);
+            if part.place.is_mirrored { [c, b, a] } else { [a, b, c] }
+        };
+        Ok(Self { points, triangles: verts_of.into_iter().map(turned).collect(), owners })
+    }
+}
+
+/// Many decal points on one triangle, all with one normal, reach and lift: [`HostTree::over`].
+pub(super) struct Over<'a> {
+    hosts: &'a HostTree,
+    normal: V3,
+    reach: f64,
+    lift: f64,
+    /// The rays down from the drawn decal and up from the stored one.
+    beams: [Beam; 2],
+}
+
+impl Over<'_> {
+    /// [`HostTree::top_host`] at a point of the triangle.
+    pub(super) fn top_host(&self, point: V3) -> Option<Surface> {
+        self.hosts.top_host_in(Some(&self.beams), point, self.normal, self.reach, self.lift)
+    }
+}
+
 /// A world-space ray tree over the triangles of some slots of every object.
 pub(super) struct HostTree {
     tree: BlenderBvh,
@@ -108,41 +169,17 @@ impl HostTree {
     /// side that the game draws. `lifted`: they are lights, each where the decal offset draws it.
     /// `None` without a triangle.
     pub(super) fn new(parts: &[Part], slots: &[Vec<bool>], lifted: bool) -> Result<Option<Self>, String> {
+        let numbers: Vec<u32> = (0..).zip(slots).filter(|(_, slots)| slots.contains(&true)).map(|(number, _)| number).collect();
+        let all: Vec<Triangles> = numbers
+            .par_iter()
+            .map(|&number| Triangles::new(&parts[number as usize], number, &slots[number as usize], lifted))
+            .collect::<Result<_, _>>()?;
         let (mut points, mut triangles, mut owners) = (Vec::new(), Vec::new(), Vec::new());
-        for (object, (part, slots)) in (0..).zip(parts.iter().zip(slots)) {
-            if !slots.contains(&true) {
-                continue;
-            }
-            let shape = &part.shape;
-            let mut verts_of = Vec::new();
-            for (triangle, &face) in (0..).zip(&shape.triangles.face) {
-                let slot = part.slot_of(face);
-                if slots.get(slot as usize) == Some(&true) {
-                    verts_of.push(shape.triangle_verts(triangle as usize));
-                    owners.push(Owner { object, triangle, slot });
-                }
-            }
-            let mut used: Vec<u32> = verts_of.iter().flatten().copied().collect();
-            used.sort_unstable();
-            used.dedup();
-            let lifts: Vec<f64> = if lifted { used.iter().map(|&vert| part.light_lift(vert)).collect() } else { Vec::new() };
-            let normals = if lifts.iter().any(|&lift| lift != 0.0) { Some(shape.vert_normals()?) } else { None };
+        for own in all {
             let base = points.len() as u32;
-            let mut place_of = vec![0; shape.mesh.arrays.positions.len()];
-            for (place, &vert) in used.iter().enumerate() {
-                place_of[vert as usize] = base + place as u32;
-                let mut point = part.place.point(wide(shape.position(vert)));
-                if let Some(normals) = &normals {
-                    let normal = part.place.normal(wide(normals[vert as usize]));
-                    let norm = np_norm(normal);
-                    point = std::array::from_fn(|i| point[i] + normal[i] / norm * lifts[place]);
-                }
-                points.push(narrow(point));
-            }
-            triangles.extend(verts_of.into_iter().map(|verts| {
-                let [a, b, c] = verts.map(|vert| place_of[vert as usize]);
-                if part.place.is_mirrored { [c, b, a] } else { [a, b, c] }
-            }));
+            points.extend(own.points);
+            triangles.extend(own.triangles.into_iter().map(|corners| corners.map(|corner| base + corner)));
+            owners.extend(own.owners);
         }
         Ok((!triangles.is_empty()).then(|| Self { tree: BlenderBvh::from_triangles(points, triangles), owners }))
     }
@@ -160,9 +197,17 @@ impl HostTree {
     /// `_first_front`: the first triangle along `direction` that faces the decal, and how far it is.
     /// One that faces away is the back of a surface: the ray goes on through it.
     pub(super) fn first_front(&self, point: V3, normal: V3, direction: V3, reach: f64) -> Option<(u32, f64)> {
+        self.first_front_in(None, point, normal, direction, reach)
+    }
+
+    fn first_front_in(&self, beam: Option<&Beam>, point: V3, normal: V3, direction: V3, reach: f64) -> Option<(u32, f64)> {
         let (mut start, mut gone) = (point, 0.0);
         while gone < reach {
-            let hit = self.tree.ray_cast(start, direction, (reach - gone) as f32)?;
+            let rest = (reach - gone) as f32;
+            let hit = match beam {
+                Some(beam) => self.tree.ray_cast_in(beam, start, direction, rest),
+                None => self.tree.ray_cast(start, direction, rest),
+            }?;
             gone += f64::from(hit.distance);
             if dot(hit.normal, normal) > 0.0 {
                 return Some((hit.index, gone));
@@ -182,11 +227,25 @@ impl HostTree {
     /// `_top_host`: the host that shows at a decal point stored at `point` and drawn `lift` above
     /// it. The top one the decal is drawn over; when nothing is there, the first one above.
     pub(super) fn top_host(&self, point: V3, normal: V3, reach: f64, lift: f64) -> Option<Surface> {
-        let below = self.first_front(add(point, scale(normal, lift)), normal, negated(normal), lift + reach);
+        self.top_host_in(None, point, normal, reach, lift)
+    }
+
+    /// For [`Self::top_host`] at many points of the triangle with these world corners.
+    pub(super) fn over(&self, corners: [V3; 3], normal: V3, reach: f64, lift: f64) -> Over<'_> {
+        let beam = |direction: V3, from: f64, to: f64| {
+            let ends = corners.map(|corner| [from, to].map(|height| add(corner, scale(normal, height))));
+            self.tree.beam(direction, ends.as_flattened())
+        };
+        Over { hosts: self, normal, reach, lift, beams: [beam(negated(normal), lift, -reach), beam(normal, 0.0, reach)] }
+    }
+
+    fn top_host_in(&self, beams: Option<&[Beam; 2]>, point: V3, normal: V3, reach: f64, lift: f64) -> Option<Surface> {
+        let [down, up] = [0, 1].map(|place| beams.map(|beams| &beams[place]));
+        let below = self.first_front_in(down, add(point, scale(normal, lift)), normal, negated(normal), lift + reach);
         if let Some((triangle, distance)) = below {
             return Some(Surface { triangle, depth: distance - lift });
         }
-        let (triangle, distance) = self.first_front(point, normal, normal, reach)?;
+        let (triangle, distance) = self.first_front_in(up, point, normal, normal, reach)?;
         Some(Surface { triangle, depth: -distance })
     }
 
@@ -230,8 +289,9 @@ impl HostTree {
                 let (of_near, of_host): (Slot, Slot) = (material(near), material(host));
                 let (mut area_near, mut area_top) = (0.0, 0.0);
                 for (corners, area) in part.face_triangles(face) {
+                    let over = self.over(corners, normal, reach, lift);
                     for &weights in GRID.iter() {
-                        if let Some(shown) = self.top_host(mix(corners, weights), normal, reach, lift) {
+                        if let Some(shown) = over.top_host(mix(corners, weights)) {
                             let shown = material(shown);
                             area_near += if shown == of_near { area } else { 0.0 };
                             area_top += if shown == of_host { area } else { 0.0 };
@@ -271,11 +331,11 @@ impl HostTree {
         let matrix = &part.place.matrix;
         let across = |&FaceRay { face, point, normal, reach, lift }: &FaceRay| {
             let corners: Vec<V3> = part.face_verts(face).iter().map(|&vert| part.shape.position(vert)).collect();
-            let host_at = |point: V3| {
-                let host = self.top_host(point, normal, reach, lift)?;
+            let hit = |host: Surface| {
                 let owner = self.owner(host);
-                Some(((owner.object, owner.slot), host.depth.abs()))
+                ((owner.object, owner.slot), host.depth.abs())
             };
+            let host_at = |point: V3| self.top_host(point, normal, reach, lift).map(hit);
             let near_corners = |inset: f64| corners.iter().map(move |&corner| transform(matrix, lerp(corner, point, inset)));
             let inner = transform(matrix, point);
             let mut hits: Vec<_> =
@@ -283,7 +343,8 @@ impl HostTree {
             // The inner point is at most `reach` from any point of the face, a light as far again.
             if lights.is_some_and(|lights| lights.is_near(inner, 2.0 * reach + lift)) {
                 for (corners, _) in part.face_triangles(face) {
-                    hits.extend(GRID.iter().filter_map(|&weights| host_at(mix(corners, weights))));
+                    let over = self.over(corners, normal, reach, lift);
+                    hits.extend(GRID.iter().filter_map(|&weights| over.top_host(mix(corners, weights)).map(hit)));
                 }
             }
             let hosts: BTreeSet<(u32, u32)> = hits.iter().map(|(host, _)| *host).collect();

@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 use starbreaker_blend::blender_matrix::Mat4;
+use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{i16_at, ptr_at, BlendFile};
 use starbreaker_blend::relief_hosts::{self, AlphaMap, Answer, HostLayer, Material, Object, Slot, Variant};
@@ -30,10 +31,6 @@ const LAYERS: [HostLayer<'static>; 3] = [
     HostLayer { graph: "UVMap.001", host: HOST_UV2_LAYER, is_color: false },
     HostLayer { graph: "Color", host: HOST_COLOR_LAYER, is_color: true },
 ];
-/// `Object.type`, `Object.parent` and `Object.visibility_flag`.
-const OBJECT_TYPE: usize = 416;
-const OBJECT_PARENT: usize = 496;
-const OBJECT_VISIBILITY: usize = 1082;
 const OB_MESH: i16 = 1;
 const OB_HIDE_RENDER: i16 = 4;
 
@@ -97,6 +94,31 @@ struct PaintInput {
     refused: BTreeSet<(u32, u32)>,
 }
 
+/// The runs of the pass so far.
+#[derive(Default)]
+struct Done {
+    runs: Vec<(PaintInput, Arc<Answer>)>,
+    /// What the next run can take from them.
+    kept: relief_hosts::Kept,
+}
+
+impl Done {
+    fn add(&mut self, input: PaintInput, mut answer: Answer) -> Arc<Answer> {
+        // Most objects have the same mesh in all paints. One copy is enough: on a big ship it is more than a GB.
+        let meshes = |answer: &Answer| answer.objects.iter().filter_map(|object| Some((object.object, object.mesh.clone()?))).collect::<HashMap<_, _>>();
+        let earlier: Vec<_> = self.runs.iter().map(|(_, answer)| meshes(answer)).collect();
+        answer.objects.par_iter_mut().for_each(|object| {
+            let same = |other: &HashMap<u32, Arc<relief_hosts::Mesh>>| other.get(&object.object).filter(|other| object.mesh.as_ref() == Some(*other)).cloned();
+            if let Some(mesh) = earlier.iter().find_map(same) {
+                object.mesh = Some(mesh);
+            }
+        });
+        let answer = Arc::new(answer);
+        self.runs.push((input, answer.clone()));
+        answer
+    }
+}
+
 /// The number of each material in the pass, in the order of its first slot. Two paints of the same
 /// surfaces give the same numbers.
 #[derive(Default)]
@@ -150,7 +172,7 @@ impl SceneMaterials {
 
         let shown: Vec<usize> = drawn.iter().map(|object| blocks.meshes[object].0).collect();
         let mut maps = AlphaMaps { files: package.files, maps: Vec::new() };
-        let mut done: Vec<(PaintInput, Arc<Answer>)> = Vec::new();
+        let mut done = Done::default();
         let mut answers = Vec::new();
         for (paint, slots) in paints.iter().enumerate() {
             let lift = |(object, instance): (&u64, &usize)| {
@@ -162,13 +184,13 @@ impl SceneMaterials {
                 Ok(answer) => answers.push(answer),
                 Err(reason) if answers.is_empty() => return Err(reason),
                 Err(reason) => {
-                    log::info!("[blend] at a paint change the add-on finds the hosts of relief over other objects: {reason}");
+                    log::warn!("[blend] at a paint change the add-on finds the hosts of relief over other objects: {reason}");
                     answers.truncate(1);
                     break;
                 }
             }
         }
-        log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.len());
+        log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.runs.len());
         Ok(ForeignHosts {
             objects: drawn,
             instances: shown,
@@ -179,10 +201,10 @@ impl SceneMaterials {
         })
     }
 
-    /// `shown`: the instance of each of the `objects`, which get their slots here. `done`: the runs of the pass.
+    /// `shown`: the instance of each of the `objects`, which get their slots here.
     fn hosts_in_paint(
         &self, instances: &[LinkedMeshInstance], shown: &[usize], slots: &PaintedSlots, lifts: Vec<Option<(f32, Option<u32>)>>,
-        objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Vec<(PaintInput, Arc<Answer>)>,
+        objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Done,
     ) -> Result<PaintAnswer, String> {
         let start = Instant::now();
         let mut numbers = Numbers::default();
@@ -194,7 +216,7 @@ impl SceneMaterials {
         let materials = self.materials_of(&numbers, maps)?;
         let refused = self.refused(&numbers, &materials);
         let input = PaintInput { slots, lifts, materials, refused };
-        let known = done.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
+        let known = done.runs.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
         let answer = match known {
             Some(answer) => answer,
             None => {
@@ -204,18 +226,16 @@ impl SceneMaterials {
                 for (object, lift) in objects.iter_mut().zip(&input.lifts) {
                     (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
                 }
-                let answer = relief_hosts::find_foreign_hosts(&relief_hosts::Scene {
+                let answer = relief_hosts::find_foreign_hosts_in_paint(&relief_hosts::Scene {
                     objects,
                     materials: &input.materials,
                     refused: &input.refused,
                     alpha_map: &|number| maps.read(number),
                     layers: &LAYERS,
-                })?;
+                }, &mut done.kept)?;
                 maps.error()?;
                 log_counts(&answer, objects.len(), start);
-                let answer = Arc::new(answer);
-                done.push((input, answer.clone()));
-                answer
+                done.add(input, answer)
             }
         };
         self.check_hosts(&numbers, &answer)?;
@@ -292,11 +312,12 @@ fn log_counts(answer: &Answer, objects: usize, start: Instant) {
 
 /// The mesh objects below `root` that the render shows, in the order of `Object.children_recursive`.
 fn drawn_meshes(scene: &BlendFile, root: u64) -> Vec<u64> {
+    let [kind, parent, visibility] = ["type", "parent", "restrictflag"].map(|field| layout("Object").offset(field));
     let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
     let mut is_drawn = BTreeSet::new();
     for object in scene.ids(b"OB") {
-        children.entry(ptr_at(object.data, OBJECT_PARENT)).or_default().push(object.old_ptr);
-        if i16_at(object.data, OBJECT_TYPE) == OB_MESH && i16_at(object.data, OBJECT_VISIBILITY) & OB_HIDE_RENDER == 0 {
+        children.entry(ptr_at(object.data, parent)).or_default().push(object.old_ptr);
+        if i16_at(object.data, kind) == OB_MESH && i16_at(object.data, visibility) & OB_HIDE_RENDER == 0 {
             is_drawn.insert(object.old_ptr);
         }
     }
@@ -312,11 +333,12 @@ fn drawn_meshes(scene: &BlendFile, root: u64) -> Vec<u64> {
 
 /// The item that the object belongs to, then the item that one is mounted on, and so on.
 fn items(scene: &BlendFile, object: u64, items: &HashMap<u64, u32>) -> Vec<u32> {
+    let parent = layout("Object").offset("parent");
     let mut out = Vec::new();
     let mut next = scene.block(object);
     while let Some(object) = next {
         out.extend(items.get(&object.old_ptr).copied().filter(|item| !out.contains(item)));
-        next = scene.block(ptr_at(object.data, OBJECT_PARENT));
+        next = scene.block(ptr_at(object.data, parent));
     }
     out
 }
@@ -405,8 +427,8 @@ mod tests {
         for &(ptr, parent, is_mesh, is_hidden) in objects {
             let name = format!("object {ptr:x}");
             let mut data = if is_mesh { build_object(&name, 0, 0, 0, 0, 0) } else { build_empty_object(&name, [0.0; 3], [1.0, 0.0, 0.0, 0.0], [1.0; 3], parent) };
-            write_ptr(&mut data, OBJECT_PARENT, parent);
-            write_i16(&mut data, OBJECT_VISIBILITY, if is_hidden { 5 } else { 0 });
+            write_ptr(&mut data, layout("Object").offset("parent"), parent);
+            write_i16(&mut data, layout("Object").offset("restrictflag"), if is_hidden { 5 } else { 0 });
             write_block(&mut bytes, b"OB\0\0", SDNA_IDX_OBJECT, ptr, 1, &data);
         }
         BlendFile::parse(&bytes).unwrap()

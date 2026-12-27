@@ -275,6 +275,20 @@ fn union(leaves: &[Leaf]) -> Bounds {
     bounds
 }
 
+/// The box around some points, larger by far more than the rounding of a ray between them.
+pub(super) fn wide_bounds(points: &[V3]) -> Bounds {
+    let mut bounds = NOTHING;
+    for &point in points {
+        for (axis, value) in on_axes(point).into_iter().enumerate() {
+            bounds[2 * axis] = min(value, bounds[2 * axis]);
+            bounds[2 * axis + 1] = max(value, bounds[2 * axis + 1]);
+        }
+    }
+    let largest = bounds.iter().fold(0.0f32, |most, value| most.max(value.abs()));
+    let margin = 1e-4 + 1e-5 * largest;
+    std::array::from_fn(|place| if place % 2 == 0 { bounds[place] - margin } else { bounds[place] + margin })
+}
+
 /// The place of the max of the longest side in the bounds. That max is also the key by which the
 /// leaves are sorted.
 fn longest_side(bounds: &Bounds) -> usize {
@@ -361,10 +375,15 @@ impl Pending {
     /// Each level leaves at most `WAYS - 1` nodes behind, and `i32::MAX` leaves need 16 levels.
     const CAPACITY: usize = 16 * (WAYS - 1) + 1;
 
-    pub(super) fn new(root: u32) -> Self {
-        let mut nodes = [0; Self::CAPACITY];
-        nodes[0] = root;
-        Self { nodes, count: 1 }
+    pub(super) fn new() -> Self {
+        Self { nodes: [0; Self::CAPACITY], count: 0 }
+    }
+
+    /// A walk that is at its end goes on at another node.
+    pub(super) fn start(&mut self, root: u32) {
+        debug_assert_eq!(self.count, 0, "the walk is not at its end");
+        self.nodes[0] = root;
+        self.count = 1;
     }
 
     pub(super) fn next(&mut self) -> Option<u32> {

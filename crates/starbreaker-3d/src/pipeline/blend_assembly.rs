@@ -1725,7 +1725,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
     
     // Compress scene.blend with standard Zstd (Blender 5.1 native format)
-    let compressed_scene = starbreaker_blend::compress_blend_bytes(&scene_blend_bytes);
+    let compressed_scene = starbreaker_blend::compress_scene_bytes(&scene_blend_bytes);
     log::info!("[blend-debug] Compressed scene size: {} bytes", compressed_scene.len());
     log::info!("[blend-debug] First 20 bytes of compressed: {:?}", &compressed_scene[..20.min(compressed_scene.len())]);
     log::info!("[timing][blend] scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
@@ -5148,7 +5148,11 @@ fn create_scene_blend_and_materials(
                 foreign_meshes = Some(meshes);
             }
             // The root gets no mark of the pass, and none of the projected decals and the raised sheets, which draw on its meshes.
-            Err(reason) => log::info!("[blend] the add-on finds the hosts of relief over other objects: {reason}"),
+            Err(reason) => {
+                let is_character = rig.is_some_and(|rig| !rig.skin_joints.is_empty());
+                let level = if is_character { log::Level::Info } else { log::Level::Warn };
+                log::log!(level, "[blend] the add-on finds the hosts of relief over other objects: {reason}");
+            }
         }
     }
     // Each slot draws the faces that the file has.
@@ -5252,7 +5256,7 @@ fn create_scene_blend_and_materials(
                     .collect();
                 let (mesh, library, _) = linked_mesh_ids[object.instance];
                 let linked = foreign_meshes::LinkedMesh { mesh, library };
-                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, keep_source)?;
+                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, keep_source);
                 new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
                 if is_shown {
                     let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
@@ -5501,7 +5505,7 @@ fn create_scene_blend_and_materials(
     for (material_ptr, material_name) in &scene_material_order {
         scene_materials.write(&mut out, material_name, *material_ptr)?;
     }
-    out.extend_from_slice(&mesh_blocks.blocks);
+    mesh_blocks.write(&mut out, &mut ptrs)?;
     out.extend_from_slice(projected_decals.as_ref().map_or(&[], |decals| &decals.blocks));
     out.extend_from_slice(&fog_volumes.blocks);
     if let Some(holo_volumes) = &holo_volumes {

@@ -45,6 +45,7 @@ applies:
   `lamp_blockers.py`: `starbreaker-3d` `pipeline/blend_assembly/lamp_state.rs`, `lamp_blockers.rs`, with the
   rays of `src/scene_rays.rs` (`Scene.ray_cast`), for every paint (`paint_table/lamps.rs`, add-on `paint_lamps.py`). Change both sides together.
   A mesh datablock as arrays and back: `src/mesh_file.rs`.
+  The compression of the files (a large file is several zstd frames): `src/compress.rs`.
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
   Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — writes the Blender node tree of a translated material as the add-on's

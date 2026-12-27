@@ -5,6 +5,7 @@
 //! the faces of one object along the chains of those borders that cross them.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -27,6 +28,7 @@ const ON_PLANE: f64 = 1e-4;
 const FLOAT32_STEP: f64 = 1.0 / 8_388_608.0;
 
 /// The host border of one object, in the world.
+#[derive(PartialEq)]
 pub(super) struct Borders {
     points: Vec<P3>,
     /// Two point numbers for each border edge.
@@ -42,7 +44,7 @@ pub(super) struct Borders {
 impl Borders {
     /// `_borders`: an edge with one host face, or with host faces in different slots. Vertices at one
     /// position are one.
-    fn new(part: &Part, slots: &[bool]) -> Result<Self, String> {
+    pub(super) fn new(part: &Part, slots: &[bool]) -> Result<Self, String> {
         let shape = &part.shape;
         let positions = &shape.mesh.arrays.positions;
         let hosts: Vec<u32> =
@@ -259,17 +261,14 @@ fn cut_once(bm: &mut BMesh, face: u32, chain: &[V3], band: f64) -> Result<Option
     Ok(None)
 }
 
-/// `cut_at_foreign_borders`: cut the faces of `across` (face numbers of object `own`) along the host
-/// borders of the other objects under them. Returns the number of cuts. `borders` keeps the border
-/// of each other object, as it was when it was read first.
+/// `cut_at_foreign_borders`: cut the faces of `across` (faces of `part`) along the host borders of the
+/// other objects under them. Returns the number of cuts, and the new shape when there is one.
+/// `border_of` gives the border of another object.
 pub(super) fn cut_at_foreign_borders(
-    parts: &mut [Part],
-    own: usize,
+    part: &Part,
     across: &BTreeMap<u32, Across>,
-    host_slots: &[Vec<bool>],
-    borders: &mut BTreeMap<u32, Borders>,
-) -> Result<usize, String> {
-    let part = &parts[own];
+    border_of: &mut dyn FnMut(u32) -> Result<Arc<Borders>, String>,
+) -> Result<Option<(Shape, usize)>, String> {
     let corners: BTreeMap<u32, Vec<V3>> = across
         .keys()
         .map(|&face| (face, part.face_verts(face).iter().map(|&vert| part.shape.position(vert)).collect()))
@@ -280,16 +279,13 @@ pub(super) fn cut_at_foreign_borders(
         .map(|(face, across)| across.band + boundary_tolerance(&corners[face], face_size(&corners[face])))
         .fold(0.0, f64::max);
 
-    // `_chains`: decal face -> the chains of the other objects whose wall meets it, in the space of `own`.
+    // `_chains`: decal face -> the chains of the other objects whose wall meets it, in the space of `part`.
     let to_local = super::arithmetic::matrix_inverse(&part.object.matrix).ok_or("relief hosts: an object with a flat matrix")?;
     let to_local = super::arithmetic::Place::new(&to_local);
     let mut chains: BTreeMap<u32, VecDeque<Vec<V3>>> = BTreeMap::new();
     let others: BTreeSet<u32> = across.values().flat_map(|across| &across.others).copied().collect();
     for number in others {
-        if let std::collections::btree_map::Entry::Vacant(entry) = borders.entry(number) {
-            entry.insert(Borders::new(&parts[number as usize], &host_slots[number as usize])?);
-        }
-        let border = &borders[&number];
+        let border = border_of(number)?;
         let mine: Vec<u32> = across.iter().filter(|(_, across)| across.others.contains(&number)).map(|(face, _)| *face).collect();
         if border.edges.is_empty() {
             continue;
@@ -313,7 +309,7 @@ pub(super) fn cut_at_foreign_borders(
         }
     }
     if chains.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
 
     // The corner normals go through the cut as vectors: a mix of their stored form is no normal (WOR-2488).
@@ -339,7 +335,7 @@ pub(super) fn cut_at_foreign_borders(
         }
     }
     if cuts == 0 {
-        return Ok(0);
+        return Ok(None);
     }
     let mut mesh = (*part.shape.mesh).clone();
     mesh.arrays = bm.to_mesh();
@@ -356,6 +352,5 @@ pub(super) fn cut_at_foreign_borders(
         mesh.arrays.sharp_edge = encoded.sharp_edges;
         mesh.arrays.corner_layers[place.expect("found above")] = Layer::Short2(encoded.data);
     }
-    parts[own].shape = Shape::new(std::sync::Arc::new(mesh))?;
-    Ok(cuts)
+    Ok(Some((Shape::new(Arc::new(mesh))?, cuts)))
 }
