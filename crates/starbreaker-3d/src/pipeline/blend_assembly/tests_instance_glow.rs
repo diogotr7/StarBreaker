@@ -197,7 +197,7 @@ fn an_object_of_a_linked_brush_has_the_glow_as_three_numbers() {
         ..super::tests_custom_normals::scene_instance()
     };
     let glow = |instance: &LinkedMeshInstance| {
-        let props = scene_instance_properties("pkg", instance, LARGE_HULL_DECAL_LIFT);
+        let props = scene_instance_properties("pkg", instance, &DecalLifts::of_hull(LARGE_HULL_DECAL_LIFT));
         props.into_iter().find(|(key, _)| key == "starbreaker_instance_glow_rgb").map(|(_, value)| value)
     };
     assert_eq!(glow(&instance), Some(IdPropValue::DoubleArray(vec![0.5, 0.25, 0.125])));

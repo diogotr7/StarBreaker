@@ -628,6 +628,10 @@ longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
 WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
+An object of a character (body, clothes, items) gets at most 0.5 % of the thinnest side of its mesh, times the
+scale of the object, and at most 0.5 mm (WOR-4073). The add-on puts the same limit on each item that it links, so
+an outfit change gives the lift of a fresh export. The mesh file itself keeps 5 mm. (`decal_lift.rs`)
+
 **Other paints** (WOR-4027, additive): the group has the decals of the ship's own paint. Where another paint has other
 decals on the mesh, or gives them another weight, the mesh has one more group for each different set,
 `starbreaker_decal_offset_<n>`, `n` from 1. An object that is the same in the paint does not have the group.

@@ -82,7 +82,7 @@ fn scene(own: Submaterials, red: Submaterials) -> Vec<u8> {
         blend_path: format!("//../../{HULL}"), ..instance(linked.material_slots)
     };
     create_scene_blend_and_materials(
-        "Seat", "Seat", &[hull], &[], &HashMap::new(), &HashSet::new(), &lifts, &splits, &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
+        "Seat", "Seat", &[hull], &[], &HashMap::new(), &HashSet::new(), &lifts, &splits, &HashSet::new(), &DecalLifts::of_hull(LARGE_HULL_DECAL_LIFT), None,
         Some(&package_files::PackageFiles::new(&files, None, None, None)),
     )
     .unwrap()
