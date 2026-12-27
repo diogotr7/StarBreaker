@@ -42,7 +42,7 @@ fn power_5_12(c: f32) -> f32 {
     let guess = f32::from_bits(guess.round_ties_even() as i32 as u32);
     let over = c * guess;
     let under = c * c * inverse_root(guess);
-    let mean = (1.0 / (3.0 * 0.629_960_5) * 0.999_852) * (over + under);
+    let mean = (1.0 / (3.0 * 0.629_960_524_947_437) * 0.999_852) * (over + under);
     let mean = mean * inverse_root(mean);
     mean * inverse_root(mean)
 }

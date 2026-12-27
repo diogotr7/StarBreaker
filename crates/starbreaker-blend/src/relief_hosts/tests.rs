@@ -16,6 +16,14 @@ fn a_colour_that_no_face_changes_keeps_its_bytes() {
     }
 }
 
+#[test]
+fn a_colour_near_the_border_of_two_bytes_gets_the_byte_of_blender() {
+    // Blender 5.1.2 stores 235 for this float. A constant that is one float too high gives 236. The
+    // value is far enough from the border to give 235 on each processor (`inverse_root`).
+    let value = f32::from_bits(0x3f55_b8d8); // 0.83485174
+    assert_eq!(srgb::to_bytes([value; 4])[..3], [235; 3]);
+}
+
 /// A square of 1 m at height `z`, with all its corners in slot 0.
 fn square(z: f32) -> Arc<Mesh> {
     let arrays = MeshArrays {
