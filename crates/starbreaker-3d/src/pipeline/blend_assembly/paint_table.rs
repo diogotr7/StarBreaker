@@ -374,7 +374,7 @@ impl PaintTable {
     pub(super) fn root_properties(&self, blocks: &[(u64, String)]) -> Result<Vec<(String, IdPropValue)>, Error> {
         let Some(Paint { id: active, .. }) = self.paints.first() else { return Ok(Vec::new()) };
         let paint = |(number, Paint { id, name, palette, counts }): (usize, &Paint)| {
-            let counts = json!({"translated": counts.translated, "missing_data": counts.missing_data});
+            let counts = json!({"translated": counts.translated, "fallbacks": counts.fallbacks, "missing_data": counts.missing_data});
             json!({"id": id, "name": name, "authored": number == 0, "palette": palette, "counts": counts})
         };
         let paints: Vec<_> = self.paints.iter().enumerate().map(paint).collect();

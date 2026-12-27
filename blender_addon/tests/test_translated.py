@@ -184,7 +184,7 @@ class Importer(TranslatedMixin, DecalsMixin):
                 tree.interface.new_socket(name=name, in_out="OUTPUT", socket_type="NodeSocketFloat" if name.endswith("Glossiness") else "NodeSocketColor")
             output = tree.nodes.new("NodeGroupOutput")
             for socket, value in zip(output.inputs, PALETTE.values()):
-                socket.default_value = value
+                socket.default_value = (*value, 1.0) if socket.type == fake_nodes.C else value
         node = nodes.new("ShaderNodeGroup")
         node.node_tree = tree
         return node

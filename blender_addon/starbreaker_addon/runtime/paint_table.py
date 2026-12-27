@@ -31,7 +31,8 @@ What the file holds:
        "hosts": <bool>, "sheets": <bool>, "objects": <count>, "slots": <count>}
 
   The place in ``paints`` is the paint number. ``counts`` (optional) has the finished materials of the
-  paint as the translation report counts them: ``{"translated": <count>, "missing_data": {<cause>: <count>}}``. ``palette`` (optional) is the palette of the
+  paint as the translation report counts them: ``{"translated": <count>, "fallbacks": [<hand-made material>],
+  "missing_data": {<cause>: <count>}}``. ``palette`` (optional) is the palette of the
   package root in that paint, null for none. ``objects`` counts the objects with a slot row or a
   hidden list, ``slots`` the numbers in the slot rows of paint 0.
 - On the root ``starbreaker_paint_registry``: number as text -> pointer to a material. The pointers

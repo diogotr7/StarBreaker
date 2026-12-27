@@ -293,13 +293,16 @@ def _ready(package_root: Any) -> dict[str, Any] | None:
 
 
 def with_paint_counts(report: dict[str, Any], old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """``report`` after a swap from a paint with the ``old`` counts of the exporter to one with the ``new``."""
+    """``report`` after a swap from a paint with the ``old`` counts of the exporter to one with the ``new``.
+    The counts of an older file have no ``fallbacks``: its list stays as it is."""
     causes = {*report["missing_data"], *old["missing_data"], *new["missing_data"]}
     missing = {cause: report["missing_data"].get(cause, 0) - old["missing_data"].get(cause, 0) + new["missing_data"].get(cause, 0)
                for cause in sorted(causes)}
     missing = {cause: count for cause, count in missing.items() if count}
     examples = {cause: text for cause, text in report["missing_data_examples"].items() if cause in missing}
-    return {**report, "translated": report["translated"] - old["translated"] + new["translated"],
+    gone = old.get("fallbacks", [])
+    fallbacks = [*new.get("fallbacks", []), *(entry for entry in report["fallbacks"] if entry not in gone)]
+    return {**report, "translated": report["translated"] - old["translated"] + new["translated"], "fallbacks": fallbacks,
             "missing_data": missing, "missing_data_examples": examples}
 
 

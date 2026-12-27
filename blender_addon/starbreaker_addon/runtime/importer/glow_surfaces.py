@@ -212,8 +212,9 @@ class GlowSurfacesMixin:
         contrast = value["Contrast"]
         if contrast != 1.0:
             alpha = build.math("POWER", alpha, contrast, label="Contrast")
-            channels = build.add("ShaderNodeSeparateColor", {0: colour}).outputs
-            colour = build.add("ShaderNodeCombineXYZ", {i: build.math("POWER", channels[i], contrast) for i in range(3)}).outputs[0]
+            if texture is not None:  # white stays white
+                channels = build.add("ShaderNodeSeparateColor", {0: colour}).outputs
+                colour = build.add("ShaderNodeCombineXYZ", {i: build.math("POWER", channels[i], contrast) for i in range(3)}).outputs[0]
         # The vertex shader multiplies the opacity of the material (MatDifColor.a) in twice.
         vertex = build.add("ShaderNodeVertexColor", layer_name=COLOR_ATTRIBUTE)
         opacity = _attribute(submaterial, "Opacity", 1.0) ** 2

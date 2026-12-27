@@ -136,7 +136,7 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     let list: Value = serde_json::from_str(&properties.text(&root, "starbreaker_paints").unwrap()).unwrap();
     // The second child keeps the neutral leather: in the other paints the ship has two materials.
     // The package has no palette `red`, so that paint names none, as in the add-on.
-    let counts = |translated: usize| json!({"translated": translated, "missing_data": {}});
+    let counts = |translated: usize| json!({"translated": translated, "fallbacks": [], "missing_data": {}});
     assert_eq!(
         list,
         json!({"schema": 2, "hosts": false, "sheets": false, "blockers": false, "objects": 2, "slots": 2, "looks": list["looks"], "paints": [
@@ -164,6 +164,32 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
     assert_eq!(places, [-1, 1, 2]);
     let report = text_with(&bytes, "\"translated\":").unwrap();
     assert!(report.ends_with("\"translated\": 1}"), "the report counts what the ship shows: {report}");
+}
+
+/// The add-on changes the list of the translation report with these at a paint change (`with_paint_counts`).
+#[test]
+fn each_paint_lists_its_hand_made_materials() {
+    let water = |name: &str| {
+        let mut water = record(name, 1);
+        water["shader_family"] = json!("Waterfall");
+        water["shader_graph"] = Value::Null;
+        water
+    };
+    let mut files = files(vec![water("leather")], Value::Null, json!([row("palette/red", Some(PAINTED), json!([]))]));
+    files.retain(|file| file.relative_path != PAINTED);
+    files.push(file(PAINTED, json!({"normalized_export_relative_path": PAINTED, "submaterials": [water("red leather")]}).to_string()));
+    let hull = ship(vec![slot("leather", 1)]).remove(0);
+    let bytes = write_scene(&files, &[hull], None);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let root = root_name(&blend).expect("a paint list");
+    let property = |name: &str| -> Value { serde_json::from_str(&Properties { blend: &blend }.text(&root, name).unwrap()).unwrap() };
+    let (list, report) = (property("starbreaker_paints"), property("starbreaker_translation_report"));
+    let names = |paint: usize| {
+        let entries = list["paints"][paint]["counts"]["fallbacks"].as_array().expect("the list");
+        entries.iter().map(|entry| entry["material"].as_str().unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!((names(0), names(1)), (vec!["seat:leather"], vec!["seat:red leather"]));
+    assert_eq!(list["paints"][0]["counts"]["fallbacks"], report["fallbacks"], "the add-on finds the entries by their value");
 }
 
 /// The part and the object of an interior have no palette, and their file has no `DefaultPalette`. A paint

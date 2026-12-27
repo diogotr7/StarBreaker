@@ -298,6 +298,19 @@ class PackageHandoffTests(unittest.TestCase):
             "translated": 7, "fallbacks": [{"reason": "x"}], "missing_data": {"a": 2, "b": 1}, "missing_data_examples": {}})
         self.assertIs(merge(None, built), built)
 
+    def test_a_paint_change_lists_the_hand_made_materials_of_the_new_paint(self) -> None:
+        import sys
+        swap = sys.modules["sb_pkg_test_runtime.material_handoff"].with_paint_counts
+        sky, water, built = ({"material": name, "reason": "x"} for name in ("sky", "water", "built"))
+        start = {"translated": 7, "fallbacks": [sky, built], "missing_data": {}, "missing_data_examples": {}}
+        first = {"translated": 5, "fallbacks": [sky], "missing_data": {}}
+        second = {"translated": 5, "fallbacks": [water], "missing_data": {}}
+        after = swap(start, first, second)
+        self.assertEqual(after, {**start, "fallbacks": [water, built]}, "the material that the load built stays")
+        self.assertEqual(swap(after, second, first), start)
+        old_file = {"translated": 5, "missing_data": {}}
+        self.assertEqual(swap(start, old_file, old_file), start, "a file from before the list keeps it")
+
 
 if __name__ == "__main__":
     unittest.main()

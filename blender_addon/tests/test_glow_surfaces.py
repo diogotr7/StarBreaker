@@ -180,6 +180,12 @@ class GlowSurfaceTests(base.TranslatedCase):
         self.assertGreater(sum(near), 0.0)
         self.assert_close(near, far)
 
+    def test_vfx_transparent_with_contrast_and_no_colour_file_is_white(self):
+        light, behind = self.seen(self.build(record("VFX_Transparent", {"Contrast": 2.0}, slots=())), vertex_alpha=0.4)
+        alpha = 0.8**2 * 0.4 * 0.5**2
+        self.assert_close(light, [c * (1 + 400 * 0.25**2) * alpha for c in TINT])
+        self.assert_close(behind, (1 - alpha,) * 3)
+
     def test_a_glow_surface_is_drawn_blended(self):
         for family in ("Ping", "VFX_Transparent"):
             material = self.build(record(family, {}))

@@ -87,6 +87,18 @@ class Socket:
         self.enabled, self.hide = True, False
 
     @property
+    def default_value(self) -> Any:
+        return self._default_value
+
+    @default_value.setter
+    def default_value(self, value: Any) -> None:
+        """As Blender: a colour takes 4 numbers and a vector takes 3."""
+        wanted = {V: 3, C: 4}.get(self.type)
+        if wanted is not None and len(value) != wanted:
+            raise ValueError(f"{self.node.bl_idname} {self.name}: sequences of dimension 0 should contain {wanted} items, not {len(value)}")
+        self._default_value = value
+
+    @property
     def is_linked(self) -> bool:
         return bool(self.links)
 

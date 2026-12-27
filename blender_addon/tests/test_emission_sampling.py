@@ -40,7 +40,7 @@ class EmissionSamplingTests(unittest.TestCase):
             links.new(nodes.new("ShaderNodeTexImage").outputs["Alpha"], mask.inputs[0])
             links.new(mask.outputs[0], emission)  # through a node, not straight from the texture
         else:
-            emission.default_value = (0.2, 0.6, 1.0, 1.0)
+            emission.default_value = (0.2, 0.6, 1.0)
         return material
 
     def built(self, name: str, textured: bool) -> fake_nodes.Material:
