@@ -6,14 +6,16 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{i32_at, ptr_at, BlendFile};
 
-use super::paint_lifts::{rules_by_asset, PaintLifts, Worn, NO_LIFT, PROPERTY};
+use super::paint_lifts::{paint_groups_of, rules_by_asset, PaintLifts, Worn, NO_LIFT, PROPERTY};
+use super::paint_splits::PaintSplits;
 use super::paint_table::HULL as HULL_PLACE;
 use super::tests_5a_scene_blend::create_test_input;
 use super::tests_decal_host::mtl;
+use super::tests_decal_host_split::two_nodes;
 use super::tests_decal_sheets::{quads, square};
 use super::tests_paint_table::Properties;
 use super::tests_projected_decals::{object, projector, room_lifted, HULL};
-use super::tests_scene_materials::{file, record};
+use super::tests_scene_materials::{file, instance, record};
 use super::*;
 use crate::mtl::{PaintVariant, PartPaint};
 
@@ -80,10 +82,42 @@ fn paints_with_the_same_decals_share_a_group_and_the_weight_is_that_of_the_paint
     assert_eq!(found, (vec![Some(1), Some(2), Some(1), None], vec![both, all(4..8, 0.5)]));
 }
 
-/// What the own paint gives the part stays, as before.
 #[test]
-fn a_paint_with_no_decal_on_the_mesh_gets_no_group() {
-    assert_eq!(lifts(&[PAINT, TEXT, PAINT], &[&[PAINT, NODRAW, PAINT], &[PAINT, PAINT, PAINT]]), (vec![None, None], vec![]));
+fn a_paint_with_no_decal_on_the_mesh_gets_no_group_and_lifts_nothing() {
+    let none = Some(NO_LIFT);
+    assert_eq!(lifts(&[PAINT, TEXT, PAINT], &[&[PAINT, NODRAW, PAINT], &[PAINT, PAINT, PAINT]]), (vec![none, none], vec![]));
+}
+
+/// The lamps of the Terrapin Medic (WOR-4186): the own paint lifts the part on the first node and the other paint does not.
+/// The part on the second node is a decal in both.
+#[test]
+fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
+    let own = mtl(&[TEXT, TEXT, PAINT]).unwrap();
+    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh;
+    for submesh in &mut mesh.submeshes {
+        submesh.node_parent_index = u16::from(submesh.material_id > 0);
+    }
+    let meshes = HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity))]);
+    let numbers = |painted: Submaterials| {
+        let painted = mtl(painted).unwrap();
+        let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: HULL_PLACE, paint: "red", materials: &painted }]);
+        let groups = lifts.groups_on("hull", &meshes["hull"], &own);
+        let bytes = mesh_asset_blend("Hull", &meshes["hull"], Some(&groups), &[]).unwrap();
+        let linked = mesh_object_refs_from_blend_bytes(&bytes);
+        let blend = BlendFile::parse(&bytes).unwrap();
+        for linked in &linked {
+            assert_eq!(paint_groups_of(&StoredMesh::read(&blend, &linked.mesh_name).unwrap()), linked.paint_lifts, "a split is read in the same way");
+        }
+        let objects: Vec<_> = linked.iter().map(|linked| LinkedMeshInstance {
+            source_object_name: linked.object_name.clone(), mesh_name: linked.mesh_name.clone(), mesh_asset: "hull".into(), ..instance(Vec::new())
+        }).collect();
+        lifts.set_objects(&HashMap::from([("hull".to_string(), linked)]));
+        let of_object = |object| lifts.of_object(object, Some(HULL_PLACE), true, &PaintSplits::default(), ["red"].into_iter());
+        objects.iter().map(of_object).collect::<Vec<_>>()
+    };
+    let down = Some(vec![0, NO_LIFT]);
+    assert_eq!(numbers(&[PAINT, TEXT, PAINT]), [down.clone(), None]);
+    assert_eq!(numbers(&[PAINT, PAINT, PAINT]), [down.clone(), down]);
 }
 
 #[test]
@@ -152,6 +186,21 @@ fn a_part_of_the_mesh_that_is_the_same_in_the_paint_has_only_the_own_group() {
     assert_eq!(names(0..6), ["starbreaker_decal_offset", "starbreaker_decal_offset_1"]);
 }
 
+/// The group is there with no vertex: it is not a repeat of the own one.
+#[test]
+fn a_part_of_the_mesh_with_a_decal_in_the_own_paint_only_has_an_empty_group_of_the_other() {
+    let group = |name: &str, vertex_indices: &[usize]| VertexGroup { name: name.into(), vertex_indices: vertex_indices.to_vec(), weights: HashMap::new() };
+    let groups = vec![group("starbreaker_decal_offset", &[0, 1]), group("starbreaker_decal_offset_1", &[5])];
+    let found = |vertices: std::ops::Range<u32>| {
+        let old_to_new = vertices.clone().zip(0..).collect();
+        remap_vertex_groups(Some(&groups), &old_to_new).into_iter().flatten().map(|group| (group.name, group.vertex_indices.len())).collect::<Vec<_>>()
+    };
+    let named = |own: usize, other: usize| [("starbreaker_decal_offset".to_string(), own), ("starbreaker_decal_offset_1".to_string(), other)];
+    assert_eq!(found(0..3), named(2, 0));
+    assert_eq!(found(3..6), named(0, 1)[1..]);
+    assert!(found(2..5).is_empty());
+}
+
 /// The room of `tests_projected_decals.rs`. Only the paint `red` has a decal on the hull.
 fn painted_room(lifted: bool) -> Vec<u8> {
     const RED: &str = "Data/Objects/hull_red.materials.json";
@@ -166,7 +215,7 @@ fn painted_room(lifted: bool) -> Vec<u8> {
     let mut lifts = PaintLifts::default();
     if lifted {
         lifts.numbers = HashMap::from([((HULL_PLACE, "palette/red".to_string()), 1)]);
-        lifts.objects = HashMap::from([((HULL.to_ascii_lowercase(), "Hull".to_string()), vec![1])]);
+        lifts.objects = HashMap::from([((HULL.to_ascii_lowercase(), "Hull".to_string()), vec![(1, true)])]);
     }
     let root = json!({"mesh_asset": HULL, "palette_id": null});
     room_lifted(root, record("hull", 1), vec![projector(16, json!(1.0))], true, &[], Vec::new(), more, Some(&vec![group]), &lifts)

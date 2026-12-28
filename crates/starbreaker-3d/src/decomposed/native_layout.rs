@@ -12,6 +12,10 @@ use crate::pipeline::{ExportFormat, ExportOptions};
 use crate::pipeline::blend_assembly::paint_lifts::{rules_by_asset, PaintRules};
 use crate::pipeline::blend_assembly::{decal_host::HOST_CUT_VALUE, identify_decal_material_flags};
 
+/// What the groups of the other paints in a mesh file say. Value 2: a part that only the own paint lifts has an empty group
+/// (WOR-4186).
+const PAINT_GROUPS_VALUE: i32 = 2;
+
 /// Shared naming for the manifest writer and the native mesh payload map.
 pub(crate) struct MeshAssetNaming<'a> {
     p4k: &'a MappedP4k,
@@ -120,9 +124,9 @@ pub(crate) fn suffix(
     if let Some(pictures) = palette_pictures {
         key.extend(serde_json::to_vec(pictures).expect("a set of strings"));
     }
-    // The groups of the other paints, and their numbers (WOR-4052).
+    // The groups of the other paints, and their numbers (WOR-4052). A file from before `PAINT_GROUPS_VALUE` is not used again.
     if let Some(rules) = paint_rules {
-        key.extend(serde_json::to_vec(rules).expect("strings and booleans"));
+        key.extend(serde_json::to_vec(&(PAINT_GROUPS_VALUE, rules)).expect("strings, booleans and a number"));
     }
     let digest = Sha256::digest(key);
     let short_digest = crate::export_stamp::hex(&digest[..crate::NATIVE_LAYOUT_DIGITS / 2]);

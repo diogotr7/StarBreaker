@@ -169,9 +169,12 @@ impl Part<'_> {
             return Ok(0);
         }
         let layers = host_layers(scene, self.own_mesh());
-        // The slots added earlier that hold none of the wanted clones. A clear slot with faces is not free.
+        // The slots added earlier that hold none of the wanted clones, and no face that stays: one that the plan does not
+        // move (WOR-4186), or one of a clear slot.
         let clear = self.faces_with(|variant| *variant == Variant::Clear);
-        let in_use: BTreeSet<u32> = clear.into_iter().map(|face| self.slot_of(face)).collect();
+        let planned: BTreeSet<u32> = plan.iter().map(|(face, ..)| *face).collect();
+        let stays = |face: &u32| clear.contains(face) || !planned.contains(face);
+        let in_use: BTreeSet<u32> = (0..self.face_count()).filter(stays).map(|face| self.slot_of(face)).collect();
         let is_free = |&slot: &u32| {
             self.slots.get(slot as usize).is_some_and(|draws| plan.iter().all(|(_, clone, _, _)| clone != draws))
                 && !in_use.contains(&slot)

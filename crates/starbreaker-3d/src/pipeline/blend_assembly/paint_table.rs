@@ -281,14 +281,17 @@ impl PaintTable {
         );
     }
 
-    /// The decal offset of the objects in each paint. `places`: [`scene_places`]. `has_own`: the own paint has a decal on it.
+    /// The decal offset of the objects in each paint. `places`: [`scene_places`]. `splits`: those that the paints show, as in
+    /// [`PaintLifts::of_object`]. `has_own`: the own paint has a decal on it.
     pub(super) fn add_lifts(
-        &mut self, instances: &[LinkedMeshInstance], places: &[Option<i32>], lifts: &PaintLifts, has_own: impl Fn(&LinkedMeshInstance) -> bool,
+        &mut self, instances: &[LinkedMeshInstance], places: &[Option<i32>], lifts: &PaintLifts, splits: &PaintSplits,
+        has_own: impl Fn(&LinkedMeshInstance) -> bool,
     ) {
+        self.lifts.clear();
         for (index, instance) in instances.iter().enumerate().filter(|(index, _)| self.rows.contains_key(index)) {
             let place = places.get(instance.scene_instance_id).copied().flatten();
             let others = self.paints.iter().skip(1).map(|paint| &*paint.id);
-            self.lifts.extend(lifts.of_object(instance, place, has_own(instance), others).map(|numbers| (index, numbers)));
+            self.lifts.extend(lifts.of_object(instance, place, has_own(instance), splits, others).map(|numbers| (index, numbers)));
         }
         let gained = |numbers: &&Vec<i32>| numbers[0] == paint_lifts::NO_LIFT;
         log::info!(

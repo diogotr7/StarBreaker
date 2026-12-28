@@ -7,10 +7,11 @@ use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{cstr, ptr_at, Block, BlendFile};
 
 use super::decal_paint::DecalAlpha;
-use super::paint_lifts::{PaintLifts, Worn};
-use super::paint_splits::PaintSplits;
+use super::paint_lifts::{group_name, PaintLifts, Worn};
+use super::paint_splits::{PaintSplits, Starts};
 use super::paint_table::HULL as HULL_PLACE;
 use super::tests_decal_host::{mtl, POM};
+use super::tests_decal_host_split::two_nodes;
 use super::tests_decal_sheets::{quads, square};
 use super::tests_paint_table::Properties;
 use super::tests_relief_hosts::relief;
@@ -165,4 +166,99 @@ fn a_paint_with_the_same_split_keeps_the_linked_mesh() {
         let blend = BlendFile::parse(&bytes).unwrap();
         assert!(red_mesh(&blend).is_none() && blend.ids(b"ME").count() == 0, "{red:?}");
     }
+}
+
+/// The glow at the hatch of the Sabre Raven (WOR-4186): opaque in the own paint, a card that blends in another. Only there it
+/// goes up over the relief, and then with the lift of the relief. The object in the file has no such group.
+#[test]
+fn the_decal_offset_of_a_paint_is_that_of_its_own_split() {
+    let materials = |opacity: &str| {
+        let xml = format!(
+            r#"<Material><SubMaterials><Material Name="hull" Shader="HardSurface" Opacity="1"/><Material Name="relief" Shader="MeshDecal" Opacity="1" StringGenMask="{POM}"/><Material Name="glow" Shader="Illum" Glow="0.05" Opacity="{opacity}"/></SubMaterials></Material>"#
+        );
+        crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap()
+    };
+    let mut mesh = quads(&[(0, square(0.0, -0.02, -0.02)), (1, square(0.0, 0.01, 0.01)), (2, square(0.0, 0.001, 0.001))]);
+    mesh.uvs = Some([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].repeat(3));
+    let (own, painted) = (materials("1"), materials("0.19"));
+    let meshes = HashMap::from([(KEY.to_string(), MeshDataEntry::new(mesh.clone(), Some(own.clone()), Some(two_nodes()), AssetSpace::Entity))]);
+    let worn = [Worn { asset: KEY, place: HULL_PLACE, paint: "palette/red", materials: &painted }];
+    let mut lifts = PaintLifts::find(&meshes, &worn);
+    let mut splits = PaintSplits::find(&HashMap::from([(KEY.to_string(), mesh)]), &meshes, &worn, &lifts, opaque_paint);
+    splits.make_meshes(&[BlendAssetJob { blend_path: HULL.into(), mesh_name: "Hull".into(), blend_key: KEY.into() }], &[]).unwrap();
+
+    let groups = lifts.groups_on(KEY, &meshes[KEY], &own);
+    let bytes = mesh_asset_blend("Hull", &meshes[KEY], Some(&groups), &[]).unwrap();
+    let linked = mesh_object_refs_from_blend_bytes(&bytes);
+    assert!(linked[0].paint_lifts.is_empty(), "in the mesh of the file the glow is under the relief in both paints");
+    let hull = LinkedMeshInstance {
+        source_object_name: linked[0].object_name.clone(), mesh_name: linked[0].mesh_name.clone(), mesh_asset: HULL.into(), ..instance(Vec::new())
+    };
+    lifts.set_objects(&HashMap::from([(KEY.to_string(), linked)]));
+
+    let split = splits.of_object(&hull, Some(HULL_PLACE), ["palette/red"].into_iter()).unwrap()[1].unwrap();
+    assert!(split.group_names.contains(&group_name(1).unwrap()), "{:?}", split.group_names);
+    let numbers = |splits: &PaintSplits| lifts.of_object(&hull, Some(HULL_PLACE), true, splits, ["palette/red"].into_iter());
+    assert_eq!(numbers(&splits), Some(vec![0, 1]));
+    assert_eq!(numbers(&PaintSplits::default()), None, "a paint that shows the mesh of the file has only its groups");
+}
+
+/// The heights of the squares that a vertex group lifts. `None`: the mesh has no such group.
+fn lifted(names: &[String], mesh: &starbreaker_blend::relief_hosts::Mesh, group: &str) -> Option<Vec<f32>> {
+    let number = names.iter().position(|name| name == group)? as u32;
+    let groups = mesh.arrays.vertex_groups.iter().flatten().zip(&mesh.arrays.positions);
+    let mut heights: Vec<f32> = groups.filter(|(groups, _)| groups.iter().any(|(own, _)| *own == number)).map(|(_, position)| position[2]).collect();
+    heights.sort_by(f32::total_cmp);
+    heights.dedup();
+    Some(heights)
+}
+
+/// `component_hatch_l` of the Sabre Raven EX (WOR-4165). A glow card lies under a relief. Where it glows it goes up over the relief,
+/// and gets the lift too. In the paint `red` it does not glow and stays, so there both decal groups have the relief only.
+#[test]
+fn a_split_in_which_two_decal_groups_are_equal_names_the_own_group() {
+    let card = |attributes: &str| {
+        let xml = format!(
+            r#"<Material><SubMaterials><Material Name="hull" Shader="HardSurface" Opacity="1"/><Material Name="relief" Shader="MeshDecal" Opacity="1" StringGenMask="{POM}"/><Material Name="card" {attributes}/></SubMaterials></Material>"#
+        );
+        crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap()
+    };
+    let (own, red) = (card(r#"Shader="Illum" Opacity="0.19" Glow="0.05""#), card(r#"Shader="HardSurface" Opacity="1""#));
+    let uncut = quads(&[(0, square(0.0, -0.02, -0.02)), (1, square(0.0, 0.01, 0.01)), (2, square(0.0, 0.005, 0.005))]);
+    let node = crate::nmc::NmcNode {
+        name: "hatch".into(), parent_index: None, world_to_bone: crate::NMC_IDENTITY, bone_to_world: crate::NMC_IDENTITY, scale: [1.0; 3],
+        geometry_type: 0, properties: HashMap::new(),
+    };
+    let nmc = NodeMeshCombo { nodes: vec![node], material_indices: vec![0; 3] };
+    let meshes = HashMap::from([(KEY.to_string(), MeshDataEntry::new(uncut.clone(), Some(own.clone()), Some(nmc), AssetSpace::Entity))]);
+    let worn = [Worn { asset: KEY, place: HULL_PLACE, paint: "red", materials: &red }];
+    let mut lifts = PaintLifts::find(&meshes, &worn);
+    let mut splits = PaintSplits::find(&HashMap::from([(KEY.to_string(), uncut)]), &meshes, &worn, &lifts, opaque_paint);
+    splits.make_meshes(&[BlendAssetJob { blend_path: HULL.into(), mesh_name: "Hull".into(), blend_key: KEY.into() }], &[]).unwrap();
+
+    let decals = identify_meshes_with_decals(&[(KEY.to_string(), super::paint_lifts::decal_sources(&own))]).unwrap().remove(0);
+    let mut groups = HashMap::from([(KEY.to_string(), super::paint_lifts::decal_vertex_groups(&meshes[KEY], &meshes[KEY].mesh, &Some(own), &decals).unwrap())]);
+    lifts.add_to(&mut groups);
+    let bytes = mesh_asset_blend("Hull", &meshes[KEY], groups.get(KEY), &[]).unwrap();
+    let linked = mesh_object_refs_from_blend_bytes(&bytes).remove(0);
+    let mut library = StoredMesh::read(&BlendFile::parse(&bytes).unwrap(), &linked.mesh_name).unwrap();
+    let arrays = std::mem::take(&mut library.mesh);
+    const OWN: &str = "starbreaker_decal_offset";
+    const RED: &str = "starbreaker_decal_offset_1";
+    let of_file = |group: &str| lifted(&library.group_names, &arrays, group).unwrap();
+    assert_eq!((of_file(OWN).len(), of_file(RED)), (2, vec![0.01]), "the own paint lifts the card too");
+
+    let hatch = LinkedMeshInstance {
+        source_object_name: linked.object_name.clone(), mesh_name: linked.mesh_name.clone(), mesh_asset: HULL.into(), ..instance(linked.material_slots.clone())
+    };
+    let of_paints = splits.of_object(&hatch, Some(HULL_PLACE), std::iter::once("red")).unwrap();
+    let split = of_paints[1].unwrap();
+    let library = (std::sync::Arc::new(arrays), std::sync::Arc::new(library));
+    let start = Starts::default().of(split, &library).unwrap().expect("a mesh of its own");
+    let of_start = |group: &str| lifted(&start.stored.group_names, &start.mesh, group);
+    assert_eq!((of_start(OWN), of_start(RED)), (Some(vec![0.01]), None), "the group of the paint repeats the own one");
+    lifts.set_objects(&HashMap::from([(KEY.to_string(), vec![linked])]));
+    let numbers = |splits: &PaintSplits| lifts.of_object(&hatch, Some(HULL_PLACE), true, splits, std::iter::once("red"));
+    assert_eq!(numbers(&splits), None, "so the paint names the own group");
+    assert_eq!(numbers(&PaintSplits::default()), Some(vec![0, 1]), "on the mesh of the file it has its own");
 }

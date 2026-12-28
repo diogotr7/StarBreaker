@@ -26,13 +26,21 @@ fn a_colour_near_the_border_of_two_bytes_gets_the_byte_of_blender() {
 
 /// A square of 1 m at height `z`, with all its corners in slot 0.
 fn square(z: f32) -> Arc<Mesh> {
+    squares(&[(0.0, z, 0)])
+}
+
+/// Squares of 1 m: the place along x, the height and the slot of each.
+fn squares(all: &[(f32, f32, i32)]) -> Arc<Mesh> {
+    let count = all.len() as u32;
+    let of_square = |values: [u32; 4]| (0..count).flat_map(move |square| values.map(|value| 4 * square + value)).collect::<Vec<_>>();
     let arrays = MeshArrays {
-        positions: vec![[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]],
-        edges: vec![[0, 1], [1, 2], [2, 3], [0, 3]],
-        corner_verts: vec![0, 1, 2, 3],
-        corner_edges: vec![0, 1, 2, 3],
-        face_offsets: vec![0, 4],
-        corner_layers: vec![Layer::Float2(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])],
+        positions: all.iter().flat_map(|&(x, z, _)| [[x, 0.0, z], [x + 1.0, 0.0, z], [x + 1.0, 1.0, z], [x, 1.0, z]]).collect(),
+        edges: (0..count).flat_map(|square| [[0, 1], [1, 2], [2, 3], [0, 3]].map(|edge| edge.map(|vert| 4 * square + vert))).collect(),
+        corner_verts: of_square([0, 1, 2, 3]),
+        corner_edges: of_square([0, 1, 2, 3]),
+        face_offsets: (0..=count as i32).map(|square| 4 * square).collect(),
+        material_index: all.iter().map(|&(_, _, slot)| slot).collect(),
+        corner_layers: vec![Layer::Float2([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].repeat(all.len()))],
         ..MeshArrays::default()
     };
     Arc::new(Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".to_string()] })
@@ -91,4 +99,20 @@ fn a_face_with_no_clone_stays_unbound() {
     let found = answer(&[object(square(0.001), 0), object(square(0.0), 1)], &[(0, 1)]);
     assert_eq!(host_of(&found), None);
     assert_eq!((found.objects[0].over.len(), found.objects[0].bound, found.objects[0].mesh.as_ref()), (1, 0, None));
+}
+
+/// The front stripes of the Golem (WOR-4186): the split of a paint adds a slot for a host of the object itself. The faces in
+/// it are none of this pass, so a host on another object must not take that slot.
+#[test]
+fn an_added_slot_with_faces_that_stay_is_not_free() {
+    let own = |host: u32| Slot::Variant { decal: 0, variant: Variant::Host(host) };
+    let mut ship = object(squares(&[(0.0, 0.0, 1), (0.0, 0.001, 2), (2.0, 0.001, 0)]), 0);
+    ship.slots.extend([Slot::Material(1), own(1)]);
+    ship.added_slots = vec![2];
+    let found = answer(&[ship, object(squares(&[(2.0, 0.0, 0)]), 2)], &[]);
+    let ship = &found.objects[0];
+    let slots = &ship.mesh.as_ref().unwrap().arrays.material_index;
+    let drawn: Vec<Slot> = slots.iter().map(|&slot| ship.slots[slot as usize]).collect();
+    assert_eq!(drawn, [Slot::Material(1), own(1), own(2)]);
+    assert_eq!(ship.added_slots, [2, 3]);
 }

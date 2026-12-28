@@ -2499,8 +2499,8 @@ struct LinkedMeshRef {
     object_scale: [f32; 3],
     ancestors: Vec<LinkedSourceAncestor>,
     has_decal_offset_modifier: bool,
-    /// The numbers of the decal groups of other paints in the mesh (`paint_lifts`).
-    paint_lifts: Vec<i32>,
+    /// The decal groups of other paints in the mesh (`paint_lifts`).
+    paint_lifts: paint_lifts::PaintGroups,
     /// The mesh carries authored normals (`custom_normal`), so the scene
     /// wrapper must not add Weld / Weighted Normal (see mesh_modifiers).
     has_custom_normals: bool,
@@ -2546,6 +2546,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
         attrs_count: usize,
         properties_ptr: u64,
         vgroup_first_ptr: u64,
+        vert_layers_ptr: u64,
     }
 
     let mut object_order = Vec::new();
@@ -2581,6 +2582,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                         attrs_count: i32::from_le_bytes(data[464..468].try_into().unwrap()).max(0) as usize,
                         properties_ptr: u64::from_le_bytes(data[ID_PROPERTIES_OFFSET..ID_PROPERTIES_OFFSET + 8].try_into().unwrap()),
                         vgroup_first_ptr: u64::from_le_bytes(data[1472..1480].try_into().unwrap()), // Mesh.vertex_group_names
+                        vert_layers_ptr: starbreaker_blend::reader::ptr_at(data, starbreaker_blend::dna::layout("Mesh").offset("vdata.layers")),
                     },
                 );
             }
@@ -2690,7 +2692,15 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 group_names.push(String::from_utf8_lossy(name.split(|&byte| byte == 0).next().unwrap_or(name)).to_string());
                 group_ptr = u64::from_le_bytes(group[0..8].try_into().unwrap());
             }
-            let paint_lifts = paint_lifts::numbers_in(group_names.iter().map(String::as_str));
+            // `CustomDataLayer.data`: a `MDeformVert` for each vertex, with a pointer to its groups and their weights.
+            let has_vertex = |place: u32| {
+                let layer = mesh_info.and_then(|mesh| data_by_ptr.get(&mesh.vert_layers_ptr))?;
+                let verts = data_by_ptr.get(&starbreaker_blend::reader::ptr_at(layer, 96))?;
+                let of_vertex = |vert: &[u8]| data_by_ptr.get(&u64::from_le_bytes(vert[0..8].try_into().unwrap()));
+                let is_in = |weights: &[u8]| weights.chunks_exact(starbreaker_blend::MDEFORMWEIGHT_SIZE).any(|weight| weight[0..4] == place.to_le_bytes());
+                Some(verts.chunks_exact(starbreaker_blend::MDEFORMVERT_SIZE).filter_map(of_vertex).any(|weights| is_in(weights)))
+            };
+            let paint_lifts = paint_lifts::paint_groups(group_names.iter().map(String::as_str), |place| has_vertex(place) == Some(true));
             let mut has_decal_offset_modifier = false;
             let mut modifier_ptr = object.modifier_first_ptr;
             let mut visited_modifiers = HashSet::new();
@@ -2803,7 +2813,7 @@ fn reusable_native_blend_asset(
     }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     // One written before the decal groups of the other paints (WOR-4027).
-    if !needed_lifts.iter().all(|number| linked_mesh_refs.iter().any(|r| r.paint_lifts.contains(number))) {
+    if !needed_lifts.iter().all(|number| linked_mesh_refs.iter().any(|r| r.paint_lifts.iter().any(|(other, _)| other == number))) {
         return Ok(None);
     }
     // An interior CGA asset written flat (before WOR-1540) has no node for a
@@ -2902,7 +2912,8 @@ fn build_native_blend_asset(
         .unwrap_or_default();
     let needs_rig = mesh_entry.is_some_and(|entry| entry.space == AssetSpace::InteriorRig);
     let vgroups = mesh_vertex_groups.get(&job.blend_key).cloned();
-    let needed_lifts = paint_lifts::numbers_in(vgroups.iter().flatten().map(|group| group.name.as_str()));
+    let lifts = paint_lifts::paint_groups(vgroups.iter().flatten().map(|group| group.name.as_str()), |_| true); // none is empty before the cut into objects
+    let needed_lifts: Vec<i32> = lifts.iter().map(|(number, _)| *number).collect();
     if let Some(existing) = reusable_native_blend_asset(job, &needed_attributes, needs_rig, &needed_lifts, existing_asset_loader)? {
         return Ok(existing);
     }
@@ -2927,7 +2938,7 @@ fn build_native_blend_asset(
             object_scale: [1.0, 1.0, 1.0],
             ancestors: Vec::new(),
             has_decal_offset_modifier: has_decal_offset_vertices(vgroups.as_ref()),
-            paint_lifts: paint_lifts::numbers_in(vgroups.iter().flatten().map(|group| group.name.as_str())),
+            paint_lifts: lifts,
             has_custom_normals: !mesh_modifiers::writes_normal_modifiers(&mesh_entry.mesh),
             vertex_count: 0, // the file has no mesh object
         });
@@ -3171,7 +3182,7 @@ fn remap_vertex_groups(
     let groups = vertex_groups?;
     let mut remapped = groups
         .iter()
-        .filter_map(|group| {
+        .map(|group| {
             let mut vertex_indices = group
                 .vertex_indices
                 .iter()
@@ -3179,20 +3190,12 @@ fn remap_vertex_groups(
                 .collect::<Vec<_>>();
             vertex_indices.sort_unstable();
             vertex_indices.dedup();
-            if vertex_indices.is_empty() {
-                None
-            } else {
-                let weights = group
-                    .weights
-                    .iter()
-                    .filter_map(|(&old, &weight)| Some((*old_to_new.get(&(old as u32))? as usize, weight)))
-                    .collect();
-                Some(VertexGroup {
-                    name: group.name.clone(),
-                    vertex_indices,
-                    weights,
-                })
-            }
+            let weights = group
+                .weights
+                .iter()
+                .filter_map(|(&old, &weight)| Some((*old_to_new.get(&(old as u32))? as usize, weight)))
+                .collect();
+            VertexGroup { name: group.name.clone(), vertex_indices, weights }
         })
         .collect::<Vec<_>>();
     paint_lifts::drop_repeats(&mut remapped);
@@ -4197,7 +4200,8 @@ fn create_scene_blend_and_materials(
         .map(|package| choice_table::ChoiceTable::plan(&mut ptrs, &mut scene_materials, package, mesh_instances_input))
         .unwrap_or_default();
     let scene_places = package.as_ref().map(|package| paint_table::scene_places(&package.scene)).unwrap_or_default();
-    paint_table.add_lifts(mesh_instances_input, &scene_places, paint_lifts, |instance| mesh_ref_has_decal_offset(instance, decal_mesh_refs));
+    let has_own_lift = |instance: &LinkedMeshInstance| mesh_ref_has_decal_offset(instance, decal_mesh_refs);
+    paint_table.add_lifts(mesh_instances_input, &scene_places, paint_lifts, paint_splits, has_own_lift);
     // The datablock of each slot, by instance. Slots with one datablock name share it.
     let mut scene_material_blocks: HashMap<String, u64> = HashMap::new();
     let mut scene_material_order = Vec::new();
@@ -5179,6 +5183,10 @@ fn create_scene_blend_and_materials(
                 let level = if is_character { log::Level::Info } else { log::Level::Warn };
                 log::log!(level, "[blend] the add-on finds the hosts of relief over other objects: {reason}");
             }
+        }
+        if !foreign_meshes.as_ref().is_some_and(|meshes| meshes.is_for_every_paint) {
+            // The paints show the linked meshes, which do not have the groups of the splits.
+            paint_table.add_lifts(mesh_instances_input, &scene_places, paint_lifts, &paint_splits::PaintSplits::default(), has_own_lift);
         }
     }
     // Each slot draws the faces that the file has.

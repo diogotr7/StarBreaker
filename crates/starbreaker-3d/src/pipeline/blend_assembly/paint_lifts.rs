@@ -11,12 +11,17 @@
 //!   other paints do not share its groups (WOR-4052).
 //! - [`decal_vertex_groups`]: the decal group of a mesh with these materials, for the own paint too.
 //!
-//! A part with no decal in a paint keeps what the own paint gives it.
+//! A part with no decal in a paint is not lifted in it, as in an export with that paint: a lamp that stays up is over the
+//! relief round it (WOR-4186). Its mesh has the group of that paint with no vertex. A mesh with no group of a paint has the
+//! decals of the own one there ([`drop_repeats`]).
 
 use std::collections::HashMap;
 use std::time::Instant;
 
+use starbreaker_blend::mesh_file::StoredMesh;
+
 use super::lamp_lift::{layer, Layer};
+use super::paint_splits::PaintSplits;
 use super::paint_table::HULL;
 use super::{
     collect_decal_vertices, decal_face_indices_for_mesh, decal_host_split, decal_lift_weights, decal_paint, identify_decal_material_flags,
@@ -46,9 +51,19 @@ fn group_number(name: &str) -> Option<i32> {
     name.strip_prefix(DECAL_OFFSET_GROUP_NAME)?.strip_prefix('_')?.parse().ok()
 }
 
-/// The numbers of the groups of other paints in a mesh, from the names of its vertex groups.
-pub(super) fn numbers_in<'n>(names: impl Iterator<Item = &'n str>) -> Vec<i32> {
-    names.filter_map(group_number).collect()
+/// The groups of other paints in a mesh: the number of each, and whether it has a vertex.
+pub(super) type PaintGroups = Vec<(i32, bool)>;
+
+/// `names`: of all vertex groups of the mesh. `has_vertex`: whether the one in this place has a vertex.
+pub(super) fn paint_groups<'n>(names: impl Iterator<Item = &'n str>, has_vertex: impl Fn(u32) -> bool) -> PaintGroups {
+    (0..).zip(names).filter_map(|(place, name)| Some((group_number(name)?, has_vertex(place)))).collect()
+}
+
+/// [`paint_groups`] of a mesh as a file has it.
+pub(super) fn paint_groups_of(stored: &StoredMesh) -> PaintGroups {
+    let vertices = stored.mesh.arrays.vertex_groups.as_deref().unwrap_or_default();
+    let has_vertex = |place| vertices.iter().flatten().any(|(group, _)| *group == place);
+    paint_groups(stored.group_names.iter().map(String::as_str), has_vertex)
 }
 
 /// The material file that one paint binds to one object of `scene.json`.
@@ -81,10 +96,10 @@ pub(super) struct PaintLifts {
     groups: HashMap<String, Vec<VertexGroup>>,
     /// Mesh asset -> its materials in the paint of each group, number 1 first.
     materials: HashMap<String, Vec<MtlFile>>,
-    /// The object of `scene.json` and the ID of the paint -> the number of the group in its mesh.
+    /// The object of `scene.json` and the ID of the paint -> the number of the group in its mesh, or [`NO_LIFT`].
     pub(super) numbers: HashMap<(i32, String), i32>,
-    /// Mesh asset and source object -> the groups that have a vertex of it.
-    pub(super) objects: HashMap<(String, String), Vec<i32>>,
+    /// Mesh asset and source object -> the groups in its mesh.
+    pub(super) objects: HashMap<(String, String), PaintGroups>,
 }
 
 /// All of a material that decides which of its faces go up, and how far.
@@ -152,7 +167,7 @@ impl PaintLifts {
             let number = match known.iter().find(|(other, _)| *other == rules) {
                 Some((_, number)) => *number,
                 None => {
-                    let number = lifts.add_group(asset, entry, painted);
+                    let number = Some(lifts.add_group(asset, entry, painted).unwrap_or(NO_LIFT));
                     known.push((rules, number));
                     number
                 }
@@ -190,7 +205,7 @@ impl PaintLifts {
         }
     }
 
-    /// Which source objects have a vertex in which group: a mesh asset can have an object for each node.
+    /// Which source objects have which groups: a mesh asset can have an object for each node.
     pub(super) fn set_objects(&mut self, refs_by_asset: &HashMap<String, Vec<LinkedMeshRef>>) {
         let refs = refs_by_asset.iter().flat_map(|(asset, refs)| refs.iter().map(move |mesh_ref| (asset, mesh_ref)));
         let lifted = refs.filter(|(_, mesh_ref)| !mesh_ref.paint_lifts.is_empty());
@@ -198,15 +213,30 @@ impl PaintLifts {
     }
 
     /// The number of the group of an object in each paint, the own one first. `place`: its place in `scene.json`.
-    /// `None`: the same in every paint.
+    /// `splits`: the meshes that it shows in the paints; none when it shows the linked mesh in each. `None`: the same in
+    /// every paint.
     pub(super) fn of_object<'p>(
-        &self, instance: &LinkedMeshInstance, place: Option<i32>, has_own: bool, paints: impl Iterator<Item = &'p str>,
+        &self, instance: &LinkedMeshInstance, place: Option<i32>, has_own: bool, splits: &PaintSplits, paints: impl Iterator<Item = &'p str> + Clone,
     ) -> Option<Vec<i32>> {
-        let groups = self.objects.get(&(instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone()))?;
-        let own = if has_own { 0 } else { NO_LIFT };
         let place = place?;
-        let number = |paint: &str| self.numbers.get(&(place, paint.to_string())).copied().filter(|number| groups.contains(number)).unwrap_or(own);
-        let numbers: Vec<i32> = std::iter::once(own).chain(paints.map(number)).collect();
+        let linked = self.objects.get(&(instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone()));
+        let of_paints = splits.of_object(instance, Some(place), paints.clone());
+        let own = if has_own { 0 } else { NO_LIFT };
+        // A mesh has no group that repeats the own one (`drop_repeats`). Another split can have a light at another height, so
+        // the group can be a repeat in one mesh of the object and not in the other (WOR-4186).
+        let number = |(paint, id): (usize, &str)| {
+            let number = self.numbers.get(&(place, id.to_string())).copied()?;
+            if number == NO_LIFT {
+                return Some(NO_LIFT);
+            }
+            let has_vertex = |groups: &PaintGroups| groups.iter().find(|(other, _)| *other == number).map(|(_, has_vertex)| *has_vertex);
+            let has_vertex = match of_paints.as_ref().and_then(|meshes| meshes[paint]) {
+                Some(split) => has_vertex(&paint_groups_of(split)),
+                None => linked.and_then(has_vertex),
+            };
+            has_vertex.map(|has_vertex| if has_vertex { number } else { NO_LIFT })
+        };
+        let numbers: Vec<i32> = std::iter::once(own).chain((1..).zip(paints).map(|paint| number(paint).unwrap_or(own))).collect();
         numbers.iter().any(|number| *number != own).then_some(numbers)
     }
 }
@@ -225,10 +255,13 @@ fn painted_group(asset: &str, entry: &MeshDataEntry, painted: &MtlFile, number: 
 }
 
 /// Take out each group of another paint that is the same as the one of the own paint: an object with no group for a
-/// paint keeps the own one.
+/// paint keeps the own one. So one with no vertex stays only where the own one has some.
 pub(super) fn drop_repeats(groups: &mut Vec<VertexGroup>) {
-    let Some(own) = groups.iter().find(|group| group.name == DECAL_OFFSET_GROUP_NAME).cloned() else { return };
-    groups.retain(|group| group_number(&group.name).is_none() || (&group.vertex_indices, &group.weights) != (&own.vertex_indices, &own.weights));
+    let own = groups.iter().find(|group| group.name == DECAL_OFFSET_GROUP_NAME).map(|own| (own.vertex_indices.clone(), own.weights.clone())).unwrap_or_default();
+    groups.retain(|group| match group_number(&group.name) {
+        Some(_) => (&group.vertex_indices, &group.weights) != (&own.0, &own.1),
+        None => !group.vertex_indices.is_empty(),
+    });
 }
 
 /// The materials of a mesh in another paint. The mesh has numbers of its own, and each submesh has the number in
