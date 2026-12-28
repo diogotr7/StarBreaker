@@ -295,7 +295,7 @@ fn a_second_split_cuts_nothing() {
 }
 
 /// A two-node NMC (identity transforms) for `MeshDataEntry::new`.
-fn two_nodes() -> crate::nmc::NodeMeshCombo {
+pub(super) fn two_nodes() -> crate::nmc::NodeMeshCombo {
     let node = |name: &str, parent_index| crate::nmc::NmcNode {
         name: name.to_string(),
         parent_index,

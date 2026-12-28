@@ -207,9 +207,10 @@ pub(super) struct Start {
 impl Start {
     /// `None`: the split gives the mesh of the file.
     fn new(split: &StoredMesh, (mesh, library): &Library) -> Result<Option<Self>, String> {
-        let is_missing = |name: &&String| name.starts_with(DECAL_OFFSET_GROUP_NAME) && !split.group_names.contains(name);
-        if let Some(name) = library.group_names.iter().find(is_missing) {
-            return Err(format!("mesh {}: the split of the paint has no vertex group {name}", split.name));
+        // The group of a paint can be missing: there it is a repeat of the own one, and `PaintLifts::of_object` knows it.
+        let has_own = |mesh: &StoredMesh| mesh.group_names.iter().any(|name| name == DECAL_OFFSET_GROUP_NAME);
+        if has_own(library) && !has_own(split) {
+            return Err(format!("mesh {}: the split of the paint has no vertex group {DECAL_OFFSET_GROUP_NAME}", split.name));
         }
         let ((plain, own), (plain_of_paint, pairs)) = (split_pairs(library)?, split_pairs(split)?);
         if plain != plain_of_paint {
@@ -228,7 +229,7 @@ impl Start {
             let old = usize::try_from(*slot).ok().and_then(|slot| places.get(slot));
             *slot = *old.ok_or_else(|| format!("mesh {} has a face in slot {slot}, which it does not have", split.name))?;
         }
-        if arrays == **mesh {
+        if arrays == **mesh && split.group_names == library.group_names {
             return Ok(None);
         }
         let mut stored = split.clone();
@@ -311,7 +312,10 @@ impl Starts {
             return Ok(known.clone());
         }
         let start = Start::new(split, library)?.map(|start| {
-            let is_same = |other: &&Arc<Start>| Arc::ptr_eq(&other.library, &start.library) && other.added == start.added && other.mesh == start.mesh;
+            let is_same = |other: &&Arc<Start>| {
+                Arc::ptr_eq(&other.library, &start.library) && other.added == start.added
+                    && other.stored.group_names == start.stored.group_names && other.mesh == start.mesh
+            };
             self.made.values().flatten().find(is_same).cloned().unwrap_or_else(|| Arc::new(start))
         });
         self.made.insert(split, start.clone());

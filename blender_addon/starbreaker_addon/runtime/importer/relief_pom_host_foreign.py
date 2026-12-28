@@ -426,17 +426,19 @@ def _faces_by_mode(obj: Any, mode: str) -> set[int]:
     return {p.index for p in obj.data.polygons if p.material_index in slots} if slots else set()
 
 
-def _free_added_slots(obj: Any, mesh: Any, wanted: list[Any]) -> list[int]:
+def _free_added_slots(obj: Any, mesh: Any, wanted: dict[int, Any]) -> list[int]:
     """The slots this pass added earlier that hold none of the ``wanted`` clones (after a
-    palette rebuild they hold the clone of the old palette). A clear slot with faces is not free."""
+    palette rebuild they hold the clone of the old palette), and no face that stays: one that is
+    not in ``wanted`` (face -> clone; the exporter adds slots for the hosts of a paint on the object
+    itself, WOR-4186), or one of a clear slot."""
     clear = _faces_by_mode(obj, binding.RELIEF_POM_CLEAR_MODE)
-    in_use = {mesh.polygons[face].material_index for face in clear}
+    in_use = {p.material_index for p in mesh.polygons if p.index in clear or p.index not in wanted}
     added = [int(index) for index in mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, [])]
     return [
         index for index in added
         if index < len(obj.material_slots)
         and index not in in_use
-        and not any(obj.material_slots[index].material is clone for clone in wanted)
+        and not any(obj.material_slots[index].material is clone for clone in wanted.values())
     ]
 
 
@@ -490,7 +492,7 @@ def _bind_object(
     )
     to_local = obj.matrix_world.inverted()
     sources: dict[str, dict[str, list[float]]] = {}
-    free = _free_added_slots(obj, mesh, [clone for _face, clone, _other, _triangle in plan])
+    free = _free_added_slots(obj, mesh, {face: clone for face, clone, _other, _triangle in plan})
     replaced: list[Any] = []
     bound = 0
     for face, clone, other, triangle in plan:

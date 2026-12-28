@@ -2248,8 +2248,9 @@ has no `paints.json`.
   in every paint. `blockers` in `starbreaker_paints` is true when every paint has this result. Else only the paint of the
   export has it, and the add-on does the pass at a paint change in the Realistic mode.
 - `starbreaker_paint_lifts` on an object with slot rows (WOR-4027): for each paint the vertex group of the decal offset modifier.
-  0 is `starbreaker_decal_offset`, `n` is `starbreaker_decal_offset_<n>`, and -1 turns the modifier off. An object with no such
-  list has the same decal offset in every paint. The passes for the relief over other objects and for the projected decals
+  0 is `starbreaker_decal_offset`, `n` is `starbreaker_decal_offset_<n>`, and -1 turns the modifier off: the object has no
+  decal in that paint, also when it has one in the paint of the export (WOR-4186). There its mesh can have the group
+  `starbreaker_decal_offset_<n>` with no vertex. An object with no such list has the same decal offset in every paint. The passes for the relief over other objects and for the projected decals
   use the decal offset of each paint.
 - `starbreaker_paint_texts` on the package root and on the empties of the projectors: a JSON text, the name of a property ->
   its text in each paint. It has only the texts that differ (the report, the receivers and their notes).
