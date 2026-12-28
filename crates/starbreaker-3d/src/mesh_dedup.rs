@@ -1,5 +1,5 @@
 //! Coincident duplicate triangles on opaque materials (WOR-2278, WOR-2305,
-//! WOR-3545).
+//! WOR-3545, WOR-4314).
 //!
 //! Some game meshes store a surface twice: a second copy of a submesh's
 //! triangles on its own vertices (the left hand of the male body `.skinm`, a
@@ -31,6 +31,12 @@
 //!   a surface that can cut pixels out (alpha test, hair cards): the other
 //!   copy shows through the holes unless its holes are the same.
 //!
+//! Under [`CopyRule::SamePlace`] a face also goes when later faces of the
+//! submesh cover all of it, cut into triangles in another way (a patch across
+//! the diagonal of a plate; [`crate::mesh_cover`]). A face covered only in
+//! part stays. So do faces that can move apart: triangles whose corners or
+//! covers differ in skin influences, and meshes with morph targets.
+//!
 //! All values compare by their bits. The tangent frame is never compared (the
 //! copies of the male body's hand differ in tangent bits). A reversed-winding
 //! twin (a back face) is a different triangle and stays. Vertices are kept,
@@ -40,6 +46,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::mesh_cover::{Triangle, covered_triangles};
 use crate::mtl::{MtlFile, SubMaterial};
 use crate::types::{Mesh, SubMesh};
 
@@ -66,8 +73,8 @@ pub fn drop_opaque_coincident_triangles(mesh: &mut Mesh, materials: Option<&MtlF
     })
 }
 
-/// Drop each triangle that a later triangle of its submesh repeats, by the
-/// rule that `rule` gives for the submesh (`None`: keep all), shift the
+/// Drop each triangle that later triangles of its submesh repeat or cover, by
+/// the rule that `rule` gives for the submesh (`None`: keep all), shift the
 /// submesh index ranges, and return the number of triangles dropped.
 pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Option<CopyRule>) -> usize {
     let indices = &mesh.indices;
@@ -79,6 +86,8 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Opt
             continue;
         }
         let ids = vertex_ids(mesh, wanted);
+        let covers = wanted == CopyRule::SamePlace && mesh.morph_targets.is_empty();
+        let motions = covers.then(|| motion_ids(mesh));
         for submesh in submeshes {
             let start = (submesh.first_index as usize).min(indices.len());
             let end = (start + submesh.num_indices as usize).min(indices.len());
@@ -94,6 +103,16 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Opt
                     dropped[at..at + 3].fill(true);
                     count += 1;
                 }
+            }
+            let Some(motions) = &motions else { continue };
+            let triangles: Vec<Option<Triangle>> = (start..end - (end - start) % 3)
+                .step_by(3)
+                .map(|at| if dropped[at] { None } else { triangle(mesh, motions, &indices[at..at + 3]) })
+                .collect();
+            for (t, _) in covered_triangles(&triangles).iter().enumerate().filter(|(_, covered)| **covered) {
+                let at = start + 3 * t;
+                dropped[at..at + 3].fill(true);
+                count += 1;
             }
         }
     }
@@ -122,39 +141,44 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Opt
     count
 }
 
-/// One id per vertex; vertices share an id exactly when the values that `rule`
-/// compares ([`CopyRule`]) hold the same bits.
-fn vertex_ids(mesh: &Mesh, rule: CopyRule) -> Vec<u32> {
-    let mut table: HashMap<Vec<u32>, u32> = HashMap::with_capacity(mesh.positions.len());
-    let mut key = Vec::new();
-    fn bits(v: &[f32]) -> impl Iterator<Item = u32> + '_ {
-        v.iter().map(|f| f.to_bits())
+/// The triangle on the vertices `corners`; `None` when its corners do not
+/// move together.
+fn triangle(mesh: &Mesh, motions: &[u32], corners: &[u32]) -> Option<Triangle> {
+    let position = |i: usize| mesh.positions.get(corners[i] as usize).copied();
+    let motion = |i: usize| motions.get(corners[i] as usize).copied();
+    let first = motion(0)?;
+    (motion(1)? == first && motion(2)? == first)
+        .then_some(Triangle { corners: [position(0)?, position(1)?, position(2)?], motion: first })
+}
+
+/// One id per vertex; vertices share an id exactly when their skin influences
+/// hold the same bits.
+fn motion_ids(mesh: &Mesh) -> Vec<u32> {
+    if mesh.skin.is_none() {
+        return vec![0; mesh.positions.len()];
     }
-    (0..mesh.positions.len())
+    ids_by(mesh.positions.len(), |v, key| push_influences(mesh, v, key))
+}
+
+/// Append the joint and weight of each nonzero weight of vertex `v`.
+fn push_influences(mesh: &Mesh, v: usize, key: &mut Vec<u32>) {
+    let Some(skin) = &mesh.skin else { return };
+    if let (Some(joints), Some(weights)) = (skin.joints.get(v), skin.weights.get(v)) {
+        for (j, w) in joints.iter().zip(weights).filter(|(_, w)| **w != 0.0) {
+            key.extend([u32::from(*j), w.to_bits()]);
+        }
+    }
+}
+
+/// One id per vertex; vertices share an id exactly when `write_key` writes
+/// the same key for them.
+fn ids_by(vertices: usize, write_key: impl Fn(usize, &mut Vec<u32>)) -> Vec<u32> {
+    let mut table: HashMap<Vec<u32>, u32> = HashMap::with_capacity(vertices);
+    let mut key = Vec::new();
+    (0..vertices)
         .map(|v| {
             key.clear();
-            key.extend(bits(&mesh.positions[v]));
-            if rule == CopyRule::SameLook {
-                for stream in [&mesh.uvs, &mesh.secondary_uvs] {
-                    match stream.as_ref().and_then(|s| s.get(v)) {
-                        Some(uv) => key.extend(bits(uv)),
-                        None => key.push(u32::MAX),
-                    }
-                }
-                if let Some(n) = mesh.normals.as_ref().and_then(|n| n.get(v)) {
-                    key.extend(bits(n));
-                }
-                if let Some(c) = mesh.colors.as_ref().and_then(|c| c.get(v)) {
-                    key.push(u32::from_le_bytes(*c));
-                }
-            }
-            if let Some(skin) = &mesh.skin {
-                if let (Some(joints), Some(weights)) = (skin.joints.get(v), skin.weights.get(v)) {
-                    for (j, w) in joints.iter().zip(weights).filter(|(_, w)| **w != 0.0) {
-                        key.extend([u32::from(*j), w.to_bits()]);
-                    }
-                }
-            }
+            write_key(v, &mut key);
             if let Some(&id) = table.get(&key) {
                 return id;
             }
@@ -165,10 +189,36 @@ fn vertex_ids(mesh: &Mesh, rule: CopyRule) -> Vec<u32> {
         .collect()
 }
 
+/// One id per vertex; vertices share an id exactly when the values that `rule`
+/// compares ([`CopyRule`]) hold the same bits.
+fn vertex_ids(mesh: &Mesh, rule: CopyRule) -> Vec<u32> {
+    fn bits(v: &[f32]) -> impl Iterator<Item = u32> + '_ {
+        v.iter().map(|f| f.to_bits())
+    }
+    ids_by(mesh.positions.len(), |v, key| {
+        key.extend(bits(&mesh.positions[v]));
+        if rule == CopyRule::SameLook {
+            for stream in [&mesh.uvs, &mesh.secondary_uvs] {
+                match stream.as_ref().and_then(|s| s.get(v)) {
+                    Some(uv) => key.extend(bits(uv)),
+                    None => key.push(u32::MAX),
+                }
+            }
+            if let Some(n) = mesh.normals.as_ref().and_then(|n| n.get(v)) {
+                key.extend(bits(n));
+            }
+            if let Some(c) = mesh.colors.as_ref().and_then(|c| c.get(v)) {
+                key.push(u32::from_le_bytes(*c));
+            }
+        }
+        push_influences(mesh, v, key);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh_rig::{MAX_INFLUENCES, Skin};
+    use crate::mesh_rig::{MAX_INFLUENCES, MorphTarget, Skin};
 
     fn submesh(material_id: u32, first_index: u32, num_indices: u32) -> SubMesh {
         SubMesh {
@@ -302,5 +352,71 @@ mod tests {
             skin.weights[v][..2].copy_from_slice(&[v as f32 / 10.0, 1.0 - v as f32 / 10.0]);
         }
         assert_eq!(drop_coincident_triangles(&mut mesh, |_| Some(CopyRule::SamePlace)), 0);
+    }
+
+    /// Submesh 0: a patch (two triangles) that crosses the diagonal of a later
+    /// plate (two triangles). Submesh 1: one more triangle of the plate.
+    fn patch_under_plate() -> Mesh {
+        let square = |lo: f32, hi: f32| [[lo, lo, 0.0], [hi, lo, 0.0], [hi, hi, 0.0], [lo, hi, 0.0]];
+        let mut mesh = mesh();
+        mesh.positions = [square(0.3, 0.7), square(0.0, 1.0)].concat();
+        // The patch is cut along the other diagonal.
+        mesh.indices = vec![0, 1, 3, 1, 2, 3, 4, 5, 6, 4, 6, 7, 4, 5, 6];
+        mesh.submeshes = vec![submesh(0, 0, 12), submesh(1, 12, 3)];
+        (mesh.uvs, mesh.normals, mesh.tangents) = (None, None, None);
+        let skin = mesh.skin.as_mut().unwrap();
+        skin.joints.truncate(8);
+        skin.weights.truncate(8);
+        mesh
+    }
+
+    /// WOR-4314: later faces that cover a face together hide it, though no
+    /// corner is the same (the Valkyrie turret seat).
+    #[test]
+    fn solid_material_drops_a_face_that_later_faces_cover_together() {
+        let dropped = |attributes: &str, mut mesh: Mesh| {
+            let sub = format!(r#"<Material Name="m" Opacity="1" {attributes}/>"#);
+            let xml = format!("<Material><SubMaterials>{sub}{sub}</SubMaterials></Material>");
+            let mtl = crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap();
+            (drop_opaque_coincident_triangles(&mut mesh, Some(&mtl)), mesh)
+        };
+        let solid = r#"Shader="HardSurface""#;
+        let (count, mesh) = dropped(solid, patch_under_plate());
+        assert_eq!(count, 2);
+        assert_eq!(mesh.indices, vec![4, 5, 6, 4, 6, 7, 4, 5, 6]);
+        assert_eq!((mesh.submeshes[0].first_index, mesh.submeshes[0].num_indices), (0, 6));
+        assert_eq!((mesh.submeshes[1].first_index, mesh.submeshes[1].num_indices), (6, 3));
+        for keeps in [
+            r#"Shader="HardSurface" AlphaTest="0.5""#,
+            r#"Shader="HairPBR" StringGenMask="%HAIR_CARDS""#,
+            r#"Shader="MeshDecal""#,
+        ] {
+            assert_eq!(dropped(keeps, patch_under_plate()).0, 0, "{keeps}");
+        }
+        // The plate in another submesh does not hide the patch.
+        let mut apart = patch_under_plate();
+        apart.submeshes = vec![submesh(0, 0, 6), submesh(1, 6, 9)];
+        assert_eq!(dropped(solid, apart).0, 1, "only the plate's own copy");
+        // The last face is the one shown: a patch after the plate stays.
+        let mut on_top = patch_under_plate();
+        on_top.indices = vec![4, 5, 6, 4, 6, 7, 0, 1, 3, 1, 2, 3, 4, 5, 6];
+        assert_eq!(dropped(solid, on_top).0, 0);
+    }
+
+    /// Faces that can move apart both stay.
+    #[test]
+    fn a_covered_face_that_can_move_alone_stays() {
+        let same_place = |mesh: &mut Mesh| drop_coincident_triangles(mesh, |_| Some(CopyRule::SamePlace));
+        // The patch on another joint than the plate, then one corner of it.
+        for vertices in [0..4, 1..2] {
+            let mut mesh = patch_under_plate();
+            for v in vertices {
+                mesh.skin.as_mut().unwrap().joints[v][0] = 1;
+            }
+            assert_eq!(same_place(&mut mesh), 0);
+        }
+        let mut mesh = patch_under_plate();
+        mesh.morph_targets = vec![MorphTarget { name: "smile".into(), position_deltas: vec![[0.0, 0.0, 0.1]; 8], normal_deltas: None }];
+        assert_eq!(same_place(&mut mesh), 0);
     }
 }

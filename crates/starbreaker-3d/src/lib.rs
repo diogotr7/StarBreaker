@@ -21,6 +21,7 @@ pub mod mesh_rig;
 pub mod parity;
 pub mod mtl;
 pub mod material_slots;
+mod mesh_cover;
 pub mod mesh_dedup;
 pub mod decal_normals;
 mod material_semantics;
