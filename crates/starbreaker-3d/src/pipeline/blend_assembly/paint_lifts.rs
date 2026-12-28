@@ -19,9 +19,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use rayon::prelude::*;
 use starbreaker_blend::mesh_file::StoredMesh;
 
 use super::lamp_lift::{layer, Layer};
+use super::mesh_cuts::CUT_BATCH_SIZE;
 use super::paint_splits::PaintSplits;
 use super::paint_table::HULL;
 use super::{
@@ -154,26 +156,44 @@ pub(crate) fn rules_by_asset(input: &DecomposedInput, hull: &str, assets: &[Stri
     found
 }
 
+/// The rules of each asset in discovery order, with their group numbers once computed.
+type KnownRules<'a> = HashMap<&'a str, Vec<(Vec<LiftRule>, Option<i32>)>>;
+
+/// The first paint for a new rule. Its position in `KnownRules` identifies repeats.
+struct GroupJob<'a> {
+    asset: &'a str,
+    rule: usize,
+    entry: &'a MeshDataEntry,
+    painted: MtlFile,
+}
+
 impl PaintLifts {
     pub(super) fn find(meshes: &HashMap<String, Arc<MeshDataEntry>>, worn: &[Worn]) -> Self {
         let start = Instant::now();
         let mut lifts = Self::default();
-        // Asset -> each rule that a paint gave it so far, and the number of its group.
-        let mut done: HashMap<&str, Vec<(Vec<LiftRule>, Option<i32>)>> = HashMap::new();
-        for Worn { asset, place, paint, materials } in worn {
-            let Some((entry, own)) = meshes.get(*asset).and_then(|entry| Some((entry, entry.materials.as_ref()?))) else { continue };
-            let painted = in_paint(&entry.mesh, own, materials);
-            let known = done.entry(*asset).or_insert_with(|| vec![(LiftRule::all(own), None)]);
+        let mut done = KnownRules::new();
+        let mut batch = Vec::new();
+        let mut assignments = Vec::new();
+        for paint in worn {
+            let Some((entry, own)) = meshes.get(paint.asset).and_then(|entry| Some((entry, entry.materials.as_ref()?))) else { continue };
+            let painted = in_paint(&entry.mesh, own, paint.materials);
+            let known = done.entry(paint.asset).or_insert_with(|| vec![(LiftRule::all(own), None)]);
             let rules = LiftRule::all(&painted);
-            let number = match known.iter().find(|(other, _)| *other == rules) {
-                Some((_, number)) => *number,
-                None => {
-                    let number = Some(lifts.add_group(asset, entry, painted).unwrap_or(NO_LIFT));
-                    known.push((rules, number));
-                    number
-                }
-            };
-            lifts.numbers.extend(number.map(|number| ((*place, paint.to_string()), number)));
+            let rule = known.iter().position(|(other, _)| *other == rules).unwrap_or_else(|| {
+                let rule = known.len();
+                known.push((rules, None));
+                batch.push(GroupJob { asset: paint.asset, rule, entry, painted });
+                rule
+            });
+            assignments.push((paint, rule));
+            if batch.len() == CUT_BATCH_SIZE {
+                lifts.insert_groups(std::mem::take(&mut batch), &mut done);
+            }
+        }
+        lifts.insert_groups(batch, &mut done);
+        for (paint, rule) in assignments {
+            let number = done[paint.asset][rule].1;
+            lifts.numbers.extend(number.map(|number| ((paint.place, paint.paint.to_string()), number)));
         }
         log::info!(
             "[blend] {} meshes have {} more decal groups for other paints, {:.2} s",
@@ -182,13 +202,24 @@ impl PaintLifts {
         lifts
     }
 
-    /// The number of the new group. `None`: the mesh has no decal with these materials.
-    fn add_group(&mut self, asset: &str, entry: &MeshDataEntry, painted: MtlFile) -> Option<i32> {
-        let number = self.groups.get(asset).map_or(0, Vec::len) as i32 + 1;
-        let group = painted_group(asset, entry, &painted, number)?;
-        self.groups.entry(asset.to_string()).or_default().push(group);
-        self.materials.entry(asset.to_string()).or_default().push(painted);
-        Some(number)
+    /// Compute a bounded batch in parallel, then name and store its groups in discovery order.
+    fn insert_groups<'a>(&mut self, batch: Vec<GroupJob<'a>>, done: &mut KnownRules<'a>) {
+        let groups: Vec<_> = batch.into_par_iter().map(|job| {
+            let group = painted_group(job.asset, job.entry, &job.painted);
+            (job, group)
+        }).collect();
+        for (job, group) in groups {
+            let GroupJob { asset, rule, painted, .. } = job;
+            let number = group.map_or(NO_LIFT, |mut group| {
+                let groups = self.groups.entry(asset.to_string()).or_default();
+                let number = groups.len() as i32 + 1;
+                group.name = group_name(number).expect("paint group numbers start at one");
+                groups.push(group);
+                self.materials.entry(asset.to_string()).or_default().push(painted);
+                number
+            });
+            done.get_mut(asset).expect("rule was queued")[rule].1 = Some(number);
+        }
     }
 
     /// All decal groups of a mesh asset on another cut of it, `entry`: that of its `own` materials, then those of the paints.
@@ -196,7 +227,12 @@ impl PaintLifts {
         let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(own))]).ok().and_then(|mut decals| decals.pop());
         let own = decals.and_then(|decals| decal_vertex_groups(entry, &entry.mesh, &Some(own.clone()), &decals));
         let painted = (1..).zip(self.materials.get(asset).into_iter().flatten());
-        own.into_iter().flatten().chain(painted.filter_map(|(number, painted)| painted_group(asset, entry, painted, number))).collect()
+        let painted = painted.filter_map(|(number, painted)| {
+            let mut group = painted_group(asset, entry, painted)?;
+            group.name = group_name(number)?;
+            Some(group)
+        });
+        own.into_iter().flatten().chain(painted).collect()
     }
 
     /// Give each mesh its groups, after the one of the own paint.
@@ -242,17 +278,15 @@ impl PaintLifts {
     }
 }
 
-/// The decal group with this number, for a paint with these materials. `None`: the mesh has no decal with them.
-fn painted_group(asset: &str, entry: &MeshDataEntry, painted: &MtlFile, number: i32) -> Option<VertexGroup> {
+/// The decal group for a paint with these materials, before assigning its paint-specific name. `None`: the mesh has no decal with them.
+fn painted_group(asset: &str, entry: &MeshDataEntry, painted: &MtlFile) -> Option<VertexGroup> {
     // By number: a submesh has the name of the own material.
     let mut mesh = entry.mesh.clone();
     for submesh in &mut mesh.submeshes {
         (submesh.material_name, submesh.source_material_id) = (None, None);
     }
     let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(painted))]).ok()?.pop()?;
-    let mut group = decal_vertex_groups(entry, &mesh, &Some(painted.clone()), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())?;
-    group.name = group_name(number)?;
-    Some(group)
+    decal_vertex_groups(entry, &mesh, &Some(painted.clone()), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())
 }
 
 /// Take out each group of another paint that is the same as the one of the own paint: an object with no group for a

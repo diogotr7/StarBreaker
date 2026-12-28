@@ -88,6 +88,35 @@ fn a_paint_with_no_decal_on_the_mesh_gets_no_group_and_lifts_nothing() {
     assert_eq!(lifts(&[PAINT, TEXT, PAINT], &[&[PAINT, NODRAW, PAINT], &[PAINT, PAINT, PAINT]]), (vec![none, none], vec![]));
 }
 
+#[test]
+fn a_cut_keeps_the_group_numbers_when_a_paint_has_no_vertices() {
+    let own = [PAINT, TEXT, PAINT];
+    let meshes = hull(&own);
+    let paints = [[PLAIN, PAINT, PAINT], [PAINT, PAINT, PLAIN], [PAINT, PLAIN, PAINT]];
+    let files = paints.map(|paint| mtl(&paint).unwrap());
+    let worn: Vec<_> = ["left", "right", "middle"].into_iter().zip(&files)
+        .map(|(paint, materials)| Worn { asset: "hull", place: HULL_PLACE, paint, materials }).collect();
+    let lifts = PaintLifts::find(&meshes, &worn);
+
+    let mesh = quads(&[(0, square(0.0, 0.0, 0.0)), (1, square(2.0, 0.0, 0.0))]);
+    let own = mtl(&own).unwrap();
+    let cut = MeshDataEntry::new(mesh, Some(own.clone()), None, AssetSpace::Entity);
+    let groups = lifts.groups_on("hull", &cut, &own);
+    let names: Vec<_> = groups.iter().map(|group| group.name.as_str()).collect();
+    assert_eq!(names, [DECAL_OFFSET_GROUP_NAME, "starbreaker_decal_offset_1", "starbreaker_decal_offset_3"]);
+}
+
+#[test]
+fn paint_groups_reuse_first_rules_across_batches_and_skip_no_lift_numbers() {
+    let own = [PAINT, TEXT, PAINT];
+    let (left, right, middle) = ([PLAIN, PAINT, PAINT], [PAINT, PAINT, PLAIN], [PAINT, PLAIN, PAINT]);
+    let none = [PAINT, PAINT, PAINT];
+    let both = [PLAIN, PAINT, PLAIN];
+    let (numbers, groups) = lifts(&own, &[&left, &none, &right, &middle, &both, &left, &none, &own]);
+    assert_eq!(numbers, [Some(1), Some(NO_LIFT), Some(2), Some(3), Some(4), Some(1), Some(NO_LIFT), None]);
+    assert_eq!(groups, [all(0..4, 0.5), all(8..12, 0.5), all(4..8, 0.5), [all(0..4, 0.5), all(8..12, 0.5)].concat()]);
+}
+
 /// The lamps of the Terrapin Medic (WOR-4186): the own paint lifts the part on the first node and the other paint does not.
 /// The part on the second node is a decal in both.
 #[test]
