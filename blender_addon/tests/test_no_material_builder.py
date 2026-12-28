@@ -41,21 +41,45 @@ def _chain(node: ast.AST) -> list[str]:
             return [*([node.id] if isinstance(node, ast.Name) else []), *reversed(names)]
 
 
+def _items(node: ast.AST | None) -> list[ast.AST]:
+    """The parts of ``a, b``, or the node itself."""
+    return list(node.elts) if isinstance(node, (ast.Tuple, ast.List, ast.Set)) else [node] if node else []
+
+
+def _makes_geometry(call: ast.Call) -> bool:
+    """True for ``new(name, "GeometryNodeTree")`` with the type as plain text."""
+    kinds = [*call.args[1:2], *(word.value for word in call.keywords if word.arg == "type")]
+    return [getattr(kind, "value", None) for kind in kinds] == ["GeometryNodeTree"]
+
+
 def makes(source: str) -> list[tuple[int, str]]:
-    """The line and the kind of each place that makes a material, a shader group or a node. A text with a shader
-    node type or the tree type counts too, so another name for ``nodes`` or ``new`` does not hide the code."""
-    found = []
+    """The line and the kind of each place that makes a material, a shader group or a node.
+
+    Another name does not hide the code: a text with a shader node type counts, unless the code only compares with it,
+    and so does a variable for ``materials`` or ``node_groups``. A new node group counts unless its type is the plain
+    text ``GeometryNodeTree``."""
+    kinds = {"materials": "material", "material": "material", "nodes": "node", "node_groups": "shader group"}
+    found = set()
     tree = ast.parse(source)
-    docs = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+    allowed = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}  # the doc texts
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == "new":
+        if isinstance(node, ast.Compare):
+            allowed |= {id(item) for side in (node.left, *node.comparators) for item in _items(side)}
+        elif isinstance(node, ast.Call) and _chain(node.func)[-2:] == ["node_groups", "new"] and _makes_geometry(node):
+            allowed.add(id(node.func))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "new" and id(node) not in allowed:
             owner = (_chain(node.value) or [""])[-1]
-            if owner in ("materials", "material", "nodes"):  # `material`: the operator
-                found.append((node.lineno, "node" if owner == "nodes" else "material"))
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
-            if node.value == "ShaderNodeTree":
-                found.append((node.lineno, "shader group"))
-    return found
+            if owner in kinds:  # `material`: the operator
+                found.add((node.lineno, kinds[owner]))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            for value in _items(node.value):
+                if isinstance(value, ast.Attribute) and value.attr in ("materials", "node_groups"):
+                    found.add((value.lineno, kinds[value.attr]))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in allowed:
+            if node.value.startswith("ShaderNode"):
+                found.add((node.lineno, "shader group" if node.value == "ShaderNodeTree" else "node"))
+    return sorted(found)
 
 
 class NoMaterialBuilderTests(unittest.TestCase):
@@ -94,9 +118,25 @@ class NoMaterialBuilderTests(unittest.TestCase):
             ("bpy.data.node_groups.new(name, 'ShaderNodeTree')", "shader group"),
             ("material.node_tree.nodes.new('ShaderNodeBsdfPrincipled')", "node"),
             ("nodes.new(kind)", "node"),
+            ("ns = m.node_tree.nodes\nns.new('ShaderNodeBsdfPrincipled')", "node"),
+            ("add = tree.nodes\nadd.new(type='ShaderNodeEmission')", "node"),
+            ("mats = bpy.data.materials\nmats.new('x')", "material"),
+            ("bpy.data.node_groups.new(n, kind)", "shader group"),
+            ("bpy.data.node_groups.new(name=n, type=kind)", "shader group"),
+            ("make = bpy.data.node_groups.new", "shader group"),
+            ("groups = bpy.data.node_groups\ngroups.new(n, kind)", "shader group"),
         ):
-            self.assertEqual([found for _line, found in makes(source)], [kind], source)
-        self.assertEqual(makes("copy = material.copy()\nbpy.data.lights.new(name, 'POINT')"), [])
+            with self.subTest(source):
+                self.assertEqual([found for _line, found in makes(source)], [kind])
+        for source in (
+            "copy = material.copy()\nbpy.data.lights.new(name, 'POINT')",
+            "bpy.data.node_groups.new(name, 'GeometryNodeTree')",
+            "bpy.data.node_groups.new(name=name, type='GeometryNodeTree')",
+            "node.bl_idname == 'ShaderNodeGroup'",
+            "node.bl_idname in ('ShaderNodeGroup', 'ShaderNodeTexImage')",
+        ):
+            with self.subTest(source):
+                self.assertEqual(makes(source), [])
 
 
 if __name__ == "__main__":
