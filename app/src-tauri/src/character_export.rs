@@ -383,12 +383,12 @@ mod tests {
 /// names the `starbreaker` program; it uses the first saved character beside
 /// `Data.p4k` (`<install>/user/client/*/customcharacters/*.chf`).
 #[cfg(test)]
-mod compare_with_cli {
+pub(crate) mod compare_with_cli {
     use super::*;
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    pub(crate) fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
         let mut out = BTreeMap::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
