@@ -4,7 +4,7 @@
 //! cargo run -p starbreaker-3d --example raised_sheet_census -- <Data.p4k> [path prefix]...
 //! ```
 //!
-//! Runs `starbreaker_blend::raised_sheets` on each node of every `.skinm` / `.cgfm` under the prefixes
+//! Runs `starbreaker_blend::raised_sheets` on each node of every LOD 0 `.skinm` / `.cgfm` / `.cgam` under the prefixes
 //! (default: `Data\Objects\Characters\` and `Data\Objects\fps_weapons\`), with one slot for each material ID
 //! as the export has them. It prints one line for each node with a sheet, then the totals:
 //!
@@ -12,7 +12,7 @@
 //! - `any`: every slot counts as solid. A slot more can add a sheet and never removes one, so this is the most
 //!   that a `.mtl` of an item variant can give. A mesh with no line has no sheet with any material.
 //!
-//! The scale of a node is taken as 1. A prefix of ships is the control: it must find sheets.
+//! The scale of a node is taken as 1. A prefix can be the path of one mesh. A prefix of ships is the control: it must find sheets.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -96,6 +96,11 @@ fn scan(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Found, String> {
     Ok(found)
 }
 
+/// `..._lod3.cgfm`: the export takes the file of LOD 0, which has no number.
+fn is_lower_lod(name: &str) -> bool {
+    name.rsplit_once("_lod").is_some_and(|(_, end)| end.split_once('.').is_some_and(|(lod, _)| lod.parse::<u8>().is_ok_and(|lod| lod > 0)))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let p4k = MappedP4k::open(args.next().ok_or("usage: raised_sheet_census <Data.p4k> [path prefix]...")?)?;
@@ -108,7 +113,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .iter()
         .filter(|entry| {
             let name = entry.name.to_lowercase();
-            (name.ends_with(".skinm") || name.ends_with(".cgfm")) && prefixes.iter().any(|prefix| name.starts_with(prefix))
+            let is_mesh = [".skinm", ".cgfm", ".cgam"].iter().any(|end| name.ends_with(end));
+            is_mesh && !is_lower_lod(&name) && prefixes.iter().any(|prefix| name.starts_with(prefix))
         })
         .collect();
     let results: Vec<_> = entries.par_iter().map(|entry| (&entry.name, scan(&p4k, entry))).collect();
