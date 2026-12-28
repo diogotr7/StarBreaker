@@ -9,7 +9,8 @@
 //!   of a name or emblem card is made from the palette pictures of the ship.
 //! - [`NodeCovers`]: the markings and lights of all nodes of a mesh asset. Each
 //!   node is written as its own object, but one node's light can lie under
-//!   another node's relief (WOR-3597).
+//!   another node's relief (WOR-3597). Test the moved corners against the
+//!   receiving node's box before copying a cover.
 //! - [`faces_over_paint`]: the relief faces that must keep their slot. It
 //!   decides once for a stamp (one shape of the relief atlas), so one vent does
 //!   not get two looks.
@@ -35,6 +36,9 @@ use crate::nmc::NodeMeshCombo;
 use crate::pipeline::textures::load_rgba_up_to;
 use crate::shader_graph::relief_decal::is_relief_multiply;
 use crate::types::Mesh;
+
+#[cfg(test)]
+mod tests;
 
 /// The largest side of the mip that is read: enough to find a painted stripe
 /// or ring, and 1 MB for each map.
@@ -343,8 +347,16 @@ impl<'a> NodeCovers<'a> {
         let to_node = self.places.iter().map(|place| place.map(|place| own.inverse() * place)).collect::<Vec<_>>();
         let moved = |(other, cover): &(usize, DecalTriangle<'a>)| {
             let place = to_node.get(*other).copied().flatten().filter(|_| *other != node)?;
+            let points: [Vec3; 3] = cover.points.map(|point| place.transform_point3(point.into()).into());
+            let meets = (0..3).all(|axis| {
+                let of_axis = points.map(|point| point[axis]);
+                of_axis.iter().any(|&value| value <= max[axis]) && of_axis.iter().any(|&value| value >= min[axis])
+            });
+            if !meets {
+                return None;
+            }
             let mut cover = cover.clone();
-            cover.points = cover.points.map(|point| place.transform_point3(point.into()).into());
+            cover.points = points;
             cover.rises = cover.rises.map(|rise| place.transform_vector3(rise.into()).into());
             // A mirror turns the winding round.
             if place.matrix3.determinant() < 0.0 {
@@ -354,11 +366,7 @@ impl<'a> NodeCovers<'a> {
                     uvs.swap(1, 2);
                 }
             }
-            let meets = (0..3).all(|axis| {
-                let of_axis = cover.points.map(|point| point[axis]);
-                of_axis.iter().any(|&value| value <= max[axis]) && of_axis.iter().any(|&value| value >= min[axis])
-            });
-            meets.then_some(cover)
+            Some(cover)
         };
         self.covers.iter().filter_map(moved).collect()
     }
