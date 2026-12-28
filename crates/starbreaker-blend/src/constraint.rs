@@ -53,7 +53,7 @@ impl CopyTransforms {
     }
 
     /// Write the constraint and its data (in the owner object's DATA chain).
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_block(out, b"DATA", SDNA_IDX_CONSTRAINT, self.ptr, 1, &self.constraint);
         write_block(out, b"DATA", SDNA_IDX_TRANS_LIKE_CONSTRAINT, self.data_ptr, 1, &self.data);
     }

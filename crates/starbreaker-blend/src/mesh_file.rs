@@ -233,7 +233,7 @@ impl StoredMesh {
 
     /// Write the datablock at `ptr` with the name `name` and the arrays of `mesh`, which came from this
     /// one. `materials`: the address of the material in each slot, 0 for none.
-    pub fn write<'a>(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, ptr: u64, name: &str, mesh: &'a Mesh, materials: &[u64], properties: &Properties) -> Result<(), String> {
+    pub fn write<'a>(&self, out: &mut dyn crate::BlendSink, ptrs: &mut PtrAlloc, ptr: u64, name: &str, mesh: &'a Mesh, materials: &[u64], properties: &Properties) -> Result<(), String> {
         let arrays = &mesh.arrays;
         let mut attributes = Vec::new();
         let mut add = |name: &str, kind: i16, domain: u8, size: usize, data: &'a [u8]| {
@@ -357,7 +357,7 @@ impl StoredMesh {
     }
 }
 
-fn write_text(out: &mut Vec<u8>, ptr: u64, text: &str) {
+fn write_text(out: &mut dyn crate::BlendSink, ptr: u64, text: &str) {
     write_block(out, b"DATA", 0, ptr, 1, format!("{text}\0").as_bytes());
 }
 

@@ -99,7 +99,7 @@ impl Skybox {
     }
 
     /// Write the world at `world_ptr` with its tree at `tree_ptr`, and its image.
-    pub(super) fn write(&self, out: &mut Vec<u8>, world_ptr: u64, tree_ptr: u64) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, world_ptr: u64, tree_ptr: u64) -> Result<(), Error> {
         let mut world = Record::from_bytes("World", build_world_with_node_tree(&self.name, tree_ptr));
         for channel in ["horr", "horg", "horb"] {
             world.f32(channel, NEW_WORLD_COLOR);

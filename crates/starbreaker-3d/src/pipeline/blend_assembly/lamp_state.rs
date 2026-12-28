@@ -62,7 +62,7 @@ impl LampStates {
     }
 
     /// Write what the `Object` of a lamp points at.
-    pub(super) fn write_link(&self, out: &mut Vec<u8>, lamp: usize) {
+    pub(super) fn write_link(&self, out: &mut dyn starbreaker_blend::BlendSink, lamp: usize) {
         if let Some((ptr, link)) = self.links.get(&lamp) {
             link.write(out, b"DATA", *ptr);
         }

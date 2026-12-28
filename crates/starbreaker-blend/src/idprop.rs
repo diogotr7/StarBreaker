@@ -140,7 +140,7 @@ pub fn allocate_idprop_blocks(
 }
 
 /// Write allocated IDProperty blocks in Blender-compatible root/child/data order.
-pub fn write_idprop_blocks(out: &mut Vec<u8>, props: &IdPropBlocks) {
+pub fn write_idprop_blocks(out: &mut dyn crate::BlendSink, props: &IdPropBlocks) {
     write_block(
         out,
         b"DATA",

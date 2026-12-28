@@ -247,7 +247,7 @@ impl Library {
 
     /// Write each used group and image as a datablock of its own. Do not call it between
     /// another datablock and its data.
-    pub fn write(&self, out: &mut Vec<u8>) -> Result<(), NodeTreeError> {
+    pub fn write(&self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), NodeTreeError> {
         self.images().for_each(|image| image.write(out));
         self.groups().try_for_each(|group| group.write(out))
     }
@@ -303,7 +303,7 @@ impl Image {
         self.kind == ImageKind::Stored
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut dyn starbreaker_blend::BlendSink) {
         let image = build_image_with_tile(&self.name, &self.path, self.tile_ptr, self.color_space);
         let mut image = Record::from_bytes("Image", image);
         image

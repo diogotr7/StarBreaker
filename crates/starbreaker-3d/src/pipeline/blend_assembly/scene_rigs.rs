@@ -226,7 +226,7 @@ impl SceneRigs {
     }
 
     /// Write `object`'s bone link blocks (after its `OB` block).
-    pub fn write_link(&self, out: &mut Vec<u8>, object: u64) {
+    pub fn write_link(&self, out: &mut dyn starbreaker_blend::BlendSink, object: u64) {
         if let Some(link) = self.links.get(&object) {
             link.write(out);
         }
