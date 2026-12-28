@@ -39,7 +39,7 @@ pub(crate) mod srgb;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -183,6 +183,30 @@ pub struct Kept {
     /// The objects before the cuts.
     shapes: Vec<Shape>,
     cut: Option<(Arc<CutInput>, CutObjects)>,
+}
+
+impl Kept {
+    /// Bytes in the retained shape vectors and their distinct triangulations, before and after cuts.
+    /// Mesh payloads are shared through Arcs. This count also excludes the host tree and cut records.
+    pub fn shape_bytes(&self) -> usize {
+        let mut seen = HashSet::new();
+        let shape_bytes = |shapes: &Vec<Shape>| {
+            shapes.capacity() * size_of::<Shape>()
+                + shapes
+                    .iter()
+                    .filter(|shape| seen.insert(Arc::as_ptr(&shape.triangles)))
+                    .map(|shape| {
+                        size_of_val(&*shape.triangles)
+                            + shape.triangles.corners.capacity() * size_of::<[u32; 3]>()
+                            + shape.triangles.face.capacity() * size_of::<u32>()
+                    })
+                    .sum::<usize>()
+        };
+        std::iter::once(&self.shapes)
+            .chain(self.cut.iter().map(|(_, cut)| &cut.shapes))
+            .map(shape_bytes)
+            .sum()
+    }
 }
 
 /// [`find_foreign_hosts_in_paint`] for one paint alone.
