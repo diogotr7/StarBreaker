@@ -10,6 +10,7 @@ use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 use include_dir::{Dir, include_dir};
+use starbreaker_common::export_path;
 
 /// Blender addon source tree, embedded into the binary at compile time so the
 /// installer is self-contained — no on-disk lookup, no Tauri resources, works
@@ -1036,7 +1037,13 @@ fn bundled_extension(format: starbreaker_3d::ExportFormat) -> &'static str {
     }
 }
 
-fn prepare_decomposed_output_root(output_root: &Path, package_name: &str) -> Result<(), AppError> {
+/// Make the package folder. First check each file's path, so an export with a
+/// path that leaves `output_root` (`..`, or a link below it) writes nothing.
+fn prepare_decomposed_output_root(
+    output_root: &Path,
+    package_name: &str,
+    files: &[starbreaker_3d::ExportedFile],
+) -> Result<(), AppError> {
     if output_root.exists() {
         if output_root.is_file() {
             return Err(AppError::Internal(format!(
@@ -1046,9 +1053,11 @@ fn prepare_decomposed_output_root(output_root: &Path, package_name: &str) -> Res
         }
     }
 
-    let packages_root = output_root.join("Packages");
-    let package_root = packages_root.join(package_name);
-    std::fs::create_dir_all(&package_root)?;
+    for file in files {
+        export_path::file(output_root, &file.relative_path, false)?;
+    }
+    std::fs::create_dir_all(output_root)?;
+    export_path::directory(output_root, &format!("Packages/{package_name}"), true)?;
     Ok(())
 }
 
@@ -1259,7 +1268,7 @@ fn should_skip_existing_decomposed_asset(
 
 fn write_decomposed_file(
     file: &starbreaker_3d::ExportedFile,
-    file_path: &Path,
+    output_root: &Path,
     overwrite_existing_assets: bool,
     export_session_asset_paths: Option<&Mutex<starbreaker_3d::ExistingAssetPaths>>,
     p4k: &MappedP4k,
@@ -1274,46 +1283,34 @@ fn write_decomposed_file(
         if session_assets.get(key) == Some(&file.relative_path) {
             return Ok(DecomposedWriteOutcome::SkippedExisting);
         }
-        if file_path.exists() {
-            if !file_path.is_file() {
-                return Err(AppError::Internal(format!(
-                    "decomposed output path '{}' already exists as a directory",
-                    file_path.display(),
-                )));
-            }
-            if should_skip_existing_decomposed_asset(file, overwrite_existing_assets)
-                && existing_asset_matches_source_mtime(file_path, p4k, &file.relative_path)?
-            {
-                session_assets.insert(key.to_string(), file.relative_path.clone());
-                return Ok(DecomposedWriteOutcome::SkippedExisting);
-            }
+        let file_path = export_path::file(output_root, &file.relative_path, true)?;
+        if file_path.exists()
+            && should_skip_existing_decomposed_asset(file, overwrite_existing_assets)
+            && existing_asset_matches_source_mtime(&file_path, p4k, &file.relative_path)?
+        {
+            session_assets.insert(key.to_string(), file.relative_path.clone());
+            return Ok(DecomposedWriteOutcome::SkippedExisting);
         }
-        std::fs::write(file_path, &file.bytes)?;
-        apply_source_mtime(file_path, p4k, &file.relative_path)?;
+        std::fs::write(&file_path, &file.bytes)?;
+        apply_source_mtime(&file_path, p4k, &file.relative_path)?;
         session_assets.insert(key.to_string(), file.relative_path.clone());
         return Ok(DecomposedWriteOutcome::Written);
     }
 
-    if file_path.exists() {
-        if !file_path.is_file() {
-            return Err(AppError::Internal(format!(
-                "decomposed output path '{}' already exists as a directory",
-                file_path.display(),
-            )));
-        }
-        if should_skip_existing_decomposed_asset(file, overwrite_existing_assets)
-            && existing_asset_matches_source_mtime(file_path, p4k, &file.relative_path)?
-        {
-            return Ok(DecomposedWriteOutcome::SkippedExisting);
-        }
+    let file_path = export_path::file(output_root, &file.relative_path, true)?;
+    if file_path.exists()
+        && should_skip_existing_decomposed_asset(file, overwrite_existing_assets)
+        && existing_asset_matches_source_mtime(&file_path, p4k, &file.relative_path)?
+    {
+        return Ok(DecomposedWriteOutcome::SkippedExisting);
     }
-    std::fs::write(file_path, &file.bytes)?;
-    apply_source_mtime(file_path, p4k, &file.relative_path)?;
+    std::fs::write(&file_path, &file.bytes)?;
+    apply_source_mtime(&file_path, p4k, &file.relative_path)?;
     Ok(DecomposedWriteOutcome::Written)
 }
 
 fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Result<starbreaker_3d::ExistingAssetPaths, AppError> {
-    let data_root = output_root.join("Data");
+    let data_root = export_path::directory(output_root, "Data", false)?;
     let mut existing = starbreaker_3d::ExistingAssetPaths::new();
     if !data_root.exists() {
         return Ok(existing);
@@ -1455,7 +1452,7 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 }
 
 fn collect_existing_interior_assets(output_root: &Path) -> Result<HashMap<String, (String, Option<String>)>, AppError> {
-    let packages_root = output_root.join("Packages");
+    let packages_root = export_path::directory(output_root, "Packages", false)?;
     let mut existing = HashMap::new();
     if !packages_root.exists() {
         return Ok(existing);
@@ -1528,7 +1525,7 @@ fn read_reusable_decomposed_asset(
 ) -> Option<Vec<u8>> {
     let key = relative_path.replace('\\', "/").to_ascii_lowercase();
     let on_disk = reusable_asset_paths.get(&key)?;
-    let path = starbreaker_common::export_path::file(output_root, on_disk, false).ok()?;
+    let path = export_path::file(output_root, on_disk, false).ok()?;
     std::fs::read(path).ok()
 }
 
@@ -1830,15 +1827,11 @@ pub async fn export_socpaks(
                         error: None,
                     },
                 );
-                prepare_decomposed_output_root(&output_root, &package_name)?;
+                prepare_decomposed_output_root(&output_root, &package_name, &decomposed.files)?;
                 for (file_index, file) in decomposed.files.iter().enumerate() {
-                    let file_path = output_root.join(&file.relative_path);
-                    if let Some(parent) = file_path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
                     let outcome = write_decomposed_file(
                         file,
-                        &file_path,
+                        &output_root,
                         request.overwrite_existing_assets,
                         None,
                         &p4k,
@@ -2110,31 +2103,16 @@ pub async fn start_export(
 
                     progress_slot.progress.report(0.01, "Resolving loadout");
 
-                    let filename = format!(
-                        "{}.{}",
-                        sanitize_filename(export_name),
-                        bundled_extension(opts.format),
-                    );
                     let object_type_dir = if include_object_type_directory {
                         output_object_type_directory_for_record(&db, record_id)
                     } else {
                         None
                     };
-                    let output_path = match opts.kind {
-                        starbreaker_3d::ExportKind::Bundled => {
-                            let base_output_dir = object_type_dir
-                                .map(|dir| std::path::PathBuf::from(&output_dir).join(dir))
-                                .unwrap_or_else(|| std::path::PathBuf::from(&output_dir));
-                            base_output_dir.join(&filename)
-                        }
-                        starbreaker_3d::ExportKind::Decomposed => std::path::PathBuf::from(&output_dir),
-                    };
-
                     match export_single(
                         &db,
                         &p4k,
                         record_id,
-                        &output_path,
+                        Path::new(&output_dir),
                         &opts,
                         export_name,
                         overwrite_existing_assets,
@@ -2188,12 +2166,12 @@ pub fn cancel_export(state: State<'_, AppState>) {
     state.export_cancel.store(true, Ordering::SeqCst);
 }
 
-/// Export a single entity to a bundled file.
+/// Export a single entity below `output_root`: a bundled file or a package.
 fn export_single(
     db: &starbreaker_datacore::database::Database,
     p4k: &MappedP4k,
     record_id: &CigGuid,
-    output_path: &Path,
+    output_root: &Path,
     opts: &starbreaker_3d::ExportOptions,
     export_name: &str,
     overwrite_existing_assets: bool,
@@ -2218,7 +2196,7 @@ fn export_single(
         HashMap::new()
     };
     let existing_asset_loader = |relative_path: &str| {
-        read_reusable_decomposed_asset(output_path, &reusable_asset_paths, relative_path)
+        read_reusable_decomposed_asset(output_root, &reusable_asset_paths, relative_path)
     };
     let result = starbreaker_3d::assemble_glb_with_loadout_with_progress(
         db,
@@ -2259,7 +2237,9 @@ fn export_single(
             if let Some(progress) = progress {
                 progress.report(EXPORT_FINAL_WRITE_START, "Writing bundled file");
             }
-            std::fs::write(output_path, bundled_bytes)?;
+            let filename = format!("{}.{}", sanitize_filename(export_name), bundled_extension(opts.format));
+            let relative = object_type_dir.map_or(filename.clone(), |dir| format!("{dir}/{filename}"));
+            export_path::write(output_root, &relative, bundled_bytes)?;
             if let Some(progress) = progress {
                 progress.report(1.0, "Done");
             }
@@ -2269,16 +2249,12 @@ fn export_single(
                 AppError::Internal("export returned no decomposed files".into())
             })?;
             let package_name = decomposed_package_directory_name(&decomposed.files, export_name);
-            prepare_decomposed_output_root(output_path, &package_name)?;
+            prepare_decomposed_output_root(output_root, &package_name, &decomposed.files)?;
             let total_files = decomposed.files.len().max(1);
             for (index, file) in decomposed.files.iter().enumerate() {
-                let file_path = output_path.join(&file.relative_path);
-                if let Some(parent) = file_path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
                 let outcome = write_decomposed_file(
                     file,
-                    &file_path,
+                    output_root,
                     overwrite_existing_assets,
                     Some(export_session_asset_paths),
                     p4k,
@@ -2375,6 +2351,10 @@ fn sanitize_filename(name: &str) -> String {
 #[cfg(test)]
 #[path = "export_compare_tests.rs"]
 mod export_compare_tests;
+
+#[cfg(test)]
+#[path = "export_containment_tests.rs"]
+mod export_containment_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2476,6 +2456,7 @@ mod tests {
         prepare_decomposed_output_root(
             &root,
             "ship/DRAK Buccaneer_LOD0_TEX0",
+            &[],
         )
         .unwrap();
 
@@ -2645,6 +2626,11 @@ pub struct FolderExtractProgress {
     pub name: String,
 }
 
+/// Write an archive entry at its archive path below `out`.
+fn write_p4k_entry(out: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    export_path::write(out, &name.replace('\\', "/"), data)
+}
+
 /// Extract all files under a P4k folder path to disk.
 #[tauri::command]
 pub async fn extract_p4k_folder(
@@ -2721,13 +2707,7 @@ pub async fn extract_p4k_folder(
                     },
                 );
             }
-            let rel = entry.name.replace('\\', "/");
-            let dest = out.join(&rel);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let data = p4k.read(entry)?;
-            std::fs::write(&dest, &data)?;
+            write_p4k_entry(out, &entry.name, &p4k.read(entry)?)?;
         }
 
         Ok::<_, AppError>(count)
@@ -2787,13 +2767,7 @@ pub async fn extract_p4k_paths(
                 );
             }
 
-            let rel = entry.name.replace('\\', "/");
-            let dest = out.join(&rel);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let data = p4k.read(entry)?;
-            std::fs::write(&dest, &data)?;
+            write_p4k_entry(out, &entry.name, &p4k.read(entry)?)?;
             written += 1;
         }
 

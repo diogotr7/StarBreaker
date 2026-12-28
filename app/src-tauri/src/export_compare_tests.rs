@@ -154,10 +154,9 @@ fn the_app_socpak_export_is_the_cli_export() {
         &mut |_| {},
     )
     .unwrap();
+    std::fs::create_dir_all(&root).unwrap();
     for file in &export.files {
-        let path = root.join(&file.relative_path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        write_decomposed_file(file, &path, true, None, &setup.p4k).unwrap();
+        write_decomposed_file(file, &root, true, None, &setup.p4k).unwrap();
     }
     assert_same_as_cli(&setup, "socpak", &root);
 }
