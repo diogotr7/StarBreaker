@@ -221,6 +221,10 @@ fn a_decal_under_a_larger_solid_one_has_no_mesh() {
     let blend = BlendFile::parse(&bytes).unwrap();
     let decals: Vec<String> = blend.ids(b"OB").map(|object| object.id_name().to_string()).filter(|name| name.starts_with("decal ")).collect();
     assert_eq!(decals, ["decal projector_cabin_c3_o48 Hull"]);
+    // Nothing is left between the later decal and the hull, so it lies on the hull as a single decal does.
+    let mesh = blend.block(ptr_at(object(&blend, decals[0].as_str()).data, at("data"))).unwrap();
+    let positions = StoredMesh::read(&blend, mesh.id_name()).unwrap().mesh.arrays.positions;
+    assert!(positions.iter().all(|[_, _, z]| (z - 0.001).abs() < 1e-6), "1 mm up: {positions:?}");
     // Under a smaller one, the rest of the earlier decal shows.
     let bytes = room(record("hull", 1), vec![projector(16, json!(2.0)), projector(48, json!(1.0))], true);
     let blend = BlendFile::parse(&bytes).unwrap();
