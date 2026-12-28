@@ -181,7 +181,7 @@ fn the_decal_offset_of_a_paint_is_that_of_its_own_split() {
     let mut mesh = quads(&[(0, square(0.0, -0.02, -0.02)), (1, square(0.0, 0.01, 0.01)), (2, square(0.0, 0.001, 0.001))]);
     mesh.uvs = Some([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].repeat(3));
     let (own, painted) = (materials("1"), materials("0.19"));
-    let meshes = HashMap::from([(KEY.to_string(), MeshDataEntry::new(mesh.clone(), Some(own.clone()), Some(two_nodes()), AssetSpace::Entity))]);
+    let meshes = HashMap::from([(KEY.to_string(), Arc::new(MeshDataEntry::new(mesh.clone(), Some(own.clone()), Some(two_nodes()), AssetSpace::Entity)))]);
     let worn = [Worn { asset: KEY, place: HULL_PLACE, paint: "palette/red", materials: &painted }];
     let mut lifts = PaintLifts::find(&meshes, &worn);
     let mut splits = PaintSplits::find(&HashMap::from([(KEY.to_string(), mesh)]), &meshes, &worn, &lifts, opaque_paint);
@@ -230,7 +230,7 @@ fn a_split_in_which_two_decal_groups_are_equal_names_the_own_group() {
         geometry_type: 0, properties: HashMap::new(),
     };
     let nmc = NodeMeshCombo { nodes: vec![node], material_indices: vec![0; 3] };
-    let meshes = HashMap::from([(KEY.to_string(), MeshDataEntry::new(uncut.clone(), Some(own.clone()), Some(nmc), AssetSpace::Entity))]);
+    let meshes = HashMap::from([(KEY.to_string(), Arc::new(MeshDataEntry::new(uncut.clone(), Some(own.clone()), Some(nmc), AssetSpace::Entity)))]);
     let worn = [Worn { asset: KEY, place: HULL_PLACE, paint: "red", materials: &red }];
     let mut lifts = PaintLifts::find(&meshes, &worn);
     let mut splits = PaintSplits::find(&HashMap::from([(KEY.to_string(), uncut)]), &meshes, &worn, &lifts, opaque_paint);

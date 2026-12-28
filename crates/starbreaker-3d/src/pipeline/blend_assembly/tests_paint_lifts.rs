@@ -93,11 +93,11 @@ fn a_paint_with_no_decal_on_the_mesh_gets_no_group_and_lifts_nothing() {
 #[test]
 fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
     let own = mtl(&[TEXT, TEXT, PAINT]).unwrap();
-    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh;
+    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh.clone();
     for submesh in &mut mesh.submeshes {
         submesh.node_parent_index = u16::from(submesh.material_id > 0);
     }
-    let meshes = HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity))]);
+    let meshes = HashMap::from([("hull".to_string(), Arc::new(MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity)))]);
     let numbers = |painted: Submaterials| {
         let painted = mtl(painted).unwrap();
         let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: HULL_PLACE, paint: "red", materials: &painted }]);
