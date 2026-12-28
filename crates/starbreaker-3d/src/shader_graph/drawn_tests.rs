@@ -15,8 +15,8 @@ use starbreaker_shadergraph::tidy::surface::CHROMA_ZERO;
 use super::passes_fixture::{Fixture, PREFERRED, sub, table};
 use super::*;
 
-/// The refusal of the input that has no value, as before WOR-4304.
-const REFUSED: &str = "not supported: input without a value: Missing.x";
+/// The refusal of the input that has no rule, as before WOR-4304.
+const REFUSED: &str = "not supported: input without a rule: Missing.x";
 
 /// A pixel shader under construction: float constants, uniforms by name.
 struct Shader {
