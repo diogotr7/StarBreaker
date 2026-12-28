@@ -630,12 +630,19 @@ longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
 WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
+An object of a character (body, clothes, items) gets at most 0.5 % of the thinnest side of its mesh, times the
+scale of the object, and at most 0.5 mm (WOR-4073). The add-on puts the same limit on each item that it links, so
+an outfit change gives the lift of a fresh export. The mesh file itself keeps 5 mm. (`decal_lift.rs`)
+
 **Other paints** (WOR-4027, additive): the group has the decals of the ship's own paint. Where another paint has other
 decals on the mesh, or gives them another weight, the mesh has one more group for each different set,
 `starbreaker_decal_offset_<n>`, `n` from 1. An object that is the same in the paint does not have the group.
 `starbreaker_paint_lifts` in the [paint table](#paint-table) says which group each paint uses. An object with a decal only in
-another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object leaves the
-modifier as in the own paint. (`paint_lifts.rs`)
+another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object turns the
+modifier off, as in an export with that paint. (`paint_lifts.rs`)
+
+A face goes up when its own slot is a decal. The slot counts, not its name: a `.mtl` can have more than one slot with
+the same name (WOR-4135).
 
 ### Engine glow on the package root of `scene.blend`
 
@@ -1295,7 +1302,8 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   material path, the ordered authored slots, hidden-face policy, and
   decal and host-cut inputs, with the palette decal textures of the ship where
   the split reads them (WOR-3692), and with the lift rules of the other paints where one
-  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A library for an interior placement also has
+  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A decal slot that shares its name
+  with another slot also changes the ID, because the lift goes by slot number (WOR-4135). A library for an interior placement also has
   its own identity because its mesh is written in a different space.
   Consume the exact `mesh_asset` in the scene manifest. CHF character
   outfit paths follow the separate character catalogue contract. Run a

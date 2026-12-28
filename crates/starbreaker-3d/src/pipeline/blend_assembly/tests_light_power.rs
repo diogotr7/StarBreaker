@@ -102,6 +102,36 @@ fn window_uses_the_engine_bulb_radius() {
 }
 
 #[test]
+fn wide_light_has_the_engines_largest_half_angle() {
+    // The engine's light node stores `min(FOV / 2, 87.5)` degrees, for each light type, and
+    // takes the bulb radius, the projector matrix and the Planar cone from it (WOR-4185).
+    let widest = 87.5_f32.to_radians();
+    for outer in [88.0, 90.0, 120.0] {
+        let out = extract(vec![
+            light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot",
+                "attenuation_tweak": 0.01, "bulb_radius_m": 0.1, "radius": 30.0, "radius_m": 30.0,
+                "inner_angle": outer * 0.8, "outer_angle": outer})),
+            light(serde_json::json!({"name": "panel", "light_type": "Planar", "semantic_light_kind": "area",
+                "plane_width_m": 1.5, "plane_height_m": 0.25, "outer_angle": outer})),
+        ]);
+        let (spot, panel) = (&out[0], &out[1]);
+        let Some(LightDistance::Punctual(window)) = spot.window else { panic!("{outer}: no window") };
+        assert!((window.bulb_radius_m - 0.1 / widest.tan()).abs() < 1e-7, "{outer}: {}", window.bulb_radius_m);
+        for d in [3.0, 20.0, 27.0, 31.0] {
+            let blender = spot.energy_watts * window.strength(d) / (4.0 * PI * PI * d * d);
+            let engine = engine_light(0.5, 0.1 / widest.tan(), 0.01, 30.0, d);
+            assert!((blender - engine).abs() <= 1e-4 * engine, "{outer} d={d}: {blender} for {engine}");
+        }
+        assert_eq!(window.strength(30.0), 0.0, "{outer}: no light from the light radius on");
+        // The gobo lookup divides by tan(spot_size / 2), so it needs the same angle.
+        assert!((spot.spot_size - 2.0 * widest).abs() < 1e-6, "{outer}: {}", spot.spot_size);
+        assert!((spot.spot_blend - 0.2).abs() < 1e-6, "{outer}: {}", spot.spot_blend);
+        let Some(LightDistance::Planar(PlanarWindow { cone: Some(cone), .. })) = panel.window else { panic!("{outer}: no cone") };
+        assert!((cone.cos_outer - widest.cos()).abs() < 1e-7, "{outer}: {}", cone.cos_outer);
+    }
+}
+
+#[test]
 fn ambient_light_is_left_out() {
     // An engine Ambient light adds no light of its own: it scales the ambient
     // (probe) term inside its radius (`TiledLight_LightCallback_Forward`,
@@ -433,11 +463,11 @@ fn lamp_gives_the_engine_light_for_every_attenuation_tweak() {
 
 #[test]
 fn lamp_without_a_window_and_without_a_falloff_has_a_finite_power() {
-    // No light radius or no usable projector angle: no window, and no far field at `t = 0`.
+    // No light radius or no projector angle: no window, and no far field at `t = 0`.
     let out = extract(vec![
         light(serde_json::json!({"name": "no_radius", "attenuation_tweak": 0.0, "radius": 0.0, "radius_m": 0.0})),
-        light(serde_json::json!({"name": "wide", "light_type": "Projector", "semantic_light_kind": "spot",
-            "attenuation_tweak": 0.0, "inner_angle": 72.0, "outer_angle": 90.0})),
+        light(serde_json::json!({"name": "no_angle", "light_type": "Projector", "semantic_light_kind": "spot",
+            "attenuation_tweak": 0.0})),
     ]);
     for lamp in &out {
         assert_eq!(lamp.window, None);

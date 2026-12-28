@@ -82,7 +82,7 @@ fn scene(own: Submaterials, red: Submaterials) -> Vec<u8> {
         blend_path: format!("//../../{HULL}"), ..instance(linked.material_slots)
     };
     create_scene_blend_and_materials(
-        "Seat", "Seat", &[hull], &[], &HashMap::new(), &HashSet::new(), &lifts, &splits, &HashSet::new(), LARGE_HULL_DECAL_LIFT, None,
+        "Seat", "Seat", &[hull], &[], &HashMap::new(), &HashSet::new(), &lifts, &splits, &HashSet::new(), &DecalLifts::of_hull(LARGE_HULL_DECAL_LIFT), None,
         Some(&package_files::PackageFiles::new(&files, None, None, None)),
     )
     .unwrap()
@@ -237,7 +237,7 @@ fn a_split_in_which_two_decal_groups_are_equal_names_the_own_group() {
     splits.make_meshes(&[BlendAssetJob { blend_path: HULL.into(), mesh_name: "Hull".into(), blend_key: KEY.into() }], &[]).unwrap();
 
     let decals = identify_meshes_with_decals(&[(KEY.to_string(), super::paint_lifts::decal_sources(&own))]).unwrap().remove(0);
-    let mut groups = HashMap::from([(KEY.to_string(), super::paint_lifts::decal_vertex_groups(&meshes[KEY], &meshes[KEY].mesh, &Some(own), &decals).unwrap())]);
+    let mut groups = HashMap::from([(KEY.to_string(), super::paint_lifts::decal_vertex_groups(&meshes[KEY], &Some(own), &decals).unwrap())]);
     lifts.add_to(&mut groups);
     let bytes = mesh_asset_blend("Hull", &meshes[KEY], groups.get(KEY), &[]).unwrap();
     let linked = mesh_object_refs_from_blend_bytes(&bytes).remove(0);

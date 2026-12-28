@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_p4k::MappedP4k;
 
 use super::{material_source_path, DecomposedInput, mesh_asset_relative_path, normalize_source_path};
-use crate::mtl::MtlFile;
+use crate::mtl::{MtlFile, SubMaterial};
 use crate::pipeline::{ExportFormat, ExportOptions};
 use crate::pipeline::blend_assembly::paint_lifts::{rules_by_asset, PaintRules};
 use crate::pipeline::blend_assembly::{decal_host::HOST_CUT_VALUE, identify_decal_material_flags};
@@ -128,9 +128,24 @@ pub(crate) fn suffix(
     if let Some(rules) = paint_rules {
         key.extend(serde_json::to_vec(&(PAINT_GROUPS_VALUE, rules)).expect("strings, booleans and a number"));
     }
+    // A file from before the lift went by slot number can lift the wrong slot of a name (WOR-4135).
+    if materials.is_some_and(|materials| decal_shares_its_name(&materials.materials)) {
+        key.extend(b"decals by slot number");
+    }
     let digest = Sha256::digest(key);
     let short_digest = crate::export_stamp::hex(&digest[..crate::NATIVE_LAYOUT_DIGITS / 2]);
     format!("{}{short_digest}", crate::NATIVE_LAYOUT_MARKER)
+}
+
+/// Whether a decal slot has the same name as another slot.
+fn decal_shares_its_name(materials: &[SubMaterial]) -> bool {
+    let mut slots: HashMap<&str, (usize, bool)> = HashMap::new();
+    for sub in materials {
+        let (count, has_decal) = slots.entry(&sub.name).or_default();
+        *count += 1;
+        *has_decal |= identify_decal_material_flags(&sub.shader, &sub.string_gen_mask, &[]).0;
+    }
+    slots.values().any(|&(count, has_decal)| count > 1 && has_decal)
 }
 
 fn asset_path(base: &str, suffix: &str) -> String {
@@ -153,5 +168,16 @@ mod tests {
         assert_eq!(name(Some(&["a.tif"])), name(Some(&["a.tif"])));
         let names = [None, Some(&[][..]), Some(&["a.tif"][..]), Some(&["b.tif"][..])].map(name);
         assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), 4);
+    }
+
+    #[test]
+    fn only_a_decal_slot_that_shares_its_name_needs_another_file() {
+        let shares = |slots: &[(&str, &str)]| {
+            let slots: String = slots.iter().map(|(name, shader)| format!(r#"<Material Name="{name}" Shader="{shader}"/>"#)).collect();
+            let xml = format!("<Material><SubMaterials>{slots}</SubMaterials></Material>");
+            decal_shares_its_name(&crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap().materials)
+        };
+        assert!(shares(&[("--", "MeshDecal"), ("hull", "HardSurface"), ("--", "NoDraw")]));
+        assert!(!shares(&[("--", "NoDraw"), ("decal", "MeshDecal"), ("--", "NoDraw")]));
     }
 }
