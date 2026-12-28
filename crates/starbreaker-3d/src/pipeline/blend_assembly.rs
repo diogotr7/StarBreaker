@@ -125,11 +125,14 @@ impl MeshDataEntry {
     fn timed(name: &str, mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
         let start = Instant::now();
         let entry = Self::new(mesh, materials, nmc, space);
-        let elapsed = start.elapsed();
+        Self::log_cut_time(name, start.elapsed());
+        entry
+    }
+
+    fn log_cut_time(name: &str, elapsed: Duration) {
         if elapsed > SLOW_MESH {
             log_phase(format_args!("MeshDataEntry::new: {name:?} {:.3}s", elapsed.as_secs_f64()));
         }
-        entry
     }
 }
 
@@ -1116,12 +1119,9 @@ pub fn write_decomposed_export_blend(
     // Phase 1: Extract mesh data from input children BEFORE calling write_decomposed_export.
     // Key by the exact final .blend mesh asset path; loose entity-name matching is not
     // stable enough for similarly named ship parts.
-    let mut mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
-    let mut child_mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     let mut decal_alpha = decal_paint::DecalAlphaCache::new();
     // The meshes from before the cuts, of the objects with other materials in another paint.
     let repainted = paint_splits::repainted(&input);
-    let mut uncut_meshes: HashMap<String, Mesh> = HashMap::new();
 
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn = crate::paint_drawn::PaintDrawnIds::of_input(&input);
@@ -1134,63 +1134,37 @@ pub fn write_decomposed_export_blend(
     let root_mesh_asset = mesh_naming.path(
         &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
     );
-    let root_material_view = crate::decomposed::build_decomposed_material_view(
-        &input.root_mesh,
-        input.root_materials.as_ref(),
-        input.root_nmc.as_ref(),
-        opts.include_nodraw,
-        opts.include_shields,
-        paint_drawn.for_materials(input.root_materials.as_ref()),
-    );
-    let mut materials = root_material_view.glb_materials.or(root_material_view.sidecar_materials);
-    let pictures = palette_art.for_materials(input.root_materials.as_ref());
-    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials, pictures);
-    if repainted.contains(&paint_table::HULL) {
-        uncut_meshes.insert(root_mesh_asset.to_ascii_lowercase(), root_material_view.mesh.clone());
-    }
-    mesh_data_map.insert(
-        root_mesh_asset.to_ascii_lowercase(),
-        MeshDataEntry::timed(
-            &root_mesh_asset,
-            root_material_view.mesh,
-            materials,
-            root_material_view.glb_nmc,
-            AssetSpace::Entity,
-        ),
-    );
-    
-    let mut child_mesh_assets = Vec::with_capacity(input.children.len());
-    for (child, place) in input.children.iter().zip(0..) {
-        let mesh_asset = mesh_naming.path(
+    let child_paths: Vec<_> = input.children.iter().map(|child| {
+        mesh_naming.path(
             &child.geometry_path, &child.entity_name, &child.material_path, child.materials.as_ref(), false,
+        )
+    }).collect();
+    let mesh_cuts::ShipMeshes {
+        meshes: mut mesh_data_map,
+        child_meshes: child_mesh_data_map,
+        uncut: uncut_meshes,
+        child_assets: child_mesh_assets,
+    } = mesh_cuts::collect_ship_meshes(&root_mesh_asset, &child_paths, &repainted, |place| {
+        let (mesh, source, nmc) = if place == paint_table::HULL {
+            (&input.root_mesh, input.root_materials.as_ref(), input.root_nmc.as_ref())
+        } else {
+            let child = &input.children[place as usize];
+            (&child.mesh, child.materials.as_ref(), child.nmc.as_ref())
+        };
+        let view = crate::decomposed::build_decomposed_material_view(
+            mesh, source, nmc, opts.include_nodraw, opts.include_shields,
+            paint_drawn.for_materials(source),
         );
-        let child_material_view = crate::decomposed::build_decomposed_material_view(
-            &child.mesh,
-            child.materials.as_ref(),
-            child.nmc.as_ref(),
-            opts.include_nodraw,
-            opts.include_shields,
-            paint_drawn.for_materials(child.materials.as_ref()),
-        );
-        let mut materials = child_material_view.glb_materials.or(child_material_view.sidecar_materials);
-        let pictures = palette_art.for_materials(child.materials.as_ref());
-        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials, pictures);
-        if repainted.contains(&place) {
-            uncut_meshes.insert(mesh_asset.to_ascii_lowercase(), child_material_view.mesh.clone());
-        }
-        let entry = MeshDataEntry::timed(
-            &mesh_asset,
-            child_material_view.mesh,
+        let mut materials = view.glb_materials.or(view.sidecar_materials);
+        let pictures = palette_art.for_materials(source);
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &view.mesh, &mut materials, pictures);
+        mesh_cuts::MeshToCut {
+            mesh: view.mesh,
             materials,
-            child_material_view.glb_nmc,
-            AssetSpace::Entity,
-        );
-        
-        let mesh_key = mesh_asset.to_ascii_lowercase();
-        child_mesh_assets.push(mesh_key.clone());
-        child_mesh_data_map.insert(mesh_key.clone(), entry.clone());
-        mesh_data_map.insert(mesh_key, entry);
-    }
+            nmc: view.glb_nmc,
+            space: AssetSpace::Entity,
+        }
+    });
     let hull_mesh_asset = root_mesh_asset.to_ascii_lowercase();
     let worn = paint_lifts::worn(&input, &hull_mesh_asset, &child_mesh_assets);
     let mut paint_lifts = paint_lifts::PaintLifts::find(&mesh_data_map, &worn);
@@ -5778,6 +5752,7 @@ mod part_tree;
 mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;
+mod mesh_cuts;
 mod decal_host_cut_path;
 mod decal_host_light;
 mod decal_host_lookup;

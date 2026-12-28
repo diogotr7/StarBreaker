@@ -25,6 +25,7 @@ use starbreaker_blend::IdPropValue;
 use super::decal_host::{submaterial_role, SlotRole, HOST_SLOTS_PROPERTY};
 use super::decal_paint::{is_cover, is_light};
 use super::lamp_lift::{layer, Layer};
+use super::mesh_cuts::{cut_batch, CutJob, MeshToCut, CUT_BATCH_SIZE};
 use super::paint_lifts::{in_paint, PaintLifts, Worn};
 use super::paint_table::HULL;
 use super::{mesh_asset_blend, BlendAssetJob, LinkedMeshInstance, MeshDataEntry, VertexGroup, DECAL_OFFSET_GROUP_NAME};
@@ -90,6 +91,13 @@ struct Split {
     groups: Vec<VertexGroup>,
 }
 
+/// Rules seen for one asset. Reserve numbers as rules are found, even while
+/// the corresponding cuts are waiting to run.
+struct KnownSplits {
+    rules: Vec<(Vec<Option<SplitRule>>, Option<usize>)>,
+    next_number: usize,
+}
+
 /// The splits of the other paints, and who uses them. The default is that of an export with one paint.
 #[derive(Default)]
 pub(super) struct PaintSplits {
@@ -110,36 +118,54 @@ impl PaintSplits {
     ) -> Self {
         let start = Instant::now();
         let mut found = Self::default();
-        // Asset -> the rules of each paint so far, and the place of its split.
-        let mut done: HashMap<&str, Vec<(Vec<Option<SplitRule>>, Option<usize>)>> = HashMap::new();
+        let mut done: HashMap<&str, KnownSplits> = HashMap::new();
+        let mut batch = Vec::new();
         for Worn { asset, place, paint, materials } in worn {
             let Some((mesh, entry)) = uncut.get(*asset).zip(meshes.get(*asset)) else { continue };
             let Some(own) = &entry.materials else { continue };
             let mut painted = Some(in_paint(mesh, own, materials));
             load_alpha(mesh, &mut painted, materials);
             let rules = painted.as_ref().map(|painted| SplitRule::all(mesh, painted)).unwrap_or_default();
-            let known = done.entry(*asset).or_insert_with(|| vec![(SplitRule::all(mesh, own), None)]);
-            let number = match known.iter().find(|(other, _)| *other == rules) {
+            let known = done.entry(*asset).or_insert_with(|| KnownSplits {
+                rules: vec![(SplitRule::all(mesh, own), None)],
+                next_number: 0,
+            });
+            let number = match known.rules.iter().find(|(other, _)| *other == rules) {
                 Some((_, number)) => *number,
                 None => {
-                    let number = (changes_faces(&rules) || changes_faces(&known[0].0)).then(|| {
-                        let entry = MeshDataEntry::timed(asset, mesh.clone(), painted, entry.nmc.clone(), entry.space);
-                        let groups = lifts.groups_on(asset, &entry, own);
-                        let splits = found.splits.entry(asset.to_string()).or_default();
-                        splits.push(Arc::new(Split { entry, groups }));
-                        splits.len() - 1
+                    let number = (changes_faces(&rules) || changes_faces(&known.rules[0].0)).then(|| {
+                        let number = known.next_number;
+                        known.next_number += 1;
+                        batch.push((*asset, own, MeshToCut {
+                            mesh: mesh.clone(),
+                            materials: painted,
+                            nmc: entry.nmc.clone(),
+                            space: entry.space,
+                        }));
+                        number
                     });
-                    known.push((rules, number));
+                    known.rules.push((rules, number));
                     number
                 }
             };
             found.numbers.extend(number.map(|number| ((*place, paint.to_string()), number)));
+            if batch.len() == CUT_BATCH_SIZE {
+                found.insert_cuts(std::mem::take(&mut batch), lifts);
+            }
         }
+        found.insert_cuts(batch, lifts);
         log::info!(
             "[blend] {} meshes are split again for other paints, {} splits, {:.2} s",
             found.splits.len(), found.splits.values().map(Vec::len).sum::<usize>(), start.elapsed().as_secs_f32(),
         );
         found
+    }
+
+    fn insert_cuts(&mut self, batch: Vec<CutJob<'_, &MtlFile>>, lifts: &PaintLifts) {
+        for (asset, own, entry) in cut_batch(batch) {
+            let groups = lifts.groups_on(asset, &entry, own);
+            self.splits.entry(asset.to_string()).or_default().push(Arc::new(Split { entry, groups }));
+        }
     }
 
     /// `copy` is one more file of the mesh asset.
@@ -320,5 +346,57 @@ impl Starts {
         });
         self.made.insert(split, start.clone());
         Ok(start)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::blend_assembly::{
+        decal_paint::DecalAlpha,
+        tests_decal_host::{mtl, scene, POM},
+        AssetSpace,
+    };
+
+    #[test]
+    fn paint_splits_keep_first_seen_numbers_across_batches() {
+        let asset = "test.blend";
+        let mesh = scene();
+        let own = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", "")]).unwrap();
+        let paints: Vec<_> = (0..=CUT_BATCH_SIZE).map(|_| {
+            let mut paint = own.clone();
+            paint.materials[1].decal_alpha = Some(Arc::new(DecalAlpha::new(1, 1, vec![255])));
+            paint
+        }).collect();
+        let mut worn = Vec::new();
+        for (place, materials) in (0..).zip(&paints) {
+            worn.push(Worn { asset, place, paint: "new", materials });
+            if place == 0 {
+                worn.push(Worn { asset, place, paint: "reuse_pending", materials });
+            }
+        }
+        worn.push(Worn { asset, place: 0, paint: "reuse_finished", materials: &paints[0] });
+        let meshes = HashMap::from([(
+            asset.to_string(),
+            MeshDataEntry::new(mesh.clone(), Some(own), None, AssetSpace::Entity),
+        )]);
+        let uncut = HashMap::from([(asset.to_string(), mesh)]);
+        let mut loaded = Vec::new();
+        let found = PaintSplits::find(&uncut, &meshes, &worn, &PaintLifts::default(), |_, _, paint| {
+            loaded.push(std::ptr::from_ref(paint));
+        });
+
+        assert_eq!(loaded, worn.iter().map(|wear| std::ptr::from_ref(wear.materials)).collect::<Vec<_>>());
+        assert_eq!(found.splits[asset].len(), paints.len());
+        for (number, paint) in paints.iter().enumerate() {
+            assert_eq!(found.numbers[&(number as i32, "new".into())], number);
+            let split = found.splits[asset][number].entry.materials.as_ref().unwrap();
+            assert!(Arc::ptr_eq(
+                split.materials[1].decal_alpha.as_ref().unwrap(),
+                paint.materials[1].decal_alpha.as_ref().unwrap(),
+            ));
+        }
+        assert_eq!(found.numbers[&(0, "reuse_pending".into())], 0);
+        assert_eq!(found.numbers[&(0, "reuse_finished".into())], 0);
     }
 }
