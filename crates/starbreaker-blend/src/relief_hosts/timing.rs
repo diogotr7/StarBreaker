@@ -53,6 +53,9 @@ pub struct CutTiming {
     pub first_query: Duration,
     /// Cuts and their follow-up border queries, with nested object jobs excluded.
     pub worker_cut: Duration,
+    /// Objects with a face to cut, and those of them whose first round is from the run before.
+    pub objects: usize,
+    pub reused: usize,
 }
 
 #[cfg(test)]

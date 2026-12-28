@@ -394,14 +394,14 @@ fn log_counts(
     log::info!(
         "[blend] relief over other objects: {} cuts, {} faces over others, {} hidden, {} clear, {} bound; {objects} objects, {:.1} s; \
          prepare={:.3}s trees={:.3}s first_border_query_worker_sum={:.3}s cut_worker_sum={:.3}s \
-         cut_parallel_wall={:.3}s cut_reconcile_wall={:.3}s \
+         cut_parallel_wall={:.3}s cut_reconcile_wall={:.3}s cut_objects={} cut_objects_reused={} \
          post_cut_rays={:.3}s bind={:.3}s whole_reused={whole_reused} cut_reused={cut_reused} changed_objects={changes}",
         answer.rounds.iter().map(|round| round.cuts).sum::<usize>(),
         sum(|object| object.over.len()), sum(|object| object.hidden.len()), sum(|object| object.clear.len()), sum(|object| object.bound),
         start.elapsed().as_secs_f64(),
         (prepare + timing.prepare).as_secs_f64(), timing.trees.as_secs_f64(),
         timing.cut.first_query.as_secs_f64(), timing.cut.worker_cut.as_secs_f64(),
-        timing.cut.parallel.as_secs_f64(), timing.cut.reconcile.as_secs_f64(),
+        timing.cut.parallel.as_secs_f64(), timing.cut.reconcile.as_secs_f64(), timing.cut.objects, timing.cut.reused,
         timing.rays.as_secs_f64(), timing.bind.as_secs_f64(),
     );
 }
