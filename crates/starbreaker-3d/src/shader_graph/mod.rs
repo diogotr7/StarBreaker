@@ -85,6 +85,8 @@ mod source1_alpha_tests;
 mod hair_tests;
 #[cfg(test)]
 mod stencil_tests;
+#[cfg(test)]
+mod unproven_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -107,7 +109,7 @@ use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_mo
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant};
 use starbreaker_shadergraph::vertex::Assumption;
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate, translate_lit};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate_pixel, unproven};
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
@@ -356,9 +358,14 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
         if let (Some((rule, mesh)), Some(blend)) = (lit, blend) {
             let light = LightRule { sources: rule.light.clone() };
-            let mut t = translate_lit(&module, &light).map_err(|e| e.to_string())?;
+            let mut t = translate_pixel(&module, Some(&light)).map_err(|e| e.to_string())?;
             let first = target(&t, 0)?.to_vec();
             let colour = [first[0], first[1], first[2]];
+            // The cut picks the roles by what the lighting reads, and leaves
+            // the light out: both could hide a loop that is not proven.
+            if let Some(refused) = unproven::refusal(&t.graph, &cut::cone(&t.graph, &t.witness, &colour)) {
+                return Err(refused.to_string());
+            }
             let opacity = forward_opacity(&t, blend)?;
             let mask = cut::lit_mask(&t.graph, &light);
             // An opacity that the blend does not use is not drawn (`drawn`).
@@ -382,7 +389,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
             roots.push(t.discard);
             return Ok(Translated { graph: t.graph, roots, lit, hair });
         }
-        let mut t = translate(&module).map_err(|e| e.to_string())?;
+        let mut t = translate_pixel(&module, None).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         if let Some(blend) = blend {
             let roots = forward_roots(&mut t, blend)?;
@@ -575,9 +582,9 @@ impl Shared {
         texture_sizes: BTreeMap<String, (u32, u32)>,
         texture_averages: BTreeMap<String, Option<f32>>,
     ) -> Result<(Variant, MeshBinding), String> {
-        let translated = prepared.translated.as_ref().as_ref().map_err(|e| {
-            missing_data::runtime_loop(e, &self.tables[table].runtime_values).unwrap_or_else(|| e.clone())
-        })?;
+        let runtime_loop =
+            |e: String| missing_data::runtime_loop(&e, &self.tables[table].runtime_values).unwrap_or(e);
+        let translated = prepared.translated.as_ref().as_ref().map_err(|e| runtime_loop(e.clone()))?;
         let mut values = self.values(source, table, sub, has_palette);
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
@@ -627,7 +634,7 @@ impl Shared {
         if let Some(leaf) = per_triangle::reads(&translated.graph, &drawn.roots, &binding, &runtime_leaves) {
             return Err(format!("{}{leaf} ({})", missing_data::RUNTIME_VALUE, runtime[&leaf]));
         }
-        let variant = drawn.variant(&translated.graph, &binding).map_err(|e| e.to_string())?;
+        let variant = drawn.variant(&translated.graph, &binding).map_err(|e| runtime_loop(e.to_string()))?;
         // The exporter writes the mesh steps only for a material that the
         // table's rule names (`Table::mesh_steps`): any other graph that
         // reads them would read nothing.
