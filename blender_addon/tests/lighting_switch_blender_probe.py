@@ -14,6 +14,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bpy
 from mathutils import Matrix, Vector
@@ -27,6 +28,7 @@ from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import game_match_table, package_passes  # noqa: E402
 from starbreaker_addon.runtime.importer.environment_probes import probe_frame  # noqa: E402
 from starbreaker_addon.runtime.material_handoff import MODE_STEPS  # noqa: E402
+from starbreaker_addon.runtime.paint_table import own_objects  # noqa: E402
 
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 SOURCE = FOLDER / "export/Packages/ship/scene.blend"
@@ -56,7 +58,7 @@ def fog(name: str, x: float) -> dict:
 
 
 def objects(root, prop: str) -> dict:
-    return {obj[prop]: obj for obj in root.children_recursive if obj.get(prop)}
+    return {obj[prop]: obj for obj in own_objects(root) if obj.get(prop)}
 
 
 def shown(root, prop: str) -> dict:
@@ -75,7 +77,7 @@ def look(root) -> dict:
         for key, obj in objects(root, prop).items():
             material = obj.material_slots[0].material
             rows[key] = (plain(obj.name), material.name, ship.digest(material), obj.get(LIT), len(obj.data.vertices))
-    rows["others"] = {plain(obj.name): (obj.visible_diffuse, obj.visible_glossy) for obj in root.children_recursive
+    rows["others"] = {plain(obj.name): (obj.visible_diffuse, obj.visible_glossy) for obj in own_objects(root)
                       if not obj.get(PROBE_ID)}
     rows["reports"] = [plain(root.get(name)) for name in (PROBE_REPORT, FOG_REPORT)]
     return rows
@@ -101,6 +103,16 @@ def duplicate(root):
     bpy.ops.object.duplicate()
     bpy.context.view_layer.update()
     return bpy.context.view_layer.objects.active
+
+
+def link_duplicates_as_the_timer() -> list[str]:
+    """Blender in the background runs no timer. The lines that the user gets."""
+    assert bpy.app.timers.is_registered(ui._duplicates_timer)
+    bpy.app.timers.unregister(ui._duplicates_timer)
+    with mock.patch.object(ui.old_export_ui, "show_lines") as show:
+        ui._duplicates_timer()
+    bpy.context.view_layer.update()
+    return [line for call in show.call_args_list for line in call.args[0]]
 
 
 def switch(mode: str) -> None:
@@ -244,7 +256,7 @@ class SwitchTests(unittest.TestCase):
         for key, place in places(root).items():
             for made, wanted in zip(place, self.built["places"][key]):
                 self.assertLess((made - wanted).length, 1e-4, key)
-        own = {obj for obj in root.children_recursive if obj.type == "MESH" and not obj.get(PROBE_ID)}
+        own = {obj for obj in own_objects(root) if obj.type == "MESH" and not obj.get(PROBE_ID)}
         self.assertEqual(lit_objects(root), {"0:id-near": own, "0:id-far": own})
 
     def test_a_ship_in_another_place_has_the_same_light(self) -> None:
@@ -273,15 +285,48 @@ class SwitchTests(unittest.TestCase):
                 copy.matrix_world = MOVES["moved and turned"] @ copy.matrix_world
                 bpy.context.view_layer.update()
                 if mode_first:
-                    # Blender in the background runs no timer.
-                    self.assertTrue(bpy.app.timers.is_registered(ui._duplicates_timer))
-                    bpy.app.timers.unregister(ui._duplicates_timer)
-                    ui._duplicates_timer()
-                    self.assertEqual(package_passes.link_duplicates(bpy.context), [])
+                    self.assertEqual(link_duplicates_as_the_timer(), [])
+                    self.assertFalse(package_passes.link_duplicates(bpy.context))
                 else:
                     switch(GAME_MATCH)
                 for root in (self.root, copy):
                     self.check_light_of_the_probes(root)
+
+    def test_a_ship_parented_under_another_ship_keeps_its_own_light(self) -> None:
+        # In the same place, so the boxes of each ship reach the meshes of the other one. The passes run by name.
+        for copy_is_below in (True, False):
+            with self.subTest(copy_is_below=copy_is_below):
+                self.open(SOURCE)
+                switch(GAME_MATCH)
+                copy = duplicate(self.root)
+                carrier, below = (self.root, copy) if copy_is_below else (copy, self.root)
+                room = next(obj for obj in own_objects(carrier) if obj.type == "EMPTY" and obj.name.startswith("interior_"))
+                place = below.matrix_world.copy()
+                below.parent = room
+                below.matrix_world = place
+                bpy.context.view_layer.update()
+                self.assertEqual(link_duplicates_as_the_timer(), [])
+                for step in ("duplicate", "switch"):
+                    with self.subTest(step=step):
+                        self.assertFalse(package_passes.link_duplicates(bpy.context))
+                        for root in (self.root, copy):
+                            self.check_light_of_the_probes(root)
+                    switch(REALISTIC)
+                    for root in (self.root, copy):
+                        self.assertEqual(look(root), self.built[REALISTIC])
+                    switch(GAME_MATCH)
+
+    def test_a_duplicate_that_fails_does_not_stop_the_others(self) -> None:
+        switch(GAME_MATCH)
+        copies = [duplicate(self.root), duplicate(self.root)]
+        copies[0]["starbreaker_scene_path"] = str(FOLDER / "gone.json")
+        lines = link_duplicates_as_the_timer()
+        self.assertEqual([line.split(":")[0] for line in lines], [copies[0].name])
+        for root in (self.root, copies[1]):
+            self.check_light_of_the_probes(root)
+        # It does not light the rooms of the first ship, and the next object that comes in gives no second message.
+        self.assertEqual([box.light_linking.receiver_collection for box in objects(copies[0], PROBE_ID).values()], [None, None])
+        self.assertFalse(package_passes.link_duplicates(bpy.context))
 
     def test_a_room_that_left_the_ship_takes_the_light_until_it_is_back(self) -> None:
         def no_key() -> None:
