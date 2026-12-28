@@ -84,8 +84,8 @@ impl CanvasNameIndex {
 /// the JSON parse each run at most once per record per binding render. The owned
 /// `fetch_canvas_*` methods deep-clone on hit (the trait's owned-`Value` contract);
 /// [`CanvasFetcher::fetch_canvas_by_path_shared`] returns the `Rc` directly, so
-/// tag resolution — which fetches the large `TagDatabase` thousands of times per
-/// heavy binding — pays only a refcount bump instead of a deep clone.
+/// tag resolution, which reads the large `TagDatabase` once per screen, pays only
+/// a refcount bump instead of a deep clone.
 pub(super) struct DatacoreCanvasFetcher<'a> {
     db: &'a Database<'a>,
     name_index: &'a CanvasNameIndex,
@@ -151,7 +151,7 @@ impl<'a> CanvasFetcher for DatacoreCanvasFetcher<'a> {
     fn fetch_canvas_by_path_shared(&self, path_or_name: &str) -> Result<Rc<serde_json::Value>, UiError> {
         // Mirror the trait default `fetch_canvas_by_path` resolution
         // (extract_record_name → name index) but return the cached `Rc` directly,
-        // so repeated `TagDatabase` fetches in tag resolution are a refcount bump.
+        // so the `TagDatabase` fetch in tag resolution is a refcount bump.
         let name = extract_record_name(path_or_name);
         let cig_guid = self.name_index.lookup(&name).ok_or_else(|| UiError::FetchFailed {
             guid: path_or_name.to_string(),
