@@ -22,6 +22,7 @@ pub mod parity;
 pub mod mtl;
 pub mod material_slots;
 mod mesh_cover;
+mod mesh_cut;
 pub mod mesh_dedup;
 pub mod decal_normals;
 pub mod reversed_faces;

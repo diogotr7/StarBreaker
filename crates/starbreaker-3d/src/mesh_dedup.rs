@@ -1,5 +1,5 @@
 //! Coincident duplicate triangles on opaque materials (WOR-2278, WOR-2305,
-//! WOR-3545, WOR-4314).
+//! WOR-3545, WOR-4314, WOR-4315).
 //!
 //! Some game meshes store a surface twice: a second copy of a submesh's
 //! triangles on its own vertices (the left hand of the male body `.skinm`, a
@@ -10,7 +10,9 @@
 //! denser, so the copy stays.
 //!
 //! - [`drop_opaque_coincident_triangles`]: the drop for a loaded mesh and its
-//!   resolved materials (`pipeline::entity_export::load_single_mesh`).
+//!   resolved materials, for a mesh that must keep its vertices.
+//! - [`cut_opaque_covered_triangles`]: the same drop, and the cut of the faces
+//!   covered in part (`pipeline::entity_export::load_single_mesh`).
 //! - [`drop_coincident_triangles`]: the drop with the comparison
 //!   ([`CopyRule`]) that a function gives for each submesh.
 //!
@@ -34,19 +36,23 @@
 //! Under [`CopyRule::SamePlace`] a face also goes when later faces of the
 //! submesh cover all of it, cut into triangles in another way (a patch across
 //! the diagonal of a plate; [`crate::mesh_cover`]). A face covered only in
-//! part stays. So do faces that can move apart: triangles whose corners or
-//! covers differ in skin influences, and meshes with morph targets.
+//! part loses that part: the triangles that are left take its place in the
+//! index buffer, on new vertices where they need them ([`crate::mesh_cut`]).
+//! Faces that can move apart stay: triangles whose corners or covers differ
+//! in skin influences, and meshes with morph targets.
 //!
 //! All values compare by their bits. The tangent frame is never compared (the
 //! copies of the male body's hand differ in tangent bits). A reversed-winding
-//! twin (a back face) is a different triangle and stays. Vertices are kept,
-//! so vertex indices still line up with the file's streams (the character rig
-//! reshapes by vertex index); submesh index ranges shift to the compacted
-//! index buffer.
+//! twin (a back face) is a different triangle and stays. The file's vertices
+//! are kept, in their order, and new ones follow them. The character rig
+//! reshapes by vertex index and needs the file's number of vertices, so a
+//! character part is dropped from but never cut. Submesh index ranges shift
+//! to the new index buffer.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::mesh_cover::{Triangle, covered_triangles};
+use crate::mesh_cover::{Cover, Triangle, covered_triangles};
+use crate::mesh_cut::{PartVertices, can_add_vertices};
 use crate::mtl::{MtlFile, SubMaterial};
 use crate::types::{Mesh, SubMesh};
 
@@ -62,22 +68,42 @@ pub enum CopyRule {
 /// resolved material ([`crate::material_slots`]) draws opaque. Without
 /// materials nothing is dropped. Returns the number of triangles dropped.
 pub fn drop_opaque_coincident_triangles(mesh: &mut Mesh, materials: Option<&MtlFile>) -> usize {
-    let Some(mtl) = materials else { return 0 };
-    drop_coincident_triangles(mesh, |s| {
-        let material: &SubMaterial = mtl.materials.get(s.material_id as usize)?;
-        match (material.draws_blended(), material.covers_every_pixel()) {
-            (true, _) => None,
-            (false, true) => Some(CopyRule::SamePlace),
-            (false, false) => Some(CopyRule::SameLook),
-        }
+    materials.map_or(0, |mtl| drop_coincident_triangles(mesh, |s| opaque_rule(mtl, s)))
+}
+
+/// [`drop_opaque_coincident_triangles`], and cut the faces that later faces
+/// cover only in part, which can add vertices (see the module docs). Returns
+/// the number of triangles dropped or cut.
+pub fn cut_opaque_covered_triangles(mesh: &mut Mesh, materials: Option<&MtlFile>) -> usize {
+    materials.map_or(0, |mtl| {
+        let cut = can_add_vertices(mesh);
+        drop_or_cut(mesh, |s| opaque_rule(mtl, s), cut)
     })
+}
+
+/// The rule for a submesh by its resolved material; `None` when it blends.
+fn opaque_rule(mtl: &MtlFile, submesh: &SubMesh) -> Option<CopyRule> {
+    let material: &SubMaterial = mtl.materials.get(submesh.material_id as usize)?;
+    match (material.draws_blended(), material.covers_every_pixel()) {
+        (true, _) => None,
+        (false, true) => Some(CopyRule::SamePlace),
+        (false, false) => Some(CopyRule::SameLook),
+    }
 }
 
 /// Drop each triangle that later triangles of its submesh repeat or cover, by
 /// the rule that `rule` gives for the submesh (`None`: keep all), shift the
 /// submesh index ranges, and return the number of triangles dropped.
 pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Option<CopyRule>) -> usize {
+    drop_or_cut(mesh, rule, false)
+}
+
+/// [`drop_coincident_triangles`]; with `cut`, also cut the triangles that are
+/// covered in part.
+fn drop_or_cut(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Option<CopyRule>, cut: bool) -> usize {
     let indices = &mesh.indices;
+    // What is left of a cut triangle, by its first index slot.
+    let mut parts: HashMap<usize, Vec<[[f64; 3]; 3]>> = HashMap::new();
     let mut dropped = vec![false; indices.len()];
     let mut count = 0;
     for wanted in [CopyRule::SamePlace, CopyRule::SameLook] {
@@ -109,8 +135,13 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Opt
                 .step_by(3)
                 .map(|at| if dropped[at] { None } else { triangle(mesh, motions, &indices[at..at + 3]) })
                 .collect();
-            for (t, _) in covered_triangles(&triangles).iter().enumerate().filter(|(_, covered)| **covered) {
+            for (t, cover) in covered_triangles(&triangles).into_iter().enumerate() {
                 let at = start + 3 * t;
+                match cover {
+                    Cover::All => {}
+                    Cover::Part(left) if cut => _ = parts.insert(at, left),
+                    Cover::Part(_) | Cover::Nothing => continue,
+                }
                 dropped[at..at + 3].fill(true);
                 count += 1;
             }
@@ -119,25 +150,28 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Opt
     if count == 0 {
         return 0;
     }
-    // removed_before[i]: dropped index slots before slot i.
-    let mut removed_before = Vec::with_capacity(dropped.len() + 1);
-    let mut removed = 0u32;
-    for &d in &dropped {
-        removed_before.push(removed);
-        removed += d as u32;
+    // moved[i]: where slot i starts in the new index buffer.
+    let mut moved = Vec::with_capacity(dropped.len() + 1);
+    let old = std::mem::take(&mut mesh.indices);
+    let mut new = Vec::with_capacity(old.len());
+    for (slot, &index) in old.iter().enumerate() {
+        moved.push(new.len() as u32);
+        if let Some(left) = parts.get(&slot) {
+            let mut vertices = PartVertices::new([index, old[slot + 1], old[slot + 2]]);
+            new.extend(left.iter().flatten().map(|&weights| vertices.at(mesh, weights)));
+        }
+        if !dropped[slot] {
+            new.push(index);
+        }
     }
-    removed_before.push(removed);
+    moved.push(new.len() as u32);
+    mesh.indices = new;
     for submesh in &mut mesh.submeshes {
         let start = (submesh.first_index as usize).min(dropped.len());
         let end = (start + submesh.num_indices as usize).min(dropped.len());
-        submesh.num_indices -= removed_before[end] - removed_before[start];
-        submesh.first_index -= removed_before[start];
+        submesh.first_index = moved[start];
+        submesh.num_indices = moved[end] - moved[start];
     }
-    let mut slot = 0;
-    mesh.indices.retain(|_| {
-        slot += 1;
-        !dropped[slot - 1]
-    });
     count
 }
 
@@ -401,6 +435,40 @@ mod tests {
         let mut on_top = patch_under_plate();
         on_top.indices = vec![4, 5, 6, 4, 6, 7, 0, 1, 3, 1, 2, 3, 4, 5, 6];
         assert_eq!(dropped(solid, on_top).0, 0);
+    }
+
+    /// WOR-4315: later faces over a part of a face take only that part away,
+    /// and what is left is on the face's own place in the index buffer. A
+    /// mesh that must keep its vertices keeps the face.
+    #[test]
+    fn solid_material_cuts_a_face_that_later_faces_cover_in_part() {
+        let xml = r#"<Material><SubMaterials><Material Name="m" Shader="HardSurface" Opacity="1"/><Material Name="n" Shader="HardSurface" Opacity="1"/></SubMaterials></Material>"#;
+        let mtl = crate::mtl::parse_mtl(&crate::test_xml::encode(xml)).unwrap();
+        // The plate first, the patch on it after.
+        let mut mesh = patch_under_plate();
+        mesh.indices = vec![4, 5, 6, 4, 6, 7, 0, 1, 3, 1, 2, 3, 4, 5, 6];
+        mesh.uvs = Some(mesh.positions.iter().map(|p| [p[0], p[1]]).collect());
+        assert_eq!(drop_opaque_coincident_triangles(&mut mesh.clone(), Some(&mtl)), 0);
+        assert_eq!(cut_opaque_covered_triangles(&mut mesh, Some(&mtl)), 2, "both halves of the plate");
+        let area = |mesh: &Mesh, submesh: &SubMesh| -> f32 {
+            let range = submesh.first_index as usize..(submesh.first_index + submesh.num_indices) as usize;
+            mesh.indices[range]
+                .chunks_exact(3)
+                .map(|t| {
+                    let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[t[i] as usize]);
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0
+                })
+                .sum()
+        };
+        assert!((area(&mesh, &mesh.submeshes[0]) - 1.0).abs() < 1e-4, "plate and patch cover the plate once");
+        let end = mesh.submeshes[0].num_indices as usize;
+        assert_eq!(mesh.indices[end - 6..], [0, 1, 3, 1, 2, 3, 4, 5, 6], "the patch stays after the plate");
+        assert_eq!((mesh.submeshes[1].first_index as usize, mesh.submeshes[1].num_indices), (end, 3));
+        assert!(mesh.positions.len() > 8 && can_add_vertices(&mesh));
+        for (p, uv) in mesh.positions.iter().zip(mesh.uvs.as_ref().unwrap()) {
+            assert!((p[0] - uv[0]).abs() < 1e-6 && (p[1] - uv[1]).abs() < 1e-6, "the picture does not move");
+        }
+        assert_eq!(cut_opaque_covered_triangles(&mut mesh, Some(&mtl)), 0, "nothing is left to cut");
     }
 
     /// Faces that can move apart both stay.

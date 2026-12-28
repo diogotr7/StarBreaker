@@ -300,6 +300,7 @@ fn load_geometry_parts(
         png_cache,
         use_model_bbox,
         &skeleton_bones,
+        true,
         |_, _| {},
     )?;
 
@@ -733,7 +734,7 @@ pub(crate) fn load_nmc_and_material(
 /// Broken decal texture coordinates of LOD0 come from LOD1
 /// ([`super::decal_lod_uvs`]).
 /// Coincident copies of opaque surfaces are dropped once the materials are
-/// resolved ([`crate::mesh_dedup`]).
+/// resolved, and faces covered in part are cut ([`crate::mesh_dedup`]).
 pub(crate) fn load_single_mesh(
     p4k: &MappedP4k,
     geometry_path: &str,
@@ -750,13 +751,14 @@ pub(crate) fn load_single_mesh(
     ),
     Error,
 > {
-    load_single_mesh_with(p4k, geometry_path, material_path, opts, png_cache, use_model_bbox, |_, _| {})
+    load_mesh_with_binding(p4k, geometry_path, material_path, opts, png_cache, use_model_bbox, &[], true, |_, _| {})
 }
 
 /// [`load_single_mesh`], with `before_drop` called on the mesh and the
 /// stream file's bytes (`.skinm` / `.cgfm`) before the coincident-copy drop
 /// shifts the submesh index ranges, while they still match the file's
-/// submesh descriptors (the character clothing zones).
+/// submesh descriptors (the character clothing zones). The mesh keeps the
+/// file's vertices, one for one: no face is cut.
 pub(crate) fn load_single_mesh_with(
     p4k: &MappedP4k,
     geometry_path: &str,
@@ -775,7 +777,7 @@ pub(crate) fn load_single_mesh_with(
     Error,
 > {
     load_mesh_with_binding(
-        p4k, geometry_path, material_path, opts, png_cache, use_model_bbox, &[], before_drop,
+        p4k, geometry_path, material_path, opts, png_cache, use_model_bbox, &[], false, before_drop,
     )
 }
 
@@ -788,6 +790,7 @@ fn load_mesh_with_binding(
     png_cache: &mut PngCache,
     use_model_bbox: bool,
     skeleton: &[crate::skeleton::Bone],
+    cut_covered: bool,
     before_drop: impl FnOnce(&mut crate::Mesh, &[u8]),
 ) -> Result<
     (
@@ -859,9 +862,14 @@ fn load_mesh_with_binding(
     if reversed > 0 {
         log::debug!("{geometry_path}: turned the corner order of {reversed} reversed solid faces");
     }
-    let dropped = crate::mesh_dedup::drop_opaque_coincident_triangles(&mut mesh, mtl_file.as_ref());
+    let drop = if cut_covered {
+        crate::mesh_dedup::cut_opaque_covered_triangles
+    } else {
+        crate::mesh_dedup::drop_opaque_coincident_triangles
+    };
+    let dropped = drop(&mut mesh, mtl_file.as_ref());
     if dropped > 0 {
-        log::debug!("{geometry_path}: dropped {dropped} coincident copy triangles on opaque materials");
+        log::debug!("{geometry_path}: dropped or cut {dropped} covered triangles on opaque materials");
     }
     let turned = crate::decal_normals::turn_backward_decal_normals(&mut mesh, mtl_file.as_ref());
     if turned > 0 {

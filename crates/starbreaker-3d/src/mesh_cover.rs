@@ -1,17 +1,16 @@
-//! Triangles that lie fully under later triangles in the same plane
-//! (WOR-4314).
+//! Triangles that lie under later triangles in the same plane, fully
+//! (WOR-4314) or in part (WOR-4315).
 //!
-//! [`covered_triangles`] marks each triangle whose whole area later triangles
-//! cover, however the two surfaces are cut into triangles: one later triangle
-//! or several together. The covering triangles lie in the plane of the
-//! covered one, look the same way and move with it ([`Triangle::motion`]).
-//! [`crate::mesh_dedup`] says why the later one is the one the game shows,
-//! and which materials this may run on.
+//! [`covered_triangles`] cuts the later triangles out of each triangle and
+//! gives what is left ([`Cover`]), however the two surfaces are cut into
+//! triangles: one later triangle or several together. The covering triangles
+//! lie in the plane of the covered one, look the same way and move with it
+//! ([`Triangle::motion`]). [`crate::mesh_dedup`] says why the later one is
+//! the one the game shows, and which materials this may run on.
 //!
-//! The test cuts the later triangles out of the earlier one; it is covered
-//! when nothing is left. "Same place" is within the rounding of the `f32`
-//! positions ([`rounding`]): faces further apart than that are two surfaces.
-//! A triangle that is covered only in part stays whole.
+//! "Same place" is within the rounding of the `f32` positions ([`rounding`]):
+//! faces further apart than that are two surfaces, and faces that share no
+//! more than an edge that wide do not cover each other.
 //!
 //! [`lies_on`] asks less: whether a face shares some area with a face under it
 //! in the same plane ([`crate::reversed_faces`]).
@@ -24,6 +23,17 @@ pub struct Triangle {
     pub corners: [[f32; 3]; 3],
     /// Triangles move together when they have the same value.
     pub motion: u32,
+}
+
+/// How much of a triangle later triangles cover.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cover {
+    Nothing,
+    All,
+    /// The triangles that are left, in the direction of the covered one. Each
+    /// corner is its three weights on the corners of the covered triangle; a
+    /// corner of that triangle itself has the weight 1 exactly.
+    Part(Vec<[[f64; 3]; 3]>),
 }
 
 type V3 = [f64; 3];
@@ -69,8 +79,9 @@ impl Prism {
         dot(sub(p, self.corners[edge]), self.outward[edge])
     }
 
-    fn contains(&self, p: V3, tolerance: f64) -> bool {
-        self.above_plane(p).abs() <= tolerance && (0..3).all(|e| self.outside_edge(e, p) <= tolerance)
+    /// Whether `p`, a point of this plane, is in the triangle.
+    fn contains_in_plane(&self, p: V3, tolerance: f64) -> bool {
+        (0..3).all(|e| self.outside_edge(e, p) <= tolerance)
     }
 
     /// Whether `other` lies in this plane and looks the same way.
@@ -78,30 +89,44 @@ impl Prism {
         dot(self.normal, other.normal) > 0.0 && other.corners.iter().all(|&p| self.above_plane(p).abs() <= tolerance)
     }
 
+    /// Whether every one of `points` is outside this triangle or on its rim.
+    fn only_touches(&self, points: &[V3], tolerance: f64) -> bool {
+        (0..3).any(|e| points.iter().all(|&p| self.outside_edge(e, p) >= -tolerance))
+    }
+
     /// Whether the two triangles of one plane share some area: no edge of
     /// either has the other one outside it.
     fn overlaps(&self, other: &Prism, tolerance: f64) -> bool {
-        let apart = |a: &Prism, b: &Prism| {
-            (0..3).any(|e| b.corners.iter().all(|&p| a.outside_edge(e, p) >= -tolerance))
-        };
-        !apart(self, other) && !apart(other, self)
+        !self.only_touches(&other.corners, tolerance) && !other.only_touches(&self.corners, tolerance)
     }
 
-    /// Append the parts of the convex polygon `piece` outside this triangle.
-    fn cut_out(&self, mut piece: Vec<V3>, tolerance: f64, rest: &mut Vec<Vec<V3>>) {
+    /// Append the parts of the convex polygon `piece` outside this triangle:
+    /// `piece` itself when the two do not overlap. Returns whether they do.
+    fn cut_out(&self, piece: Vec<V3>, tolerance: f64, rest: &mut Vec<Vec<V3>>) -> bool {
+        if piece.iter().all(|&p| self.contains_in_plane(p, tolerance)) {
+            return true;
+        }
+        if self.only_touches(&piece, tolerance) {
+            rest.push(piece);
+            return false;
+        }
+        let before = rest.len();
+        let mut left = piece.clone();
         for edge in 0..3 {
-            let distance: Vec<f64> = piece.iter().map(|&p| self.outside_edge(edge, p) - tolerance).collect();
+            let distance: Vec<f64> = left.iter().map(|&p| self.outside_edge(edge, p) - tolerance).collect();
             if distance.iter().all(|&d| d <= 0.0) {
                 continue;
             }
             if distance.iter().all(|&d| d >= 0.0) {
+                // Nothing of the piece is inside: take the cuts back.
+                rest.truncate(before);
                 rest.push(piece);
-                return;
+                return false;
             }
             let (mut outside, mut inside) = (Vec::new(), Vec::new());
-            for i in 0..piece.len() {
-                let j = (i + 1) % piece.len();
-                let (p, q, dp, dq) = (piece[i], piece[j], distance[i], distance[j]);
+            for i in 0..left.len() {
+                let j = (i + 1) % left.len();
+                let (p, q, dp, dq) = (left[i], left[j], distance[i], distance[j]);
                 if dp >= 0.0 {
                     outside.push(p);
                 }
@@ -116,8 +141,31 @@ impl Prism {
                 }
             }
             rest.push(outside);
-            piece = inside;
+            left = inside;
         }
+        true
+    }
+
+    /// The weights of `p`, a point of this triangle, on its corners.
+    fn weights(&self, p: V3) -> [f64; 3] {
+        if let Some(corner) = self.corners.iter().position(|&c| c == p) {
+            return [0, 1, 2].map(|i| f64::from(u8::from(i == corner)));
+        }
+        // The edge across from corner `i` starts at the next corner.
+        [1, 2, 0].map(|edge| self.outside_edge(edge, p) / self.outside_edge(edge, self.corners[(edge + 2) % 3]))
+    }
+
+    /// The convex polygons `pieces` of this triangle as triangles. Those no
+    /// higher than `tolerance` are rounding, not surface, and go.
+    fn fans(&self, pieces: &[Vec<V3>], tolerance: f64) -> Vec<[[f64; 3]; 3]> {
+        let high = |t: &[V3; 3]| {
+            let [a, b, c] = *t;
+            let twice_area = dot(cross(sub(b, a), sub(c, a)), self.normal);
+            let longest = [sub(b, a), sub(c, b), sub(a, c)].iter().map(|&e| dot(e, e).sqrt()).fold(0.0, f64::max);
+            twice_area > tolerance * longest
+        };
+        let fan = |piece: &Vec<V3>| -> Vec<[V3; 3]> { piece[1..].windows(2).map(|w| [piece[0], w[0], w[1]]).collect() };
+        pieces.iter().flat_map(fan).filter(high).map(|t| t.map(|p| self.weights(p))).collect()
     }
 }
 
@@ -219,47 +267,51 @@ fn rounding(triangles: &[Option<Triangle>]) -> f64 {
     4.0 * f64::from(f32::EPSILON) * f64::from(largest)
 }
 
-/// Mark the triangles that later, unmarked triangles cover (see the module
-/// docs). A `None` neither covers nor is covered.
-pub fn covered_triangles(triangles: &[Option<Triangle>]) -> Vec<bool> {
+/// How much of each triangle later triangles cover (see the module docs). A
+/// `None` neither covers nor is covered.
+pub fn covered_triangles(triangles: &[Option<Triangle>]) -> Vec<Cover> {
     let tolerance = rounding(triangles);
     let prisms: Vec<Option<Prism>> = triangles.iter().map(|t| t.and_then(|t| Prism::new(t.corners))).collect();
     let bounds: Vec<Bounds> = triangles.iter().map(|t| Bounds::of(t.iter().flat_map(|t| t.corners))).collect();
     let solid = (0..triangles.len() as u32).filter(|&t| prisms[t as usize].is_some()).collect();
     let tree = Tree::new(solid, &bounds);
-    let mut covered = vec![false; triangles.len()];
+    let mut covers = vec![Cover::Nothing; triangles.len()];
     let mut stack = Vec::new();
     for t in (0..triangles.len()).rev() {
         let (Some(triangle), Some(prism)) = (&triangles[t], &prisms[t]) else { continue };
-        // The later triangles that lie on this one.
-        let cover = |other: usize| {
-            let same_motion = triangles[other].is_some_and(|o| o.motion == triangle.motion);
-            let on = |o: &&Prism| o.carries(prism, tolerance);
-            if other > t && !covered[other] && same_motion { prisms[other].as_ref().filter(on) } else { None }
-        };
-        // Most triangles end here: nothing lies on their middle.
-        let c = prism.corners;
-        let middle = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
-        let near = |p: V3, by: f64| p.map(|x| x + by);
-        if !tree.any(&mut stack, t, near(middle, -tolerance), near(middle, tolerance), |o| {
-            cover(o).is_some_and(|o| o.contains(middle, tolerance))
-        }) {
-            continue;
-        }
-        let mut pieces = vec![c.to_vec()];
-        let (min, max) = (bounds[t].min.map(f64::from), bounds[t].max.map(f64::from));
-        covered[t] = tree.any(&mut stack, t, near(min, -tolerance), near(max, tolerance), |o| {
-            if let Some(o) = cover(o) {
-                let mut rest = Vec::new();
-                for piece in pieces.drain(..) {
-                    o.cut_out(piece, tolerance, &mut rest);
-                }
-                pieces = rest;
+        let min = bounds[t].min.map(|x| f64::from(x) - tolerance);
+        let max = bounds[t].max.map(|x| f64::from(x) + tolerance);
+        let mut pieces = Vec::new();
+        let mut cut = false;
+        let gone = tree.any(&mut stack, t, min, max, |o| {
+            // Most neighbours end here: they are before this one, in another
+            // plane or on its rim. A later triangle that is itself cut still
+            // counts whole: what covers it covers this one there too.
+            let (Some(later), Some(other)) = (&triangles[o], &prisms[o]) else { return false };
+            if o <= t
+                || later.motion != triangle.motion
+                || !bounds[o].touches(min, max)
+                || !other.carries(prism, tolerance)
+                || prism.only_touches(&other.corners, tolerance)
+            {
+                return false;
             }
+            if !cut {
+                pieces = vec![prism.corners.to_vec()];
+            }
+            let mut rest = Vec::new();
+            for piece in pieces.drain(..) {
+                cut |= other.cut_out(piece, tolerance, &mut rest);
+            }
+            pieces = rest;
             pieces.is_empty()
         });
+        if cut {
+            let left = if gone { Vec::new() } else { prism.fans(&pieces, tolerance) };
+            covers[t] = if left.is_empty() { Cover::All } else { Cover::Part(left) };
+        }
     }
-    covered
+    covers
 }
 
 /// For each of `faces`: whether it shares some area with one of `under` that
@@ -302,9 +354,36 @@ mod tests {
         vec![[a, b, c], [a, c, d]]
     }
 
-    fn covered(faces: &[Vec<[[f32; 3]; 3]>]) -> Vec<bool> {
-        let triangles: Vec<_> = faces.concat().iter().map(|&corners| Some(Triangle { corners, motion: 0 })).collect();
+    fn covers(faces: &[[[f32; 3]; 3]]) -> Vec<Cover> {
+        let triangles: Vec<_> = faces.iter().map(|&corners| Some(Triangle { corners, motion: 0 })).collect();
         covered_triangles(&triangles)
+    }
+
+    /// Whether each face is covered fully.
+    fn covered(faces: &[Vec<[[f32; 3]; 3]>]) -> Vec<bool> {
+        covers(&faces.concat()).iter().map(|c| *c == Cover::All).collect()
+    }
+
+    /// The triangles that are left of `faces`, as places.
+    fn left(faces: &[[[f32; 3]; 3]]) -> Vec<[V3; 3]> {
+        let place = |face: &[[f32; 3]; 3], w: [f64; 3]| [0, 1, 2].map(|k| (0..3).map(|c| w[c] * f64::from(face[c][k])).sum());
+        faces
+            .iter()
+            .zip(covers(faces))
+            .flat_map(|(face, cover)| match cover {
+                Cover::Nothing => vec![face.map(|p| p.map(f64::from))],
+                Cover::All => Vec::new(),
+                Cover::Part(parts) => parts.iter().map(|t| t.map(|w| place(face, w))).collect(),
+            })
+            .collect()
+    }
+
+    fn area_vector(t: &[V3; 3]) -> V3 {
+        cross(sub(t[1], t[0]), sub(t[2], t[0])).map(|x| x / 2.0)
+    }
+
+    fn area(faces: &[[V3; 3]]) -> f64 {
+        faces.iter().map(|t| dot(area_vector(t), area_vector(t)).sqrt()).sum()
     }
 
     const YES: bool = true;
@@ -319,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn a_face_covered_in_part_stays() {
+    fn a_face_covered_in_part_is_not_covered() {
         let plate = rectangle([0.0, 1.0], [0.0, 1.0]);
         for patch in [rectangle([0.5, 1.001], [0.2, 0.9]), rectangle([-0.3, 1.3], [0.4, 0.6])] {
             assert_eq!(covered(&[patch, plate.clone()]), [NO; 4]);
@@ -333,21 +412,73 @@ mod tests {
     fn another_plane_direction_or_motion_does_not_cover() {
         let (patch, plate) = (rectangle([0.3, 0.7], [0.2, 0.9]), rectangle([0.0, 1.0], [0.0, 1.0]));
         let reversed = plate.iter().map(|t| [t[0], t[2], t[1]]).collect();
-        assert_eq!(covered(&[patch.clone(), reversed]), [NO; 4]);
+        assert_eq!(covers(&[patch.clone(), reversed].concat()), vec![Cover::Nothing; 4]);
         let raised = plate.iter().map(|t| t.map(|[x, y, z]| [x, y, z + 1e-4])).collect();
-        assert_eq!(covered(&[patch.clone(), raised]), [NO; 4]);
+        assert_eq!(covers(&[patch.clone(), raised].concat()), vec![Cover::Nothing; 4]);
         let mut moving: Vec<_> =
             [patch, plate].concat().iter().map(|&corners| Some(Triangle { corners, motion: 0 })).collect();
-        moving[2].as_mut().unwrap().motion = 1;
-        assert_eq!(covered_triangles(&moving), [NO; 4]);
+        moving[2..].iter_mut().for_each(|t| t.as_mut().unwrap().motion = 1);
+        assert_eq!(covered_triangles(&moving), vec![Cover::Nothing; 4]);
     }
 
     /// Triangles without area and left-out ones neither cover nor go.
     #[test]
     fn flat_and_absent_triangles_do_nothing() {
         let line = [[0.0; 3], [0.5; 3], [1.0; 3]];
-        assert_eq!(covered(&[vec![line], vec![line]]), [NO; 2]);
-        assert_eq!(covered_triangles(&[None, None]), [NO; 2]);
+        assert_eq!(covers(&[line, line]), vec![Cover::Nothing; 2]);
+        assert_eq!(covered_triangles(&[None, None]), vec![Cover::Nothing; 2]);
         assert!(covered_triangles(&[]).is_empty());
+    }
+
+    /// WOR-4315: what is left of the faces covers the same surface once.
+    #[test]
+    fn a_face_covered_in_part_loses_only_that_part() {
+        let plate = rectangle([0.0, 1.0], [0.0, 1.0]);
+        // Over a corner, over an edge, across the whole plate, in its middle.
+        for (x, y) in [([0.5, 1.5], [0.6, 1.4]), ([0.2, 0.6], [-0.5, 0.3]), ([-0.3, 1.3], [0.4, 0.6]), ([0.3, 0.7], [0.2, 0.9])] {
+            let faces = [plate.clone(), rectangle(x, y)].concat();
+            let left = left(&faces);
+            let whole = |f: &[[[f32; 3]; 3]]| area(&f.iter().map(|t| t.map(|p| p.map(f64::from))).collect::<Vec<_>>());
+            let shared = f64::from((x[1].min(1.0) - x[0].max(0.0)) * (y[1].min(1.0) - y[0].max(0.0))) * 1.25f64.sqrt();
+            assert!((area(&left) - (whole(&faces) - shared)).abs() < 1e-4, "{x:?} {y:?}: {}", area(&left));
+            // Every part looks the way of the faces.
+            let normal = Prism::new(faces[0]).unwrap().normal;
+            assert!(left.iter().all(|t| dot(area_vector(t), normal) > 0.0));
+            // Nothing is left to cut.
+            let again: Vec<_> = left.iter().map(|t| t.map(|p| p.map(|x| x as f32))).collect();
+            assert_eq!(covers(&again), vec![Cover::Nothing; again.len()]);
+        }
+    }
+
+    /// Faces of one flat surface share edges and corners, also where a corner
+    /// lies on another face's edge.
+    #[test]
+    fn faces_that_touch_stay_whole() {
+        let surface = [
+            rectangle([0.0, 1.0], [0.0, 1.0]),
+            rectangle([1.0, 2.0], [0.0, 0.3]),
+            rectangle([1.0, 2.0], [0.3, 1.0]),
+            rectangle([1.0, 2.0], [1.0, 1.7]),
+        ]
+        .concat();
+        assert_eq!(covers(&surface), vec![Cover::Nothing; 8]);
+        // One corner on the diagonal's middle, from the side.
+        let p = |x: f32, y: f32| [x, y, 0.5 * x + 3.0];
+        let faces = [[p(0.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)], [p(0.5, 0.5), p(0.5, 0.0), p(1.0, 0.0)]];
+        assert_eq!(covers(&faces), vec![Cover::Nothing; 2]);
+    }
+
+    /// A later face away from a piece does not cut it: a big face under a
+    /// grid of small ones is left in a number of parts that grows with the
+    /// grid, not with its square.
+    #[test]
+    fn many_small_faces_leave_few_parts() {
+        let side = 24;
+        let at = |i: usize| (i as f32 + 0.25) / side as f32;
+        let tile = |i: usize| rectangle([at(i % side), at(i % side) + 0.02], [at(i / side), at(i / side) + 0.02]);
+        let grid: Vec<_> = (0..side * side).flat_map(tile).collect();
+        let faces = [vec![rectangle([0.0, 1.0], [0.0, 1.0])[0]], grid].concat();
+        let Cover::Part(parts) = &covers(&faces)[0] else { panic!("covered in part") };
+        assert!(parts.len() < 20 * side * side, "{}", parts.len());
     }
 }
