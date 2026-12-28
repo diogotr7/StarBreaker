@@ -251,9 +251,9 @@ fn test_decal_face_indices_use_source_material_id() {
         decal_face_indices: Vec::new(),
     };
 
-    let faces = decal_face_indices_for_mesh(&mesh, &mesh_with_decals);
+    let faces = decal_faces(&mesh, &mesh_with_decals, &[]).unwrap();
 
-    assert_eq!(faces, vec![0, 1]);
+    assert_eq!(faces, vec![(0, 2), (1, 2)]);
 }
 
 #[test]
@@ -294,9 +294,9 @@ fn test_decal_face_indices_fall_back_to_submesh_material_name() {
         decal_face_indices: Vec::new(),
     };
 
-    let faces = decal_face_indices_for_mesh(&mesh, &mesh_with_decals);
+    let faces = decal_faces(&mesh, &mesh_with_decals, &[]).unwrap();
 
-    assert_eq!(faces, vec![0]);
+    assert_eq!(faces, vec![(0, 24)]);
 }
 
 #[test]
@@ -349,9 +349,9 @@ fn test_decal_face_indices_prefers_material_name_over_mismatched_source_material
         decal_face_indices: Vec::new(),
     };
 
-    let faces = decal_face_indices_for_mesh(&mesh, &mesh_with_decals);
+    let faces = decal_faces(&mesh, &mesh_with_decals, &[]).unwrap();
 
-    assert_eq!(faces, vec![1]);
+    assert_eq!(faces, vec![(1, 2)]);
 }
 
 #[test]
@@ -452,10 +452,8 @@ fn plain_mesh_decal_vertices_lift_half_way() {
     ];
     let sources = materials.iter().map(|(n, s, m)| (n.to_string(), s.to_string(), m.to_string(), vec![])).collect();
     let decals = identify_meshes_with_decals(&[("hull".to_string(), sources)]).unwrap().remove(0);
-    let faces = decal_face_indices_for_mesh(&mesh, &decals);
-    let mut group = collect_decal_vertices(&decals, &faces, &mesh.indices, 3).unwrap().vertex_groups.remove(0);
     let kind = |i: usize| DecalLiftKind { plain: is_plain_mesh_decal(materials[i].1, materials[i].2), sheet: true };
-    group.weights = decal_lift_weights(&mesh, &decals, kind, true, &[]);
+    let group = decal_group(&mesh, &decals, Some(kind), &decal_host_split::face_nodes(&mesh), &[]).unwrap();
 
     assert_eq!(group.vertex_indices, vec![2, 3, 4, 5, 6]);
     assert_eq!(group.weights, HashMap::from([(2, 0.5), (3, 0.5)]));
