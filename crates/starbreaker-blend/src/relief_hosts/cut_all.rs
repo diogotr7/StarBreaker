@@ -12,13 +12,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
 use super::cut::{Borders, cut_at_foreign_borders};
 use super::part::Part;
 use super::rays::HostTree;
+use super::timing::CutTiming;
 use super::{Across, CutRound};
+use crate::job_timing::JobTimer;
 
 /// The cut faces of one object.
 struct CutObject<'a> {
@@ -80,29 +83,37 @@ pub(super) fn cut_all(
     hosts: &HostTree,
     lights: Option<&HostTree>,
     host_slots: &[Vec<bool>],
-) -> Result<Vec<CutRound>, String> {
+) -> Result<(Vec<CutRound>, CutTiming), String> {
     let border = |parts: &[Part], number: u32| Borders::new(&parts[number as usize], &host_slots[number as usize]).map(Arc::new);
     let uncut: Vec<OnceLock<Result<Arc<Borders>, String>>> = parts.iter().map(|_| OnceLock::new()).collect();
     let uncut_border = |parts: &[Part], number: u32| uncut[number as usize].get_or_init(|| border(parts, number)).clone();
-    let all: Vec<(Work, CutObject)> = {
+    let parallel = Instant::now();
+    let all: Vec<(Work, CutObject, Duration, Duration)> = {
         let parts = &*parts;
         relief
             .par_iter()
             .map(|(number, decals)| {
                 let part = &parts[*number as usize];
+                let timer = JobTimer::start();
                 let across = hosts.faces_across_others(part, *number, decals.keys().copied(), lights);
+                let query_time = timer.elapsed();
                 let work = Work { number: *number, decals, across };
                 let cut = cut_object(part.clone(), &work, hosts, lights, &mut |other| uncut_border(parts, other))?;
-                Ok((work, cut))
+                Ok((work, cut, query_time, timer.elapsed() - query_time))
             })
             .collect::<Result<_, String>>()?
     };
 
+    let mut timing = CutTiming { parallel: parallel.elapsed(), ..CutTiming::default() };
+
+    let reconcile = Instant::now();
     let mut rounds = Vec::new();
     let mut is_cut = BTreeSet::new();
     // The borders that a cut in turn reads.
     let mut borders: BTreeMap<u32, Arc<Borders>> = BTreeMap::new();
-    for (work, mut cut) in all {
+    for (work, mut cut, first_query, first_cut) in all {
+        timing.first_query += first_query;
+        timing.worker_cut += first_cut;
         let mut read = |parts: &[Part], other: u32| -> Result<Arc<Borders>, String> {
             if let Some(border) = borders.get(&other) {
                 return Ok(border.clone());
@@ -128,7 +139,8 @@ pub(super) fn cut_all(
         }
         rounds.append(&mut cut.rounds);
     }
-    Ok(rounds)
+    timing.reconcile = reconcile.elapsed();
+    Ok((rounds, timing))
 }
 
 #[cfg(test)]
@@ -212,7 +224,7 @@ mod tests {
 
             let (mut wanted, mut found) = (parts(), parts());
             let rounds = cut_in_turn(&mut wanted, &relief, &hosts, &host_slots);
-            assert_eq!(cut_all(&mut found, &relief, &hosts, None, &host_slots).unwrap(), rounds, "{order:?}");
+            assert_eq!(cut_all(&mut found, &relief, &hosts, None, &host_slots).unwrap().0, rounds, "{order:?}");
             for (found, wanted) in found.iter().zip(&wanted) {
                 assert_eq!(found.shape.mesh, wanted.shape.mesh, "{order:?}");
             }

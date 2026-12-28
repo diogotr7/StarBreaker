@@ -57,7 +57,7 @@ fn door_entry(space: AssetSpace) -> MeshDataEntry {
         nodes: vec![node("door_asset", None, [0.0; 3]), node("leaf", Some(0), [1.0, 2.0, 3.0])],
         material_indices: vec![0],
     };
-    MeshDataEntry { mesh, materials: None, nmc: Some(nmc), space, parts: None }
+    MeshDataEntry { mesh, materials: None, nmc: Some(nmc), space, parts: None, cut_time: std::time::Duration::ZERO }
 }
 
 fn build(space: AssetSpace) -> BuiltBlendAsset {

@@ -123,7 +123,7 @@ impl PaintSplits {
                 Some((_, number)) => *number,
                 None => {
                     let number = (changes_faces(&rules) || changes_faces(&known[0].0)).then(|| {
-                        let entry = MeshDataEntry::new(mesh.clone(), painted, entry.nmc.clone(), entry.space);
+                        let entry = MeshDataEntry::timed(asset, mesh.clone(), painted, entry.nmc.clone(), entry.space);
                         let groups = lifts.groups_on(asset, &entry, own);
                         let splits = found.splits.entry(asset.to_string()).or_default();
                         splits.push(Arc::new(Split { entry, groups }));

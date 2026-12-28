@@ -41,6 +41,10 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Instant;
+
+mod timing;
+pub use timing::{changed_objects, CutChanges, CutTiming, RunTiming};
 
 use rayon::prelude::*;
 
@@ -129,17 +133,27 @@ fn slots_with(scene: &Scene, parts: &[Part], is_wanted: impl Fn(&Object, &Materi
 }
 
 /// Cut the relief decals of `parts`. `None` without a decal or without a host.
-fn cut_objects(scene: &Scene, parts: &mut [Part], input: &CutInput) -> Result<Option<CutObjects>, String> {
+fn cut_objects(scene: &Scene, parts: &mut [Part], input: &CutInput, timing: &mut RunTiming) -> Result<Option<CutObjects>, String> {
+    let start = Instant::now();
     let relief = relief_faces(scene, parts);
+    timing.prepare += start.elapsed();
     if relief.is_empty() {
         return Ok(None);
     }
-    let Some(mut hosts) = HostTree::new(parts, &input.hosts, false)? else { return Ok(None) };
+    let start = Instant::now();
+    let hosts = HostTree::new(parts, &input.hosts, false)?;
+    timing.trees += start.elapsed();
+    let Some(mut hosts) = hosts else { return Ok(None) };
+    let start = Instant::now();
     let lights = HostTree::new(parts, &input.lights, false)?;
-    let rounds = cut_all(parts, &relief, &hosts, lights.as_ref(), &input.hosts)?;
+    timing.trees += start.elapsed();
+    let (rounds, cut_timing) = cut_all(parts, &relief, &hosts, lights.as_ref(), &input.hosts)?;
+    timing.cut = cut_timing;
     if rounds.iter().any(|round| round.cuts > 0) {
         // The triangle numbers of a cut mesh are stale.
+        let start = Instant::now();
         hosts = HostTree::new(parts, &input.hosts, false)?.ok_or("relief hosts: no host after the cuts")?;
+        timing.trees += start.elapsed();
     }
     Ok(Some(CutObjects { rounds, shapes: parts.iter().map(|part| part.shape.clone()).collect(), hosts }))
 }
@@ -168,7 +182,7 @@ struct CutObjects {
 pub struct Kept {
     /// The objects before the cuts.
     shapes: Vec<Shape>,
-    cut: Option<(CutInput, CutObjects)>,
+    cut: Option<(Arc<CutInput>, CutObjects)>,
 }
 
 /// [`find_foreign_hosts_in_paint`] for one paint alone.
@@ -180,6 +194,15 @@ pub fn find_foreign_hosts(scene: &Scene) -> Result<Answer, String> {
 /// text). Errors on a mesh that does not fit together. `kept`: from the paints before this one, whose
 /// objects differ from these in their slots and their decal offset only.
 pub fn find_foreign_hosts_in_paint(scene: &Scene, kept: &mut Kept) -> Result<Answer, String> {
+    find_foreign_hosts_timed(scene, kept, &mut RunTiming::default())
+}
+
+/// Run the same pass with diagnostics. Reuse `timing` across calls to compare their inputs,
+/// including runs with no cut and runs for which the caller replaces `kept`.
+pub fn find_foreign_hosts_timed(scene: &Scene, kept: &mut Kept, timing: &mut RunTiming) -> Result<Answer, String> {
+    let previous = timing.previous.take();
+    *timing = RunTiming::default();
+    let start = Instant::now();
     if kept.shapes.is_empty() {
         kept.shapes = Shape::all(scene.objects)?;
     }
@@ -188,26 +211,39 @@ pub fn find_foreign_hosts_in_paint(scene: &Scene, kept: &mut Kept) -> Result<Ans
     let light_hosts = slots_with(scene, &parts, |object, m| object.takes_decals && m.is_host && m.light.is_some());
     let blended_slots = slots_with(scene, &parts, |_, material| material.light == Some(LightKind::Blended));
     let either = |(a, b): (&Vec<bool>, &Vec<bool>)| a.iter().zip(b).map(|(a, b)| *a || *b).collect();
-    let input = CutInput {
+    let input = Arc::new(CutInput {
         hosts: slots_with(scene, &parts, |object, material| object.takes_decals && material.is_host),
         lights: light_hosts.iter().zip(&blended_slots).map(either).collect(),
         relief: parts.iter().map(|part| part.slots.iter().map(is_relief).collect()).collect(),
         lifts: scene.objects.iter().map(|object| object.decal_lift).collect(),
-    };
-    if kept.cut.as_ref().is_none_or(|(other, _)| *other != input) {
+    });
+    timing.prepare = start.elapsed();
+    timing.cut_reused = kept.cut.as_ref().is_some_and(|(other, _)| other == &input);
+    if !timing.cut_reused {
+        timing.changes = previous.as_deref().map(|other| CutChanges::between(other, &input));
+    }
+    timing.previous = Some(input.clone());
+    if !timing.cut_reused {
         kept.cut = None; // the old one needs its memory no more
-        let Some(cut) = cut_objects(scene, &mut parts, &input)? else { return Ok(Answer::default()) };
+        let Some(cut) = cut_objects(scene, &mut parts, &input, timing)? else { return Ok(Answer::default()) };
         kept.cut = Some((input, cut));
     }
     let CutObjects { rounds, shapes, hosts } = &kept.cut.as_ref().expect("made above").1;
+    let start = Instant::now();
     let parts = Part::of(scene.objects, shapes);
     let relief = relief_faces(scene, &parts);
+    timing.prepare += start.elapsed();
+    let start = Instant::now();
     let blended = HostTree::new(&parts, &blended_slots, true)?;
+    timing.trees += start.elapsed();
+    let start = Instant::now();
     // From here on, an object changes only its own slots and host values, which no other object reads.
     let over: Vec<BTreeMap<u32, (u32, u32)>> = relief
         .par_iter()
         .map(|(number, decals)| hosts.faces_over_others(&parts, *number, decals.keys().copied()))
         .collect();
+    timing.rays = start.elapsed();
+    let start = Instant::now();
     let covers = if over.iter().all(BTreeMap::is_empty) { None } else { Some(Covers::new(scene, &parts)?) };
     let objects: Vec<ObjectAnswer> = relief
         .par_iter()
@@ -235,6 +271,7 @@ pub fn find_foreign_hosts_in_paint(scene: &Scene, kept: &mut Kept) -> Result<Ans
             })
         })
         .collect::<Result<_, String>>()?;
+    timing.bind = start.elapsed();
     let is_plain = |o: &ObjectAnswer| o.mesh.is_none() && o.over.is_empty() && o.clear.is_empty();
     Ok(Answer { rounds: rounds.clone(), objects: objects.into_iter().filter(|o| !is_plain(o)).collect() })
 }

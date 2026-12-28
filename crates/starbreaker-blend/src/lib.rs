@@ -21,6 +21,7 @@ pub mod constraint;
 pub mod custom_normals;
 pub mod datablock_file;
 pub mod dna;
+pub mod job_timing;
 pub mod mesh_file;
 pub mod node_tree;
 pub mod projected_decals;
