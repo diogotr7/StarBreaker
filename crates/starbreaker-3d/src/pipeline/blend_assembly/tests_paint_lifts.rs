@@ -30,9 +30,9 @@ const NODRAW: (&str, &str) = ("NoDraw", "");
 type Submaterials<'a> = &'a [(&'a str, &'a str)];
 
 /// Three squares side by side, of the submaterials 0 to 2.
-fn hull(own: Submaterials) -> HashMap<String, MeshDataEntry> {
+fn hull(own: Submaterials) -> HashMap<String, Arc<MeshDataEntry>> {
     let mesh = quads(&[(0, square(0.0, 0.0, 0.0)), (1, square(2.0, 0.0, 0.0)), (2, square(4.0, 0.0, 0.0))]);
-    HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity))])
+    HashMap::from([("hull".to_string(), Arc::new(MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity)))])
 }
 
 /// The number of each paint, and the vertices with their weights of each new group.
@@ -93,11 +93,11 @@ fn a_paint_with_no_decal_on_the_mesh_gets_no_group_and_lifts_nothing() {
 #[test]
 fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
     let own = mtl(&[TEXT, TEXT, PAINT]).unwrap();
-    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh;
+    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh.clone();
     for submesh in &mut mesh.submeshes {
         submesh.node_parent_index = u16::from(submesh.material_id > 0);
     }
-    let meshes = HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity))]);
+    let meshes = HashMap::from([("hull".to_string(), Arc::new(MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity)))]);
     let numbers = |painted: Submaterials| {
         let painted = mtl(painted).unwrap();
         let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: HULL_PLACE, paint: "red", materials: &painted }]);
@@ -123,7 +123,7 @@ fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
 #[test]
 fn a_submesh_takes_the_material_of_its_number_in_the_file() {
     let mut meshes = hull(&[PAINT, PAINT, PAINT]);
-    let submeshes = &mut meshes.get_mut("hull").unwrap().mesh.submeshes;
+    let submeshes = &mut Arc::make_mut(meshes.get_mut("hull").unwrap()).mesh.submeshes;
     submeshes[2].source_material_id = Some(5);
     let paint = mtl(&[PAINT, PAINT, PAINT, PAINT, PAINT, DECAL]).unwrap();
     let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: 3, paint: "red", materials: &paint }]);
@@ -136,7 +136,7 @@ fn a_submesh_takes_the_material_of_its_number_in_the_file() {
 /// The end of the name of a mesh file: that of a hull, or of the only part of a ship, with these paints.
 fn file_name(part: bool, own: Submaterials, paints: &[Submaterials]) -> String {
     let mut input = create_test_input("ship", 1);
-    let mesh = hull(own).remove("hull").unwrap().mesh;
+    let mesh = hull(own).remove("hull").unwrap().mesh.clone();
     if part {
         (input.children[0].mesh, input.children[0].materials) = (mesh, mtl(own));
     } else {

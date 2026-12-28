@@ -33,6 +33,34 @@ fn a_linked_mesh_gives_the_id_of_each_slot() {
 }
 
 #[test]
+fn new_and_reused_mesh_files_have_the_same_link_data() {
+    let job = BlendAssetJob {
+        blend_path: "Data/link_data.blend".to_string(),
+        mesh_name: "link_data".to_string(),
+        blend_key: "data/link_data.blend".to_string(),
+    };
+    let mesh = scene_with_authored_slots();
+    let vertex_count = mesh.positions.len();
+    let entry = MeshDataEntry::new(mesh, plain_mtl(), None, AssetSpace::Entity);
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(entry))]);
+    let groups = HashMap::new();
+    let new = build_native_blend_asset(&job, &map, &groups, &[], None).unwrap();
+
+    assert_eq!(new.linked_mesh_refs.len(), 1);
+    let link = &new.linked_mesh_refs[0];
+    assert_eq!(link.object_name, job.mesh_name);
+    assert_eq!(link.vertex_count, vertex_count);
+    assert_eq!(ids(&link.material_slots), [Some(4), Some(9), Some(12)]);
+
+    let file = new.file.as_ref().unwrap();
+    let loader = |path: &str| (path == file.relative_path.as_str()).then(|| file.bytes.clone());
+    let reused = build_native_blend_asset(&job, &map, &groups, &[], Some(&loader)).unwrap();
+    assert!(reused.file.is_none());
+    assert_eq!(reused.linked_mesh_refs, new.linked_mesh_refs);
+    assert_eq!(reused.source_nodes, new.source_nodes);
+}
+
+#[test]
 fn a_reused_mesh_file_gives_its_own_ids() {
     let job = BlendAssetJob {
         blend_path: "Data/ids.blend".to_string(),
@@ -43,7 +71,7 @@ fn a_reused_mesh_file_gives_its_own_ids() {
     let entry = MeshDataEntry {
         mesh: scene_with_authored_slots(), materials: plain_mtl(), nmc: None, space: AssetSpace::Entity, parts: None, cut_time: std::time::Duration::ZERO,
     };
-    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(entry))]);
     let reused_ids = |stored: &Mesh| {
         let bytes = mesh_to_blend("ids", stored, &plain_mtl(), None, None, &[], &[]).unwrap();
         let loader = move |_: &str| Some(bytes.clone());

@@ -556,14 +556,14 @@ fn interior_placement_assets_flatten_source_hierarchy() {
     let mut mesh_data_map = HashMap::new();
     mesh_data_map.insert(
         "data/interior_asset.blend".to_string(),
-        MeshDataEntry {
+        Arc::new(MeshDataEntry {
             mesh,
             materials: None,
             nmc: Some(nmc),
             space: AssetSpace::InteriorFlat,
             parts: None,
             cut_time: std::time::Duration::ZERO,
-        },
+        }),
     );
     let job = BlendAssetJob {
         blend_path: "Data/interior_asset.blend".to_string(),
@@ -622,14 +622,14 @@ fn existing_native_blend_asset_is_reused_when_present() {
     let mut mesh_data_map = HashMap::new();
     mesh_data_map.insert(
         "data/objects/existing_asset_lod0.blend".to_string(),
-        MeshDataEntry {
+        Arc::new(MeshDataEntry {
             mesh,
             materials: None,
             nmc: None,
             space: AssetSpace::Entity,
             parts: None,
             cut_time: std::time::Duration::ZERO,
-        },
+        }),
     );
 
     let built =

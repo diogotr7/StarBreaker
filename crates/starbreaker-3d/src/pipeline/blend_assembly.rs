@@ -22,6 +22,7 @@
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use export_timing::{log_phase, MeshFileTiming, SLOW_MESH};
@@ -1288,6 +1289,7 @@ pub fn write_decomposed_export_blend(
         prewarmed_png_cache.len(),
         prewarmed_mtl_cache.len(),
     ));
+    drop(prewarm_assets);
     let prewarm_rough_start = Instant::now();
     let prewarmed_roughness_cache =
         crate::decomposed::prewarm_decomposed_roughness(p4k, &prewarm_ddna_sources, opts.texture_mip, opts.texture_container);
@@ -1345,7 +1347,7 @@ pub fn write_decomposed_export_blend(
             },
         );
         interior_cut += interior_entry.cut_time;
-        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), interior_entry);
+        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), Arc::new(interior_entry));
         Some(loaded)
     };
 
@@ -1476,6 +1478,7 @@ pub fn write_decomposed_export_blend(
         }
         child_override_by_original.insert(original_key, override_path);
     }
+    drop(child_mesh_data_map);
     if !child_override_by_original.is_empty() {
         for file in &mut manifest_files {
             if !file.relative_path.ends_with("scene.json") {
@@ -1557,6 +1560,10 @@ pub fn write_decomposed_export_blend(
             blend_files.push(file);
         }
     }
+    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
+        .into_iter()
+        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset, skin.joint_names.clone())))
+        .collect();
     paint_splits.make_meshes(&blend_asset_jobs, &scene_clips)?;
     log_phase(format_args!("build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
@@ -1714,10 +1721,6 @@ pub fn write_decomposed_export_blend(
     // Library paths are relative to scene.blend location, which is in Packages/{package}/
     // So we need ../../Data/Objects to reach the shared assets
     log::info!("[blend-debug] Creating scene.blend with {} children and {} lights", children_for_scene.len(), extracted_lights.len());
-    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
-        .iter()
-        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset.clone(), skin.joint_names.clone())))
-        .collect();
     let vertex_counts: HashMap<(String, String), usize> = refs_by_asset
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
@@ -2607,7 +2610,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 materials_by_ptr.insert(old_ptr, (String::from_utf8_lossy(&raw[..end]).to_string(), properties_ptr));
             }
         } else if code == b"DATA" {
-            data_by_ptr.insert(old_ptr, blend_bytes[data_start..data_end].to_vec());
+            data_by_ptr.insert(old_ptr, &blend_bytes[data_start..data_end]);
             let sdna = u32::from_le_bytes(blend_bytes[offset + 4..offset + 8].try_into().unwrap());
             sdna_by_ptr.insert(old_ptr, sdna);
         } else if code == b"OB\0\0" {
@@ -2908,7 +2911,7 @@ fn mesh_asset_blend(
 
 fn build_native_blend_asset(
     job: &BlendAssetJob,
-    mesh_data_map: &HashMap<String, MeshDataEntry>,
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
@@ -2984,7 +2987,7 @@ fn build_native_blend_asset(
 
 fn build_native_blend_assets(
     jobs: &[BlendAssetJob],
-    mesh_data_map: &HashMap<String, MeshDataEntry>,
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
     threads: usize,

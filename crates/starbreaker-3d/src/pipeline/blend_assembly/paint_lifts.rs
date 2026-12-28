@@ -16,6 +16,7 @@
 //! decals of the own one there ([`drop_repeats`]).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use starbreaker_blend::mesh_file::StoredMesh;
@@ -154,7 +155,7 @@ pub(crate) fn rules_by_asset(input: &DecomposedInput, hull: &str, assets: &[Stri
 }
 
 impl PaintLifts {
-    pub(super) fn find(meshes: &HashMap<String, MeshDataEntry>, worn: &[Worn]) -> Self {
+    pub(super) fn find(meshes: &HashMap<String, Arc<MeshDataEntry>>, worn: &[Worn]) -> Self {
         let start = Instant::now();
         let mut lifts = Self::default();
         // Asset -> each rule that a paint gave it so far, and the number of its group.

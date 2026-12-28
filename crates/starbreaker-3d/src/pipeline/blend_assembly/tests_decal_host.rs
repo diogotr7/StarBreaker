@@ -299,7 +299,7 @@ fn a_mesh_asset_with_an_older_binding_is_written_again() {
         blend_key: "data/decal_host.blend".to_string(),
     };
     let entry = MeshDataEntry { mesh: scene(), materials: scene_mtl(), nmc: None, space: AssetSpace::Entity, parts: None, cut_time: std::time::Duration::ZERO };
-    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(entry))]);
     let build = |bytes: Vec<u8>| {
         let loader = move |_: &str| Some(bytes.clone());
         build_native_blend_asset(&job, &map, &HashMap::new(), &[], Some(&loader)).unwrap()
