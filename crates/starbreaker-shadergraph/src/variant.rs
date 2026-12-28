@@ -901,6 +901,22 @@ impl Rules for LiveRules<'_> {
     }
 }
 
+/// The constant of an integer input, or the reason why it has none.
+fn structural_value(binding: &dyn Binding, source: &Source) -> Result<u32, String> {
+    let leaf = source.leaf();
+    // A view value with a constant of the table (`Eye`:
+    // `g_RenderFeatureFlags`) folds as a material value does.
+    if binding.external(leaf) && binding.constant(leaf).is_none() {
+        return Err(format!("mesh or view input in integer logic: {leaf}"));
+    }
+    let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
+    let word = binding.value(kind, leaf).ok_or_else(|| no_value(binding, leaf))?;
+    Ok(match source {
+        Source::Field(_, shift, width) => field_value(word, *shift, *width),
+        Source::Leaf(..) => word,
+    })
+}
+
 /// The variant of the material with the values of `binding`, for the part of
 /// `graph` that `roots` read.
 pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Result<Variant, Error> {
@@ -912,32 +928,38 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     let mut rules =
         Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
     let (mut g, mut r) = rebuild(graph, roots, &mut rules)?;
+    // Integer inputs without a value, in the order they are found, with the
+    // reason. A value of the same round can switch off the code that reads
+    // one, so it is an error only if the graph still reads it when no search
+    // finds a new value.
+    let mut aside: Vec<(Source, String)> = Vec::new();
     let mut settled = false;
     for _ in 0..8 {
-        let mut new: Vec<Source> =
-            integer_sources(&g, &r, binding, false).into_iter().filter(|s| !structural.contains_key(s)).collect();
-        if new.is_empty() {
-            new = integer_sources(&g, &r, binding, true).into_iter().filter(|s| !structural.contains_key(s)).collect();
+        let mut found = false;
+        let mut open = BTreeSet::new();
+        for strict in [false, true] {
+            open = integer_sources(&g, &r, binding, strict).into_iter().filter(|s| !structural.contains_key(s)).collect();
+            for source in &open {
+                match structural_value(binding, source) {
+                    Ok(value) => {
+                        structural.insert(source.clone(), value);
+                        found = true;
+                    }
+                    Err(_) if aside.iter().any(|(s, _)| s == source) => {}
+                    Err(why) => aside.push((source.clone(), why)),
+                }
+            }
+            if found {
+                break;
+            }
         }
-        if new.is_empty() {
+        if !found {
+            // `open` is of the strict search, which finds all that the other one does.
+            if let Some((_, why)) = aside.into_iter().find(|(source, _)| open.contains(source)) {
+                return Err(unsupported(why));
+            }
             settled = true;
             break;
-        }
-        for source in new {
-            // A view value with a constant of the table (`Eye`:
-            // `g_RenderFeatureFlags`) folds as a material value does.
-            if binding.external(source.leaf()) && binding.constant(source.leaf()).is_none() {
-                return Err(unsupported(format!("mesh or view input in integer logic: {}", source.leaf())));
-            }
-            let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
-            let word = binding
-                .value(kind, source.leaf())
-                .ok_or_else(|| unsupported(no_value(binding, source.leaf())))?;
-            let value = match source {
-                Source::Field(_, shift, width) => field_value(word, shift, width),
-                Source::Leaf(..) => word,
-            };
-            structural.insert(source, value);
         }
         let mut rules =
             Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
