@@ -7,6 +7,7 @@ description = "Static UI atom extractor and canvas composer for Star Citizen shi
 [dependencies]
 flate2 = { workspace = true }
 quick-xml = { workspace = true }
+rayon = { workspace = true }
 image = { workspace = true, features = ["png", "jpeg", "tiff", "gif", "bmp", "tga"] }
 log = { workspace = true }
 resvg = { version = "0.48", default-features = false, features = ["raster-images"] }
@@ -25,7 +26,6 @@ hex = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }
-rayon = { workspace = true }
 starbreaker-p4k = { workspace = true }
 swf = "0.3"
 tiny-skia = { version = "0.12", default-features = false, features = ["std"] }

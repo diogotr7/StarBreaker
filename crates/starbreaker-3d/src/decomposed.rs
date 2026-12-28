@@ -30,6 +30,7 @@ use crate::pipeline::{
 };
 use crate::skeleton::Bone;
 use crate::types::{EntityPayload, Mesh, UiBinding};
+use crate::ui_pipeline::UiRenderOutcome;
 
 pub(crate) struct DecomposedInput {
     pub entity_name: String,
@@ -1236,7 +1237,7 @@ pub(crate) fn write_decomposed_export(
     let ui_ship_data = crate::ui_pipeline::UiShipData::derive(db, &input.entity_name);
     // Localization (`global.ini`) is multi-MB and expensive to parse.  Load it
     // exactly once per export and share a reference with every UI binding render
-    // — this is the documented contract of `UiLocData::load`.  Previously it was
+    // — this is the documented contract of `UiExportData::load`.  Previously it was
     // reloaded inside every child / interior-placement binding group, which on a
     // capital ship (hundreds of UI-bearing entities) dominated export time.
     // Skip the load entirely when no binding needs it, preserving the fast path
@@ -1251,21 +1252,21 @@ pub(crate) fn write_decomposed_export(
                 .iter()
                 .any(|placement| !placement.ui_bindings.is_empty())
         });
-    let ui_loc_data = any_ui_bindings.then(|| crate::ui_pipeline::UiLocData::load(p4k));
+    let ui_export_data = any_ui_bindings.then(|| crate::ui_pipeline::UiExportData::load(db, p4k));
     // The default-value registry feeding every UI binding render is a pure
     // function of the localization map and the ship's derived values, both
     // constant across the export — build it once and share it by reference,
     // instead of rebuilding (clone + re-merge the localization map) per render.
-    let ui_defaults_registry = ui_loc_data
+    let ui_defaults_registry = ui_export_data
         .as_ref()
-        .map(|loc_data| crate::ui_pipeline::build_default_registry(loc_data, &ui_ship_data));
+        .map(|export_data| crate::ui_pipeline::build_default_registry(export_data, &ui_ship_data));
     // Pre-render each distinct UI screen once (hundreds of placements/children
     // re-use a small set of screens). Built before the child/interior loops so
     // both consume the same cache; the loops then look up renders instead of
     // rendering. See `prerender_ui_bindings`.
     let ui_render_cache: UiRenderCache =
-        match (ui_loc_data.as_ref(), ui_defaults_registry.as_ref()) {
-            (Some(loc_data), Some(defaults_registry)) => {
+        match (ui_export_data.as_ref(), ui_defaults_registry.as_ref()) {
+            (Some(export_data), Some(defaults_registry)) => {
                 let render_start = Instant::now();
                 let mut all_bindings: Vec<&UiBinding> = Vec::new();
                 for child in &input.children {
@@ -1278,12 +1279,11 @@ pub(crate) fn write_decomposed_export(
                 }
                 let cache = prerender_ui_bindings(
                     &all_bindings,
-                    db,
                     p4k,
                     opts.texture_mip,
                     &input.entity_name,
                     root_manufacturer_id.as_deref(),
-                    loc_data,
+                    export_data,
                     defaults_registry,
                     &ui_ship_data,
                 );
@@ -1572,9 +1572,9 @@ pub(crate) fn write_decomposed_export(
     if !child_ui_jobs.is_empty() {
         // Localization is shared by reference; the caller loaded it because at
         // least one binding (these) exists, so it is always `Some` here.
-        let loc_data = ui_loc_data
+        let export_data = ui_export_data
             .as_ref()
-            .expect("UiLocData must be loaded when UI bindings are present");
+            .expect("UiExportData must be loaded when UI bindings are present");
         let defaults_registry = ui_defaults_registry
             .as_ref()
             .expect("default registry must be built when UI bindings are present");
@@ -1583,14 +1583,13 @@ pub(crate) fn write_decomposed_export(
             .map(|(child_index, binding)| {
                 let (binding, file_record) = generated_ui_binding_record(
                     binding,
-                    db,
                     p4k,
                     opts.texture_mip,
                     &input.entity_name,
                     &input.geometry_path,
                     &scene_manifest_path,
                     root_manufacturer_id.as_deref(),
-                    loc_data,
+                    export_data,
                     defaults_registry,
                     &ui_ship_data,
                     &ui_render_cache,
@@ -1846,14 +1845,13 @@ pub(crate) fn write_decomposed_export(
                         [placement_index];
                     let records = generate_ui_binding_records_detached(
                         &placement.ui_bindings,
-                        db,
                         p4k,
                         opts.texture_mip,
                         &input.entity_name,
                         &input.geometry_path,
                         &scene_manifest_path,
                         root_manufacturer_id.as_deref(),
-                        ui_loc_data.as_ref(),
+                        ui_export_data.as_ref(),
                         ui_defaults_registry.as_ref(),
                         &ui_ship_data,
                         &ui_render_cache,
@@ -3849,43 +3847,61 @@ fn generated_ui_texture_for_binding(
 
 fn generated_ui_binding_record(
     binding: &UiBinding,
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_entity_name: &str,
     root_geometry_path: &str,
     scene_manifest_path: &str,
     root_manufacturer_id: Option<&str>,
-    loc_data: &crate::ui_pipeline::UiLocData,
+    export_data: &crate::ui_pipeline::UiExportData<'_>,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
     render_cache: &UiRenderCache,
 ) -> (UiBinding, Option<(String, Vec<u8>)>) {
-    let mut binding = binding.clone();
-    // Reuse the pre-rendered image for this screen if available (most screens
-    // recur across placements/children); otherwise render live.
-    let render_result = match render_cache.renders.get(&ui_render_key(&binding)) {
-        Some(result) => result.clone(),
-        None => crate::ui_pipeline::render_ui_binding_png(
-            &binding,
-            db,
+    let draw = match render_cache.renders.get(&ui_render_key(binding)) {
+        Some(draw) => draw.clone(),
+        None => crate::ui_pipeline::draw_ui_binding_png(
+            binding,
             p4k,
             texture_mip,
             root_manufacturer_id,
-            loc_data,
+            export_data,
             ship_data,
             Some(defaults_registry),
             Some(root_entity_name),
+            true,
         ),
     };
-    match render_result {
+    finish_ui_binding_record(
+        binding,
+        root_entity_name,
+        root_geometry_path,
+        scene_manifest_path,
+        root_manufacturer_id,
+        &render_cache.brand_split_names,
+        draw,
+    )
+}
+
+fn finish_ui_binding_record(
+    binding: &UiBinding,
+    root_entity_name: &str,
+    root_geometry_path: &str,
+    scene_manifest_path: &str,
+    root_manufacturer_id: Option<&str>,
+    brand_split_names: &HashSet<String>,
+    draw: UiRenderOutcome,
+) -> (UiBinding, Option<(String, Vec<u8>)>) {
+    draw.log_for_binding(binding);
+    let mut binding = binding.clone();
+    match draw.result {
         Ok(png_bytes) => {
             let export_path = generated_ui_binding_path(
                 root_entity_name,
                 root_geometry_path,
                 root_manufacturer_id,
                 &binding,
-                &render_cache.brand_split_names,
+                brand_split_names,
             );
             let file_record = Some((export_path.clone(), png_bytes));
             binding.generated_image_path = Some(export_path);
@@ -3983,14 +3999,13 @@ fn generated_ui_binding_record(
 
 fn generate_ui_binding_records_detached(
     bindings: &[UiBinding],
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_entity_name: &str,
     root_geometry_path: &str,
     scene_manifest_path: &str,
     root_manufacturer_id: Option<&str>,
-    loc_data: Option<&crate::ui_pipeline::UiLocData>,
+    export_data: Option<&crate::ui_pipeline::UiExportData<'_>>,
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     ship_data: &crate::ui_pipeline::UiShipData,
     render_cache: &UiRenderCache,
@@ -4004,8 +4019,8 @@ fn generate_ui_binding_records_detached(
     // default registry derived from it once too; both are shared by reference
     // across every binding render here.  The caller builds them whenever any
     // binding exists, so they are always `Some` here.
-    let loc_data = loc_data
-        .expect("UiLocData must be loaded by the caller when UI bindings are present");
+    let export_data = export_data
+        .expect("UiExportData must be loaded by the caller when UI bindings are present");
     let defaults_registry = defaults_registry
         .expect("default registry must be built by the caller when UI bindings are present");
     let mut generated = bindings
@@ -4014,14 +4029,13 @@ fn generate_ui_binding_records_detached(
         .map(|(idx, binding)| {
             let (binding, file_record) = generated_ui_binding_record(
                 binding,
-                db,
                 p4k,
                 texture_mip,
                 root_entity_name,
                 root_geometry_path,
                 scene_manifest_path,
                 root_manufacturer_id,
-                loc_data,
+                export_data,
                 defaults_registry,
                 ship_data,
                 render_cache,
@@ -5862,17 +5876,15 @@ fn texture_load_keys_from_material(
 
 /// Identity of a UI binding's rendered image. Two bindings with equal
 /// `UiRenderKey` produce byte-identical PNGs within one export, because the
-/// render depends only on these `UiBindingView` fields — every other input
-/// (localization, ship data, manufacturer, root entity) is constant per export.
+/// draw uses these binding fields and export-wide inputs (localization, ship
+/// data, manufacturer and root entity). Helper name, dashboard view index and
+/// screen slot belong to the screen record and do not affect its pixels.
 /// `f32` aspect is stored as raw bits so the key is `Hash + Eq`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct UiRenderKey {
     canvas_guid: Option<String>,
     content_canvas_guid: Option<String>,
     binding_kind: String,
-    helper_name: Option<String>,
-    dashboard_view_index: Option<u32>,
-    dashboard_screen_slot: Option<u32>,
     screen_name_loc_key: Option<String>,
     /// Per-floor transit location: two lift-call consoles on different floors
     /// render different headings, so the loc key is part of render identity.
@@ -5897,9 +5909,6 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
         canvas_guid: binding.canvas_guid.clone(),
         content_canvas_guid: binding.content_canvas_guid.clone(),
         binding_kind: binding.binding_kind.clone(),
-        helper_name: binding.helper_name.clone(),
-        dashboard_view_index: binding.dashboard_view_index,
-        dashboard_screen_slot: binding.dashboard_screen_slot,
         screen_name_loc_key: binding.screen_name_loc_key.clone(),
         transit_location_loc_key: binding.transit_location_loc_key.clone(),
         mfd_background_enabled: binding.mfd_background_enabled,
@@ -5917,7 +5926,7 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
 #[derive(Default)]
 struct UiRenderCache {
     /// Render key to the rendered PNG (or the render error).
-    renders: HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    renders: HashMap<UiRenderKey, UiRenderOutcome>,
     /// Generated asset names that more than one brand style renders in this
     /// export; their PNG names take a brand suffix (WOR-2366).
     brand_split_names: HashSet<String>,
@@ -5950,36 +5959,40 @@ fn ui_brand_split_names(bindings: &[&UiBinding]) -> HashSet<String> {
 /// each binding's own export path and provenance.
 fn prerender_ui_bindings(
     bindings: &[&UiBinding],
-    db: &Database<'_>,
     p4k: &MappedP4k,
     texture_mip: u32,
     root_entity_name: &str,
     root_manufacturer_id: Option<&str>,
-    loc_data: &crate::ui_pipeline::UiLocData,
+    export_data: &crate::ui_pipeline::UiExportData<'_>,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
 ) -> UiRenderCache {
-    // One representative binding per unique key (first wins; any is equivalent).
+    render_unique_ui_bindings(bindings, |binding| {
+        crate::ui_pipeline::draw_ui_binding_png(
+            binding,
+            p4k,
+            texture_mip,
+            root_manufacturer_id,
+            export_data,
+            ship_data,
+            Some(defaults_registry),
+            Some(root_entity_name),
+            true,
+        )
+    })
+}
+
+fn render_unique_ui_bindings(
+    bindings: &[&UiBinding],
+    draw: impl Fn(&UiBinding) -> UiRenderOutcome + Sync,
+) -> UiRenderCache {
     let mut representatives: HashMap<UiRenderKey, &UiBinding> = HashMap::new();
-    for binding in bindings {
+    for &binding in bindings {
         representatives.entry(ui_render_key(binding)).or_insert(binding);
     }
     let renders = representatives
-        .par_iter()
-        .map(|(key, binding)| {
-            let result = crate::ui_pipeline::render_ui_binding_png(
-                binding,
-                db,
-                p4k,
-                texture_mip,
-                root_manufacturer_id,
-                loc_data,
-                ship_data,
-                Some(defaults_registry),
-                Some(root_entity_name),
-            );
-            (key.clone(), result)
-        })
+        .into_par_iter()
+        .map(|(key, binding)| (key, draw(binding)))
         .collect();
     UiRenderCache { renders, brand_split_names: ui_brand_split_names(bindings) }
 }
@@ -7567,7 +7580,7 @@ mod tests {
     }
 
     #[test]
-    fn ui_render_key_ignores_non_view_fields_but_tracks_view_fields() {
+    fn ui_render_key_ignores_record_fields_but_tracks_draw_fields() {
         let base = UiBinding {
             binding_kind: "mfd".to_string(),
             canvas_guid: Some("guid-a".to_string()),
@@ -7579,10 +7592,80 @@ mod tests {
         let mut same = base.clone();
         same.canvas_record_name = Some("SomeOtherRecordName".to_string());
         assert_eq!(ui_render_key(&base), ui_render_key(&same));
-        // Different view field (helper_name) -> different key.
+        // A different canvas GUID changes the draw.
         let mut different = base.clone();
-        different.helper_name = Some("screen_b".to_string());
+        different.canvas_guid = Some("guid-b".to_string());
         assert_ne!(ui_render_key(&base), ui_render_key(&different));
+    }
+
+    #[test]
+    fn ui_render_cache_reuses_success_and_failure_for_screen_record_fields() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Synthetic bindings. Only one field changes within each pair.
+        let first = UiBinding {
+            helper_name: Some("screen_a".into()),
+            dashboard_view_index: Some(0),
+            dashboard_screen_slot: Some(0),
+            ..Default::default()
+        };
+        let variants = [
+            UiBinding {
+                helper_name: Some("screen_b".into()),
+                ..first.clone()
+            },
+            UiBinding {
+                dashboard_view_index: Some(1),
+                ..first.clone()
+            },
+            UiBinding {
+                dashboard_screen_slot: Some(1),
+                ..first.clone()
+            },
+        ];
+        let png = vec![1, 2, 3];
+        let error = "synthetic draw failure";
+        for second in &variants {
+            for result in [Ok(png.clone()), Err(error.to_string())] {
+                let calls = AtomicUsize::new(0);
+                let cache = render_unique_ui_bindings(&[&first, second], |_| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    UiRenderOutcome::from_test_result(result.clone())
+                });
+                assert_eq!(calls.load(Ordering::Relaxed), 1);
+                let mut paths = Vec::new();
+                for binding in [&first, second] {
+                    let outcome = cache.renders.get(&ui_render_key(binding)).unwrap().clone();
+                    assert_eq!(outcome.result, result);
+                    let (record, image) = finish_ui_binding_record(
+                        binding,
+                        "test_ship",
+                        "",
+                        "test_scene.json",
+                        None,
+                        &cache.brand_split_names,
+                        outcome,
+                    );
+                    assert_eq!(record.helper_name, binding.helper_name);
+                    assert_eq!(record.dashboard_view_index, binding.dashboard_view_index);
+                    assert_eq!(record.dashboard_screen_slot, binding.dashboard_screen_slot);
+                    if result.is_ok() {
+                        let (path, bytes) = image.unwrap();
+                        assert_eq!(record.generated_image_path.as_ref(), Some(&path));
+                        assert_eq!(bytes, png);
+                        paths.push(path);
+                    } else {
+                        assert_eq!(&record, binding);
+                        assert!(image.is_none());
+                    }
+                }
+                if result.is_ok() {
+                    // Both records keep their generated paths. View/slot-only
+                    // pairs already request the same file within one export.
+                    assert_eq!(paths[0] == paths[1], first.helper_name == second.helper_name);
+                }
+            }
+        }
     }
 
     #[test]

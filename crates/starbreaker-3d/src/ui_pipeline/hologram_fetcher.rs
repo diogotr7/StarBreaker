@@ -9,7 +9,7 @@
 //! perspective) via [`starbreaker_gfx::render_vehicle_hologram`], tinted by the
 //! node's authored background fill (the per-manufacturer holo colour). It is
 //! generic over the loaded ship (root entity), with no ship/screen name
-//! branches.
+//! branches. It shares the placed hull and draw results through [`UiDrawCache`].
 
 use starbreaker_datacore::loadout::EntityIndex;
 use starbreaker_datacore::Database;
@@ -22,11 +22,13 @@ use starbreaker_p4k::MappedP4k;
 use starbreaker_ui::pipeline::{HologramFetcher, HologramImage, RadarColours, RadarHeadingTape, RadarSpokeInput};
 use starbreaker_shadergraph::binding::AttributeEncode;
 
+use super::draw_cache::{DrawKey, PlacedHull, RadarKey, UiDrawCache};
 use crate::pipeline::datacore_path_to_p4k;
 
 /// Resolves and rasterises the loaded ship's hologram on demand.
 pub(super) struct P4kHologramFetcher<'a> {
     pub(super) p4k: &'a MappedP4k,
+    pub(super) cache: &'a UiDrawCache,
     pub(super) db: &'a Database<'a>,
     /// Render scene's root entity name (the player's vehicle). `None` for
     /// non-vehicle exports — the fetcher then yields nothing.
@@ -85,13 +87,8 @@ impl P4kHologramFetcher<'_> {
         };
         Some((mesh, shield_distance))
     }
-}
 
-impl HologramFetcher for P4kHologramFetcher<'_> {
-    fn fetch_vehicle_hologram(&self, width: u32, height: u32, tint: [f32; 4]) -> Option<HologramImage> {
-        if width == 0 || height == 0 {
-            return None;
-        }
+    fn load_placed_hull(&self) -> Option<PlacedHull> {
         let p4k_path = self.hull_geometry_p4k_path()?;
         // Vertex data lives in the `m` companion (`.cgam`/`.cgfm`/`.skinm`);
         // the bare primary file holds the scene-graph/NMC. The full (non-LOD)
@@ -115,9 +112,7 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         // both come from `UIHoloVehicle_Config`; only the fainter alpha is a
         // SELF-STATUS framing choice. `shield_index_start` marks where the
         // shield triangles begin so the renderer can fade them vs the hull.
-        // Shields read as a faint see-through cage, well below the hull alpha.
-        const SELF_STATUS_SHIELD_ALPHA_SCALE: f32 = 0.30;
-        // Owner-tuned view choice (like the framing constants below): shrink the
+        // Owner-tuned view choice: shrink the
         // shield box slightly toward the hull origin so the faces read smaller
         // and hug the hull more closely — keeps them clear of the left/right
         // image edges at this fill. The box GEOMETRY stays data-driven
@@ -137,6 +132,17 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             }
             _ => None,
         };
+        Some(PlacedHull {
+            positions: mesh.positions,
+            indices: mesh.indices,
+            shield_index_start,
+        })
+    }
+
+    fn draw_vehicle(&self, width: u32, height: u32, tint: [f32; 4]) -> Option<HologramImage> {
+        let hull = self.cache.hull.get_or_init(|| self.load_placed_hull()).as_ref()?;
+        // Shields read as a faint see-through cage, well below the hull alpha.
+        const SELF_STATUS_SHIELD_ALPHA_SCALE: f32 = 0.30;
         // SELF-STATUS framing, calibrated to the in-game reference: yaw 0°
         // (nose pointing AWAY / up the frame), pitched -30° so the nose dips
         // DOWN, with perspective, filling roughly half the diagram area.
@@ -164,10 +170,10 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             face_alpha: SELF_STATUS_FACE_ALPHA,
             wire_alpha: SELF_STATUS_WIRE_ALPHA,
             perspective: SELF_STATUS_PERSPECTIVE,
-            shield_index_start,
+            shield_index_start: hull.shield_index_start,
             shield_alpha_scale: SELF_STATUS_SHIELD_ALPHA_SCALE,
         };
-        let img = render_vehicle_hologram(&mesh.positions, &mesh.indices, width, height, &params);
+        let img = render_vehicle_hologram(&hull.positions, &hull.indices, width, height, &params);
         Some(HologramImage {
             width,
             height,
@@ -175,7 +181,7 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         })
     }
 
-    fn fetch_radar_plane(
+    fn draw_radar_plane(
         &self,
         width: u32,
         height: u32,
@@ -186,9 +192,6 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         spokes: &[RadarSpokeInput],
         heading: Option<RadarHeadingTape<'_>>,
     ) -> Option<HologramImage> {
-        if width == 0 || height == 0 {
-            return None;
-        }
         // Resolve the disc material → its diffuse texture: the REAL radar-disc
         // art (concentric rings + degree-tick scale + axis). `disc_material_path`
         // is already the brand-correct material (the IR `primitive_material`
@@ -367,6 +370,54 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
     }
 }
 
+impl HologramFetcher for P4kHologramFetcher<'_> {
+    fn fetch_vehicle_hologram(&self, width: u32, height: u32, tint: [f32; 4]) -> Option<HologramImage> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let key = DrawKey::Vehicle { size: (width, height), tint: tint.map(f32::to_bits) };
+        self.cache.image(key, || self.draw_vehicle(width, height, tint))
+    }
+
+    fn fetch_radar_plane(
+        &self,
+        width: u32,
+        height: u32,
+        colours: RadarColours,
+        disc_material_path: &str,
+        sweep_material_path: Option<&str>,
+        spoke_material_path: Option<&str>,
+        spokes: &[RadarSpokeInput],
+        heading: Option<RadarHeadingTape<'_>>,
+    ) -> Option<HologramImage> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let key = DrawKey::Radar(RadarKey::new(
+            (width, height),
+            self.radar_heading_deg,
+            colours,
+            disc_material_path,
+            sweep_material_path,
+            spoke_material_path,
+            spokes,
+            heading,
+        ));
+        self.cache.image(key, || {
+            self.draw_radar_plane(
+                width,
+                height,
+                colours,
+                disc_material_path,
+                sweep_material_path,
+                spoke_material_path,
+                spokes,
+                heading,
+            )
+        })
+    }
+}
+
 /// The `UIMesh` look of a radar material: `Glow`, `Diffuse`, `Opacity` and the
 /// view-angle PublicParams. `None` when a view-angle param is missing (every
 /// radar material authors them; a material without them is not this shader).
@@ -457,7 +508,14 @@ mod radar_brightness_tests {
         let texture = mtl.materials.iter().find_map(|sm| sm.diffuse_tex.clone()).unwrap();
         let texture = decode_p4k_dds_rgba(p4k, &texture).unwrap();
         let max_tex_a = texture.pixels().map(|px| px.0[3]).max().unwrap() as f32 / 255.0;
-        let fetcher = P4kHologramFetcher { p4k, db: &db, root_entity_name: None, radar_heading_deg: 0.0 };
+        let cache = UiDrawCache::default();
+        let fetcher = P4kHologramFetcher {
+            p4k,
+            db: &db,
+            root_entity_name: None,
+            radar_heading_deg: 0.0,
+            cache: &cache,
+        };
         let (w, h) = (256u32, 256u32);
         let img = fetcher
             .fetch_radar_plane(
