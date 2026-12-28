@@ -195,7 +195,7 @@ fn decal_meshes_are_those_of_the_add_on() {
         assert_eq!(hidden.bounds(), safe_bounds(&mesh, &matrix, &Modifiers::default()), "{}: no face left", words[1]);
         while let Some(line) = lines.next_if(|line| line.starts_with("box ")) {
             let words: Vec<&str> = line.split(' ').collect();
-            let cut = receiver.cut(&frame(words[1]), &list(words[3]), numbers(words[2], f64::from_le_bytes)[0], &mut Hidden::default()).unwrap();
+            let cut = receiver.cuts(&[(&frame(words[1]), 1)], &list(words[3]), numbers(words[2], f64::from_le_bytes)[0]).unwrap().remove(0);
             let answer = lines.next().unwrap();
             let Some(slots) = answer.strip_prefix("cut ") else {
                 assert!(cut.is_none(), "object {objects}: a cut that the add-on does not make");
@@ -263,10 +263,26 @@ fn a_decal_has_no_face_under_a_solid_one() {
         ("nothing is known", [false, false], &all, vec![0, 1]),
     ] {
         let receiver = two_squares().with_uses(solid.map(use_of).to_vec(), Vec::new());
-        let mut hidden = Hidden::default();
-        assert!(receiver.cut(top, &[0, 1], 0.002, &mut hidden).unwrap().is_some());
-        assert_eq!(slots(receiver.cut(&all, &[0, 1], 0.001, &mut hidden).unwrap()), want, "{what}");
+        let [under, over] = receiver.cuts(&[(&all, 1), (top, 2)], &[0, 1], 0.001).unwrap().try_into().unwrap();
+        assert!(over.is_some());
+        assert_eq!(slots(under), want, "{what}");
     }
+}
+
+/// A mesh lies just above those that are left under it. The boxes that overlap it do not matter (WOR-4056).
+#[test]
+fn a_decal_lies_one_step_above_the_decals_under_it() {
+    let steps = |solid: [bool; 2], projectors: &[(&Frame, u32)]| -> Vec<Option<u32>> {
+        let receiver = two_squares().with_uses(solid.map(|is_solid| SlotUse { is_solid, layers: None }).to_vec(), Vec::new());
+        let height = |cut: Cut| (cut.mesh.arrays.positions[0][2] / 0.001).round() as u32;
+        receiver.cuts(projectors, &[0, 1], 0.001).unwrap().into_iter().map(|cut| cut.map(height)).collect()
+    };
+    let (all, part) = (cube([1.0, 0.5, 0.0], 2.0), cube([1.5, 0.5, 0.0], 0.9));
+    let (left, right) = (cube([0.4, 0.5, 0.0], 0.5), cube([1.6, 0.5, 0.0], 0.5));
+    assert_eq!(steps([true; 2], &[(&all, 1), (&all, 2), (&all, 9)]), [None, None, Some(1)], "nothing is left under it");
+    assert_eq!(steps([false; 2], &[(&all, 1), (&all, 2), (&all, 9)]), [Some(1), Some(2), Some(3)], "light passes through all");
+    assert_eq!(steps([true; 2], &[(&all, 3), (&part, 7)]), [Some(1), Some(2)], "a part of the first is left");
+    assert_eq!(steps([true; 2], &[(&right, 4), (&left, 1), (&left, 6)]), [Some(1), Some(1), Some(2)], "the first is on another face");
 }
 
 #[test]
@@ -274,7 +290,7 @@ fn a_decal_has_the_layers_that_its_materials_read() {
     let reads = |name: &str| SlotUse { is_solid: false, layers: Some(Arc::new(HashSet::from([name.to_string()]))) };
     let names = |uses: Vec<SlotUse>, shown: &[&str]| {
         let receiver = two_squares().with_uses(uses, shown.iter().map(|name| name.to_string()).collect());
-        receiver.cut(&cube([0.5, 0.5, 0.0], 0.5), &[0], 0.0, &mut Hidden::default()).unwrap().unwrap().mesh.vert_names
+        receiver.cuts(&[(&cube([0.5, 0.5, 0.0], 0.5), 1)], &[0], 0.0).unwrap().remove(0).unwrap().mesh.vert_names
     };
     assert_eq!(names(vec![reads("read"), reads("unread")], &[]), ["read"], "the mesh has no face of the second slot");
     assert_eq!(names(vec![reads("other")], &["unread"]), ["unread"]);

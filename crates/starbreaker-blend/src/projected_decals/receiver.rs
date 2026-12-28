@@ -3,7 +3,7 @@
 //! The rounding is that of `numpy` in `f64`, with the result stored as `f32`. The order of each
 //! addition is the one of numpy.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -44,9 +44,8 @@ pub struct SlotUse {
     pub layers: Option<Arc<HashSet<String>>>,
 }
 
-/// The faces of an object that lie under a decal which hides them. [`Receiver::cut`] adds to it.
-#[derive(Debug, Clone, Default)]
-pub struct Hidden(HashSet<usize>);
+/// The faces of an object that lie under a decal which hides them.
+type Hidden = HashSet<usize>;
 
 /// The decal mesh of one projector on one object, in the space of the object.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,18 +102,50 @@ impl Receiver {
         self.bounds
     }
 
-    /// The decal mesh of a projector: the faces in `slots` that reach its box, cut to it and moved
-    /// `lift` metres (in the world) along their normals. `None`: no such face reaches it.
+    /// The decal mesh of each projector: the faces in `slots` that reach its box, cut to it and moved along their
+    /// normals. `None`: it has no such face. `projectors`: the box and the depth. One with a larger depth draws over
+    /// the others, and has them in its material.
     ///
-    /// `hidden`: the faces under the decals that were cut before, with a larger `lift`. The mesh does not have
-    /// them: such a decal draws the same surface above, with this projector in its material.
-    pub fn cut(&self, projector: &Frame, slots: &[u32], lift: f64, hidden: &mut Hidden) -> Result<Option<Cut>, String> {
-        let Some(faces) = self.faces_inside(projector, slots, hidden) else { return Ok(None) };
+    /// So a mesh does not have a face under a higher solid decal. And it lies one `step` (metres in the world) above
+    /// the highest mesh that still has one of its faces. More would open a gap at each edge of the object, with
+    /// nothing in it (WOR-4056). All of a mesh has one height: the object can have surfaces closer together than a
+    /// step, and they must keep their order.
+    pub fn cuts(&self, projectors: &[(&Frame, u32)], slots: &[u32], step: f64) -> Result<Vec<Option<Cut>>, String> {
+        let mut from_top: Vec<usize> = (0..projectors.len()).collect();
+        from_top.sort_by_key(|&projector| std::cmp::Reverse(projectors[projector].1));
+        let mut hidden = Hidden::default();
+        let mut faces: Vec<Option<Faces>> = projectors.iter().map(|_| None).collect();
+        for &projector in &from_top {
+            faces[projector] = self.faces_inside(projectors[projector].0, slots, &mut hidden);
+        }
+        // Face of the object -> the steps to the highest mesh that has it.
+        let mut tops: HashMap<usize, u32> = HashMap::new();
+        let mut cuts: Vec<Option<Cut>> = projectors.iter().map(|_| None).collect();
+        from_top.reverse();
+        // The boxes of one depth do not overlap, so none of them lies on another.
+        for level in from_top.chunk_by(|&a, &b| projectors[a].1 == projectors[b].1) {
+            let mut made = Vec::new();
+            for &projector in level {
+                let Some(faces) = &faces[projector] else { continue };
+                let steps = 1 + faces.sources.iter().filter_map(|face| tops.get(face)).max().copied().unwrap_or_default();
+                cuts[projector] = Some(self.cut(faces, f64::from(steps) * step)?);
+                made.extend(faces.sources.iter().map(|&face| (face, steps)));
+            }
+            for (face, steps) in made {
+                let top = tops.entry(face).or_default();
+                *top = steps.max(*top);
+            }
+        }
+        Ok(cuts)
+    }
+
+    /// The decal mesh with these faces, moved `lift` metres (in the world) along their normals.
+    fn cut(&self, faces: &Faces, lift: f64) -> Result<Cut, String> {
         let arrays = &self.mesh.arrays;
         let count = faces.corners.len() - 1;
         let position = |corner: usize| wide(self.positions[arrays.corner_verts[corner] as usize]);
         let mut positions = faces.interpolate(position);
-        self.lift(&faces, &mut positions, lift);
+        self.lift(faces, &mut positions, lift);
         let normals: Vec<V3> = faces
             .interpolate(|corner| wide(self.corner_normals[corner]))
             .into_iter()
@@ -166,7 +197,7 @@ impl Receiver {
         cut.mesh.corner_names.push(CUSTOM_NORMAL_ATTRIBUTE.to_string());
         new.corner_layers.push(Layer::Short2(custom.data));
         cut.mesh.arrays = new;
-        Ok(Some(cut))
+        Ok(cut)
     }
 
     fn use_of(&self, slot: i32) -> Option<&SlotUse> {
@@ -188,7 +219,7 @@ impl Receiver {
         for (face, range) in arrays.face_offsets.windows(2).enumerate() {
             let range = range[0] as usize..range[1] as usize;
             let slot = arrays.material_index.get(face).map_or(0, |&slot| slot);
-            if hidden.0.contains(&face) || range.len() < 3 || !slots.iter().any(|&allowed| i64::from(allowed) == i64::from(slot)) {
+            if hidden.contains(&face) || range.len() < 3 || !slots.iter().any(|&allowed| i64::from(allowed) == i64::from(slot)) {
                 continue;
             }
             let (shared, either) = arrays.corner_verts[range.clone()].iter().fold((u8::MAX, 0), |(shared, either), &vert| {
@@ -197,7 +228,7 @@ impl Receiver {
             });
             if either == 0 {
                 if self.use_of(slot).is_some_and(|slot| slot.is_solid) {
-                    hidden.0.insert(face);
+                    hidden.insert(face);
                 }
                 whole.push((face, range));
             } else if shared == 0 {

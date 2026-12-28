@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::projected_decals::{
-    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Hidden, Modifiers, Reach, Receiver, RestPose, SlotUse,
+    container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times, safe_bounds, Cut, Displace, Frame, Modifiers, Reach, Receiver, RestPose, SlotUse,
 };
 use starbreaker_blend::relief_hosts::Mesh;
 use starbreaker_nodes::{SurfaceUses, TakesProjectors};
@@ -45,7 +45,7 @@ use super::{interior_parent_empty_name, LinkedMeshInstance};
 
 /// The most projectors in one decal material (`PROJECTOR_COMPOSE_LIMIT`).
 const COMPOSE_LIMIT: usize = 16;
-/// The height of a decal above what is under it, in metres (`PROJECTOR_DECAL_LIFT`).
+/// The height of a decal above the decal or the surface under it, in metres (`PROJECTOR_DECAL_LIFT`).
 const LIFT: f64 = 0.001;
 /// What each drawn decal assumes, and what one assumes whose box overlaps another.
 const OPACITY_ASSUMED: &str = "projector_instance_opacity_assumed";
@@ -429,16 +429,11 @@ fn on_object(
     }
     let of_slots = slots.iter().map(|name| name.as_ref().map(|name| uses[name].clone()).unwrap_or_default()).collect();
     let receiver = receiver.with_uses(of_slots, stored.shown_layers(mesh).into_iter().flatten().collect());
-    let mut hidden = Hidden::default();
-    // The highest decal first: it hides the others.
-    let mut from_top = made.reaching.clone();
-    from_top.sort_by_key(|&projector| std::cmp::Reverse(projectors[projector].depth));
-    for projector in from_top {
-        let Projector { world, depth, .. } = &projectors[projector];
-        let Some(cut) = receiver.cut(world, &allowed, f64::from(*depth) * LIFT, &mut hidden)? else { continue };
+    let boxes: Vec<_> = made.reaching.iter().map(|&projector| (&projectors[projector].world, projectors[projector].depth)).collect();
+    for (&projector, cut) in made.reaching.iter().zip(receiver.cuts(&boxes, &allowed, LIFT)?) {
+        let Some(cut) = cut else { continue };
         let materials = cut.slots.iter().map(|&slot| slots[slot as usize].clone().expect("a slot that takes a decal has a material")).collect();
         made.pieces.push(Arc::new(Piece { projector, instance, object, source: stored.clone(), cut, materials }));
     }
-    made.pieces.sort_by_key(|piece| piece.projector);
     Ok(made)
 }

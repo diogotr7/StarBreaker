@@ -11,8 +11,8 @@
 //!   layers of boxes that overlap ([`decal_layers`]).
 //! - `clip`: a face cut to the box.
 //! - `modifiers`: the mesh that the render shows, after the modifiers of the object ([`Modifiers`]).
-//! - `receiver`: an object as the render shows it ([`Receiver`]), and its decal meshes ([`Receiver::cut`]). A mesh does not
-//!   have what its materials do not show ([`SlotUse`], [`Hidden`]). [`safe_bounds`] finds the objects
+//! - `receiver`: an object as the render shows it ([`Receiver`]), and its decal meshes ([`Receiver::cuts`]). A mesh does not
+//!   have what its materials do not show ([`SlotUse`]). [`safe_bounds`] finds the objects
 //!   that no projector reaches, without that work.
 //!
 //! The input is the evaluated mesh. An object with a modifier that [`Modifiers`] does not have is the
@@ -28,5 +28,5 @@ mod tests;
 
 pub use frames::{DecalLayer, Frame, Reach, axes, container_frame, decal_layers, frame_of, local_matrix, lower_overlaps, matrix_times};
 pub use modifiers::{Displace, Modifiers, GLASS_PANE_OFFSET};
-pub use receiver::{Cut, Hidden, Receiver, SlotUse, safe_bounds};
+pub use receiver::{Cut, Receiver, SlotUse, safe_bounds};
 pub use rest_pose::RestPose;

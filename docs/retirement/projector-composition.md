@@ -148,6 +148,9 @@ Each projector now draws on decal meshes (`importer/projected_decal_meshes.py`,
   fights it (EEVEE depth, Cycles hit). A ray-visibility trick cannot hide the
   receiver only inside the box, so the lift is the general choice. The decal
   mesh casts no shadow (`visible_shadow` off): the receiver under it casts it.
+- Since WOR-4056 a mesh does not have a face under a higher solid decal, and `depth` counts only the meshes
+  that are left under it: one more than the highest that has one of its faces. With the old count, the gap at
+  each edge of a facet grew to the full height of the stack, with nothing in it.
 - The lift grows with depth, and depth has no fixed bound: it is the longest run
   of boxes that each overlap the one before (the compose limit cuts a chain, not
   a depth). The New Babbage hangar reaches depth 8 (8 mm; 190 of its 469
