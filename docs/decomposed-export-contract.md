@@ -730,7 +730,8 @@ when the scene has no such property, so the scene always has all of them, as cus
 - `starbreaker_adapted_luminance`: 0.18, and `starbreaker_mean_log_luminance`: its log2, the engine at exposure 1.
 
 They belong to the scene of the file. An object that is appended or linked into another scene reads the values of that
-scene: 0 when it has none and the add-on is off, the defaults above when the add-on is on.
+scene. When it has none, the object gets the defaults above, with the add-on on or off: the node group of a shader mixes
+in each default that is not 0 where the Alpha of the Attribute node is 0 (WOR-4109).
 
 Materials of the Game match lighting mode (WOR-3857). No object uses them in the state of the file; the package root
 keeps them in it with two custom properties:
