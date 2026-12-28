@@ -17,7 +17,10 @@
 //! changes in `material_id` and `source_material_id` alike: both index the
 //! resolved set, and readers prefer the source one.
 //! [`cover_slots`] applies the rule to the `.mtl` of a paint: the mesh keeps the
-//! slots of the ship's own `.mtl`, so the paint's set grows instead.
+//! slots of the ship's own `.mtl`, so the paint's set grows instead. A slot that
+//! is a `MeshDecal` in the ship's own `.mtl` draws nothing without an entry in the
+//! paint: the game shows bare hull there (WOR-4249). The equipped paint and the
+//! paint list both use it, so an export in a paint and a change to it draw the same.
 //! [`PartMaterials`] gives a mesh merged from several files (the attachments
 //! of a `.cdf`) one set, where each part still draws with its own materials.
 //! [`DEFAULT_MATERIAL_PATH`] is the engine default's P4k path.
@@ -25,7 +28,7 @@
 use std::collections::HashMap;
 
 use crate::error::Error;
-use crate::mtl::{MtlFile, SubMaterial};
+use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
 use crate::types::{Mesh, SubMesh};
 
 /// P4k path of the engine's default material.
@@ -74,20 +77,53 @@ pub(crate) fn cover_slots(
     default_material: impl FnOnce() -> Result<SubMaterial, Error>,
 ) -> Result<(), Error> {
     let slot = |submesh: &SubMesh| submesh.source_material_id.unwrap_or(submesh.material_id);
-    let _ = own;
     let count = mesh.submeshes.iter().map(|submesh| slot(submesh) as usize + 1).max().unwrap_or(0);
     if count <= materials.materials.len() {
         return Ok(());
     }
-    let material = if materials.material_set.sub_materials {
-        default_material()?
-    } else {
+    if !materials.material_set.sub_materials {
         // Its one material serves every slot. From here on each slot has a copy.
         materials.material_set.sub_materials = true;
-        materials.materials[0].clone()
+        let material = materials.materials[0].clone();
+        materials.materials.resize(count, material);
+        return Ok(());
+    }
+    let own_decal = |slot: usize| {
+        own.and_then(|own| own.materials.get(slot)).filter(|own| own.shader_family() == ShaderFamily::MeshDecal)
     };
-    materials.materials.resize(count, material);
+    let missing: Vec<_> = (materials.materials.len()..count).map(|slot| own_decal(slot).map(undrawn)).collect();
+    let default = if missing.iter().any(Option::is_none) { Some(default_material()?) } else { None };
+    materials.materials.extend(missing.into_iter().filter_map(|material| material.or_else(|| default.clone())));
     Ok(())
+}
+
+/// A NoDraw material with the name of `material` and nothing else of it.
+fn undrawn(material: &SubMaterial) -> SubMaterial {
+    SubMaterial {
+        name: material.name.clone(),
+        shader: "NoDraw".to_owned(),
+        is_nodraw: true,
+        diffuse: [1.0; 3],
+        opacity: 1.0,
+        alpha_test: 0.0,
+        string_gen_mask: String::new(),
+        specular: [0.0; 3],
+        shininess: 0.0,
+        emissive: [0.0; 3],
+        glow: 0.0,
+        surface_type: String::new(),
+        diffuse_tex: None,
+        normal_tex: None,
+        layers: Vec::new(),
+        palette_tint: 0,
+        texture_slots: Vec::new(),
+        public_params: Vec::new(),
+        authored_attributes: Vec::new(),
+        authored_textures: Vec::new(),
+        authored_child_blocks: Vec::new(),
+        editable: Default::default(),
+        decal_alpha: None,
+    }
 }
 
 fn set_slot(submesh: &mut SubMesh, slot: u32) {

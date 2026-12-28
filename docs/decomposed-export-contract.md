@@ -1851,11 +1851,14 @@ multi-material override too short for the mesh falls back to the mesh's own
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
-The mesh keeps the slots of the ship's own `.mtl` in every paint (`paints.json`).
-So the sidecar of a paint has a record at each slot `index` of the mesh past the
-paint's `.mtl`: the engine default, or a copy of the one material of a `.mtl`
-without `<SubMaterials>` (WOR-4194, `material_slots.rs`, `cover_slots`). A reader
-only looks up the `index`. This adds records and no field.
+The mesh keeps the slots of the ship's own `.mtl` in every paint (`paints.json`),
+also when the ship is exported in that paint. So the sidecar of a paint has a record
+at each slot `index` of the mesh past the paint's `.mtl`: the engine default, or a
+copy of the one material of a `.mtl` without `<SubMaterials>` (WOR-4194,
+`material_slots.rs`, `cover_slots`). A slot that is a `MeshDecal` in the ship's own
+`.mtl` draws nothing there, as in the game: its record is NoDraw, or there is none
+when no paint of the ship draws the slot (WOR-4309). A reader only looks up the
+`index`. This adds records and no field.
 
 A `.cdf` merges its attachments into one mesh with one sidecar, that of the
 first part's `.mtl`. Each later part draws with its own material: the
