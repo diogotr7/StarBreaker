@@ -835,7 +835,7 @@ match and back makes the collections again. The blockers of the other paints are
 
 What each mesh object has besides its materials (WOR-4029):
 
-- **`StarBreaker NoDraw Faces`**, first in the modifier stack: it deletes the faces of the slots whose material the
+- **`StarBreaker NoDraw Faces`**, first in the modifier stack (after `StarBreaker Zones` of a character): it deletes the faces of the slots whose material the
   game does not draw. **`StarBreaker Glass Panes`**, next in the stack: it moves the faces of each `GlassPBR` slot with
   `alpha_config.cull_back` 0.5 mm along their normals. An object has one only when a face of its mesh has such a slot.
 - **Their node groups** have the name of the modifier and the slots (`StarBreaker Glass Panes 0,3`). Objects with the
@@ -3916,7 +3916,7 @@ say when the exporter could not read the texture or the faces of one. So the add
   (DataCore path); `geometry`: the package geometry path.
 - `covered_zones`: the zone hashes of this piece that other worn items cover
   (`character::clothing::hidden_zones`, the engine's layer rule), sorted. The
-  add-on hides the faces whose `starbreaker_zone` is in the list.
+  `scene.blend` hides the faces whose `starbreaker_zone` is in the list, and the add-on does so after a change.
 - `head_tags` (`pieces[]` and `rigid[]`): the tags the item publishes to the head items
   (`character::clothing::Clothing::head_tags`): for head wear
   (`SCItemClothingParams.Type` = `ClothingTypeHeadWear`) its `HairTag`
@@ -3946,7 +3946,7 @@ keeps the parent's mesh; with none, the parent's mesh
 for each child mesh too (`character::items::head_item_variants`: same port
 and record; own `.skin`, wrapped like the base), so a swap of head
 wear needs no new `scene.blend`. Each head item mesh that is not the one drawn
-is in `covered_objects`; the add-on hides it and shows it again when a later
+is in `covered_objects`; `scene.blend` hides it, and the add-on shows it again when a later
 outfit draws it. Brows and lashes have no tagged children and never change. A
 package made before this rule has no variant objects: under a hat its hair is
 hidden, not swapped. The GLB form writes only the drawn mesh.
@@ -4038,6 +4038,15 @@ degrees, as for a ship port offset). In `scene.blend` the writer parents the
 child's anchor to that bone of the package armature (`PARBONE`, with
 `parentinv` taking it from the bone's tail back to its head), when no node of
 that name exists. So the item follows the pose with no add-on step.
+
+What the outfit covers is hidden in `scene.blend` (WOR-4388), so a file that is opened with no add-on shows no skin
+through the clothes. The file has the state that the add-on makes after a change:
+
+- Each mesh object of an item with `covered_zones` has the modifier `StarBreaker Zones`, first in the stack. The meshes of
+  an item share the node group `StarBreaker Zones of <object>`. The add-on makes a group of its own at a change.
+- The mesh objects and the anchor of each name in `covered_objects`, and of each object that only options of an `item` slot
+  of `choices` that are not `current` have, are hidden in the render (`hide_render`) and in the view layer (`hide_get()`). They have
+  `starbreaker_hidden_by_outfit` = true: the add-on shows only objects with this mark again.
 
 Hiding the zones in Blender: one Geometry Nodes modifier on each piece deletes
 the faces of a boolean face attribute that the add-on sets from

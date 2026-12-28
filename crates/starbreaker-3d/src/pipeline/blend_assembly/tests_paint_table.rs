@@ -36,6 +36,12 @@ impl<'a> Properties<'a> {
         self.of(object).into_iter().find(|property| cstr(property.data, field("name"), 64) == name)
     }
 
+    /// `object` can have no properties.
+    pub(super) fn has(&self, object: &str, name: &str) -> bool {
+        let block = self.blend.ids(b"OB").find(|block| block.id_name() == object).expect("the object");
+        ptr_at(block.data, starbreaker_blend::ID_PROPERTIES_OFFSET) != 0 && self.get(object, name).is_some()
+    }
+
     pub(super) fn text(&self, object: &str, name: &str) -> Option<String> {
         let data = self.blend.block(ptr_at(self.get(object, name)?.data, field("data.pointer")))?.data;
         Some(cstr(data, 0, data.len()).to_string())
