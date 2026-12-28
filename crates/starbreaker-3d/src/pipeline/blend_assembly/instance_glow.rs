@@ -22,6 +22,8 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::Value;
 use starbreaker_blend::IdPropValue;
 
+use super::light_power::ENGINE_MAX_HALF_ANGLE_DEG;
+
 type Rgb = [f64; 3];
 
 /// (interior index, brush key) to the `starbreaker_instance_glow` JSON text.
@@ -97,8 +99,6 @@ pub(super) fn active_glow(text: &str) -> Option<Rgb> {
 /// Smallest bulb radius and plane side the engine's light setters accept (m).
 const MIN_LINK_BULB_RADIUS: f64 = 0.002;
 const MIN_LINK_PLANE_SIDE: f64 = 0.004;
-/// Largest projector half FOV the glow amount uses (degrees).
-const MAX_LINK_HALF_FOV_DEG: f64 = 87.5;
 /// Rec. 709 luminance weights, as `common.GetLuminance`.
 const REC709: Rgb = [0.2126, 0.7152, 0.0722];
 
@@ -114,7 +114,7 @@ fn link_geometry(light: &Value) -> Option<f64> {
     match light.get("light_type")?.as_str()? {
         "Omni" | "SoftOmni" => Some(4.0 * std::f64::consts::PI * (1.0 + bulb()?).powi(2)),
         "Projector" => {
-            let half_fov = number("outer_angle")?.min(MAX_LINK_HALF_FOV_DEG).to_radians();
+            let half_fov = number("outer_angle")?.min(f64::from(ENGINE_MAX_HALF_ANGLE_DEG)).to_radians();
             let omega = 4.0 * half_fov.sin().powi(2).asin();
             let textured = light.get("projector_texture").and_then(Value::as_str).is_some_and(|t| !t.is_empty());
             Some(omega * (1.0 + bulb()?).powi(2) * if textured { 0.5 } else { 1.0 })

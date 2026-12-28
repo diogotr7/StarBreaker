@@ -6248,7 +6248,8 @@ pub fn extract_lights_from_interiors(
                 light_info.inner_angle,
                 light_info.outer_angle,
             ) {
-                let spot_size = outer.to_radians() * 2.0;  // Full cone aperture
+                // Full cone aperture; the gobo lookup divides by the tangent of its half.
+                let spot_size = light_power::engine_half_angle(Some(outer)).unwrap_or(0.0).to_radians() * 2.0;
                 let spot_blend = if outer > 0.0 {
                     (1.0 - (inner / outer)).max(0.0).min(1.0)  // Feather width, clamped
                 } else {
