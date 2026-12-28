@@ -438,11 +438,11 @@ pub fn compile_ir_for_binding_with(
 
 /// Binding-independent warnings from a draw that may be shared across screens.
 #[derive(Clone, Default)]
-pub struct UiRenderDiagnostics {
+pub struct UiDrawWarnings {
     unresolved_content_canvas: bool,
 }
 
-impl UiRenderDiagnostics {
+impl UiDrawWarnings {
     /// Report warnings using the screen that consumes the draw.
     pub fn log_warnings(&self, helper_name: Option<&str>, content_guid: Option<&str>) {
         if self.unresolved_content_canvas {
@@ -465,7 +465,7 @@ impl UiRenderDiagnostics {
 fn compile_ir_for_binding_with_assets(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
-    diagnostics: Option<&mut UiRenderDiagnostics>,
+    diagnostics: Option<&mut UiDrawWarnings>,
 ) -> Result<(UiIrDocument, crate::swf_assets::SwfAssetLibrary), UiError> {
     // Per-screen engine values (transit floor name, MFD background gate)
     // overlay the shared registry; see `binding_overlay_registry`.
@@ -544,7 +544,7 @@ fn compile_ir_for_binding_with_assets(
             // Without the bound content's record name the frame falls back to its
             // arbitrary static-default view, which usually renders the wrong
             // content. Surface it rather than failing silently.
-            let warning = UiRenderDiagnostics { unresolved_content_canvas: true };
+            let warning = UiDrawWarnings { unresolved_content_canvas: true };
             if let Some(diagnostics) = diagnostics {
                 *diagnostics = warning;
             } else {
@@ -834,10 +834,10 @@ pub fn render_for_binding_ir_with(
 pub fn render_for_binding_ir_with_diagnostics(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
-    mut diagnostics: Option<&mut UiRenderDiagnostics>,
+    mut diagnostics: Option<&mut UiDrawWarnings>,
 ) -> Result<Vec<u8>, UiError> {
     if let Some(diagnostics) = diagnostics.as_deref_mut() {
-        *diagnostics = UiRenderDiagnostics::default();
+        *diagnostics = UiDrawWarnings::default();
     }
     let (ir, swf_assets) = timed("compile", || {
         compile_ir_for_binding_with_assets(inputs, defaults, diagnostics)

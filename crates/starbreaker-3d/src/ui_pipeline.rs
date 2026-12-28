@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
-use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView, UiRenderDiagnostics};
+use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView, UiDrawWarnings};
 
 use crate::types::UiBinding;
 
@@ -141,7 +141,7 @@ pub fn render_ui_binding_png(
 #[derive(Clone)]
 pub(crate) struct UiRenderOutcome {
     pub(crate) result: Result<Vec<u8>, String>,
-    diagnostics: UiRenderDiagnostics,
+    diagnostics: UiDrawWarnings,
     elapsed: Option<Duration>,
 }
 
@@ -163,7 +163,7 @@ impl UiRenderOutcome {
 
     #[cfg(test)]
     pub(crate) fn from_test_result(result: Result<Vec<u8>, String>) -> Self {
-        Self { result, diagnostics: UiRenderDiagnostics::default(), elapsed: None }
+        Self { result, diagnostics: UiDrawWarnings::default(), elapsed: None }
     }
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn draw_ui_binding_png(
         hologram_fetcher: Some(&hologram_fetcher),
     };
     let _ = texture_mip; // size is fixed per binding_kind; mip is applied at texture level
-    let mut diagnostics = UiRenderDiagnostics::default();
+    let mut diagnostics = UiDrawWarnings::default();
     let local_registry;
     let registry = match defaults_registry {
         Some(registry) => registry,

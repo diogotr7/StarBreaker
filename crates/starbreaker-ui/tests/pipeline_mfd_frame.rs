@@ -190,7 +190,7 @@ fn inputs_with_binding<'a>(
 fn reusable_draw_error_excludes_the_helper_name() {
     use starbreaker_ui::DefaultValueRegistry;
     use starbreaker_ui::pipeline::{
-        UiRenderDiagnostics, render_for_binding_ir_with_diagnostics,
+        UiDrawWarnings, render_for_binding_ir_with_diagnostics,
     };
 
     let fetcher = MapCanvasFetcher(HashMap::new());
@@ -205,7 +205,7 @@ fn reusable_draw_error_excludes_the_helper_name() {
     let error = render_for_binding_ir_with_diagnostics(
         &inputs,
         &defaults,
-        Some(&mut UiRenderDiagnostics::default()),
+        Some(&mut UiDrawWarnings::default()),
     )
     .unwrap_err()
     .to_string();
