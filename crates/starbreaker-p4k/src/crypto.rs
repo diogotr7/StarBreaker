@@ -37,3 +37,17 @@ pub fn decrypt(data: &[u8]) -> Result<Vec<u8>, P4kError> {
 
     Ok(buf)
 }
+
+/// Encrypt test data the way [`decrypt`] expects it, padded with zero bytes.
+#[cfg(test)]
+pub(crate) fn encrypt(data: &[u8]) -> Vec<u8> {
+    use aes::cipher::BlockModeEncrypt;
+
+    let mut buf = data.to_vec();
+    buf.resize(data.len().next_multiple_of(16), 0);
+    let size = buf.len();
+    cbc::Encryptor::<aes::Aes128>::new(&AES_KEY.into(), &AES_IV.into())
+        .encrypt_padded::<aes::cipher::block_padding::NoPadding>(&mut buf, size)
+        .unwrap();
+    buf
+}
