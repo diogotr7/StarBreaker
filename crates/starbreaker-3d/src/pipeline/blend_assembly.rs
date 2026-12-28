@@ -4584,7 +4584,7 @@ fn create_scene_blend_and_materials(
     for &object_ptr in &fog_volumes.objects {
         interior_coll_obj_ptrs.push((ptrs.alloc(), object_ptr));
     }
-    for &(object_ptr, is_interior) in holo_volumes.iter().flat_map(|holo| &holo.objects) {
+    for &(object_ptr, is_interior) in &holo_volumes.objects {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
     }
@@ -5077,7 +5077,7 @@ fn create_scene_blend_and_materials(
         (0..local_mesh_object_data.len()).for_each(|entry| skin_media.write_drivers(&mut file, entry));
         rigs.objects().iter().for_each(|rig_object| rig_object.write(&mut file));
         file.extend_from_slice(&fog_volumes.blocks);
-        file.extend_from_slice(holo_volumes.as_ref().map_or(&[], |holo| &holo.blocks));
+        file.extend_from_slice(&holo_volumes.blocks);
         let mesh = |(entry, modifiers): (&(u64, _, _, usize, _, _, _), &mesh_modifiers::MeshModifiers)| {
             let strength = decal_lifts.strength(&mesh_instances_input[entry.3]) as f32;
             (entry.0, (entry.3, (modifiers.decal_offset != 0).then_some(strength)))
@@ -5168,8 +5168,7 @@ fn create_scene_blend_and_materials(
                 lamp_blockers::Lamp { name, source_name: light_source_names.get(name).map_or(name, String::as_str), object: *object, data }
             })
             .collect();
-        let is_complete = projected_decals.is_some() && holo_volumes.is_some();
-        let passes = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| is_complete);
+        let passes = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| projected_decals.is_some());
         let scene = |paint: usize| passes.map(|((blocks, hosts), foreign)| projected_decals::Scene {
             package, instances: mesh_instances_input, blocks, hosts, foreign, paint,
         });
@@ -5334,13 +5333,25 @@ fn create_scene_blend_and_materials(
         modifiers.covered_zones = worn_outfit.modifier(&mut ptrs, &mesh_instances_input[local_mesh_object_entries[entry].3]);
         set_object_modifiers_listbase(&mut local_mesh_object_data[entry].1, modifiers.first(), modifiers.last());
     }
+    // The materials of the Game match mode hold places in the world, so each object has its place now.
+    let game_match = match &package {
+        Some(package) => {
+            let roots = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)];
+            let empties = parent_empty_data.iter().chain(&instance_anchor_data).chain(&source_empty_data).map(|(ptr, data)| (*ptr, data));
+            let meshes = local_mesh_object_data.iter().map(|(ptr, data, _, _)| (*ptr, data));
+            let placements = blender_matrix::Placements::new(roots.into_iter().chain(empties).chain(meshes).map(|(ptr, data)| (ptr, &**data)));
+            game_match::GameMatch::plan(&mut ptrs, package, &fog_volumes, &placements, |name| parent_empty_ptr_by_name.get(name).copied())?
+        }
+        None => Default::default(),
+    };
     let mut root_properties = package_root_properties(package_name);
     let engine_glow = package_files.and_then(|files| engine_glow_root::root_properties(package_name, files));
     if let Some(world) = &world {
-        let sampled = glows_sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        let sampled = glows_sampled && !holo_volumes.has_unknown_glow;
         root_properties.extend(handoff::root_properties(
-            &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
-            raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
+            &scene_materials, &fog_volumes, &holo_volumes, &game_match, &skin_media, world, sampled,
+            foreign_meshes.as_ref().is_some_and(|meshes| meshes.is_complete), projected_decals.as_ref(),
+            raised_sheets.as_ref().is_some_and(|sheets| sheets.is_complete), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
             engine_glow.is_some(), objects_finished,
         ));
     }
@@ -5358,17 +5369,6 @@ fn create_scene_blend_and_materials(
     root_properties.extend(paint_table.changing_texts(reports.as_slice()));
     root_properties.extend(choice_table.root_properties(&scene_material_order)?);
 
-    // The materials of the Game match mode hold places in the world, so each object has its place now.
-    let game_match = match &package {
-        Some(package) => {
-            let roots = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)];
-            let empties = parent_empty_data.iter().chain(&instance_anchor_data).chain(&source_empty_data).map(|(ptr, data)| (*ptr, data));
-            let meshes = local_mesh_object_data.iter().map(|(ptr, data, _, _)| (*ptr, data));
-            let placements = blender_matrix::Placements::new(roots.into_iter().chain(empties).chain(meshes).map(|(ptr, data)| (ptr, &**data)));
-            game_match::GameMatch::plan(&mut ptrs, package, &fog_volumes, &placements, |name| parent_empty_ptr_by_name.get(name).copied())?
-        }
-        None => Default::default(),
-    };
     root_properties.extend(game_match.root_properties()?);
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
     if let Some(props) = &package_root_idprops {
@@ -5519,9 +5519,7 @@ fn create_scene_blend_and_materials(
         decals.write_into(&mut out)?;
     }
     out.extend_from_slice(&fog_volumes.blocks);
-    if let Some(holo_volumes) = &holo_volumes {
-        out.extend_from_slice(&holo_volumes.blocks);
-    }
+    out.extend_from_slice(&holo_volumes.blocks);
     out.extend_from_slice(&game_match.blocks);
     game_match.write_images(&mut out)?;
     scene_materials.write_library(&mut out)?;

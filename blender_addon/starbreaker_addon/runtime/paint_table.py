@@ -209,6 +209,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str, warn:
     objects = own_objects(package_root)
     is_realistic = not is_game_match(context)
     has_blockers = table.header.has_blockers
+    lamp_pass = _lamp_pass(context, package_root) if is_realistic and not has_blockers else None
     edited = {part.obj for part in table.parts
               if part.meshes is not None and not part.is_decal and not _is_of_the_table(part.obj, part.meshes)}
     changes = Changes(meshes_of_others(objects))
@@ -270,13 +271,25 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str, warn:
         if collection.users == 0:
             bpy.data.collections.remove(collection)
     context.view_layer.update()
-    if is_realistic and not has_blockers:
+    if lamp_pass is not None:
         from .package_passes import run_passes
 
-        run_passes(context, package_root, (AREA_LIGHTS,))
+        run_passes(context, package_root, (AREA_LIGHTS,), lamp_pass)
     if kept:
         warn(f"You edited the mesh of {', '.join(sorted(kept))}. The edit stays, so some decals there keep the look of the other paint")
     return slots
+
+
+def _lamp_pass(context: Any, package_root: Any) -> Any:
+    """The package for the pass of the lamps, which needs its files. Raises before the first change when they cannot
+    be read: the folder was moved (WOR-4285)."""
+    from .package_passes import PackagePasses
+
+    try:
+        return PackagePasses(context, package_root)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise RuntimeError(f"The lamps of this paint need the files of the package, which cannot be read: {error}. "
+                           "Nothing was changed. Put the package folder back, or export the package again") from error
 
 
 def _refuse_unfinished(package_root: Any, table: _Table, target: int) -> None:

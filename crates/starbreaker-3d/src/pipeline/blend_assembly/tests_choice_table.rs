@@ -84,6 +84,21 @@ fn options_with_one_material_file_share_a_row() {
     assert_eq!(list["rows"].as_array().unwrap().iter().map(|row| &row["row"]).collect::<Vec<_>>(), [0, 1, 1]);
 }
 
+/// A character with no hair and one hair to choose: the scalp of the export is that of no option (WOR-4285).
+#[test]
+fn the_only_option_has_a_row_when_the_export_shows_something_else() {
+    let bald = json!({"id": "", "exported": true, "objects": []});
+    let (files, objects) = head(json!([bald, option("long", &["scalp"])]));
+    let bytes = write_scene(&files, &objects, None);
+    let blend = BlendFile::parse(&bytes).unwrap();
+    let properties = Properties { blend: &blend };
+    let root = object_with(&blend, LIST).expect("the table");
+    let list: Value = serde_json::from_str(&properties.text(&root, LIST).unwrap()).unwrap();
+    assert_eq!(list["rows"], json!([{"slot": "Hair", "option": "long", "object": "scalp", "row": 0}]));
+    let names = properties.row(&root, "starbreaker_choice_registry", "scalp top", "starbreaker_choice_slots_0").unwrap();
+    assert_eq!(names, [Some("seat:long cap".to_string()), Some("seat:long".to_string())]);
+}
+
 #[test]
 fn a_character_whose_options_change_no_object_has_no_table() {
     for options in [json!([option("short", &["scalp"])]), json!([])] {

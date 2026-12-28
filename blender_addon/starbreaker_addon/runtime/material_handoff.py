@@ -15,6 +15,9 @@ The exporter marks two things:
   ``lighting_mode`` is the mode in which the ``MODE_STEPS`` left the package, and
   absent for Realistic, the mode of the exporter. In a scene of the other mode those steps are not finished:
   the package was appended into it, with no switch of the mode since then (WOR-3858).
+  ``unfinished`` is a list of names of ``passes``, absent when it is empty: the file does not have all of the data
+  that such a step needs in the Game match mode (one probe or one fog volume). The add-on can run the step, and it
+  marks it then, so the mark does not say what is lost. The list stays, and the user sees the message (WOR-4285).
 
 The add-on runs a step when it is one of its own (``package_passes.py``) and it is absent, when its number is lower than
 the one here, or when a step that it needs runs (``steps_to_run``). Its mark is removed first and written back at the
@@ -45,6 +48,7 @@ RAISED_SHEETS = "raised_sheets"
 AREA_LIGHTS = "area_lights"
 HOLO_VOLUMES = "holo_volumes"
 LIGHTING_MODE = "lighting_mode"
+UNFINISHED = "unfinished"
 
 
 class PackageStep(NamedTuple):
@@ -144,10 +148,12 @@ def material_version(package_root: Any) -> int | None:
 
 
 def open_exporter_steps(package_root: Any) -> list[str]:
-    """The steps with no current mark, in their order. The lighting mode of the scene does not count."""
+    """The steps with no current mark and those of ``unfinished``, in their order. The lighting mode of the scene does
+    not count."""
     ready = _ready(package_root) or {}
     finished = finished_steps(package_root, ready.get(LIGHTING_MODE, SCENE_LIGHTING_MODE_DEFAULT))
-    return [step.name for step in STEPS if finished.get(step.name, 0) < step.version]
+    unfinished = ready.get(UNFINISHED) or ()
+    return [step.name for step in STEPS if finished.get(step.name, 0) < step.version or step.name in unfinished]
 
 
 def set_steps_finished(package_root: Any, names: set[str], finished: bool) -> None:

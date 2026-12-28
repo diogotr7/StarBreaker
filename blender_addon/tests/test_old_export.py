@@ -56,6 +56,16 @@ class OldExportTests(unittest.TestCase):
         self.assertIn("fault of the exporter", line)
         self.assertNotIn("old export", line)
 
+    def test_a_part_that_the_exporter_lost_in_a_finished_step_is_a_fault_too(self) -> None:
+        # WOR-4285: the add-on runs these steps itself, so their marks say nothing of what the file does not have.
+        root = self.root(self.ready(unfinished=["fog_volumes"]))
+        for _ in range(2):
+            (line,) = self.old_export.messages([root])
+            self.assertIn("(fog_volumes)", line)
+            self.handoff.set_steps_finished(root, {"fog_volumes"}, False)
+            self.handoff.set_steps_finished(root, {"fog_volumes"}, True)
+            self.handoff.set_package_mode(root, "GAME_MATCH")
+
     def test_the_version_stays_when_the_add_on_writes_its_marks(self) -> None:
         root = self.root(self.ready(without=("world",)))
         self.handoff.set_steps_finished(root, {"world"}, True)

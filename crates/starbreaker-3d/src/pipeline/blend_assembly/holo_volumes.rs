@@ -6,8 +6,8 @@
 //! of the UI binding. Here it is one card under the empty of that helper, with the material of the
 //! export's card sidecar, which shows the image of the binding.
 //!
-//! When one card needs something that the exporter cannot give, it writes no card at all, and the
-//! pass stays open.
+//! A card that needs something that the exporter cannot give is not in the file. The others are, and
+//! the pass stays open.
 
 use std::collections::HashSet;
 
@@ -48,6 +48,8 @@ pub(super) struct HoloVolumes {
     pub(super) objects: Vec<(u64, bool)>,
     /// A glow of a card has no emission sampling: its picture cannot be read here.
     pub(super) has_unknown_glow: bool,
+    /// No card is missing. Else the pass stays open.
+    pub(super) is_complete: bool,
 }
 
 #[derive(Deserialize)]
@@ -93,28 +95,28 @@ struct Card<'a> {
 }
 
 impl HoloVolumes {
-    /// `None`: the holograms of this package are not finished.
     pub(super) fn plan(
         ptrs: &mut PtrAlloc, package: &Package, materials: &mut SceneMaterials, helpers: &[HelperEmpty],
-    ) -> Result<Option<Self>, Error> {
-        // All cards are read before the first one is made: what is made goes to the file.
-        let cards = match cards(package, helpers) {
-            Ok(cards) => cards,
-            Err(reason) => {
-                log::warn!("[blend] the radar holograms are not finished: {reason}");
-                return Ok(None);
-            }
-        };
+    ) -> Result<Self, Error> {
+        let (cards, mut lost) = cards(package, helpers);
         let mut made = Self::default();
         let mut names = HashSet::new();
         for card in cards {
-            let name = free_name(&mut names, &card.helper_name);
-            let canvas = Canvas {
-                path: &scene_library_blend_path(package.name, &card.image_path),
-                color_space: card.image.color_space,
-                card_id: &card.helper_name,
+            let mut material = {
+                let canvas = Canvas {
+                    path: &scene_library_blend_path(package.name, &card.image_path),
+                    color_space: card.image.color_space,
+                    card_id: &card.helper_name,
+                };
+                match materials.card(ptrs, package, &card.source, canvas) {
+                    Ok(material) => material,
+                    Err(reason) => {
+                        lost.push(format!("{}: {reason}", card.helper_name));
+                        continue;
+                    }
+                }
             };
-            let mut material = materials.card(ptrs, package, &card.source, canvas).map_err(Error::Other)?;
+            let name = free_name(&mut names, &card.helper_name);
             if let Err(reason) = materials.sample_card(ptrs, package, &mut material) {
                 log::info!("[blend] the add-on sets the emission sampling: {reason}");
                 made.has_unknown_glow = true;
@@ -150,7 +152,9 @@ impl HoloVolumes {
         if !made.objects.is_empty() {
             log::info!("[blend] scene.blend has {} radar holograms", made.objects.len());
         }
-        Ok(Some(made))
+        lost.iter().for_each(|reason| log::warn!("[blend] a radar hologram is not finished: {reason}"));
+        made.is_complete = lost.is_empty();
+        Ok(made)
     }
 }
 
@@ -163,21 +167,31 @@ pub(super) fn free_name(used: &mut HashSet<String>, base: &str) -> String {
     name
 }
 
-/// The cards of the package. A binding with no helper of its own gives none.
-fn cards<'a>(package: &Package, helpers: &'a [HelperEmpty<'a>]) -> Result<Vec<Card<'a>>, String> {
+/// The cards of the package, and why others cannot be written. A binding with no helper of its own gives none.
+fn cards<'a>(package: &Package, helpers: &'a [HelperEmpty<'a>]) -> (Vec<Card<'a>>, Vec<String>) {
     let scene = &package.scene;
     let children = scene.get("children").and_then(Value::as_array).into_iter().flatten();
-    let mut cards = Vec::new();
+    let (mut cards, mut lost) = (Vec::new(), Vec::new());
     for entity in scene.get("root_entity").into_iter().chain(children) {
-        let entity = Entity::deserialize(entity).map_err(|error| format!("scene.json: {error}"))?;
-        for binding in entity.ui_bindings.into_iter().flatten().filter(|binding| binding.is_object()) {
-            let binding = Binding::deserialize(binding).map_err(|error| format!("UI binding of {}: {error}", entity.entity_name))?;
-            if let Some(card) = card(package, helpers, &entity.entity_name, binding)? {
-                cards.push(card);
+        let entity = match Entity::deserialize(entity) {
+            Ok(entity) => entity,
+            Err(error) => {
+                lost.push(format!("an entity of scene.json: {error}"));
+                continue;
+            }
+        };
+        for binding in entity.ui_bindings.iter().flatten().filter(|binding| binding.is_object()) {
+            let made = Binding::deserialize(binding).map_err(|error| error.to_string());
+            match made.and_then(|binding| card(package, helpers, &entity.entity_name, binding)) {
+                Ok(card) => cards.extend(card),
+                Err(reason) => {
+                    let helper = binding.get("helper_name").and_then(Value::as_str).unwrap_or("a UI binding with no helper");
+                    lost.push(format!("{} {helper}: {reason}", entity.entity_name));
+                }
             }
         }
     }
-    Ok(cards)
+    (cards, lost)
 }
 
 fn card<'a>(package: &Package, helpers: &'a [HelperEmpty<'a>], entity: &str, binding: Binding) -> Result<Option<Card<'a>>, String> {
