@@ -17,11 +17,22 @@ One command for the per-family census that the retirement tasks ran by hand
 - `--base REF` (e.g. `feature/shader-graph`): the same census at REF (cached,
   or built once in a temporary detached worktree that shares `target/`),
   then the per-family change and the rows that changed class.
+- `--baseline [FILE]`: compare the archive with a stored baseline (default
+  `docs/retirement/shader-census-baseline.json`) and list each class of
+  refusal that the baseline does not have: family, reason, number of
+  materials, an example, and the refused shader. It stops at once if the
+  archive is the one of the baseline (size, mtime). It counts every shader of
+  the material files, also one with no binding table. The exit code is 3 if
+  there is a new class. The refused shaders are game content: they stay in the
+  cached result (`spirv/`), never commit them.
+- `--write-baseline [FILE]`: store the refusal classes of the archive as the
+  baseline. To compare two archives: `--p4k OLD --write-baseline old.json`,
+  then `--p4k NEW --baseline old.json`.
 - `--p4k`: default `SC_DATA_P4K`, else the standard install root under the
   account's home directory (the session `HOME` of an agent run is a
   temporary folder, so the real one is read from the password database).
 
-Exit code 0 when the census ran. It changes nothing in the repository.
+Exit code 0 when the census ran. Only `--write-baseline` changes a file.
 """
 from __future__ import annotations
 
@@ -41,6 +52,20 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 FAMILY_TABLES = "crates/starbreaker-shadergraph/data"
 LINUX_ROOT = "Games/star-citizen/drive_c/Program Files/Roberts Space Industries/StarCitizen"
+BASELINE = REPO / "docs/retirement/shader-census-baseline.json"
+NEW_REFUSALS = 3  # exit code
+# The parts of a reason that change with each compile of a shader and say
+# nothing about its cause: SPIR-V ids, and counts of vertex shaders and trials.
+# Every other number stays (`lighting model 3`, `GLSL.std.450 77`): a class too
+# many is only noise, a class that hides another one is a missed refusal.
+VOLATILE = (
+    (re.compile(r"%\d+"), "%#"),
+    (re.compile(r"\b(elem|column|pointee): \d+"), r"\1: #"),
+    (re.compile(r"\bmembers: \[[\d, ]*\]"), "members: [#]"),
+    (re.compile(r"\bthe \d+ vertex shaders\b"), "the # vertex shaders"),
+    (re.compile(r"\bonly \d+ valid proof trials of \d+ \(\d+ set aside\)"), "too few valid proof trials"),
+    (re.compile(r"\bseed \d+: (surface scalar \d+ \([^)]*\)) is .*"), r"\1"),
+)
 CHANNELS = ("LIVE", "PTU", "EPTU", "TECH-PREVIEW")
 
 
@@ -93,14 +118,14 @@ def build(source: Path, target: Path) -> Path:
 def run_census(binary: Path, p4k: Path, families: list[str], out: Path, shards: int) -> None:
     tmp = out.with_name(out.name + ".partial")
     shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
+    (tmp / "spirv").mkdir(parents=True)
     # Run a copy: another build in the shared target/ may replace the binary meanwhile.
     binary = Path(shutil.copy(binary, tmp / "shader_variants"))
     names = ",".join(families)
     print(f"census: {len(families)} families, {shards} shards ...", flush=True)
     procs = []
     for k in range(shards):
-        env = {**os.environ, "CENSUS_SHARD": f"{k}/{shards}"}
+        env = {**os.environ, "CENSUS_SHARD": f"{k}/{shards}", "CENSUS_SPIRV_DIR": str(tmp / "spirv")}
         procs.append(subprocess.Popen([str(binary), str(p4k), "--families", names], env=env,
                                       stdout=open(tmp / f"out-{k}.txt", "w"), stderr=open(tmp / f"err-{k}.txt", "w")))
     failed = [k for k, p in enumerate(procs) if p.wait() != 0]
@@ -133,7 +158,7 @@ def read(result: Path) -> tuple[dict, dict]:
                 totals[family]["files"] += 1
             elif kind in ("fail", "shared", "stencil"):
                 family, path, sub = (tail.split(" ", 2) + ["", ""])[:3]
-                rows[(family, path, sub)] = {"fail": f"refused: {rest}", "stencil": "stencil_only"}.get(
+                rows[(family, path, sub)] = {"fail": f"refused: {rest.split(chr(9))[0]}", "stencil": "stencil_only"}.get(
                     kind, f"shared: {rest.split(chr(9))[0]}")
     for out in result.glob("out-*.txt"):
         for line in out.read_text(errors="replace").splitlines():
@@ -187,22 +212,87 @@ def diff(base: tuple, head: tuple, top: int) -> None:
         print(f"  {n:6} {family}: {before}  ->  {after}\n         e.g. {examples[(family, before, after)]}")
 
 
-def main() -> None:
+def archive(p4k: Path) -> dict:
+    stat = p4k.stat()
+    return {"size": stat.st_size, "mtime": int(stat.st_mtime)}
+
+
+def refusals(result: Path) -> dict[tuple[str, str], dict]:
+    """The refusal classes of a census: (family, reason) -> count, example, shader files."""
+    classes: dict[tuple[str, str], dict] = {}
+    for err in sorted(result.glob("err-*.txt")):
+        for line in err.read_text(errors="replace").splitlines():
+            if not line.startswith("fail "):
+                continue
+            head, reason, files = (line.split("\t") + [""])[:3]
+            _, family, material = head.split(" ", 2)
+            for volatile, fixed in VOLATILE:
+                reason = volatile.sub(fixed, reason)
+            # The materials spell one shader name with different case.
+            reason = re.sub(rf"\bfamily {re.escape(family)}\b", f"family {family}", reason, flags=re.IGNORECASE)
+            row = classes.setdefault((family, reason), {"count": 0, "example": material, "spirv": set()})
+            row["count"] += 1
+            row["spirv"].update(str(result / "spirv" / name) for name in files.split(",") if name)
+    return classes
+
+
+def write_baseline(path: Path, p4k: Path, classes: dict) -> None:
+    rows = [{"family": f, "reason": why, "count": row["count"]} for (f, why), row in sorted(classes.items())]
+    path.write_text(json.dumps({"archive": archive(p4k), "refused": rows}, indent=1) + "\n")
+    print(f"\nbaseline: {len(rows)} refusal classes -> {path}")
+
+
+def compare_baseline(baseline: dict, classes: dict) -> int:
+    """Print each class that is refused now and not in the baseline; the exit code."""
+    known = {(row["family"], row["reason"]): row["count"] for row in baseline["refused"]}
+    new = sorted(classes.keys() - known.keys())
+    print(f"\n{len(new)} new refusal classes ({len(classes)} now, {len(known)} in the baseline)")
+    for family, why in new:
+        row = classes[(family, why)]
+        print(f"\nNEW {family}: {why}\n  materials: {row['count']}, e.g. {row['example']}")
+        for path in sorted(row["spirv"]):
+            print(f"  shader: {path}")
+        if not row["spirv"]:
+            print("  shader: none selected")
+    for key in sorted(classes.keys() & known.keys()):
+        if classes[key]["count"] > known[key]:
+            print(f"known class, more materials: {known[key]} -> {classes[key]['count']} {key[0]}: {key[1][:160]}")
+    return NEW_REFUSALS if new else 0
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("families", nargs="*", help="families (default: every binding table)")
     parser.add_argument("--base", help="git ref to compare with, e.g. feature/shader-graph")
     parser.add_argument("--p4k", help="Data.p4k (default: SC_DATA_P4K, then the standard install)")
+    parser.add_argument("--baseline", nargs="?", type=Path, const=BASELINE, metavar="FILE",
+                        help="list the refusal classes that this baseline does not have")
+    parser.add_argument("--write-baseline", nargs="?", type=Path, const=BASELINE, metavar="FILE",
+                        help="store the refusal classes of the archive")
     parser.add_argument("--shards", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--top", type=int, default=15, help="lines of reasons / changes to print")
     args = parser.parse_args()
+    stored = args.baseline or args.write_baseline
+    if stored and args.families:
+        parser.error("a baseline holds every family: name none")
 
     p4k = find_p4k(args.p4k)
+    baseline = json.loads(args.baseline.read_text()) if args.baseline else None
+    if baseline and baseline["archive"] == archive(p4k):
+        print(f"{p4k} did not change since the baseline")
+        return 0
     families = sorted(args.families or [p.stem for p in (REPO / FAMILY_TABLES).glob("*.json")])
+    if stored:
+        families.append("*")  # also the shaders with no binding table
     target = target_dir()
-    head = read(census(working_tree(), REPO, families, p4k, target, args.shards, "head"))
+    result = census(working_tree(), REPO, families, p4k, target, args.shards, "head")
+    head = read(result)
     report(*head, args.top)
+    code = compare_baseline(baseline, refusals(result)) if baseline else 0
+    if args.write_baseline:
+        write_baseline(args.write_baseline, p4k, refusals(result))
     if not args.base:
-        return
+        return code
     base_tree = git("rev-parse", f"{args.base}^{{tree}}")
     out = target / "shader-census" / cache_key(base_tree, families, p4k)
     if not out.is_dir():
@@ -215,7 +305,8 @@ def main() -> None:
             finally:
                 git("worktree", "remove", "--force", tmp)
     diff(read(out), head, args.top)
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
