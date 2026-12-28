@@ -2,8 +2,8 @@
 //!
 //! The port of `cover_kind` and `alpha_map_path` (`importer/relief_pom_host_foreign_cover.py`),
 //! `_light` (`importer/relief_pom_over_light.py`) and `_material_is_mesh_decal_host_candidate`
-//! (`importer/builders.py`) in the add-on, which have the reasons. The pass itself is
-//! `starbreaker_blend::relief_hosts`.
+//! (`importer/builders.py`) of the add-on at the tag `last-material-builder`, which have the
+//! reasons. The pass itself is `starbreaker_blend::relief_hosts`.
 
 use serde_json::{Map, Value};
 use starbreaker_blend::relief_hosts::{Cover, LightKind, Material};

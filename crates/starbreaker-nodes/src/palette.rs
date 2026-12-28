@@ -1,9 +1,9 @@
 //! The node group with the colours of one palette, and its node in a material.
 //!
 //! The port of `_ensure_palette_group` and `_palette_group_node` in the add-on's
-//! `importer/palette.py`. All materials of one palette share the group, so a paint change in
-//! Blender has one place to change. The group is found by its name, `StarBreaker Palette
-//! <package> <scope>`.
+//! `importer/palette.py` at the tag `last-material-builder`. All materials of one palette share the
+//! group, so a paint change in Blender has one place to change. The group is found by its name,
+//! `StarBreaker Palette <package> <scope>`.
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -20,7 +20,7 @@ const CHANNELS: [&str; 4] = ["Primary", "Secondary", "Tertiary", "Glass"];
 /// The stencil channels whose colour a palette has, in the order of the palette entries.
 const DECALS: [&str; 3] = ["Red", "Green", "Blue"];
 const DECAL_ADAPTOR_GROUP: &str = "SB_Tint_Decal_Adaptor";
-/// As `PALETTE_GROUP_VERSION` in the add-on's `palette_utils.py`.
+/// The version of the group, a part of its signature.
 const GROUP_VERSION: &str = "palette_group_v8";
 const PROP_SIGNATURE: &str = "starbreaker_palette_signature";
 const DECAL_UV: &str = "Decal UV";
@@ -39,8 +39,8 @@ pub struct Palette<'a> {
 }
 
 impl Palette<'_> {
-    /// Why the palette has no value for a palette input of a graph (`check_binding` in the
-    /// add-on's `shader_graph_plan.py`).
+    /// Why the palette has no value for a palette input of a graph (ported from `check_binding` in
+    /// `shader_graph_plan.py` at the tag `last-material-builder`).
     pub(crate) fn missing(&self, input: &GraphInput) -> Option<String> {
         let Some((entry, part)) = entry(input) else {
             return Some(format!("palette input `{}` has no channel", input.name));
@@ -81,7 +81,7 @@ impl Palette<'_> {
         format!("StarBreaker Palette {} {}", self.package, self.scope)
     }
 
-    /// The add-on fills the group again when this text differs (`_palette_group_signature`).
+    /// The text says what the group was made from.
     fn signature(&self) -> String {
         let record = to_python_json(&Value::Object(self.record.clone()));
         let digest: String = Sha256::digest(record).iter().map(|byte| format!("{byte:02x}")).collect();
@@ -154,7 +154,7 @@ impl Library {
             outputs.push((specular_output(channel), BLACK));
             outputs.push((gloss_output(channel), SocketValue::Float(0.0)));
         }
-        // The add-on makes the outputs before the input, and the identifiers count in that order.
+        // The outputs are made before the input, and the identifiers count in that order.
         let outputs: Vec<_> = outputs.into_iter().enumerate().map(|(uid, (name, value))| interface_socket(uid, name, value)).collect();
         let input = interface_socket(outputs.len(), DECAL_UV.into(), SocketValue::Vector([0.0; 3]));
         let mut group = NodeGroup::with_sockets(ptrs, &palette.group_name(), vec![input], outputs);

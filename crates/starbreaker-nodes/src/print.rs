@@ -1,5 +1,6 @@
-//! Which materials are prints: the port of `_is_print` in `importer/translated.py`, which
-//! has the reasons (WOR-3546). A print has a group of its own (`lighting_group_name`).
+//! Which materials are prints: the port of `_is_print` in `importer/translated.py` at the tag
+//! `last-material-builder`, which has the reasons (WOR-3546). A print has a group of its own
+//! (`lighting_group_name`).
 
 use serde_json::{Map, Value};
 use starbreaker_shadergraph::{LightingType, Ref, ShaderGraph, ValueType};
@@ -45,7 +46,8 @@ mod tests {
     use super::*;
     use starbreaker_shadergraph::parse_graph_value;
 
-    /// `blender_addon/tests/test_graph_plan_parity.py` writes the file from the add-on's rule.
+    /// `blender_addon/tests/test_graph_plan_parity.py` at the tag `last-material-builder` wrote the
+    /// file.
     #[test]
     fn a_print_is_what_the_add_on_says() {
         let cases: Vec<Map<String, Value>> = serde_json::from_str(include_str!("../tests/fixtures/prints.json")).unwrap();

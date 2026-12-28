@@ -16,8 +16,8 @@ work on them; drivers keep them out of every ray while the host renders them:
 - a source hidden from render (``hide_render``, e.g. under a helmet) leaves the join;
 - a hidden host lets every source render itself again.
 
-``SkinMediumMixin.apply_skin_media`` is idempotent and runs after every import and
-material refresh.
+The exporter does the same in ``scene.blend`` (``crates/starbreaker-nodes/src/skin_medium.rs``).
+``apply_skin_media`` is idempotent and runs after each change of the outfit or the hair.
 """
 
 from __future__ import annotations
@@ -222,10 +222,3 @@ def apply_skin_media(package_root: bpy.types.Object) -> None:
         _set_host(host, members)
         for source in members:
             _set_source(source, host)
-
-
-class SkinMediumMixin:
-    """Importer pass: the skin media of a package (see the module doc)."""
-
-    def apply_skin_media(self, package_root: bpy.types.Object) -> None:
-        apply_skin_media(package_root)

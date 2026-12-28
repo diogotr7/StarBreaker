@@ -284,9 +284,8 @@ fn entity_root_properties(package_name: &str, entity_name: &str) -> Vec<(String,
 }
 
 /// The properties of each object of a scene instance. `starbreaker_entity_name`
-/// is the package entity it belongs to (scene.json `entity_name`, as the
-/// add-on's own import stamps it), so the add-on finds a package child by name
-/// (a carried rifle: WOR-1447); the mesh object's name is `source_object_name`.
+/// is the package entity it belongs to (scene.json `entity_name`), so the add-on finds a package
+/// child by name (a carried rifle: WOR-1447); the mesh object's name is `source_object_name`.
 fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
     let instance_json = serde_json::json!({
         "entity_name": instance.entity_name,
@@ -2817,8 +2816,8 @@ fn reusable_native_blend_asset(
         return Ok(None);
     }
     // An interior CGA asset written flat (before WOR-1540) has no node for a
-    // clip to move, and one written before WOR-1569 turns to scene axes at
-    // its wrapper, which the add-on resets: write either again.
+    // clip to move, and one written before WOR-1569 turns to scene axes at its wrapper, which must
+    // stay identity: write either again.
     let axes_name = scene_axes_node_name(&job.mesh_name);
     if needs_rig && !linked_mesh_refs.iter().any(|r| r.ancestors.iter().any(|a| a.name == axes_name)) {
         return Ok(None);
@@ -3057,11 +3056,9 @@ fn scene_axes_node_name(asset_name: &str) -> String {
 
 /// `nmc` under one more root node, `<asset>_scene_axes`, holding the
 /// scene-axis turn of an interior placement (`scene_axes_mat3`). It sits below
-/// the asset wrapper, which stays identity because an importer may reset it
-/// (the add-on's `import_package` neutralizes an interior template's root),
-/// and above every source node, whose transforms (what clips animate) and
-/// geometry stay in the source frame. Appended last, so submesh node indices
-/// are unchanged.
+/// the asset wrapper, which stays identity because an importer may reset it, and above every source
+/// node, whose transforms (what clips animate) and geometry stay in the source frame. Appended
+/// last, so submesh node indices are unchanged.
 fn nmc_under_scene_axes(nmc: &NodeMeshCombo, asset_name: &str) -> NodeMeshCombo {
     let axes_index = nmc.nodes.len() as u16;
     let axis = glam::Mat4::from_mat3(scene_axes_mat3());
@@ -4142,7 +4139,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
 }
 
 /// The bytes of `scene.blend`, its finished materials, the meshes that the relief decals over other objects
-/// changed, and the raised sheets. `None`: the add-on does that pass.
+/// changed, and the raised sheets. `None`: that pass is not finished.
 #[allow(clippy::too_many_arguments)]
 fn create_scene_blend_and_materials(
     package_name: &str,
@@ -4224,7 +4221,7 @@ fn create_scene_blend_and_materials(
         material_block(&mut ptrs, &mut scene_material_order, name);
     }
     // The palette that the object wears: its own one, or else that of its material file or of the ship.
-    // One with no slot has only its own: the add-on builds nothing on it (`_object_needs_material_refresh`).
+    // One with no slot has only its own: it shows no material.
     let object_palettes: HashMap<usize, String> =
         scene_materials.slots().looks.iter().filter(|(idx, _)| !mesh_instances_input[**idx].material_slots.is_empty()).filter_map(|(idx, (sidecar, palette))| sidecar.as_ref().and(palette.clone()).map(|palette| (*idx, palette))).collect();
     let mesh_object_properties = |idx: usize| {
@@ -4594,7 +4591,7 @@ fn create_scene_blend_and_materials(
         }
     }
 
-    // The scene content that the add-on would else make when it opens the file.
+    // The fog volumes and the radar holograms.
     let (fog_volumes, holo_volumes) = match &package {
         Some(package) => {
             let fog = fog_volumes::FogVolumes::plan(&mut ptrs, package, |name| parent_empty_ptr_by_name.get(name).copied())?;
@@ -5041,7 +5038,7 @@ fn create_scene_blend_and_materials(
         }
         light_blocks.push(blocks);
         let mut light_props = light_object_properties(package_name, source_light_name, light.radius_source);
-        // Without a manifest the add-on does all of its passes.
+        // Without a manifest no pass is done.
         let hidden_rays = if package.is_some() { lamp_states.show(light, &mut light_props) } else { light.hidden_rays };
         light_properties.push(light_props.clone());
         let light_props = allocate_idprop_blocks(&mut ptrs, light_props);
@@ -5165,7 +5162,7 @@ fn create_scene_blend_and_materials(
                                 sheets.into_iter().map(|sheets| sheets.pieces).collect()
                             }
                             Err(reason) => {
-                                log::info!("[blend] the add-on raises the sheets: {reason}");
+                                log::warn!("[blend] the raised sheets are not finished: {reason}");
                                 Vec::new()
                             }
                         };
@@ -5173,17 +5170,13 @@ fn create_scene_blend_and_materials(
                             &found, &mut ptrs, &mut scene_materials, mesh_instances_input, &sheets, &mut paint_table,
                         )?);
                     }
-                    Err(reason) => log::info!("[blend] the add-on makes the projected decals: {reason}"),
+                    Err(reason) => log::warn!("[blend] the projected decals are not finished: {reason}"),
                 }
                 foreign_hosts = Some((blocks, hosts));
                 foreign_meshes = Some(meshes);
             }
             // The root gets no mark of the pass, and none of the projected decals and the raised sheets, which draw on its meshes.
-            Err(reason) => {
-                let is_character = rig.is_some_and(|rig| !rig.skin_joints.is_empty());
-                let level = if is_character { log::Level::Info } else { log::Level::Warn };
-                log::log!(level, "[blend] the add-on finds the hosts of relief over other objects: {reason}");
-            }
+            Err(reason) => log::warn!("[blend] the hosts of relief over other objects are not finished: {reason}"),
         }
         if !foreign_meshes.as_ref().is_some_and(|meshes| meshes.is_for_every_paint) {
             // The paints show the linked meshes, which do not have the groups of the splits.
@@ -5363,7 +5356,7 @@ fn create_scene_blend_and_materials(
                 face_modifiers = made;
                 objects_finished = slots_finished && !scene_ui::has_mark_of_same_mesh(mesh_instances_input);
             }
-            Err(reason) => log::info!("[blend] the add-on hides the NoDraw faces and moves the glass panes: {reason}"),
+            Err(reason) => log::warn!("[blend] the NoDraw faces and the glass panes are not finished: {reason}"),
         }
     }
     for (&entry, &(nodraw_faces, glass_panes)) in &face_modifiers.objects {
@@ -5382,7 +5375,7 @@ fn create_scene_blend_and_materials(
         ));
     }
     if is_character && foreign_meshes.is_some() {
-        // `PROP_KEEP_SOURCE_MESHES` in the add-on, which sets it in the pass over other objects.
+        // A change of the outfit can need the source meshes (`foreign_meshes.rs`).
         root_properties.push(("starbreaker_keep_source_meshes".to_string(), IdPropValue::Bool(true)));
     }
     if let Some(files) = package_files.filter(|_| world.is_some() && paint_table.is_empty()) {
@@ -5949,8 +5942,8 @@ pub struct LightHelper {
 }
 
 /// Give each lamp whose scene.json entity light names a `parent_node_name` that helper,
-/// with the light's `parent_local_position/rotation` in the helper's frame. scene.json is
-/// the source the Python importer reads too (`entity_lights.py`), so both paths agree.
+/// with the light's `parent_local_position/rotation` in the helper's frame. scene.json is the
+/// source of the interior lights too, so both paths agree.
 pub(crate) fn attach_lights_to_helpers(lights: &mut [ExtractedLight], scene: &serde_json::Value) {
     let children = scene.get("children").and_then(|v| v.as_array()).into_iter().flatten();
     let mut by_source = HashMap::new();
@@ -6124,8 +6117,8 @@ fn transform_light_rotation_sc(container_transform: [[f32; 4]; 4], rotation: [f6
 /// **Coordinate system transformation** (Z-up to Y-up):
 /// Apply same transformation as position: swap y/z, negate z
 ///
-/// Blender's glTF light convention needs the same basis correction the addon
-/// applies in `_scene_light_quaternion_to_blender`, not only for spot lights.
+/// Blender's glTF light convention needs the same basis correction for all lights, not only for
+/// spot lights.
 fn convert_quaternion_sc_to_blender(quat_sc: [f64; 4], _is_spotlight: bool) -> [f32; 4] {
     if quat_sc.iter().all(|component| component.abs() <= 1e-8) {
         [1.0, 0.0, 0.0, 0.0]

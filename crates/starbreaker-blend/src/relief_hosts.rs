@@ -1,6 +1,6 @@
-//! The hosts of the relief decals that lie over another object, bit for bit as the add-on's pass
-//! finds them (`relief_pom_host_foreign.py`, WOR-2524 and later; the rules and their reasons are
-//! in its files, this is a port of them).
+//! The hosts of the relief decals that lie over another object, bit for bit as the pass of the old
+//! add-on found them (`relief_pom_host_foreign.py` at the tag `last-material-builder`, WOR-2524 and
+//! later; the rules and their reasons are in its files, this is a port of them).
 //!
 //! The game blends a relief decal over the surface under it, whatever object that surface
 //! belongs to. A face of such a decal draws a clone of the material of its host, and its corners

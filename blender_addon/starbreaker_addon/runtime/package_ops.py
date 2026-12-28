@@ -1,11 +1,7 @@
-"""Public entry points and package-lifecycle helpers.
+"""Public entry points of a package: paint, light states, glow and decal sliders, animations, and its files on disk.
 
-Extracted in Phase 7.4. These are the functions the rest of the add-on
-(``ui.py``, operators) calls into. They orchestrate
-:class:`PackageImporter` (which still lives in ``_legacy.py`` for now).
-
-``PackageImporter`` is imported lazily inside each function to avoid a
-circular import between this module and ``_legacy``.
+These are the functions the rest of the add-on (``ui.py``, operators) calls into. No function here makes a material:
+the exporter writes them all (``package_passes.py``).
 """
 
 from __future__ import annotations
@@ -13,21 +9,16 @@ from __future__ import annotations
 import json
 import math
 import re
-import time
 import types
 import uuid
 import zlib
-from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
-from ..palette import available_palette_ids, is_no_palette_id, palette_id_for_livery_instance, resolved_palette_id
 from . import package_settings
-from .skybox_world import apply_package_world, scene_needs_package_world
-from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
     PROP_INSTANCE_GLOW_JSON,
     DECAL_OFFSET_MODIFIER_NAME,
@@ -44,16 +35,12 @@ from .constants import (
     PROP_LIGHT_POWER_PER_INTENSITY,
     PROP_LIGHT_SEMANTIC_KIND,
     PROP_LIGHT_STATES_JSON,
-    MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_IDENTITY,
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
     PROP_MESH_ASSET,
-    PROP_PACKAGE_READY,
     PROP_PACKAGE_ROOT,
-    PROP_PAINT_VARIANT_SIDECAR,
-    PROP_PALETTE_ID,
     PROP_SCENE_PATH,
     PROP_SHARED_GLOW_CONTROL_JSON,
     PROP_SHARED_GLOW_STRENGTH,
@@ -61,8 +48,6 @@ from .constants import (
     PROP_STOWED_HIDDEN,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
-    PROP_TRANSLATED_VARIANT,
-    PROP_TRANSLATION_REPORT,
 )
 from .animation_fps import (
     FPS_POLICY_ADAPT_SCENE,
@@ -72,60 +57,12 @@ from .animation_fps import (
 )
 from .container_scope import container_member_names
 from .light_specular import state_energy
-from .lighting_mode import lighting_mode, sync_game_match_flag
-from .parallax import sync_parallax
-from .projected_decal_control import set_hidden, sync_projected_decals
-from .material_handoff import (
-    AREA_LIGHTS,
-    MATERIALS,
-    PACKAGE_PASSES,
-    RAISED_SHEETS,
-    SCENE_STEPS,
-    copy_for_addon,
-    exporter_material_is_stale,
-    finished_steps,
-    has_unfinished_steps,
-    set_package_mode,
-    set_steps_finished,
-    stamp_exporter_images,
-    kept_passes,
-    steps_to_run,
-)
-from .paint_lamps import lamps_are_open
-from .paint_table import apply_paint_from_table, has_paint_table, table_materials
+from .projected_decal_control import set_hidden
+from .material_handoff import copy_for_addon
+from .paint_table import apply_paint_from_table, has_paint_table
 from .receiver_groups import ReceiverOwners, remove_unused_receiver_groups, value_nodes
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .snap_skin import apply_snap_skin_pose, pose_rig_bones, restore_snap_rig_state
-from .validators import (
-    _purge_orphaned_file_backed_images,
-    _purge_orphaned_managed_materials,
-    _purge_orphaned_runtime_actions,
-    _purge_orphaned_runtime_groups,
-)
-
-
-def import_package(
-    context: bpy.types.Context,
-    scene_path: str | Path,
-    prefer_cycles: bool = True,
-    palette_id: str | None = None,
-    progress_callback: Callable[[float, str], None] | None = None,
-) -> bpy.types.Object:
-    from .importer import PackageImporter
-
-    package = PackageBundle.load(scene_path)
-    _remove_default_startup_cube()
-    _remove_existing_package_instances(package.scene_path)
-    importer = PackageImporter(context, package, progress_callback=progress_callback)
-    with _suspend_heavy_viewports(context):
-        root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
-        apply_package_world(context, package)
-        apply_transparent_depth(context)
-    importer.publish_translation_report()
-    _purge_orphaned_runtime_groups()
-    _purge_orphaned_file_backed_images()
-    _DECAL_OFFSET_START.pop(getattr(root, "session_uid", None), None)  # a redraw during the import saw a part
-    return root
 
 
 def find_package_root(obj: bpy.types.Object | None) -> bpy.types.Object | None:
@@ -137,931 +74,13 @@ def find_package_root(obj: bpy.types.Object | None) -> bpy.types.Object | None:
     return None
 
 
-def _normalized_scene_path(scene_path: str | Path) -> str:
-    return str(Path(scene_path).expanduser().resolve())
-
-
-def _existing_package_roots(scene_path: str | Path) -> list[bpy.types.Object]:
-    normalized_scene_path = _normalized_scene_path(scene_path)
-    roots: list[bpy.types.Object] = []
-    for obj in bpy.data.objects:
-        if not bool(obj.get(PROP_PACKAGE_ROOT)):
-            continue
-        existing_scene_path = _string_prop(obj, PROP_SCENE_PATH)
-        if existing_scene_path is None:
-            continue
-        if _normalized_scene_path(existing_scene_path) == normalized_scene_path:
-            roots.append(obj)
-    return roots
-
-
-def _remove_existing_package_instances(scene_path: str | Path) -> int:
-    roots = _existing_package_roots(scene_path)
-    if not roots:
-        return 0
-    from .importer.area_lights import remove_area_lights
-
-    removed = 0
-    for package_root in roots:
-        remove_area_lights(package_root)
-        for obj in reversed(_iter_package_objects(package_root)):
-            bpy.data.objects.remove(obj, do_unlink=True)
-            removed += 1
-    return removed
-
-
-def _remove_default_startup_cube() -> int:
-    """Drop Blender's untouched startup Cube before package import.
-
-    StarBreaker import supports replacing an existing package inside a
-    working scene, so the importer must not call ``read_homefile`` here.  The
-    only safe automatic cleanup is the unmodified default Cube that Blender
-    creates in a new file before any package is imported.
-    """
-
-    removed = 0
-    for obj in list(getattr(bpy.data, "objects", []) or []):
-        if not _is_default_startup_cube(obj):
-            continue
-        bpy.data.objects.remove(obj, do_unlink=True)
-        removed += 1
-    return removed
-
-
-def _is_default_startup_cube(obj: bpy.types.Object) -> bool:
-    if getattr(obj, "name", "") != "Cube":
-        return False
-    if getattr(obj, "type", None) != "MESH":
-        return False
-    if getattr(obj, "parent", None) is not None:
-        return False
-    if list(getattr(obj, "children", []) or []):
-        return False
-    if list(getattr(obj, "modifiers", []) or []):
-        return False
-    if any(getattr(slot, "material", None) is not None for slot in getattr(obj, "material_slots", []) or []):
-        return False
-    if hasattr(obj, "keys") and list(obj.keys()):
-        return False
-
-    data = getattr(obj, "data", None)
-    if data is None or getattr(data, "name", "") != "Cube":
-        return False
-    if not _sequence_matches(getattr(obj, "location", None), (0.0, 0.0, 0.0)):
-        return False
-    if not _sequence_matches(getattr(obj, "rotation_euler", None), (0.0, 0.0, 0.0)):
-        return False
-    if not _sequence_matches(getattr(obj, "scale", None), (1.0, 1.0, 1.0)):
-        return False
-    vertices = getattr(data, "vertices", None)
-    polygons = getattr(data, "polygons", None)
-    if vertices is not None and len(vertices) != 8:
-        return False
-    if polygons is not None and len(polygons) != 6:
-        return False
-    return True
-
-
-def _sequence_matches(value: Any, expected: tuple[float, ...], *, epsilon: float = 1e-6) -> bool:
-    if value is None:
-        return True
-    try:
-        values = tuple(float(value[index]) for index in range(len(expected)))
-    except Exception:
-        return False
-    return all(abs(actual - target) <= epsilon for actual, target in zip(values, expected))
-
-
-def _exterior_material_sidecars(package: PackageBundle) -> set[str] | None:
-    """Return the material sidecar paths that a paint change may touch.
-
-    That is the livery group with the root entity's sidecar. The groups are by
-    palette, so a hull with no palette is in none: then it is the sidecar of the
-    hull alone, never the interior's (WOR-3854). Returns None if the root entity
-    has no sidecar (caller falls back to applying to all materials).
-    """
-    root_sidecar = package.scene.root_entity.material_sidecar
-    if not root_sidecar:
-        return None
-    for livery in package.liveries.values():
-        if root_sidecar in livery.material_sidecars:
-            return set(livery.material_sidecars)
-    return {root_sidecar}
-
-
-def _effective_exterior_material_sidecars(
-    package: PackageBundle,
-    package_root: bpy.types.Object | None,
-) -> set[str] | None:
-    """Return the exterior sidecar set, extended with any active paint variant sidecar.
-
-    When a paint variant with a different material file is active, its sidecar
-    is stored on the package root object.  This helper ensures that
-    palette-change operations also reach materials that were rebuilt from that
-    variant sidecar.
-    """
-    base = _exterior_material_sidecars(package)
-    paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR) if package_root is not None else None
-    if paint_sidecar is None:
-        return base
-    if base is None:
-        return {paint_sidecar}
-    return base | {paint_sidecar}
-
-
-def exterior_palette_ids(package: PackageBundle) -> list[str]:
-    """Return palette IDs applicable to the exterior livery group.
-
-    Includes both palette-based IDs (from palettes.json) and paint-variant IDs
-    (from paints.json), minus any IDs that are interior-only.
-    """
-    all_ids = set(available_palette_ids(package)) | set(package.paints)
-    if not all_ids:
-        return []
-    if not package.liveries:
-        return sorted(all_ids)
-    exterior_sidecars = _exterior_material_sidecars(package)
-    if exterior_sidecars is None:
-        return sorted(all_ids)
-    if not any(exterior_sidecars.intersection(livery.material_sidecars) for livery in package.liveries.values()):
-        # The hull has no palette. One of the others is the only way back from a paint to its own file.
-        return sorted(all_ids)
-    interior_only_palette_ids: set[str] = set()
-    for livery in package.liveries.values():
-        if not set(livery.material_sidecars).intersection(exterior_sidecars):
-            if livery.palette_id:
-                interior_only_palette_ids.add(livery.palette_id)
-    return sorted(pid for pid in all_ids if pid not in interior_only_palette_ids)
-
-
-def _paint_variant_for_palette_id(package: PackageBundle, palette_id: str | None) -> Any | None:
-    if not palette_id:
-        return None
-    direct = package.paints.get(palette_id)
-    if direct is not None:
-        return direct
-    canonical_id = resolved_palette_id(package, palette_id)
-    if canonical_id is None:
-        return None
-    for candidate_id, variant in package.paints.items():
-        if resolved_palette_id(package, candidate_id) == canonical_id:
-            return variant
-    return None
-
-
-def _restore_paint_object_sidecar(instance: SceneInstanceRecord | None, target_sidecar: str | None) -> str | None:
-    """Return the material sidecar an exterior object should use for a paint switch.
-
-    When a paint variant carries its own material sidecar, every exterior mesh
-    is rebuilt from that variant file. Switching back to a paint that does not
-    provide a variant sidecar must restore each object's original per-instance
-    sidecar from the scene record rather than taking the palette-only fast path.
-    """
-
-    if target_sidecar:
-        return target_sidecar
-    if instance is None:
-        return None
-    sidecar = getattr(instance, "material_sidecar", None)
-    return sidecar if isinstance(sidecar, str) and sidecar else None
-
-
-def _look_a_paint_replaced(
-    package: PackageBundle,
-    obj: bpy.types.Object,
-    instance: SceneInstanceRecord,
-) -> tuple[str, str | None] | None:
-    """The own (material file, palette) of an object that wears another one, else None.
-
-    For an object outside the hull: an older add-on put the paint of a hull with no palette
-    on every object, and a saved file keeps that (WOR-3854).
-    """
-    own_sidecar = instance.material_sidecar
-    own_palette = resolved_palette_id(
-        package,
-        instance.palette_id or _sidecar_default_palette_id(package, own_sidecar),
-        package.scene.root_entity.palette_id,
-    )
-    if _string_prop(obj, PROP_MATERIAL_SIDECAR) != own_sidecar:
-        return own_sidecar, own_palette
-    worn_palette = _string_prop(obj, PROP_PALETTE_ID)
-    if worn_palette is None or own_palette is None or resolved_palette_id(package, worn_palette) == own_palette:
-        return None
-    return own_sidecar, own_palette
-
-
-def apply_palette_to_selected_package(context: bpy.types.Context, palette_id: str) -> int:
-    package_root = find_package_root(context.active_object)
-    if package_root is None:
-        raise RuntimeError("Select an imported StarBreaker object first")
-    return apply_palette_to_package_root(context, package_root, palette_id)
-
-
-def apply_paint_to_selected_package(context: bpy.types.Context, palette_id: str) -> int:
-    package_root = find_package_root(context.active_object)
-    if package_root is None:
-        raise RuntimeError("Select an imported StarBreaker object first")
-    return apply_paint_to_package_root(context, package_root, palette_id)
-
-
-def apply_livery_to_selected_package(context: bpy.types.Context, livery_id: str) -> int:
-    package_root = find_package_root(context.active_object)
-    if package_root is None:
-        raise RuntimeError("Select an imported StarBreaker object first")
-    return apply_livery_to_package_root(context, package_root, livery_id)
-
-
-def refresh_materials_for_package_root(
-    context: bpy.types.Context,
-    package_root: bpy.types.Object,
-    palette_id: str | None = None,
-    *,
-    only_unloaded: bool = False,
-    target_objects: list[bpy.types.Object] | None = None,
-    hosts_are_done: bool = False,
-    progress_callback: Callable[[float, str], None] | None = None,
-    progress_interval_seconds: float = 0.0,
+def apply_paint_to_selected_package(
+    context: bpy.types.Context, palette_id: str, warn: Callable[[str], None] = print
 ) -> int:
-    """Rebuild the package's materials in one call; return the applied slot count."""
-    refresh = iter_refresh_materials_for_package_root(
-        context,
-        package_root,
-        palette_id,
-        only_unloaded=only_unloaded,
-        target_objects=target_objects,
-        hosts_are_done=hosts_are_done,
-    )
-    last_progress_update = time.monotonic()
-    while True:
-        try:
-            fraction, description, is_milestone = next(refresh)
-        except StopIteration as done:
-            return done.value
-        if progress_callback is None:
-            continue
-        if is_milestone:
-            progress_callback(fraction, description)
-            continue
-        now = time.monotonic()
-        if now - last_progress_update >= progress_interval_seconds:
-            last_progress_update = now
-            progress_callback(fraction, description)
-
-
-def iter_refresh_materials_for_package_root(
-    context: bpy.types.Context,
-    package_root: bpy.types.Object,
-    palette_id: str | None = None,
-    *,
-    only_unloaded: bool = False,
-    target_objects: list[bpy.types.Object] | None = None,
-    hosts_are_done: bool = False,
-    should_stop: Callable[[], bool] | None = None,
-):
-    """The material refresh as a generator: one step per object (WOR-2436).
-
-    Each ``next()`` rebuilds one object and yields ``(fraction, description,
-    is_milestone)``; the return value (``StopIteration.value``) is the applied
-    slot count. A caller on a timer or modal operator runs a few steps per
-    event, so Blender redraws and reads input between them (bpy is not
-    thread-safe: every step runs on the main thread). When ``should_stop``
-    returns True, the remaining objects are skipped (they stay unloaded) and
-    the package-wide passes still run, so the rebuilt part is consistent.
-
-    ``only_unloaded`` is the load refresh: it keeps the slots and skips the closing
-    passes that the exporter finished (``material_handoff.py``, WOR-3217). A package with a
-    paint table is always refreshed that way: its materials are the exporter's (``paint_table.py``).
-    Only its manual refresh also does the ``SCENE_STEPS`` again, for a package appended into this scene,
-    and the lamps when the light sets of all packages are over the limit (``paint_lamps.py``, WOR-4057).
-    ``hosts_are_done``: the caller took the meshes of the decals over another object from the exporter (``kept_passes``).
-    """
-    from .importer import PackageImporter
-    from .importer.shared_groups import merge_double_groups
-
-    merge_double_groups()  # of an appended package
-    is_manual = not only_unloaded
-    only_unloaded = only_unloaded or has_paint_table(package_root)
-    package = _load_package_from_root(package_root)
-    if palette_id is not None and is_no_palette_id(package, palette_id):
-        # The ship has no paint to put on every part: each keeps its own (WOR-3118).
-        palette_id = None
-    importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
-    importer.keep_finished_slots = only_unloaded
-    in_table = table_materials([package_root])
-    applied = 0
-    needs_view_layer_update = False
-    sidecar_cache: dict[str, Any] = {}
-    default_palette_cache: dict[str, str | None] = {}
-    finished = finished_steps(package_root, lighting_mode(context))
-    materials_open = finished is not None and MATERIALS in steps_to_run(finished)
-    # The per-object step is not finished: visit each object once, also one with no empty slot.
-    visit_all = only_unloaded and materials_open
-    if visit_all:
-        target_objects = None
-    objects = target_objects if target_objects is not None else list(_iter_package_objects(package_root))
-    work_items: list[tuple[bpy.types.Object, str | None]] = []
-    for obj in objects:
-        if getattr(obj, "type", None) != "MESH":
-            continue
-        sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-        if sidecar_path is None:
-            continue
-        sidecar = _material_refresh_sidecar(package, sidecar_cache, sidecar_path)
-        dirty = not only_unloaded or _object_needs_material_refresh(obj, sidecar, in_table)
-        if target_objects is None and not dirty and not visit_all:
-            continue
-        # An object with no empty slot keeps its palette: only its bindings are done.
-        work_items.append((obj, palette_id if dirty or not visit_all else None))
-    total_work_items = len(work_items)
-    steps = {MATERIALS, *(step.name for step in PACKAGE_PASSES)}
-    if only_unloaded and finished is not None:
-        kept = kept_passes(package_root, finished, hosts_are_done=hosts_are_done)
-        importer.keep_raised_sheets = RAISED_SHEETS in kept
-        steps = steps_to_run(finished, materials=bool(work_items), keep=kept)
-        if is_manual:
-            steps |= SCENE_STEPS if scene_needs_package_world(context.scene, package) else SCENE_STEPS - {"world"}
-            if lamps_are_open(context.scene, package_root):  # the exporter counted the light sets of its own file
-                steps.add(AREA_LIGHTS)
-    set_steps_finished(package_root, steps, False)  # until the end: Esc or an error leaves them open
-    stopped = False
-    yield 0.0, f"Refreshing 0/{total_work_items} objects", True
-    _sync_instance_glows(objects)
-    with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        for index, (obj, new_palette_id) in enumerate(work_items, start=1):
-            if should_stop is not None and should_stop():
-                stopped = True
-                break
-            object_palette_id = _material_refresh_palette_id(
-                package, obj, new_palette_id, default_palette_cache
-            )
-            applied += importer.rebuild_object_materials(obj, object_palette_id)
-            needs_view_layer_update = _refresh_mesh_material_evaluation(obj) or needs_view_layer_update
-            if new_palette_id is not None:
-                obj[PROP_PALETTE_ID] = new_palette_id
-            yield (
-                0.95 * (index / max(total_work_items, 1)),
-                f"Refreshing {index}/{total_work_items} objects",
-                index == total_work_items,
-            )
-        if palette_id is not None:
-            package_root[PROP_PALETTE_ID] = palette_id
-    if needs_view_layer_update or finished is not None:
-        view_layer = getattr(context, "view_layer", None)
-        update = getattr(view_layer, "update", None)
-        if callable(update):
-            update()
-    for step in PACKAGE_PASSES:
-        if step.name in steps:
-            _PACKAGE_PASS_CALLS[step.name](context, package, importer, package_root)
-    # Drain the importer's pending-orphan queue (identity-less replaced slot
-    # materials) exactly as MaterialRefreshSession._finish_objects does — the
-    # purge passes below deliberately skip identity-less materials, so nothing
-    # else removes them on this path.
-    flush_orphans = getattr(importer, "_flush_pending_orphan_materials", None)
-    if callable(flush_orphans):
-        flush_orphans()
-    yield 0.95, "Cleaning up...", True
-    if finished is not None:
-        stamp_exporter_images(bpy.data.images, importer)
-    _purge_orphaned_managed_materials()
-    if not only_unloaded or finished is None:
-        importer.publish_translation_report()
-    elif applied:
-        importer.publish_translation_report(_exporter_translation_report(package_root))
-    _purge_orphaned_runtime_groups()
-    _purge_orphaned_runtime_actions()
-    _purge_orphaned_file_backed_images()
-    if not stopped:
-        # A manual refresh of some objects does not finish the per-object step.
-        partial = materials_open and target_objects is not None
-        set_steps_finished(package_root, steps - {MATERIALS} if partial else steps, True)
-        set_package_mode(package_root, lighting_mode(context))
-    yield 1.0, "Done", True
-    return applied
-
-
-def _sync_settings(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
-    """After the passes that copy or change what the slots show, and before the emission sampling."""
-    if has_paint_table(package_root):
-        package_settings.sync_wear(package_root)
-        package_settings.sync_glow(package_root)
-    sync_parallax(getattr(context, "scene", None))
-    sync_projected_decals(getattr(context, "scene", None))
-    sync_game_match_flag(context)
-
-
-def _sync_engine_glow_if_enabled(package_root: bpy.types.Object) -> None:
-    if has_paint_table(package_root):
-        package_settings.take_off_glow(package_root)  # ``_sync_settings`` puts it on again
-        return
-    if engine_glow_control_enabled(package_root):
-        sync_engine_glow(package_root)
-
-
-def _sync_shared_glow_if_enabled(package_root: bpy.types.Object) -> None:
-    if has_paint_table(package_root):
-        package_settings.take_off_glow(package_root)
-        return
-    if shared_glow_control_enabled(package_root):
-        apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
-
-
-#: The call of each closing pass (``material_handoff.PACKAGE_PASSES`` has the order). Each one is
-#: idempotent: a rebuilt material or a stopped load runs it again.
-_PACKAGE_PASS_CALLS: dict[str, Callable[[Any, Any, Any, Any], Any]] = {
-    "engine_glow": lambda context, package, importer, root: _sync_engine_glow_if_enabled(root),
-    "shared_glow": lambda context, package, importer, root: _sync_shared_glow_if_enabled(root),
-    # A rebuild moved the foreign-host faces back to the decal slot (WOR-2528).
-    "pom_foreign_hosts": lambda context, package, importer, root: importer.apply_relief_pom_foreign_hosts(root),
-    # A rebuilt material lost its projector composition: put it back.
-    "projected_decals": lambda context, package, importer, root: importer.apply_projected_decals(root),
-    # Raised opaque sheets cast no shadow on the panel under them (WOR-3324).
-    "raised_sheets": lambda context, package, importer, root: importer.apply_raised_sheet_shadows(root),
-    "holo_volumes": lambda context, package, importer, root: importer.apply_holo_volumes(root),  # Sphere3D radars (WOR-2208)
-    # The sliders of a package with a paint table, then the emission gate of the rebuilt materials (WOR-1973).
-    "game_match": lambda context, package, importer, root: _sync_settings(context, root),
-    "environment_probes": lambda context, package, importer, root: importer.apply_environment_probes(root),
-    "fog_volumes": lambda context, package, importer, root: importer.apply_fog_volumes(root),
-    # Lamp shadows and area light linking follow the meshes.
-    "area_lights": lambda context, package, importer, root: importer.apply_area_lights(root),
-    # Skin meshes of one skeleton scatter as one medium (WOR-2292).
-    "skin_media": lambda context, package, importer, root: importer.apply_skin_media(root),
-    "world": lambda context, package, importer, root: apply_package_world(context, package),
-    "transparent_depth": lambda context, package, importer, root: apply_transparent_depth(context),
-}
-
-
-def _exporter_translation_report(package_root: bpy.types.Object) -> dict[str, Any] | None:
-    raw = _string_prop(package_root, PROP_TRANSLATION_REPORT)
-    return json.loads(raw) if raw else None
-
-
-def _sync_instance_glows(objects: list[bpy.types.Object]) -> None:
-    """The RGB that the ``Instance Glow`` Attribute node reads, from the exporter's
-    JSON (scene.blend). A light state chosen before the file was saved stays."""
-    for obj in objects:
-        if PROP_INSTANCE_GLOW_JSON in obj:
-            sync_instance_glow(obj, keep_existing=True)
-
-
-class MaterialRefreshSession:
-    """Incremental material refresh for post-file-open timer execution."""
-
-    def __init__(
-        self,
-        context: bpy.types.Context,
-        package_root: bpy.types.Object,
-        palette_id: str | None = None,
-        *,
-        purge_orphans: bool = True,
-    ) -> None:
-        from .importer import PackageImporter
-
-        self.context = context
-        self.package_root = package_root
-        self.package = _load_package_from_root(package_root)
-        self.importer = PackageImporter(
-            context,
-            self.package,
-            package_root=package_root,
-            create_template_collection=False,
-        )
-        self.palette_id = palette_id
-        self.objects = [
-            obj
-            for obj in _iter_package_objects(package_root)
-            if (
-                getattr(obj, "type", None) == "MESH"
-                and _string_prop(obj, PROP_MATERIAL_SIDECAR) is not None
-            )
-        ]
-        _sync_instance_glows(self.objects)
-        self.index = 0
-        self.applied = 0
-        self.needs_view_layer_update = False
-        self.done = False
-        self.purge_orphans = purge_orphans
-        self._objects_finalized = False
-        self._cleanup_steps: list[Callable[[], int]] = (
-            [
-                _purge_orphaned_managed_materials,
-                _purge_orphaned_runtime_groups,
-                _purge_orphaned_runtime_actions,
-                _purge_orphaned_file_backed_images,
-            ]
-            if purge_orphans
-            else []
-        )
-        self._cleanup_index = 0
-        self.default_palette_cache: dict[str, str | None] = {}
-        self._context_stack = ExitStack()
-        self._context_stack.enter_context(_suspend_heavy_viewports(context))
-        self._context_stack.enter_context(_temporary_object_mode(context))
-
-    @property
-    def total(self) -> int:
-        return len(self.objects)
-
-    @property
-    def progress(self) -> float:
-        if self.done:
-            return 1.0
-        if self.total == 0:
-            object_progress = 1.0
-        else:
-            object_progress = min(1.0, self.index / self.total)
-        if not self._cleanup_steps:
-            return object_progress
-        if not self._objects_finalized:
-            return min(0.95, object_progress * 0.95)
-        cleanup_progress = self._cleanup_index / len(self._cleanup_steps)
-        return min(0.99, 0.95 + cleanup_progress * 0.05)
-
-    def step(self, budget_seconds: float = 0.05, min_objects: int = 1) -> bool:
-        if self.done:
-            return True
-
-        deadline = time.perf_counter() + max(0.001, budget_seconds)
-        processed = 0
-        while not self._objects_finalized and self.index < len(self.objects):
-            obj = self.objects[self.index]
-            self.index += 1
-            processed += 1
-
-            if getattr(obj, "type", None) != "MESH":
-                if processed >= min_objects and time.perf_counter() >= deadline:
-                    break
-                continue
-            if _string_prop(obj, PROP_MATERIAL_SIDECAR) is None:
-                if processed >= min_objects and time.perf_counter() >= deadline:
-                    break
-                continue
-
-            object_palette_id = _material_refresh_palette_id(
-                self.package,
-                obj,
-                self.palette_id,
-                self.default_palette_cache,
-            )
-            self.applied += self.importer.rebuild_object_materials(obj, object_palette_id)
-            self.needs_view_layer_update = _refresh_mesh_material_evaluation(obj) or self.needs_view_layer_update
-            if self.palette_id is not None:
-                obj[PROP_PALETTE_ID] = self.palette_id
-
-            if processed >= min_objects and time.perf_counter() >= deadline:
-                break
-
-        if not self._objects_finalized and self.index >= len(self.objects):
-            self._finish_objects()
-            if not self._cleanup_steps:
-                self.done = True
-                return True
-            if processed >= min_objects and time.perf_counter() >= deadline:
-                return False
-
-        while self._cleanup_index < len(self._cleanup_steps):
-            self._cleanup_steps[self._cleanup_index]()
-            self._cleanup_index += 1
-            if self._cleanup_index >= len(self._cleanup_steps):
-                break
-            if time.perf_counter() >= deadline:
-                return False
-
-        if self._objects_finalized:
-            self.done = True
-            return True
-        return False
-
-    def _finish_objects(self) -> None:
-        if self._objects_finalized:
-            return
-        try:
-            flush_orphans = getattr(self.importer, "_flush_pending_orphan_materials", None)
-            if callable(flush_orphans):
-                flush_orphans()
-            if self.palette_id is not None:
-                self.package_root[PROP_PALETTE_ID] = self.palette_id
-            if engine_glow_control_enabled(self.package_root):
-                sync_engine_glow(self.package_root)
-            if shared_glow_control_enabled(self.package_root):
-                apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
-            self.importer.apply_relief_pom_foreign_hosts(self.package_root)  # WOR-2528
-            self.importer.apply_projected_decals(self.package_root)
-            self.importer.apply_raised_sheet_shadows(self.package_root)  # WOR-3324
-            self.importer.apply_holo_volumes(self.package_root)  # Sphere3D radars (WOR-2208)
-            _sync_settings(self.context, self.package_root)  # and the emission gate of the rebuilt materials (WOR-1973)
-            self.importer.apply_environment_probes(self.package_root)
-            self.importer.apply_fog_volumes(self.package_root)
-            self.importer.apply_area_lights(self.package_root)
-            self.importer.apply_skin_media(self.package_root)
-            if self.needs_view_layer_update:
-                view_layer = getattr(self.context, "view_layer", None)
-                update = getattr(view_layer, "update", None) if view_layer is not None else None
-                if callable(update):
-                    update()
-            apply_package_world(self.context, self.package)
-            self._objects_finalized = True
-        finally:
-            self._context_stack.close()
-
-    def finish(self) -> None:
-        if self.done:
-            return
-        self._finish_objects()
-        while self._cleanup_index < len(self._cleanup_steps):
-            self._cleanup_steps[self._cleanup_index]()
-            self._cleanup_index += 1
-        self.done = True
-
-
-def _material_refresh_palette_id(
-    package: PackageBundle,
-    obj: bpy.types.Object,
-    explicit_palette_id: str | None,
-    default_palette_cache: dict[str, str | None] | None = None,
-) -> str | None:
-    if explicit_palette_id is not None:
-        return explicit_palette_id
-    object_palette_id = _string_prop(obj, PROP_PALETTE_ID)
-    if object_palette_id is not None:
-        return object_palette_id
-    sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-    if sidecar_path is None:
-        return None
-    if default_palette_cache is not None and sidecar_path in default_palette_cache:
-        return default_palette_cache[sidecar_path]
-    palette_id = _sidecar_default_palette_id(package, sidecar_path)
-    if default_palette_cache is not None:
-        default_palette_cache[sidecar_path] = palette_id
-    return palette_id
-
-
-def _sidecar_default_palette_id(package: PackageBundle, sidecar_path: str) -> str | None:
-    load_sidecar = getattr(package, "load_material_sidecar", None)
-    if not callable(load_sidecar):
-        return None
-    sidecar = load_sidecar(sidecar_path)
-    if sidecar is None:
-        return None
-    attributes = (
-        getattr(sidecar, "raw", {})
-        .get("authored_material_set", {})
-        .get("attributes", [])
-    )
-    for attribute in attributes:
-        name = str(attribute.get("name", ""))
-        if not name.lower() == "defaultpalette":
-            continue
-        value = str(attribute.get("value", "")).replace("\\", "/").strip()
-        source_name = value.rsplit("/", 1)[-1].strip().lower()
-        if source_name:
-            return f"palette/{source_name}"
-    return None
-
-
-def _refresh_mesh_material_evaluation(
-    obj: bpy.types.Object,
-    _context: bpy.types.Context | None = None,
-) -> bool:
-    data = getattr(obj, "data", None)
-    changed = _ensure_active_uv_layer(data)
-    data_tagged = _tag_id_for_refresh(data)
-    object_tagged = _tag_id_for_refresh(obj)
-    return changed or data_tagged or object_tagged
-
-
-def _ensure_active_uv_layer(mesh: Any) -> bool:
-    uv_layers = getattr(mesh, "uv_layers", None)
-    if uv_layers is None or len(uv_layers) == 0:
-        return False
-    preferred_index = _uv_layer_index(uv_layers, "UVMap")
-    target_index = preferred_index if preferred_index is not None else 0
-    changed = False
-    active = getattr(uv_layers, "active", None)
-    active_index = int(getattr(uv_layers, "active_index", -1))
-    if active is None or active_index != target_index:
-        uv_layers.active_index = target_index
-        changed = True
-    target_layer = uv_layers[target_index]
-    if hasattr(target_layer, "active_render") and not bool(getattr(target_layer, "active_render")):
-        target_layer.active_render = True
-        changed = True
-    return changed
-
-
-def _uv_layer_index(uv_layers: Any, name: str) -> int | None:
-    find = getattr(uv_layers, "find", None)
-    if callable(find):
-        index = int(find(name))
-        if index >= 0:
-            return index
-    for index, layer in enumerate(uv_layers):
-        if getattr(layer, "name", None) == name:
-            return index
-    return None
-
-
-def _tag_id_for_refresh(data_block: Any) -> bool:
-    update_tag = getattr(data_block, "update_tag", None)
-    if not callable(update_tag):
-        return False
-    try:
-        update_tag(refresh={"DATA"})
-    except (RuntimeError, TypeError):
-        update_tag()
-    return True
-
-
-def stamp_finished_package_images(package_root: bpy.types.Object) -> None:
-    """For a load that starts no refresh: the exporter cannot stamp its images (``stamp_exporter_images``)."""
-    from .importer import PackageImporter
-
-    if package_root.get(PROP_PACKAGE_READY) is not None:
-        stamp_exporter_images(bpy.data.images, PackageImporter)
-
-
-def package_root_needs_material_refresh(package_root: bpy.types.Object) -> bool:
-    return has_unfinished_steps(package_root, lighting_mode(bpy.context)) or bool(dirty_package_material_objects(package_root, limit=1))
-
-
-def dirty_package_material_objects(
-    package_root: bpy.types.Object,
-    *,
-    limit: int | None = None,
-) -> list[bpy.types.Object]:
-    package: PackageBundle | None = None
-    in_table = table_materials([package_root])
-    sidecar_cache: dict[str, Any] = {}
-    dirty_objects: list[bpy.types.Object] = []
-    for obj in _iter_package_objects(package_root):
-        if getattr(obj, "type", None) != "MESH":
-            continue
-        sidecar_path = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-        if sidecar_path is None:
-            continue
-        if package is None:
-            package = _load_package_from_root(package_root)
-        sidecar = _material_refresh_sidecar(package, sidecar_cache, sidecar_path)
-        if _object_needs_material_refresh(obj, sidecar, in_table):
-            dirty_objects.append(obj)
-            if limit is not None and len(dirty_objects) >= limit:
-                break
-    return dirty_objects
-
-
-def _material_slot_needs_refresh(material: Any) -> bool:
-    if getattr(material, "library", None) is not None:
-        return True
-    node_tree = getattr(material, "node_tree", None)
-    if node_tree is None:
-        return True
-    nodes = getattr(node_tree, "nodes", None)
-    if nodes is not None and len(nodes) == 0:
-        return True
-    if exporter_material_is_stale(material):
-        return True
-    if getattr(material, "get", None) and material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
-        from .importer.graph_emit import needs_pixel_driver_refresh
-
-        return needs_pixel_driver_refresh(node_tree)
-    return False
-
-
-def _object_needs_material_refresh(
-    obj: bpy.types.Object, sidecar: Any, in_table: frozenset[int] = frozenset()
-) -> bool:
-    """``in_table``: the materials of the paint table, which count as finished (``paint_table.py``)."""
-    material_slots = getattr(obj, "material_slots", ())
-    if len(material_slots) == 0:
-        # The exporter gives a mesh with no faces no slot (WOR-4003): nothing to build.
-        return len(obj.data.polygons) > 0 and _sidecar_has_submaterial_index(sidecar, 0)
-    for slot_index, slot in enumerate(material_slots):
-        material = getattr(slot, "material", None)
-        if material is None or (in_table and material.as_pointer() in in_table):
-            continue
-        if not _material_slot_needs_refresh(material):
-            continue
-        if _material_slot_can_refresh(obj, slot_index, material, sidecar):
-            return True
-    return False
-
-
-def _material_slot_can_refresh(
-    obj: bpy.types.Object,
-    slot_index: int,
-    material: Any,
-    sidecar: Any,
-) -> bool:
-    slot_mapping = _slot_mapping_for_object(obj)
-    if slot_mapping is not None and slot_index < len(slot_mapping):
-        mapped_index = slot_mapping[slot_index]
-        if mapped_index is not None and _sidecar_has_submaterial_index(sidecar, mapped_index):
-            return True
-
-    material_name = getattr(material, "name", "")
-    if not isinstance(material_name, str) or not material_name:
-        return False
-    canonical_name = _canonical_source_name(material_name)
-    if not canonical_name:
-        # An unnamed submaterial (e.g. a UIPlane screen) exports to a material
-        # whose name canonicalises to "". Match it by the exporter's 1:1
-        # slot->submaterial index — but only when the object carries no slot
-        # map. A present map that sends this slot to None is a deliberate
-        # "no match" and must not be widened.
-        if slot_mapping is None:
-            return _sidecar_has_submaterial_index(sidecar, slot_index)
-        return False
-    if canonical_name in _unique_submaterials_by_name(sidecar):
-        return True
-    return canonical_name in _submaterials_by_name(sidecar)
-
-
-def _canonical_source_name(name: str) -> str:
-    """The submaterial name in a material name, stripped as the keys of ``_submaterials_by_name`` are (WOR-4045)."""
-    if len(name) > 4 and name[-4] == "." and name[-3:].isdigit():
-        name = name[:-4]
-    if "_mtl_" in name:
-        material_name = name.rsplit("_mtl_", 1)[1]
-        stem, separator, suffix = material_name.rpartition("_")
-        if separator and suffix.isdigit():
-            name = stem
-        else:
-            name = material_name
-    if ":" in name:
-        name = name.rsplit(":", 1)[1]
-    if "__" in name:
-        name = name.split("__", 1)[0]
-    if "#" in name:
-        name = name.split("#", 1)[0]
-    return name.strip()
-
-
-def _slot_mapping_for_object(obj: bpy.types.Object) -> list[int | None] | None:
-    data = getattr(obj, "data", None)
-    if data is None:
-        return None
-    get_prop = getattr(data, "get", None)
-    if not callable(get_prop):
-        return None
-    mapping_raw = get_prop(PROP_IMPORTED_SLOT_MAP)
-    if not isinstance(mapping_raw, str) or not mapping_raw:
-        return None
-    try:
-        parsed = json.loads(mapping_raw)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(parsed, list):
-        return None
-    mapping: list[int | None] = []
-    for value in parsed:
-        if value is None:
-            mapping.append(None)
-            continue
-        try:
-            mapping.append(int(value))
-        except (TypeError, ValueError):
-            mapping.append(None)
-    return mapping
-
-
-def _unique_submaterials_by_name(sidecar: Any) -> dict[str, Any]:
-    grouped: dict[str, list[Any]] = {}
-    for submaterial in getattr(sidecar, "submaterials", ()):
-        name = getattr(submaterial, "submaterial_name", "").strip()
-        if not name:
-            continue
-        grouped.setdefault(name, []).append(submaterial)
-    return {
-        name: submaterials[0]
-        for name, submaterials in grouped.items()
-        if len(submaterials) == 1
-    }
-
-
-def _submaterials_by_name(sidecar: Any) -> dict[str, list[Any]]:
-    grouped: dict[str, list[Any]] = {}
-    for submaterial in getattr(sidecar, "submaterials", ()):
-        name = getattr(submaterial, "submaterial_name", "").strip()
-        if not name:
-            continue
-        grouped.setdefault(name, []).append(submaterial)
-    return grouped
-
-
-def _material_refresh_sidecar(
-    package: PackageBundle,
-    cache: dict[str, Any],
-    sidecar_path: str,
-) -> Any:
-    if sidecar_path not in cache:
-        cache[sidecar_path] = package.load_material_sidecar(sidecar_path)
-    return cache[sidecar_path]
-
-
-def _sidecar_has_submaterial_index(sidecar: Any, index: int) -> bool:
-    if sidecar is None:
-        return False
-    return any(int(getattr(submaterial, "index", -1)) == index for submaterial in sidecar.submaterials)
+    package_root = find_package_root(context.active_object)
+    if package_root is None:
+        raise RuntimeError("Select an imported StarBreaker object first")
+    return apply_paint_to_package_root(context, package_root, palette_id, warn)
 
 
 def dump_selected_metadata(context: bpy.types.Context) -> list[str]:
@@ -1087,277 +106,14 @@ def dump_selected_metadata(context: bpy.types.Context) -> list[str]:
     return text_names
 
 
-def _refuse_with_paint_table(package_root: bpy.types.Object, what: str) -> None:
-    """A palette or livery change rewrites materials in place, also the ones of hidden paints."""
-    if has_paint_table(package_root):
-        raise RuntimeError(f"{what} does not work on this package: its paints are in the file. Use Apply Paint")
-
-
-def apply_palette_to_package_root(context: bpy.types.Context, package_root: bpy.types.Object, palette_id: str) -> int:
-    from .importer import PackageImporter
-
-    _refuse_with_paint_table(package_root, "Apply Palette")
-    package = _load_package_from_root(package_root)
-    importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
-    with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        return importer.apply_palette_to_package_root(package_root, palette_id)
-
-
-def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.types.Object, palette_id: str) -> int:
-    """Switch to the paint variant whose palette_id matches, rebuilding exterior
-    materials from the variant's material sidecar when it differs from the
-    current one. A package with a paint table takes the paint from there and
-    builds nothing (``paint_table.py``).
-
-    Falls back to a fast palette-only update when no matching paint variant is
-    found or when the variant does not carry a different material sidecar.
-    """
-    steps = iter_apply_paint_to_package_root(context, package_root, palette_id)
-    while True:
-        try:
-            next(steps)
-        except StopIteration as done:
-            return done.value
-
-
-def iter_apply_paint_to_package_root(
-    context: bpy.types.Context,
-    package_root: bpy.types.Object,
-    palette_id: str,
-    *,
-    should_stop: Callable[[], bool] | None = None,
-):
-    """The paint switch as a generator: one step per rebuilt object (WOR-2490).
-
-    Yields ``(fraction, description, is_milestone)`` like
-    :func:`iter_refresh_materials_for_package_root`, so the same batched modal
-    operator drives it; the return value is the applied slot count. The
-    sidecar pointers and the root's paint record are written before the first
-    rebuild; a variant record being left is dropped only after the last
-    rebuild. So when ``should_stop`` returns True, applying the paint again
-    takes the rebuild path and rebuilds every object not rebuilt yet.
-    """
-    if has_paint_table(package_root):
-        return apply_paint_from_table(context, package_root, palette_id)
-    from .importer import PackageImporter
-
-    package = _load_package_from_root(package_root)
-    variant = package.paints.get(palette_id)
-    target_sidecar = variant.exterior_material_sidecar if variant is not None else None
-    # A paint that shares the root palette id but has its own exterior sidecar is a
-    # paint switch, not a return to the authored state.
-    restoring_authored = palette_id == package.scene.root_entity.palette_id and target_sidecar is None
-
-    active_paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR)
-    palette_only = target_sidecar is None and active_paint_sidecar is None and not restoring_authored
-
-    # Determine which objects are currently exterior so we know what to rebuild.
-    # We check against both the original livery sidecars AND any previously-active
-    # paint variant sidecar so that consecutive paint switches work correctly.
-    effective_exterior = _effective_exterior_material_sidecars(package, package_root)
-    base_exterior = _exterior_material_sidecars(package)
-    check_sidecars = effective_exterior or base_exterior
-
-    # The paint tints the vehicle and its loadout; object-container brushes keep
-    # their authored material and palette (WOR-2032, container_scope).
-    container_members = container_member_names(package_root, package.scene.interiors)
-
-    work_items: list[tuple[bpy.types.Object, str, str | None]] = []
-    repairs = 0
-    for obj in _iter_package_objects(package_root):
-        if obj.type != "MESH" or obj.name in container_members:
-            continue
-        instance = _scene_instance_from_object(obj)
-        # Its file in scene.json decides, when known: a paint can give the hull the file that
-        # the cockpit has of its own, and the file on the object no longer tells them apart.
-        own_sidecar = getattr(instance, "material_sidecar", None)
-        obj_sidecar = own_sidecar or _string_prop(obj, PROP_MATERIAL_SIDECAR)
-        object_sidecars = base_exterior if own_sidecar and base_exterior is not None else check_sidecars
-        if object_sidecars is not None and obj_sidecar not in object_sidecars:
-            own_look = _look_a_paint_replaced(package, obj, instance) if own_sidecar else None
-            if own_look is not None:
-                work_items.append((obj, *own_look))
-                repairs += 1
-            continue
-        restored_sidecar = _restore_paint_object_sidecar(instance, target_sidecar)
-        if restored_sidecar is None:
-            continue
-        # The unpainted package can have distinct authored palettes on
-        # exterior components. Reset the override as well as the sidecar.
-        restored_palette = palette_id
-        if restoring_authored and instance is not None:
-            restored_palette = instance.palette_id or _sidecar_default_palette_id(package, restored_sidecar) or palette_id
-        work_items.append((obj, restored_sidecar, restored_palette))
-
-    if palette_only and not repairs:
-        # No paint-variant sidecar is active or requested: fast palette-only path.
-        return apply_palette_to_package_root(context, package_root, palette_id)
-
-    # Point each object at the target sidecar (or restore its original
-    # per-instance sidecar when leaving a variant paint), then rebuild.
-    for obj, sidecar, _palette in work_items:
-        obj[PROP_MATERIAL_SIDECAR] = sidecar
-
-    # Record the active paint variant sidecar so palette-only changes still work.
-    # Leaving a variant paint drops the record only once every object is
-    # rebuilt: after a stop, the record keeps a reapply off the palette-only
-    # fast path, which cannot rebuild the objects still on the variant.
-    if target_sidecar is not None:
-        package_root[PROP_PAINT_VARIANT_SIDECAR] = target_sidecar
-    package_root[PROP_PALETTE_ID] = palette_id
-
-    importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
-    host_slots = importer.drawn_host_slots(package_root)
-    applied = 0
-    total = len(work_items)
-    yield 0.0, f"Painting 0/{total} objects", True
-    with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        for index, (obj, _sidecar, restored_palette) in enumerate(work_items, start=1):
-            if should_stop is not None and should_stop():
-                break
-            applied += importer.rebuild_object_materials(obj, restored_palette)
-            yield 0.95 * index / total, f"Painting {index}/{total} objects", index == total
-        else:
-            if target_sidecar is None:
-                package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
-        importer.repaint_decal_copies(package_root, host_slots)
-    yield 0.95, "Cleaning up...", True
-    forget_shared_glow_targets(package_root)
-    if engine_glow_on(package_root):
-        _sync_engine_glow_if_enabled(package_root)
-    if package_root.get(PROP_SHARED_GLOW_STRENGTH):  # at 0 or never moved: no copy to make
-        _sync_shared_glow_if_enabled(package_root)
-    importer.publish_translation_report()
-    _purge_orphaned_runtime_groups()
-    _purge_orphaned_file_backed_images()
-    return applied
-
-
-def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.types.Object, livery_id: str) -> int:
-    from .importer import PackageImporter
-
-    _refuse_with_paint_table(package_root, "Apply Livery")
-    package = _load_package_from_root(package_root)
-    importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
-    host_slots = importer.drawn_host_slots(package_root)
-    applied = 0
-    with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        for obj in _iter_package_objects(package_root):
-            instance = _scene_instance_from_object(obj)
-            if instance is None:
-                continue
-            restored_sidecar = _restore_paint_object_sidecar(instance, None)
-            sidecar_for_livery = restored_sidecar or _string_prop(obj, PROP_MATERIAL_SIDECAR)
-            effective_palette_id = palette_id_for_livery_instance(
-                package,
-                livery_id,
-                instance,
-                sidecar_for_livery,
-            )
-            if restored_sidecar is not None:
-                obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
-            applied += importer.rebuild_object_materials(obj, effective_palette_id)
-            if effective_palette_id is not None:
-                obj[PROP_PALETTE_ID] = effective_palette_id
-        root_palette_id = palette_id_for_livery_instance(
-            package,
-            livery_id,
-            package.scene.root_entity,
-            package.scene.root_entity.material_sidecar,
-        )
-        package_root[PROP_PALETTE_ID] = resolved_palette_id(
-            package,
-            root_palette_id,
-            package.scene.root_entity.palette_id,
-        ) or ""
-        package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
-        importer.repaint_decal_copies(package_root, host_slots)
-    importer.publish_translation_report()
-    _purge_orphaned_runtime_groups()
-    _purge_orphaned_file_backed_images()
-    return applied
-
-
-@contextmanager
-def _suspend_heavy_viewports(context: bpy.types.Context):
-    window_manager = getattr(context, "window_manager", None)
-    if window_manager is None:
-        yield
-        return
-
-    suspended: list[tuple[Any, str]] = []
-    try:
-        for window in window_manager.windows:
-            screen = getattr(window, "screen", None)
-            if screen is None:
-                continue
-            for area in screen.areas:
-                if area.type != "VIEW_3D":
-                    continue
-                space = area.spaces.active
-                shading = getattr(space, "shading", None)
-                shading_type = getattr(shading, "type", None)
-                if shading is None or shading_type not in {"RENDERED", "MATERIAL"}:
-                    continue
-                suspended.append((shading, shading_type))
-                shading.type = "SOLID"
-        yield
-    finally:
-        for shading, shading_type in suspended:
-            try:
-                shading.type = shading_type
-            except Exception:
-                continue
-
-
-@contextmanager
-def _temporary_object_mode(context: bpy.types.Context):
-    view_layer = getattr(context, "view_layer", None)
-    active_object = getattr(view_layer.objects, "active", None) if view_layer is not None else None
-    original_mode = getattr(active_object, "mode", "OBJECT") if active_object is not None else "OBJECT"
-    switched = False
-
-    def _mode_set(mode: str) -> bool:
-        if active_object is None:
-            return False
-        window = getattr(context, "window", None)
-        screen = getattr(window, "screen", None) if window is not None else None
-        area = None
-        region = None
-        if screen is not None:
-            area = next((candidate for candidate in screen.areas if candidate.type == "VIEW_3D"), None)
-            if area is not None:
-                region = next((candidate for candidate in area.regions if candidate.type == "WINDOW"), None)
-        override = {
-            "active_object": active_object,
-            "object": active_object,
-            "selected_objects": [active_object],
-            "selected_editable_objects": [active_object],
-        }
-        if window is not None:
-            override["window"] = window
-        if screen is not None:
-            override["screen"] = screen
-        if area is not None:
-            override["area"] = area
-        if region is not None:
-            override["region"] = region
-        with context.temp_override(**override):
-            bpy.ops.object.mode_set(mode=mode)
-        return True
-
-    try:
-        if active_object is not None and original_mode != "OBJECT":
-            switched = _mode_set("OBJECT")
-        yield
-    finally:
-        if switched and active_object is not None and view_layer is not None:
-            try:
-                if view_layer.objects.active is not active_object:
-                    view_layer.objects.active = active_object
-                _mode_set(original_mode)
-            except Exception:
-                pass
+def apply_paint_to_package_root(
+    context: bpy.types.Context, package_root: bpy.types.Object, palette_id: str, warn: Callable[[str], None] = print
+) -> int:
+    """Show the paint ``palette_id`` from the table in the file (``paint_table.py``); the number of changed slots.
+    ``warn`` gets a sentence for the user when a part keeps something of its own."""
+    if not has_paint_table(package_root):
+        raise RuntimeError("This package has no other paints in the file")
+    return apply_paint_from_table(context, package_root, palette_id, warn)
 
 
 def _load_package_from_root(package_root: bpy.types.Object) -> PackageBundle:
@@ -1905,23 +661,6 @@ def _find_shared_glow_override_material(material: bpy.types.Material) -> bpy.typ
     return next((m for m in materials if m.name == name and m.get(_SHARED_GLOW_OVERRIDE_PROP)), None)
 
 
-def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material) -> bool:
-    """True when ``copy`` is a copy of this build of ``material``.
-
-    A material refresh can build the material again from the other shader
-    source, or from its other graph. A glow copy of the earlier build then
-    has the nodes of that build, as has a stale copy of the exporter."""
-    if copy is material:
-        return True
-    if exporter_material_is_stale(copy):
-        return False
-
-    def build(item: bpy.types.Material) -> tuple[Any, Any]:
-        return (item.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT, item.get(PROP_TRANSLATED_VARIANT))
-
-    return build(copy) == build(material)
-
-
 def _material_for_shared_glow_slot(
     material: bpy.types.Material,
     override_cache: dict[str, bpy.types.Material],
@@ -1934,11 +673,7 @@ def _material_for_shared_glow_slot(
     if material.name in override_cache:
         return override_cache[material.name]
     existing = _find_shared_glow_override_material(material)
-    if (
-        existing is not None
-        and existing.get(PROP_MATERIAL_IDENTITY) == material.get(PROP_MATERIAL_IDENTITY)
-        and _same_material_build(existing, material)
-    ):
+    if existing is not None and existing.get(PROP_MATERIAL_IDENTITY) == material.get(PROP_MATERIAL_IDENTITY):
         override_cache[material.name] = existing
         return existing
     if existing is not None:
@@ -1970,6 +705,64 @@ def _purge_unused_shared_glow_overrides() -> None:
             remove(material)
 
 
+def _canonical_source_name(name: str) -> str:
+    """The submaterial name in a material name, stripped as the keys of ``_submaterials_by_name`` are (WOR-4045)."""
+    if len(name) > 4 and name[-4] == "." and name[-3:].isdigit():
+        name = name[:-4]
+    if "_mtl_" in name:
+        material_name = name.rsplit("_mtl_", 1)[1]
+        stem, separator, suffix = material_name.rpartition("_")
+        if separator and suffix.isdigit():
+            name = stem
+        else:
+            name = material_name
+    if ":" in name:
+        name = name.rsplit(":", 1)[1]
+    if "__" in name:
+        name = name.split("__", 1)[0]
+    if "#" in name:
+        name = name.split("#", 1)[0]
+    return name.strip()
+
+
+def _slot_mapping_for_object(obj: bpy.types.Object) -> list[int | None] | None:
+    data = getattr(obj, "data", None)
+    if data is None:
+        return None
+    get_prop = getattr(data, "get", None)
+    if not callable(get_prop):
+        return None
+    mapping_raw = get_prop(PROP_IMPORTED_SLOT_MAP)
+    if not isinstance(mapping_raw, str) or not mapping_raw:
+        return None
+    try:
+        parsed = json.loads(mapping_raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, list):
+        return None
+    mapping: list[int | None] = []
+    for value in parsed:
+        if value is None:
+            mapping.append(None)
+            continue
+        try:
+            mapping.append(int(value))
+        except (TypeError, ValueError):
+            mapping.append(None)
+    return mapping
+
+
+def _submaterials_by_name(sidecar: Any) -> dict[str, list[Any]]:
+    grouped: dict[str, list[Any]] = {}
+    for submaterial in getattr(sidecar, "submaterials", ()):
+        name = getattr(submaterial, "submaterial_name", "").strip()
+        if not name:
+            continue
+        grouped.setdefault(name, []).append(submaterial)
+    return grouped
+
+
 def _source_submaterial_for_slot(obj: bpy.types.Object, slot_index: int, material: Any, sidecar: Any) -> Any | None:
     slot_mapping = _slot_mapping_for_object(obj)
     if slot_mapping is not None and slot_index < len(slot_mapping):
@@ -1985,9 +778,6 @@ def _source_submaterial_for_slot(obj: bpy.types.Object, slot_index: int, materia
     canonical_name = _canonical_source_name(material_name)
     if not canonical_name:
         return None
-    unique = _unique_submaterials_by_name(sidecar).get(canonical_name)
-    if unique is not None:
-        return unique
     candidates = _submaterials_by_name(sidecar).get(canonical_name, [])
     if not candidates:
         return None
@@ -2027,7 +817,9 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
         target_indices = targets_by_sidecar.get(sidecar_key)
         if not target_indices:
             continue
-        sidecar = _material_refresh_sidecar(package, sidecar_cache, sidecar_path)
+        if sidecar_path not in sidecar_cache:
+            sidecar_cache[sidecar_path] = package.load_material_sidecar(sidecar_path)
+        sidecar = sidecar_cache[sidecar_path]
         if sidecar is None:
             continue
         for slot_index, slot in enumerate(slots):
@@ -2073,7 +865,7 @@ def _material_for_engine_glow_slot(
         return existing
     base_name = material.name.split("__engine_glow", 1)[0]
     existing = _find_engine_glow_override_material(key, base_name)
-    if existing is not None and _same_material_build(existing, material):
+    if existing is not None and existing.get(PROP_MATERIAL_IDENTITY) == material.get(PROP_MATERIAL_IDENTITY):
         override_cache[key] = existing
         return existing
     if existing is not None:
@@ -2351,7 +1143,7 @@ def _apply_state_to_light(
     ``scene`` (the lamp's package ``SceneManifest``) is needed only when
     ``include_strobe`` is False."""
     import json as _json
-    from .importer.utils import _light_energy_to_blender
+    from .importer.light_power import _light_energy_to_blender
 
     raw = _string_prop(light, PROP_LIGHT_STATES_JSON)
     if not raw:

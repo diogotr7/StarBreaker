@@ -1,52 +1,26 @@
-"""The mesh of an object before the closing passes of the load changed it (WOR-3853).
+"""The mesh of an object before the pass for decals over another object changed it (WOR-3853).
 
-The foreign-host pass cuts decal faces, adds slots and overwrites the ``starbreaker_decal_host_*`` values
-(``importer/relief_pom_host_foreign.py``, WOR-2528). What it does depends on the materials of the paint, and it
-cannot take back an earlier run. So in a package with a paint table the changed mesh is a copy: it points to
-the mesh it came from (``PROP_SOURCE_MESH``), and a paint swap runs the pass on a new copy of that one.
-A character does the same (``PROP_KEEP_SOURCE_MESHES``): a change of the outfit can take the host of a decal
-away, or bring one (WOR-3920).
-
-The exporter does the same, and can give an object one such mesh for each different result of the paints
-(WOR-3848, ``paint_table.py``): a swap then takes the mesh of the new paint, and no pass runs.
+That pass of the exporter cuts decal faces, adds slots and sets ``starbreaker_decal_host_*`` values. Its result
+depends on the materials of the paint or the items of the outfit, so the changed mesh points to the mesh it
+came from (``PROP_SOURCE_MESH``): a change of the outfit goes back to that one (``character/finished_items.py``),
+and a paint has a mesh of its own (``paint_table.py``, WOR-3848).
 
 A mesh that the user edited after the pass is never replaced: ``PROP_SOURCE_MESH_SHAPE`` is a digest of all
-that the pass left and a user can edit (``_shape``). Such a mesh, with its edits, becomes the new source.
+that the pass left and a user can edit (``_shape``).
 
-- ``own_mesh(obj)`` -> the mesh of ``obj`` that a pass may change.
-- ``forget_edited(objects)`` before a pass, ``record_shapes(objects)`` after it.
-- ``keeps_shape(mesh)`` around a change of the add-on outside the pass: it is no edit of the user.
-- ``has_source(obj)``, ``is_edited(mesh)``, ``put_back_sources(changes, objects)`` -> the replaced meshes: the swap.
+- ``has_source(obj)``, ``is_edited(mesh)``.
+- ``put_back_sources(changes, objects)`` -> the replaced meshes.
 """
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import hashlib
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable
 
 import bpy
 import numpy as np
 
-from .constants import PROP_KEEP_SOURCE_MESHES, PROP_PAINTS, PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE
-
-
-def own_mesh(obj: Any) -> Any:
-    """The mesh of ``obj``, copied first when it is linked or shared: the edit must reach this object
-    only, and be saved (WOR-1367). In a package that keeps them the mesh before the first change stays as the source."""
-    mesh = obj.data
-    keep = mesh.get(PROP_SOURCE_MESH) is None and _keeps_sources(obj)
-    if not keep and mesh.library is None and mesh.users <= 1:
-        return mesh
-    copy = mesh.copy()
-    if keep:
-        copy[PROP_SOURCE_MESH] = mesh
-        if mesh.library is None and mesh.users <= 2:  # this object and the new pointer: the copy takes the name
-            name = mesh.name
-            mesh.name = f"{name} source"
-            copy.name = name
-    obj.data = copy
-    return copy
+from .constants import PROP_SOURCE_MESH, PROP_SOURCE_MESH_SHAPE
 
 
 def has_source(obj: Any) -> bool:
@@ -54,30 +28,8 @@ def has_source(obj: Any) -> bool:
 
 
 def is_edited(mesh: Any) -> bool:
-    """True when the user changed a mesh that a pass of the exporter or of the add-on made."""
+    """True when the user changed a mesh that a pass of the exporter made."""
     return mesh.get(PROP_SOURCE_MESH_SHAPE) != _shape(mesh)
-
-
-@contextmanager
-def keeps_shape(mesh: Any) -> Iterator[None]:
-    is_ours = mesh.get(PROP_SOURCE_MESH) is not None and not is_edited(mesh)
-    try:
-        yield
-    finally:
-        if is_ours:
-            mesh[PROP_SOURCE_MESH_SHAPE] = _shape(mesh)
-
-
-def forget_edited(objects: Iterable[Any]) -> None:
-    for mesh in _changed_meshes(objects):
-        if is_edited(mesh):
-            del mesh[PROP_SOURCE_MESH]
-            mesh.pop(PROP_SOURCE_MESH_SHAPE, None)
-
-
-def record_shapes(objects: Iterable[Any]) -> None:
-    for mesh in _changed_meshes(objects):
-        mesh[PROP_SOURCE_MESH_SHAPE] = _shape(mesh)
 
 
 def put_back_sources(changes: Any, objects: list[Any]) -> list[Any]:
@@ -105,14 +57,6 @@ def put_back_sources(changes: Any, objects: list[Any]) -> list[Any]:
 
 def _changed_meshes(objects: Iterable[Any]) -> list[Any]:
     return list(dict.fromkeys(obj.data for obj in objects if has_source(obj)))
-
-
-def _keeps_sources(obj: Any) -> bool:
-    while obj is not None:
-        if obj.get(PROP_PAINTS) is not None or obj.get(PROP_KEEP_SOURCE_MESHES):
-            return True
-        obj = obj.parent
-    return False
 
 
 def _shape(mesh: Any) -> str:

@@ -2,11 +2,11 @@
 //! gives each relief decal a copy of its host's material with the relief in it.
 //!
 //! The port of `_bind_split_pom_decal_slots` in the add-on's `importer/builders.py` and
-//! `ensure_relief_pom_host_clone` in `importer/relief_pom_host_binding.py`. A relief with no host,
-//! or whose host is no solid surface, keeps the multiply that it has. The add-on binds what is
-//! left: a host that is not finished, and a decal whose host is in another object (`foreign_hosts.rs`
-//! finds that one). A decal with a surface of its own needs no host: it blends over what is under it
-//! (WOR-3904).
+//! `ensure_relief_pom_host_clone` in `importer/relief_pom_host_binding.py`, both at the tag
+//! `last-material-builder`. A relief with no host, or whose host is no solid surface, keeps the
+//! multiply that it has. Not bound here: a decal whose host is not finished, and one whose host is in
+//! another object (`foreign_hosts.rs` finds that one). A decal with a surface of its own needs no
+//! host: it blends over what is under it (WOR-3904).
 
 use std::collections::BTreeMap;
 
@@ -21,7 +21,7 @@ use super::LinkedMeshInstance;
 
 /// The version of the copy (`RELIEF_POM_HOST_MODE`).
 const HOST_MODE: &str = "relief_pom_host_v2";
-/// The names of the copies that the add-on makes of a decal have this mark too.
+/// In the name of each copy of a decal for a host.
 const HOST_NAME: &str = "__host_relief_";
 /// The version (`RELIEF_POM_CLEAR_MODE`) and the name mark of a decal that draws nothing.
 const CLEAR_MODE: &str = "relief_pom_clear_v1";
@@ -60,7 +60,7 @@ impl SceneMaterials {
                 };
                 let Some(host) = slots.names.get(&(instance_index, host_slot)).cloned() else {
                     let host = instance.material_slots.get(host_slot).map_or("no slot", |slot| &slot.name);
-                    self.bindings.count(format!("the add-on binds relief {decal}: its host {host} is not finished"));
+                    self.bindings.count(format!("relief {decal} has no copy: its host {host} is not finished"));
                     slots.unbound.insert((instance_index, slot_index), Unbound::HostNotWritten);
                     continue;
                 };

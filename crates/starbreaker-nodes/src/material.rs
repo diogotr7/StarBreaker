@@ -1,9 +1,9 @@
 //! The node tree of one material: the port of `_build_translated_material` in
-//! `importer/translated.py`.
+//! `importer/translated.py` at the tag `last-material-builder`.
 //!
 //! [`Library::material_tree`] puts the stage groups of the variant, the Image Texture node
-//! of each texture read, `SB To Principled <type>` and the Material Output in the tree, in
-//! the add-on's order, and gives each socket its link or its value.
+//! of each texture read, `SB To Principled <type>` and the Material Output in the tree, in the
+//! order of that file, and gives each socket its link or its value.
 
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
@@ -68,7 +68,8 @@ pub struct TextureSlot<'a> {
 }
 
 /// Why a graph of this type is no translation of the game's shader (`COMPAT_LIGHTING_TYPES` in
-/// `shader_graph_plan.py`). The material says so (`starbreaker_translated_class`).
+/// `shader_graph_plan.py` at the tag `last-material-builder`). The material says so
+/// (`starbreaker_translated_class`).
 pub fn compatibility_class(graph: &ShaderGraph) -> Option<&'static str> {
     let hair = graph.outputs.lighting_type == LightingType::HairLobes;
     hair.then_some("compatibility: old Hair two-lobe, Blender hair lobes for Kajiya-Kay")

@@ -1,5 +1,6 @@
 //! A character's material in the tree: the inputs that a face control gives, and the texture slots
-//! that a pattern control switches. `emit/parity.rs` compares the controls group with the add-on's.
+//! that a pattern control switches. `emit/parity.rs` compares the controls group with the recorded
+//! one.
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};

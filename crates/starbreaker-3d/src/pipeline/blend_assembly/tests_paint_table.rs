@@ -54,7 +54,7 @@ impl<'a> Properties<'a> {
         Some(self.blend.block(ptr_at(property.data, field("data.pointer"))).expect("a datablock").id_name().to_string())
     }
 
-    /// The names of the materials in the slots of `object` in a paint; `None`: the add-on builds it.
+    /// The names of the materials in the slots of `object` in a paint; `None`: it is not finished.
     fn slots(&self, root: &str, object: &str, paint: usize) -> Vec<Option<String>> {
         self.row(root, "starbreaker_paint_registry", object, &format!("starbreaker_paint_slots_{paint}")).expect("the row")
     }
@@ -135,7 +135,7 @@ fn each_paint_has_its_materials_in_the_file_and_a_row_for_each_object_that_it_ch
 
     let list: Value = serde_json::from_str(&properties.text(&root, "starbreaker_paints").unwrap()).unwrap();
     // The second child keeps the neutral leather: in the other paints the ship has two materials.
-    // The package has no palette `red`, so that paint names none, as in the add-on.
+    // The package has no palette `red`, so that paint names none.
     let counts = |translated: usize| json!({"translated": translated, "fallbacks": [], "missing_data": {}});
     assert_eq!(
         list,
@@ -244,8 +244,8 @@ fn a_slot_that_the_exporter_cannot_finish_is_for_the_add_on_in_each_paint() {
     assert_eq!(properties.numbers("Second", "starbreaker_paint_slots_1"), None);
 }
 
-/// The sidecar of a paint has no record for a slot that its `.mtl` hides. The add-on gives such a slot
-/// a NoDraw material with the name of the submaterial in the own paint.
+/// The sidecar of a paint has no record for a slot that its `.mtl` hides. Such a slot gets a NoDraw material
+/// with the name of the submaterial in the own paint.
 #[test]
 fn a_slot_with_no_record_in_a_paint_draws_nothing_in_that_paint() {
     let paints = json!([row("palette/red", Some(PAINTED), json!([]))]);
@@ -265,7 +265,7 @@ fn a_slot_with_no_record_in_a_paint_draws_nothing_in_that_paint() {
     assert!(fixed_groups(&bytes).iter().any(|name| name == "StarBreaker Runtime NoDraw"));
 }
 
-/// There is nothing to build in a slot with no ID, so it must not start the builder of the add-on.
+/// A slot with no ID has nothing to finish, so it must not stop the paint change.
 #[test]
 fn a_slot_with_no_id_stays_as_it_is_in_each_paint() {
     let paints = json!([row("palette/blue", None, json!([]))]);

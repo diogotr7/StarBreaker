@@ -2,9 +2,9 @@ bl_info = {
     "name": "StarBreaker Decomposed Import",
     "author": "GitHub Copilot",
     "version": (0, 2, 2),
-    "blender": (4, 2, 0),
+    "blender": (5, 1, 0),
     "location": "View3D > Sidebar > StarBreaker",
-    "description": "Import StarBreaker decomposed export packages and rebuild template-driven materials",
+    "description": "Paints, lighting modes, light states, animations and characters of StarBreaker exports",
     "category": "Import-Export",
 }
 

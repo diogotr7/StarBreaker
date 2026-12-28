@@ -1,7 +1,7 @@
 //! Which relief decals would hide a painted marking (WOR-3323) or a light
-//! (WOR-3597), for the decal host split (`decal_host`). The add-on draws a bound
-//! relief face as an opaque copy of its host, which hides what lies between the
-//! two; an unbound one is its multiply overlay, which does not.
+//! (WOR-3597), for the decal host split (`decal_host`). A bound relief face is drawn as an opaque
+//! copy of its host, which hides what lies between the two; an unbound one is its multiply overlay,
+//! which does not.
 //!
 //! - [`DecalAlpha`]: the `TexSlot1` alpha of a decal: where it paints.
 //! - [`load_decal_alpha`]: reads the maps of a mesh that has both a relief-only

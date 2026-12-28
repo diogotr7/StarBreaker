@@ -303,7 +303,7 @@ pub const SKIN_MODELS: [u32; 2] = [9, 10];
 /// The cloth amount: `EncodeGBuffer` in `common` writes it to the fourth
 /// channel of target 1 for this model. The cloth layers of `LayerBlend_V2`
 /// select cloth or another model for each pixel ([`only_for`]): 0 there is no
-/// sheen, which is the standard lighting of the add-on.
+/// sheen, which is the standard lighting of the material.
 pub const CLOTH_MODEL: u32 = 4;
 
 /// The lighting model of clear coat (`LIGHTINGMODEL_CLEARCOAT`). The decoded

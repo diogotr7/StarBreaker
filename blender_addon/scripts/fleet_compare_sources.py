@@ -4,6 +4,7 @@ The old way of a ship comes from two groups of files:
 
 - ``addon``: the modules that the material build can reach (``BUILD``, then each import, also one inside a function) and every
   file that is not Python, such as a node library. The panels are not in it, so a change in ``ui.py`` keeps a snapshot.
+  An add-on with no material builder (WOR-3924) cannot make the old way: the one of ``LAST_BUILDER`` does (``builder_commit``).
 - ``exporter``: all Rust code. The code for finished materials is in files that the old way uses too
   (``blend_assembly.rs``), so no file is known to be for the new way only.
 
@@ -30,6 +31,9 @@ SCRIPTS = Path(__file__).resolve().parent
 ADDON = "blender_addon/starbreaker_addon/"
 BUILD = "runtime/package_ops.py"
 GROUPS = ("addon", "exporter")
+#: The tag on the last commit whose add-on has the material builder, and a file of it.
+LAST_BUILDER = "last-material-builder"
+BUILDER = "runtime/importer/builders.py"
 
 
 def git(*arguments: str) -> bytes:
@@ -45,6 +49,11 @@ def addon_folder(folder: Path, commit: str) -> Path:
         tarfile.open(fileobj=io.BytesIO(archive)).extractall(part, filter="data")
         part.rename(target)
     return target
+
+
+def builder_commit(commit: str) -> str:
+    """The commit whose add-on makes the old way of ``commit``."""
+    return commit if git("ls-tree", commit, ADDON + BUILDER) else git("rev-parse", f"{LAST_BUILDER}^{{commit}}").decode().strip()
 
 
 def build_modules(addon: Path) -> set[str]:
@@ -87,7 +96,10 @@ def source_groups(tree: str, modules: set[str]) -> dict[str, dict[str, str]]:
 def made_from(folder: Path, commit: str) -> dict[str, str]:
     """The commit and a digest of each group of its files. ``<folder>/sources/<sha>.json`` gets the files."""
     commit = git("rev-parse", commit).decode().strip()
-    groups = source_groups(git("ls-tree", "-r", commit).decode(), build_modules(addon_folder(folder, commit) / "starbreaker_addon"))
+    builder = builder_commit(commit)
+    modules = build_modules(addon_folder(folder, builder) / "starbreaker_addon")
+    groups = {"addon": source_groups(git("ls-tree", "-r", builder).decode(), modules)["addon"],
+              "exporter": source_groups(git("ls-tree", "-r", commit).decode(), set())["exporter"]}
     target = folder / "sources" / f"{commit}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_suffix(f".{os.getpid()}.part")  # two turns of the queue can write it at the same time

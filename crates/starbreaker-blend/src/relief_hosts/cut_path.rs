@@ -1,5 +1,5 @@
 //! Where a host border runs across a decal face, in the plane of the face: a port of the
-//! add-on's `relief_pom_host_cut_path.py`, bit for bit.
+//! add-on's `relief_pom_host_cut_path.py` at the tag `last-material-builder`, bit for bit.
 //!
 //! The exporter's own `decal_host_cut_path.rs` is not the same: it rounds a little otherwise.
 //!

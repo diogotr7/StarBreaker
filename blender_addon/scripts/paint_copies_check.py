@@ -2,8 +2,8 @@
 
     blender -b --factory-startup --python-exit-code 1 --python paint_copies_check.py -- <scene.blend> <palette id> <folder> [<addon>]
 
-Append the ship of the exporter two times, refresh each (WOR-3898: the scene gets the depth and the sky of the ship), save, clean up, open,
-change the paint of one copy with no material builder, undo. ``<addon>``: the ``blender_addon`` folder to test. Exit code: 0 all good.
+Append the ship of the exporter two times, complete each (WOR-3898: the scene gets the depth and the sky of the ship), save, clean up, open,
+change the paint of one copy with no closing pass, undo. ``<addon>``: the ``blender_addon`` folder to test. Exit code: 0 all good.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def main() -> int:
     scene, paint, folder, *addon = sys.argv[sys.argv.index("--") + 1:]
     sys.path.insert(0, addon[0] if addon else str(SCRIPTS.parent))
     import starbreaker_addon
-    from starbreaker_addon.runtime import package_ops, paint_table
+    from starbreaker_addon.runtime import package_ops, package_passes, paint_table
     from starbreaker_addon.runtime.constants import PROP_EXPORT_ROOT, PROP_SCENE_PATH
 
     starbreaker_addon.register()
@@ -66,7 +66,7 @@ def main() -> int:
             bpy.data.objects[name][PROP_EXPORT_ROOT] = str(Path(scene).resolve().parents[above])
     checks["an appended ship knows its export"] = not report["no_export_root"]
     for name in roots:
-        package_ops.refresh_materials_for_package_root(bpy.context, bpy.data.objects[name])
+        package_passes.complete_package(bpy.context, bpy.data.objects[name], appended=True)
     report["after_append"] = scene_values()
     checks["the scene has the depth and the sky of the ship"] = report["after_append"] == wanted
     file = str(Path(folder) / f"copies-{bpy.app.version_string}.blend")

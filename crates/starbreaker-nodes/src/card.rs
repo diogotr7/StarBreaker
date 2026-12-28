@@ -1,5 +1,5 @@
 //! The material of a radar hologram: [`Library::card_tree`], the port of
-//! `importer/holo_card_material.py`, which has the reasons.
+//! `importer/holo_card_material.py` at the tag `last-material-builder`, which has the reasons.
 //!
 //! The engine draws each part of the radar as geometry with a vertex colour. The export has the
 //! radar as one image, the [`Canvas`], on one card. So the tree of the card reads the canvas

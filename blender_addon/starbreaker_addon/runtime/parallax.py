@@ -4,7 +4,7 @@ A material with parallax has the depth of the search as an input of its graph. O
 the depth on the node (``PROP_PARALLAX_DEPTH``); on puts it back. With a depth of 0 the graph gives the same picture
 as the ``without_parallax`` graph of the exporter, and Cycles drops the search from the shader. The control is of
 the scene, so it goes over every material of the file: also the paints that no slot shows, the decals that are a
-copy of their host, and the clothes and gear of a character. ``package_ops`` calls it again after a build or a load.
+copy of their host, and the clothes and gear of a character. ``package_passes`` calls it again after an append and after a pass.
 """
 
 from __future__ import annotations

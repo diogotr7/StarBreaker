@@ -4,7 +4,7 @@
 
 ``{"do": "build", "addon": <folder>, "scene": <scene.blend>, "out": <folder>, "finished": bool, "paints": {<name>: <palette id>},
   "every": bool, "named": {<name>: [<part>]}}``
-opens the scene, runs the load refresh in the Realistic mode and saves ``own.blend``. Then it changes to each
+opens the scene, runs what the add-on does on a load in the Realistic mode and saves ``own.blend``. Then it changes to each
 paint and back, and saves each state (``<paint>.blend``, ``back.blend``). ``finished`` says whether the exporter made the
 materials: a scene that is not what the caller expects is an error, so an old way is never a new way by mistake.
 A finished scene gets the cheap check of its paint table first (``fleet_compare_table.py``). ``every``: each paint change runs with
@@ -126,7 +126,12 @@ def build(job: dict) -> None:
         package_ops.shared_glow_control_enabled(root)  # with a table of paints the list is made when the panel asks
         save(out / f"{name}.blend", root)
 
-    step("own", lambda: package_ops.refresh_materials_for_package_root(bpy.context, root, only_unloaded=True))
+    if job["finished"]:
+        from starbreaker_addon.runtime.package_passes import complete_package
+
+        step("own", lambda: complete_package(bpy.context, root))
+    else:  # an add-on that still has the material builder
+        step("own", lambda: package_ops.refresh_materials_for_package_root(bpy.context, root, only_unloaded=True))
     if job["paints"]:
         from starbreaker_addon.runtime import paint_table
 

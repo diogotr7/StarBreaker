@@ -1,5 +1,6 @@
 //! Which relief decals would hide a light, a painted marking or a hole with a host clone: a port of
-//! the add-on's `relief_pom_host_foreign_cover.py`, where the rules and their reasons are written.
+//! the add-on's `relief_pom_host_foreign_cover.py` at the tag `last-material-builder`, where the
+//! rules and their reasons are written.
 //!
 //! [`Covers`] holds the lights and markings of all objects. [`Covers::hidden_faces`] gives the
 //! relief faces of one object that must take no clone; the answer is one for a whole stamp (faces
@@ -371,7 +372,7 @@ impl<'a> Covers<'a> {
             (covered, hidden)
         };
         let counts: Vec<([usize; 3], [usize; 3])> = triangles.par_iter().enumerate().map(count_of).collect();
-        // The sums in the order of the add-on, which adds the area of a hidden sample each time.
+        // The sums in the order of that file, which adds the area of a hidden sample each time.
         let (mut covered, mut hidden) = ([0.0f64; 3], [0.0f64; 3]);
         for (relief, (of_covered, of_hidden)) in triangles.iter().zip(counts) {
             for kind in 0..3 {

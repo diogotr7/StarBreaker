@@ -242,7 +242,7 @@ pub trait Binding {
 pub struct LiveValue {
     pub live: Live,
     /// `None` only for a value that the material does not have and that is
-    /// never folded (a palette entry: the add-on connects it).
+    /// never folded (a palette entry: the material connects it).
     pub value: Option<f32>,
 }
 

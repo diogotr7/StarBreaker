@@ -1,6 +1,10 @@
 """Blender reference for the geometry of projected decals (WOR-3849), read by
-`src/projected_decals/tests.rs`. It runs the add-on's own code.
+`src/projected_decals/tests.rs`.
 
+It needs the add-on of the git tag `last-material-builder`: the later add-on does not have this
+code. Make a worktree of the tag and give its folder as <repo>:
+
+    git worktree add <repo> last-material-builder
     blender -b --factory-startup --python-exit-code 1 --python projected_decals_fixture.py -- <repo> <out file>
 
 One record on each line. A number is the hex of its little endian bytes: `d` float64, `f` float32.

@@ -4,10 +4,9 @@
 //! result ([`ObjectMeshes`]), and the paint table says which one each paint shows. A paint in which the object has another
 //! decal host split (`paint_splits.rs`) has a mesh of its own too, also where the pass changes nothing.
 //!
-//! The file then holds what the add-on's `importer/relief_pom_host_foreign.py` leaves: a local copy of the
-//! linked mesh with the new faces, slots and host values. The added slots belong to the mesh, the others to
-//! the object. In a package with a paint table the mesh points to the one it came from
-//! (`runtime/source_mesh.py`), so that a paint change can start again from there.
+//! The file then holds a local copy of the linked mesh with the new faces, slots and host values. The added
+//! slots belong to the mesh, the others to the object. In a package with a paint table the mesh points to
+//! the one it came from (`runtime/source_mesh.py`), so that a paint change can start again from there.
 //!
 //! The file of an item of an outfit has the new meshes of its objects too ([`MeshBlocks::add_for_item`]).
 
@@ -104,7 +103,7 @@ pub(super) struct ForeignMeshes {
 }
 
 impl SceneMaterials {
-    /// `paints`: the number of paints that the table has. An error: the add-on must do the pass, also when it opens the file.
+    /// `paints`: the number of paints that the table has. An error: the pass stays open.
     pub(super) fn make_foreign_meshes(
         &mut self, ptrs: &mut PtrAlloc, instances: &[LinkedMeshInstance], found: &ForeignHosts, paints: usize,
     ) -> Result<ForeignMeshes, String> {
@@ -113,7 +112,7 @@ impl SceneMaterials {
         let mut is_for_every_paint = found.paints.len() == paints;
         for paint in (1..paints).take_while(|_| found.paints.len() == paints) {
             if let Err(reason) = self.add_paint(ptrs, instances, found, paint, &mut objects) {
-                log::warn!("[blend] at a paint change the add-on binds relief over other objects: {reason}");
+                log::warn!("[blend] the relief over other objects is not finished in every paint: {reason}");
                 is_for_every_paint = false;
                 break;
             }
@@ -168,7 +167,7 @@ impl SceneMaterials {
     fn material_of(&mut self, ptrs: &mut PtrAlloc, keys: &[Option<usize>], slot: &Slot) -> Result<Option<String>, String> {
         let name = |number: &u32| {
             let name = keys[*number as usize].and_then(|key| self.finished(key));
-            name.map(str::to_string).ok_or("a slot of the relief pass has a material that the add-on builds")
+            name.map(str::to_string).ok_or("a slot of the relief pass has a material that is not finished")
         };
         Ok(Some(match slot {
             Slot::Empty => return Ok(None),

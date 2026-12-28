@@ -2,7 +2,7 @@
 
 - ``check_table``: the cheap check. It opens no other file and builds nothing: each paint of ``paints.json`` is in the table, has
   a material for each slot, and each picture of each material is on the disk.
-- ``no_builder``: inside it, each way to build a material or to run a closing pass is an error.
+- ``no_builder``: inside it, each closing pass is an error.
 - ``GlowCopy``: a glow copy of the paint before, left in its slot on purpose. The compare must find it.
 """
 
@@ -18,7 +18,7 @@ import bpy
 
 
 class BuilderRan(RuntimeError):
-    """A paint change built a material or ran a closing pass."""
+    """A paint change ran a closing pass."""
 
 
 def _images(material, seen: dict) -> set:
@@ -74,11 +74,11 @@ def check_table(root, scene: Path) -> dict:
         shown = set().union(*(images[n] for n in used if n in images))
         paints[paint.id] = {
             "authored": paint.authored, "slots": sum(len(part.slots[number]) for part in slotted), "materials": len(used & set(images)),
-            "to_build": sorted(part.obj.name for part in slotted if paint_table.ADD_ON_BUILDS in part.slots[number]),
+            "to_build": sorted(part.obj.name for part in slotted if paint_table.NOT_FINISHED in part.slots[number]),
             "hidden": sorted(part.obj.name for part in table.parts if part.hidden is not None and part.hidden[number]),
             "images": sorted({os.path.basename(image.filepath) for image in shown if image.filepath}),
         }
-        problems += [f"{paint.id}: the add-on builds a slot of {name}" for name in paints[paint.id]["to_build"]]
+        problems += [f"{paint.id}: the exporter did not finish a slot of {name}" for name in paints[paint.id]["to_build"]]
         problems += [f"{paint.id}: picture is missing: {file}" for file in missing_files(shown)]
     header = table.header
     problems += [f"the table does not have the {name}" for name, there in
@@ -89,21 +89,14 @@ def check_table(root, scene: Path) -> dict:
 
 @contextlib.contextmanager
 def no_builder():
-    from starbreaker_addon.runtime import package_ops, paint_build
-    from starbreaker_addon.runtime.importer import PackageImporter
+    """The add-on has no code that makes a material (``tests/test_no_material_builder.py``), so only a closing pass is left."""
+    from starbreaker_addon.runtime import package_passes
 
     def failing(name: str):
         def ran(*_arguments, **_named):
             raise BuilderRan(name)
         return ran
-    passes = {name: failing(f"closing pass {name}") for name in package_ops._PACKAGE_PASS_CALLS}
-    builds = [name for name in dir(PackageImporter) if name.startswith("_build_") and name.endswith("_material")]
-    assert "_build_managed_material" in builds, builds
-    with contextlib.ExitStack() as stack:
-        stack.enter_context(mock.patch.dict(package_ops._PACKAGE_PASS_CALLS, passes))
-        stack.enter_context(mock.patch.object(paint_build.PaintBuilder, "__init__", failing("PaintBuilder")))
-        for name in builds:
-            stack.enter_context(mock.patch.object(PackageImporter, name, failing(name)))
+    with mock.patch.dict(package_passes._CALLS, {name: failing(f"closing pass {name}") for name in package_passes._CALLS}):
         yield
 
 

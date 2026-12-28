@@ -1,11 +1,11 @@
 """The group with the nodes that all projected decals of a material share (WOR-4025, WOR-4034).
 
 A decal material is its receiver with the projector in front of the lighting. The nodes that only make the values
-of the receiver are in one group, ``SB Receiver <material>``, which every decal on that material uses
-(``importer/projected_decals.py``; the exporter: ``crates/starbreaker-nodes/src/shared_receiver.rs``).
+of the receiver are in one group, ``SB Receiver <material>``, which every decal on that material uses. The exporter
+makes it (``crates/starbreaker-nodes/src/shared_receiver.rs``).
 
-- ``value_nodes(material)``: use it, and not ``material.node_tree.nodes``, to find the inputs, the palette or the
-  stage groups of a material that can be a projected decal.
+- ``value_nodes(material)``: use it, and not ``material.node_tree.nodes``, to find an input of a material
+  that can be a projected decal.
 - ``ReceiverOwners``: a write to a node in the group reaches every material that uses it. Before a write that is
   only for some of them, those get a copy of the group.
 """

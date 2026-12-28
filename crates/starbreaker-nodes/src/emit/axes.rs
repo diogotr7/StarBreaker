@@ -1,5 +1,6 @@
 //! The components of a vector that a group reads, with no Separate XYZ that has a free output:
-//! [`read_used_axes`], the port of the add-on's `importer/separate_axes.py`, which has the reason
+//! [`read_used_axes`], ported from the add-on's `importer/separate_axes.py` at the tag
+//! `last-material-builder`, which has the reason
 //! (Cycles never frees the stack place of a component that no node reads).
 
 use starbreaker_blend::node_tree::NodeTree;

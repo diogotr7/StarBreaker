@@ -1,13 +1,13 @@
 //! The palettes of one package, and the palette of a surface: [`Palettes`].
 //!
-//! [`Palettes::resolve`] is the port of `resolved_palette_id` in the add-on's `palette.py`, with
-//! the search for a palette with a similar name. It takes the paint of the ship as an input, so
-//! the same rule serves the equipped paint and each other one.
+//! [`Palettes::resolve`] is the port of `resolved_palette_id` in the add-on's `palette.py` at the
+//! tag `last-material-builder`, with the search for a palette with a similar name. It takes the
+//! paint of the ship as an input, so the same rule serves the equipped paint and each other one.
 
 use serde_json::{Map, Value};
 
 /// The record for a surface with no palette. The exporter gives its record this role
-/// (`register_no_palette_default`); the add-on also knows the record of an older package by its ID.
+/// (`register_no_palette_default`); the record of an older package has only its ID.
 const NO_PALETTE_ROLE: &str = "no_palette_default";
 /// Records that are no paint: found by their exact ID only.
 const EXACT_ID_ONLY_ROLES: [&str; 2] = ["material_default", NO_PALETTE_ROLE];
@@ -129,7 +129,7 @@ fn similarity<'p>(candidate: &str, id: &'p str, record: &Map<String, Value>) -> 
 mod tests {
     use super::*;
 
-    /// `blender_addon/tests/test_palette_resolution_parity.py` checks that these are the add-on's answers.
+    /// The answers were checked against the add-on's `palette.py` at the tag `last-material-builder`.
     #[test]
     fn a_request_gets_the_palette_that_the_add_on_gives_it() {
         let cases: Value = serde_json::from_str(include_str!("../../../tests/fixtures/palette_resolution.json")).unwrap();

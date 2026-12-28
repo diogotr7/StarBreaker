@@ -1,5 +1,6 @@
 //! Which slots of a mesh are raised sheets: [`raised_sheet_slots`], bit for bit as the add-on's
-//! `runtime/importer/raised_sheets.py` finds them (WOR-3324; that file has the rule and its reason).
+//! `runtime/importer/raised_sheets.py` at the tag `last-material-builder` found them (WOR-3324; that
+//! file has the rule and its reason).
 //!
 //! A paint stripe can be an opaque sheet a few millimetres above the panel. Such a slot must cast no
 //! shadow, or a ray tracer draws the shadow of the step. [`largest_scale`] gives the size of the object.
@@ -157,7 +158,8 @@ mod tests {
         assert_eq!(sheets(&mesh, 1.0, &[0, 1]), [0u32; 0]);
     }
 
-    /// `tests/data/raised_sheets_fixture.py` runs the add-on's code and has the format.
+    /// `tests/data/raised_sheets_fixture.py` runs the code of the tag `last-material-builder` and
+    /// has the format.
     #[test]
     fn the_sheets_are_those_of_the_add_on() {
         let bytes = |text: &str| (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect::<Vec<_>>();

@@ -7,6 +7,7 @@ use starbreaker_nodes::to_python_json;
 
 use super::fog_volumes::FogVolumes;
 use super::holo_volumes::HoloVolumes;
+use super::material_source::WRITER_VERSION;
 use super::projected_decal_objects::{ProjectedDecals, REPORT_PROPERTY};
 use super::scene_materials::SceneMaterials;
 use super::scene_world::SceneWorld;
@@ -15,7 +16,8 @@ use super::skin_media::SkinMedia;
 const READY_SCHEMA: u32 = 1;
 /// The version of the per-object step (`MATERIALS_STEP` in the add-on).
 const MATERIALS: u32 = 1;
-// The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on).
+// The versions of the passes that the exporter does (`PACKAGE_PASSES` in the add-on). An open pass
+// that the add-on cannot run (`package_passes.py`) is a fault of the export.
 /// The file has the engines off, and the root has the control (`engine_glow_root.rs`).
 const ENGINE_GLOW: (&str, u32) = ("engine_glow", 1);
 /// The file has the slider at 0, so no slot shows a glow copy. `shared_glow_root.rs` lists the targets.
@@ -34,16 +36,16 @@ const WORLD: (&str, u32) = ("world", 1);
 /// Each scene file has it (`TRANSPARENT_DEPTH` in `blend_assembly.rs`).
 const TRANSPARENT_DEPTH: (&str, u32) = ("transparent_depth", 1);
 
-/// The marks and the reports of the finished work. `holo` is `None` when the add-on makes the
-/// holograms, `skin_media` has no mark when the add-on makes one of its media, and `world` none
-/// when the add-on makes the skybox. `glows_sampled`: each glow has its emission sampling, the last
-/// part of the Game match pass for the Realistic mode. `foreign_hosts_bound`: the relief decals over other
-/// objects have their hosts. `decals`: `None` when the add-on makes the projected decals. `sheets_raised`: the raised
-/// sheets cast no shadow. `area_lights`: the report of the lamps, `None` when the add-on finds their blockers.
-/// `engine_glow`: the root has the control, or there is none. `objects_finished`: the per-object step of the add-on has
-/// nothing to do on any object ([`super::face_modifiers::have_finished_slots`], the modifiers and the UI marks).
-/// The caller does not call it for a package
-/// whose files cannot be read: the add-on opens a file with no mark as an old one.
+/// The marks and the reports of the finished work. `holo` is `None` when the holograms are not finished, `skin_media`
+/// has no mark when the add-on makes one of its media, and `world` none when the skybox cannot be made.
+/// `glows_sampled`: each glow has its emission sampling, the last part of the Game match pass for the Realistic mode.
+/// `foreign_hosts_bound`: the relief decals over other objects have their hosts. `decals`: `None` when the projected
+/// decals are not finished. `sheets_raised`: the raised sheets cast no shadow. `area_lights`: the report of the lamps,
+/// `None` when the add-on finds their blockers. `engine_glow`: the root has the control, or there is none.
+/// `objects_finished`: the per-object step is finished on each object ([`super::face_modifiers::have_finished_slots`],
+/// the modifiers and the UI marks). `material_version` is there also when a step is open: it says that the export is
+/// not an old one. The caller does not call it for a package whose files cannot be read: the add-on opens a file with
+/// no mark as an old one.
 pub(super) fn root_properties(
     materials: &SceneMaterials, fog: &FogVolumes, holo: Option<&HoloVolumes>, skin_media: &SkinMedia, world: &SceneWorld,
     glows_sampled: bool, foreign_hosts_bound: bool, decals: Option<&ProjectedDecals>, sheets_raised: bool, area_lights: Option<String>,
@@ -68,13 +70,13 @@ pub(super) fn root_properties(
     ];
     let passes: Map<String, Value> = passes.into_iter().flatten().map(|(name, version)| (name.to_string(), json!(version))).collect();
     let text = |value: Value| IdPropValue::String(to_python_json(&value));
-    let mut ready = json!({"passes": passes, "schema": READY_SCHEMA});
+    let mut ready = json!({"material_version": WRITER_VERSION, "passes": passes, "schema": READY_SCHEMA});
     if objects_finished {
         ready["materials"] = json!(MATERIALS);
     }
     let mut properties = vec![("starbreaker_ready".to_string(), text(ready))];
     if has_materials {
-        // The add-on adds the materials that it builds itself (`with_exporter_report`).
+        // The add-on changes the counts at a paint change (`with_paint_counts`).
         let counts = materials.counts();
         let report = json!({"fallbacks": counts.fallbacks, "missing_data": counts.missing_data, "missing_data_examples": counts.examples, "translated": counts.translated + cards});
         properties.push(("starbreaker_translation_report".to_string(), text(report)));

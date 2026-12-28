@@ -13,8 +13,8 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import starbreaker_addon  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
 from starbreaker_addon.runtime.constants import LIGHTING_MODE_GAME_MATCH, PROP_PACKAGE_ROOT  # noqa: E402
+from starbreaker_addon.runtime.package_passes import complete_package  # noqa: E402
 
 source, target = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.open_mainfile(filepath=source)
@@ -24,5 +24,5 @@ roots = [obj for obj in bpy.data.objects if obj.get(PROP_PACKAGE_ROOT)]
 if not roots:
     raise RuntimeError(f"no package root in {source}")
 for root in roots:
-    package_ops.refresh_materials_for_package_root(bpy.context, root, only_unloaded=True)
+    complete_package(bpy.context, root)
 bpy.ops.wm.save_as_mainfile(filepath=target, copy=True)

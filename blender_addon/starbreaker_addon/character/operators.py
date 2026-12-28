@@ -88,6 +88,17 @@ def job_running(key: str | None = None) -> bool:
     return key in _calls
 
 
+def is_current_export(cls: type[bpy.types.Operator], context: bpy.types.Context) -> bool:
+    """For the `poll` of a button that changes an item: False, with the reason, for a character of an old export."""
+    from ..runtime.old_export import refusal
+    from . import state
+
+    message = refusal(state.get(context.scene).package_root)
+    if message:
+        cls.poll_message_set(message)
+    return message is None
+
+
 def _end(key: str, call: _Call, result: BuildResult) -> None:
     if not result.ok and not result.cancelled:
         # The program's log, for the user who opens the system console.

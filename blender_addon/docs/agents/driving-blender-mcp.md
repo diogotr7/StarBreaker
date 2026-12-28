@@ -63,10 +63,9 @@ across ships. Passing a package folder as the root produces a
 double-nested `Packages/.../Packages/...` layout.
 
 The exporter also assembles `scene.blend` next to `scene.json`. There is
-no import operator: open that file (`bpy.ops.wm.open_mainfile`), and with
-the addon enabled its load-post handler rebuilds the package materials
-(preference "Refresh unloaded materials after file load", on by default;
-the N-panel's **Refresh Materials** does the same on demand).
+no import operator: open that file (`bpy.ops.wm.open_mainfile`). The exporter has made all
+materials; the addon only runs the passes that this scene still needs
+(`runtime/package_passes.py`).
 
 **Default test target: LOD 0, TEX0.** Validate against the
 `<entity>_LOD0_TEX0` package; TEX0 is the canonical test baseline, not

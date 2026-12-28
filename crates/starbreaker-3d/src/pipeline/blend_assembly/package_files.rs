@@ -87,8 +87,8 @@ impl ReadFiles {
         })
     }
 
-    /// The material that the add-on builds from this record scatters light by random walk. `None`:
-    /// it does not build it from a graph.
+    /// The material of this record scatters light by random walk. `None`: it has no graph that can
+    /// be read.
     pub(super) fn scatters(&mut self, package: &Package, path: &str, source_id: u32) -> Option<bool> {
         let record = Self::sidecar(&mut self.sidecars, package.files, path)?.record(source_id)?;
         let translation = record.get("shader_graph").filter(|_| !record.contains_key("missing_data"))?.as_object()?;
@@ -99,7 +99,7 @@ impl ReadFiles {
 
 /// One material sidecar.
 pub(super) struct Sidecar {
-    /// `normalized_export_relative_path`, which the add-on uses as the sidecar's name.
+    /// `normalized_export_relative_path`: the sidecar's name.
     pub(super) path: String,
     /// The game's material file.
     pub(super) material: Option<String>,
@@ -173,7 +173,7 @@ impl<'a> Package<'a> {
         let folder = name.rsplit('/').next().unwrap_or(name);
         let face = match root.get("character").and_then(Value::as_object).map(|character| FaceControls::parse(folder, character)) {
             Some(Err(reason)) => {
-                log::warn!("[blend] the add-on builds the materials of {name}: {reason}");
+                log::warn!("[blend] the materials of {name} are not finished: {reason}");
                 return None;
             }
             face => face.and_then(Result::ok),
@@ -182,7 +182,7 @@ impl<'a> Package<'a> {
         Some(Self { name, files, scene, palettes, face })
     }
 
-    /// As `_is_character` in the add-on's `importer/relief_pom_host_foreign.py`.
+    /// The package is a character.
     pub(super) fn is_character(&self) -> bool {
         self.scene["root_entity"]["character"].is_object()
     }

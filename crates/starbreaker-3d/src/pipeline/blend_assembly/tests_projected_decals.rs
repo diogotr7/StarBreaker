@@ -240,13 +240,13 @@ fn a_projector_with_no_proved_box_is_only_an_empty() {
     assert_eq!(passes(&bytes)["projected_decals"], 1);
 }
 
-/// The file then has nothing of the pass, and no mark: the add-on does all of it.
+/// The file then has nothing of the pass, and no mark.
 #[test]
-fn what_only_the_add_on_can_do_leaves_the_pass_to_it() {
+fn an_object_that_the_pass_cannot_use_leaves_it_open() {
     let mut open = record("hull", 1);
     open["record_key"] = json!("");
     for (what, bytes) in [
-        ("the add-on makes the material", room(open, vec![projector(16, json!(1.0))], true)),
+        ("the material is not finished", room(open, vec![projector(16, json!(1.0))], true)),
         ("other modifiers make the normals", room(record("hull", 1), vec![projector(16, json!(1.0))], false)),
     ] {
         let blend = BlendFile::parse(&bytes).unwrap();

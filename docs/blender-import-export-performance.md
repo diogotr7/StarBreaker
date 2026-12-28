@@ -3,6 +3,10 @@
 **Status:** Phase 2 (direct-first path resolution) is done;
 Phases 3-6 are open.
 
+**Old text (WOR-3924):** the add-on no longer makes or rebuilds materials: the exporter writes them finished into
+`scene.blend`. Everything below about the rebuild after a file load describes the add-on before the tag
+`last-material-builder`.
+
 ## Context
 
 The current branch implements a native `.blend` socpak export path on top

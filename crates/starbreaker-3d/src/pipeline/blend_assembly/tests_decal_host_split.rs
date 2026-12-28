@@ -1,8 +1,6 @@
 //! Tests of the decal host rule of WOR-2488 in the exporter (WOR-2527): the
 //! border cut (`decal_host_split`) and the host straight under each decal
-//! face (`decal_host::plan_split`). Ports of the add-on's
-//! `test_relief_pom_host_split_blender.py` scenes; the Aurora Mk2 cases are in
-//! the child module `aurora`.
+//! face (`decal_host::plan_split`). The Aurora Mk2 cases are in the child module `aurora`.
 
 use std::collections::BTreeSet;
 

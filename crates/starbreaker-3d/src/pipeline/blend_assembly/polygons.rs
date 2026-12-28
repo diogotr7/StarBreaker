@@ -5,8 +5,8 @@
 //! few micrometres apart, so a part may hold a needle triangle. Blender's
 //! `StarBreaker Decal Offset` modifier moves the two near corners of a needle
 //! along different normals, so the needle flips and swings the custom-normal
-//! fan of its corners. The add-on keeps each part as one polygon (`bmesh`), so
-//! nothing flips; the writers do the same. The GLB path keeps the triangles.
+//! fan of its corners. So the writers keep each part as one polygon, and nothing flips. The GLB
+//! path keeps the triangles.
 //!
 //! - [`Polygons::new`]: group runs of triangles of one part into the polygon
 //!   their outer edges bound (a run that does not close into one simple loop

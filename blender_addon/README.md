@@ -1,26 +1,26 @@
 # StarBreaker Blender Add-on
 
-This add-on works with decomposed StarBreaker exports in Blender (5.1): it rebuilds reusable, template-driven materials from the exported material contract and provides palette, livery, light-state and animation controls.
+This add-on works with decomposed StarBreaker exports in Blender (5.1 or newer). The exporter writes a finished `scene.blend`, with every material. The add-on gives it controls: paint, lighting mode, light states, glow, wear, animations, and the character builder.
 
 ## What It Reads
 
 - `Packages/<package>/scene.blend`: the assembled scene the exporter writes for Blender
 - `Packages/<package>/scene.json`: scene graph, attachment relationships, interior placements, lights, animations, and character customization
-- `Packages/<package>/palettes.json`: shared palette records referenced by scene instances
-- `Packages/<package>/liveries.json`: palette and livery usage grouped by entity and material identity
-- `Data/.../*.materials.json`: material sidecars paired with exported mesh assets
+- `Packages/<package>/paints.json`: the names of the paints
+- `Packages/<package>/item_*.blend`: the finished materials of clothes and gear that a character changes to
 
-The material sidecars preserve shader family, decoded feature flags, semantic texture slots, layer manifests, palette routing, and public params. In the Blender add-on, materials are shared by semantic identity derived from that contract plus the selected palette, not by sidecar filename alone. The full contract is in `../docs/decomposed-export-contract.md`.
+The add-on makes no material. If a material is wrong, or the panel says that a file is from an old or unfinished export, export it again. The full contract is in `../docs/decomposed-export-contract.md`.
 
 ## Features
 
-- material rebuild for ships, socpak interiors, characters and armour packages
-- compact template library for physical surfaces, layered wear, decals or stencil, POM relief, screens or HUDs, skin, hair, and effects
-- paint, palette and livery switching driven by the exported metadata
+- paint switching from the paint table in the file
+- two lighting modes: Realistic and Game match
+- glow, wear, season and relief depth sliders
+- character builder: outfits, gear, face and body controls
 - light-state switching across the authored CryEngine states (default, auxiliary, emergency, cinematic)
 - animation controls: snap a clip to its first or last frame, or insert it as an action
 - **Flight Pose** button: gear up, VTOL off, mining or tractor arm in, wings and fins out, cargo tray in; **Bind Pose** puts the ship back
-- Cycles-first material defaults with EEVEE-safe fallbacks
+
 - metadata inspection and raw JSON dumping for imported objects and materials
 
 ## Blender Usage
@@ -30,10 +30,12 @@ Install the `starbreaker_addon` folder as a legacy add-on (copy it into Blender'
 Typical flow:
 
 1. Export with `starbreaker entity export <name> <export root> --kind decomposed` (or `chf to-package` / `armour export --kind package`).
-2. Open `Packages/<package>/scene.blend`. Materials rebuild automatically after the file loads (add-on preference "Refresh unloaded materials after file load"); **Refresh Materials** in the panel does it on demand.
+2. Open `Packages/<package>/scene.blend`. It is ready to use.
 3. Select any object under the package root.
-4. Use **Apply Paint**, **Apply Palette** or **Apply Livery** to switch variants, the light-state buttons to switch lighting, and the animation list to pose or play clips.
+4. Use **Apply Paint** to switch the paint, the light-state buttons to switch lighting, and the animation list to pose or play clips.
 5. Use **Dump Metadata** to inspect the scene-instance or material contract in Blender text datablocks.
+
+Weapons and characters have no paint table. Each paint of a weapon or an armour part is a separate object in the game: export the object that has the paint. A character has no other paints.
 
 ## Rendering Interiors in Cycles
 
@@ -43,17 +45,6 @@ For final renders of interiors, turn adaptive sampling off (Render Properties > 
 
 Keep denoise on, with the denoiser on the GPU (Render Properties > Sampling > Render > Denoise: OpenImageDenoise, Use GPU). An exported `scene.blend` already has these two settings. 64 samples is usually enough; do not go past 256. Speckle in a dim interior is sample noise, and the denoiser removes it. More samples do not. If a surface is still noisy at 256 samples with denoise, the cause is in the scene or the light sampling.
 
-## Material Node Layout
-
-Generated material nodes are laid out from the `MaterialNodeLayout` defaults in `starbreaker_addon/runtime/importer/types.py` (exposed as `MATERIAL_NODE_LAYOUT`).
-
-- `texture_x`, `texture_start_y`, `texture_vertical_step`, and `texture_width` control the imported image texture column.
-- `primary_x` and `primary_y` control the main shader or group node position.
-- `group_width` controls the width applied to shader-group nodes such as `SB_Illum_v1`.
-- `output_x` and `output_y` control the Material Output node position.
-
-Adjust those values if you want to retune the generated node spacing or alignment, then sync or reinstall the add-on before refreshing materials in Blender.
-
 ## Validation
 
-The pure-Python suite under `tests/` stubs `bpy` and builds most of its inputs in the tests themselves (three manifest/template tests read `component_master_01_TEX0.materials.json` from a decomposed export at `../../ships/Data` and error without it); run it with `python3 -m unittest discover -s tests -q` from this folder. Agent and deploy guidance is in [AGENTS.md](AGENTS.md).
+The pure-Python suite under `tests/` stubs `bpy` and builds most of its inputs in the tests themselves (some manifest tests read a decomposed export at `../../ships/` and skip without it); run it with `python3 -m unittest discover -s tests -q` from this folder. Agent and deploy guidance is in [AGENTS.md](AGENTS.md).

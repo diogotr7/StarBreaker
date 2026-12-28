@@ -5,7 +5,7 @@ Run: blender -b --factory-startup --python-exit-code 1 --python <this> -- \
 
 The package is a character exported with `character.controls`; the baked
 package is the same character from an export without them (its graphs fold the
-values in). The probe opens the package, refreshes its materials and checks
+values in). The probe opens the package, runs its open passes and checks
 that each colour or float control is linked from `SB Character Controls
 <package>` into each material that it names. It renders the head (Cycles, fixed
 seed, no denoiser) at the file's values, then opens the baked package and
@@ -40,7 +40,7 @@ def open_package(path: str):
     global registered
     import starbreaker_addon
     from starbreaker_addon.runtime.constants import PROP_PACKAGE_ROOT
-    from starbreaker_addon.runtime.package_ops import refresh_materials_for_package_root
+    from starbreaker_addon.runtime.package_passes import complete_package
 
     if registered:
         starbreaker_addon.unregister()
@@ -51,8 +51,8 @@ def open_package(path: str):
     assert len(roots) == 1, roots
     root = roots[0]
     root["starbreaker_export_root"] = str(Path(path).parents[2])
-    refresh_materials_for_package_root(bpy.context, root)
-    # The builder's step after an import: hide the covered items (the cap under a helmet, the hair variants).
+    complete_package(bpy.context, root)
+    # The step after an import: hide the covered items (the cap under a helmet, the hair variants).
     from starbreaker_addon.character import armour_scene
 
     armour_scene.apply_outfit(bpy.context, root, None)

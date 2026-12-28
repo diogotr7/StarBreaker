@@ -37,7 +37,7 @@ pub enum Variant {
     Host(u32),
     /// The variant that draws nothing, for a face over a light (`relief_pom_clear_v1`).
     Clear,
-    /// Another variant, as the add-on makes for decals with no relief.
+    /// Another variant, for decals with no relief.
     Other,
 }
 

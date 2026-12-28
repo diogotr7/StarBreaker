@@ -103,10 +103,11 @@ Blender's Environment Texture and the add-on's
 
 The bake samples the placed mesh's triangle UVs. It stores the game's
 DistanceNebula terms `400 * Glow² * Opacity * MatDifColor * texel_linear * texel.a`
-in scene radiance. The add-on applies `strength` to an Environment Texture in
-the world background at import and refresh. A shot can rotate that world from
+in scene radiance. `strength` is that of an Environment Texture in
+the world background: the exporter writes this world into `scene.blend`, and the add-on makes it after an append
+into a scene with no world. A shot can rotate that world from
 system space into its own scene frame. A missing world, or an unsupported kind
-or projection, leaves the importer's existing world behavior in effect.
+or projection, leaves the world of the scene as it is.
 
 The bake composites every brush of the container the way the DistanceNebula
 shader draws them: alpha blending (`SrcAlpha`, `InvSrcAlpha`) over black,
@@ -559,10 +560,9 @@ Each `children[]` entry (`scene_instance_json`) carries:
   part itself. An importer then looks for the node on the parts further up,
   closest first. With no such node the child hangs on its parent part (the last
   earlier entry named `parent_entity_name`), or on the package root for a child
-  of the ship. `scene.blend` and the add-on both do this (WOR-3512, WOR-3543).
+  of the ship. `scene.blend` does this (WOR-3512, WOR-3543).
   A child of `item_type` `Missile` that would hang on its parent part with zero
-  `offset_position` and `offset_rotation` has no known place: both keep it in the
-  scene, hidden, and log the rack and the port (WOR-3680). The entry stays here.
+  `offset_position` and `offset_rotation` has no known place: `scene.blend` keeps it, hidden, and the exporter logs the rack and the port (WOR-3680). The entry stays here.
 - the exporter-resolved transform: `source_transform_basis`,
   `local_transform_sc`, `resolved_no_rotation` (see
   [Transform Fields](#transform-fields))
@@ -644,25 +644,31 @@ the add-on gives a ship with its engines off: `starbreaker_engine_glow_control` 
 
 ### Finished materials in `scene.blend`
 
-The exporter builds the material of a slot itself when it can write all of it (WOR-3709, WOR-3710, WOR-3711,
+**The exporter makes every material. The add-on makes none (WOR-3924).** It picks a finished material for a slot, changes
+values in a copy, and runs the passes in `runtime/package_passes.py` that follow the scene. A slot or a step that the
+exporter did not finish is a fault of the export: the add-on shows a message, repairs nothing, and the cure is a new
+export. The last add-on that could make materials is at the tag `last-material-builder`.
+
+The exporter builds the material of a slot when its data is complete (WOR-3709, WOR-3710, WOR-3711,
 WOR-3791, WOR-3792, WOR-3845, WOR-3855): each translated surface, layered, relief (POM), glass, cloth or glow, with all
 graph operations, mesh attributes, paint colours and the picture of a screen, also of a character; a decal; a
 surface that the game does not draw (NoDraw); a record with `missing_data` and no graph; and a record with no
 graph and no `missing_data`. The last kind has two forms. A family that has no graph by design (`EXCLUDED_FAMILIES`
-in the add-on's `importer/missing_data.py`: sky, water, planet, beams, particles, clouds, `Ping`, debug shaders) is
+in `pipeline/blend_assembly/hand_made.rs`: sky, water, planet, beams, particles, clouds, `Ping`, debug shaders) is
 made by hand from the textures, the palette and the values of the record. Any other family gets the missing-data
 group, with the cause `refused`.
-So each kind of record has a path. A slot stays for the add-on only when its data is not complete: a file or a graph
+So each kind of record has a path. A slot has no finished material only when its data is not complete: a file or a graph
 that the record names is not in the export, a graph that the exporter refuses, a value that is no number, a record
 with no name, key or cause, or a screen whose UI only a child of the scene (`children`) with the same mesh has.
 The UI of an interior placement belongs to no other object: a placement with no `ui_bindings` shows no picture.
 A finished material has the emission sampling of the Realistic lighting mode; the add-on sets it again when the
 mode or the paint changes. A glow that no object of the file draws, as one of another paint, is no mesh light until then.
 `RUST_LOG=starbreaker_3d=debug` logs each material with its variant, its slots and the reason. A finished
-material has the node groups, images and custom properties that the add-on gives it, and
+material has the node groups, images and custom properties that the add-on reads, and
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
-`starbreaker_translation_report` with the count of these materials. The add-on
-keeps these slots when it opens the file. A slot with no mark has its placeholder, and the add-on builds it.
+`starbreaker_translation_report` with the count of these materials. `material_version` in `starbreaker_ready` is the
+same `<n>`. It is there also when a step is not finished. A file with no such number, or a lower one than the add-on
+needs, is from an old export: the add-on asks for a new export and does not change its materials (WOR-3922). A slot with no finished material has its placeholder, and the file then has no `materials` mark: the user gets the message that the exporter did not finish.
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
 has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`).
 
@@ -672,22 +678,30 @@ The first
 material of a record has the name of the record; each other one has `#` and the first 8 hex digits of the SHA-256
 of its `starbreaker_material_identity` after it. The palette of a slot is, in this order: the one with the ID that
 the object asks for (`palette_id`), the one with the most similar name, the same two steps for the root palette,
-the root palette of the package, the record with the role `no_palette_default`. This is the add-on's rule; the
-cases in `crates/starbreaker-3d/tests/fixtures/palette_resolution.json` test both sides.
+the root palette of the package, the record with the role `no_palette_default`. The cases
+are in `crates/starbreaker-3d/tests/fixtures/palette_resolution.json`.
 
 The colours of a palette are in one node group, `StarBreaker Palette <package> <scope>`, which all materials of
 that palette read. The scope is in `starbreaker_palette_scope_map` on the package root, by palette ID.
-`starbreaker_palette_signature` on the group is `palette_group_v<n>:<SHA-256 of the palette record>`; the add-on
-makes the group again when it differs. A paint change sets the slots from the table of paints below.
+`starbreaker_palette_signature` on the group is `palette_group_v<n>:<SHA-256 of the palette record>`. A paint change sets the slots from the table of paints below.
 
-The exporter also makes the scene content of closing passes of the add-on (WOR-3712, WOR-3846), and marks each
-finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 2, "holo_volumes": 1, ...}`):
+The exporter also makes the scene content of the closing passes (WOR-3712, WOR-3846), and marks each finished pass in
+`starbreaker_ready` (`"passes": {"fog_volumes": 2, "holo_volumes": 1, ...}`). What a missing mark means:
 
-- **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record that
-  the add-on would build, with the volume material of the Realistic lighting mode. The package root has
-  `starbreaker_fog_volume_report`. The add-on makes the fog again when the lighting mode changes.
+- **`materials`, `pom_foreign_hosts`, `projected_decals`, `raised_sheets`, `holo_volumes`:** only the exporter does these.
+  The add-on shows the message of an unfinished export.
+- **`engine_glow`, `shared_glow`, `game_match`, `environment_probes`, `fog_volumes`, `area_lights`, `skin_media`,
+  `transparent_depth`:** the add-on runs the pass itself. It also runs one again when a pass that it needs ran (`needs` in
+  `PACKAGE_PASSES`), and when the scene, the lighting mode or the outfit changed. None of them makes a material.
+- **`world`:** the scene keeps the world that it has.
+
+The passes:
+
+- **Fog volumes:** `fog_<name>` under the empty of its interior, for each `interiors[].fog_volumes[]` record with fog to draw, with the volume material of the Realistic lighting mode. The package root has
+  `starbreaker_fog_volume_report`. The add-on changes the material when the lighting mode changes.
   Each volume is 0.1 mm larger on each side than the one before it, so no two have a face in one plane: Cycles
-  sees only one of two faces at the same distance (WOR-4181).
+  sees only one of two faces at the same distance (WOR-4181). Only the exporter does this: the volumes of a file with
+  `fog_volumes` 1 keep their size until a new export.
 - **Environment probes** (`environment_probes`, WOR-3857): always marked, because the Realistic lighting mode has no
   probe boxes. The materials of the Game match lighting mode are in the file, see below.
 - **Engine glow** (`engine_glow`, WOR-3998): marked when the root has the properties above, or when `scene.json`
@@ -698,16 +712,14 @@ finished pass in `starbreaker_ready` (`"passes": {"fog_volumes": 2, "holo_volume
   list follows the paint: the add-on makes it when the panel asks.
 - **Radar holograms:** `holo_<helper_name>` under the empty of the helper, for each `Sphere3D` binding, with the
   material of `holo_volume.card_material_sidecar`. When one card needs something that the exporter cannot write (no
-  sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark, and the
-  add-on makes them all.
+  sidecar, a graph that it refuses, no canvas image), the file has no card and no `holo_volumes` mark.
 - **World** (`world`): the `skybox` world of `scene.json` as the world of the scene. No mark when the file of
-  the sky or a value is missing; the add-on then makes it.
+  the sky or a value is missing.
 - **Transparent depth** (`transparent_depth`): `transparent_max_bounces` of Cycles is 1024.
 - **Game match** (`game_match`), in the state of the Realistic lighting mode, the mode of a new scene:
   `starbreaker_game_match` on the scene is 0. A finished glow whose faces are mostly dark is no mesh light
   (`emission_sampling` `NONE`). An object whose UI shows only from the pilot's seat has
   `starbreaker_ui_pilot_view_only`. No mark when the exporter cannot read the texture or the faces of a glow.
-  The add-on does the pass again after a pass that it needs and that is not finished (`needs` in `PACKAGE_PASSES`).
 
 Values that a material reads from the scene at render time (WOR-4100). An Attribute node of the type View Layer reads 0
 when the scene has no such property, so the scene always has all of them, as custom properties (`SceneValue` in
@@ -735,18 +747,17 @@ keeps them in it with two custom properties:
 probes. Their images are packed in the file: half-float EXR, `Linear Rec.709`, `SB Env Probe <cube> probe_axes
 <diffuse|specular|fog>`, with the source, the convention, the kind and the size in `starbreaker_env_probe_source`, by
 which the add-on finds them. The materials hold places in the world, so they are right only while each interior
-is where the exporter put it: the add-on compares `places`, and makes the materials itself when an interior has
-moved. When one cube cannot be read, or the place of one interior is not known, the file has
-neither property and the add-on makes all of these materials.
+is where the exporter put it: the add-on compares `places`. When an interior has moved, or the file has
+neither property (one cube cannot be read, or the place of one interior is not known), the package gets no probe boxes in
+Game match and its fog keeps the Realistic material. The reason is in `starbreaker_env_probe_report`.
 
-What a relief decal adds (WOR-3845). A relief decal (`_mesh_decal_pom_is_control_only` in the add-on) has no
+What a relief decal adds (WOR-3845). A relief decal (`decal_rules.rs`) has no
 colour of its own:
 
 - **On its own object:** a split slot (`starbreaker_decal_host_slots`) whose host is a finished, solid surface has
   a copy of the host's material with the relief in it, `<decal>__host_relief_<key>`: one material for each pair
   of decal and host. Its host nodes read the `starbreaker_decal_host_*` layers.
 - **With no host, or on glass:** the slot has the decal's own material, a multiply over what is under it.
-- **Left to the add-on:** the copy when the host is not finished. The slot has the finished decal until the add-on binds it.
 - **Over another object** (`pom_foreign_hosts`, WOR-3848): the object has its own mesh in `scene.blend`, a copy
   of the one in the mesh file, which stays as it is. Its decal faces are cut at the borders of the surfaces below,
   the `starbreaker_decal_host_*` layers have the values of those surfaces, and its added slots
@@ -755,16 +766,14 @@ colour of its own:
   has `starbreaker_source_mesh`, a pointer to the linked mesh, and `starbreaker_source_mesh_shape`, the digest with
   which the add-on knows a mesh that the user edited; the table has the result for each paint (see "Paint Table").
   A copy of a glow has the emission sampling of the faces that it has in the file, and so has its original.
-  The add-on keeps this result in the first load, also when it builds other slots. It does the pass again for a
-  stale material, and at a paint change only when the table does not have the result. No mark, and no new mesh, when the add-on builds the relief decal or its
-  host, or when a hologram card can cover a relief. The root of a character has `starbreaker_keep_source_meshes` with
-  the mark: a change of the outfit can take the host of a decal away, and the add-on starts again from the linked mesh.
+  No mark, and no new mesh, when the relief decal or its host is not finished, or when a hologram card can cover a relief. The root of a character has `starbreaker_keep_source_meshes` with
+  the mark: a change of the outfit can take the host of a decal away, and the item files then have the new mesh.
 
 A `MeshDecal` with parallax that is no relief has a surface of its own, and its material blends over what is
 under it. It takes nothing from its host, so its material is the last one, on each host (WOR-3904).
 
 What a projected decal adds (`projected_decals`, WOR-3849). For each projector of `scene.json` the file has an
-empty with the name, place and properties that the add-on gives it, in the collection of the interior:
+empty with the name, place and properties of the projector, in the collection of the interior:
 
 - **For each object in its box:** an object `decal <empty> <object>`, child of that object, with the faces inside
   the box, cut at its sides and lifted above the surface. It casts no shadow.
@@ -783,9 +792,8 @@ empty with the name, place and properties that the add-on gives it, in the colle
 
 The faces come from the object as Blender shows it after the import: with no NoDraw faces, with the glass moved off
 its surface, with its armature at rest, and with the decal offset. When an object in a box has other modifiers (weld,
-weighted normals, an armature that a clip moves), or a material that the add-on builds, the file has nothing of this
-pass and no mark, and the add-on does all of it. The add-on keeps the result in the first load only while it also keeps
-`pom_foreign_hosts`.
+weighted normals, an armature that a clip moves), or a material that is not finished, the file has nothing of this
+pass and no mark.
 
 What a raised sheet changes (`raised_sheets`, WOR-3850). A paint stripe can be an opaque sheet 0.5 to 12 mm above the
 panel, in the same mesh. Its shadow would be a dark line that the game does not show:
@@ -796,11 +804,11 @@ panel, in the same mesh. Its shadow would be a dark line that the game does not 
   `starbreaker_material_writer` mark and no `starbreaker_material_identity`: it is not a material of the package.
 - **The original material** is in the file only when another slot or the paint table uses it.
 
-The pass draws on the result of `projected_decals`. When the add-on makes that one, or the material of a sheet, the
+The pass draws on the result of `projected_decals`. When that one is not finished, or the material of a sheet, the
 file has nothing of this pass and no mark. The sheets of the other paints are in the paint table.
 
 The state of the lamps (`area_lights`, WOR-3851). A new scene is in the Realistic lighting mode, and the file has the
-lamps as the add-on sets them in that mode:
+lamps as they are in that mode (the add-on sets the same state after a mode change):
 
 - **Terms that only the game has:** the links out of the forced fade and the clip box of a lamp are muted. The
   glossy-only copy of a lamp is not rendered, and the lamp itself shows in glossy rays. A lamp that this changes has
@@ -810,13 +818,11 @@ lamps as the add-on sets them in that mode:
   Lamps with the same meshes share one. Cycles has room for 64 sets, so the first ones in the scene get it.
 - **The package root** has the counts in `starbreaker_area_light_report`.
 
-When such a lamp is near an object that has other modifiers, or a material that the add-on builds, or when the add-on
-does one of the passes that make meshes, the file has no collection and no mark, and the add-on does the pass. It keeps
-the result in the first load only while it also keeps `pom_foreign_hosts` and `projected_decals`. A change to Game
+When such a lamp is near an object that has other modifiers, or a material that is not finished, or when
+one of the passes that make meshes is not finished, the file has no collection and no mark, and the add-on does the pass. A change to Game
 match and back makes the collections again. The blockers of the other paints are in the paint table.
 
-What the per-object step of the add-on leaves on a mesh object (WOR-4029). The file has it already, so the step
-changes nothing on an object whose slots are all finished:
+What each mesh object has besides its materials (WOR-4029):
 
 - **`StarBreaker NoDraw Faces`**, first in the modifier stack: it deletes the faces of the slots whose material the
   game does not draw. **`StarBreaker Glass Panes`**, next in the stack: it moves the faces of each `GlassPBR` slot with
@@ -828,10 +834,10 @@ changes nothing on an object whose slots are all finished:
   one of the ship, else the record for "no palette". The anchor of the object has only its own one, and so has an
   object with no material slot (a mesh with no faces).
 - **`starbreaker_ui_default_state_is_off`** (`true`) is on an object whose own UI binding has `default_state_is_off`.
-  An object whose UI only a child of the scene with the same mesh has gets this mark from the add-on.
+  An object whose UI only a child of the scene with the same mesh has does not have it.
 
-The step then has its mark, `"materials": 1` in `starbreaker_ready` beside `passes` (WOR-4023), and a file with
-every mark starts no refresh on its first load. There is no mark, and the add-on visits each object, when:
+The step then has its mark, `"materials": 1` in `starbreaker_ready` beside `passes` (WOR-4023). With every mark the
+add-on does nothing on the first load. There is no mark when:
 
 - one slot of an object with a material file has no finished material,
 - a mesh that needs one of the two modifiers cannot be read, or
@@ -850,9 +856,9 @@ What a character adds (WOR-3711):
 - **Skin medium:** the meshes on one armature that scatter by random walk render as one mesh. The one with the
   most vertices is the host. Its last modifier `StarBreaker Skin Medium` joins the others, which then have drivers
   that keep them out of every ray, and the property `starbreaker_skin_medium_host`. A mesh
-  whose materials have graphs of a light that does not scatter is no part of it, whoever builds them. If the add-on
-  builds a material of a mesh of the medium, or one with no graph on that armature, it also makes the medium. If no
-  medium is left to the add-on, `starbreaker_ready` has the pass `skin_media`.
+  whose materials have graphs of a light that does not scatter is no part of it. When every material of the
+  medium is finished, `starbreaker_ready` has the pass `skin_media`. The add-on makes the medium again after a change of the
+  outfit or the hair.
 
 ### scene.blend armatures
 
@@ -938,8 +944,7 @@ placement gets its own anchor, as a loadout child does. An interior `.cgf`
 stays one flat mesh object. In a native `.blend` asset an interior `.cga`
 turns to scene axes at an empty `<asset>_scene_axes`, a child of the
 asset's wrapper object and the parent of every source node; the wrapper stays
-identity, so an importer that resets an interior template's root (the add-on's
-`import_package`) keeps the turn, and the source node transforms (what clips
+identity, so an importer that resets an interior template's root keeps the turn, and the source node transforms (what clips
 animate) stay in the source frame. A source root node named as the asset is
 then written as `<asset>_mesh`. An interior `.cgf` turns its vertices
 (WOR-1540, WOR-1569).
@@ -1174,8 +1179,8 @@ property or layer changes.
 ### Decal host split (WOR-2500)
 
 A relief-only POM decal face shades as the host surface under it. The mesh
-`.blend` asset carries that binding, so the add-on does not copy the linked
-mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
+`.blend` asset carries that binding, so no copy of the linked
+mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
 
 - **Roles.** A POM decal slot is a MeshDecal with
   `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
@@ -1188,7 +1193,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   writes the G-buffer, and not when it blends (a decal, an additive glow, an
   opacity below 1; WOR-3172). An importer that cannot draw a clone of an Illum
   host keeps the decal's own material on that slot.
-- **Border cut** (WOR-2527, the add-on's rule from WOR-2488). Before the
+- **Border cut** (WOR-2527, WOR-2488). Before the
   binding, a POM decal face that lies across a host border is cut along it
   (`decal_host_split.rs`). A host border is a host edge with one host face,
   or with host faces of different materials; border edges join into chains.
@@ -1216,7 +1221,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   triangle's normal, no further than the part's size (the largest distance of a
   corner from its first corner). A surface above the decal wins when nothing is
   below, or when it is within 5 mm, the decal lift of a large hull, which draws
-  the decal over it (WOR-3323, as the add-on's WOR-3163). With more than one
+  the decal over it (WOR-3323, WOR-3163). With more than one
   within 5 mm the top one wins, also when another is nearer: it is the one that
   shows, and a copy of one below would hide it (WOR-3636).
   Objects with a 1 mm lift share the file; there a surface 1 to 5 mm above hides
@@ -1231,8 +1236,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   is within 5 mm of the part count, so a surface the decal does not lie on, such as
   a part of the frame, does not replace the host at the centre (WOR-3553).
   A host triangle that faces away from the decal (the back of a surface) is
-  not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
-  pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
+  not a hit: the ray goes on through it (WOR-2659, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
   that centre, no further than the part's size either; with none that near, the
   part keeps its slot (WOR-3172). All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
@@ -1312,21 +1316,20 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   space and clamped, alpha as stored. Every other corner repeats its own plain
   value. The decal's own `UVMap`, `UVMap.001` and `Color` are unchanged: host
   nodes read the `starbreaker_decal_host_*` layers, decal nodes the plain ones.
-- The exporter sees one mesh at a time. On import, the add-on binds a relief
+- The mesh file has one mesh at a time. The step that writes `scene.blend` binds a relief
   POM face whose first host is another object to that object's host
-  (`blender_addon/.../relief_pom_host_foreign.py`, WOR-2528): it adds a slot
-  (listed in the add-on's mesh prop `starbreaker_decal_foreign_host_slots`) and
+  (`crates/starbreaker-blend/src/relief_hosts.rs`, WOR-2528): it adds a slot
+  (listed in the mesh prop `starbreaker_decal_foreign_host_slots`) and
   writes the host corner layers of that face by the same rule. Before that, a
   face that lies across another object's host border is cut along it, by the
-  border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
+  border-cut rule above (WOR-2594), so each
   part binds to the host under it. A stamp whose copy would hide a light or a
   painted marking, on any object, is not bound and keeps the multiply overlay; so
   is each face whose copy would close a hole with an item mounted more
   than 5 mm down in it (another `starbreaker_attachment_instance`), but not the rest of
-  its stamp (`relief_pom_host_foreign_cover.py`, WOR-3529; what is a hole:
-  `relief_pom_host_foreign_hole.py`, WOR-3766). A face that has no host clone
+  its stamp (WOR-3529; what is a hole: WOR-3766). A face that has no host clone
   and lies mostly over a light (also one that blends) draws nothing, because the overlay would darken
-  the glow (`relief_pom_over_light.py`, WOR-3689).
+  the glow (WOR-3689).
 - **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):
   written on every mesh with a POM decal face whose geometry has game vertex
   tangents, whether or not a face binds. Each corner holds its vertex's game
@@ -1334,7 +1337,7 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   (w, +1 or -1; bitangent = w * cross(normal, tangent), along rising game V,
   which is falling Blender V). A vertex the border cut adds holds the
   normalised weighted blend of the edge's tangents and the sign of the heavier
-  end. The add-on builds the decal tangent frame (decal normal map, POM UV
+  end. The decal material builds its tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
 - **`starbreaker_decal_host_cut`** (mesh ID property, int 18): written on every
@@ -1576,7 +1579,7 @@ Every other shader cache error still fails the export.
 not its diffuse term: `TiledShadingFragLib` `frag_default_light_callback` does
 `specularScalar *= attenuation * light.color.a`, and `light.color.a` is this value.
 Null means not authored: render the light unchanged. Cycles has no per-light
-specular gain, so `scene.blend` (and the add-on's `create_light`) write a light with
+specular gain, so `scene.blend` has a light with
 `k != 1` as its lamp with glossy rays hidden (`Object.visibility_flag`
 `OB_HIDE_GLOSSY`) plus, for `k > 0`, a glossy-only copy of the lamp at `k` times
 the energy whose light data carries `starbreaker_light_specular_multiplier = k`
@@ -1620,7 +1623,7 @@ the colour of its `temperature`, as the light does. A light without
 intensity is left out. A placement that no light names has no property.
 `starbreaker_instance_glow_rgb` (WOR-3792, additive) is the `active` value
 again, as three doubles: an Attribute node cannot read inside a JSON text. The
-add-on feeds this value into the shader graph input `Instance Glow`
+material reads this value for the shader graph input `Instance Glow`
 (`docs/shader-graph-contract.md`).
 
 LIVE authors `importance` as a named enum. `importance_name` preserves that name,
@@ -1674,8 +1677,7 @@ Realistic mode, the default, every lamp casts shadows. For a lamp with
 brush and mesh blockers found by rays less than 2 cm from its origin
 (WOR-2642). The receiver set stays unrestricted and Realistic mode omits the
 baked probe fill. The light power, window and
-`specular_multiplier` are the same in both. In Game match, on import and
-material refresh it links lamps with `affects_this_area_only` to receivers in
+`specular_multiplier` are the same in both. In Game match it links lamps with `affects_this_area_only` to receivers in
 their room with Cycles light linking. Each placed interior has its own receiver
 set per room GUID, shared by all segments of that room.
 It classifies a lamp by its world position and a receiver by its world bounding-box
@@ -1693,7 +1695,7 @@ Cycles allows 64 light linking sets per scene, across all packages. When the
 scene has no room for a room's set, its lamps stay unlinked with shadows on;
 the report lists them (`lamps_over_link_limit`, `rooms_over_link_limit`).
 
-The addon maps `bulb_radius_m` to
+The exporter maps `bulb_radius_m` to
 `shadow_soft_size`, and plane width/height to rectangular AREA `size`/`size_y`.
 Missing/null dimensions preserve the older package's import behavior. Zeroes and
 false flags are applied, not mistaken for missing data. The active state is used
@@ -1834,7 +1836,7 @@ share a file are one. The engine keeps every face with its submaterial ID and
 the `.mtl` bound at run time decides what is drawn, so the faces of an ID any
 family member draws stay in the mesh with a slot. Each family sidecar (the root's, each `exterior_material_sidecar`) then
 lists that ID; a member that hides it lists it with activation state
-`inactive` / `nodraw`, so the addon builds it as NoDraw until a paint that
+`inactive` / `nodraw`, so it is NoDraw until a paint that
 draws it is applied (WOR-1332).
 
 Each `*.materials.json` sidecar preserves:
@@ -1846,7 +1848,7 @@ Each `*.materials.json` sidecar preserves:
   `Hologramcig`, `GlassPBR` for `ScopePBR`, `NoDraw`); for any other shader it
   is the `.mtl` shader name as written (`Ping`, `Particleimposter`, `Sky`), and
   `""` when the `.mtl` names no shader. It is never the placeholder `Unknown`
-  (WOR-1420): the add-on reads it to tell an excluded family from a refused one.
+  (WOR-1420): it tells an excluded family from a refused one.
   The same rule applies to `shader_family` in resolved layer records and in the
   GLB `extras`.
 - decoded feature flags from `StringGenMask`
@@ -1880,7 +1882,7 @@ Each `*.materials.json` sidecar preserves:
   only when the family source decodes and declares at least one default.
   Consumers read an authored `public_params` value first and this field
   second. When the field is absent, the default is unknown: a consumer must
-  refuse or name the gap, not invent a value. The Blender add-on reads it for
+  refuse or name the gap, not invent a value. The exporter uses it for
   the projected Decal blend modes (`AlbedoBlendMode` and the others).
 
 ### Record key
@@ -1908,9 +1910,8 @@ characters that identify the content of the record.
 The field is optional for a reader, so the schema stays **v2**. A sidecar of an
 older export has no key; a consumer then hashes the record itself, as before.
 
-The add-on finds a finished material again by its custom property
-`starbreaker_material_identity` (WOR-3338, `importer/utils.py`,
-`_material_identity`), plain text that a writer of finished materials can make too:
+A finished material has the custom property
+`starbreaker_material_identity` (WOR-3338), plain text by which the add-on knows it again:
 
 ```text
 runtime_material_v15|<sidecar path>|<index>|<record key>|<palette scope>
@@ -1921,8 +1922,8 @@ that paint: it gets a NoDraw material with the text `no_record` as record key
 (WOR-4101). In an export from before WOR-4194, a slot past the `.mtl` of the paint has
 no record either.
 
-`|missing_data` follows when the record has that field, also when only the
-add-on's copy for an object with a UI has it; then `|ui:<image path>` for a
+`|missing_data` follows when the record has that field, also when only the copy
+for an object with a UI has it; then `|ui:<image path>` for a
 screen with a UI image.
 
 ### Curated emission and decal semantics (material schema v2)
@@ -2218,7 +2219,7 @@ has no `paints.json`.
 - On the package root: `starbreaker_paints`, `starbreaker_paint_registry` and `starbreaker_active_paint`. Paint 0 is the
   look of the export. Its ID is the palette of the root entity, else the ID of the equipped row, else `as_exported`.
 - On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
-  that the exporter cannot finish: the add-on builds it at a paint change.
+  that the exporter cannot finish: the add-on then refuses a change to that paint, and changes nothing.
   The number -3 is a slot with no material record in any paint: it stays as it is. An object with no row looks the
   same in each paint. `starbreaker_paint_looks` names the material sidecar and the palette of the object in each paint.
 - On each object that has its own mesh for relief decals in some paint: for those over other objects (WOR-3848), or
@@ -2228,20 +2229,19 @@ has no `paints.json`.
   `starbreaker_paint_mesh_<k>`, a pointer to each different mesh, and `starbreaker_paint_meshes`, the `k` for each
   paint. The rows of this object have a number for the added slots too. Paints with the same cuts share the mesh, also
   when the added slots have other materials. `hosts` in `starbreaker_paints` is true when every paint has this
-  result. It is false when the add-on builds the relief decal or its host in one of the paints: then only the paint of
-  the export has it, and the add-on does the pass at a paint change.
+  result. It is false when the relief decal or its host is not finished in one of the paints: then only the paint of
+  the export has it, and the add-on refuses a paint change.
 - `starbreaker_paint_decals` on the package root (WOR-3913): the file has the projected decals of every paint. There is one
   decal object for each projector on each object that it draws on in some paint. A decal object that some paint changes has
   `starbreaker_paint_slots_<paint>`, `starbreaker_paint_meshes` and `starbreaker_paint_mesh_<k>` as above; all its slots
   belong to its mesh. `starbreaker_paint_hidden` (0 or 1 for each paint) is there when a paint has no decal there, and that
   paint has -3 in the slots. `objects` and `slots` in `starbreaker_paints` do not count the decal objects.
-  With no mark, only the paint of the export has its decals, and the add-on does the pass at a paint change.
-  The add-on takes the mark off when it makes the decals itself.
+  With no mark, only the paint of the export has its decals, and the add-on refuses a paint change.
 - `starbreaker_paint_sheets_<paint>` on an object with slot rows, also a decal object (WOR-3914): for each slot the number of
   the copy that the object draws when the slot is a raised sheet, else -1. The slot rows keep the original materials. A paint
   with no sheet on the object has no such list, and an object with no slot rows has the same sheets in every paint. `sheets`
   in `starbreaker_paints` is true when every paint has this result. Else only the paint of the export has it, and the add-on
-  does the pass at a paint change.
+  refuses a paint change.
 - `starbreaker_paint_blocker_<k>` on a lamp whose blockers are not the same in each paint (WOR-3916): a pointer to each of its
   collections `SB Shadow Exclusions <lamp>`. `starbreaker_paint_blockers` has the `k` for each paint, -1 for no collection.
   A paint changes them when it changes which faces near the lamp are drawn. A lamp with no such list has the same blockers
@@ -2261,7 +2261,9 @@ has no `paints.json`.
 - On each object of the hull and of `children`: `starbreaker_scene_child`, its index in `children` of `scene.json`, or -1
   for the hull.
 
-A package whose paints change no object has no table.
+A package whose paints change no object has no table, and neither has a weapon or a character: the add-on cannot change
+their paint. A weapon or an armour part has a separate object in the game for each paint, with its own export. A character
+has no other paints.
 
 ### Choice Table
 
@@ -2279,22 +2281,22 @@ not in the table. All of it is additive:
 - On each mesh of the object: `starbreaker_choice_slots_<row>`, the registry number of each slot, in slot order. Options with
   the same materials share a row.
 
-An option with a slot that the exporter cannot finish has no entry: the add-on builds it from `material_from`. A character
+An option with a slot that the exporter cannot finish has no entry, and its linked object keeps its materials. A character
 whose options change no linked object has no table: for example a package that has only the options of the file.
 A chosen option that has no `linked` (no hair) changes no material.
 
 ## Shader Graphs
 
 With `ExportOptions::shader_graphs` the exporter translates the compiled G-buffer pixel shader of each material to a
-shader graph. The add-on makes shared node groups from the graphs. The graph
+shader graph. The exporter makes shared node groups from the graphs in `scene.blend`. The graph
 file format is `docs/shader-graph-contract.md`. The code is
 `crates/starbreaker-3d/src/shader_graph/` and the crate
 `starbreaker-shadergraph`.
 
 The CLI and the app always set it (WOR-2508; the `--shader-graphs` option is
 gone). A material sidecar is shared in `Data/` and always written again
-(WOR-2489), and the add-on refuses a material with no `shader_graph` record,
-so an export without graphs would strip the records that another package
+(WOR-2489), and a material with no `shader_graph` record gets the missing-data
+group, so an export without graphs would strip the records that another package
 needs. `false` is for library tests only.
 
 The compiled shaders come from the user's own game data at export time. The
@@ -2512,7 +2514,7 @@ A graph can read the mesh attributes `position_step_x`, `position_step_y`,
 `uv_step_x`, `uv_step_y`, `uv2_step_x` and `uv2_step_y` (the screen
 derivatives of a frame, `docs/shader-graph-contract.md`, "Mesh steps"). A
 `.blend` mesh asset carries them as six point-domain `FLOAT_VECTOR`
-attributes (agreed with the add-on in WOR-1221):
+attributes (WOR-1221):
 
 | Attribute | Value |
 | --- | --- |
@@ -2534,10 +2536,10 @@ attributes (agreed with the add-on in WOR-1221):
   triangles, on the plane of its normal (the authored normal, else the
   area-weighted face normal). `a` is the direction of the gradient of the
   first UV set's `u` (any direction on the plane gives the same frame).
-- **Handedness is the add-on's job.** The add-on transforms the steps object
+- **Handedness is the material's job.** The material transforms the steps object
   to world (vector), and where `dot(a' x b', Incoming) > 0` negates the three
-  `*_step_y` inputs together (mirrored objects, back faces). The exporter
-  writes the fixed pair above and does no orientation of its own.
+  `*_step_y` inputs together (mirrored objects, back faces). The mesh
+  has the fixed pair above, with no orientation.
 - **No weld.** The values are per vertex (point domain). They are right
   because a game vertex buffer is already split at each UV seam and the
   writer keeps one Blender vertex per game vertex. A tool that welds these
@@ -2545,7 +2547,7 @@ attributes (agreed with the add-on in WOR-1221):
   them wrong there.
 - **A mesh with no second UV set** gets no steps (no value is made up). Its
   graph also reads `uv2`, which such a mesh does not have either, so the
-  add-on reads zeros for both, as for any graph that reads `uv2` there. A
+  material reads zeros for both, as for any graph that reads `uv2` there. A
   material is shared by all its meshes, so this cannot be a per-material
   `missing_data` cause. Whether a game mesh has such a material and no
   second UV set has not been checked. The `.glb` format does not carry the
@@ -2555,7 +2557,7 @@ attributes (agreed with the add-on in WOR-1221):
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the
 exact screen derivatives of the first UV set, `docs/shader-graph-contract.md`,
-"Pixel derivatives"). The add-on makes them from one point-domain
+"Pixel derivatives"). The material makes them from one point-domain
 `FLOAT_VECTOR` attribute:
 
 | Attribute | Value |
@@ -2571,8 +2573,7 @@ exact screen derivatives of the first UV set, `docs/shader-graph-contract.md`,
   there (`crates/starbreaker-3d/src/pipeline/blend_assembly/mesh_steps.rs`,
   `vertex_uv_metric`); a vertex takes the area-weighted mean of its
   triangles' metrics. A triangle with no UV area is skipped; a vertex with no
-  such triangle gets 0, and the add-on's UV change is 0 there (the hand-made
-  level 0).
+  such triangle gets 0, and the UV change is 0 there (level 0).
 - **No weld**, as for the mesh steps.
 
 ### A layer texture with no file (assumed values)
@@ -2583,8 +2584,8 @@ which one. The binding table can give the four channels for such a slot
 (`absent`: `channels`, and the note `assumed`). The graph of the material then
 has that value as a constant, and the texture is not an input of the graph.
 
-These values are **assumed**. They are not read from the game. Each note
-names the place in the add-on's hand-made shader that does the same thing.
+These values are **assumed**. They are not read from the game. A note
+can name the place in the old hand-made shader of the add-on (tag `last-material-builder`) that did the same thing.
 The report counts each material that uses one (`assumed_values`). With no
 `absent` value for a slot, a material that reads the slot with no file has no
 graph.
@@ -3288,12 +3289,12 @@ is executed at any stage; SWFs are read for static atoms only.
 
 ### Consumer
 
-The Blender addon reads `scene.json` and, for each scene instance or interior
-placement with a `ui_bindings` array, picks the binding whose `helper_name`
+For each scene instance or interior
+placement with a `ui_bindings` array, the writer of `scene.blend` picks the binding whose `helper_name`
 matches one of the object's source node names (falling back to the first
-binding with an image). When `generated_image_path` is non-null, the addon
-loads the PNG as the screen emission texture on the object's UI material
-slot, and marks the object when `default_state_is_off` is set.
+binding with an image). When `generated_image_path` is non-null, the exporter
+puts the PNG as the screen emission texture into the object's finished UI
+material, and marks the object when `default_state_is_off` is set.
 
 Bindings with a null `generated_image_path` are imported without a texture;
 the mesh retains its base material colour (typically near-black for a dark
@@ -3328,7 +3329,7 @@ this does not yet make merged ship door clips independently addressable.
 
 ### Blender entity-light consumption
 
-The addon consumes `root_entity.lights`, every `children[].lights`, and
+The writer of `scene.blend` consumes `root_entity.lights`, every `children[].lights`, and
 `interiors[].lights`. Older scenes with absent entity arrays default to empty
 lists. Resolved entity lights attach to the exact helper in their own instance
 using `parent_local_position`/`parent_local_rotation`; if the helper is missing,
@@ -3398,7 +3399,7 @@ letters, digits, `_` and `-` only.
   that the same swaps one after the other give.
 - A file that exists is never written again, except a material sidecar
   (`*.materials.json`) whose JSON differs from the one this export makes: it
-  names the graph files of the exporter that wrote it, and the add-on refuses
+  names the graph files of the exporter that wrote it, and a reader refuses
   a graph of another contract (WOR-2100). The sidecar also names its
   package's `palettes.json` (`palette_contract.shared_manifest`), so an
   export of another package to the same root rewrites each shared sidecar it
@@ -3431,7 +3432,7 @@ A call for a package whose `scene.json` exists compares the records. Equal
 writes nothing.
 Different only in `shader_graph_build`, `exporter_source` and/or
 `archive_build_id` (an exporter of another shader graph contract or of other
-source made it, so its materials may name graph files the add-on refuses, or
+source made it, so its materials may name graph files that a reader refuses, or
 its meshes and sidecars may be out of date; or it was made from another game
 build, WOR-2625): the package is stale. The call exports it again as a new build does (`created`
 is true; `character serve` answers `needs_export`), writes the missing
@@ -3832,9 +3833,9 @@ the package has `finished`:
 | Field | Meaning |
 |---|---|
 | `materials_file` | `Packages/<package>/item_<mesh>_<hash>.blend`: finished materials, their node groups and images, and the meshes of `relief_meshes`, nothing else. It is next to `scene.blend`, so its image paths are the same. `<hash>` is the start of the SHA-256 of the file's bytes: a file never changes, and a swap that needs it writes it again when its bytes are others (a damaged file). `null`: no material of the item is finished |
-| `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. A raised sheet has the name of its copy (see below). `null`: the add-on builds the slot |
+| `material_slots` | For each mesh object of `mesh_asset`, by its name in that file: one material name for each slot, in slot order. A raised sheet has the name of its copy (see below). `null`: the exporter could not finish the slot |
 | `relief_meshes` | The objects that a relief decal over another object changed (WOR-4058, see below): `{<object>: {mesh, added_slots}}`, by the same names as `material_slots`. `mesh`: the name of its new mesh in `materials_file`. `added_slots`: the material name of each slot after those of `material_slots`; `null` is an empty slot. An object that is not here shows the mesh of `mesh_asset` |
-| `left` | What the add-on must still do: `{object, slot, reason}`. `not_written`: build the material. `host_not_written`: the relief is there as a multiply, and the add-on builds the material of its host. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it. Only when `outfit.finished.passes` has no `pom_foreign_hosts` |
+| `left` | What the exporter could not finish: `{object, slot, reason}`. The add-on refuses the outfit when an item that gets other materials has an entry. `not_written`: the material. `host_not_written`: the relief is there as a multiply, because the material of its host is not finished. `other_object`: the relief is there as a multiply, and its object has no host, so another object can have it. Only when `outfit.finished.passes` has no `pom_foreign_hosts` |
 | `skin` | A material of the item scatters light by random walk (it is part of the skin medium). `null`: a slot in `left` can change the answer |
 
 `outfit.finished` is `{schema, palette_scope, palette_scopes, passes}`: the version of
@@ -3842,8 +3843,7 @@ these fields (1), the scope that the materials of one palette share, as the
 package root of `scene.blend` has them (`starbreaker_palette_scope`,
 `starbreaker_palette_scope_map`), and the passes over the whole outfit that the
 exporter did, as in `starbreaker_ready`. Without `outfit.finished` (an older exporter,
-or a character whose materials the exporter cannot finish) the add-on builds
-each material. The body has no `finished`: it never leaves the scene.
+or a character whose materials the exporter cannot finish) the add-on refuses the change and changes nothing. The body has no `finished`: it never leaves the scene.
 
 **Relief decals over another object** (WOR-4058). The host of such a decal can be in
 another item (the magazine lies over the rifle), so the result belongs to one outfit.
@@ -3857,15 +3857,15 @@ A new mesh in an item file is the one that `scene.blend` of a new package in tha
   `mesh_asset`, which is also what `starbreaker_source_mesh` must point at. The file does not have that property.
 - `starbreaker_decal_foreign_host_slots` and `starbreaker_source_mesh_shape` are there.
 
-`passes` is without the mark, and each `relief_meshes` is empty, when the add-on must do the pass:
-it builds a relief decal or its host, or a changed mesh is of no item (the body).
-An add-on that does not know the fields does the pass itself, as before.
+`passes` is without the mark, and each `relief_meshes` is empty, when the exporter could not do the pass:
+a relief decal or its host is not finished, or a changed mesh is of no item (the body). The add-on then refuses the outfit.
 
 The materials are planned for the whole character, by the rules of `scene.blend`,
 and against the slots of the mesh files on disk. So a swap gives the files that a
 new package in that outfit has. The name of a material can differ from the name
 that the same surface has in `scene.blend` or in another outfit (a hash after it):
 find it by its name in its own file. Files of earlier outfits stay in the package.
+The add-on also refuses an outfit with no `"raised_sheets": 1` in `passes`: a sheet of a new item would cast its shadow.
 
 **Raised sheets of an item** (WOR-4116). A slot that is a raised sheet (see "What a raised sheet changes") has the name
 `<material>__raised_sheet` in `material_slots`, and the file has that copy. The original is in the
@@ -4211,7 +4211,7 @@ older readers ignore them):
   for `authored.material_path` (the same sidecar format as mesh materials), or
   `null`. With shader graphs on its submaterials also carry
   `declared_param_defaults` (see [Material Sidecars](#material-sidecars)); the
-  add-on refuses a decal parameter that is neither authored nor declared
+  exporter refuses a decal parameter that is neither authored nor declared
   (`projector_param_missing:<name>`).
 - `refusals`: the inputs this record cannot supply. Always
   `projector_unknown_fields`, `projector_instance_opacity_unavailable` (the pass
@@ -4223,8 +4223,8 @@ older readers ignore them):
   code is no longer written.
 
 Receivers are not listed: the pass affects any opaque surface inside the box,
-so a consumer evaluates the box per surface point. The Blender add-on draws each
-projector on decal meshes, which the scene setting `starbreaker_projected_decals`
+so a consumer evaluates the box per surface point. `scene.blend` draws each
+projector on decal meshes, which the scene setting `starbreaker_projected_decals` of the add-on
 (on by default) shows or hides: the receiver faces inside the box, with a copy of the
 receiver material that composes the decal before lighting (WOR-1630; it no
 longer chains every projector into the shared receiver material). It supplies

@@ -6,14 +6,13 @@ shows now. Its settings are on the package root, and each package of the file ha
 - **Glow** (the engines and the shared glow decals): a slot shows a copy of its material with the
   strength of the slider, only while the slider is up or the engines are on. ``PROP_GLOW_ORIGIN`` of the
   copy points to the material that it stands for, and the slot gets that one back at the end. A paint
-  change and the closing passes of a load read the slots, so they take the copies off first
+  change and the passes of a load read the slots, so they take the copies off first
   (``take_off_glow``) and ``sync_glow`` puts them on again after. A copy, and not the material itself: a
   part that is no engine can show the material of an engine.
   A slot that the pass over other objects added is a copy of the material of the part under the decal, so it
   follows the engine that shows that material (``is_over_engine``).
-- **Wear**: an input of the material. ``sync_wear`` sets it in the materials of every paint. When another
+- **Wear**: an input of the material. ``sync_wear`` sets it in the materials that the package shows, and in those of every paint. When another
   package shows the same material (a duplicate of the ship), this one first gets its own.
-  A package with no table has its wear on the root too (``package_wear``), and the next build reads it.
 
 A slot can belong to the mesh, and two packages can show one mesh (a duplicate of the ship). Such a slot becomes
 one of the object before it changes, here and in the swap.
@@ -21,7 +20,7 @@ one of the object before it changes, here and in the swap.
 All projected decals of a material read its values from one group (``receiver_groups.py``). A glow copy, and a
 material whose group another package uses too, first gets a copy of the group.
 
-Nothing here builds a material or reads a package file. A package with no table keeps the way of ``package_ops``.
+Nothing here reads a package file. The glow of a package with no table: ``package_ops``.
 """
 
 from __future__ import annotations
@@ -40,31 +39,23 @@ from .constants import (
     PROP_GLOW_ORIGIN,
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
-    PROP_PACKAGE_READY,
     PROP_PACKAGE_WEAR,
     PROP_PAINT_REGISTRY,
     PROP_PAINT_SLOTS_PREFIX,
     PROP_SUBMATERIAL_JSON,
     PROP_TRANSLATED_WEAR,
-    SCENE_WEAR_STRENGTH_PROP,
 )
 from .material_handoff import copy_for_addon
-from .paint_table import has_paint_table, meshes_of_others, own_objects
+from .paint_table import meshes_of_others, own_objects
 from .receiver_groups import ReceiverOwners, remove_unused_receiver_groups, value_nodes
 
 ENGINE, SHARED = "engine", "shared"
 SetSlot = Callable[[Any, int, Any], Any]
 
 
-def package_wear(package_root: Any, scene: Any) -> float:
-    """The wear of this package, 0 to 1. Until its slider moves: none when the exporter wrote its materials, and
-    the slider of the scene when the add-on builds them (one wear for all, as before WOR-3917)."""
-    wear = package_root.get(PROP_PACKAGE_WEAR) if package_root is not None else None
-    if wear is None:
-        if has_paint_table(package_root) or (package_root is not None and PROP_PACKAGE_READY in package_root):
-            return 0.0
-        wear = getattr(scene, SCENE_WEAR_STRENGTH_PROP, 0.0)
-    return max(0.0, min(1.0, float(wear)))
+def package_wear(package_root: Any) -> float:
+    """The wear of this package, 0 to 1. The exporter writes its materials with none."""
+    return max(0.0, min(1.0, float(package_root.get(PROP_PACKAGE_WEAR) or 0.0)))
 
 
 def _set_slot(obj: Any, index: int, material: Any) -> None:
@@ -279,7 +270,7 @@ def sync_wear(package_root: Any) -> int:
 
     The input decides, not ``PROP_TRANSLATED_WEAR``: a relief decal on a host with no wear is a copy of the host,
     so it has no mark, and the nodes of the decal in it have the input."""
-    wear = package_wear(package_root, bpy.context.scene)
+    wear = package_wear(package_root)
     objects = own_objects(package_root)
     stale = {m for m in _used_materials(objects)
              if m.library is None and any(not math.isclose(socket.default_value, wear, abs_tol=1e-6)

@@ -1,7 +1,7 @@
-//! The materials of a probe box and of lit fog are the ones that the add-on makes.
+//! The materials of a probe box and of lit fog are the ones that the old add-on made.
 //!
-//! `blender_addon/tests/test_probe_materials_blender.py` writes `fixtures/probe_materials.json` with
-//! Blender 5.1 and checks it. Its probe has the same values as this file.
+//! `blender_addon/tests/test_probe_materials_blender.py` at the tag `last-material-builder` wrote
+//! `fixtures/probe_materials.json` with Blender 5.1. Its probe has the same values as this file.
 
 use serde_json::{json, Value};
 use starbreaker_blend::node_tree::{NodeTree, SocketValue, SOCK_UNAVAILABLE};

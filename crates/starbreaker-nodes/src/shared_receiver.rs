@@ -3,7 +3,7 @@
 //! A decal material differs from its receiver only between the values of the surface and the lighting
 //! (`projector.rs`). [`Library::shared_receiver`] puts what makes those values in one group for each receiver:
 //! each decal material then has that group, the lighting and the output, not a copy of all nodes (WOR-4025).
-//! `_shared_receiver` in the add-on's `importer/projected_decals.py` is the same.
+//! `_shared_receiver` in the add-on's `importer/projected_decals.py` at the tag `last-material-builder` is the same.
 
 use starbreaker_blend::node_tree::{NodeGroup, NodeTree, SocketRef, SocketValue};
 use starbreaker_blend::{IdPropValue, PtrAlloc};

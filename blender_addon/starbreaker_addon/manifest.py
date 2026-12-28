@@ -1035,7 +1035,7 @@ class PackageBundle:
     paints: dict[str, PaintVariantRecord]
     #: Sidecar path -> (file mtime, sidecar, check round of the last mtime check).
     _material_cache: dict[str, tuple[int, MaterialSidecar, int]] = field(default_factory=dict, repr=False)
-    #: ``load`` starts a new round: a refresh checks each sidecar file one time.
+    #: ``load`` starts a new round: each round checks a sidecar file one time.
     _check_round: int = field(default=0, repr=False)
     _path_index: dict[str, Path] | None = field(default=None, repr=False)
     _resolve_cache: dict[str, Path | None] = field(default_factory=dict, repr=False)
@@ -1124,7 +1124,7 @@ class PackageBundle:
         normalized = _normalize_relative_path(relative_path)
         if normalized is None:
             return None
-        # A refresh asks for the sidecar of each object: thousands of calls for about a
+        # The glow and decal controls ask for the sidecar of each object: thousands of calls for about a
         # hundred files. Each file is checked one time in a round (``load``), because a
         # ``stat`` costs about 1 ms on a network or FUSE disk.
         cached = self._material_cache.get(normalized)

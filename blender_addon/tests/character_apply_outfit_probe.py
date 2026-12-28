@@ -18,11 +18,19 @@ from pathlib import Path
 import bpy
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ADDON_ROOT))
+sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
+import probe_package  # noqa: E402
+
 export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 NAME = "Syn_LOD0_TEX0"
 SCENE_REL = f"Packages/{NAME}/scene.json"
 SUIT_PORT = ["body_itemport", "Syn_Undersuit"]
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1, "raised_sheets": 1}}  # the exporter finished the materials of the outfit
+
+
+def no_slots(mesh: str) -> dict:
+    """The materials of an item whose mesh has no slot."""
+    return {"materials_file": None, "material_slots": {mesh: []}, "left": [], "relief_meshes": {}}
 
 
 def write_asset(rel: str, name: str, group: str) -> None:
@@ -47,7 +55,8 @@ write_asset("Data/suit.blend", "suit", "Hips")
     "slot_words": {"SynUndersuit": "undersuit"},
 }))
 body_item = {"object": "body", "mesh_asset": "Data/body.blend", "material_sidecar": "Data/body.json", "covered_zones": []}
-bare = {"body": body_item, "pieces": [], "rigid": [], "bones": [], "covered_objects": []}
+bare = {"body": body_item, "pieces": [], "rigid": [], "bones": [], "covered_objects": [],
+        "finished": FINISHED}
 (export_root / "Packages" / NAME).mkdir(parents=True)
 (export_root / SCENE_REL).write_text(json.dumps({
     "version": 1,
@@ -66,6 +75,7 @@ root["starbreaker_package_root"] = 1
 root["starbreaker_scene_path"] = SCENE_REL
 root["starbreaker_export_root"] = str(export_root)
 root["starbreaker_package_name"] = NAME
+root[probe_package.READY] = probe_package.ready_mark()
 entity = bpy.data.objects.new("syn", None)
 entity.parent = root
 armature = bpy.data.objects.new("syn_armature", bpy.data.armatures.new("syn_armature"))
@@ -91,9 +101,9 @@ bpy.ops.object.mode_set(mode="OBJECT")
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import armour_ops, state  # noqa: E402
 from starbreaker_addon.character.cli_result import BuildResult  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
+from starbreaker_addon.runtime import package_passes  # noqa: E402
 
-package_ops.refresh_materials_for_package_root = lambda context, root, target_objects=None: None  # no materials here
+package_passes.after_a_change_of_parts = lambda context, root, objects: None  # no materials here
 
 slot = {"port_path": SUIT_PORT, "types": ["SynUndersuit"], "owner": "", "display_name": ""}
 character = state.get(scene)
@@ -105,7 +115,8 @@ before = character.outfit_json
 bpy.ops.ed.undo_push(message="probe: the bare character")  # `ed.undo` needs a step before the change
 
 dressed = dict(bare, pieces=[{"class": "syn_suit", "object": "suit", "mesh_asset": "Data/suit.blend",
-                              "material_sidecar": "Data/suit.json", "port_path": SUIT_PORT, "covered_zones": []}])
+                              "material_sidecar": "Data/suit.json", "port_path": SUIT_PORT, "covered_zones": [],
+                              "finished": no_slots("suit")}])
 result = BuildResult(ok=True, message="", data={
     "outfit": dressed, "slots": [slot], "ports": [], "package": NAME, "build": {"gender": "Female"},
     "not_worn": [{"class": "syn_hat", "cause": "synthetic cause"}],

@@ -51,9 +51,9 @@ a package folder.
 
 The Blender addon lives in the repository at `blender_addon/starbreaker_addon`
 (it is not on the releases page). Install that folder as a Blender add-on,
-enable it, then open `Packages/<ship>_LOD1_TEX2/scene.blend`. The addon
-rebuilds the materials after the file loads; its controls (paint, palette,
-livery, light states, animations) are in the **StarBreaker** tab of the 3D
+enable it, then open `Packages/<ship>_LOD1_TEX2/scene.blend`. The file is
+ready to use: the exporter has made all materials. The addon's controls (paint,
+lighting mode, light states, animations) are in the **StarBreaker** tab of the 3D
 View sidebar (N-panel).
 
 ## Troubleshooting

@@ -85,7 +85,7 @@ class AreaLightRefreshTests(unittest.TestCase):
             "interiors": [{"name": "container", "lights": [{"name": "ceiling", "shadow_casting": True}]}],
         })
         root = _Object("package")
-        anchor = _Object("interior", parent=root)
+        anchor = _Object("interior_container_000", parent=root)
         helper = _Object("helper", parent=anchor)
         lamps = []
         for name in ("navigation", "ceiling"):
@@ -95,11 +95,7 @@ class AreaLightRefreshTests(unittest.TestCase):
             lamps.append(lamp)
         root.children_recursive = [anchor, helper, *lamps]
 
-        class Importer(module.AreaLightsMixin):
-            def _interior_anchor(self, objects, index, interior):
-                return anchor
-
-        importer = Importer()
+        importer = module.AreaLightsMixin()
         importer.package_root = root
         importer.package = SimpleNamespace(scene=scene)
         importer.context = _context(LIGHTING.LIGHTING_MODE_GAME_MATCH)
@@ -166,8 +162,8 @@ class AreaLightCyclesTests(unittest.TestCase):
     def test_repeated_room_placements_have_independent_receivers(self):
         self._run_probe("placements")
 
-    def test_package_replacement_removes_receivers_and_empty_markers(self):
-        self._run_probe("replace")
+    def test_a_removal_takes_the_receivers_and_the_empty_markers(self):
+        self._run_probe("remove")
 
     def test_lighting_mode_switch_restores_linking_and_shadows(self):
         self._run_probe("mode")

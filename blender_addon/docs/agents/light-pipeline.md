@@ -8,35 +8,34 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
 - Addon stashes the full state map as JSON on the `bpy.types.Light`
   datablock: `starbreaker_light_states`,
   `starbreaker_light_active_state`.
-- `scene.blend` lamps are written by the exporter (`blend_assembly.rs`), not by
-  `create_light` (that runs only for the `import_package` API). Change both.
+- The exporter makes every lamp of `scene.blend` (`blend_assembly.rs`, `starbreaker-blend` `light_tree*.rs`).
 - Energy: the engine rule (WOR-1331, `../docs/engine-light-ambient-exposure-rule.md`),
-  exporter `blend_assembly/light_power.rs`, add-on `importer/light_power.py`:
-  - Point / Spot: `P = 4π² · intensity_raw / attenuation_tweak²` (the engine uploads
-    `I / rb_gpu²`, so the bulb size does not change far light; WOR-1733),
-    `shadow_soft_size = bulb_radius_m`. The window uses `light_power.engine_bulb_radius`.
+  exporter `blend_assembly/light_power.rs`; the add-on has only what a light state needs (`importer/light_power.py`):
+  - Point / Spot: `P = 4π² · n² · intensity_raw` (the engine uploads
+    `I / rb_gpu²`; WOR-1733). `n` matches the lamp to the engine at the light radius (WOR-4183): with
+    `x = radius_m / rb_gpu` and `t = attenuation_tweak`, `n = 1 / (t + (1 - t) / x)` for `x > 1`, else `n = x`. `shadow_soft_size = bulb_radius_m`.
   - Area: RECTANGLE `plane_width × plane_height`, `P = π² · intensity_raw · w · h / rb_gpu²`,
     `rb_gpu = (w + h) / 4`.
   - The factor is stored on the light as `starbreaker_light_power_per_intensity`;
     the state switcher multiplies each state's `intensity_raw` by it.
   - `affects_objects = false` lights are not created (flare / fog only), nor are Ambient
-    lights (`light_power.makes_lamp`: they scale the engine's ambient term, add no light; WOR-1448).
+    lights (they scale the engine's ambient term, add no light; WOR-1448).
   - Point / Spot also get the Cycles window in their node tree (Light Path >
-    Ray Length; `light_power.wire_light_strength`, exporter `light_tree.rs`):
+    Ray Length; `light_tree.rs`):
     bulb falloff and a cut-off at `radius_m` with `FORCED_FADE_FRACTION`. Area
-    lamps get the cut-off alone (`build_planar_window`); a record's `clip_box`
-    multiplies in the light clip box (`build_clip_box`, WOR-1533), mapped by the
-    lamp's actual rotation. Probes: `tests/test_light_window_blender.py`.
-  - A spot's gobo image reads `build_gobo_uv` (exporter `light_tree_point.rs`): the
+    lamps get the cut-off alone; a record's `clip_box`
+    multiplies in the light clip box (`light_tree_clip.rs`, WOR-1533), mapped by the
+    lamp's actual rotation.
+  - A spot's gobo image reads the UV of `light_tree_point.rs`: the
     engine's lookup from the light centre. Cycles' own spot UV (Texture Coordinate
     > UV, or an unlinked Vector) comes from the sampled bulb point and blurs the gobo
     by the bulb (WOR-1570). Test a gobo with a non-linear pattern: blur keeps a linear ramp.
   - `specular_multiplier` k (WOR-1576): the engine scales only the light's specular by it.
     Cycles ignores `Light.specular_factor`, so k != 1 hides the lamp from glossy rays and
     k > 0 adds a glossy-only copy at k x energy carrying `starbreaker_light_specular_multiplier`
-    (`runtime/light_specular.py`, exporter `blend_assembly/light_specular.rs`).
+    (`blend_assembly/light_specular.rs`; the state switcher scales it, `runtime/light_specular.py`).
   - `affects_fog` false (WOR-2468): the engine's fog skips the light, so the lamp and its
-    glossy copy get `visible_volume_scatter = False`; null keeps the default (`runtime/lamp_fog.py`).
+    glossy copy get `visible_volume_scatter = False`; null keeps the default.
   - Suns and old packages without the fields keep the legacy
     conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
     retirement: WOR-1049).
@@ -48,23 +47,24 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   `runtime/instance_glow.py`): the graph input `Instance Glow` is an Attribute node
   (Object) reading `starbreaker_instance_glow_rgb`, written by the
   exporter (WOR-3792), else set from its JSON
-  `starbreaker_instance_glow` at import / refresh (a saved value stays) and by
+  `starbreaker_instance_glow` when a part comes in (a saved value stays) and by
   `apply_light_state`. An Attribute node cannot read inside a JSON string.
 - Lighting mode (WOR-1897, scene setting `starbreaker_lighting_mode`, `runtime/lighting_mode.py`):
   `GAME_MATCH` runs the engine's shortcuts below (probe fill, lamp MIS off, shadows from
   `shadow_casting`, area light linking, and since WOR-1994 the light radius fade, the clip box
   and the `specular_multiplier` split; since WOR-1966 the camera-distance fade from each record's
   `LightFadeParams`, `runtime/lamp_camera_fade.py`: node `camera fade`, its distance a simple-expression
-  driver on `scene.camera`, so it follows the camera with no refresh); `REALISTIC` (default) leaves them out: every lamp casts
+  driver on `scene.camera`, so it follows the camera); `REALISTIC` (default) leaves them out: every lamp casts
   a shadow, lights past its radius and box with its full specular, and Cycles does bounce and
   reflections. The light power and the window's falloff curve are the same in both
   (`runtime/lamp_game_terms.py` switches the rest on the lamp trees' named nodes `fade window`
   and `box squared`, and on the glossy copies). A change runs the probe and area passes
-  again on every package (each undoes its last run first); no material is rebuilt. The probe boxes and the
-  fog take the finished materials of `scene.blend` (`runtime/game_match_table.py`, WOR-3858); the passes build
-  one only for a file with no table (schema 2), a stale material, or a ship that is not where the exporter put it
-  (`places` in the table: the materials hold places in the world). A package appended into a scene of the other
-  mode gets its passes at the next open or refresh (`lighting_mode` in `starbreaker_ready`, `MODE_STEPS`). The
+  again on every package (each undoes its last run first). The probe boxes and the
+  fog take the finished materials of `scene.blend` (`runtime/game_match_table.py`, WOR-3858). Those materials hold
+  places in the world: a ship that is not where the exporter put it (`places` in the table) gets no probe box and
+  keeps its Realistic fog, and the reason is in the report (`starbreaker_env_probe_report`). Export it at that
+  place, or move it back. A package appended into a scene of the other
+  mode gets its passes at once (`lighting_mode` in `starbreaker_ready`, `MODE_STEPS`). The
   shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
   A probe that does not register the add-on must define the setting itself to test Game match.
   The rule for which mode a change goes in is in `blender_addon/AGENTS.md`, "Lighting mode".
@@ -73,12 +73,12 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   GeomLink brush and nearby mesh ray hits from that lamp's shadows. Cycles
   processes the exclusions per object, so any part of an excluded mesh can
   pass light from that lamp. The area pass clears its generated collections
-  on a refresh, package replacement, or lighting mode change. The exporter does the same
+  when it runs again. The exporter does the same
   for a new `scene.blend` (`blend_assembly/lamp_blockers.rs`, `lamp_state.rs`, WOR-3851):
   change both sides together.
 - Registered renderer constants in `runtime/constants.py`:
   - `LAMP_ORIGIN_SHADOW_TOLERANCE_M` (2 cm). The Blender add-on owns this
-    import-time distance limit for a lamp authored without a shadow map.
+    distance limit for a lamp authored without a shadow map.
     WOR-2641 checked `LightShadowParams` and the baked light records. The
     engine uses the authored origin and has no distance exemption because
     these lamps have no shadow map. Retire the tolerance if the import
@@ -95,13 +95,13 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   a removed mark undo only recorded hides, so an object hidden for another reason (port
   `invisible`, damage/debris clone, the user) stays hidden. The mark is set at material apply.
 - Baked environment probes (`interiors[].environment_probes[]`, WOR-1825/WOR-1828,
-  `importer/environment_probes.py`, nodes `importer/environment_probe_nodes.py`, bpy-free math
+  `importer/environment_probes.py`, bpy-free math
   `runtime/env_probe_utils.py`): the engine's indoor fill is its probe loop, diffuse
   `DiffuseCube(n)` and specular `SpecCube(r)`, × colour × intensity × weight. Each baked probe
   gets an inward box (`env_probe_<name>`) seen by diffuse and glossy rays, emitting the specular
   cube (two packed equirect bakes: small for diffuse rays, cube-size `4n × 2n` float for glossy,
   ~8 MB per 256 cube in the `.blend`; found by the source in the image's tag, never by its name: two
-  folders can have one cube file name, WOR-3880). Its material rebuilds the ray origin (`Position + Incoming
+  folders can have one cube file name, WOR-3880). Its material (exporter, `crates/starbreaker-nodes/src/probe.rs`) works out the ray origin (`Position + Incoming
   · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
   and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
   `order`). A box answers only rays whose origin is in its own box, else it is transparent (WOR-2121:
@@ -113,40 +113,35 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   no Cycles bounce or room reflections there, as in the engine. Side effects: a hidden emissive
   mesh stops lighting diffuse surfaces (2.05 → 0.20 on a test floor) and is not reflected, and a
   mesh that touches any box is hidden for every ray, also from rooms with no baked probe. Lamps
-  under those containers lose MIS (`starbreaker_env_probe_mis_off`). Runs after import and each
-  refresh; run-time / cube-less probes build nothing; `global` probes are ordered last.
+  under those containers lose MIS (`starbreaker_env_probe_mis_off`). Run-time / cube-less probes build nothing; `global` probes are ordered last.
   An `affects_this_area_only` box is light-linked by the area pass to the meshes of its probe's room
   (engine clip-volume weight; WOR-1956): it no longer lights the hull or the next room. Engine Ambient lights (any container) whose radius
   reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
-  `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The fill is built in Game match only. Probe: `tests/test_environment_probe_blender.py`.
+  `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The boxes are there in Game match only.
   `scene.blend` has no boxes, but it has their materials and images, and those of the lit fog, in a table on the
   package root (WOR-3857, `docs/decomposed-export-contract.md`): `blend_assembly/game_match.rs`,
-  `crates/starbreaker-nodes/src/probe.rs` and `fog.rs` make a second time what `environment_probes.py`,
-  `environment_probe_nodes.py` and `fog_ambient_nodes.py` make. Change both, then write the shared fixture again with
-  `tests/test_probe_materials_blender.py --write` (needs Blender), and raise `TABLE_SCHEMA` in
-  `runtime/game_match_table.py` and `SCHEMA` in `game_match.rs`: an older file then gets the new materials.
+  `crates/starbreaker-nodes/src/probe.rs` and `fog.rs`. When the materials of older files become wrong, raise `TABLE_SCHEMA` in
+  `runtime/game_match_table.py` and `SCHEMA` in `game_match.rs`.
 - Fog volumes (`interiors[].fog_volumes[]`, WOR-1957, `importer/fog_volumes.py`, bpy-free
   `runtime/fog_volume_utils.py`): a unit box/sphere (`size / 2` in the matrix) with a Principled
   Volume whose density is the engine's `InjectFogDensityCS` function, read from a RenderDoc capture:
   `0.1·globalDensity · max(smoothstep(soft edge on the box→sphere map) − 0.001·densityOffset, 0)`.
-  Each volume is 0.1 mm larger per side than the one before it (`FOG_FACE_STEP_M`, WOR-4181): Cycles sees only
+  Each volume is 0.1 mm larger per side than the one before it (`FOG_FACE_STEP` in the exporter's `fog_volumes.rs`, WOR-4181): Cycles sees only
   one of two faces at the same distance, so where two boxes touched the GPU lost or doubled a fog.
   Seen by camera, transmission and volume-scatter rays only (the engine applies fog to the view).
-  Built in both lighting modes. Probe `tests/test_fog_volume_blender.py` checks the density field,
-  not a transmittance render: Cycles' heterogeneous-volume estimator reads darker on silhouette pixels.
+  There in both lighting modes. Check the density field, not a transmittance render: Cycles' heterogeneous-volume estimator reads darker on silhouette pixels.
   Ambient term (WOR-2467, formula `InjectInscatteringCS`, WOR-2466): in Game match only, the
   volume emits `fogColor · A` with Emission Strength = density, A = the baked probes' diffuse cubes
   sampled along the view direction, front-to-back blended with the inject falloff (1.25, not the
-  surface fill's), times the ambient lights' modulators (`fog_ambient_nodes.py`). While any fog
+  surface fill's), times the ambient lights' modulators (exporter, `fog.rs`). While any fog
   volume has that term, the world is hidden from volume-scatter rays (`PROP_FOG_HID_WORLD_SCATTER`
   marks it, the next pass restores it): Cycles' sky in-scatter through a canopy was the fog's main
   blotch noise (WOR-2458). Realistic keeps the Cycles sky in-scatter.
   The soft-edge density is not that noise: a constant density gives the same noise per unit of
   in-scatter, and `volume_bounces`, step rate, sampling method and fog shadow visibility do not
   change it. Split noise by light-path pass with two seeds before you change the density.
-  The exporter writes the Realistic fog of `scene.blend` (WOR-3712): `blend_assembly/fog_volumes.rs` and
-  `crates/starbreaker-nodes/src/fog.rs` make a second time what `importer/fog_volumes.py` makes. Change both, and
-  raise the version of `fog_volumes` in `PACKAGE_PASSES`; `scripts/ready_file_check.py` compares the two.
+  The exporter makes the volumes and both materials (WOR-3712, `blend_assembly/fog_volumes.rs`,
+  `crates/starbreaker-nodes/src/fog.rs`); the pass of the add-on changes the material with the lighting mode.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.

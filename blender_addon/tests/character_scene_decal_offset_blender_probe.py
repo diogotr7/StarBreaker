@@ -15,7 +15,9 @@ from pathlib import Path
 import bpy
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ADDON_ROOT))
+sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
+import probe_package  # noqa: E402
+
 export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 
 for obj in list(bpy.data.objects):
@@ -30,6 +32,7 @@ mag = bpy.data.objects.new("mag", mesh)
 mag.modifiers.new("StarBreaker Decal Offset", "DISPLACE").strength = 0.001
 root = bpy.data.objects.new("StarBreaker Syn", None)
 root["starbreaker_package_root"] = 1
+root[probe_package.READY] = probe_package.ready_mark()  # no pass is left, so no scene.json is needed
 mag.parent = root
 collection = bpy.data.collections.new("StarBreaker Syn")
 for obj in (root, mag):
@@ -44,10 +47,6 @@ bpy.data.meshes.remove(mesh)
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import scene_import  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
-
-# The synthetic package has no scene.json; its materials are not under test.
-package_ops.refresh_materials_for_package_root = lambda context, root: None
 
 imported = scene_import.import_character(
     bpy.context, bpy.context.scene, str(export_root), "Packages/syn/scene.json"

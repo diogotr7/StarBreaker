@@ -1,10 +1,10 @@
-"""Glow, wear and old groups in projected decals, whose nodes are in one group for each material (WOR-4034).
+"""Glow and wear in projected decals, whose nodes are in one group for each material (WOR-4034).
 
 ``blender -b --factory-startup --python-exit-code 1 --python shared_receiver_blender_probe.py -- <folder>``
 
-A unittest of its own. ``Hull`` has two projected decals, as the add-on builds them, on a synthetic package. The
-stage group of ``Hull`` has the glow and the wear input. ``test_shared_receiver_blender.py`` runs this file.
-The palette is in ``paint_back_blender_probe.py``.
+A unittest of its own. ``Hull`` has two projected decals on a synthetic package, with the shared group as the
+exporter makes it (``shared_receiver.rs``). The stage group of ``Hull`` has the glow and the wear input.
+``test_shared_receiver_blender.py`` runs this file.
 """
 from __future__ import annotations
 
@@ -12,23 +12,17 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 import bpy
 
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 import starbreaker_addon  # noqa: E402
-from starbreaker_addon.runtime import material_handoff, package_ops, package_settings, parallax  # noqa: E402
+from starbreaker_addon.runtime import package_ops, package_settings, parallax  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PARALLAX_DEPTH_INPUTS, PROP_DECAL_PROJECTOR, PROP_DECAL_RECEIVER, PROP_PACKAGE_ROOT, SCENE_TRANSLATED_PARALLAX_PROP,
+    PARALLAX_DEPTH_INPUTS, PROP_DECAL_RECEIVER, PROP_PACKAGE_ROOT, SCENE_TRANSLATED_PARALLAX_PROP,
 )
-from starbreaker_addon.runtime.importer import graph_emit  # noqa: E402
-from starbreaker_addon.runtime.importer.projected_decal_meshes import remove_decal_geometry  # noqa: E402
-from starbreaker_addon.runtime.importer.projected_decal_nodes import ensure_projected_decal_chain_group  # noqa: E402
-from starbreaker_addon.runtime.importer.projected_decals import _decal_material, _retarget  # noqa: E402
 from starbreaker_addon.runtime.importer.shared_groups import load_shared, merge_double_groups  # noqa: E402
-from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.receiver_groups import ReceiverOwners, value_nodes  # noqa: E402
 
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
@@ -50,6 +44,15 @@ def stage_group():
     return tree
 
 
+def lighting_group():
+    tree = bpy.data.node_groups.get("SB Probe Lighting")
+    if tree is None:
+        tree = bpy.data.node_groups.new("SB Probe Lighting", "ShaderNodeTree")
+        tree.interface.new_socket(name="Smoothness", in_out="INPUT", socket_type="NodeSocketFloat")
+        tree.interface.new_socket(name="BSDF", in_out="OUTPUT", socket_type="NodeSocketShader")
+    return tree
+
+
 def receiver(name: str, stage):
     material = bpy.data.materials.new(name)
     if material.node_tree is None:
@@ -57,7 +60,7 @@ def receiver(name: str, stage):
     nodes, links = material.node_tree.nodes, material.node_tree.links
     nodes.clear()
     lighting, values = nodes.new("ShaderNodeGroup"), nodes.new("ShaderNodeGroup")
-    lighting.node_tree, values.node_tree = ensure_to_principled_group("standard"), stage
+    lighting.node_tree, values.node_tree = lighting_group(), stage
     values.inputs["Emission Strength"].default_value = OWN
     links.new(values.outputs[0], lighting.inputs["Smoothness"])
     links.new(lighting.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
@@ -65,6 +68,31 @@ def receiver(name: str, stage):
     material["starbreaker_material_source"] = "translated"
     material["starbreaker_translated_wear"] = 0.0
     return material
+
+
+def decals(material, *projectors: str) -> list:
+    """The materials of the decals on ``material``: its values come from one group that all of them share."""
+    group = bpy.data.node_groups.new(f"SB Receiver {material.name}", "ShaderNodeTree")
+    group[PROP_DECAL_RECEIVER] = material.name
+    group.interface.new_socket(name="Smoothness", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    source = next(node for node in material.node_tree.nodes if "Instance Wear" in node.inputs)
+    stage = group.nodes.new("ShaderNodeGroup")
+    stage.node_tree = source.node_tree
+    for socket in source.inputs:
+        stage.inputs[socket.name].default_value = socket.default_value
+    group.links.new(stage.outputs[0], group.nodes.new("NodeGroupOutput").inputs[0])
+    made = []
+    for projector in projectors:
+        copy = material.copy()
+        copy.name = f"{material.name} + {projector}"
+        nodes = copy.node_tree.nodes
+        nodes.remove(next(node for node in nodes if "Instance Wear" in node.inputs))
+        shared = nodes.new("ShaderNodeGroup")
+        shared.node_tree, shared.label = group, "Receiver"
+        lighting = next(node for node in nodes if "Smoothness" in node.inputs)
+        copy.node_tree.links.new(shared.outputs[0], lighting.inputs["Smoothness"])
+        made.append(copy)
+    return made
 
 
 def values(obj) -> tuple[float, float]:
@@ -87,10 +115,7 @@ class SharedReceiverTests(unittest.TestCase):
             pass
         starbreaker_addon.register()
         self.hull = receiver("Hull", stage_group())
-        first, second = (SimpleNamespace(key=name, empty=SimpleNamespace(name=name)) for name in ("one", "two"))
-        chain = ensure_projected_decal_chain_group()
-        decal = _decal_material(self.hull, first, chain)
-        self.decals = [decal, _retarget(decal, self.hull, second, chain)]
+        self.decals = decals(self.hull, "one", "two")
         self.root, (self.part, self.one, self.two) = self.package(self.hull, *self.decals)
 
     def package(self, *materials):
@@ -173,75 +198,10 @@ class SharedReceiverTests(unittest.TestCase):
         self.part.material_slots[0].material = self.decals[0]
         self.assertEqual(values(self.part), (OWN, 0.0))
 
-    def test_an_old_group_in_the_shared_nodes_is_found(self) -> None:
-        tree = self.decals[1].node_tree
-        self.assertFalse(material_handoff._has_old_group(tree))
-        stage = bpy.data.node_groups["SB Probe"]
-        stage[graph_emit.PROP_VARIANT_KEY] = "synthetic"
-        stage[graph_emit.PROP_EMITTER_VERSION] = graph_emit.EMITTER_VERSION - 1
-        self.assertTrue(material_handoff._has_old_group(tree))
-        self.assertFalse(graph_emit.needs_pixel_driver_refresh(tree))
-        value = stage.nodes.new("ShaderNodeValue")
-        value.outputs[0].driver_add("default_value").driver.expression = next(iter(graph_emit.PIXEL_EXPRESSIONS.values()))
-        self.assertTrue(graph_emit.needs_pixel_driver_refresh(tree))
-
-    def test_the_group_keeps_what_its_nodes_had(self) -> None:
-        source = receiver("Driven", bpy.data.node_groups["SB Probe"])
-        nodes, links = source.node_tree.nodes, source.node_tree.links
-        stage = next(node for node in nodes if "Instance Wear" in node.inputs)
-        value, still, math = nodes.new("ShaderNodeValue"), nodes.new("ShaderNodeValue"), nodes.new("ShaderNodeMath")
-        value.name, value["mark"], still.name, still.outputs[0].default_value = "Wear value", "kept", "Still", 0.25
-        value.outputs[0].driver_add("default_value").driver.expression = "0.5 + 0.25"
-        math.name, math.operation, math.mute, math.inputs[1].default_value = "Sum", "SUBTRACT", True, 3.0
-        links.new(value.outputs[0], math.inputs[0])
-        links.new(still.outputs[0], math.inputs[2]).is_muted = True
-        links.new(math.outputs[0], stage.inputs["Instance Wear"])
-        projector = SimpleNamespace(key="four", empty=SimpleNamespace(name="four"))
-        decal = _decal_material(source, projector, ensure_projected_decal_chain_group())
-        self.assertFalse({"Wear value", "Still", "Sum"} & {node.name for node in decal.node_tree.nodes})
-        group = next(node.node_tree for node in decal.node_tree.nodes if node.label == "Receiver")
-        self.assertEqual([(d.data_path, d.driver.expression) for d in group.animation_data.drivers],
-                         [('nodes["Wear value"].outputs[0].default_value', "0.5 + 0.25")])
-        copies = group.nodes
-        self.assertEqual((copies["Wear value"]["mark"], copies["Still"].outputs[0].default_value), ("kept", 0.25))
-        copied = copies["Sum"]
-        self.assertEqual((copied.operation, copied.mute, copied.inputs[1].default_value), ("SUBTRACT", True, 3.0))
-        self.assertEqual({(link.from_node.name, link.to_socket.name, link.is_muted) for link in group.links if link.to_node == copied},
-                         {(value.name, math.inputs[0].name, False), (still.name, math.inputs[2].name, True)})
-
-    def test_each_copy_has_the_name_of_its_node(self) -> None:
-        """A relief host has nodes whose names are not in order, so a copy can have the name of a later one."""
-        source = receiver("Host", bpy.data.node_groups["SB Probe"])
-        nodes = source.node_tree.nodes
-        first, second = nodes.new("ShaderNodeValue"), nodes.new("ShaderNodeValue")
-        first.name = "first"
-        second.name = "Value"
-        first.name = "Value.001"
-        first.outputs[0].default_value, second.outputs[0].default_value = 0.25, 0.75
-        projector = SimpleNamespace(key="five", empty=SimpleNamespace(name="five"))
-        decal = _decal_material(source, projector, ensure_projected_decal_chain_group())
-        group = next(node.node_tree for node in decal.node_tree.nodes if node.label == "Receiver")
-        self.assertEqual({node.name: node.outputs[0].default_value for node in group.nodes if node.bl_idname == "ShaderNodeValue"},
-                         {"Value.001": 0.25, "Value": 0.75})
-
-    def test_a_material_on_the_object_goes_with_its_decal(self) -> None:
-        """A raised sheet is on the slot of the object, and the mesh has another material."""
-        sheet = self.decals[0].copy()
-        sheet.name = "Sheet"
-        for obj in (self.one, self.two):
-            obj[PROP_DECAL_PROJECTOR] = "one"
-        slot = self.one.material_slots[0]
-        slot.link = "OBJECT"
-        slot.material = sheet
-        remove_decal_geometry(self.root)
-        self.assertEqual([m.name for m in bpy.data.materials if m.get(PROP_DECAL_PROJECTOR)], [])
-        self.assertEqual(groups(), [])
-
     def test_two_receiver_groups_are_not_merged(self) -> None:
         """They can differ only in the value of a socket, which the merge does not compare."""
         twin = receiver("Hull", bpy.data.node_groups["SB Probe"])  # Hull.001
-        projector = SimpleNamespace(key="three", empty=SimpleNamespace(name="three"))
-        decal = _decal_material(twin, projector, ensure_projected_decal_chain_group())
+        decal, = decals(twin, "three")
         self.assertEqual(groups(), ["SB Receiver Hull", "SB Receiver Hull.001"])
         for tree in bpy.data.node_groups:
             if tree.get(PROP_DECAL_RECEIVER):
@@ -254,8 +214,7 @@ class SharedReceiverTests(unittest.TestCase):
     def test_a_load_keeps_the_receiver_groups_apart(self) -> None:
         """``load_shared`` uses a group again by its name without .001, and does not compare the values."""
         twin = receiver("Hull", bpy.data.node_groups["SB Probe"])  # Hull.001
-        projector = SimpleNamespace(key="three", empty=SimpleNamespace(name="three"))
-        decal = _decal_material(twin, projector, ensure_projected_decal_chain_group())
+        decal, = decals(twin, "three")
         self.assertTrue(package_settings.write_input(decal, "Emission Strength", 9.0))
         names = [self.decals[0].name, self.decals[1].name, decal.name]
         path = str(FOLDER / "paint.blend")

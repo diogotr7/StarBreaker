@@ -189,7 +189,7 @@ fn a_packed_field_gets_the_name_of_its_rule() {
 fn palette_and_instance_values() {
     let (table, mut m) = (demo(), material());
     let b = TableBinding::new(&table, &m);
-    // The palette has no value in the material: the add-on connects it.
+    // The palette has no value in the material: the node tree connects it.
     assert_eq!(b.value(Kind::I, "PAL[*].Entries[1].R_G"), None);
     let green = b.live("PAL[*].Entries[1].R_G", Some((0, 16)), Unpack::Half).unwrap();
     assert_eq!(green.name, "Palette Entry 2 Diffuse");
@@ -888,7 +888,7 @@ fn stencil_table(extra: &str) -> Result<Table, String> {
 fn a_palette_word_outside_the_entries_is_a_palette_input() {
     let (table, m) = (stencil_table("").unwrap(), material());
     let b = TableBinding::new(&table, &m);
-    // The palette has no value in the material: the add-on connects it.
+    // The palette has no value in the material: the node tree connects it.
     assert_eq!(b.value(Kind::I, "PAL[*].MarkR"), None);
     let green = b.live("PAL[*].MarkR", Some((16, 8)), Unpack::Unorm).unwrap();
     assert_eq!((green.name.as_str(), green.component), ("Palette Entry 1 Decal", Some(1)));

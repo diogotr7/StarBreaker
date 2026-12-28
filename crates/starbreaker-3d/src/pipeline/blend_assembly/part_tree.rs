@@ -2,8 +2,7 @@
 //!
 //! A port may attach to the part itself and not to a helper (DataCore: empty
 //! helper name, `useEntityAttachment`). `scene.json` then still gives the port
-//! name as `parent_node_name`, and the transform is relative to the parent
-//! part. The add-on import has the same rule in `importer/part_tree.py`.
+//! name as `parent_node_name`, and the transform is relative to the parent part.
 //!
 //! A missile is the exception (`missile_without_offset`): its rack is not a place
 //! for it, only a node or an offset is. Without both the game data do not say

@@ -1,5 +1,6 @@
 //! The materials of projected decals: the port of `_chain_group`, `_insert`, `_decal_material` and
-//! `_receiver_slots` in the add-on's `importer/projected_decals.py`, which has the reasons.
+//! `_receiver_slots` in the add-on's `importer/projected_decals.py` at the tag
+//! `last-material-builder`, which has the reasons.
 //!
 //! - [`Library::projector_chain`]: the node group of one projector. It holds the projector and,
 //!   under it, the earlier ones that its box overlaps.
@@ -35,7 +36,8 @@ const CLIP_TO_UV: [f32; 3] = [0.5, 0.5, 0.0];
 /// A texture of a decal: its path as Blender has it, and the name of its colour space.
 pub type DecalTexture = (String, &'static str);
 
-/// What the nodes read from the material of a decal (`DecalMaterial` in `projected_decal_utils.py`).
+/// What the nodes read from the material of a decal (`DecalMaterial` in `projected_decal_utils.py`
+/// at the tag `last-material-builder`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecalMaterial {
     pub alpha_falloff: f64,
@@ -186,7 +188,7 @@ impl Library {
         column.tag(coordinates, "coordinates");
         column.builder.tree.node_mut(coordinates).id_ptr = projector.empty.1;
         // The projector starts after the normal below it, or the values of all projectors wait on the
-        // stack of Cycles for those of the object (`_insert` in the add-on has the reason).
+        // stack of Cycles for those of the object (`_insert` in the old add-on has the reason).
         let (below, place) = (column.receiver_value(target, "Normal"), column.builder.output(coordinates, "Object"));
         let local = column.builder.vector("MULTIPLY_ADD", &[below.into(), [0.0; 3].into(), place.into()], "");
         column.tag(local.0, "wait");

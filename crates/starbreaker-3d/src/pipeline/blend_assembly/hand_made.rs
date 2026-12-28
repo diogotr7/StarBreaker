@@ -3,8 +3,8 @@
 //! The owner excluded some shader families from the translation ([`EXCLUDED_FAMILIES`]): sky, water,
 //! beams, particles, planets and the debug shaders. Their material is made by hand, from what the
 //! record says. This is the port of the reading side of `_build_principled_material`
-//! (`importer/builders.py`), `importer/glow_surfaces.py` and `importer/missing_data.py` in the
-//! add-on; `starbreaker-nodes` makes the nodes.
+//! (`importer/builders.py`), `importer/glow_surfaces.py` and `importer/missing_data.py` of the
+//! add-on at the tag `last-material-builder`; `starbreaker-nodes` makes the nodes.
 //!
 //! [`HandMade::read`] is total over the excluded families: a glow for the template `effects`, else a
 //! Principled surface. A record of any other family with no graph is missing data ([`REFUSED`]).
@@ -20,8 +20,8 @@ use super::material_template::{culls_back, has_feature, Template};
 use super::package_files::{text, Package};
 use super::scene_library_blend_path;
 
-/// `EXCLUDED_FAMILIES` in the add-on's `importer/missing_data.py`. A family that is not here and has
-/// no graph is missing data. "" is a material with no family.
+/// The families with no translation by the owner's choice. A family that is not here and has no
+/// graph is missing data. "" is a material with no family.
 pub(super) const EXCLUDED_FAMILIES: [&str; 32] = [
     "Sky", "SkyHDR", "Starfield", "CubemapBackdrop.General",
     "Water", "WaterDecal", "WaterVolume", "Waterfall", "RaindropOccluder",
@@ -33,10 +33,10 @@ pub(super) const EXCLUDED_FAMILIES: [&str; 32] = [
 ];
 /// The cause of a material of another family with no graph (`MISSING_DATA_REFUSED`).
 pub(super) const REFUSED: &str = "refused";
-/// `NO_GRAPH_REASON` in `importer/translated.py`.
+/// The reason for a material with no graph, in the report on the package root.
 pub(super) const NO_GRAPH_REASON: &str = "the package has no graph for this material";
 
-/// The roles of the textures (`templates.py`).
+/// The roles of the textures.
 const BASE_COLOR_ROLES: [&str; 4] = ["base_color", "alternate_base_color", "diffuse", "decal_sheet"];
 const NORMAL_ROLES: [&str; 1] = ["normal_gloss"];
 const ROUGHNESS_ROLES: [&str; 1] = ["roughness"];
@@ -238,22 +238,4 @@ fn objects<'r>(record: &'r Map<String, Value>, field: &str) -> impl Iterator<Ite
 /// A number, or the text of one.
 fn number(value: &Value) -> Option<f64> {
     value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::*;
-
-    /// A family that is only in one of the two lists would be hand-made on one side and missing
-    /// data on the other.
-    #[test]
-    fn the_excluded_families_are_those_of_the_add_on() {
-        let source = include_str!("../../../../../blender_addon/starbreaker_addon/runtime/importer/missing_data.py");
-        let (_, list) = source.split_once("EXCLUDED_FAMILIES: frozenset[str] = frozenset({").expect("the list of the add-on");
-        let (list, _) = list.split_once("})").expect("the end of the list");
-        let of_add_on: BTreeSet<&str> = list.split('"').skip(1).step_by(2).collect();
-        assert_eq!(BTreeSet::from(EXCLUDED_FAMILIES), of_add_on);
-    }
 }

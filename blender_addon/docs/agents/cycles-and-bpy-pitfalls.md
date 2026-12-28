@@ -9,7 +9,7 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   Past it Cycles prints `Maximum number of light linking ... exceeded` and drops links: those
   lamps light everything. The Empty of an empty room counts too. `runtime/light_link_budget.py`
   keeps the area pass within it (WOR-1892). Shadow links have the same limits. The exporter
-  counts its own file only: a manual refresh and a paint change count the scene (`runtime/paint_lamps.py`, WOR-4057).
+  counts its own file only: an append and a paint change count the scene (`runtime/paint_lamps.py`, WOR-4057).
 - Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
   path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
   transparent pass keeps the ray origin, so `Ray Length` at the next hit is from the last scatter.
@@ -28,24 +28,25 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623; why
   projected decals draw on decal meshes, WOR-1630). Grep a render log for it before you trust a black surface.
   Two causes (WOR-4053): a Separate XYZ with a free output never gives its place back, so read one
-  component with a dot product (`importer/separate_axes.py`); and a node runs as soon as it can, so
-  each projector waits for the normal below it (the "wait" node in `projected_decals.py`).
+  component with a dot product (`../crates/starbreaker-nodes/src/emit/axes.rs`); and a node runs as soon as it can, so
+  each projector waits for the normal below it (the "wait" node in `../crates/starbreaker-nodes/src/projector.rs`).
 - Cycles ends a ray black after `transparent_max_bounces` transparent passes (default 8). Hair
-  cards stack up to ~80 deep, so a beard showed hard black strand shapes (WOR-2059). Import and
-  material refresh set Cycles' maximum, 1024 (`runtime/transparent_depth.py`); a probe that
+  cards stack up to ~80 deep, so a beard showed hard black strand shapes (WOR-2059). The exporter
+  and an append set Cycles' maximum, 1024 (`runtime/transparent_depth.py`); a probe that
   builds its own scene must set it too.
 - If Cycles drops images or the linker fails with a very large file-descriptor limit,
   lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
-- Hair and skin packed-alpha images need a separate datablock from shared decal images;
-  request `alpha_mode="CHANNEL_PACKED"` from `_image_node`, never mutate a shared image's alpha mode.
+- Hair and skin packed-alpha images need a separate datablock from shared decal images:
+  never change the alpha mode of a shared image.
+
 - Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
   and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
   property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
   help, and a link to the empty socket of a Group Input does not make an interface socket from Python.
-  `graph_emit` copies a group with the same interface instead of making its sockets again. A node group
+  A node group
   with 0 users is not saved. A node or link change also costs time in proportion to the node trees in
   the file (0.07 ms at 2,000 materials, 1.2 ms at 7,000; `ID.copy` stays ~0.7 ms): when a run makes
-  thousands of materials, do the node edits first and copy last (`projected_decals._retarget`, WOR-1630).
+  thousands of materials, do the node edits first and copy last (WOR-1630).
 - Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
   id to a new one (a translated material was built from another material's graph).
 - `Mesh.materials.clear()` also deletes the face attribute `material_index` (all faces fall to
@@ -81,8 +82,7 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   what you need (about 1 ms), set the pointers in the copies and remove the links with one `batch_remove`. A copy
   gets a `.001` name: rename it after the remove (`importer/shared_groups.py`, `load_shared`, WOR-4002).
 - `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
-  that uses it (WOR-2168: a version bump left a saved ship black). Rebuild a stale group's nodes only;
-  `graph_emit.set_interface` keeps an unchanged interface; `shared_groups.tree_to_rebuild` spares a paint table.
+  that uses it (WOR-2168: a version bump left a saved ship black).
 - Cycles random-walk subsurface scatters only inside the object a walk starts in: where two
   objects meet (head and body), walks end at the cut and a dark line shows (Burley only fades it).
   `importer/skin_medium.py` joins the skin meshes of one armature at render time (WOR-2292).

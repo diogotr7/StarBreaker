@@ -1,4 +1,4 @@
-"""Lamp shadows and area containment for :class:`PackageImporter` (WOR-1863, found on WOR-1860).
+"""Lamp shadows and area containment of a package (WOR-1863, found on WOR-1860).
 
 The engine draws a lamp's shadow only when ``shadowParams.shadowCasting`` is set (``shadow_casting``;
 in the Clipper cockpit 5 of 21 lamps have a shadow mask). A lamp flagged ``affects_this_area_only``
@@ -6,8 +6,8 @@ is confined to the area it sits in by the stencil test (each surface writes its 
 lights only pixels of its own area), not by a shadow. Before WOR-1863 the add-on gave every such lamp
 a shadow instead, which darkened the lit cockpit to about half of the game.
 
-``apply_area_lights`` runs at the end of an import and of each material refresh (``package_ops``),
-and when the scene's lighting mode changes (``runtime/lighting_mode.py``). In the Realistic mode
+``apply_area_lights`` runs when the scene's lighting mode changes (``runtime/lighting_mode.py``), after a change of the
+outfit, and after an append into a scene of the other mode or over the light limit (``runtime/package_passes.py``). In the Realistic mode
 (WOR-1897) it turns every lamp's shadow on, with local blocker exclusions for authored non-shadow
 lamps (WOR-2644). In both modes it first switches the
 lamps' game-only terms (radius fade, clip box, specular split; ``runtime/lamp_game_terms.py``,
@@ -45,7 +45,7 @@ The package root holds the report (``starbreaker_area_light_report``).
 
 Not modelled: a mesh that spans two rooms is lit by the lamps of its centre's room only (as an object
 registered in one area), and portals between areas are not read. A receiver collection holds its meshes
-as a second collection user; ``projected_decal_meshes.decal_object`` skips it when it picks a collection.
+as a second collection user.
 """
 
 from __future__ import annotations
@@ -66,6 +66,7 @@ from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
 from ..paint_lamps import table_collections
 from .lamp_blockers import link_local_blockers
+from ..container_scope import interior_anchor
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
     PROP_AREA_LIGHT_REPORT,
@@ -113,10 +114,8 @@ def _world_centre(obj: Any) -> tuple[float, float, float]:
 class AreaLightsMixin:
     """Lamp shadows from ``shadow_casting``; ``affects_this_area_only`` lamps linked to their room."""
 
-    def apply_area_lights(self, package_root: Any = None) -> dict[str, Any]:
-        package_root = package_root or self.package_root
-        if package_root is None:
-            return {}
+    def apply_area_lights(self) -> dict[str, Any]:
+        package_root = self.package_root
         remove_area_lights(package_root, keep=table_collections(package_root.children_recursive))
         game_match = is_game_match(self.context)
         lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
@@ -126,7 +125,7 @@ class AreaLightsMixin:
             view_layer.update()  # fresh matrix_world
         scene = self.package.scene
         objects = [package_root, *package_root.children_recursive]
-        anchors = {index: self._interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
+        anchors = {index: interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
         records = alr.light_records_by_owner(scene)
         matched_lamps = []
         for lamp in lamps:

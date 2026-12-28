@@ -13,14 +13,14 @@ use super::decal_rules::decal_surface;
 use super::material_template::{culls_back, has_feature, is_active, template, Template};
 use super::package_files::{text, Package, Sidecar};
 
-/// The version of this writer. The add-on builds a material of an older version again
-/// (`MATERIAL_WRITER_VERSION` in `runtime/material_handoff.py`).
-/// The custom property with the mark of the exporter.
+/// The custom property with the mark of the exporter: `exporter:<WRITER_VERSION>`.
 pub(super) const WRITER: &str = "starbreaker_material_writer";
-const WRITER_MARK: &str = "exporter:1";
+/// The version of this writer, on each material and on the package root (`handoff.rs`). For the add-on a file
+/// of an older version is an old export (`MATERIAL_WRITER_VERSION` in `runtime/material_handoff.py`).
+pub(super) const WRITER_VERSION: u32 = 1;
 /// The scene's wear slider when the add-on opens the file.
 const DEFAULT_WEAR: f64 = 0.0;
-/// The add-on finds a finished material by it (`PROP_MATERIAL_IDENTITY`).
+/// What the material was made from (`PROP_MATERIAL_IDENTITY` in the add-on).
 pub(super) const IDENTITY: &str = "starbreaker_material_identity";
 /// How the material is built (`PROP_MATERIAL_SOURCE`), and from which variant (`PROP_TRANSLATED_VARIANT`).
 pub(super) const SOURCE: &str = "starbreaker_material_source";
@@ -68,10 +68,10 @@ fn one_record(sidecar: &Sidecar) -> Result<&Map<String, Value>, String> {
     }
 }
 
-/// The `record_key` of [`unlisted_record`] (`NO_RECORD_KEY` in the add-on).
+/// The `record_key` of [`unlisted_record`].
 const NO_RECORD_KEY: &str = "no_record";
 
-/// The record of a slot whose ID the sidecar does not have, as the add-on's `hidden_submaterial`: its
+/// The record of a slot whose ID the sidecar does not have: its
 /// `.mtl` hides it, so the surface is not drawn. `name`: the submaterial with that ID in the paint of the export, or nothing.
 pub(super) fn unlisted_record(source_id: u32, name: &str) -> Map<String, Value> {
     let fields = [
@@ -101,11 +101,11 @@ pub(super) struct About<'a> {
 }
 
 impl About<'_> {
-    /// The custom properties that the add-on gives each material, and the writer's mark.
+    /// The custom properties of each material, and the writer's mark.
     pub(super) fn properties(self, built_as: &str, template_key: &str) -> Vec<(String, IdPropValue)> {
         let text_property = |value: &str| IdPropValue::String(value.to_string());
         let properties = [
-            (WRITER, text_property(WRITER_MARK)),
+            (WRITER, text_property(&format!("exporter:{WRITER_VERSION}"))),
             (SOURCE, text_property(built_as)),
             ("starbreaker_shader_family", text_property(text(self.record, "shader_family").unwrap_or_default())),
             ("starbreaker_template_key", text_property(template_key)),

@@ -1,5 +1,6 @@
-//! The geometry is that of the add-on in Blender, bit for bit: `tests/data/projected_decals_fixture.py`
-//! runs the add-on's code and says how to read its records. Then hand-made cases of the cut.
+//! The geometry is that of the old add-on in Blender, bit for bit:
+//! `tests/data/projected_decals_fixture.py` runs its code (tag `last-material-builder`) and says how to
+//! read its records. Then hand-made cases of the cut.
 
 use std::collections::HashSet;
 use std::iter::Peekable;
@@ -215,7 +216,7 @@ fn decal_meshes_are_those_of_the_add_on() {
 #[test]
 fn a_face_is_cut_at_each_plane_of_the_box() {
     let square = [[-2.0, -0.5, 0.0], [2.0, -0.5, 0.0], [2.0, 0.5, 0.0], [-2.0, 0.5, 0.0]];
-    // The weights that the add-on's `clip_to_box` gives, with its rounding.
+    // The weights with the rounding of the reference.
     let want = [[(0, 0.7500000000000001), (1, 0.25)], [(0, 0.25), (1, 0.75)], [(2, 0.75), (3, 0.25)], [(2, 0.25), (3, 0.75)]];
     assert_eq!(clip_to_box(&square), want);
     // An edge on a plane of the box is inside, and it is not cut.

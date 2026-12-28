@@ -1,5 +1,5 @@
 //! The mip group of an image, which a `sample_level` read uses: the port of
-//! `importer/graph_emit_mip.py`, which has the reasons.
+//! `importer/graph_emit_mip.py` at the tag `last-material-builder`, which has the reasons.
 //!
 //! [`Library::add_mips`] makes the packed mip images and the groups that a graph needs.
 //! `mip_chain` has the pixels.
@@ -18,7 +18,7 @@ const PROP_MIP_SOURCE: &str = "starbreaker_mip_source";
 const PROP_MIP_LEVEL: &str = "starbreaker_mip_level";
 const PROP_MIP_SIZE: &str = "starbreaker_mip_size";
 const PROP_MIP_VERSION: &str = "starbreaker_mip_version";
-/// `MIP_GROUP_VERSION` of the add-on, which makes a group of another version again.
+/// The version of the group.
 const MIP_GROUP_VERSION: i32 = 1;
 
 impl Library {
@@ -83,7 +83,7 @@ impl Library {
     }
 }
 
-/// The nodes in the add-on's order, which gives their names. `levels`: the image of each level.
+/// The nodes in a fixed order, which gives their names. `levels`: the image of each level.
 fn mip_group(ptrs: &mut PtrAlloc, name: &str, levels: &[u64], width: u32) -> NodeGroup {
     let (vector, float) = (SocketValue::Vector([0.0; 3]), SocketValue::Float(0.0));
     let mut group = NodeGroup::new(ptrs, name, &[("UV", vector), ("Level", float)], &[("Color", vector), ("Alpha", float)]);

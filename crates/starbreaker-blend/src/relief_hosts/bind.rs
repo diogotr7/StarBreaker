@@ -1,9 +1,10 @@
 //! What the pass writes on an object: a face with a host moves to the slot of the clone, its corners
 //! get the values of the host ([`Part::bind`]), a face that must take no clone goes back to the slot
 //! of its decal ([`Part::unbind`]), and a face without a clone that lies over a light goes to a slot
-//! that draws nothing ([`Part::clear_over_lights`], the add-on's `relief_pom_over_light.py`).
+//! that draws nothing ([`Part::clear_over_lights`]).
 //!
-//! Ported from `relief_pom_host_foreign.py` and `relief_pom_host.py`.
+//! Ported from the add-on's `relief_pom_host_foreign.py`, `relief_pom_host.py` and
+//! `relief_pom_over_light.py` at the tag `last-material-builder`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

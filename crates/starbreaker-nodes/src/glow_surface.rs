@@ -1,6 +1,7 @@
 //! The materials of the two glow shaders of the game, `Ping` and `VFX_Transparent`: the port of the
-//! add-on's `importer/glow_surfaces.py`, which has the source of each rule and what is left out.
-//! Both draw no lit surface: the pixel is a light on top of the picture behind it.
+//! add-on's `importer/glow_surfaces.py` at the tag `last-material-builder`, which has the source of
+//! each rule and what is left out. Both draw no lit surface: the pixel is a light on top of the
+//! picture behind it.
 
 use rustc_hash::FxHashMap;
 use starbreaker_blend::node_tree::{NodeTree, SocketRef, SocketValue};
@@ -124,7 +125,7 @@ fn remove_unused(tree: &mut NodeTree) {
 }
 
 /// The tree while it is made. Blender numbers the nodes of a type as they are made, so they are made
-/// in the add-on's order, also those that a surface with no such texture does not use.
+/// in a fixed order, also those that a surface with no such texture does not use.
 struct Body<'a, 's> {
     builder: Builder<'a>,
     library: &'a mut Library,

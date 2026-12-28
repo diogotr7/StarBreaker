@@ -1,9 +1,9 @@
-//! The fog volumes of `scene.blend`: [`FogVolumes::plan`], the port of the add-on's
-//! `importer/fog_volumes.py` and `fog_volume_utils.py`, which have the engine's rules.
+//! The fog volumes of `scene.blend`: [`FogVolumes::plan`]. The add-on's `fog_volume_utils.py` has
+//! the engine's rules.
 //!
-//! Each `interiors[].fog_volumes[]` record of `scene.json` that the add-on would build becomes a
-//! box or an ellipsoid with a volume material, under the empty of its interior. The package root
-//! gets the add-on's report of the built and the skipped ones.
+//! Each `interiors[].fog_volumes[]` record of `scene.json` with a known shape becomes a box or an
+//! ellipsoid with a volume material, under the empty of its interior. The package root gets a
+//! report of the built and the skipped ones.
 //!
 //! The materials are those of the Realistic lighting mode, the mode of a new scene.
 //! [`FogVolumes::volumes`] has what `game_match.rs` needs for those of the Game match mode.
@@ -33,7 +33,7 @@ const ENGINE_DENSITY_OFFSET_SCALE: f64 = 0.001;
 /// (WOR-4181). Cycles goes on from a face at the next larger distance, so of two faces at the same
 /// distance it sees one: with two boxes that touch, it then loses a fog or keeps it too long. So no
 /// two volumes can have a face in one plane. The step is only more than the rounding of a ray, and
-/// the add-on has the same one (`fog_volume_utils.FOG_FACE_STEP_M`).
+/// the add-on takes it off again to find the probes of a volume (`fog_volume_utils.FOG_FACE_STEP_M`).
 const FOG_FACE_STEP: f64 = 1e-4;
 
 /// The fields of a record that the material does not use. The report has their values.
@@ -207,7 +207,7 @@ impl Record {
         self.numbers("color", ["r", "g", "b"])
     }
 
-    /// The volume, or why the add-on makes none (`fog_skip_reason`). A missing field is a
+    /// The volume, or why there is none (as `fog_skip_reason` in the add-on). A missing field is a
     /// reason, not a default: `scene.json` has the value of each field.
     fn fog(&self) -> Result<Fog, String> {
         if self.params.is_empty() {

@@ -1,8 +1,8 @@
-"""The materials step of the shader-compare ship scene (``scripts/shader_compare/build_ship_scene.py``).
+"""The paint step of the shader-compare ship scene (``scripts/shader_compare/build_ship_scene.py``).
 
 WOR-1337: ``--palette <id>`` overrode the palette of every object (the interior too) and
-never applied the paint's own exterior material sidecar. ``--paint <id>`` keeps the
-authored palettes and then applies the paint the way the add-on's paint switch does.
+never applied the paint's own exterior material sidecar. ``--paint <id>`` applies
+the paint the way the add-on's paint switch does.
 
 WOR-1369: the ship opens in its bind pose, which no game state shows (the Clipper: gear
 down, wings flat). ``--pose <animation>[:<mode>]`` applies a pose before the ship is grounded.
@@ -37,10 +37,6 @@ build_ship_scene = _import_build_ship_scene()
 class FakePackageOps:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
-
-    def refresh_materials_for_package_root(self, context, root, palette_id):
-        self.calls.append(("refresh", palette_id))
-        return 10
 
     def apply_paint_to_package_root(self, context, root, palette_id):
         self.calls.append(("paint", palette_id))
@@ -181,18 +177,16 @@ class PoseTests(unittest.TestCase):
             build_ship_scene.apply_layer(None, "root", ("nope", "snap_last"), FakeAnimationTools("error"))
 
 
-class BuildMaterialsTests(unittest.TestCase):
-    def test_no_paint_builds_the_authored_palettes_only(self) -> None:
+class PaintTests(unittest.TestCase):
+    def test_no_paint_changes_nothing(self) -> None:
         ops = FakePackageOps()
-        applied = build_ship_scene.apply_materials(None, object(), ops, {}, None)
-        self.assertEqual(ops.calls, [("refresh", None)])
-        self.assertEqual(applied, 10)
+        self.assertEqual(build_ship_scene.apply_materials(None, object(), ops, {}, None), 0)
+        self.assertEqual(ops.calls, [])
 
-    def test_paint_keeps_authored_palettes_then_applies_the_paint(self) -> None:
+    def test_a_paint_is_applied_as_the_switch_of_the_add_on_does(self) -> None:
         ops = FakePackageOps()
-        applied = build_ship_scene.apply_materials(None, object(), ops, {"p": object()}, "p")
-        self.assertEqual(ops.calls, [("refresh", None), ("paint", "p")])
-        self.assertEqual(applied, 13)
+        self.assertEqual(build_ship_scene.apply_materials(None, object(), ops, {"p": object()}, "p"), 3)
+        self.assertEqual(ops.calls, [("paint", "p")])
 
     def test_a_paint_the_package_does_not_have_is_refused(self) -> None:
         ops = FakePackageOps()

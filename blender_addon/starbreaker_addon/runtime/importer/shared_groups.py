@@ -1,14 +1,9 @@
-"""Shared node groups that a paint table still uses (WOR-3626).
+"""The node groups that finished materials share, when materials of two files meet.
 
-Materials share groups by name. A group of an older add-on is built again in place, and new sockets
-cut the links of every material that uses it. The builder repairs the materials that it builds, but
-it never builds the materials of a paint table (``runtime/paint_table.py``).
+Each file of the exporter has its own copy of the shared groups.
 
-- ``tree_to_rebuild(tree)``: call it before you clear the sockets of a group that you found by name.
-- ``group_base_name(name)``: compare group names with it. A group that stepped aside, or that came
-  in with an appended package, has a Blender suffix.
-- ``merge_double_groups()``: call it after an append, before a build. The builders look for a shared
-  group by its exact name, so a second ``SB To Principled Standard.001`` is one they do not know.
+- ``merge_double_groups()``: call it after an append. A second ``SB To Principled Standard.001`` costs memory and
+  shader compile time.
 - ``load_shared(files)``: finished materials from files of this package, as local copies that use the
   groups and images that the scene has already (WOR-4002).
 - ``load_meshes(files)``: meshes from such files, as local copies with empty slots (WOR-4064).
@@ -22,12 +17,10 @@ from typing import Any
 
 import bpy
 
-from ..constants import PROP_IMAGE_STORED_VALUES
-from ..paint_table import table_uses_group
+from ..constants import PROP_IMAGE_STORED_VALUES, PROP_MIP_LEVEL
 from ..receiver_groups import is_receiver_group
-from .graph_emit_mip import PROP_MIP_LEVEL
 
-#: The palette tint of a decal. Its builder knows it by its name and nodes: it has no stamp.
+#: The palette tint of a decal. It has no stamp: only its name tells it.
 TINT_DECAL_ADAPTOR_GROUP = "SB_Tint_Decal_Adaptor"
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
 #: The suffix of a group, or of the image in ``SB Mip <image>``, ``StarBreaker POM [<image>] [REPEAT]`` and
@@ -39,21 +32,12 @@ def group_base_name(name: str) -> str:
     return _BLENDER_SUFFIX.sub("", name)
 
 
-def tree_to_rebuild(tree: Any) -> Any:
-    """``tree``, or ``None`` when a table material uses it: it then has a name with a Blender suffix,
-    its content and users stay, and the caller makes a new group with the free name."""
-    if tree is None or not table_uses_group(tree):
-        return tree
-    tree.name = f"{group_base_name(tree.name)}.001"  # Blender takes the next free number
-    return None
-
-
 def merge_double_groups() -> int:
     """Move the users of each double of a stamped group to one group, and remove the double.
 
-    A double has the same name without the Blender suffix, the same stamp (the custom properties of
-    the builder) and reads the same images, objects and groups (``_image_key``). A group with no stamp is not
-    ours, and one of another version waits for its builder. Returns the number of removed groups."""
+    A double has the same name without the Blender suffix, the same stamp (its custom
+    properties) and reads the same images, objects and groups (``_image_key``). A group with no stamp is not
+    ours. Returns the number of removed groups."""
     doubles = _shared_groups({})[1]
     for tree, first in doubles:
         tree.user_remap(first)
@@ -66,7 +50,7 @@ def _shared_groups(signatures: dict[Any, Any]) -> tuple[dict[Any, Any], list[tup
     """The first local group of each signature, and each double with the group that it repeats."""
     kept: dict[Any, Any] = {}
     doubles = []
-    # The exact name before .001: it is the name that the builders look for.
+    # The exact name before .001.
     for tree in sorted((t for t in bpy.data.node_groups if t.library is None), key=lambda t: (len(t.name), t.name)):
         if _is_shared(tree):
             first = kept.setdefault(_signature(tree, signatures), tree)

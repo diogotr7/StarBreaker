@@ -1,10 +1,10 @@
 //! `Scene.ray_cast` of Blender: the first object on a ray through a scene, [`ray_cast`].
 //!
-//! The add-on asks it which meshes lie around the origin of a lamp. The port follows
-//! `raycastMesh` and `iter_snap_objects` of Blender 5.1 (`transform_snap_object*.cc`): each object is
-//! tested in its own space, in the order of the view layer, and a later object wins only when its hit
-//! is not farther than the one before. Both sides of a face count, also for an object that the render
-//! or a shadow ray does not see.
+//! The exporter and the add-on (`lamp_blockers.py`) look with it for the meshes around the origin of
+//! a lamp. The port follows `raycastMesh` and `iter_snap_objects` of Blender 5.1
+//! (`transform_snap_object*.cc`): each object is tested in its own space, in the order of the view
+//! layer, and a later object wins only when its hit is not farther than the one before. Both sides of
+//! a face count, also for an object that the render or a shadow ray does not see.
 //!
 //! - [`RayMesh`]: the triangles of a mesh after its modifiers. Objects with one shape share it.
 //! - [`RayObject`]: such a mesh in the world. [`RayObject::is_near`] tells whether a ray that starts

@@ -122,7 +122,7 @@ fn a_surface_is_finished_and_one_with_no_key_stays_for_the_add_on() {
 
     assert_eq!(text_with(&bytes, "exporter:").as_deref(), Some("exporter:1"));
     let ready: Value = serde_json::from_str(&text_with(&bytes, "\"passes\"").unwrap()).unwrap();
-    assert_eq!(ready, json!({"passes": every_pass(), "schema": 1}));
+    assert_eq!(ready, json!({"material_version": 1, "passes": every_pass(), "schema": 1}));
     assert_eq!(
         text_with(&bytes, "\"translated\":").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {}, "missing_data_examples": {}, "translated": 1}"#)
@@ -162,7 +162,7 @@ fn the_materials_of_a_character_have_its_face_controls() {
     assert_eq!(marks, 1, "one Image Texture node reads the slot");
 }
 
-/// The add-on adds the materials that it builds to these counts (`with_exporter_report`).
+/// The add-on changes these counts at a paint change (`with_paint_counts`).
 #[test]
 fn the_package_root_counts_the_finished_materials() {
     let records = vec![record("leather", 1), record("steel", 2)];
@@ -267,12 +267,12 @@ fn a_record_with_missing_data_gets_the_shared_group_and_is_counted_apart() {
         text_with(&bytes, "\"translated\"").as_deref(),
         Some(r#"{"fallbacks": [], "missing_data": {"refused": 1}, "missing_data_examples": {"refused": "cloth: the package has no graph for this material"}, "translated": 0}"#)
     );
-    // With no cause the add-on finds one.
+    // With no cause the material is not finished.
     missing["missing_data"] = json!({});
     assert!(finished(&scene_blend(vec![missing], &[instance(vec![slot("cloth", 2)])])).is_empty());
 }
 
-/// What the add-on's template gives: the key, `surface_render_method`, `blend_method`.
+/// What the template gives: the key, `surface_render_method`, `blend_method`.
 #[test]
 fn a_material_has_the_blend_mode_of_its_template() {
     let blend_fields = |bytes: &[u8]| {
@@ -315,7 +315,7 @@ fn a_graph_without_parallax_in_the_record_is_not_a_reason() {
 }
 
 /// The place of a material in its mesh is a part of the slot name, so two meshes can name the
-/// slots of one record differently. The add-on makes one material of them.
+/// slots of one record differently. They share one material.
 #[test]
 fn slots_of_one_record_share_one_material() {
     let second = LinkedMeshInstance { name: "Second".into(), ..instance(vec![slot_at("leather", 1, 5)]) };
@@ -333,7 +333,7 @@ fn a_slot_name_with_two_records_gets_both_materials() {
     assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:cloth"]]);
 }
 
-/// The first material of a record has the record's name and the next one the add-on's `#` name.
+/// The first material of a record has the record's name and the next one a `#` name.
 #[test]
 fn objects_with_different_palettes_get_different_materials() {
     let records = || vec![record("leather", 1)];
@@ -356,8 +356,8 @@ fn objects_with_different_palettes_get_different_materials() {
     assert_eq!(slot_materials(&bytes), [["seat:leather"], ["seat:leather"], [&*second]]);
 }
 
-/// The add-on names the palette of an object when it builds its slots. It skips a mesh with none, which then
-/// has only what `scene.json` names, also when the package has no such palette (WOR-4164).
+/// An object gets the name of its palette with its slots. A mesh with no slot has only what `scene.json` names,
+/// also when the package has no such palette (WOR-4164).
 #[test]
 fn an_object_with_no_slot_wears_only_the_palette_of_its_own() {
     let object = |name: &str, slots: Vec<BlendMaterialSlot>, palette: Option<&str>| {
@@ -377,7 +377,7 @@ fn an_object_with_no_slot_wears_only_the_palette_of_its_own() {
     assert_eq!(palettes, [neutral.clone(), neutral, None, unknown]);
 }
 
-/// The add-on reads the picture from `|ui:` in the identity, and the slots of one picture share a material.
+/// The identity has the picture after `|ui:`, and the slots of one picture share a material.
 #[test]
 fn a_screen_shows_the_ui_of_its_object() {
     let picture = |name: &str| format!("Data/UI/{name}.png");
@@ -441,7 +441,7 @@ fn a_ui_object_with_missing_data_has_a_material_of_its_own() {
     let report = r#"{"fallbacks": [], "missing_data": {"runtime_value": 1}, "missing_data_examples": {"runtime_value": "leather: no glow"}, "translated": 1}"#;
     assert_eq!(text_with(&bytes, "\"translated\"").as_deref(), Some(report));
 
-    // The add-on finds the UI for an object whose mesh another one shows a UI on.
+    // The UI is not known for an object whose mesh another one shows a UI on.
     let same_mesh = LinkedMeshInstance { name: "Second".into(), ui_bindings: Vec::new(), ..with_ui.clone() };
     let bytes = scene_blend(vec![no_glow], &[with_ui, same_mesh]);
     assert_eq!(finished(&bytes), ["seat:leather"]);
@@ -512,7 +512,7 @@ fn a_palette_input_gets_the_colours_of_the_palette() {
     assert!(finished(&write_scene(&package_files(&palette_graph(), vec![record("leather", 1)]), &[slots()], None)).is_empty(), "neutral has no colour");
 }
 
-/// The add-on names the group after the folder of the package only (`PackageBundle.package_name`).
+/// The name of the group has the folder of the package only (`PackageBundle.package_name`).
 #[test]
 fn a_package_in_a_subfolder_has_the_palette_group_of_the_add_on() {
     let mut files = package_files(&palette_graph(), vec![record("leather", 1)]);

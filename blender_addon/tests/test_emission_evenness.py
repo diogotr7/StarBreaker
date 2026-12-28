@@ -59,15 +59,15 @@ def quad(material: object, u0: float, u1: float, size: float = 1.0) -> types.Sim
         loops=Items(4), calc_loop_triangles=lambda: None,
         uv_layers=[types.SimpleNamespace(active_render=True, uv=Items(4, vector=uv))],
         loop_triangles=Items(2, loops=np.array([0, 1, 2, 0, 2, 3]), material_index=np.zeros(2, int), area=np.full(2, size / 2)))
-    return types.SimpleNamespace(type="MESH", data=mesh, material_slots=[types.SimpleNamespace(material=material)])
+    return types.SimpleNamespace(type="MESH", data=mesh, material_slots=[types.SimpleNamespace(material=material)], get={}.get)
 
 
 class EmissionEvennessTests(unittest.TestCase):
     def setUp(self) -> None:
         fake_nodes.install(self)
-        from starbreaker_addon.runtime.importer.emission_gate import emission_gate, sync_emission_sampling
+        from starbreaker_addon.runtime.importer.emission_gate import sync_emission_sampling
 
-        self.gate, self.sync = emission_gate, sync_emission_sampling
+        self.sync = sync_emission_sampling
         # The left tenth of the texture is lit, the rest is dark: a lamp sheet.
         texels = np.zeros((4, 100, 4))
         texels[:, :10], texels[..., 3] = 1.0, 1.0
@@ -80,7 +80,7 @@ class EmissionEvennessTests(unittest.TestCase):
         gated, texture = nodes.new("ShaderNodeVectorMath"), nodes.new("ShaderNodeTexImage")
         gated.operation, gated.label, texture.image = "SCALE", "Emission Gated", image(texels)
         links.new(texture.outputs[socket], gated.inputs[0])
-        links.new(self.gate(nodes, links), gated.inputs[3])
+        links.new(fake_nodes.emission_gate(nodes, links), gated.inputs[3])
         return material
 
     def sampling(self, material: object, *objects: object, game_match: bool = False) -> str:

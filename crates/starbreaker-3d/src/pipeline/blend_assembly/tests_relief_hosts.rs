@@ -65,7 +65,7 @@ fn a_relief_over_no_solid_surface_keeps_its_multiply() {
         ("shader_family", json!("GlassPBR")),
         ("shader_family", json!("NoDraw")),
         ("shader_family", json!("Illum")), // with no `Opacity` it blends
-        ("shader_graph", Value::Null),     // the add-on builds the host and then binds the decal
+        ("shader_graph", Value::Null),     // the host is not finished
     ] {
         assert_eq!(slots(hull_record(std::slice::from_ref(&change)), relief())[1..], ["seat:relief", "seat:relief"], "{change:?}");
     }

@@ -1,4 +1,4 @@
-"""Glow, wear and old groups in the projected decals that share the nodes of their material (WOR-4034).
+"""Glow and wear in the projected decals that share the nodes of their material (WOR-4034).
 
 Runs ``shared_receiver_blender_probe.py``, a unittest of its own, in headless Blender (skipped when
 Blender is not installed; ``BLENDER_BIN`` names the program). A snap Blender has its own ``/tmp``:
@@ -33,7 +33,7 @@ class SharedReceiverBlenderTests(unittest.TestCase):
             self.assertTrue(result.is_file(), run.stdout[-3000:] + run.stderr[-3000:])
             report = json.loads(result.read_text(encoding="utf-8"))
             self.assertTrue(report["good"], run.stderr[-6000:])
-            self.assertEqual(report["run"], 12)
+            self.assertEqual(report["run"], 8)
 
 
 if __name__ == "__main__":

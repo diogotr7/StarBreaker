@@ -4,11 +4,11 @@
 //! of a copy needs the faces of all the decal meshes (`glow_sampling.rs`). They go directly into the file, because a
 //! large room has gigabytes of them (WOR-4062).
 //!
-//! The file then shows what the add-on's `importer/projected_decals.py` shows, for every paint of the ship, but
-//! without what no picture shows: faces under a higher solid decal, a decal object with no face left, and mesh
-//! layers that no material reads (`projected_decals.rs`, WOR-4056). It has one object for each projector on each
-//! object ([`DecalObject`]), one mesh for each different result, and rows in the paint table for what changes with
-//! the paint (`paint_table/decals.rs`). An object that the paint of the export does not have is hidden.
+//! The file then holds, for every paint of the ship: one object for each projector on each object
+//! ([`DecalObject`]), one mesh for each different result, and rows in the paint table for what changes with the
+//! paint (`paint_table/decals.rs`). An object that the paint of the export does not have is hidden. The file
+//! leaves out what no picture shows: faces under a higher solid decal, a decal object with no face left, and
+//! mesh layers that no material reads (`projected_decals.rs`, WOR-4056).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -135,7 +135,7 @@ impl Maker<'_> {
     }
 
     /// The material `receiver` with the group of the projector in front of its lighting. The exporter's mark
-    /// is not on it, as on each copy of the add-on.
+    /// is not on it, as on each copy.
     fn decal_material(&mut self, receiver: &str, projector: usize) -> SceneMaterial {
         let chain = self.chain(projector);
         let (source, key) = (&self.materials.materials[receiver], &self.projectors[projector].key);

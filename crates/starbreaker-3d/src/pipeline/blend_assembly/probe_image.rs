@@ -1,8 +1,8 @@
 //! The equirectangular image of a probe cube: [`Cube::read`] and [`Cube::equirect`], the port of
 //! `cube_to_equirect` in the add-on's `env_probe_utils.py`, which has the reasons.
 //!
-//! The image has half floats, as the cube of the export, and ZIP blocks. Blender packs the add-on's
-//! own image with 32-bit floats and no compression, which is four times the size.
+//! The image has half floats, as the cube of the export, and ZIP blocks. An image that Blender
+//! packs has 32-bit floats and no compression, which is four times the size.
 
 use std::f64::consts::PI;
 use std::io::Cursor;

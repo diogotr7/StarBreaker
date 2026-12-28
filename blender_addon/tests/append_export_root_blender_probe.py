@@ -3,7 +3,7 @@
 ``blender -b --factory-startup --python-exit-code 1 --python append_export_root_blender_probe.py -- <folder>``
 
 Two exports of one package, with the empty export root and the relative scene path that the exporter writes, are appended
-each way that Blender has, and refreshed. ``<folder>/result.json`` gets what was found. Nothing is rendered. All data is synthetic.
+each way that Blender has, and completed. One pass is open, so that it reads the files of the export. ``<folder>/result.json`` gets what was found. Nothing is rendered. All data is synthetic.
 """
 from __future__ import annotations
 
@@ -15,22 +15,20 @@ import bpy
 
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
-import material_handoff_blender_probe as handoff  # noqa: E402
+import probe_package  # noqa: E402
 import starbreaker_addon  # noqa: E402
-from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import package_ops  # noqa: E402
 from starbreaker_addon.runtime.constants import PROP_EXPORT_ROOT, PROP_SCENE_PATH  # noqa: E402
-from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime.package_passes import complete_package  # noqa: E402
 
 SHIP = "Ship"
 
 
 def export(root: Path) -> str:
     """The scene.blend of an export, as the exporter leaves it: it records no export root."""
-    scene_path = handoff.fixture(root)
-    bpy.ops.wm.read_homefile(app_template="", use_empty=True)
-    PackageImporter(bpy.context, PackageBundle.load(scene_path)).import_scene()
-    package_root = handoff.package()[0]
+    scene_path = probe_package.export(root)
+    package_root = probe_package.ship(scene_path)[0]
+    package_root[probe_package.READY] = probe_package.ready_mark(("fog_volumes",))
     ship = bpy.data.collections.new(SHIP)
     bpy.context.scene.collection.children.link(ship)
     for obj in (package_root, *package_root.children_recursive):
@@ -59,7 +57,7 @@ def by_script(blend: str) -> None:
 
 
 def ships(way, blends: list[str], opened: str | None = None) -> list[dict]:
-    """Append each file, and refresh the ships that this brought in."""
+    """Append each file, and complete the ships that this brought in."""
     if opened:
         bpy.ops.wm.open_mainfile(filepath=opened)
     else:
@@ -71,7 +69,7 @@ def ships(way, blends: list[str], opened: str | None = None) -> list[dict]:
         root = next(obj for obj in set(bpy.data.objects) - before if obj.get("starbreaker_package_root"))
         try:
             found = package_ops.resolve_package_scene_path(root)
-            package_ops.refresh_materials_for_package_root(bpy.context, root)
+            assert "fog_volumes" in complete_package(bpy.context, root, appended=True)
             rows.append({"export": found.parents[2].name, "meshes": sum(obj.type == "MESH" for obj in root.children_recursive)})
         except RuntimeError as error:
             rows.append({"error": str(error)})

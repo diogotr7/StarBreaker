@@ -8,8 +8,8 @@
 //! has room for one more ([`grant`]).
 //!
 //! The rays see the objects as the add-on has them at the end of a load, so also the decal meshes. An
-//! error is the reason why the add-on must do the pass: a lamp is near an object whose shape or material
-//! only Blender or the add-on makes.
+//! error is the reason why the add-on must do the pass: a lamp is near an object whose shape only
+//! Blender knows, or whose material is not finished.
 //!
 //! A paint changes what a ray meets when it gives an object another mesh, other faces that are not drawn or move, or
 //! another decal. So the pass finds the blockers in each paint. Paints with the same objects near the lamps share the
@@ -228,7 +228,7 @@ impl Exclusions {
     /// The collections in each paint, or only in the first one when the add-on must do the pass in another.
     ///
     /// `paints`: the materials of each paint, first the one of the export. `scene`: what the relief pass over other objects
-    /// and the projected decals gave in a paint; `None`: the add-on does one of them. `anchor` gives the address of the
+    /// and the projected decals gave in a paint; `None`: one of them is not finished. `anchor` gives the address of the
     /// empty of an interior by its name.
     pub(super) fn find<'a>(
         materials: &SceneMaterials, paints: &[&PaintedSlots], scene: impl Fn(usize) -> Option<Scene<'a>>, manifest: &serde_json::Value, finished: &Finished,
@@ -245,7 +245,7 @@ impl Exclusions {
         if numbers.is_empty() {
             return Ok(vec![Self::default(); paints.len()]);
         }
-        let exported = scene(0).ok_or("the add-on makes meshes that a lamp can be in")?;
+        let exported = scene(0).ok_or("meshes that a lamp can be in are not finished")?;
         let mut file = exported.blocks.file.clone();
         file.extend_from_slice(finished.added_blocks);
         for &number in &numbers {

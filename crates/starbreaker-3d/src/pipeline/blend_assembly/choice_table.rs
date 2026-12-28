@@ -7,7 +7,7 @@
 //! Table") has the format.
 //!
 //! The option of the export has a row as the others: the way back is a choice too. An option with a
-//! slot that the exporter cannot finish has no row, and the add-on builds it.
+//! slot that the exporter cannot finish has no row, and the add-on cannot change to it.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -94,7 +94,7 @@ impl ChoiceTable {
             names.collect::<Option<Vec<_>>>().filter(|meshes| !meshes.is_empty())
         };
         let Some(objects) = choice.linked.iter().map(|(object, _)| Some((*object, of_object(object)?))).collect::<Option<Vec<_>>>() else {
-            log::info!("[blend] the add-on builds the linked materials of choice {} {}", choice.slot, choice.option);
+            log::warn!("[blend] the linked materials of choice {} {} are not finished", choice.slot, choice.option);
             return;
         };
         for (object, meshes) in objects {
@@ -135,7 +135,7 @@ impl ChoiceTable {
     }
 }
 
-/// The objects of the scene with this option chosen. A linked object keeps its palette, as in the add-on.
+/// The objects of the scene with this option chosen. A linked object keeps its palette.
 fn wear(choice: &Choice, instances: &[LinkedMeshInstance]) -> Vec<LinkedMeshInstance> {
     let mut worn = instances.to_vec();
     for (object, from) in &choice.linked {

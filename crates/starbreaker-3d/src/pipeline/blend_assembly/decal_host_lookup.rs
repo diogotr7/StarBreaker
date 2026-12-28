@@ -39,10 +39,9 @@ fn first_front(
 }
 
 /// The host surface that shows at `point`, and how far below the point it is
-/// (negative: above). The top one that the decal offset draws the decal over (the
-/// add-on's WOR-3163, WOR-3239): an opaque copy of a surface under that one hides
-/// it (WOR-3636). Else the first one down `normal`; with nothing below, the first
-/// one above.
+/// (negative: above). The top one that the decal offset draws the decal over (WOR-3163, WOR-3239):
+/// an opaque copy of a surface under that one hides it (WOR-3636). Else the first one down
+/// `normal`; with nothing below, the first one above.
 ///
 /// "Draws over it" uses the largest lift ([`LARGE_HULL_DECAL_LIFT`], WOR-3532):
 /// scene objects with other lifts share the mesh file. Where an object has a
@@ -66,11 +65,10 @@ fn nearest_surface(tree: &TriangleTree, triangles: &[[Vec3; 3]], point: Vec3, no
         .or(below)
 }
 
-/// The host triangle of a decal face (the add-on's `_first_host`, WOR-2488):
-/// the surface at `centre` (see [`surface_at`]), no further than `reach` (the
-/// face's own size, as the border cut). A face that no ray meets takes the
-/// triangle nearest `centre`, no further than `reach` either: a farther one is
-/// another part of the ship (WOR-3172).
+/// The host triangle of a decal face (WOR-2488): the surface at `centre` (see [`surface_at`]), no
+/// further than `reach` (the face's own size, as the border cut). A face that no ray meets takes
+/// the triangle nearest `centre`, no further than `reach` either: a farther one is another part of
+/// the ship (WOR-3172).
 ///
 /// That surface can be a narrow part that crosses the face over the one the decal
 /// was made for ([`nearest_surface`]). It is the host only when its `material` is

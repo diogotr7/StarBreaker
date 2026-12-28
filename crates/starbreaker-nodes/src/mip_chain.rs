@@ -1,7 +1,8 @@
-//! The mip levels of an image as PNG files: the port of `runtime/mip_chain.py`, which has the reasons.
+//! The mip levels of an image as PNG files: the port of `runtime/mip_chain.py` at the tag
+//! `last-material-builder`, which has the reasons.
 //!
-//! [`mip_pngs`] must give the bytes that the add-on gives: the same material is then the same
-//! file, whichever side made it. `tests/fixtures/mips.json` holds the add-on's.
+//! [`mip_pngs`] must give the bytes of that file, which are in `tests/fixtures/mips.json`: the same
+//! image is then the same file.
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
@@ -119,7 +120,8 @@ fn adler32(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
 
-    /// `blender_addon/tests/test_graph_plan_parity.py` writes the file.
+    /// `blender_addon/tests/test_graph_plan_parity.py` at the tag `last-material-builder` wrote the
+    /// file.
     #[test]
     fn the_files_are_the_ones_of_the_add_on() {
         let bytes = |text: &str| -> Vec<u8> {

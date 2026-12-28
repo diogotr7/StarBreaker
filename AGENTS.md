@@ -28,19 +28,16 @@ applies:
   `tests/data/*.txt` come from the `*_fixture.py` beside them.
   World matrices of the objects of a `scene.blend`, also bit for bit: `src/scene_matrices.rs`
   (arithmetic: `src/blender_matrix.rs`; ships only, a character is an error).
-  The hosts and cuts of relief decals over another object, a port of the add-on's
-  `relief_pom_host_foreign*.py`: `src/relief_hosts.rs` (plain data of one paint in, new meshes and
+  The hosts and cuts of relief decals over another object: `src/relief_hosts.rs` (plain data of one paint in, new meshes and
   slots out). `starbreaker-3d` makes the input (`pipeline/blend_assembly/foreign_hosts.rs`,
   `relief_facts.rs`) and writes the answer to `scene.blend` (`foreign_meshes.rs`), for every
-  paint; the add-on does the pass only when the user edited such a mesh, or when it builds a relief
-  decal or its host itself. Change both sides together and record `tests/data/relief_hosts.*`
-  again with `relief_hosts_fixture.py`.
-  The meshes of projected decals, a port of the add-on's `projected_decal_meshes.py`:
+  paint. The meshes of projected decals:
   `src/projected_decals.rs` (a projector's box and the evaluated object in, a cut mesh out; it models the
-  add-on's NoDraw and glass modifiers, and an armature at rest: `rest_pose.rs`). `starbreaker-3d` finds the objects and writes them
+  NoDraw and glass modifiers, and an armature at rest: `rest_pose.rs`). `starbreaker-3d` finds the objects and writes them
   (`pipeline/blend_assembly/projected_decals.rs`, `decal_receiver.rs`, `projected_decal_objects.rs`,
-  `projected_decal_material.rs`). Change both sides together and record `tests/data/projected_decals.txt`
-  again with `projected_decals_fixture.py`.
+  `projected_decal_material.rs`).
+  Both were ports of add-on code that is gone (WOR-3924): their fixtures `tests/data/relief_hosts.*` and
+  `projected_decals.txt` were recorded with the add-on of the tag `last-material-builder` (`*_fixture.py` beside them).
   The lamps in the Realistic mode, a port of the Realistic part of the add-on's `area_lights.py` and
   `lamp_blockers.py`: `starbreaker-3d` `pipeline/blend_assembly/lamp_state.rs`, `lamp_blockers.rs`, with the
   rays of `src/scene_rays.rs` (`Scene.ray_cast`), for every paint (`paint_table/lamps.rs`, add-on `paint_lamps.py`). Change both sides together.
@@ -48,13 +45,12 @@ applies:
   The compression of the files (zstd frames of 1 MiB and a seek table): `src/compression.rs`.
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
   Blender with `tests/data/paint_registry_roundtrip.py`.
-- `crates/starbreaker-nodes/` — writes the Blender node tree of a translated material as the add-on's
-  builder makes it (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
+- `crates/starbreaker-nodes/` — makes every Blender material; the add-on makes none (WOR-3924). The node tree of a translated material (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
   what it cannot write yet), of the relief decals (`relief.rs`), of the projected decals
   (`projector.rs`), of the families with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar
   holograms (`fog.rs`, `card.rs`, `mesh_object.rs`), and the modifiers for NoDraw faces and glass panes (`face_modifiers.rs`). `starbreaker-3d` puts them into `scene.blend`
-  (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`, `face_modifiers.rs`). `data/` is written by
-  `blender_addon/scripts/dump_node_data.py` with Blender 5.1: never edit it by hand.
+  (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`, `face_modifiers.rs`). `data/` was recorded
+  in Blender 5.1 with the add-on of the tag `last-material-builder`: never edit it by hand, see its `README.md`.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).
 - `crates/starbreaker-shadergraph/` — shader graph contract (serde types,

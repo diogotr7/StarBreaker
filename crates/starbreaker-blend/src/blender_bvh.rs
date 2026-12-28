@@ -1,9 +1,10 @@
 //! Ray casts, nearest points and overlaps against triangles, bit for bit as Blender's
 //! `mathutils.bvhtree.BVHTree` made by `FromPolygons` with `epsilon=0` (Blender 5.1 and 5.3).
 //!
-//! The add-on finds the host of a decal with such a tree. Many hosts have coincident triangles, and
-//! then the host is the one that Blender's tree meets first. So the tree layout, the order of the
-//! walk and every rounding are the same here, not only the geometry.
+//! The pass for relief decals over another object finds the host of a decal with such a tree. Many
+//! hosts have coincident triangles, and then the host is the one that Blender's tree meets first.
+//! So the tree layout, the order of the walk and every rounding are the same here, not only the
+//! geometry.
 //!
 //! - [`BlenderBvh::from_triangles`]: `FromPolygons(points, triangles, all_triangles=True)`.
 //! - [`BlenderBvh::from_polygons`]: `FromPolygons(points, polygons)`; the tessellator is a parameter.

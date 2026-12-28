@@ -81,10 +81,10 @@ Decide which the request is before touching anything.
 
 **Mode A — scene main palette (generalised).** Change the dominant palette for a
 whole imported scene.
-- Blender (post-import, fastest): select the package, run the **`Apply Palette`**
-  operator (`starbreaker.apply_palette`, an EnumProperty over `palettes.json`
-  ids) — or `Apply Paint` / `Apply Livery`. MCP/headless:
-  `apply_palette_to_selected_package(context, palette_id)`.
+- A paint of the ship: select the package in Blender and run **`Apply Paint`**
+  (`starbreaker.apply_paint`). The finished materials of every paint are in `scene.blend`.
+- Any other palette needs a new export: the add-on makes no material and has no palette
+  switch (WOR-3924).
 - Exporter (when the WRONG palette is dominant at export): fix the default /
   dominant-palette resolution so the export emits the right `palette_id` as the
   scene default.
@@ -111,9 +111,8 @@ whole imported scene.
 4. **Re-export.** Ships: `entity export <name> <root> --kind decomposed --lod 0
    --mip 0`. Socpaks: `socpak export <name> <root> --kind decomposed --lod 0
    --mip 0`. (`SC_DATA_P4K` auto-detected; debug binary is fine.)
-5. **Re-import + verify (the trap that masks everything).** ALWAYS do a FRESH
-   Blender import (`read_homefile`, then the import operator) — a stale scene
-   shows the OLD palette. Then verify colours: parse `palettes.json` +
+5. **Re-import + verify (the trap that masks everything).** ALWAYS open the NEW
+   `scene.blend` (`read_homefile`, then `open_mainfile`) — a stale scene shows the OLD palette. Then verify colours: parse `palettes.json` +
    per-object `palette_id`, and look at the objects (Blender MCP screenshot /
    the viewport). Confirm the expected palette role colours + decal.
 6. **Closing re-check, then the retrospective (§6).**
@@ -137,9 +136,8 @@ uv run python scripts/tint_audit.py <export_root_or_package_dir>
 
 Blender (deploy addon first if it changed): `rsync -a --delete
 blender_addon/starbreaker_addon/ "$HOME/.config/blender/5.1/scripts/addons/starbreaker_addon/"`,
-then in Blender `bpy.ops.wm.open_mainfile(filepath=".../scene.blend")` (the
-load-post handler rebuilds the package materials) →
-`bpy.ops.starbreaker.apply_palette(palette_id="...")` for Mode A.
+then in Blender `bpy.ops.wm.open_mainfile(filepath=".../scene.blend")` →
+for a paint in Mode A, `bpy.ops.starbreaker.apply_paint(...)`.
 
 ## §7 Acceptance (bootstrap test)
 

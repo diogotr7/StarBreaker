@@ -1,7 +1,6 @@
 //! The decal host split (`docs/decomposed-export-contract.md`, "Decal host
 //! split", WOR-2500): a relief-only POM decal face shades as the host
-//! surface under it, so the exporter does the add-on's old per-mesh work in
-//! the mesh asset and the add-on no longer copies whole linked meshes.
+//! surface under it, so the exporter cuts and binds the faces in the mesh asset.
 //!
 //! - [`submaterial_role`]: a submaterial is a host, a POM decal or neither. An
 //!   opaque Illum surface is a host too (WOR-3172).
@@ -11,19 +10,15 @@
 //!   node (`decal_paint`), or a part whose copy of a light would not look like it
 //!   (`decal_host_light`), keeps its slot (WOR-3172, WOR-3323, WOR-3597, WOR-3643). The faces were first cut along
 //!   the host borders (`decal_host_split`), so each part lies over one host
-//!   material. A part is the triangles the cut wrote for one polygon (its
-//!   `parts` id, WOR-2531); as in the add-on, it looks up from the centre of
-//!   its largest triangle with the part's size as reach, so a sliver triangle
-//!   of a part binds with the part and not on its own. Without part ids each
-//!   triangle is its own part. The writers call it on each object they write
-//!   (one NMC node, or a whole flat mesh), so every host it sees shares the
-//!   decal's space (WOR-2550). A bound face
-//!   moves to an extra material slot for its (decal slot, host slot) pair, and the host's UV sets and
-//!   vertex colour at its corners go to the `starbreaker_decal_host_*` corner
-//!   layers. Each corner's game tangent goes to the `starbreaker_decal_tangent`
-//!   layer (WOR-2618; the cut blends it at the vertices it adds). Weights are plane-barycentric (they extrapolate past the host
-//!   triangle, as `runtime/relief_pom_host.py` in the add-on does); colour is
-//!   interpolated in linear space, alpha as stored.
+//!   material. A part is the triangles the cut wrote for one polygon (its `parts` id, WOR-2531); it looks up from the
+//!   centre of its largest triangle with the part's size as reach, so a sliver triangle of a part binds with the part
+//!   and not on its own. Without part ids each triangle is its own part. The writers call it on each object they write
+//!   (one NMC node, or a whole flat mesh), so every host it sees shares the decal's space (WOR-2550). A bound face
+//!   moves to an extra material slot for its (decal slot, host slot) pair, and the host's UV sets and vertex colour at
+//!   its corners go to the `starbreaker_decal_host_*` corner layers. Each corner's game tangent goes to the
+//!   `starbreaker_decal_tangent` layer (WOR-2618; the cut blends it at the vertices it adds). Weights are
+//!   plane-barycentric (they extrapolate past the host triangle); colour is interpolated in linear space, alpha as
+//!   stored.
 //! - [`DecalHostLayers`]: the split on the faces the writers write (each part
 //!   one polygon, `polygons`, WOR-2582) in the writers' block pattern
 //!   (allocate, attribute entries, blocks), like `mesh_steps::MeshStepLayers`, plus the
@@ -92,9 +87,8 @@ pub(crate) const HOST_UV2_LAYER: &str = "starbreaker_decal_host_uv2";
 pub(crate) const HOST_COLOR_LAYER: &str = "starbreaker_decal_host_color";
 /// The game's vertex tangent at each corner (CORNER / FLOAT_COLOR: object-space
 /// axis in xyz, bitangent sign in w), on every mesh with a POM decal face and
-/// game tangents (WOR-2618). The add-on builds the decal tangent frame from it:
-/// a POM decal's UVs can have zero area on a face, where MikkTSpace on the UV
-/// set is undefined.
+/// game tangents (WOR-2618). The material makes the decal tangent frame from it: a POM decal's UVs
+/// can have zero area on a face, where MikkTSpace on the UV set is undefined.
 pub(crate) const DECAL_TANGENT_LAYER: &str = "starbreaker_decal_tangent";
 
 /// What a material slot is to the split.
@@ -111,14 +105,12 @@ pub(crate) enum SlotRole {
 }
 
 /// The role of a submaterial. A MeshDecal with POM is a POM decal, and so is
-/// an Illum with both the DECAL and POM tokens (the add-on binds that too). An
-/// Illum relief decal needs no parallax: its shape can be in the normal map
-/// alone, so only a copy of its host can show it (WOR-3538).
-/// The other decal families and the forward-drawn families (the add-on's
-/// `FORWARD_TRANSPARENT_FAMILIES`) are neither, and so is an Illum that blends
-/// with what is behind it (a decal, a glow card, an opacity below 1); an opaque
-/// Illum writes the G-buffer (WOR-3172). A NoDraw surface is never drawn, so a
-/// decal bound to it would vanish (WOR-3239). Every other family is a host.
+/// an Illum with both the DECAL and POM tokens. An Illum relief decal needs no parallax: its shape
+/// can be in the normal map alone, so only a copy of its host can show it (WOR-3538). The other
+/// decal families and the forward-drawn families are neither, and so is an Illum that blends with
+/// what is behind it (a decal, a glow card, an opacity below 1); an opaque Illum writes the
+/// G-buffer (WOR-3172). A NoDraw surface is never drawn, so a decal bound to it would vanish
+/// (WOR-3239). Every other family is a host.
 pub(crate) fn submaterial_role(sub: &SubMaterial) -> SlotRole {
     let mask = sub.decoded_string_gen_mask();
     match sub.shader_family() {
@@ -234,7 +226,8 @@ pub(crate) struct SplitPlan {
 }
 
 /// Plane-barycentric weights of `p` in the plane of `a b c`, or `None` for a
-/// degenerate triangle (`plane_barycentric` in the add-on's `relief_pom_host.py`).
+/// degenerate triangle (ported from the add-on's `relief_pom_host.py` at the tag
+/// `last-material-builder`).
 pub(crate) fn plane_barycentric(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<[f64; 3]> {
     let sub = |x: [f64; 3], y: [f64; 3]| [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
     let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
@@ -349,8 +342,8 @@ pub(super) fn plan_node_split(
         if faces.iter().any(|&face| over_paint[face]) {
             continue;
         }
-        // The add-on's lookup point: the centre of the part's largest triangle;
-        // its reach: the part's size (its corners' largest distance from the first).
+        // The lookup point: the centre of the part's largest triangle; its reach: the part's size
+        // (its corners' largest distance from the first).
         let area = |face: usize| {
             let [a, b, c] = corners(face).map(position);
             length(cross(sub(b, a), sub(c, a)))

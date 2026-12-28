@@ -31,7 +31,7 @@ use crate::decomposed::sanitize_identifier;
 use crate::error::Error;
 use crate::pipeline::{ExportedFile, ExportedFileKind};
 
-/// The version of the fields. An add-on that does not know it builds the materials itself.
+/// The version of the fields. An add-on that does not know it refuses the change of the outfit.
 const SCHEMA: u32 = 1;
 /// The field of the outfit, and of each part.
 pub(crate) const FINISHED: &str = "finished";
@@ -40,8 +40,8 @@ pub(crate) const MATERIALS_FILE: &str = "materials_file";
 
 /// Write the item files, and their fields into the outfit block of `scene.json`. Nothing when the
 /// package is no character, or when none of its materials is finished. `foreign`: the meshes that the relief
-/// decals over other objects changed, `None` when the add-on finds their hosts. `raised`: the raised sheets on these
-/// meshes, `None` when the add-on finds them.
+/// decals over other objects changed, `None` when that pass is not finished. `raised`: the raised sheets on these
+/// meshes, `None` when that pass is not finished.
 pub(super) fn write(
     package: &str, instances: &[LinkedMeshInstance], materials: &SceneMaterials, foreign: Option<&ForeignMeshes>, raised: Option<&RaisedSheets>,
     manifests: &mut [ExportedFile],
@@ -59,7 +59,7 @@ pub(super) fn write(
         parts.extend(part["object"].as_str().map(str::to_string));
         Ok(())
     })?;
-    // An object of no part has no file for its new mesh, so the add-on must then do the pass.
+    // An object of no part has no file for its new mesh, so the pass is then not finished.
     let foreign = foreign.filter(|foreign| foreign.objects.iter().all(|object| parts.contains(&instances[object.instance].entity_name)));
     // The sheets are on the meshes of that pass.
     let raised = raised.filter(|_| foreign.is_some());
@@ -93,8 +93,8 @@ fn outfit_fields(materials: &SceneMaterials, passes: impl Iterator<Item = (&'sta
 /// The slots of the mesh objects of one part.
 #[derive(Default)]
 struct PartSlots<'a> {
-    /// The material of each slot, by the name that the object has in the mesh file. `None`: the
-    /// add-on builds it.
+    /// The material of each slot, by the name that the object has in the mesh file. `None`: it is
+    /// not finished.
     objects: Map<String, Value>,
     /// The names of the finished materials, in slot order, then those of the added slots.
     names: Vec<&'a str>,

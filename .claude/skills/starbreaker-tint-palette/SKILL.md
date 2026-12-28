@@ -23,8 +23,8 @@ re-imported scene.
 
 Two modes — decide which the request is FIRST (workflow §4):
 - **Mode A — scene main palette:** change the dominant palette for the whole
-  scene (Blender `Apply Palette`/`Apply Paint`/`Apply Livery`, or the export's
-  default-palette resolution).
+  scene (Blender `Apply Paint` for a paint of the ship, else the export's
+  default-palette resolution and a new export).
 - **Mode B — match specific objects:** get individual objects' palettes right
   (the per-object `tint_palette_index → palette_id` decode/resolve — an exporter
   fix, verified by parsing the indices).

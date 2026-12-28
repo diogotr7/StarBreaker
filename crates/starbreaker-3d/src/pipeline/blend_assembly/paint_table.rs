@@ -8,9 +8,9 @@
 //! each part that it changes. [`SceneMaterials::paint_all`] makes the materials with the code of the
 //! equipped paint. An object that no paint changes has no row.
 //!
-//! A slot that the exporter cannot finish has the number [`ADD_ON_BUILDS`] in each paint: the add-on
-//! builds it at a paint change, as it does when it opens the file. A slot with no material record in
-//! any paint has [`NO_RECORD`]: there is nothing to build.
+//! A slot that the exporter cannot finish has the number [`NOT_FINISHED`] in each paint: the add-on
+//! then refuses the change to that paint. A slot with no material record in any paint has
+//! [`NO_RECORD`]: there is nothing to build.
 //!
 //! [`PaintTable::add_hosts`] adds the meshes of the relief decals over other objects (`foreign_meshes.rs`)
 //! and a number for each slot that they add. [`PaintTable::add_sheets`] adds the copies in the raised sheets
@@ -41,8 +41,8 @@ mod lamps;
 pub(super) use decals::DecalRow;
 
 const SCHEMA: u32 = 2;
-/// The number of a slot that the add-on builds (`ADD_ON_BUILDS` in the add-on).
-const ADD_ON_BUILDS: i32 = -2;
+/// The number of a slot that the exporter could not finish (`NOT_FINISHED` in the add-on).
+const NOT_FINISHED: i32 = -2;
 /// The number of an empty slot, and of a slot that no paint changes (`EMPTY_SLOT`, `NO_RECORD`).
 const EMPTY_SLOT: i32 = -1;
 const NO_RECORD: i32 = -3;
@@ -213,16 +213,16 @@ impl PaintTable {
                 let number = |slot| match paint.names.get(&slot) {
                     Some(name) => table.registry.number(name),
                     None if plain.contains(&slot) => NO_RECORD,
-                    None => ADD_ON_BUILDS,
+                    None => NOT_FINISHED,
                 };
                 slots().map(number).collect::<Vec<_>>()
             };
             let rows: Vec<_> = painted.iter().map(row).collect();
-            unfinished += rows.iter().flatten().filter(|number| **number == ADD_ON_BUILDS).count();
+            unfinished += rows.iter().flatten().filter(|number| **number == NOT_FINISHED).count();
             table.rows.insert(index, rows);
         }
         if !table.rows.is_empty() {
-            // As the add-on's `PaintBuilder._ship_palette`.
+            // A paint with no palette in the package names none.
             let has_palette = package.scene.get("root_entity").and_then(|root| text(root.as_object()?, "palette_id")).is_some_and(|id| !id.is_empty());
             let palette = |look: &PaintLook| {
                 let own = look.palette.clone();
@@ -233,7 +233,7 @@ impl PaintTable {
             table.paints = names.zip(&painted).map(|((id, name, palette), slots)| Paint { id, name, palette, counts: materials.counts_of(slots) }).collect();
         }
         log::info!(
-            "[blend] {} paints change {} objects with {} materials; the add-on builds {unfinished} slots at a paint change",
+            "[blend] {} paints change {} objects with {} materials; {unfinished} slots are not finished",
             table.paints.len(), table.rows.len(), table.registry.names().len(),
         );
         let mut places = HashMap::new();

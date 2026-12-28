@@ -4,7 +4,7 @@
         --python paint_first_draw.py -- <scene.blend> <out.json> [<addon>]
 
 The viewport shows Material Preview. Each paint of the table is shown two times: the first time Blender compiles the shaders of that paint.
-``change``: the paint change alone, with no material builder. ``first``: change + the first draw. ``ready``: until no shader compiles.
+``change``: the paint change alone, with no closing pass. ``first``: change + the first draw. ``ready``: until no shader compiles.
 """
 
 from __future__ import annotations
@@ -41,13 +41,13 @@ def until_ready() -> None:
 def measure(scene: str, addon: str) -> dict:
     sys.path.insert(0, addon)
     import starbreaker_addon
-    from starbreaker_addon.runtime import package_ops, paint_table
+    from starbreaker_addon.runtime import package_ops, package_passes, paint_table
 
     starbreaker_addon.register()
     start = time.time()
     bpy.ops.wm.open_mainfile(filepath=scene, load_ui=False)
     root, = [obj for obj in bpy.data.objects if obj.get("starbreaker_package_root")]
-    package_ops.refresh_materials_for_package_root(bpy.context, root, only_unloaded=True)
+    package_passes.complete_package(bpy.context, root)
     report = {"blender": bpy.app.version_string, "load": round(time.time() - start, 2), "paints": []}
     window = bpy.context.window_manager.windows[0]
     area = max((a for a in window.screen.areas if a.type == "VIEW_3D"), key=lambda a: a.width * a.height)

@@ -1,13 +1,14 @@
 //! Which decals are relief-only, and the opacity of their graph (WOR-3465).
 //!
 //! A relief decal (vents, panel lines, rivets) has a light-grey relief sheet
-//! that the add-on multiplies over the surface below. The material parameter
-//! `DecalDiffuseOpacity` scales the opacity of the colour target alone; many
-//! hull relief decals have it at 0. The multiply needs the decal's own
-//! opacity, which the game writes to the normal target.
+//! that the material multiplies over the surface below. The material parameter
+//! `DecalDiffuseOpacity` scales the opacity of the colour target alone; many hull relief decals
+//! have it at 0. The multiply needs the decal's own opacity, which the game writes to the normal
+//! target.
 //!
-//! - [`is_relief_multiply`]: the decals that the add-on draws as a multiply
-//!   (the two rules of its `relief_pom_kind.py`), also for the decal host split.
+//! - [`is_relief_multiply`]: the decals that are drawn as a multiply (the two rules of the old
+//!   add-on's `relief_pom_kind.py`, at the tag `last-material-builder`), also for the decal host
+//!   split.
 //! - [`mesh_decal_is_relief`]: the `MeshDecal` rule, also for the sidecar's `decal.kind`.
 //! - [`draws_own_surface`]: a `MeshDecal` that the game does not blend, so no relief.
 //! - [`own_opacity`]: the `alpha` of the graph of such a decal.
@@ -17,12 +18,11 @@ use starbreaker_shadergraph::tidy::surface::Targets;
 
 use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
 
-/// `MtlFlags` bit of a relief decal (`MTL_FLAG_RELIEF_DECAL` in the add-on;
-/// evidence in `relief_pom_kind.py`, WOR-3166).
+/// `MtlFlags` bit of a relief decal (WOR-3166; the evidence is in the add-on's `relief_pom_kind.py`
+/// at the tag `last-material-builder`).
 const MTL_FLAG_RELIEF_DECAL: u64 = 0x2000_0000;
 
-/// True if the add-on draws `sub` as a multiply over the surface below: its
-/// `_relief_pom_multiplies_host`.
+/// True if `sub` is drawn as a multiply over the surface below.
 pub(crate) fn is_relief_multiply(sub: &SubMaterial) -> bool {
     match sub.shader_family() {
         ShaderFamily::Illum => has_relief_bit(sub) && illum_is_relief(sub),
@@ -35,10 +35,9 @@ fn has_relief_bit(sub: &SubMaterial) -> bool {
     sub.material_flags() & MTL_FLAG_RELIEF_DECAL != 0
 }
 
-/// True for a `MeshDecal` POM with no decal, stencil or tint signal: the
-/// add-on's `mesh_decal_pom_payload_is_control_only`. A tint mask in `TexSlot6`
-/// is no such signal with the relief bit (WOR-3325). One that [`draws_own_surface`]
-/// is a visible decal (WOR-3826).
+/// True for a `MeshDecal` POM with no decal, stencil or tint signal. A tint mask in `TexSlot6` is
+/// no such signal with the relief bit (WOR-3325). One that [`draws_own_surface`] is a visible decal
+/// (WOR-3826).
 pub(crate) fn mesh_decal_is_relief(sub: &SubMaterial) -> bool {
     let colour_slots: &[&str] = if has_relief_bit(sub) {
         &["TexSlot5", "TexSlot7", "TexSlot8"]
@@ -63,7 +62,7 @@ pub(crate) fn draws_own_surface(sub: &SubMaterial) -> bool {
         && sub.decoded_string_gen_mask().tokens.iter().any(|token| token.eq_ignore_ascii_case("DISABLE_ALPHA_BLEND"))
 }
 
-/// The add-on's `illum_pom_payload_is_relief_only`, without the flag bit.
+/// The rule for an `Illum` relief decal, without the flag bit.
 fn illum_is_relief(sub: &SubMaterial) -> bool {
     let mask = sub.decoded_string_gen_mask();
     let has = |name: &str| mask.tokens.iter().any(|token| token.eq_ignore_ascii_case(name));

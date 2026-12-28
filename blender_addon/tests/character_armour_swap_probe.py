@@ -47,9 +47,9 @@ def open_package(path: str):
     assert len(roots) == 1, roots
     root = roots[0]
     root["starbreaker_export_root"] = str(Path(path).parents[2])
-    from starbreaker_addon.runtime.package_ops import refresh_materials_for_package_root
+    from starbreaker_addon.runtime.package_passes import complete_package
 
-    refresh_materials_for_package_root(bpy.context, root)
+    complete_package(bpy.context, root)
     return root
 
 

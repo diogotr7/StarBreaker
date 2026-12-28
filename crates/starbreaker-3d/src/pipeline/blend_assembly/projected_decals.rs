@@ -1,5 +1,6 @@
 //! The projected decals of `scene.blend` in every paint: [`FoundDecals::find`], the port of the add-on's
-//! `importer/projected_decals.py`, which has the rules and their reasons.
+//! `importer/projected_decals.py` at the tag `last-material-builder`, which has the rules and their
+//! reasons.
 //!
 //! Each `interiors[].projectors[]` record of `scene.json` is a box that paints a decal on what is
 //! inside it. The box becomes an empty. Each object that it reaches gets a decal mesh: the faces in
@@ -8,9 +9,9 @@
 //! `starbreaker-nodes`, the decal is `projected_decal_material.rs`, and
 //! `projected_decal_objects.rs` writes the datablocks.
 //!
-//! The add-on reads each object after its modifiers, also those that it gives the object itself
-//! (`decal_receiver.rs`). An object in a box with a modifier that this module does not know is an error. So is a slot whose material the add-on
-//! makes. An error is the reason why the add-on must do the pass, and then the file has nothing of it.
+//! Each object is read after its modifiers, also those for the NoDraw faces and the glass panes (`decal_receiver.rs`).
+//! An object in a box with a modifier that this module does not know is an error. So is a slot whose material is not
+//! finished. An error is the reason why the pass stays open, and then the file has nothing of it.
 //!
 //! A decal mesh does not have what no picture shows: a face under a higher decal with a solid material, which has
 //! this decal in it too, and a mesh layer that no material of the mesh reads (WOR-4056).
@@ -197,8 +198,8 @@ impl<'a> Scene<'a> {
 }
 
 impl FoundDecals {
-    /// The decals in each of the `paints`, first the one of the export. Only that one when the add-on must do the
-    /// pass in another paint. `scene`: the scene in the paint with that number. `anchor` gives the address of the
+    /// The decals in each of the `paints`, first the one of the export. Only that one when the pass cannot be
+    /// done in another paint. `scene`: the scene in the paint with that number. `anchor` gives the address of the
     /// interior's empty by its name.
     pub(super) fn find<'a>(
         materials: &SceneMaterials, paints: &[&PaintedSlots], scene: impl Fn(usize) -> Scene<'a>, anchor: impl Fn(&str) -> Option<u64>,
@@ -212,7 +213,7 @@ impl FoundDecals {
                 Ok(decals) => found.push(decals),
                 Err(reason) if paint == 0 => return Err(reason),
                 Err(reason) => {
-                    log::info!("[blend] at a paint change the add-on makes the projected decals: {reason}");
+                    log::warn!("[blend] the projected decals are not finished in every paint: {reason}");
                     found.truncate(1);
                     break;
                 }
@@ -366,7 +367,7 @@ pub(super) fn slots_of(
         let is_unbound = slots.unbound.get(&place).is_some_and(|unbound| *unbound != Unbound::OtherObject);
         match slots.names.get(&place).filter(|name| materials.materials.contains_key(*name)) {
             Some(name) if !is_unbound => Ok(Some(name.clone())),
-            _ => Err(format!("the add-on makes the material of slot {}", placeholder.name)),
+            _ => Err(format!("the material of slot {} is not finished", placeholder.name)),
         }
     });
     own.chain(added.iter().map(|name| Ok(name.clone()))).collect()

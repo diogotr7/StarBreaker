@@ -29,8 +29,8 @@ fn sky(strength: Value) -> Value {
     json!({"kind": "skybox", "projection": "equirectangular", "environment": SKY, "strength": strength})
 }
 
-/// The marks of a file in which the add-on has no pass to do that the exporter can do, for a package with no
-/// mesh files: the add-on finds the hosts over other objects.
+/// The marks of all passes that the exporter can do for a package with no mesh files: the passes that read
+/// the meshes stay open.
 pub(super) fn every_pass() -> Value {
     json!({"area_lights": 1, "engine_glow": 1, "environment_probes": 1, "fog_volumes": 2, "game_match": 1, "holo_volumes": 1, "shared_glow": 1, "skin_media": 1, "transparent_depth": 1, "world": 1})
 }
@@ -214,8 +214,8 @@ fn a_relief_on_a_glow_has_the_sampling_of_its_own_faces() {
     }
 }
 
-/// The other paint has a glow of its own, which no slot shows. It is no mesh light, as after the pass of the add-on, which
-/// samples it again at a paint change. The lit glow of the export stays one.
+/// The other paint has a glow of its own, which no slot shows. It is no mesh light, until a paint change, when the
+/// add-on samples it again. The lit glow of the export stays one.
 #[test]
 fn a_glow_of_another_paint_that_no_slot_shows_is_no_mesh_light() {
     const PAINTED: &str = "Data/Objects/seat_red.materials.json";

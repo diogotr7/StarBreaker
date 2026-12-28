@@ -3,7 +3,7 @@
 use crate::relief_hosts::arithmetic::P3;
 
 /// The corners of the source face that a corner of the cut is made from, each with its weight, in
-/// the order in which the add-on adds them.
+/// the order in which they are added.
 pub(super) type Weights = Vec<(u32, f64)>;
 
 /// The part of a convex face inside the cube `[-1, 1]^3`: Sutherland-Hodgman, one plane after the

@@ -1,6 +1,5 @@
 //! Tests of the materials that are made by hand (`hand_made`): a sky, a water, a beam and a glow in
-//! `scene.blend`. The nodes are tested in `starbreaker-nodes`, and against the add-on's own by
-//! `blender_addon/scripts/ready_file_check.py`.
+//! `scene.blend`. The nodes are tested in `starbreaker-nodes`.
 
 use serde_json::{json, Value};
 use starbreaker_blend::reader::BlendFile;
@@ -25,7 +24,8 @@ fn scene(record: Value) -> Vec<u8> {
     scene_blend(vec![record], &[instance(vec![slot("wave", 1)])])
 }
 
-/// The result of the task (WOR-3855): no family that has no graph by design is left to the add-on.
+/// The result of the task (WOR-3855): each family that has no graph by design gets a finished
+/// material.
 #[test]
 fn each_excluded_family_is_finished_in_each_template() {
     let flags = |decal: bool, relief: bool| {
@@ -63,7 +63,7 @@ fn the_case_of_a_family_does_not_matter() {
     }
 }
 
-/// The add-on can find a file that the exporter cannot: the slot keeps its placeholder.
+/// When a file is not in the export, the slot keeps its placeholder.
 #[test]
 fn a_file_that_is_not_in_the_export_leaves_the_slot_to_the_add_on() {
     let missing = json!([{"slot": "TexSlot1", "role": "base_color", "export_path": "Data/None.png"}]);

@@ -31,7 +31,7 @@ def _load_terms():
 
 
 TERMS = _load_terms()
-LIGHT_POWER = _load("light_power_names", RUNTIME / "importer/light_power.py")
+LIGHT_TREES = Path(__file__).resolve().parents[2] / "crates/starbreaker-blend/src"
 
 
 class _Lamp(dict):
@@ -55,8 +55,10 @@ def _link(from_name):
 
 
 class LampGameTermTests(unittest.TestCase):
-    def test_node_names_match_the_builder(self):
-        self.assertEqual((TERMS.FADE_NODE, TERMS.CLIP_BOX_NODE), (LIGHT_POWER.FADE_NODE, LIGHT_POWER.CLIP_BOX_NODE))
+    def test_node_names_match_the_exporter(self):
+        for file, name in (("light_tree.rs", "FADE_NODE"), ("light_tree_clip.rs", "CLIP_BOX_NODE")):
+            source = (LIGHT_TREES / file).read_text(encoding="utf-8")
+            self.assertIn(f'const {name}: &str = "{getattr(TERMS, name)}";', source)
 
     def test_camera_fade_is_a_game_term(self):
         """WOR-1966: Realistic mutes the camera-distance fade like the radius fade."""

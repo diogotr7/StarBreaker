@@ -2,10 +2,9 @@
 //!
 //! - [`TriangleTree`]: a bounding-volume tree over triangles. [`TriangleTree::nearest`]
 //!   returns the triangle whose surface is closest to a point, as Blender's
-//!   `BVHTree.find_nearest` does for the add-on's host search.
-//!   [`TriangleTree::ray_hit`] returns the first triangle (and its distance) a ray meets within a
-//!   reach, either side facing (`BVHTree.ray_cast`), that a filter accepts.
-//!   [`TriangleTree::overlapping`] returns the triangles whose boxes meet a box.
+//!   `BVHTree.find_nearest` does. [`TriangleTree::ray_hit`] returns the first triangle (and its
+//!   distance) a ray meets within a reach, either side facing (`BVHTree.ray_cast`), that a filter
+//!   accepts. [`TriangleTree::overlapping`] returns the triangles whose boxes meet a box.
 //! - [`closest_point_on_triangle`]: the closest point of one triangle to a point.
 
 /// Triangles in one leaf at most.

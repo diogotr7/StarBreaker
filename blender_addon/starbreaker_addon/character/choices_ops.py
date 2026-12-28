@@ -14,7 +14,7 @@ from __future__ import annotations
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import choices, choices_scene, state
+from . import choices, choices_scene, operators, state
 from .choices import Slot
 
 PREFIX = "o:"  # enum identifiers: an option id may be "" (the "none" option)
@@ -73,6 +73,10 @@ class STARBREAKER_OT_character_choice(bpy.types.Operator):
     slot: StringProperty(options={"HIDDEN"})  # type: ignore[assignment]
     choice: EnumProperty(name="Choice", items=_option_items)  # type: ignore[assignment]
 
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return operators.is_current_export(cls, context)
+
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         context.window_manager.invoke_search_popup(self)
         return {"RUNNING_MODAL"}
@@ -89,6 +93,10 @@ class STARBREAKER_OT_character_choice_clear(bpy.types.Operator):
     bl_options = {"REGISTER", "INTERNAL"}
 
     slot: StringProperty(options={"HIDDEN"})  # type: ignore[assignment]
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return operators.is_current_export(cls, context)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         _, slot, _ = _slot(context, self.slot)

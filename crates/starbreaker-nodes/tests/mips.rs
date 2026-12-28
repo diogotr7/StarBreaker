@@ -1,7 +1,7 @@
 //! A material that reads textures at a level: its mip groups and the image files in the `.blend` file.
 //!
 //! The graph is the case `levels` of `fixtures/emitted_groups.json`. `emit/parity.rs` compares its groups
-//! with the add-on's, and `mip_chain.rs` the bytes of the files.
+//! with the recorded ones, and `mip_chain.rs` the bytes of the files.
 
 use std::io::Cursor;
 

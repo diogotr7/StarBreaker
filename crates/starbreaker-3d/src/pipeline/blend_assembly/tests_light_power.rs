@@ -382,7 +382,8 @@ fn windowed_lamps_have_soft_falloff_off_and_the_rest_keep_it() {
 #[test]
 fn scene_blend_big_bulb_lamp_for_the_cycles_probe() {
     // The hangar wall-fill shape of WOR-1539 (synthetic values): rb 10 m, t 0.3, R 80 m.
-    // `light_window_blender_probe.py --big-bulb` renders it (rule section 2, "Large bulbs").
+    // `light_window_blender_probe.py --big-bulb` of the add-on at the tag `last-material-builder`
+    // renders it (rule section 2, "Large bulbs").
     let lamp = extract(vec![light(serde_json::json!({
         "name": "big", "light_type": "SoftOmni", "bulb_radius_m": 10.0, "attenuation_tweak": 0.3,
         "radius": 80.0, "radius_m": 80.0}))])

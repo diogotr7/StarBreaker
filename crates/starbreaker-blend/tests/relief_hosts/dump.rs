@@ -1,5 +1,5 @@
-//! Reads the files of `tests/data/relief_hosts_fixture.py`: the input of the add-on's pass and what
-//! it did.
+//! Reads the files of `tests/data/relief_hosts_fixture.py`: the input of the pass of the old add-on
+//! and what it did.
 //!
 //! The records of the text, in order (`#` comes before a name for people):
 //!

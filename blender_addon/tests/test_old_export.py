@@ -1,0 +1,70 @@
+"""Which package is an old export, and what the add-on says about it (WOR-3922), without Blender."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import unittest
+
+import test_package_ops as base
+
+READY = "starbreaker_ready"
+OLD = "This file is from an old export. Export Ship again to fix the materials."
+
+
+class OldExportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        base._load_package_ops()
+        self.handoff = importlib.import_module("sb_pkg_test_runtime.material_handoff")
+        self.old_export = importlib.import_module("sb_pkg_test_runtime.old_export")
+
+    def root(self, ready=None, name="Ship"):
+        root = base.FakeObject(f"StarBreaker {name}", starbreaker_package_root=True, starbreaker_package_name=name)
+        if ready is not None:
+            root[READY] = ready if isinstance(ready, str) else json.dumps(ready)
+        return root
+
+    def ready(self, version=None, without=(), **more):
+        version = self.handoff.MATERIAL_WRITER_VERSION if version is None else version
+        passes = {step.name: step.version for step in self.handoff.PACKAGE_PASSES if step.name not in without}
+        return {"schema": 1, "material_version": version, "materials": 1, "passes": passes, **more}
+
+    def test_a_file_with_no_version_or_an_older_one_is_old(self) -> None:
+        no_version = self.ready()
+        del no_version["material_version"]
+        for name, ready in (("no mark", None), ("not readable", "{"), ("no version", no_version),
+                            ("text", self.ready("1")), ("older", self.ready(self.handoff.MATERIAL_WRITER_VERSION - 1))):
+            with self.subTest(name):
+                root = self.root(ready)
+                self.assertTrue(self.old_export.is_old_export(root))
+                self.assertEqual(self.old_export.messages([root]), [OLD])
+                self.assertEqual(self.old_export.refusal(root), OLD)
+
+    def test_a_finished_file_says_nothing(self) -> None:
+        for name, ready in (("current", self.ready()), ("newer", self.ready(self.handoff.MATERIAL_WRITER_VERSION + 1)),
+                            ("saved in Game match", self.ready(lighting_mode="GAME_MATCH"))):
+            with self.subTest(name):
+                self.assertEqual(self.old_export.messages([self.root(ready)]), [])
+                self.assertIsNone(self.old_export.refusal(self.root(ready)))
+        self.assertIsNone(self.old_export.refusal(None))
+
+    def test_a_step_that_the_exporter_left_open_is_not_an_old_export(self) -> None:
+        root = self.root(self.ready(without=("world", "fog_volumes")))
+        self.assertIsNone(self.old_export.refusal(root))
+        (line,) = self.old_export.messages([root])
+        self.assertIn("(fog_volumes, world)", line)
+        self.assertIn("fault of the exporter", line)
+        self.assertNotIn("old export", line)
+
+    def test_the_version_stays_when_the_add_on_writes_its_marks(self) -> None:
+        root = self.root(self.ready(without=("world",)))
+        self.handoff.set_steps_finished(root, {"world"}, True)
+        self.handoff.set_package_mode(root, "GAME_MATCH")
+        self.assertEqual(self.old_export.messages([root]), [])
+
+    def test_two_packages_of_which_one_is_old(self) -> None:
+        self.assertEqual(self.old_export.messages([self.root(self.ready(), "New"), self.root(), self.root()]), [OLD])
+
+
+if __name__ == "__main__":
+    unittest.main()

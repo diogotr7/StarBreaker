@@ -1,6 +1,8 @@
 """Blender reference for the raised sheets (WOR-3850), read by the tests of `src/raised_sheets.rs`.
-It runs the add-on's own code.
+It needs the add-on of the git tag `last-material-builder`: the later add-on does not have this
+code. Make a worktree of the tag and give its folder as <repo>:
 
+    git worktree add <repo> last-material-builder
     blender -b --factory-startup --python-exit-code 1 --python raised_sheets_fixture.py -- <repo> <out file>
 
 One line for each mesh. A float is the hex of its little endian bytes. The words:

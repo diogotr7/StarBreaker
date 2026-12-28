@@ -83,7 +83,7 @@ fn a_stripe_that_the_add_on_builds_leaves_the_pass_to_it() {
     assert_eq!(passes(&bytes).get("raised_sheets"), None);
     assert!(finished(&bytes).iter().all(|name| !name.contains("raised")));
     assert_eq!(passes(&bytes)["projected_decals"], 1);
-    // The panel under a sheet can be of the add-on.
+    // The panel under a sheet need not be finished.
     let bytes = scene(0.006, open, &[object("Hull", ["stripe", "hull"])]);
     assert_eq!(passes(&bytes)["raised_sheets"], 1);
     assert!(finished(&bytes).contains(&"seat:hull__raised_sheet".to_string()));

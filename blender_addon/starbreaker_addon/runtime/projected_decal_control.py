@@ -4,8 +4,8 @@ Off hides each decal object with ``hide_viewport`` and ``hide_render`` and keeps
 (``PROP_DECALS_OFF``: [viewport, render]); on puts them back. So a decal that the active paint, the user or the
 stowed gear hides stays hidden. While the control is off, whatever else shows or hides an object must change the kept
 values and not the flags: ``is_hidden`` and ``set_hidden``, and ``paint_table._set_hidden`` for a paint change.
-The control is of the scene, so it goes over every decal object of the file. ``importer/projected_decals.py`` calls
-it for new decals, and ``package_ops`` after a load.
+The control is of the scene, so it goes over every decal object of the file. ``package_passes``
+calls it after an append and after a pass.
 """
 
 from __future__ import annotations

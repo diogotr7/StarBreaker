@@ -1,5 +1,5 @@
-//! The textures that give the colour of a glow: [`Glows::of`], the port of `_has_gate` and
-//! `_glow_textures` in the add-on's `importer/emission_gate.py`.
+//! The textures that give the colour of a glow: [`Glows::of`]. `importer/emission_gate.py` in the
+//! add-on has the same rule for the emission sampling.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::node_tree::{NodeTree, SocketRef};

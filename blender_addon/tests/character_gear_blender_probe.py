@@ -19,10 +19,18 @@ import bpy
 from mathutils import Euler, Matrix
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ADDON_ROOT))
+sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
+import probe_package  # noqa: E402
+
 export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 NAME = "Syn_LOD0_TEX0"
 SCENE_REL = f"Packages/{NAME}/scene.json"
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1, "raised_sheets": 1}}  # the exporter finished the materials of the outfit
+
+
+def no_slots(mesh: str) -> dict:
+    """The materials of an item whose mesh has no slot."""
+    return {"materials_file": None, "material_slots": {mesh: []}, "left": [], "relief_meshes": {}}
 
 
 def write_asset(rel: str, name: str, helpers: dict | None = None) -> None:
@@ -71,6 +79,7 @@ root["starbreaker_package_root"] = 1
 root["starbreaker_scene_path"] = SCENE_REL
 root["starbreaker_export_root"] = str(export_root)
 root["starbreaker_package_name"] = NAME
+root[probe_package.READY] = probe_package.ready_mark()
 entity = bpy.data.objects.new("syn", None)
 entity.parent = root
 entity["starbreaker_entity_name"] = "syn"
@@ -99,12 +108,10 @@ bpy.ops.object.mode_set(mode="OBJECT")
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import armour_scene, gear_scene  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
+from starbreaker_addon.runtime import package_passes  # noqa: E402
 
 refreshed = []
-package_ops.refresh_materials_for_package_root = lambda context, root, target_objects=None: refreshed.extend(
-    o.name for o in target_objects or []
-)
+package_passes.after_a_change_of_parts = lambda context, root, objects: refreshed.extend(o.name for o in objects)
 
 LOCAL = Matrix.Translation((0.05, 0.1, -0.02)) @ Euler((0.3, -0.2, 0.5)).to_matrix().to_4x4()
 
@@ -116,7 +123,8 @@ def columns(matrix: Matrix) -> list[list[float]]:
 def placed(obj: str, parent: str, node: str, asset: str, local: Matrix = LOCAL) -> dict:
     return {"object": obj, "mesh_asset": asset, "material_sidecar": asset.replace(".blend", ".json"),
             "parent_entity_name": parent, "parent_node_name": node,
-            "local_transform_sc": columns(local), "source_transform_basis": "gltf_y_up"}
+            "local_transform_sc": columns(local), "source_transform_basis": "gltf_y_up",
+            "finished": no_slots(Path(asset).stem)}
 
 
 def rifle(obj: str, bone: str, parent: str = "syn", parts: bool = False) -> dict:
@@ -130,7 +138,7 @@ def rifle(obj: str, bone: str, parent: str = "syn", parts: bool = False) -> dict
 
 
 def outfit(*rigid: dict) -> dict:
-    return {"body": body_item, "pieces": [], "rigid": list(rigid), "bones": [], "covered_objects": []}
+    return {"body": body_item, "pieces": [], "rigid": list(rigid), "bones": [], "covered_objects": [], "finished": FINISHED}
 
 
 def world(name: str) -> Matrix:

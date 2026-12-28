@@ -195,9 +195,9 @@ fn booleans_become_floats_and_a_select_becomes_a_mix() {
 }
 
 /// A footprint read (WOR-2664) that feeds the discard is a `sample_level`
-/// with its level, so that the add-on samples the mip the game discards
-/// with. A footprint read that only feeds the colour stays a `sample`: the
-/// renderer filters it as it filters every other texture.
+/// with its level, so that the material samples the mip the game discards with. A footprint read
+/// that only feeds the colour stays a `sample`: the renderer filters it as it filters every other
+/// texture.
 #[test]
 fn a_footprint_read_under_the_discard_is_a_sample_with_its_level() {
     let mut g = Graph::new();

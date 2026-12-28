@@ -1,9 +1,10 @@
 //! The materials that need the environment probes of the game, for the Game match lighting mode:
 //! [`probe_tree`], the port of `build_fill_material` in the add-on's
 //! `importer/environment_probe_nodes.py`, and [`fog_ambient`], the port of
-//! `importer/fog_ambient_nodes.py`. Those two files have the engine's rules and the reasons.
+//! `importer/fog_ambient_nodes.py`. Those two files, at the tag `last-material-builder`, have the
+//! engine's rules and the reasons.
 //!
-//! The nodes are added in the add-on's order: the number in the name of a node comes from it.
+//! The nodes are added in the order of those files: the number in the name of a node comes from it.
 //! The matrices are in single precision, as Blender has them.
 
 use starbreaker_blend::node_tree::{NodeTree, SocketRef, NODE_DO_OUTPUT};
@@ -89,7 +90,7 @@ impl From<[f64; 3]> for Value {
     }
 }
 
-/// `_Tree` of the add-on.
+/// The tree while it is made.
 struct Shader<'a>(Builder<'a>);
 
 impl Shader<'_> {
@@ -105,7 +106,7 @@ impl Shader<'_> {
         self.0.set(node, "operation", Setting::Text(operation));
         self.0.use_sockets(node, &[0, 1, 2][..operands.len()], &[0]);
         for index in 0..3 {
-            // The add-on also gives a number to an input that the operation does not use.
+            // An input that the operation does not use gets a number too.
             self.feed((node, index), operands.get(index).copied().unwrap_or(0.0.into()));
         }
         node

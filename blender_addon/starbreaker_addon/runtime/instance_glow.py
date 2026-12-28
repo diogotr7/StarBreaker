@@ -6,16 +6,17 @@ other glow. ``scene.blend`` carries the value on each object of the brush as the
 property ``starbreaker_instance_glow`` (``{"active": [r, g, b], "states": {name: [r, g, b]}}``,
 ``docs/decomposed-export-contract.md``, Light Records). The shader graph input
 ``Instance Glow`` reads the flat RGB property ``starbreaker_instance_glow_rgb`` through
-an Attribute node of type Object (``importer/translated.py``), because an Attribute node
+an Attribute node of type Object, because an Attribute node
 cannot read inside a JSON string.
 
 The value is the engine's linked glow amount (``docs/engine-light-ambient-exposure-rule.md``
 section 4, WOR-1524): state colour x ``intensity_raw`` x ``glow_multiplier`` x the light's
-geometry term (``link_geometry``), with the colour's Rec. 709 luminance in every channel
+geometry term, with the colour's Rec. 709 luminance in every channel
 when the light has ``link_ignores_color``.
 
-bpy-free: ``linked_instance_glows`` (the exporter's rule, for ``import_package``, which
-builds objects from scene.json), ``instance_glow_rgb`` (the value for a state) and
+The exporter computes it (``blend_assembly/instance_glow.rs``).
+
+bpy-free: ``instance_glow_rgb`` (the value for a state) and
 ``sync_instance_glow`` (set the RGB property of one object). ``state_glow`` (state colour x
 ``intensity_raw``, the engine's light colour) is also the ``C`` of an Ambient light in the
 probe fill (``importer/environment_probes.py``, WOR-1859).
@@ -80,88 +81,6 @@ def state_glow(state: Any) -> Rgb | None:
             return None
         colour = tuple(parts)  # type: ignore[assignment]
     return (colour[0] * intensity, colour[1] * intensity, colour[2] * intensity)
-
-
-# Smallest bulb radius / plane side the engine's light setters accept (m), largest
-# projector half FOV the glow amount uses (degrees); same as the exporter.
-MIN_LINK_BULB_RADIUS = 0.002
-MIN_LINK_PLANE_SIDE = 0.004
-MAX_LINK_HALF_FOV_DEG = 87.5
-REC709 = (0.2126, 0.7152, 0.0722)
-
-
-def link_geometry(light: dict[str, Any]) -> float | None:
-    """The light-side geometry term ``S (1 + 1/r)^2`` of the linked glow amount, or ``None``.
-
-    Omni / SoftOmni ``4 pi (1 + r)^2``; projector ``omega (1 + r)^2`` with
-    ``omega = 4 asin(sin^2 a)`` (``a`` = ``outer_angle``, the half FOV), halved with a
-    projector texture; planar ``w h (1 + 1/r)^2`` with ``r = (w + h) / 4``. The exporter's
-    rule (``blend_assembly/instance_glow.rs``); another type or a missing size gives ``None``."""
-    kind = light.get("light_type")
-    bulb = _number(light.get("bulb_radius_m"))
-    if kind in ("Omni", "SoftOmni"):
-        return None if bulb is None else 4.0 * math.pi * (1.0 + max(bulb, MIN_LINK_BULB_RADIUS)) ** 2
-    if kind == "Projector":
-        half_fov = _number(light.get("outer_angle"))
-        if bulb is None or half_fov is None:
-            return None
-        omega = 4.0 * math.asin(math.sin(math.radians(min(half_fov, MAX_LINK_HALF_FOV_DEG))) ** 2)
-        textured = isinstance(light.get("projector_texture"), str) and bool(light["projector_texture"])
-        return omega * (1.0 + max(bulb, MIN_LINK_BULB_RADIUS)) ** 2 * (0.5 if textured else 1.0)
-    if kind == "Planar":
-        width, height = _number(light.get("plane_width_m")), _number(light.get("plane_height_m"))
-        if width is None or height is None:
-            return None
-        width, height = max(width, MIN_LINK_PLANE_SIDE), max(height, MIN_LINK_PLANE_SIDE)
-        return width * height * (1.0 + 4.0 / (width + height)) ** 2
-    return None
-
-
-def _scene_lights(scene: dict[str, Any]) -> list[dict[str, Any]]:
-    owners: list[Any] = [*(scene.get("interiors") or []), *(scene.get("children") or [])]
-    owners += [scene.get("root_entity"), scene]
-    lights: list[dict[str, Any]] = []
-    for owner in owners:
-        if isinstance(owner, dict) and isinstance(owner.get("lights"), list):
-            lights += [light for light in owner["lights"] if isinstance(light, dict)]
-    return lights
-
-
-def linked_instance_glows(scene: dict[str, Any]) -> dict[tuple[int, str], str]:
-    """(interior index, brush key) to the ``starbreaker_instance_glow`` JSON text.
-
-    The exporter's rule (``blend_assembly/instance_glow.rs``): over every light list,
-    the lights whose ``geom_link_brush_key`` and ``source_container_index`` name the
-    placement add state colour x ``intensity_raw`` x ``glow_multiplier`` x ``link_geometry``
-    (the luminance for every channel with ``link_ignores_color``). ``active`` sums each
-    light's ``active_state``; ``states`` sums by state name. A light without
-    ``glow_multiplier`` or a geometry term adds nothing."""
-    sums: dict[tuple[int, str], tuple[list[float], dict[str, list[float]]]] = {}
-    for light in _scene_lights(scene):
-        brush = light.get("geom_link_brush_key")
-        container = light.get("source_container_index")
-        multiplier = _number(light.get("glow_multiplier"))
-        geometry = link_geometry(light)
-        if not isinstance(brush, str) or not isinstance(container, int) or multiplier is None or geometry is None:
-            continue
-        grey = light.get("link_ignores_color") is True
-        states = light.get("states") if isinstance(light.get("states"), dict) else {}
-        glows = {name: glow for name, state in states.items() if (glow := state_glow(state)) is not None}
-        if not glows:
-            continue
-        active, by_state = sums.setdefault((container, brush), ([0.0, 0.0, 0.0], {}))
-        for name, glow in glows.items():
-            if grey:
-                glow = (sum(c * w for c, w in zip(glow, REC709)),) * 3
-            scaled = [c * multiplier * geometry for c in glow]
-            if name == light.get("active_state"):
-                active[:] = [a + s for a, s in zip(active, scaled)]
-            total = by_state.setdefault(name, [0.0, 0.0, 0.0])
-            total[:] = [t + s for t, s in zip(total, scaled)]
-    return {
-        key: json.dumps({"active": active, "states": dict(sorted(states.items()))})
-        for key, (active, states) in sums.items()
-    }
 
 
 def instance_glow_rgb(text: Any, state_name: str | None = None) -> Rgb | None:

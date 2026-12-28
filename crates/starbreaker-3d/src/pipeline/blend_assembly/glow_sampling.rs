@@ -8,7 +8,7 @@
 //! [`SceneMaterials::sample_glows`] does it for the whole scene, after the last pass that moves a face to
 //! another slot or copies a material: the relief over other objects, the projected decals and the raised
 //! sheets. A copy, and what is left of its original, are then judged by the faces that the file has. A hidden object
-//! counts too, as in the add-on. A glow that no object draws, as one of another paint, is no mesh light.
+//! counts too. A glow that no object draws, as one of another paint, is no mesh light.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -60,8 +60,8 @@ struct Glow<'a> {
     points: Points,
 }
 
-/// For each glow, whether it is a mesh light. A glow with no texture is one. An error: only the
-/// add-on can read one of the textures.
+/// For each glow, whether it is a mesh light. A glow with no texture is one. An error: one of the
+/// textures cannot be read here.
 fn are_even(files: &PackageFiles, glows: &[Glow]) -> Result<Vec<bool>, String> {
     // Each image is read one time, for all the glows that read it.
     let mut users: BTreeMap<u64, (&Image, Vec<(usize, bool)>)> = BTreeMap::new();
@@ -134,7 +134,7 @@ impl Texels {
 /// materials in it, and each of them has all its faces.
 fn mesh_points(mesh: &Mesh, slots: &[usize]) -> Result<Vec<Points>, String> {
     let mut points = vec![Points::default(); slots.len()];
-    // The map that the add-on makes active: `UVMap`, else the first one.
+    // The active map: `UVMap`, else the first one.
     let first = || mesh.arrays.corner_layers.iter().find(|layer| matches!(layer, Layer::Float2(_)));
     let Some(Layer::Float2(uv)) = mesh.corner_layer("UVMap").or_else(first) else { return Ok(points) };
     let arrays = &mesh.arrays;
@@ -172,7 +172,8 @@ enum Drawn<'a> {
     Decal(u64),
 }
 
-/// What the passes made that change the faces and the slots of the objects. `None`: the add-on does the pass.
+/// What the passes made that change the faces and the slots of the objects. `None`: that pass is not
+/// finished.
 pub(super) struct Finished<'a> {
     pub(super) instances: &'a [LinkedMeshInstance],
     /// The linked meshes that the passes read.
@@ -280,7 +281,8 @@ impl SceneMaterials {
         Ok(drawn.into_iter().zip(even).filter(|(_, even)| !even).map(|(drawn, _)| drawn).chain(unseen.into_keys()).collect())
     }
 
-    /// As [`Self::sample_glows`], for a material of [`Self::card`]. An error: the add-on must do it.
+    /// As [`Self::sample_glows`], for a material of [`Self::card`]. An error: its picture cannot be
+    /// read here.
     pub(super) fn sample_card(&self, ptrs: &mut PtrAlloc, package: &Package, material: &mut SceneMaterial) -> Result<(), String> {
         let Some(textures) = Glows::new(&self.library).of(&material.tree) else { return Ok(()) };
         let mut points = Points::default();

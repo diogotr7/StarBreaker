@@ -1,4 +1,9 @@
-"""Records what the add-on's foreign host pass gets and what it does, for `tests/relief_hosts.rs`.
+"""Records what the foreign host pass of the old add-on gets and what it does, for `tests/relief_hosts.rs`.
+
+It needs the add-on of the git tag `last-material-builder`: the later add-on does not have this
+code. Make a worktree of the tag and give its folder as <repo>:
+
+    git worktree add <repo> last-material-builder
 
 The pass is `relief_pom_host_foreign.bind_relief_pom_foreign_hosts`. Two uses, both with
 `blender -b --factory-startup --python relief_hosts_fixture.py -- <repo> ...`:
@@ -6,7 +11,7 @@ The pass is `relief_pom_host_foreign.bind_relief_pom_foreign_hosts`. Two uses, b
     probes <out>                 the synthetic scenes of the add-on's own Blender probes -> <out>.txt, <out>.bin
     scenes <out folder> <scene.blend>...    the load refresh of exports -> <folder>/<export>.txt, .bin
                                  (--paint <id> before the scenes: with that paint, -> <export>--<id>.txt)
-                                 A paint needs an export with a paint table and an add-on with `paint_build.py`.
+                                 A paint needs an export with a paint table.
 
 The text has one record on each line; the reader in `tests/relief_hosts/dump.rs` says what they
 are. Arrays are in the .bin file (little endian), as `offset:bytes`. Floats in the text are hex

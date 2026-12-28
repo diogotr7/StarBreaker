@@ -2996,8 +2996,7 @@ fn test_create_scene_blend_output_not_compressed() {
 #[test]
 fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name() {
     // A carried rifle: the package child `rifle@back` whose mesh object is `root`.
-    // The add-on finds a package child in the scene by this name (WOR-1447), as
-    // the Python importer stamps it (`record.entity_name`).
+    // The add-on finds a package child in the scene by this name (WOR-1447).
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
         landing_gear_index: None,

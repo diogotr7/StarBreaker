@@ -1,7 +1,7 @@
-//! The hosts of relief decals over another object are those of the add-on's pass in Blender, with
-//! the same cuts and the same bits in each mesh.
+//! The hosts of relief decals over another object are those of the pass of the old add-on (tag
+//! `last-material-builder`) in Blender, with the same cuts and the same bits in each mesh.
 //!
-//! The first test takes the scenes of the add-on's own Blender probes. The ignored one takes ships:
+//! The first test takes the scenes of its Blender probes. The ignored one takes ships:
 //! `RELIEF_HOSTS=<dump>[:<dump>...] cargo test -p starbreaker-blend --test relief_hosts -- --ignored
 //! --nocapture`, with dumps (without extension) that `tests/data/relief_hosts_fixture.py` wrote. With two
 //! paints of one export it also counts the objects that get another answer.
@@ -17,7 +17,7 @@ use dump::{Pass, filled};
 use starbreaker_blend::blender_bmesh::{Layer, MeshArrays};
 use starbreaker_blend::relief_hosts::{Answer, HostLayer, Material, Mesh, Kept, ObjectAnswer, Scene, find_foreign_hosts_in_paint};
 
-/// `HOST_LAYER_NAMES` of the add-on.
+/// The layers with the values of the host.
 const LAYERS: [HostLayer; 3] = [
     HostLayer { graph: "UVMap", host: "starbreaker_decal_host_uv", is_color: false },
     HostLayer { graph: "UVMap.001", host: "starbreaker_decal_host_uv2", is_color: false },
