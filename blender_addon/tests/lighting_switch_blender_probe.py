@@ -79,7 +79,11 @@ def look(root) -> dict:
             rows[key] = (plain(obj.name), material.name, ship.digest(material), obj.get(LIT), len(obj.data.vertices))
     rows["others"] = {plain(obj.name): (obj.visible_diffuse, obj.visible_glossy) for obj in own_objects(root)
                       if not obj.get(PROBE_ID)}
-    rows["reports"] = [plain(root.get(name)) for name in (PROBE_REPORT, FOG_REPORT)]
+    fogs = json.loads(plain(root[FOG_REPORT]))
+    # Of the scene when the pass of this ship ran: another ship can still have the other mode then. So read the world.
+    del fogs["world_hidden_from_volume_scatter"]
+    rows["reports"] = [plain(root.get(PROBE_REPORT)), fogs]
+    rows["world lights the fog"] = bpy.context.scene.world.cycles_visibility.scatter
     return rows
 
 
@@ -184,6 +188,7 @@ def make_file() -> dict:
     assert shown(root, PROBE_ID) == {}, built
     assert shown(root, FOG_ID) == {MIST: "fog_mist", DRY: "fog_dry"}, built
     assert set(built[REALISTIC]["others"].values()) == {(True, True)}, built
+    assert (built[GAME_MATCH]["world lights the fog"], built[REALISTIC]["world lights the fog"]) == (False, True), built
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE))
     return built
 
