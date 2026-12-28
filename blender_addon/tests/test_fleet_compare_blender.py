@@ -27,7 +27,7 @@ hull["starbreaker_paint_registry"] = {{"1": material}}
 hull["starbreaker_paint_slots_1"] = [1, 0]
 material["starbreaker_ready"] = 1
 target = Path(sys.argv[-1])
-save(target)
+save(target, hull)
 assert hull["starbreaker_paint_mesh_0"] == other, hull["starbreaker_paint_mesh_0"]
 assert hull["starbreaker_paint_registry"]["1"] == material
 assert [type(n) for n in hull["starbreaker_paint_slots_1"]] == [int, int]
