@@ -7,7 +7,7 @@ use starbreaker_blend::reader::{i16_at, i32_at, ptr_at, Block, BlendFile};
 use starbreaker_blend::{LightWindow, OB_HIDE_CAMERA, OB_HIDE_GLOSSY};
 
 use super::tests_5a_scene_blend::test_light;
-use super::tests_projected_decals::{object, projector, room_with};
+use super::tests_projected_decals::{object, projector, room_with, room_with_wall};
 use super::tests_scene_materials::{record, text_with};
 use super::tests_scene_state::passes;
 use super::*;
@@ -83,6 +83,16 @@ fn a_lamp_near_an_object_that_the_add_on_builds_leaves_the_pass_to_it() {
     for (what, height, has_shadow) in [("far away", 0.5, false), ("no search", 0.01, true)] {
         assert_eq!(passes(&lit(vec![(lamp("near", height), has_shadow)], open.clone(), Vec::new()))["area_lights"], 1, "{what}");
     }
+}
+
+/// The placeholder of an object that names no material file is its last material (WOR-4284).
+#[test]
+fn a_lamp_near_an_object_with_no_material_file_finds_its_blockers() {
+    let records = vec![json!({"name": "near", "shadow_casting": false})];
+    let bytes = room_with_wall(record("hull", 1), Vec::new(), &[lamp("near", 0.01)], records);
+    assert_eq!(passes(&bytes)["area_lights"], 1);
+    let (_, objects) = blockers(&BlendFile::parse(&bytes).unwrap(), "near").expect("a collection");
+    assert_eq!(objects, [("Hull".to_string(), 1)]);
 }
 
 #[test]
