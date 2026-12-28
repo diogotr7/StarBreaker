@@ -186,6 +186,36 @@ fn inputs_with_binding<'a>(
     }
 }
 
+#[test]
+fn reusable_draw_error_excludes_the_helper_name() {
+    use starbreaker_ui::DefaultValueRegistry;
+    use starbreaker_ui::pipeline::{
+        UiRenderDiagnostics, render_for_binding_ir_with_diagnostics,
+    };
+
+    let fetcher = MapCanvasFetcher(HashMap::new());
+    let binding = UiBindingView {
+        canvas_guid: None,
+        content_canvas_guid: None,
+        helper_name: Some("synthetic_helper"),
+        ..mfd_binding(None)
+    };
+    let inputs = inputs_with_binding(&binding, &fetcher, None);
+    let defaults = DefaultValueRegistry::new();
+    let error = render_for_binding_ir_with_diagnostics(
+        &inputs,
+        &defaults,
+        Some(&mut UiRenderDiagnostics::default()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("no canvas GUID available"));
+    assert!(!error.contains("synthetic_helper"));
+
+    let direct_error = compile_ir_for_binding(&inputs).unwrap_err().to_string();
+    assert!(direct_error.contains("synthetic_helper"));
+}
+
 // ── Test 1: Frame canvas used for mfd bindings with distinct GUIDs ─────────────
 
 #[test]

@@ -433,7 +433,27 @@ pub fn compile_ir_for_binding_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<UiIrDocument, UiError> {
-    compile_ir_for_binding_with_assets(inputs, defaults).map(|(ir, _)| ir)
+    compile_ir_for_binding_with_assets(inputs, defaults, None).map(|(ir, _)| ir)
+}
+
+/// Binding-independent warnings from a draw that may be shared across screens.
+#[derive(Clone, Default)]
+pub struct UiRenderDiagnostics {
+    unresolved_content_canvas: bool,
+}
+
+impl UiRenderDiagnostics {
+    /// Report warnings using the screen that consumes the draw.
+    pub fn log_warnings(&self, helper_name: Option<&str>, content_guid: Option<&str>) {
+        if self.unresolved_content_canvas {
+            log::warn!(
+                "mfd frame {:?}: could not resolve content canvas record name for guid {:?}; \
+                 view selection skipped (frame may render the wrong content view)",
+                helper_name,
+                content_guid,
+            );
+        }
+    }
 }
 
 /// Like [`compile_ir_for_binding_with`], but also returns the SWF asset
@@ -445,6 +465,7 @@ pub fn compile_ir_for_binding_with(
 fn compile_ir_for_binding_with_assets(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
+    diagnostics: Option<&mut UiRenderDiagnostics>,
 ) -> Result<(UiIrDocument, crate::swf_assets::SwfAssetLibrary), UiError> {
     // Per-screen engine values (transit floor name, MFD background gate)
     // overlay the shared registry; see `binding_overlay_registry`.
@@ -468,10 +489,15 @@ fn compile_ir_for_binding_with_assets(
         content_guid.or(frame_guid)
     }
     .ok_or_else(|| {
-        UiError::RenderError(format!(
-            "no canvas GUID available for helper {:?} (kind {:?})",
-            b.helper_name, b.binding_kind,
-        ))
+        let detail = if diagnostics.is_some() {
+            "no canvas GUID available".to_string()
+        } else {
+            format!(
+                "no canvas GUID available for helper {:?} (kind {:?})",
+                b.helper_name, b.binding_kind,
+            )
+        };
+        UiError::RenderError(detail)
     })?;
 
     let raw_root_json = timed("fetch", || inputs.canvas_fetcher.fetch_canvas_json(effective_guid))?;
@@ -518,12 +544,12 @@ fn compile_ir_for_binding_with_assets(
             // Without the bound content's record name the frame falls back to its
             // arbitrary static-default view, which usually renders the wrong
             // content. Surface it rather than failing silently.
-            log::warn!(
-                "mfd frame {:?}: could not resolve content canvas record name for guid {:?}; \
-                 view selection skipped (frame may render the wrong content view)",
-                b.helper_name,
-                content_guid,
-            );
+            let warning = UiRenderDiagnostics { unresolved_content_canvas: true };
+            if let Some(diagnostics) = diagnostics {
+                *diagnostics = warning;
+            } else {
+                warning.log_warnings(b.helper_name, content_guid);
+            }
         }
         name
     } else {
@@ -800,8 +826,22 @@ pub fn render_for_binding_ir_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<Vec<u8>, UiError> {
-    let (ir, swf_assets) =
-        timed("compile", || compile_ir_for_binding_with_assets(inputs, defaults))?;
+    render_for_binding_ir_with_diagnostics(inputs, defaults, None)
+}
+
+/// Render with a caller-built registry and optionally defer screen-specific
+/// warnings and error context so the draw can be reused across bindings.
+pub fn render_for_binding_ir_with_diagnostics(
+    inputs: &PipelineInputs<'_>,
+    defaults: &DefaultValueRegistry,
+    mut diagnostics: Option<&mut UiRenderDiagnostics>,
+) -> Result<Vec<u8>, UiError> {
+    if let Some(diagnostics) = diagnostics.as_deref_mut() {
+        *diagnostics = UiRenderDiagnostics::default();
+    }
+    let (ir, swf_assets) = timed("compile", || {
+        compile_ir_for_binding_with_assets(inputs, defaults, diagnostics)
+    })?;
 
     let mut style = timed("style_load", || load_style_for_ir(&ir, inputs))?;
     // A SWF-hosted screen whose authored screen-name background image is

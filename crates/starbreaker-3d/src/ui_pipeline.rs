@@ -9,10 +9,11 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
-use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView};
+use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView, UiRenderDiagnostics};
 
 use crate::types::UiBinding;
 
@@ -121,7 +122,64 @@ pub fn render_ui_binding_png(
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     root_entity_name: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    let t_ui = std::env::var("SB_UI_TIMING").ok().map(|_| std::time::Instant::now());
+    let draw = draw_ui_binding_png(
+        binding,
+        p4k,
+        texture_mip,
+        root_manufacturer_id,
+        export_data,
+        ship_data,
+        defaults_registry,
+        root_entity_name,
+        false,
+    );
+    draw.log_for_binding(binding);
+    draw.result
+}
+
+/// Reusable render result with diagnostics to emit for each consuming screen.
+#[derive(Clone)]
+pub(crate) struct UiRenderOutcome {
+    pub(crate) result: Result<Vec<u8>, String>,
+    diagnostics: UiRenderDiagnostics,
+    elapsed: Option<Duration>,
+}
+
+impl UiRenderOutcome {
+    pub(crate) fn log_for_binding(&self, binding: &UiBinding) {
+        self.diagnostics.log_warnings(
+            binding.helper_name.as_deref(),
+            binding.content_canvas_guid.as_deref(),
+        );
+        if let Some(elapsed) = self.elapsed {
+            log::info!(
+                "[timing][ui] binding={} kind={} total={:.3}s",
+                binding.helper_name.as_deref().unwrap_or("?"),
+                binding.binding_kind,
+                elapsed.as_secs_f32(),
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_test_result(result: Result<Vec<u8>, String>) -> Self {
+        Self { result, diagnostics: UiRenderDiagnostics::default(), elapsed: None }
+    }
+}
+
+/// Draw a screen, deferring binding-specific diagnostics for cached exports.
+pub(crate) fn draw_ui_binding_png(
+    binding: &UiBinding,
+    p4k: &MappedP4k,
+    texture_mip: u32,
+    root_manufacturer_id: Option<&str>,
+    export_data: &UiExportData<'_>,
+    ship_data: &UiShipData,
+    defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
+    root_entity_name: Option<&str>,
+    defer_diagnostics: bool,
+) -> UiRenderOutcome {
+    let t_ui = std::env::var("SB_UI_TIMING").ok().map(|_| Instant::now());
     let db = export_data.db;
     let canvas_fetcher = export_data.canvas_fetcher();
     let hologram_fetcher = P4kHologramFetcher {
@@ -136,9 +194,9 @@ pub fn render_ui_binding_png(
         content_canvas_guid: binding.content_canvas_guid.as_deref(),
         binding_kind: Some(&binding.binding_kind),
         manufacturer_id: root_manufacturer_id,
-        helper_name: binding.helper_name.as_deref(),
-        default_view_index: binding.dashboard_view_index,
-        default_screen_slot: binding.dashboard_screen_slot,
+        helper_name: if defer_diagnostics { None } else { binding.helper_name.as_deref() },
+        default_view_index: None,
+        default_screen_slot: None,
         screen_name_loc_key: binding.screen_name_loc_key.as_deref(),
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
@@ -194,22 +252,25 @@ pub fn render_ui_binding_png(
         hologram_fetcher: Some(&hologram_fetcher),
     };
     let _ = texture_mip; // size is fixed per binding_kind; mip is applied at texture level
-    let result = match defaults_registry {
-        Some(registry) => {
-            starbreaker_ui::pipeline::render_for_binding_with_registry(&inputs, registry)
+    let mut diagnostics = UiRenderDiagnostics::default();
+    let local_registry;
+    let registry = match defaults_registry {
+        Some(registry) => registry,
+        None => {
+            local_registry = starbreaker_ui::DefaultValueRegistry::with_pipeline_defaults_and_derived_values(
+                inputs.localization_map.clone(),
+                inputs.derived_values.as_ref(),
+            );
+            &local_registry
         }
-        None => starbreaker_ui::pipeline::render_for_binding(&inputs),
-    }
+    };
+    let result = starbreaker_ui::pipeline::render_for_binding_ir_with_diagnostics(
+        &inputs,
+        registry,
+        defer_diagnostics.then_some(&mut diagnostics),
+    )
     .map_err(|e| e.to_string());
-    if let Some(t) = t_ui {
-        log::info!(
-            "[timing][ui] binding={} kind={} total={:.3}s",
-            binding.helper_name.as_deref().unwrap_or("?"),
-            binding.binding_kind,
-            t.elapsed().as_secs_f32(),
-        );
-    }
-    result
+    UiRenderOutcome { result, diagnostics, elapsed: t_ui.map(|t| t.elapsed()) }
 }
 
 /// Compile `binding` to canonical UI IR JSON using the same live DataCore + P4K
