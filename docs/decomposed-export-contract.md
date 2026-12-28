@@ -1810,6 +1810,12 @@ multi-material override too short for the mesh falls back to the mesh's own
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
+The mesh keeps the slots of the ship's own `.mtl` in every paint (`paints.json`).
+So the sidecar of a paint has a record at each slot `index` of the mesh past the
+paint's `.mtl`: the engine default, or a copy of the one material of a `.mtl`
+without `<SubMaterials>` (WOR-4194, `material_slots.rs`, `cover_slots`). A reader
+only looks up the `index`. This adds records and no field.
+
 A `.cdf` merges its attachments into one mesh with one sidecar, that of the
 first part's `.mtl`. Each later part draws with its own material: the
 attachment's `Material`, else the material its geometry file names. A material
@@ -1910,9 +1916,10 @@ The add-on finds a finished material again by its custom property
 runtime_material_v15|<sidecar path>|<index>|<record key>|<palette scope>
 ```
 
-A paint can have a `.mtl` with fewer submaterials than the one of the ship, so that
-its sidecar has no record for a slot. The slot draws nothing in that paint: it gets
-a NoDraw material with the text `no_record` as record key (WOR-4101).
+A sidecar has no record for a slot that its `.mtl` hides. The slot draws nothing in
+that paint: it gets a NoDraw material with the text `no_record` as record key
+(WOR-4101). In an export from before WOR-4194, a slot past the `.mtl` of the paint has
+no record either.
 
 `|missing_data` follows when the record has that field, also when only the
 add-on's copy for an object with a UI has it; then `|ui:<image path>` for a

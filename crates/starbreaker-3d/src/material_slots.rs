@@ -16,6 +16,8 @@
 //! writer sees only valid slots and draws the same submeshes. A slot it moves
 //! changes in `material_id` and `source_material_id` alike: both index the
 //! resolved set, and readers prefer the source one.
+//! [`cover_slots`] applies the rule to the `.mtl` of a paint: the mesh keeps the
+//! slots of the ship's own `.mtl`, so the paint's set grows instead.
 //! [`PartMaterials`] gives a mesh merged from several files (the attachments
 //! of a `.cdf`) one set, where each part still draws with its own materials.
 //! [`DEFAULT_MATERIAL_PATH`] is the engine default's P4k path.
@@ -57,6 +59,31 @@ pub fn resolve_material_slots(
         set_slot(submesh, count);
         submesh.material_name = None;
     }
+    Ok(())
+}
+
+/// Give the material set of a paint a material for every slot of `mesh`, the one
+/// that the engine draws it with (see the module docs). The paints of a ship share
+/// one mesh, so its slots cannot change as in [`resolve_material_slots`].
+/// `default_material` is only called when a slot needs it.
+pub(crate) fn cover_slots(
+    materials: &mut MtlFile,
+    mesh: &Mesh,
+    default_material: impl FnOnce() -> Result<SubMaterial, Error>,
+) -> Result<(), Error> {
+    let slot = |submesh: &SubMesh| submesh.source_material_id.unwrap_or(submesh.material_id);
+    let count = mesh.submeshes.iter().map(|submesh| slot(submesh) as usize + 1).max().unwrap_or(0);
+    if count <= materials.materials.len() {
+        return Ok(());
+    }
+    let material = if materials.material_set.sub_materials {
+        default_material()?
+    } else {
+        // Its one material serves every slot. From here on each slot has a copy.
+        materials.material_set.sub_materials = true;
+        materials.materials[0].clone()
+    };
+    materials.materials.resize(count, material);
     Ok(())
 }
 
@@ -231,6 +258,26 @@ mod tests {
         resolve_material_slots(&mut m, &mut materials, || panic!("not needed")).unwrap();
         assert_eq!(slots(&m), [0, 0]);
         assert_eq!(materials.materials.len(), 1);
+    }
+
+    /// WOR-4194: the slots of the mesh stay, and each one past the `.mtl` of a paint has the default.
+    #[test]
+    fn a_short_paint_covers_the_slots_of_the_mesh_with_the_default() {
+        let names = |materials: &MtlFile| materials.materials.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        let mut paint = mtl(&["a", "b"], true);
+        cover_slots(&mut paint, &mesh(&[4, 0, 2]), || Ok(material("material_default"))).unwrap();
+        assert_eq!(names(&paint), ["a", "b", "material_default", "material_default", "material_default"]);
+
+        let mut long = mtl(&["a", "b"], true);
+        cover_slots(&mut long, &mesh(&[1]), || panic!("not needed")).unwrap();
+        assert_eq!(names(&long), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_paint_of_one_material_covers_every_slot_with_it() {
+        let mut paint = mtl(&["only"], false);
+        cover_slots(&mut paint, &mesh(&[0, 2]), || panic!("not needed")).unwrap();
+        assert_eq!(paint.materials.iter().map(|m| &*m.name).collect::<Vec<_>>(), ["only"; 3]);
     }
 
     fn sourced(path: &str, names: &[&str]) -> MtlFile {

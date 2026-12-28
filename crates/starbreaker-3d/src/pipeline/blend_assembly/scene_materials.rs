@@ -8,7 +8,8 @@
 //! the add-on builds it as before. [`SceneMaterials::plan`] logs each material with its
 //! variant, its slots and the reason. A relief decal then gets a copy of its host (`relief_hosts.rs`).
 //!
-//! A slot whose ID the `.mtl` of a paint does not have draws nothing in that paint (`unlisted_record`).
+//! A slot that the sidecar of a paint has no record for draws nothing in that paint (`unlisted_record`): its `.mtl` hides
+//! it. One past the end of the `.mtl` has a record (`material_slots::cover_slots`).
 //! A surface that the game does not draw (NoDraw) and one whose data the game does not have
 //! (missing data) get their fixed group. A sky, a water, a beam and the like have no shader graph by
 //! design and are made by hand (`hand_made.rs`). The other materials are their shader graph ([`Surface`]).

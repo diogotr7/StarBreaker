@@ -5808,6 +5808,8 @@ mod tests_paint_decals;
 #[cfg(test)]
 mod tests_paint_lifts;
 #[cfg(test)]
+mod tests_paint_slots;
+#[cfg(test)]
 mod tests_paint_splits;
 #[cfg(test)]
 mod tests_paint_table;

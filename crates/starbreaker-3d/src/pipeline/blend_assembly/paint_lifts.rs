@@ -232,7 +232,7 @@ pub(super) fn drop_repeats(groups: &mut Vec<VertexGroup>) {
 }
 
 /// The materials of a mesh in another paint. The mesh has numbers of its own, and each submesh has the number in
-/// the file. A number that the paint does not have keeps the own material.
+/// the file. A paint has a material for each number of the mesh (`ship_paints::cover_mesh_slots`).
 pub(super) fn in_paint(mesh: &Mesh, own: &MtlFile, paint: &MtlFile) -> MtlFile {
     let mut painted = own.clone();
     for submesh in &mesh.submeshes {

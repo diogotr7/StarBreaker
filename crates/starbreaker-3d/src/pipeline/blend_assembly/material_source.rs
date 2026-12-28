@@ -71,8 +71,8 @@ fn one_record(sidecar: &Sidecar) -> Result<&Map<String, Value>, String> {
 /// The `record_key` of [`unlisted_record`] (`NO_RECORD_KEY` in the add-on).
 const NO_RECORD_KEY: &str = "no_record";
 
-/// The record of a slot whose ID the sidecar does not have, as the add-on's `hidden_submaterial`: the
-/// surface is not drawn. `name`: the submaterial with that ID in the paint of the export, or nothing.
+/// The record of a slot whose ID the sidecar does not have, as the add-on's `hidden_submaterial`: its
+/// `.mtl` hides it, so the surface is not drawn. `name`: the submaterial with that ID in the paint of the export, or nothing.
 pub(super) fn unlisted_record(source_id: u32, name: &str) -> Map<String, Value> {
     let fields = [
         ("index", source_id.into()), ("submaterial_name", name.into()), ("record_key", NO_RECORD_KEY.into()),

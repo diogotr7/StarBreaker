@@ -244,10 +244,10 @@ fn a_slot_that_the_exporter_cannot_finish_is_for_the_add_on_in_each_paint() {
     assert_eq!(properties.numbers("Second", "starbreaker_paint_slots_1"), None);
 }
 
-/// The Idris-P has three hull decals at places that the `.mtl` of its Blackout paint does not have. The
-/// add-on gives such a slot a NoDraw material with the name of the submaterial in the own paint.
+/// The sidecar of a paint has no record for a slot that its `.mtl` hides. The add-on gives such a slot
+/// a NoDraw material with the name of the submaterial in the own paint.
 #[test]
-fn a_slot_that_the_file_of_a_paint_does_not_have_draws_nothing_in_that_paint() {
+fn a_slot_with_no_record_in_a_paint_draws_nothing_in_that_paint() {
     let paints = json!([row("palette/red", Some(PAINTED), json!([]))]);
     let slots = vec![slot("leather", 1), slot("emblem", 5)];
     let bytes = write_scene(&files(vec![record("leather", 1), record("emblem", 5)], Value::Null, paints), &ship(slots), None);

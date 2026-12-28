@@ -17,7 +17,8 @@
 //! 315p. An item fits when it has every tag that the `Paints` port of the ship requires
 //! ([`paint_port_tags`]: the vehicle XML, with its modification applied, or DataCore).
 //!
-//! [`ShipPainter::paint_list`] makes the records of the paint list.
+//! [`ShipPainter::paint_list`] makes the records of the paint list, and
+//! [`cover_mesh_slots`] gives their material files a material for each slot of the mesh.
 
 use std::collections::{HashMap, HashSet};
 
@@ -435,6 +436,26 @@ fn part_paints(
                 .collect()
         })
         .collect()
+}
+
+/// Give each material file of the paints a material for every slot of the mesh that it
+/// paints ([`crate::material_slots::cover_slots`]). A paint can have fewer materials than
+/// the ship (WOR-4194). `children`: the scene's children.
+pub(crate) fn cover_mesh_slots(
+    paints: &mut [PaintVariant],
+    hull: &crate::Mesh,
+    children: &[crate::types::EntityPayload],
+    p4k: &MappedP4k,
+) -> Result<(), Error> {
+    for paint in paints {
+        let parts = paint.parts.iter_mut().map(|part| (&children[part.child].mesh, part.materials.as_mut()));
+        for (mesh, materials) in std::iter::once((hull, paint.materials.as_mut())).chain(parts) {
+            if let Some(materials) = materials {
+                crate::material_slots::cover_slots(materials, mesh, || crate::material_slots::load_default_material(p4k))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The paint list of a ship without an export: per paint its item, display name, material

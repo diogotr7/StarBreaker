@@ -511,7 +511,8 @@ pub fn assemble_glb_with_loadout_with_progress(
             equipped: equipped.as_ref().map(|(_, tag)| tag.as_str()),
             hull_file_is_paint,
         };
-        let paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names);
+        let mut paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names);
+        super::ship_paints::cover_mesh_slots(&mut paint_variants, &root_mesh, &child_payloads, p4k)?;
         log::info!("[timing] paint list: {:.2}s", phase_start.elapsed().as_secs_f32());
         let decomposed_progress =
             progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));

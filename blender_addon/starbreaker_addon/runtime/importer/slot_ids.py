@@ -5,7 +5,8 @@ Engine rule: a face keeps its .mtl ID when the ship swaps its .mtl for a paint
 ID written on the native mesh material, or for older libraries the ID its
 built material recorded or its name in the SOURCE sidecar). The authored ID
 indexes the target sidecar directly. A target with no record for the ID hides it there (the exporter drops
-NoDraw and hidden submaterials from a sidecar): the slot gets a NoDraw record.
+NoDraw and hidden submaterials from a sidecar): the slot gets a NoDraw record. A slot past the
+paint's .mtl has a record with the engine's default material (WOR-4194, ``material_slots.rs``).
 """
 from __future__ import annotations
 

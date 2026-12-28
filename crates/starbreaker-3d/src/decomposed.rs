@@ -1443,10 +1443,7 @@ pub(crate) fn write_decomposed_export(
                 // The paint's drawn submaterials, and the ones it hides that
                 // another member of its family draws (marked NoDraw).
                 let keep = paint_drawn.for_materials(Some(materials));
-                let indices: Vec<u32> = (0..materials.materials.len())
-                    .filter(|&index| !crate::paint_drawn::hidden(materials, index, keep))
-                    .map(|index| index as u32)
-                    .collect();
+                let (kept, indices) = sidecar_material_view(Some(materials), false, keep);
                 write_material_sidecar(
                     &mut files,
                     p4k,
@@ -1458,7 +1455,7 @@ pub(crate) fn write_decomposed_export(
                     entity_name,
                     geometry_path,
                     material_path,
-                    materials,
+                    kept.as_ref().unwrap_or(materials),
                     &indices,
                     opts.texture_mip,
                     existing_asset_paths,
