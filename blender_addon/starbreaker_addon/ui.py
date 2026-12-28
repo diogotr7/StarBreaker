@@ -16,10 +16,10 @@ from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
 from .preferences import STARBREAKER_AP_preferences
-from .runtime.constants import LIGHTING_MODE_ITEMS, PROP_PACKAGE_WEAR, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.constants import LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, PROP_PACKAGE_WEAR, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
 from .runtime.lighting_mode import apply_lighting_mode
-from .runtime.package_passes import complete_package
+from .runtime.package_passes import complete_package, link_duplicates
 from .runtime.package_settings import package_wear, sync_wear
 from .runtime.parallax import sync_parallax
 from .runtime.projected_decal_control import sync_projected_decals
@@ -1593,6 +1593,18 @@ def _starbreaker_blend_import_post(import_context: object, *_args: object) -> No
         bpy.app.timers.register(lambda: _appended_timer(names), first_interval=0.05, persistent=False)
 
 
+def _duplicates_timer() -> None:
+    link_duplicates(bpy.context)
+
+
+@persistent
+def _starbreaker_depsgraph_update_post(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph) -> None:
+    # Objects came into the scene: one can be a duplicate of a ship (WOR-4289). A handler must not change data.
+    if (getattr(scene, SCENE_LIGHTING_MODE_PROP) == LIGHTING_MODE_GAME_MATCH and depsgraph.id_type_updated("COLLECTION")
+            and not bpy.app.timers.is_registered(_duplicates_timer)):
+        bpy.app.timers.register(_duplicates_timer, first_interval=0.05, persistent=False)
+
+
 CLASSES = [
     STARBREAKER_AP_preferences,
     STARBREAKER_OT_apply_paint,
@@ -1874,6 +1886,11 @@ def register() -> None:
         if getattr(handler, "__name__", "") == _starbreaker_blend_import_post.__name__:
             import_post.remove(handler)
     import_post.append(_starbreaker_blend_import_post)
+    updates = bpy.app.handlers.depsgraph_update_post
+    for handler in list(updates):
+        if getattr(handler, "__name__", "") == _starbreaker_depsgraph_update_post.__name__:
+            updates.remove(handler)
+    updates.append(_starbreaker_depsgraph_update_post)
 
 
 def unregister() -> None:
@@ -1885,6 +1902,8 @@ def unregister() -> None:
     import_post = bpy.app.handlers.blend_import_post
     if _starbreaker_blend_import_post in import_post:
         import_post.remove(_starbreaker_blend_import_post)
+    if _starbreaker_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_starbreaker_depsgraph_update_post)
     for cls in reversed(CLASSES):
         try:
             bpy.utils.unregister_class(cls)

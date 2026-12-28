@@ -22,6 +22,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 import probe_package as ship  # noqa: E402
 import starbreaker_addon  # noqa: E402
+from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import game_match_table, package_passes  # noqa: E402
 from starbreaker_addon.runtime.importer.environment_probes import probe_frame  # noqa: E402
@@ -271,7 +272,13 @@ class SwitchTests(unittest.TestCase):
                 self.assertNotEqual(copy, self.root)
                 copy.matrix_world = MOVES["moved and turned"] @ copy.matrix_world
                 bpy.context.view_layer.update()
-                if not mode_first:
+                if mode_first:
+                    # Blender in the background runs no timer.
+                    self.assertTrue(bpy.app.timers.is_registered(ui._duplicates_timer))
+                    bpy.app.timers.unregister(ui._duplicates_timer)
+                    ui._duplicates_timer()
+                    self.assertEqual(package_passes.link_duplicates(bpy.context), [])
+                else:
                     switch(GAME_MATCH)
                 for root in (self.root, copy):
                     self.check_light_of_the_probes(root)

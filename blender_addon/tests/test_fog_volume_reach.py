@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import fake_nodes
+import numpy as np
 
 fake_nodes.install()
 
@@ -48,7 +49,7 @@ class FogReachTests(unittest.TestCase):
         view._fog_probes = lambda *_arguments: ([probe], {})
         view._ambient_lights = lambda *_arguments: []
         with mock.patch.multiple(fog_volumes, is_game_match=lambda _context: True, sync_world_scatter=lambda _scene: False,
-                                 keep_realistic_fog=lambda _root: {}, stored_materials=lambda *_arguments: ({}, None)):
+                                 keep_realistic_fog=lambda _root: {}, way_home=lambda *_arguments: (np.eye(4), "why"), stored_materials=lambda *_arguments: {}):
             view.apply_fog_volumes()
         return json.loads(root[REPORT])["volumes"]
 

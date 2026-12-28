@@ -10,6 +10,7 @@ No pass makes a material. A slot or a step that the exporter did not finish is a
   scene, there are none, and it reads no package file.
 - ``run_passes(context, root, names)``: the named passes, in their order. The mark of a pass goes first and comes
   back at the end, so one that an error stops runs again on the next open.
+- ``link_duplicates(context)``: after the user duplicated a ship in Game match.
 - ``PackagePasses``: the passes that need the records of ``scene.json``.
 """
 
@@ -18,12 +19,13 @@ from __future__ import annotations
 from typing import Any, Callable, Iterable
 
 from . import package_settings
-from .importer.area_lights import AreaLightsMixin
+from .constants import PROP_PACKAGE_ROOT
+from .importer.area_lights import AreaLightsMixin, has_links_of_another_ship
 from .importer.environment_probes import EnvironmentProbesMixin
 from .importer.fog_volumes import FogVolumesMixin
 from .importer.shared_groups import merge_double_groups
 from .importer.skin_medium import apply_skin_media
-from .lighting_mode import lighting_mode, sync_game_match_flag
+from .lighting_mode import is_game_match, lighting_mode, sync_game_match_flag
 from .material_handoff import AREA_LIGHTS, PACKAGE_PASSES, finished_steps, set_package_mode, set_steps_finished, steps_to_run
 from .old_export import is_old_export
 from .paint_lamps import lamps_are_open
@@ -128,6 +130,16 @@ def complete_package(context: Any, package_root: Any, *, appended: bool = False)
         run_passes(context, package_root, names)
         set_package_mode(package_root, lighting_mode(context))
     return names
+
+
+def link_duplicates(context: Any) -> list[str]:
+    """Give each ship that the user duplicated in Game match the light links of its own rooms. The names of these ships."""
+    if not is_game_match(context):
+        return []
+    copies = [obj for obj in context.scene.objects if obj.get(PROP_PACKAGE_ROOT) and has_links_of_another_ship(obj)]
+    for root in copies:
+        run_passes(context, root, (AREA_LIGHTS,))
+    return [root.name for root in copies]
 
 
 def after_a_change_of_parts(context: Any, package_root: Any, objects: Iterable[Any]) -> None:

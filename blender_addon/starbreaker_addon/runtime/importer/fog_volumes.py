@@ -8,7 +8,7 @@ Ambient term (WOR-2467, ``InjectInscatteringCS``): in Game match only, a volume 
 ``fogColor · A`` per unit density, A being the env probe ambient of the inject pass. ``apply_fog_volumes`` gives
 each volume that a probe reaches the finished material with that light (``game_match_table.py``, WOR-3858), and in the
 Realistic mode the other one again. The add-on makes no material and no object. A volume whose lit material
-is not in the file, or whose ship the user moved, keeps the Realistic one (``ambient_missing`` in the report).
+is not in the file, or of a ship with an interior out of its place, keeps the Realistic one (``ambient_missing`` in the report).
 
 The term is an engine shortcut for the sky and bounce light the fog scatters, so while any fog volume
 has it, ``sync_world_scatter`` hides the world from volume-scatter rays (noise-free instead of
@@ -25,6 +25,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import numpy as np
+
 from .. import env_probe_utils as epu
 from .. import fog_volume_utils as fvu
 from ..container_scope import interior_anchor
@@ -34,7 +36,7 @@ from ..constants import (
     PROP_FOG_VOLUME_ID,
     PROP_FOG_VOLUME_REPORT,
 )
-from ..game_match_table import FOG, keep_realistic_fog, stored_materials
+from ..game_match_table import FOG, keep_realistic_fog, stored_materials, way_home
 from ..lighting_mode import is_game_match
 from .environment_probes import probe_frame
 
@@ -56,8 +58,9 @@ def sync_world_scatter(scene: Any) -> bool:
     return needed
 
 
-def _aabb(matrix: Any, size: Any) -> Any:
-    return epu.box_world_aabb([list(row) for row in matrix], size)
+def _aabb(home: np.ndarray, matrix: Any, size: Any) -> Any:
+    """With the ship where the exporter put it: there the exporter chose the probes of each volume."""
+    return epu.box_world_aabb(home @ np.array(matrix), size)
 
 
 class FogVolumesMixin:
@@ -77,11 +80,11 @@ class FogVolumesMixin:
             view_layer.update()  # fresh matrix_world
         objects = [package_root, *package_root.children_recursive]
         game_match = is_game_match(self.context)
-        probes, probe_skips = self._fog_probes(objects, interiors) if game_match else ([], {})
-        ambient = self._ambient_lights(objects, interiors) if probes else []
+        home, problem = way_home(package_root, lambda index: self._anchor_at(objects, interiors, index))
+        probes, probe_skips = self._fog_probes(objects, interiors, home) if game_match else ([], {})
+        ambient = self._ambient_lights(objects, interiors, home) if probes else []
         realistic = keep_realistic_fog(package_root)
-        lit, problem = (stored_materials(package_root, FOG, lambda index: self._anchor_at(objects, interiors, index))
-                        if probes else ({}, None))
+        lit = stored_materials(package_root, FOG) if probes and problem is None else {}
         volumes: dict[str, list[Any]] = {}
         for obj in objects:
             if obj.get(PROP_FOG_VOLUME_ID):
@@ -102,7 +105,7 @@ class FogVolumesMixin:
                     continue
                 row["object"] = volumes[key][0].name
                 for obj in volumes[key]:  # the user can duplicate one
-                    self._show_material(obj, box, row, probes, ambient, lit.get(key), realistic.get(key), problem)
+                    self._show_material(obj, _aabb(home, obj.matrix_world, box), row, probes, ambient, lit.get(key), realistic.get(key), problem)
         built = [row for row in rows if row["skip"] is None]
         report = {
             "built": len(built),
@@ -115,8 +118,8 @@ class FogVolumesMixin:
         package_root[PROP_FOG_VOLUME_REPORT] = json.dumps(report, sort_keys=True)
         return rows
 
-    def _fog_probes(self, objects: list[Any], interiors: list[Any]) -> tuple[list[dict[str, Any]], dict[str, str]]:
-        """The probes with a baked diffuse cube and their world boxes, in engine order, and the skipped
+    def _fog_probes(self, objects: list[Any], interiors: list[Any], home: np.ndarray) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """The probes with a baked diffuse cube and their boxes with the ship at ``home``, in engine order, and the skipped
         probes with the reason."""
         probes, skipped = [], {}
         for index, interior in enumerate(interiors):
@@ -132,16 +135,16 @@ class FogVolumesMixin:
                 if reason is not None:
                     skipped[probe.name] = reason
                     continue
-                probes.append({"probe": probe, "aabb": _aabb(anchor.matrix_world @ probe_frame(probe), probe.box_size_m)})
+                probes.append({"probe": probe, "aabb": _aabb(home, anchor.matrix_world @ probe_frame(probe), probe.box_size_m)})
         probes.sort(key=lambda item: epu.probe_order_key(item["probe"]))
         return probes, skipped
 
     @staticmethod
-    def _show_material(obj: Any, box: tuple[float, ...], row: dict[str, Any], probes: list[dict[str, Any]],
+    def _show_material(obj: Any, box: tuple[Any, Any], row: dict[str, Any], probes: list[dict[str, Any]],
                        ambient: list[dict[str, Any]], lit: Any, realistic: Any, problem: str | None) -> None:
-        """``box``: the authored size in the space of the object, by which the exporter chose the lit volumes.
+        """``box``: the corners of the authored size, by which the exporter chose the lit volumes.
         ``lit``, ``realistic``: the finished material of the file with and without the probes' light."""
-        low, high = _aabb(obj.matrix_world, box)
+        low, high = box
         reaching = [item["probe"].name for item in probes if epu.aabbs_overlap(low, high, *item["aabb"])]
         # Two objects with one id: the table does not say which material is whose, so there is no way back.
         can_show = lit is not None and realistic is not None

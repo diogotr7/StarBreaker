@@ -33,7 +33,7 @@ def _load_environment_probes():
     constants.PROP_UI_PILOT_VIEW_HIDDEN = "PROP_UI_PILOT_VIEW_HIDDEN"
     stubs = {
         package.__name__ + ".env_probe_utils": ModuleType("epu"),
-        package.__name__ + ".game_match_table": SimpleNamespace(PROBES=None, stored_materials=None),
+        package.__name__ + ".game_match_table": SimpleNamespace(PROBES=None, stored_materials=None, way_home=None),
         package.__name__ + ".instance_glow": SimpleNamespace(state_glow=None),
         importer.__name__ + ".light_power": SimpleNamespace(affects_surfaces=None, is_ambient=None),
     }
@@ -106,9 +106,9 @@ class RealisticProbeTests(unittest.TestCase):
             obj.visible_diffuse = obj.visible_glossy = True
         anchor.children_recursive = [wall]
         objects = [_Object("package", "EMPTY"), anchor, wall, seat, hull, far]
-        module._world_aabb = lambda obj: (obj.name, obj.name)
+        module._aabb_at_home = lambda _home, obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda low, high, box_low, box_high: low != "far"
-        hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)])
+        hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)], None)
         self.assertEqual(hidden, 3)
         self.assertFalse(wall.visible_diffuse or wall.visible_glossy)
         self.assertTrue(wall[module.PROP_ENV_PROBE_HID_DIFFUSE] and wall[module.PROP_ENV_PROBE_HID_GLOSSY])
@@ -129,9 +129,9 @@ class RealisticProbeTests(unittest.TestCase):
         wall = _Object("wall")
         wall.visible_diffuse = wall.visible_glossy = True
         anchor.children_recursive = [wall]
-        module._world_aabb = lambda obj: (obj.name, obj.name)
+        module._aabb_at_home = lambda _home, obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda *args: True
-        self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)]), 1)
+        self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)], None), 1)
 
     def test_realistic_is_the_default(self):
         module, _ = _load_environment_probes()

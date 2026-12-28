@@ -39,6 +39,9 @@ unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit`
 same limit holds for the blocker collections; the report has ``lamps_over_link_limit`` only when a lamp
 got none because of other packages. A package that is over the limit alone has the report of the exporter (WOR-4057).
 
+A ship that the user duplicates in Game match has the links of the first one (``has_links_of_another_ship``). ``ui.py`` runs this
+pass on the copy (WOR-4289).
+
 Each run first removes the receiver and blocker collections of the last run, but not the blocker collections of the
 paint table: a paint change in the Realistic mode takes those and does not run this pass (``paint_lamps.py``, WOR-3916).
 The package root holds the report (``starbreaker_area_light_report``).
@@ -100,6 +103,13 @@ def remove_area_lights(package_root: Any, keep: Any = frozenset()) -> None:
         if empty_receiver is not None:
             bpy.data.objects.remove(empty_receiver, do_unlink=True)
         bpy.data.collections.remove(collection)
+
+
+def has_links_of_another_ship(package_root: Any) -> bool:
+    """True for a ship that the user duplicated in Game match: its lamps and probe boxes light the rooms of the first one."""
+    linked = (obj.light_linking.receiver_collection for obj in package_root.children_recursive if PROP_AREA_LIGHT_ROOM in obj)
+    owners = {collection.get(PROP_AREA_RECEIVERS) for collection in linked if collection is not None}
+    return bool(owners - {None, package_root, package_root.name})
 
 
 def _probe_affects_this_area_only(box: Any) -> bool:

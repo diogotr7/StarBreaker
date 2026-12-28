@@ -60,10 +60,13 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   (`runtime/lamp_game_terms.py` switches the rest on the lamp trees' named nodes `fade window`
   and `box squared`, and on the glossy copies). A change runs the probe and area passes
   again on every package (each undoes its last run first). The probe boxes and the
-  fog take the finished materials of `scene.blend` (`runtime/game_match_table.py`, WOR-3858). Those materials hold
-  places in the world: a ship that is not where the exporter put it (`places` in the table) gets no probe box and
-  keeps its Realistic fog, and the reason is in the report (`starbreaker_env_probe_report`). Export it at that
-  place, or move it back. A package appended into a scene of the other
+  fog take the finished materials of `scene.blend` (`runtime/game_match_table.py`, WOR-3858). Those materials are
+  in the space of their object, so the user can move, turn or duplicate the ship (WOR-4289). The passes do their box tests
+  with the ship where the exporter put it (`way_home`): test there too, or a turned ship gets other results. A ship
+  duplicated in Game match gets its own light links from `link_duplicates` (a depsgraph handler and a timer in `ui.py`;
+  a script in the background calls it). When one interior is out of its place in the ship (`places` in the table), or the
+  file is older (no `moves_with_ship`) and the ship was moved, there is no probe box and the fog stays Realistic; the
+  reason is in `starbreaker_env_probe_report`. A package appended into a scene of the other
   mode gets its passes at once (`lighting_mode` in `starbreaker_ready`, `MODE_STEPS`). The
   shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
   A probe that does not register the add-on must define the setting itself to test Game match.
