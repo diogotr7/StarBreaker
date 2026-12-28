@@ -32,6 +32,15 @@ pub struct P4kEntry {
 }
 
 impl P4kEntry {
+    /// Whether the archive reader supports the entry's compression and encryption flags.
+    /// Payload integrity is checked only when reading the entry.
+    pub fn supports_read(&self) -> bool {
+        matches!(
+            (self.is_encrypted, self.compression_method),
+            (_, 100) | (false, 0 | 8)
+        )
+    }
+
     /// Decode the ZIP DOS `last_modified` field into Unix seconds since the
     /// epoch. Returns 0 if the timestamp is unset or the encoded date is
     /// invalid (e.g. month 0).

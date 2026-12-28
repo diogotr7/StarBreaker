@@ -1,3 +1,5 @@
+//! Sibling payload and length lookups for split DDS files.
+
 use std::path::PathBuf;
 
 /// Trait for reading sibling split files relative to a base DDS path.
@@ -5,6 +7,11 @@ pub trait ReadSibling {
     /// Read a sibling file by appending `suffix` to the base path.
     /// Returns `None` if the file does not exist.
     fn read_sibling(&self, suffix: &str) -> Option<Vec<u8>>;
+
+    /// Length of a readable sibling. Indexed readers may supply this from metadata.
+    fn sibling_len(&self, suffix: &str) -> Option<usize> {
+        self.read_sibling(suffix).map(|bytes| bytes.len())
+    }
 }
 
 /// Filesystem-based sibling reader.
