@@ -29,6 +29,8 @@
 
 use std::collections::BTreeMap;
 
+use rayon::prelude::*;
+
 use starbreaker_blend::{
     allocate_idprop_blocks, build_attribute, build_attribute_array, bytes4_data, floats2_data, floats4_data,
     write_block, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc, ATTR_DOMAIN_CORNER,
@@ -337,10 +339,9 @@ pub(super) fn plan_node_split(
     let lights = face_values(mesh, materials, false, is_light);
     let reads_color = face_values(mesh, materials, false, |sub| sub.decoded_string_gen_mask().has_vertex_colors);
     // (decal face, host face, weights of the decal corners in the host triangle).
-    let mut bound: Vec<(usize, usize, [[f64; 3]; 3])> = Vec::new();
-    for faces in part_faces.values() {
+    let bind_part = |faces: &[usize], bound: &mut Vec<_>| {
         if faces.iter().any(|&face| over_paint[face]) {
-            continue;
+            return;
         }
         // The lookup point: the centre of the part's largest triangle; its reach: the part's size
         // (its corners' largest distance from the first).
@@ -356,7 +357,7 @@ pub(super) fn plan_node_split(
         let material = |index: usize| material_indices[host_faces[index]];
         let Some(host) = host_under(&tree, &host_triangles, centre, normal, reach, &part, material)
         else {
-            continue;
+            return;
         };
         if let Some(uvs) = mesh.uvs.as_ref().filter(|_| lights[host_faces[host]]) {
             let light = |index: usize| {
@@ -373,7 +374,7 @@ pub(super) fn plan_node_split(
                 (material(index) == material(host)).then(|| light(index))
             };
             if !copy_shows_light(&part, &light(host), light_at) {
-                continue;
+                return;
             }
         }
         let host = host_faces[host];
@@ -385,10 +386,23 @@ pub(super) fn plan_node_split(
             };
             bound.push((face, host, [w0, w1, w2]));
         }
-    }
+    };
+    let parts = part_faces.into_values().collect::<Vec<_>>();
+    // Assign contiguous ranges to the export pool. The indexed collect keeps part order.
+    let chunk_size = parts.len().div_ceil(rayon::current_num_threads()).max(1);
+    let bound = parts
+        .par_chunks(chunk_size)
+        .map(|chunk| {
+            let mut bound = Vec::new();
+            for faces in chunk {
+                bind_part(faces, &mut bound);
+            }
+            bound
+        })
+        .collect::<Vec<_>>();
 
     let mut pairs = BTreeMap::new();
-    for &(face, host, _) in &bound {
+    for &(face, host, _) in bound.iter().flatten() {
         pairs.insert((material_indices[face] as usize, material_indices[host] as usize), 0usize);
     }
     for (rank, slot) in pairs.values_mut().enumerate() {
@@ -398,16 +412,16 @@ pub(super) fn plan_node_split(
     let mut host_slots = vec![-1i32; slot_count];
     host_slots.extend(split_slots.iter().map(|&(_, host)| host as i32));
     let mut new_indices = material_indices.to_vec();
-    for &(face, host, _) in &bound {
+    for &(face, host, _) in bound.iter().flatten() {
         new_indices[face] = pairs[&(material_indices[face] as usize, material_indices[host] as usize)] as i32;
     }
 
-    let any_bound = !bound.is_empty();
+    let any_bound = bound.iter().any(|chunk| !chunk.is_empty());
     let uv_layer = |uvs: &Option<Vec<[f32; 2]>>| {
         let uvs = uvs.as_ref().filter(|_| any_bound)?;
         let plain = |vertex: u32| uvs.get(vertex as usize).copied().map(uv_to_blender).unwrap_or([0.0; 2]);
         let mut layer = mesh.indices.iter().map(|&vertex| plain(vertex)).collect::<Vec<_>>();
-        for &(face, host, weights) in &bound {
+        for &(face, host, weights) in bound.iter().flatten() {
             let host_uvs = corners(host).map(plain);
             for k in 0..3 {
                 layer[face * 3 + k] = interpolate_uv(host_uvs, weights[k]);
@@ -418,7 +432,7 @@ pub(super) fn plan_node_split(
     let host_color = mesh.colors.as_ref().filter(|_| any_bound).map(|colors| {
         let plain = |vertex: u32| colors.get(vertex as usize).copied().unwrap_or([255; 4]);
         let mut layer = mesh.indices.iter().map(|&vertex| plain(vertex)).collect::<Vec<_>>();
-        for &(face, host, weights) in &bound {
+        for &(face, host, weights) in bound.iter().flatten() {
             let host_colors = corners(host).map(plain);
             for k in 0..3 {
                 layer[face * 3 + k] = interpolate_color(host_colors, weights[k]);
