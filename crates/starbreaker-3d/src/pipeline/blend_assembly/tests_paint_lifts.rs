@@ -123,7 +123,7 @@ fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
 #[test]
 fn a_submesh_takes_the_material_of_its_number_in_the_file() {
     let mut meshes = hull(&[PAINT, PAINT, PAINT]);
-    let submeshes = &mut meshes.get_mut("hull").unwrap().mesh.submeshes;
+    let submeshes = &mut Arc::make_mut(meshes.get_mut("hull").unwrap()).mesh.submeshes;
     submeshes[2].source_material_id = Some(5);
     let paint = mtl(&[PAINT, PAINT, PAINT, PAINT, PAINT, DECAL]).unwrap();
     let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: 3, paint: "red", materials: &paint }]);
@@ -136,7 +136,7 @@ fn a_submesh_takes_the_material_of_its_number_in_the_file() {
 /// The end of the name of a mesh file: that of a hull, or of the only part of a ship, with these paints.
 fn file_name(part: bool, own: Submaterials, paints: &[Submaterials]) -> String {
     let mut input = create_test_input("ship", 1);
-    let mesh = hull(own).remove("hull").unwrap().mesh;
+    let mesh = hull(own).remove("hull").unwrap().mesh.clone();
     if part {
         (input.children[0].mesh, input.children[0].materials) = (mesh, mtl(own));
     } else {
