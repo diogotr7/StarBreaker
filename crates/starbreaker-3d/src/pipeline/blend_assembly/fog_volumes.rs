@@ -95,6 +95,8 @@ pub(super) struct Volume {
     pub(super) medium: FogMedium,
     /// The unit shape at its size in the record, under `parent`, the address of the empty of the interior.
     pub(super) frame: DMat4,
+    /// The same with the faces out by their steps: the frame of the object.
+    pub(super) drawn: DMat4,
     pub(super) parent: u64,
 }
 
@@ -141,10 +143,11 @@ impl FogVolumes {
     fn write(&mut self, ptrs: &mut PtrAlloc, record: &Record, fog: &Fog, interior: usize, name: &str, parent: u64) -> Result<(), Error> {
         let material_ptr = ptrs.alloc();
         let medium = record.medium();
-        let tree = fog_tree(ptrs, fog.shape, fog.color, &medium, &[], &[]);
+        let tree = fog_tree(ptrs, fog.shape, fog.color, &medium, None);
         SceneMaterial::plain(ptrs, tree).write(&mut self.blocks, &format!("SB Fog Volume {name}"), material_ptr)?;
         let half = fog.size.map(|edge| edge / 2.0);
-        let frame = ObjectFrame::from_matrix(record.frame(record.half_apart(half, self.volumes.len())));
+        let drawn = record.frame(record.half_apart(half, self.volumes.len()));
+        let frame = ObjectFrame::from_matrix(drawn);
         let id = record.entity_id.as_deref().filter(|id| !id.is_empty()).unwrap_or(&record.name);
         let id = format!("{interior}:{id}");
         let object = MeshObject {
@@ -168,7 +171,7 @@ impl FogVolumes {
             ],
         };
         self.objects.push(object.write(ptrs, &mut self.blocks));
-        self.volumes.push(Volume { id, name: record.name.clone(), shape: fog.shape, color: fog.color, medium, frame: record.frame(half), parent });
+        self.volumes.push(Volume { id, name: record.name.clone(), shape: fog.shape, color: fog.color, medium, frame: record.frame(half), drawn, parent });
         Ok(())
     }
 }

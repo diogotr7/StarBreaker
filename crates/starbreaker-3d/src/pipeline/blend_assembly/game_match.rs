@@ -6,25 +6,28 @@
 //! a table of them, whose pointers keep them in the file:
 //!
 //! - `starbreaker_game_match_materials`, a JSON text: `{"environment_probes": [[<id>, <number>], ...],
-//!   "fog_volumes": [...], "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`.
+//!   "fog_volumes": [...], "moves_with_ship": true, "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`.
 //!   The IDs are those of the add-on's objects (`starbreaker_env_probe_id`,
 //!   `starbreaker_fog_volume_id`), the probes in the engine's order.
 //!   A fog volume that no probe reaches is not in the list: its material is the same in both modes.
 //! - `starbreaker_game_match_registry`: number as text -> pointer to the material.
 //!
-//! The materials hold places in the world, so [`Placements`] must know where each interior is.
+//! Each material is in the space of its object, so its light goes with a ship that the user moves,
+//! turns or duplicates (`moves_with_ship`; a file without it has places in the world, WOR-4289). A material
+//! also has the probes of the other interiors that reach it, so [`Placements`] must know where each one is.
 //! `places` has the first three rows of each one's world matrix: the add-on uses the materials only
-//! while the interiors are there. When one part cannot be made, the file has no table: Game match
-//! then has no probe light and no lit fog.
+//! while the interiors are in these places relative to each other. When one part cannot be made, the
+//! file has no table: Game match then has no probe light and no lit fog.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use glam::DMat4;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use starbreaker_blend::{build_material_with_node_tree_and_properties, IdPropValue, MaterialPointers, PtrAlloc};
-use starbreaker_nodes::{fog_tree, probe_tree, to_python_json, AmbientLight, BoxProbe, FogProbe, Library, ProbeFrame};
+use starbreaker_nodes::{fog_tree, probe_tree, to_python_json, AmbientLight, BoxProbe, FogLight, FogProbe, Library, ProbeFrame};
 
 use super::blender_matrix::{Matrix, Placements};
 use super::fog_volumes::FogVolumes;
@@ -133,6 +136,16 @@ fn overlap([a_low, a_high]: &Bounds, [b_low, b_high]: &Bounds) -> bool {
     (0..3).all(|axis| a_low[axis] <= b_high[axis] && b_low[axis] <= a_high[axis])
 }
 
+fn matrix(frame: &DMat4) -> Matrix {
+    Matrix(frame.as_mat4().transpose().to_cols_array_2d())
+}
+
+/// The light in the space that `to_space` gives. No frame here has a scale, so the radius stays.
+fn in_space(light: AmbientLight, to_space: &Matrix) -> AmbientLight {
+    let position = to_space.point(light.position.map(|part| part as f32)).map(f64::from);
+    AmbientLight { position, ..light }
+}
+
 /// The lights whose sphere reaches the box (`ambient_light_reaches_box`).
 fn reaching(lights: &[AmbientLight], bounds: &Bounds) -> Vec<AmbientLight> {
     let sphere = |light: &AmbientLight| [-light.radius, light.radius].map(|radius| light.position.map(|part| part + radius));
@@ -187,16 +200,17 @@ impl GameMatch {
         for volume in &fog.volumes {
             let Some(anchor) = placements.world(volume.parent) else { return Ok(Err(format!("the place of the fog {} is not known", volume.name))) };
             // The unit shape is from -1 to 1.
-            let bounds = bounds(&anchor.times(&Matrix(volume.frame.as_mat4().transpose().to_cols_array_2d())), [2.0; 3]);
+            let bounds = bounds(&anchor.times(&matrix(&volume.frame)), [2.0; 3]);
             let reached: Vec<_> = probes.iter().filter(|probe| probe.diffuse_cube.is_some() && overlap(&bounds, &probe.bounds)).collect();
             if !reached.is_empty() {
-                lit_fog.push((volume, reached, reaching(lights, &bounds)));
+                let place = anchor.times(&matrix(&volume.drawn));
+                lit_fog.push((volume, reached, reaching(lights, &bounds), [0, 1, 2].map(|row| place.0[row])));
             }
         }
         // Each cube one time, in the order of the probes.
         let mut wanted = Vec::new();
         let box_cubes = probes.iter().map(|probe| (probe.specular_cube, CubeUse::Box));
-        let fog_cubes = lit_fog.iter().flat_map(|(_, reached, _)| reached).filter_map(|probe| Some((probe.diffuse_cube?, CubeUse::Fog)));
+        let fog_cubes = lit_fog.iter().flat_map(|(_, reached, ..)| reached).filter_map(|probe| Some((probe.diffuse_cube?, CubeUse::Fog)));
         for cube in box_cubes.chain(fog_cubes) {
             if !wanted.contains(&cube) {
                 wanted.push(cube);
@@ -225,7 +239,7 @@ impl GameMatch {
         }
         // The Realistic material of the same record has the first name.
         let mut names = fog.names.clone();
-        for (volume, reached, lights) in lit_fog {
+        for (volume, reached, lights, place) in lit_fog {
             let mut sources = Vec::new();
             for probe in reached {
                 let (Some(cube), Some(inverse), Some(container)) = (probe.diffuse_cube, probe.fog_world.inverse(), probe.container.inverse()) else {
@@ -240,7 +254,7 @@ impl GameMatch {
                     intensity: probe.probe.intensity.unwrap_or(0.0),
                 });
             }
-            let tree = fog_tree(ptrs, volume.shape, volume.color, &volume.medium, &sources, &lights);
+            let tree = fog_tree(ptrs, volume.shape, volume.color, &volume.medium, Some(FogLight { place, probes: &sources, ambient: &lights }));
             made.images.use_tree(&tree);
             let name = format!("SB Fog Volume {}", free_name(&mut names, &volume.name));
             let material = SceneMaterial::plain(ptrs, tree);
@@ -276,7 +290,9 @@ impl GameMatch {
                 specular_image: image[1],
             });
         }
-        let tree = probe_tree(ptrs, &shown, &reaching(lights, &placed.bounds));
+        let to_box = placed.world.inverse()?;
+        let lights: Vec<_> = reaching(lights, &placed.bounds).into_iter().map(|light| in_space(light, &to_box)).collect();
+        let tree = probe_tree(ptrs, &shown, &lights);
         self.images.use_tree(&tree);
         let mut material = SceneMaterial::plain(ptrs, tree);
         material.hide_from_light_samples(ptrs);
@@ -313,7 +329,7 @@ impl GameMatch {
         let pointers = MaterialPointers::new(&blocks).map_err(pointer_error)?;
         let registry: Result<Vec<_>, _> =
             self.materials.iter().enumerate().map(|(number, (name, _))| Ok((number.to_string(), pointers.value(name)?))).collect();
-        let table = json!({"schema": SCHEMA, "environment_probes": self.probes, "fog_volumes": self.fog, "places": self.places});
+        let table = json!({"schema": SCHEMA, "environment_probes": self.probes, "fog_volumes": self.fog, "moves_with_ship": true, "places": self.places});
         Ok(vec![
             (TABLE.to_string(), IdPropValue::String(to_python_json(&table))),
             (REGISTRY.to_string(), IdPropValue::Group(registry.map_err(pointer_error)?)),
@@ -361,10 +377,7 @@ fn place<'a>(
         }
         let anchor = placements.world(anchor).ok_or_else(|| format!("the place of the interior {} is not known", interior.name))?;
         let container = anchor.times(&axes);
-        lights.extend(ambient.into_iter().map(|light| {
-            let position = container.point(light.position.map(|part| part as f32)).map(f64::from);
-            AmbientLight { position, ..light }
-        }));
+        lights.extend(ambient.into_iter().map(|light| in_space(light, &container)));
         for (probe, specular_cube, size) in drawn {
             let world = anchor.times(&axes.times(&probe.frame()));
             let id = probe.entity_id.as_deref().filter(|id| !id.is_empty()).unwrap_or(&probe.name);
