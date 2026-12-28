@@ -15,7 +15,8 @@ missing image or library, a material with no linked output, a slot that is not b
 a file with no built slot, and a feature of ``--require`` with a count of 0 (so a pass
 that does nothing cannot pass on a scene that has nothing for it).
 
-Numbers may differ by float32 rounding. Mesh attributes are compared exactly. Paths may
+Numbers may differ by float32 rounding; in a matrix that is measured against the length of
+the axis. Mesh attributes are compared exactly. Paths may
 differ when the file behind them is the same, so a copied export tree still compares.
 
 ``--save`` writes what the check read, with a digest of each picture. Such a file can stand for
@@ -48,6 +49,7 @@ import time
 SNAPSHOT = Path(__file__).resolve().with_name("ready_file_snapshot.py")
 REL_TOLERANCE = 1e-6
 ABS_TOLERANCE = 1e-7
+MATRICES = {"matrix_basis", "matrix_parent_inverse"}  # of an object: 4 rows, its axes are the first 3 columns
 MISSING = "<absent>"
 SAVED = ".json.gz"
 CACHE_DAYS = 3  # an entry that nobody used for so long is deleted
@@ -176,11 +178,20 @@ class Cache:
         return snapshot
 
 
-class Comparison:
-    """The differences between two snapshots, one row for each place that differs."""
+def _without_axis_rounding(a: list, b: list) -> list:
+    """``b`` with the cell of ``a`` where the two differ by the rounding of an axis: a turned axis has cells near 0 with an
+    error as large as that of its longest cell. The place of the object (the last column) is compared as any number."""
+    longest = [max(abs(row[column]) for row in a[:3]) for column in range(3)]
+    return [[x if column < 3 and abs(x - y) <= REL_TOLERANCE * longest[column] else y for column, (x, y) in enumerate(zip(*rows))]
+            for rows in zip(a, b)]
 
-    def __init__(self, a: dict, b: dict) -> None:
-        self.a, self.b = a, b
+
+class Comparison:
+    """The differences between two snapshots, one row for each place that differs. With ``any_case``, the file name of a
+    picture may differ in upper and lower case when its size and content are the same."""
+
+    def __init__(self, a: dict, b: dict, any_case: bool = False) -> None:
+        self.a, self.b, self.any_case = a, b, any_case
         self.rows: list[dict] = []
         self.seen: dict[tuple[str, str], bool] = {}  # pair of references -> do they differ
         # A reference holds the path and size of a picture, not its content. The pictures of a saved
@@ -208,6 +219,8 @@ class Comparison:
             found = [self._compare(a.get(key, MISSING), b.get(key, MISSING), f"{path}/{key}")
                      for key in sorted(a.keys() | b.keys())]
             return any(found)
+        if path.rpartition("/")[2] in MATRICES and isinstance(a, list) and isinstance(b, list):
+            b = _without_axis_rounding(a, b)
         if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
             found = [self._compare(x, y, f"{path}/{index}") for index, (x, y) in enumerate(zip(a, b))]
             return any(found)
@@ -245,7 +258,10 @@ class Comparison:
         return text.replace(export, "<export>") if len(export) > 1 else text
 
     def _compare_files(self, a: dict, b: dict, path: str) -> bool:
-        if a["bytes"] == b["bytes"] is not None and os.path.basename(a["path"]) == os.path.basename(b["path"]):
+        names = [os.path.basename(file["path"]) for file in (a, b)]
+        if self.any_case:
+            names = [name.lower() for name in names]
+        if a["bytes"] == b["bytes"] is not None and names[0] == names[1]:
             saved = "sha256" in a or "sha256" in b  # the file at that path can have changed since
             if a["path"] == b["path"] and not saved:
                 return False

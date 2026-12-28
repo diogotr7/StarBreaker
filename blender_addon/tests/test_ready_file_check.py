@@ -30,6 +30,22 @@ class ReadyFileCheckTests(unittest.TestCase):
         self.assertEqual(rows(snapshot({"v": [0.1]}), snapshot({"v": [0.10000000149]})), [])
         self.assertEqual(len(rows(snapshot({"v": [0.1]}), snapshot({"v": [0.1001]}))), 1)
 
+    def test_the_rounding_of_a_matrix_is_measured_against_the_length_of_its_axis(self) -> None:
+        # A fog box of the 890 Jump, turned a quarter: the error of a cell near 0 comes from the 8.5 in its column.
+        old = [[1.8874477802910405e-07, 8.500000953674316, -1.092784742695585e-07, -10.4], [0.0, -3.715468324116955e-07, -2.5, -1.5],
+               [-2.500000238418579, 6.417322424567828e-07, -8.250294876801807e-15, -12.4], [0.0, 0.0, 0.0, 1.0]]
+        new = [[-1.092784742695585e-07, 8.5, -1.092784742695585e-07, -10.4], [-0.0, -3.715468039899861e-07, -2.5, -1.5],
+               [-2.5, -3.715468039899861e-07, 4.776714404065591e-15, -12.4], [0.0, 0.0, 0.0, 1.0]]
+        self.assertEqual(rows(snapshot({"matrix_basis": old}), snapshot({"matrix_basis": new})), [])
+        self.assertEqual(len(rows(snapshot({"colours": old}), snapshot({"colours": new}))), 2, "only a matrix has axes")
+        small = [[cell / 100 for cell in row] for row in old]
+        turned = [[*row] for row in small]
+        turned[2][1] += 1e-6  # the same error on an axis of 0.085 is more than rounding
+        self.assertEqual([row["where"] for row in rows(snapshot({"matrix_basis": small}), snapshot({"matrix_basis": turned}))], ["matrix_basis/2/1"])
+        moved = [[*row] for row in old]
+        moved[0][3] += 1e-4
+        self.assertEqual([row["where"] for row in rows(snapshot({"matrix_basis": old}), snapshot({"matrix_basis": moved}))], ["matrix_basis/0/3"])
+
     def test_true_is_not_one_and_absent_is_not_none(self) -> None:
         self.assertEqual(len(rows(snapshot({"v": True}), snapshot({"v": 1}))), 1)
         self.assertEqual(len(rows(snapshot({"v": None}), snapshot({}))), 1)
@@ -56,6 +72,19 @@ class ReadyFileCheckTests(unittest.TestCase):
             self.assertEqual(len(rows(snapshot({"f": files[0]}), snapshot({"f": files[2]}))), 1)
             lost = {"path": files[0]["path"], "bytes": None}
             self.assertEqual(len(rows(snapshot({"f": files[0]}), snapshot({"f": lost}))), 1)
+
+    def test_only_a_compare_that_asks_for_it_ignores_the_case_of_a_picture_name(self) -> None:
+        def picture(path: str, digest: str = "1", size: int | None = 4) -> dict:
+            return snapshot({"f": {"path": path, "bytes": size, "sha256": digest}})
+
+        def found(other: dict, **rule: bool) -> int:
+            return len(Comparison(picture("/a/genericGrime.png"), other, **rule).rows)
+        self.assertEqual(found(picture("/b/genericgrime.png"), any_case=True), 0)
+        self.assertEqual(found(picture("/b/genericgrime.png")), 1, "strict unless asked")
+        self.assertEqual(found(picture("/b/genericgrime.png", digest="2"), any_case=True), 1, "other content")
+        self.assertEqual(found(picture("/b/genericgrime.png", size=5), any_case=True), 1, "other size")
+        self.assertEqual(found(picture("/b/genericgrime.png", size=None), any_case=True), 1, "missing")
+        self.assertEqual(found(picture("/b/generic_grime.png"), any_case=True), 1, "another name")
 
     def test_a_saved_snapshot_needs_no_pictures_and_still_finds_a_changed_one(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

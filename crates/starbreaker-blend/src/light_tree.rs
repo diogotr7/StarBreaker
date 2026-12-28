@@ -33,17 +33,17 @@ pub struct LightGobo<'a> {
 /// With `d` the distance from the lamp's centre (`light_tree_point.rs`
 /// `centre_distance`, as the engine's `length(surfaceToLightCenterCR)`; not Ray
 /// Length, which runs to the sampled bulb point, WOR-1611) the Emission strength is
-/// `phys(d) * fade(d) * (t d / rb)^2`, `phys(d) = 1 / (1 + t max(d/rb - 1, 0))^2`,
-/// `fade(d) = saturate((1 - d/R) / f)^2`. The last factor turns the far-field
-/// lamp power `I / t^2` into the engine's `I / rb^2 * phys(d)` (WOR-1733), so
-/// Cycles follows the engine for `d > rb` when the lamp's soft falloff is off
-/// (`set_lamp_hard_falloff`).
+/// `phys(d) * fade(d) * (d / (rb n))^2`, `phys(d) = 1 / (1 + t max(d/rb - 1, 0))^2`,
+/// `fade(d) = saturate((1 - d/R) / f)^2`, `n` = [`LightWindow::reach_gain`]. The last
+/// factor turns the lamp power `I n^2` into the engine's `I / rb^2 * phys(d)`
+/// (WOR-1733), so Cycles follows the engine for `d > rb` when the lamp's soft
+/// falloff is off (`set_lamp_hard_falloff`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightWindow {
     /// `rb`: the bulb radius the engine's shader uses (`rb_gpu`, from
     /// `sizeParams.bulbRadius`; WOR-1733), in metres.
     pub bulb_radius_m: f32,
-    /// `t`, `miscParams.attenuationTweak`.
+    /// `t`, `miscParams.attenuationTweak`; 0 is a light with no falloff inside `R`.
     pub attenuation_tweak: f32,
     /// `R`, `sizeParams.lightRadius` in metres.
     pub radius_m: f32,
@@ -52,12 +52,21 @@ pub struct LightWindow {
 }
 
 impl LightWindow {
+    /// `n = (R/rb) sqrt(phys(R))`: the lamp power is `4 pi^2 I n^2`, the inverse-square
+    /// light that equals the engine's (before the fade) at the light radius `R`. It is 1
+    /// for `t = 1` and `R > rb`, and about `1 / t` for `R >> rb / t`. The far field
+    /// `1 / t` itself does not exist for `t = 0` (WOR-4183).
+    pub fn reach_gain(&self) -> f32 {
+        let (x, t) = (self.radius_m / self.bulb_radius_m, self.attenuation_tweak);
+        if x > 1.0 { 1.0 / (t + (1.0 - t) / x) } else { x }
+    }
+
     /// The strength the node tree computes at distance `d` (reference for tests).
     pub fn strength(&self, d: f32) -> f32 {
         let (rb, t) = (self.bulb_radius_m, self.attenuation_tweak);
         let phys = 1.0 / (1.0 + t * (d / rb - 1.0).max(0.0)).powi(2);
         let fade = ((1.0 - d / self.radius_m) / self.fade_fraction).clamp(0.0, 1.0).powi(2);
-        phys * fade * (t * d / rb).powi(2)
+        phys * fade * (d / (rb * self.reach_gain())).powi(2)
     }
 }
 
@@ -229,11 +238,12 @@ pub fn write_light_node_tree(
     muted
 }
 
-/// `phys(d) fade(d) (t d / rb)^2` of a punctual light, `d` = the centre distance `path`.
+/// `phys(d) fade(d) (d / (rb n))^2` of a punctual light, `d` = the centre distance `path`.
 fn punctual_window(g: &mut NodeTree, ptrs: &mut PtrAlloc, w: &LightWindow, path: (usize, usize)) -> (usize, usize) {
     let (rb, t, r, f) = (w.bulb_radius_m, w.attenuation_tweak, w.radius_m, w.fade_fraction);
-    // g = t d/rb / (1 + t max(d/rb - 1, 0)); h = saturate((1 - d/R) / f); strength = (g h)^2
-    let td = g.math(ptrs, "t d / rb", MATH_MULTIPLY, false, -1300.0, [0.0, t / rb, 0.0]);
+    let near = 1.0 / (rb * w.reach_gain());
+    // g = d/(rb n) / (1 + t max(d/rb - 1, 0)); h = saturate((1 - d/R) / f); strength = (g h)^2
+    let td = g.math(ptrs, "d / (rb n)", MATH_MULTIPLY, false, -1300.0, [0.0, near, 0.0]);
     let x1 = g.math(ptrs, "d / rb - 1", MATH_MULTIPLY_ADD, false, -1300.0, [0.0, 1.0 / rb, -1.0]);
     let x1p = g.math(ptrs, "max(d / rb - 1, 0)", MATH_MAXIMUM, false, -1100.0, [0.0, 0.0, 0.0]);
     let den = g.math(ptrs, "1 + t max(..)", MATH_MULTIPLY_ADD, false, -900.0, [0.0, t, 1.0]);
