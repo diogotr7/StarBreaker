@@ -411,7 +411,7 @@ impl SceneMaterials {
 
     /// The datablocks of these finished materials with all that they use, for a file of their own. `meshes`: new
     /// meshes for the same file, each with the materials of its added slots, which are in `names`. Also gives their names.
-    pub(super) fn blocks_of(&self, names: &[&str], meshes: &[(&ForeignMesh, Vec<Option<&str>>)]) -> Result<(Vec<u8>, Vec<String>), Error> {
+    pub(super) fn blocks_of(&self, names: &[&str], meshes: &[(&ForeignMesh, &[Option<String>])]) -> Result<(Vec<u8>, Vec<String>), Error> {
         // The groups and images take their addresses from the plan of the scene, so these are free.
         let mut ptrs = PtrAlloc::new(OWN_FILE_ADDRESSES);
         let materials = || names.iter().map(|name| (*name, &self.materials[*name]));
@@ -424,7 +424,7 @@ impl SceneMaterials {
         }
         let mut mesh_blocks = MeshBlocks::default();
         let mesh_names = meshes.iter().map(|(mesh, added)| {
-            let slots: Vec<u64> = added.iter().map(|name| name.map_or(0, |name| addresses[name])).collect();
+            let slots: Vec<u64> = added.iter().map(|name| name.as_ref().map_or(0, |name| addresses[&**name])).collect();
             mesh_blocks.add_for_item(&mut ptrs, mesh, &slots)
         });
         let mesh_names = mesh_names.collect();

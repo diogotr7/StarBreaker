@@ -3868,7 +3868,7 @@ that the same surface has in `scene.blend` or in another outfit (a hash after it
 find it by its name in its own file. Files of earlier outfits stay in the package.
 
 **Raised sheets of an item** (WOR-4116). A slot that is a raised sheet (see "What a raised sheet changes") has the name
-`<material>__raised_sheet` in `material_slots`, or in `added_slots`, and the file has that copy. The original is in the
+`<material>__raised_sheet` in `material_slots`, and the file has that copy. The original is in the
 file only when another slot of the item shows it. With `"raised_sheets": 1` in `outfit.finished.passes` the exporter
 looked at every item, so a slot with another name is no sheet. Without the mark no slot has a copy: the exporter could not
 do the pass, or it could not do the one for `relief_meshes`.
