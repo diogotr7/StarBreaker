@@ -90,7 +90,8 @@ impl ForeignMesh {
         properties
     }
 
-    fn shape(&self) -> (String, IdPropValue) {
+    /// The digest property for a mesh whose source the add-on tracks.
+    pub(super) fn shape(&self) -> (String, IdPropValue) {
         (SHAPE_PROPERTY.to_string(), IdPropValue::String(mesh_shape(&self.mesh)))
     }
 }
@@ -215,17 +216,18 @@ pub(super) struct MeshBlocks<'a> {
 
 impl<'a> MeshBlocks<'a> {
     /// Give `new`, which came from `linked`, its place in the file; its address. `materials`: the address of the material in each
-    /// added slot, 0 for none. `keep_source`: the package has a paint table, or is a character.
+    /// added slot, 0 for none. `shape` is present when the package has a paint table or is a character.
     pub(super) fn add(
-        &mut self, ptrs: &mut PtrAlloc, new: &'a ForeignMesh, linked: LinkedMesh, materials: &[u64], keep_source: bool,
+        &mut self, ptrs: &mut PtrAlloc, new: &'a ForeignMesh, linked: LinkedMesh, materials: &[u64],
+        shape: Option<(String, IdPropValue)>,
     ) -> u64 {
         let mut slots: Vec<u64> =
             new.stored.materials.iter().map(|name| name.as_ref().map_or(0, |name| self.linked_material(ptrs, linked.library, name))).collect();
         slots.extend(materials);
         let mut properties = new.properties(slots.len());
-        if keep_source {
+        if let Some(shape) = shape {
             properties.push((SOURCE_PROPERTY.to_string(), IdPropValue::LinkedMesh(linked.mesh)));
-            properties.push(new.shape());
+            properties.push(shape);
         }
         self.place(ptrs, new, linked.library, slots, properties).ptr
     }

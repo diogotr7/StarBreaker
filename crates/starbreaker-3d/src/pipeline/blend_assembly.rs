@@ -5320,26 +5320,36 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
     let changed_objects = || foreign_meshes.iter().flat_map(|found| &found.objects);
     let mut new_meshes: HashMap<usize, Vec<u64>> = HashMap::new(); // instance -> the address of each mesh
     // The meshes that the file shows come first: they have the names that they have in a file with one paint.
+    let mut meshes_in_order = Vec::new();
     for is_shown in [true, false] {
         for object in changed_objects() {
             let shown = object.paints[0].mesh;
             for place in (0..object.meshes.len()).filter(|place| (Some(*place) == shown) == is_shown) {
-                let first = object.paints.iter().find(|paint| paint.mesh == Some(place)).expect("a paint shows each mesh");
-                let added: Vec<u64> = first
-                    .added
-                    .iter()
-                    .map(|name| name.as_ref().map_or(0, |name| material_block(&mut ptrs, &mut scene_material_order, name)))
-                    .collect();
-                let (mesh, library, _) = linked_mesh_ids[object.instance];
-                let linked = foreign_meshes::LinkedMesh { mesh, library };
-                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, keep_source);
-                new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
-                if is_shown {
-                    let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
-                    let (_, object, materials, links) = &mut local_mesh_object_data[entry];
-                    foreign_meshes::point_at_mesh(object, (materials, links), ptr, &local_mesh_object_entries[entry].6, added.len());
-                }
+                meshes_in_order.push((is_shown, object, place));
             }
+        }
+    }
+    // The indexed parallel iterator collects one shape per mesh in placement order.
+    let shapes: Vec<_> = if keep_source {
+        meshes_in_order.par_iter().map(|&(_, object, place)| Some(object.meshes[place].shape())).collect()
+    } else {
+        vec![None; meshes_in_order.len()]
+    };
+    for ((is_shown, object, place), shape) in meshes_in_order.into_iter().zip(shapes) {
+        let first = object.paints.iter().find(|paint| paint.mesh == Some(place)).expect("a paint shows each mesh");
+        let added: Vec<u64> = first
+            .added
+            .iter()
+            .map(|name| name.as_ref().map_or(0, |name| material_block(&mut ptrs, &mut scene_material_order, name)))
+            .collect();
+        let (mesh, library, _) = linked_mesh_ids[object.instance];
+        let linked = foreign_meshes::LinkedMesh { mesh, library };
+        let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, shape);
+        new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
+        if is_shown {
+            let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
+            let (_, object, materials, links) = &mut local_mesh_object_data[entry];
+            foreign_meshes::point_at_mesh(object, (materials, links), ptr, &local_mesh_object_entries[entry].6, added.len());
         }
     }
     // The materials of the slots that the pass adds in the other paints. Those of the decal meshes have their blocks.
