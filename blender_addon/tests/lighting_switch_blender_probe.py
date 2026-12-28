@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import unittest
 from pathlib import Path
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
@@ -34,11 +35,14 @@ PROBE_REPORT, FOG_REPORT = "starbreaker_env_probe_report", "starbreaker_fog_volu
 GAME_MATCH, REALISTIC = "GAME_MATCH", "REALISTIC"
 CONTAINER = Matrix.Translation((2.0, -1.0, 0.5)) @ Matrix.Rotation(math.radians(30), 4, "Z")
 MIST, DRY = "0:id-mist", "0:id-dry"
+#: Where the user puts the ship. A turn changes which meshes the world axes of a box reach (``beside``).
+MOVES = {"moved": Matrix.Translation((30.0, -4.0, 2.0)), "turned": Matrix.Rotation(math.radians(15), 4, "Z"),
+         "moved and turned": Matrix.Translation((-7.0, 90.0, 3.0)) @ Matrix.Rotation(2.0, 4, (1.0, 2.0, 3.0))}
 
 
 def probe(name: str, position: list[float], size: list[float]) -> dict:
     return {"name": name, "entity_id": f"id-{name}", "position": position, "rotation": [1.0, 0.0, 0.0, 0.0],
-            "box_size_m": size, "attenuation_falloff_max": 0.3, "active": True, "runtime": False, "active_state": "on",
+            "box_size_m": size, "attenuation_falloff_max": 0.3, "affects_this_area_only": True, "active": True, "runtime": False, "active_state": "on",
             "intensity": 1.5, "color": [0.5, 1.0, 1.0], "specular_multiplier": 1.0, "sort_priority": 0,
             "specular_cube": "Data/cube.exr", "diffuse_cube": "Data/cube.exr", "cube_layout": "dds_faces_stacked_y"}
 
@@ -58,18 +62,44 @@ def shown(root, prop: str) -> dict:
     return {key: obj.material_slots[0].material.name for key, obj in objects(root, prop).items()}
 
 
+def plain(text: str | None) -> str | None:
+    """With no Blender number: a duplicate has the names of the first ship with one."""
+    return re.sub(r"\.\d{3}\b", "", text) if text is not None else None
+
+
 def look(root) -> dict:
     """The boxes and the fog of the package with their materials, and the visibility of the other objects."""
     rows = {}
     for prop in (PROBE_ID, FOG_ID):
         for key, obj in objects(root, prop).items():
             material = obj.material_slots[0].material
-            rows[key] = (obj.name, material.name, ship.digest(material), [round(v, 5) for row in obj.matrix_world for v in row],
-                         obj.get(LIT), len(obj.data.vertices))
-    rows["others"] = {obj.name: (obj.visible_diffuse, obj.visible_glossy) for obj in root.children_recursive
+            rows[key] = (plain(obj.name), material.name, ship.digest(material), obj.get(LIT), len(obj.data.vertices))
+    rows["others"] = {plain(obj.name): (obj.visible_diffuse, obj.visible_glossy) for obj in root.children_recursive
                       if not obj.get(PROBE_ID)}
-    rows["reports"] = [root.get(name) for name in (PROBE_REPORT, FOG_REPORT)]
+    rows["reports"] = [plain(root.get(name)) for name in (PROBE_REPORT, FOG_REPORT)]
     return rows
+
+
+def places(root) -> dict:
+    """The boxes and the fog as seen from the package root."""
+    home = root.matrix_world.inverted()
+    return {key: home @ obj.matrix_world for prop in (PROBE_ID, FOG_ID) for key, obj in objects(root, prop).items()}
+
+
+def lit_objects(root) -> dict:
+    """The objects that each probe box lights."""
+    return {key: set(box.light_linking.receiver_collection.objects) for key, box in objects(root, PROBE_ID).items()}
+
+
+def duplicate(root):
+    """What Shift D does with the whole ship. The root of the copy."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in [root, *root.children_recursive]:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    bpy.ops.object.duplicate()
+    bpy.context.view_layer.update()
+    return bpy.context.view_layer.objects.active
 
 
 def switch(mode: str) -> None:
@@ -101,6 +131,8 @@ def add_room(root, interior) -> None:
     anchor.matrix_world = CONTAINER
     wall = add_child(anchor, "wall", 1.0)
     wall.matrix_local = probe_frame(interior.environment_probes[0])
+    beside = add_child(anchor, "beside", 0.1)  # just outside the larger box, by the axes of the world
+    beside.matrix_world = Matrix.Translation(CONTAINER @ probe_frame(interior.environment_probes[1]).translation + Vector((4.5, 0.0, 0.0)))
     for record in interior.fog_volumes:
         obj = add_child(anchor, f"fog_{record.name}", 2.0)  # the unit shape
         obj.matrix_local = probe_frame(record) @ Matrix.Scale(0.5, 4)
@@ -110,7 +142,7 @@ def add_room(root, interior) -> None:
     numbers = {"0:id-near": 0, "0:id-far": 1, MIST: 2}
     root[REGISTRY] = {str(number): unmarked(f"lit {key}") for key, number in numbers.items()}
     root[TABLE] = json.dumps({
-        "schema": game_match_table.TABLE_SCHEMA,
+        "schema": game_match_table.TABLE_SCHEMA, "moves_with_ship": True,
         "places": [[0, [value for row in list(anchor.matrix_world)[:3] for value in row]]],
         "environment_probes": [["0:id-near", 0], ["0:id-far", 1]], "fog_volumes": [[MIST, 2]]})
 
@@ -128,11 +160,12 @@ def make_file() -> dict:
     root, _mesh = ship.ship(scene)
     add_room(root, PackageBundle.load(scene).scene.interiors[0])
     switch(GAME_MATCH)
-    built = {GAME_MATCH: look(root)}
+    built = {GAME_MATCH: look(root), "places": places(root)}
     assert shown(root, PROBE_ID) == {"0:id-near": "lit 0:id-near", "0:id-far": "lit 0:id-far"}, built
     assert shown(root, FOG_ID) == {MIST: f"lit {MIST}", DRY: "fog_dry"}, built
     assert json.loads(objects(root, FOG_ID)[MIST][LIT])["ambient_lights"] == ["glow"], built
     assert built[GAME_MATCH]["others"]["wall"] == (False, False), built
+    assert built[GAME_MATCH]["others"]["beside"] == (True, True), built
     switch(REALISTIC)
     built[REALISTIC] = look(root)
     assert shown(root, PROBE_ID) == {}, built
@@ -205,15 +238,67 @@ class SwitchTests(unittest.TestCase):
                 self.check_no_light_of_the_probes(reason)
                 self.assertEqual({m.name: ship.digest(m) for m in bpy.data.materials}, materials)
 
-    def test_a_moved_ship_has_no_light_of_the_probes_until_it_is_back(self) -> None:
-        home = self.root.matrix_world.copy()
-        self.root.matrix_world = Matrix.Translation((30.0, -4.0, 2.0)) @ Matrix.Rotation(0.7, 4, "Z") @ home
-        switch(GAME_MATCH)
-        self.check_no_light_of_the_probes(game_match_table.MOVED)
-        self.root.matrix_world = home
-        switch(REALISTIC)
-        switch(GAME_MATCH)
-        self.assertEqual(look(self.root), self.built[GAME_MATCH])
+    def check_light_of_the_probes(self, root) -> None:
+        self.assertEqual(look(root), self.built[GAME_MATCH])
+        for key, place in places(root).items():
+            for made, wanted in zip(place, self.built["places"][key]):
+                self.assertLess((made - wanted).length, 1e-4, key)
+        own = {obj for obj in root.children_recursive if obj.type == "MESH" and not obj.get(PROBE_ID)}
+        self.assertEqual(lit_objects(root), {"0:id-near": own, "0:id-far": own})
+
+    def test_a_ship_in_another_place_has_the_same_light(self) -> None:
+        for name, move in MOVES.items():
+            for mode_first in (True, False):
+                with self.subTest(move=name, mode_first=mode_first):
+                    self.open(SOURCE)
+                    if mode_first:
+                        switch(GAME_MATCH)
+                    self.root.matrix_world = move @ self.root.matrix_world
+                    bpy.context.view_layer.update()
+                    if mode_first:
+                        self.check_light_of_the_probes(self.root)  # with no pass
+                        switch(REALISTIC)
+                    switch(GAME_MATCH)
+                    self.check_light_of_the_probes(self.root)
+
+    def test_a_duplicate_has_the_same_light_at_its_own_place(self) -> None:
+        for mode_first in (True, False):
+            with self.subTest(mode_first=mode_first):
+                self.open(SOURCE)
+                if mode_first:
+                    switch(GAME_MATCH)
+                copy = duplicate(self.root)
+                self.assertNotEqual(copy, self.root)
+                copy.matrix_world = MOVES["moved and turned"] @ copy.matrix_world
+                bpy.context.view_layer.update()
+                if not mode_first:
+                    switch(GAME_MATCH)
+                for root in (self.root, copy):
+                    self.check_light_of_the_probes(root)
+
+    def test_a_room_that_left_the_ship_takes_the_light_until_it_is_back(self) -> None:
+        def no_key() -> None:
+            table = json.loads(self.root[TABLE])
+            del table["moves_with_ship"]
+            self.root[TABLE] = json.dumps(table)
+            self.root.matrix_world = MOVES["moved"] @ self.root.matrix_world
+
+        def other_room() -> None:
+            table = json.loads(self.root[TABLE])
+            table["places"].append([0, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]])
+            self.root[TABLE] = json.dumps(table)
+
+        for change in (no_key, other_room):
+            with self.subTest(change=change.__name__):
+                self.open(SOURCE)
+                home, table = self.root.matrix_world.copy(), self.root[TABLE]
+                change()
+                switch(GAME_MATCH)
+                self.check_no_light_of_the_probes(game_match_table.MOVED)
+                self.root.matrix_world, self.root[TABLE] = home, table
+                switch(REALISTIC)
+                switch(GAME_MATCH)
+                self.check_light_of_the_probes(self.root)
 
     def test_a_package_appended_into_a_scene_of_the_other_mode_gets_that_mode_on_open(self) -> None:
         for source_mode, scene_mode in ((REALISTIC, GAME_MATCH), (GAME_MATCH, REALISTIC)):
