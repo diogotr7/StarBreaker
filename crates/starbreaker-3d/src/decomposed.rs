@@ -3144,14 +3144,8 @@ fn canonical_sidecar_materials_from_source(
         let mut original_indices = Vec::new();
         let mut non_hidden = Vec::new();
         let source_count = parsed.materials.len() as u32;
-        for (idx, material) in parsed.materials.iter().enumerate() {
-            // A hidden submaterial stays when the caller keeps it: a paint of
-            // the same family draws it, so its faces are in the mesh
-            // (`crate::paint_drawn`). The sidecar marks it NoDraw.
-            if material.should_hide() && !fallback_indices.contains(&(idx as u32)) {
-                continue;
-            }
-            original_indices.push(idx as u32);
+        for (idx, material) in canonical_source_slots(parsed, fallback_indices) {
+            original_indices.push(idx);
             non_hidden.push(material.clone());
         }
         // Slots past the source's submaterials draw with the engine default
@@ -3173,6 +3167,20 @@ fn canonical_sidecar_materials_from_source(
 
     // Fallback path: preserve previous behaviour when we can't reload the source file.
     (fallback_materials.clone(), fallback_indices.to_vec())
+}
+
+/// A hidden source slot stays when the caller keeps it, for example when a
+/// paint of the same family draws its faces. The sidecar marks it NoDraw.
+fn canonical_source_slots<'a>(
+    source: &'a MtlFile,
+    fallback_indices: &'a [u32],
+) -> impl Iterator<Item = (u32, &'a SubMaterial)> + 'a {
+    source
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(idx, material)| (idx as u32, material))
+        .filter(|(idx, material)| !material.should_hide() || fallback_indices.contains(idx))
 }
 
 /// Per-export `.mtl` parse memo keyed by lowercased P4K path. Values are
@@ -5768,17 +5776,33 @@ fn ddna_alpha_channel_for_exported_source(
 /// that role, or the file is a normal map. In a `MeshDecal` the slot is the
 /// specular slot, so a specular image there is not one (WOR-3984).
 fn direct_normal_path<'a>(p4k: &MappedP4k, material: &'a SubMaterial) -> Option<&'a str> {
+    material.normal_tex.as_ref()?;
+    direct_normal_path_from_slots(p4k, material, &material.semantic_texture_slots())
+}
+
+fn direct_normal_path_from_slots<'a>(
+    p4k: &MappedP4k,
+    material: &'a SubMaterial,
+    slots: &[SemanticTextureBinding],
+) -> Option<&'a str> {
     let path = material.normal_tex.as_deref()?;
-    let has_role = material.semantic_texture_slots().iter().any(|binding| {
+    let has_role = slots.iter().any(|binding| {
         binding.slot == "TexSlot2" && binding.role == TextureSemanticRole::NormalGloss
     });
     (has_role || crate::pipeline::is_normal_map(p4k, path)).then_some(path)
 }
 
 fn normal_gloss_ddna_source_paths(material: &SubMaterial) -> Vec<String> {
+    ddna_source_paths_from_slots(material, material.semantic_texture_slots())
+}
+
+fn ddna_source_paths_from_slots(
+    material: &SubMaterial,
+    slots: Vec<SemanticTextureBinding>,
+) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
-    for binding in material.semantic_texture_slots() {
+    for binding in slots {
         if !matches!(binding.role, TextureSemanticRole::NormalGloss) {
             continue;
         }
@@ -5862,55 +5886,6 @@ fn slot_texture_mip(role: TextureSemanticRole, texture_mip: u32) -> u32 {
     match role {
         TextureSemanticRole::Stencil => 0,
         _ => texture_mip,
-    }
-}
-
-/// List every `(raw texture path, flavor, mip)` key that `export_texture_asset`
-/// would decode for `materials`, covering each submaterial's non-virtual
-/// semantic slots plus direct diffuse (Generic) and normal-gloss (Normal)
-/// textures ([`direct_normal_path`]). Decodes nothing: paths are the verbatim slot
-/// paths, matching the keys `export_texture_asset` passes to `cached_load_keyed`. May contain
-/// duplicates; callers dedupe. Layer submaterial textures are collected by the
-/// prewarm walk via [`texture_load_keys_from_material`] on each resolved layer
-/// submaterial (an unenumerated path only forfeits pre-decode speedup, never
-/// correctness — it decodes serially as before).
-fn texture_load_keys_from_materials(
-    p4k: &MappedP4k,
-    materials: &MtlFile,
-    texture_mip: u32,
-) -> Vec<(String, TextureFlavor, u32)> {
-    let mut keys = Vec::new();
-    for material in &materials.materials {
-        texture_load_keys_from_material(p4k, material, texture_mip, &mut keys);
-    }
-    keys
-}
-
-/// Collect the `(raw texture path, flavor, mip)` keys `export_texture_asset` would
-/// decode for one submaterial: non-virtual semantic slots plus direct diffuse
-/// (Generic) and normal-gloss (Normal). Shared by the top-level walk and the
-/// layer-submaterial walk so both feed the same prewarm request set.
-fn texture_load_keys_from_material(
-    p4k: &MappedP4k,
-    material: &crate::mtl::SubMaterial,
-    texture_mip: u32,
-    keys: &mut Vec<(String, TextureFlavor, u32)>,
-) {
-    for binding in material.semantic_texture_slots() {
-        if binding.is_virtual {
-            continue;
-        }
-        keys.push((
-            binding.path.clone(),
-            slot_texture_flavor(binding.role),
-            slot_texture_mip(binding.role, texture_mip),
-        ));
-    }
-    if let Some(path) = material.diffuse_tex.as_deref() {
-        keys.push((path.to_string(), TextureFlavor::Generic, texture_mip));
-    }
-    if let Some(path) = direct_normal_path(p4k, material) {
-        keys.push((path.to_string(), TextureFlavor::Normal, texture_mip));
     }
 }
 
@@ -6058,56 +6033,11 @@ pub(crate) fn prewarm_decomposed_textures(
     texture_container: TextureContainer,
     existing_asset_paths: Option<&ExistingAssetPaths>,
 ) -> (PngCache, MtlCache, Vec<String>) {
-    // Resolve source materials + collect keys serially (cheap .mtl parses,
-    // deduped via a local mtl cache). Texture DECODE is the expensive part and
-    // is parallelized below.
-    let mut mtl_cache: MtlCache = HashMap::new();
-    let mut requests: HashSet<(String, TextureFlavor, u32)> = HashSet::new();
-    // DDNA→roughness sources, enumerated from the SAME canonical sidecar
-    // materials the writer walks — including layer submaterials via
-    // `resolve_layer_submaterial` (previously enumerated from the raw
-    // geometry-attached materials, which missed canonical-only sources and all
-    // layer submaterials; those decoded serially inside the writer loops).
-    let mut ddna_sources: HashSet<String> = HashSet::new();
-    for (materials, material_path, geometry_path) in assets {
-        let source_material_path = canonical_material_source_path(
-            p4k,
-            materials,
-            material_path,
-            geometry_path,
-            &mut mtl_cache,
-        );
-        let source = load_mtl_cached(p4k, &mut mtl_cache, &source_material_path);
-        let (sidecar_materials, _indices) =
-            canonical_sidecar_materials_from_source(source.as_deref(), materials, &[]);
-        for key in texture_load_keys_from_materials(p4k, &sidecar_materials, texture_mip) {
-            requests.insert(key);
-        }
-        for material in &sidecar_materials.materials {
-            for src in normal_gloss_ddna_source_paths(material) {
-                ddna_sources.insert(src);
-            }
-            for layer in &material.layers {
-                let Some(layer_mtl) = load_mtl_cached(p4k, &mut mtl_cache, &layer.path) else {
-                    continue;
-                };
-                if let Some(layer_sub) =
-                    crate::mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)
-                {
-                    for src in normal_gloss_ddna_source_paths(layer_sub) {
-                        ddna_sources.insert(src);
-                    }
-                    // Layer submaterial textures were previously decoded one at
-                    // a time inside the serial writer (`layer_exports`); feed
-                    // them into the parallel prewarm with the same raw-path
-                    // keys the writer's `export_texture_asset` calls use.
-                    let mut layer_keys = Vec::new();
-                    texture_load_keys_from_material(p4k, layer_sub, texture_mip, &mut layer_keys);
-                    requests.extend(layer_keys);
-                }
-            }
-        }
-    }
+    let mut mtl_cache = MtlCache::new();
+    let prewarm_requests::PrewarmRequests {
+        textures: requests,
+        ddna_sources,
+    } = collect_prewarm_requests(p4k, assets, texture_mip, &mut mtl_cache);
     // Honour `--skip-existing-assets`: the writer short-circuits on
     // `existing_asset_paths` BEFORE consulting the cache, so decoding those
     // textures here would be paid in full and never consulted.
@@ -7705,48 +7635,61 @@ mod tests {
     }
 
     #[test]
-    fn texture_load_keys_collects_direct_diffuse_and_normal() {
-        let materials = MtlFile {
+    fn prewarm_collects_distinct_slots_for_meshes_sharing_a_source_path() {
+        // Synthetic meshes that reference the same unavailable source. Each
+        // mesh supplies its own final slots when the file cannot be loaded.
+        let source = "Data/Test/shared.mtl";
+        let mut first = MtlFile {
             materials: vec![sample_submaterial()],
-            source_path: None,
+            source_path: Some(source.into()),
             paint_override: None,
             material_set: Default::default(),
         };
-        let fixture = super::texture_container_tests::fixture::archive_with_extra(Vec::new());
-        let keys = texture_load_keys_from_materials(&fixture.p4k, &materials, 1);
-        assert!(keys.contains(&(
-            "Objects/Ships/Test/hull_diff.dds".to_string(),
-            TextureFlavor::Generic,
-            1
-        )));
-        assert!(keys.contains(&(
-            "Objects/Ships/Test/hull_ddna.dds".to_string(),
-            TextureFlavor::Normal,
-            1
-        )));
-    }
+        first.materials[0].texture_slots.clear();
+        let mut second = first.clone();
+        second.materials[0].normal_tex = Some("Data/Test/second_ddna.dds".into());
+        second.materials[0].texture_slots.push(mtl::TextureSlotBinding {
+            slot: "TexSlot1".into(),
+            path: "Data/Test/second_diff.dds".into(),
+            is_virtual: false,
+        });
+        let assets = [
+            (first, source.into(), "Data/Test/first.cgf".into()),
+            (second, source.into(), "Data/Test/second.cgf".into()),
+        ];
+        let layer = crate::test_xml::encode(
+            r#"<Material Name="paint" Shader="Layer"><Textures>
+              <Texture Map="TexSlot1" File="Data/Test/layer_diff.dds"/>
+            </Textures></Material>"#,
+        );
+        let fixture = super::texture_container_tests::fixture::archive_with_extra(vec![(
+            r"Data\libs\materials\metal\test_layer.mtl",
+            layer,
+        )]);
+        let requests = collect_prewarm_requests(&fixture.p4k, &assets, 1, &mut MtlCache::new());
 
-    #[test]
-    fn texture_load_keys_from_single_material_matches_layer_walk_needs() {
-        // The prewarm layer walk feeds each resolved layer SUBMATERIAL through
-        // this collector; it must yield the same slot/diffuse/normal keys the
-        // whole-file collector yields for a top-level submaterial.
-        let material = sample_submaterial();
-        let mut keys = Vec::new();
-        let fixture = super::texture_container_tests::fixture::archive_with_extra(Vec::new());
-        texture_load_keys_from_material(&fixture.p4k, &material, 1, &mut keys);
-        let whole_file = texture_load_keys_from_materials(&fixture.p4k, &MtlFile {
-            materials: vec![sample_submaterial()],
-            source_path: None,
-            paint_override: None,
-            material_set: Default::default(),
-        }, 1);
-        assert_eq!(keys, whole_file);
-        assert!(keys.contains(&(
-            "Objects/Ships/Test/hull_diff.dds".to_string(),
+        assert!(requests.textures.contains(&(
+            "Objects/Ships/Test/hull_diff.dds".into(),
             TextureFlavor::Generic,
-            1
+            1,
         )));
+        assert!(requests.textures.contains(&(
+            "Data/Test/second_diff.dds".into(),
+            TextureFlavor::Generic,
+            1,
+        )));
+        assert!(requests.textures.contains(&(
+            "Objects/Ships/Test/hull_ddna.dds".into(),
+            TextureFlavor::Normal,
+            1,
+        )));
+        assert!(requests.textures.contains(&(
+            "Data/Test/layer_diff.dds".into(),
+            TextureFlavor::Generic,
+            1,
+        )));
+        assert!(requests.ddna_sources.contains("Objects/Ships/Test/hull_ddna.dds"));
+        assert!(requests.ddna_sources.contains("Data/Test/second_ddna.dds"));
     }
 
     #[test]
@@ -10367,3 +10310,7 @@ mod paint_drawn_tests;
 #[cfg(test)]
 #[path = "decomposed_material_slot_tests.rs"]
 mod material_slot_tests;
+
+#[path = "decomposed_prewarm_requests.rs"]
+mod prewarm_requests;
+use prewarm_requests::collect_prewarm_requests;
