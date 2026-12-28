@@ -182,19 +182,19 @@ impl DdsFile {
         // Probe for sibling split files: .8, .7, .6, ..., .1
         // These are ordered from largest mip to smallest. The highest-numbered
         // existing file corresponds to mip 0 (full resolution).
-        let mut sibling_data: Vec<Vec<u8>> = Vec::new();
+        let mut mip_data = Vec::with_capacity(mip_count);
         for n in (1..=8).rev() {
             let suffix = format!(".{n}");
             if let Some(data) = reader.read_sibling(&suffix) {
-                sibling_data.push(data);
+                mip_data.push(data);
             }
         }
 
         // Determine face count from the largest split file
-        let faces = if !sibling_data.is_empty() && !mip_sizes.is_empty() {
+        let faces = if !mip_data.is_empty() && !mip_sizes.is_empty() {
             let largest_mip_size = mip_sizes[0];
-            if largest_mip_size > 0 && sibling_data[0].len().is_multiple_of(largest_mip_size) {
-                sibling_data[0].len() / largest_mip_size
+            if largest_mip_size > 0 && mip_data[0].len().is_multiple_of(largest_mip_size) {
+                mip_data[0].len() / largest_mip_size
             } else {
                 1
             }
@@ -202,21 +202,14 @@ impl DdsFile {
             face_count(&header, dxt10_header.as_ref())
         };
 
-        // Assemble mip data: sibling files first (largest to smallest), then base file mips
-        let num_sibling_mips = sibling_data.len();
-        let mut mip_data = Vec::with_capacity(mip_count);
+        // Append the base file mips after the numbered siblings.
+        let num_sibling_mips = mip_data.len();
 
-        if faces > 1 && sibling_data.is_empty() {
+        if faces > 1 && mip_data.is_empty() {
             // Not split at all: a whole merged cube, face-major like any DDS.
             mip_data = face_major_cube_mips(small_mip_bytes, &mip_sizes, faces);
         } else if faces <= 1 {
-            // Simple case: no cubemap
-            // Sibling files each contain one mip level
-            for sib in &sibling_data {
-                mip_data.push(sib.clone());
-            }
-
-            // Remaining mips from the base file
+            // Flat texture: each mip has one face.
             let mut offset = 0;
             for &size in mip_sizes.iter().skip(num_sibling_mips) {
                 if offset + size > small_mip_bytes.len() {
@@ -226,11 +219,7 @@ impl DdsFile {
                 offset += size;
             }
         } else {
-            // Cubemap case: each sibling file contains data for ALL faces at that mip level.
-            for sib in &sibling_data {
-                mip_data.push(sib.clone());
-            }
-
+            // Cubemap: each mip holds data for all faces.
             let mut offset = 0;
             for &per_face_size in mip_sizes.iter().skip(num_sibling_mips) {
                 let total_size = per_face_size * faces;
