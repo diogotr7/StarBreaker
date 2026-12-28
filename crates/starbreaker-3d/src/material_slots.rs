@@ -65,13 +65,16 @@ pub fn resolve_material_slots(
 /// Give the material set of a paint a material for every slot of `mesh`, the one
 /// that the engine draws it with (see the module docs). The paints of a ship share
 /// one mesh, so its slots cannot change as in [`resolve_material_slots`].
+/// `own`: the file whose slots the mesh has, without the paint.
 /// `default_material` is only called when a slot needs it.
 pub(crate) fn cover_slots(
     materials: &mut MtlFile,
     mesh: &Mesh,
+    own: Option<&MtlFile>,
     default_material: impl FnOnce() -> Result<SubMaterial, Error>,
 ) -> Result<(), Error> {
     let slot = |submesh: &SubMesh| submesh.source_material_id.unwrap_or(submesh.material_id);
+    let _ = own;
     let count = mesh.submeshes.iter().map(|submesh| slot(submesh) as usize + 1).max().unwrap_or(0);
     if count <= materials.materials.len() {
         return Ok(());
@@ -265,18 +268,43 @@ mod tests {
     fn a_short_paint_covers_the_slots_of_the_mesh_with_the_default() {
         let names = |materials: &MtlFile| materials.materials.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
         let mut paint = mtl(&["a", "b"], true);
-        cover_slots(&mut paint, &mesh(&[4, 0, 2]), || Ok(material("material_default"))).unwrap();
+        cover_slots(&mut paint, &mesh(&[4, 0, 2]), None, || Ok(material("material_default"))).unwrap();
         assert_eq!(names(&paint), ["a", "b", "material_default", "material_default", "material_default"]);
 
         let mut long = mtl(&["a", "b"], true);
-        cover_slots(&mut long, &mesh(&[1]), || panic!("not needed")).unwrap();
+        cover_slots(&mut long, &mesh(&[1]), None, || panic!("not needed")).unwrap();
         assert_eq!(names(&long), ["a", "b"]);
+    }
+
+    /// WOR-4309: a slot past the `.mtl` of a paint draws nothing when it is a `MeshDecal` in the ship's own
+    /// `.mtl`. A solid one, one that the ship hides, and an Illum decal have the default.
+    #[test]
+    fn a_mesh_decal_that_a_short_paint_does_not_have_draws_nothing() {
+        let mut own = mtl(&["a", "panel", "sign", "cover", "relief"], true);
+        own.materials[2].shader = "meshdecal".into();
+        own.materials[2].string_gen_mask = "%DECAL%STENCIL_MAP".into();
+        own.materials[2].diffuse_tex = Some("sign.tif".into());
+        own.materials[3].shader = "NoDraw".into();
+        own.materials[3].is_nodraw = true;
+        own.materials[4].string_gen_mask = "%DECAL".into();
+
+        let mut paint = mtl(&["a"], true);
+        cover_slots(&mut paint, &mesh(&[0, 1, 2, 3, 4]), Some(&own), || Ok(material("material_default"))).unwrap();
+        let drawn: Vec<_> = paint.materials.iter().map(|m| (&*m.name, m.should_hide())).collect();
+        let default = ("material_default", false);
+        assert_eq!(drawn, [("a", false), default, ("sign", true), default, default]);
+        let sign = &paint.materials[2];
+        assert_eq!((&*sign.shader, sign.is_decal(), &sign.diffuse_tex), ("NoDraw", false, &None));
+
+        let mut only_the_decal = mtl(&["a", "panel"], true);
+        cover_slots(&mut only_the_decal, &mesh(&[2]), Some(&own), || panic!("not needed")).unwrap();
+        assert!(only_the_decal.materials[2].should_hide());
     }
 
     #[test]
     fn a_paint_of_one_material_covers_every_slot_with_it() {
         let mut paint = mtl(&["only"], false);
-        cover_slots(&mut paint, &mesh(&[0, 2]), || panic!("not needed")).unwrap();
+        cover_slots(&mut paint, &mesh(&[0, 2]), None, || panic!("not needed")).unwrap();
         assert_eq!(paint.materials.iter().map(|m| &*m.name).collect::<Vec<_>>(), ["only"; 3]);
     }
 
