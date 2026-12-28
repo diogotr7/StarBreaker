@@ -2367,6 +2367,10 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "export_compare_tests.rs"]
+mod export_compare_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         app_export_options, decomposed_package_directory_name, export_entity_name,
