@@ -4187,6 +4187,8 @@ fn create_scene_blend_and_materials(
     // One with no slot has only its own: it shows no material.
     let object_palettes: HashMap<usize, String> =
         scene_materials.slots().looks.iter().filter(|(idx, _)| !mesh_instances_input[**idx].material_slots.is_empty()).filter_map(|(idx, (sidecar, palette))| sidecar.as_ref().and(palette.clone()).map(|palette| (*idx, palette))).collect();
+    let mut worn_outfit = package.as_ref().map(|package| worn_outfit::WornOutfit::read(&package.scene)).unwrap_or_default();
+    let hidden_marks: Vec<_> = mesh_instances_input.iter().map(|instance| worn_outfit.property(instance)).collect();
     let mesh_object_properties = |idx: usize| {
         let instance = &mesh_instances_input[idx];
         let mut properties = local_mesh_properties(package_name, instance, decal_lifts);
@@ -4196,6 +4198,7 @@ fn create_scene_blend_and_materials(
         }
         properties.extend(paint_table::place_property(&scene_places, instance));
         properties.extend(choice_table.object_properties(idx, instance));
+        properties.extend(hidden_marks[idx].clone());
         properties
     };
     let base_ptr = ptrs.alloc();
@@ -4290,6 +4293,7 @@ fn create_scene_blend_and_materials(
         if let Some(index) = instance.landing_gear_index {
             anchor_props.push(("starbreaker_landing_gear_index".into(), IdPropValue::Int(index)));
         }
+        anchor_props.extend(hidden_marks[idx].clone());
         let anchor_idprops = allocate_idprop_blocks(&mut ptrs, anchor_props);
         let mut local_source_node_ptrs = HashMap::new();
         let mut local_source_node_entries = Vec::new();
@@ -4625,8 +4629,7 @@ fn create_scene_blend_and_materials(
     }
     let motion_blur_curve_points_data = build_motion_blur_shutter_curve_points();
     let tool_settings_data = build_tool_settings();
-    let view_layer_data = build_view_layer("ViewLayer", base_ptr, layer_collection_ptr);
-    let base_data = build_base(package_root_ptr);
+    let mut view_layer_data = build_view_layer("ViewLayer", base_ptr, layer_collection_ptr);
     
     package_coll_obj_ptrs.push((root_collection_object_ptr, package_root_ptr));
     package_coll_obj_ptrs.push((entity_root_collection_object_ptr, entity_root_ptr));
@@ -5325,6 +5328,9 @@ fn create_scene_blend_and_materials(
     for (&entry, &(nodraw_faces, glass_panes)) in &face_modifiers.objects {
         let modifiers = &mut local_mesh_modifier_ptrs[entry];
         (modifiers.nodraw_faces, modifiers.glass_panes) = (nodraw_faces, glass_panes);
+    }
+    for (entry, modifiers) in local_mesh_modifier_ptrs.iter_mut().enumerate() {
+        modifiers.covered_zones = worn_outfit.modifier(&mut ptrs, &mesh_instances_input[local_mesh_object_entries[entry].3]);
         set_object_modifiers_listbase(&mut local_mesh_object_data[entry].1, modifiers.first(), modifiers.last());
     }
     let mut root_properties = package_root_properties(package_name);
@@ -5367,6 +5373,17 @@ fn create_scene_blend_and_materials(
     if let Some(props) = &package_root_idprops {
         write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, props.root_ptr);
     }
+
+    // After the passes that skip a hidden object: an outfit change can show it, with what they give it.
+    let anchors = instance_anchor_data.iter_mut().zip(&instance_anchor_entries).map(|((ptr, data), entry)| (*ptr, data, entry.1));
+    let meshes = local_mesh_object_data.iter_mut().zip(&local_mesh_object_entries).map(|((ptr, data, _, _), entry)| (*ptr, data, entry.3));
+    let mut hidden_objects = Vec::new();
+    for (ptr, data, idx) in anchors.chain(meshes).filter(|(_, _, idx)| worn_outfit.hides(&mesh_instances_input[*idx])) {
+        worn_outfit::hide_in_render(data);
+        hidden_objects.push(ptr);
+    }
+    let bases = worn_outfit::ListedBases::new(&mut ptrs, (base_ptr, package_root_ptr), hidden_objects.into_iter());
+    bases.link(&mut view_layer_data);
 
     // Allocate string data for library filenames (uses entity name, not scene name)
     let scene_name_bytes = format!("{}\0", package_name);
@@ -5415,7 +5432,7 @@ fn create_scene_blend_and_materials(
     }
     write_block(&mut out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings_ptr, 1, &tool_settings_data);
     write_block(&mut out, b"DATA", SDNA_IDX_VIEW_LAYER, view_layer_ptr, 1, &view_layer_data);
-    write_block(&mut out, b"DATA", SDNA_IDX_BASE, base_ptr, 1, &base_data);
+    bases.write(&mut out);
     write_block(&mut out, b"DATA", SDNA_IDX_LAYER_COLLECTION, layer_collection_ptr, 1, &root_layer_collection_data);
     write_block(&mut out, b"DATA", SDNA_IDX_LAYER_COLLECTION, default_layer_coll_ptr, 1, &default_layer_coll_data);
     write_block(&mut out, b"DATA", SDNA_IDX_LAYER_COLLECTION, package_layer_coll_ptr, 1, &package_layer_coll_data);
@@ -5509,6 +5526,7 @@ fn create_scene_blend_and_materials(
     scene_materials.write_library(&mut out)?;
     skin_media.write_groups(&mut out)?;
     face_modifiers.write_groups(&mut out)?;
+    worn_outfit.write_groups(&mut out)?;
     
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
@@ -5752,6 +5770,7 @@ mod mesh_shape;
 mod package_files;
 mod choice_table;
 mod material_registry;
+mod worn_outfit;
 pub(crate) mod paint_lifts;
 mod paint_splits;
 mod paint_table;
@@ -5782,6 +5801,8 @@ mod tests_paint_table;
 mod tests_paint_lamps;
 #[cfg(test)]
 mod tests_choice_table;
+#[cfg(test)]
+mod tests_worn_outfit;
 #[cfg(test)]
 mod tests_item_materials;
 #[cfg(test)]

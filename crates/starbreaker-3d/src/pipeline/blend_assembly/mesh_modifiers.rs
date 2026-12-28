@@ -1,5 +1,6 @@
 //! The modifier stack the `.blend` writers give a mesh object, in order:
-//! two Geometry Nodes modifiers for the NoDraw faces and the glass panes (see `face_modifiers`),
+//! Geometry Nodes for the covered zones of a character's clothes (see `worn_outfit`), two more for the NoDraw
+//! faces and the glass panes (see `face_modifiers`),
 //! Armature (skinned meshes), Weld + Weighted Normal (meshes without authored
 //! normals), Displace (decal-offset meshes), Geometry Nodes (the host of a skin medium,
 //! see `skin_media`). [`MeshModifiers`] holds one
@@ -22,7 +23,7 @@ use starbreaker_blend::{
     SDNA_IDX_DISPLACE_MODIFIER, SDNA_IDX_WEIGHTED_NORMAL_MODIFIER, SDNA_IDX_WELD_MODIFIER,
 };
 
-use starbreaker_nodes::{GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, SKIN_MEDIUM_MODIFIER};
+use starbreaker_nodes::{GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, SKIN_MEDIUM_MODIFIER, ZONES_MODIFIER};
 
 use super::{rig, DECAL_OFFSET_GROUP_NAME, DECAL_OFFSET_MIDLEVEL, DECAL_OFFSET_MODIFIER_NAME};
 use crate::types::Mesh;
@@ -42,6 +43,8 @@ pub(super) fn writes_normal_modifiers(mesh: &Mesh) -> bool {
 /// One mesh object's modifier pointers, in stack order; 0 = absent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct MeshModifiers {
+    /// First, as the add-on puts it: nothing works on the faces that it takes out.
+    pub covered_zones: Option<NodesModifier>,
     /// Before each modifier that adds faces with slot numbers of its own.
     pub nodraw_faces: Option<NodesModifier>,
     pub glass_panes: Option<NodesModifier>,
@@ -78,8 +81,9 @@ impl MeshModifiers {
 
     fn present(&self) -> Vec<u64> {
         let nodes = |modifier: Option<NodesModifier>| modifier.map_or(0, |modifier| modifier.ptr);
-        let [nodraw_faces, glass_panes, skin_medium] = [self.nodraw_faces, self.glass_panes, self.skin_medium].map(nodes);
-        [nodraw_faces, glass_panes, self.armature, self.weld, self.weighted_normal, self.decal_offset, skin_medium]
+        let [covered_zones, nodraw_faces, glass_panes, skin_medium] =
+            [self.covered_zones, self.nodraw_faces, self.glass_panes, self.skin_medium].map(nodes);
+        [covered_zones, nodraw_faces, glass_panes, self.armature, self.weld, self.weighted_normal, self.decal_offset, skin_medium]
             .into_iter()
             .filter(|&ptr| ptr != 0)
             .collect()
@@ -144,7 +148,12 @@ impl MeshModifiers {
             write_block(out, b"DATA", SDNA_IDX_DISPLACE_MODIFIER, self.decal_offset, 1, &data);
         }
         // In the order in which the add-on adds them to a file with none of them.
-        let nodes = [(self.skin_medium, SKIN_MEDIUM_MODIFIER), (self.nodraw_faces, NODRAW_FACES_MODIFIER), (self.glass_panes, GLASS_PANES_MODIFIER)];
+        let nodes = [
+            (self.skin_medium, SKIN_MEDIUM_MODIFIER),
+            (self.nodraw_faces, NODRAW_FACES_MODIFIER),
+            (self.glass_panes, GLASS_PANES_MODIFIER),
+            (self.covered_zones, ZONES_MODIFIER),
+        ];
         let nodes: Vec<_> = (1..).zip(nodes).filter_map(|(uid, (modifier, name))| Some((uid, modifier?, name))).collect();
         for (place, (uid, modifier, name)) in nodes.iter().enumerate() {
             modifier.write(out, name, self.neighbours(modifier.ptr), *uid, place + 1 == nodes.len());

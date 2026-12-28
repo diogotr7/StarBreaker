@@ -20,6 +20,7 @@ import bpy
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
 import probe_package  # noqa: E402
+from node_group_report import described  # noqa: E402
 
 export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 NAME = "Syn_LOD0_TEX0"
@@ -171,4 +172,5 @@ out["after_undress"] = {
     "head_hidden": head.hide_get(),
     "stored": json.loads(root[armour_scene.PROP_OUTFIT])["pieces"],
 }
+out["zone_group"] = described(armour_scene._zone_group(body, armour_scene.armour.zone_values([7, ZONE, 9])))
 print("RESULT " + json.dumps(out))
