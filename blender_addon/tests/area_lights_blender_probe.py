@@ -128,6 +128,24 @@ def main(directory, scenario):
         assert all(entry.light_linking.link_state == "EXCLUDE" for entry in blockers.collection_objects)
         assert render("buried_after") > 0.1
 
+        # WOR-4174: a decal mesh throws no shadow. In front of the panel, or at the same place, it hides the panel
+        # from no ray. The mesh behind the panel is no blocker: the panel throws a shadow and stops the rays.
+        bpy.ops.mesh.primitive_plane_add(size=4, location=(0, 0, 1.985))
+        behind = bpy.context.object
+        behind.visible_camera = False
+        bpy.ops.mesh.primitive_plane_add(size=4)
+        decal = bpy.context.object
+        decal.visible_camera = decal.visible_shadow = False
+        # The ray and its length are in the space of the panel.
+        panel.rotation_euler.z, panel.scale = 0.5, (3, 3, 0.25)
+        for height in (1.995, 1.99):
+            decal.location.z = height
+            importer.apply_area_lights()
+            assert set(lamp.light_linking.blocker_collection.objects) == {panel, brush_mesh}, height
+        bpy.data.objects.remove(behind)
+        importer.apply_area_lights()
+        assert render("behind_decal") > 0.1
+
         panel.location.z = 1
         del record["geom_link_brush_key"]
         importer.apply_area_lights()
