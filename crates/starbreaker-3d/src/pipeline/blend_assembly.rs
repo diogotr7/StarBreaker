@@ -937,32 +937,17 @@ fn light_data_properties(
     props
 }
 
+/// The faces of the decal slots. A slot is known by its number in the material list of the mesh (`material_id`), not by its
+/// name: the X1 has a decal and a `NoDraw` slot that are both named `--` (WOR-4135).
 fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -> Vec<usize> {
-    let decal_material_indices = mesh_with_decals
-        .decal_materials
-        .iter()
-        .map(|material| material.material_index)
-        .collect::<HashSet<_>>();
-    let decal_material_names = mesh_with_decals
-        .decal_materials
-        .iter()
-        .map(|material| material.material_name.as_str())
-        .collect::<HashSet<_>>();
-    let mut decal_face_indices = Vec::new();
-    for submesh in &mesh.submeshes {
-        let include_submesh = if let Some(name) = submesh.material_name.as_deref() {
-            decal_material_names.contains(name)
-        } else {
-            let material_id = submesh.source_material_id.unwrap_or(submesh.material_id) as usize;
-            decal_material_indices.contains(&material_id)
-        };
-        if include_submesh {
+    let decal_slots = mesh_with_decals.decal_materials.iter().map(|material| material.material_index).collect::<HashSet<_>>();
+    let decals = mesh.submeshes.iter().filter(|submesh| decal_slots.contains(&(submesh.material_id as usize)));
+    decals
+        .flat_map(|submesh| {
             let start_face = submesh.first_index / 3;
-            let num_faces = submesh.num_indices / 3;
-            decal_face_indices.extend((start_face..start_face + num_faces).map(|face| face as usize));
-        }
-    }
-    decal_face_indices
+            (start_face..start_face + submesh.num_indices / 3).map(|face| face as usize)
+        })
+        .collect()
 }
 
 /// How the faces of a decal material are lifted.
@@ -998,9 +983,7 @@ fn decal_lift_weights(
     let is_lamp = lamps.iter().copied().collect::<HashSet<_>>();
     faces.retain(|(face, ..)| !is_lamp.contains(face));
     faces.extend(lamps.iter().map(|&face| (face, lamp_lift::LAMP_SHEET, DecalLiftKind { plain: false, sheet: true })));
-    // Two submaterials of one name both select the faces of that name.
-    faces.sort_by_key(|&(face, material, _)| (face, material));
-    faces.dedup_by_key(|&mut (face, _, _)| face);
+    faces.sort_by_key(|&(face, ..)| face);
     let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
     let sheets = faces
         .iter()
@@ -1371,7 +1354,7 @@ pub fn write_decomposed_export_blend(
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
         for mesh_with_decals in meshes_with_decals {
             let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
-            let groups = paint_lifts::decal_vertex_groups(entry, &entry.mesh, &entry.materials, &mesh_with_decals);
+            let groups = paint_lifts::decal_vertex_groups(entry, &entry.materials, &mesh_with_decals);
             mesh_vertex_groups.extend(groups.map(|groups| (mesh_with_decals.mesh_path, groups)));
         }
     }

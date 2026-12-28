@@ -120,6 +120,30 @@ fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
     assert_eq!(numbers(&[PAINT, PAINT, PAINT]), [down.clone(), down]);
 }
 
+/// `decal_central_left` of the X1 Force (WOR-4135): in the `.mtl` of a paint it is `NoDraw`, and another slot with the same name
+/// is a decal. An export with the paint lifts the same faces as a change to it.
+#[test]
+fn a_slot_with_the_name_of_a_decal_slot_stays_down() {
+    let named = |materials: Submaterials| {
+        let mut file = mtl(materials).unwrap();
+        file.materials.iter_mut().for_each(|sub| sub.name = "--".into());
+        file
+    };
+    let entry = |own: &MtlFile| {
+        let mut mesh = hull(&[PAINT; 3]).remove("hull").unwrap().mesh;
+        mesh.submeshes.iter_mut().for_each(|submesh| submesh.material_name = Some("--".into()));
+        MeshDataEntry::new(mesh, Some(own.clone()), None, AssetSpace::Entity)
+    };
+    let vertices = |groups: Vec<VertexGroup>| groups.into_iter().map(|group| group.vertex_indices).collect::<Vec<_>>();
+    let (own, paint) = (named(&[PAINT, NODRAW, NODRAW]), named(&[PAINT, TEXT, NODRAW]));
+
+    let fresh = PaintLifts::default().groups_on("hull", &entry(&paint), &paint);
+    let meshes = HashMap::from([("hull".to_string(), entry(&own))]);
+    let lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: HULL_PLACE, paint: "red", materials: &paint }]);
+    let changed = lifts.groups_on("hull", &meshes["hull"], &own);
+    assert_eq!((vertices(fresh), vertices(changed)), (vec![vec![4, 5, 6, 7]], vec![vec![4, 5, 6, 7]]));
+}
+
 #[test]
 fn a_submesh_takes_the_material_of_its_number_in_the_file() {
     let mut meshes = hull(&[PAINT, PAINT, PAINT]);

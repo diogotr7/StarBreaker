@@ -636,8 +636,11 @@ an outfit change gives the lift of a fresh export. The mesh file itself keeps 5 
 decals on the mesh, or gives them another weight, the mesh has one more group for each different set,
 `starbreaker_decal_offset_<n>`, `n` from 1. An object that is the same in the paint does not have the group.
 `starbreaker_paint_lifts` in the [paint table](#paint-table) says which group each paint uses. An object with a decal only in
-another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object leaves the
-modifier as in the own paint. (`paint_lifts.rs`)
+another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object turns the
+modifier off, as in an export with that paint. (`paint_lifts.rs`)
+
+A face goes up when its own slot is a decal. The slot counts, not its name: a `.mtl` can have more than one slot with
+the same name (WOR-4135).
 
 ### Engine glow on the package root of `scene.blend`
 
