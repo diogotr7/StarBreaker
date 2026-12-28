@@ -20,13 +20,12 @@ use crate::relief_hosts::Mesh;
 use crate::{
     build_attribute, build_attribute_array, build_bdeformgroup, build_custom_data_layer_mdeformvert, build_mat_ptr_array_from_ptrs,
     build_mdeformvert_array, build_mdeformweight_array, dna::layout, write_block, write_id_name, write_idprop_blocks, IdPropValue, Properties, PtrAlloc,
-    ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3,
+    ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3,
     ATTR_TYPE_FLOAT_COLOR, ATTR_TYPE_INT, ATTR_TYPE_INT16_2D, ATTR_TYPE_INT32_2D, IDP_ARRAY, IDP_INT, SDNA_IDX_ATTRIBUTE,
     SDNA_IDX_ATTRIBUTE_ARRAY, SDNA_IDX_BDEFORMGROUP, SDNA_IDX_CUSTOM_DATA_LAYER, SDNA_IDX_MDEFORMVERT,
 };
 
 const ATTR_TYPE_BOOL: i16 = 0;
-const ATTR_TYPE_FLOAT: i16 = 5;
 const POSITION: &str = "position";
 const EDGE_VERTS: &str = ".edge_verts";
 const CORNER_VERT: &str = ".corner_vert";

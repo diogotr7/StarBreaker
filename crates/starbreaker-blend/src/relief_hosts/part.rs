@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use super::arithmetic::{Place, V3, cross, length, sub, sum, transform};
-use super::{Mesh, Object, Slot};
+use super::{Mesh, Object, SOURCE_SIZE_LAYER, Slot};
 use crate::blender_bmesh::{Layer, MeshArrays};
 use crate::blender_mesh::{
     check_mesh, loop_triangles, polygon_normals, polygon_normals_from_corners, vertex_normals, vertex_normals_from_corners,
@@ -163,6 +163,15 @@ impl<'a> Part<'a> {
     /// The vertices of a face.
     pub(super) fn face_verts(&self, face: u32) -> &[u32] {
         &self.shape.mesh.arrays.corner_verts[self.face_corners(face)]
+    }
+
+    /// Face -> the size of the face it was cut from ([`SOURCE_SIZE_LAYER`]), in the space of the object.
+    pub(super) fn source_sizes(&self) -> impl Fn(u32) -> f64 + Sync + '_ {
+        let sizes = match self.shape.mesh.corner_layer(SOURCE_SIZE_LAYER) {
+            Some(Layer::Float(sizes)) => Some(sizes),
+            _ => None,
+        };
+        move |face| sizes.map_or(0.0, |sizes| f64::from(sizes[self.face_corners(face).start]))
     }
 
     /// `polygon.material_index`.

@@ -100,7 +100,7 @@ struct MeshDataEntry {
     space: AssetSpace,
     /// The border-cut part of each triangle (`decal_host_split`); `None` when
     /// nothing was cut, so each triangle is its own part.
-    parts: Option<Vec<u32>>,
+    parts: Option<Vec<decal_host_split::CutPart>>,
 }
 
 impl MeshDataEntry {
@@ -1858,7 +1858,7 @@ fn mesh_parts_to_blend(
     vertex_groups: Option<&Vec<VertexGroup>>,
     bones: &[crate::skeleton::Bone],
     clips: &[crate::clip::Clip],
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
 ) -> Result<Vec<u8>, Error> {
     if let Some(nmc) = nmc.filter(|nmc| !nmc.nodes.is_empty()) {
         // PARITY GAP (plan D): the NMC hierarchy path writes no armature; its
@@ -1875,7 +1875,7 @@ fn mesh_to_blend_flat(
     vertex_groups: Option<&Vec<VertexGroup>>,
     bones: &[crate::skeleton::Bone],
     clips: &[crate::clip::Clip],
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
 ) -> Result<Vec<u8>, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -2351,7 +2351,7 @@ struct MeshObjectExport {
     mesh: Mesh,
     vertex_groups: Option<Vec<VertexGroup>>,
     /// The border-cut part of each triangle (`subset_parts`).
-    parts: Option<Vec<u32>>,
+    parts: Option<Vec<decal_host_split::CutPart>>,
 }
 
 fn empty_anchor_mesh() -> Mesh {
@@ -3210,7 +3210,7 @@ fn subset_mesh_for_submeshes(
 
 /// The parts of the triangles `Mesh::subset(submesh_indices)` keeps, in its
 /// order (submesh by submesh; a triangle with an out-of-range index dropped).
-fn subset_parts(mesh: &Mesh, submesh_indices: &[usize], parts: Option<&[u32]>) -> Option<Vec<u32>> {
+fn subset_parts(mesh: &Mesh, submesh_indices: &[usize], parts: Option<&[decal_host_split::CutPart]>) -> Option<Vec<decal_host_split::CutPart>> {
     let parts = parts?;
     let mut kept = Vec::new();
     for source in submesh_indices.iter().filter_map(|&index| mesh.submeshes.get(index)) {
@@ -3253,7 +3253,7 @@ fn allocate_mesh_block(
     mut material_slot_indices: Vec<usize>,
     material_slots: &[BlendMaterialSlot],
     materials: &Option<crate::mtl::MtlFile>,
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
     nodes: Option<(&decal_paint::NodeCovers, usize)>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
@@ -3602,7 +3602,7 @@ fn mesh_to_blend_hierarchy(
     materials: &Option<crate::mtl::MtlFile>,
     nmc: &NodeMeshCombo,
     vertex_groups: Option<&Vec<VertexGroup>>,
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
 ) -> Result<Vec<u8>, Error> {
     let (material_slots, full_submesh_slots) = blend_material_slots(name, mesh, materials);
     let mut submesh_slot_by_material_id = HashMap::new();

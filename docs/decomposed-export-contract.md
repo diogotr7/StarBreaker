@@ -1344,7 +1344,13 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   end. The decal material builds its tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 18): written on every
+- **`starbreaker_decal_source_size`** (corner layer, FLOAT, WOR-4195): written when
+  the border cut cut a face of the mesh and a part of it has no host in the mesh. Each
+  corner of such a part holds the size of the face it was cut from (the largest distance
+  of a corner from the first one, in metres), every other corner 0. The search for a host in another object reaches that
+  far, so a small part finds the hull that the whole face lies over. The add-on does
+  not read it.
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 19): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1369,10 +1375,12 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   value 15 one where such a light was not moved over the relief above it (WOR-3768);
   value 16 one where an opaque light was not lifted with a mark under it that draws its
   own surface, and such a mark counted as relief (WOR-3831); value 17 one that compared
-  the stored places of a marking and the relief, not the drawn ones (WOR-3874).
+  the stored places of a marking and the relief, not the drawn ones (WOR-3874); value 18 one
+  that gave relief beside a light a copy of it, when the light was the only host near, and had no
+  `starbreaker_decal_source_size` (WOR-4195).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 18, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 19, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

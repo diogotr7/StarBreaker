@@ -6,6 +6,7 @@ use super::decal_host::{
     interpolate_color, needed_attributes, plan_node_split, plan_split, submaterial_role, SlotRole,
     DECAL_TANGENT_LAYER, HOST_COLOR_LAYER, HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
 };
+use super::decal_host_split::CutPart;
 use super::mesh_steps::has_attributes;
 use super::*;
 use crate::types::{Mesh, SubMesh};
@@ -352,10 +353,33 @@ fn a_cut_part_binds_as_one_from_its_largest_triangle() {
     let plan = plan_split(&mesh, &materials, &indices, 3, None).unwrap();
     assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, -1));
     // One part: both take the floor under the part.
-    let parts = [0, 1, 2, 3, 4, 4];
+    let parts = [0, 1, 2, 3, 4, 4].map(cut_part);
     let plan = plan_split(&mesh, &materials, &indices, 3, Some(&parts)).unwrap();
     assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, 0));
     assert_eq!(plan.split_slots, vec![(1, 0)]);
+}
+
+/// WOR-4195: a part with a host keeps it. Only a part with none tells how far to
+/// look in other objects: farther out, a bound part would find what is behind its host.
+#[test]
+fn only_a_part_with_no_host_has_the_size_of_its_source_face() {
+    let (mesh, materials, indices) = part_scene();
+    let sizes = |parts: [CutPart; 6]| plan_split(&mesh, &materials, &indices, 3, Some(&parts)).unwrap().source_size;
+    let cut = |ids: [u32; 6]| ids.map(|id| CutPart { id, source_size: if id >= 4 { 2.0 } else { 0.0 } });
+    let apart = sizes(cut([0, 1, 2, 3, 4, 5])).unwrap();
+    assert_eq!((&apart[..15], &apart[15..]), (&[0.0; 15][..], &[2.0; 3][..]), "face 4 has the floor as host, face 5 none");
+    assert_eq!(sizes(cut([0, 1, 2, 3, 4, 4])), None, "one part, on the floor");
+    assert_eq!(sizes([0, 1, 2, 3, 4, 5].map(cut_part)), None, "not cut");
+    let has_layer = |parts: [CutPart; 6]| {
+        let bytes = mesh_parts_to_blend("decal", &mesh, &materials, None, None, &[], &[], Some(&parts)).unwrap();
+        has_attributes(&bytes, &[starbreaker_blend::relief_hosts::SOURCE_SIZE_LAYER])
+    };
+    assert!(has_layer(cut([0, 1, 2, 3, 4, 5])) && !has_layer(cut([0, 1, 2, 3, 4, 4])));
+}
+
+/// A part of a face that was not cut.
+fn cut_part(id: u32) -> CutPart {
+    CutPart { id, source_size: 0.0 }
 }
 
 /// WOR-2659: a decal face a few µm under its own host binds that host, not the
@@ -382,8 +406,8 @@ fn a_back_face_under_the_decal_is_no_host() {
 #[test]
 fn a_node_subset_keeps_the_parts_of_its_triangles() {
     let (mesh, _, _) = part_scene();
-    let parts = [10, 11, 12, 13, 14, 14];
-    assert_eq!(subset_parts(&mesh, &[2, 0], Some(&parts)), Some(vec![14, 14, 10, 11]));
+    let parts = [10, 11, 12, 13, 14, 14].map(cut_part);
+    assert_eq!(subset_parts(&mesh, &[2, 0], Some(&parts)), Some([14, 14, 10, 11].map(cut_part).to_vec()));
     assert_eq!(subset_parts(&mesh, &[1], None), None);
 }
 
@@ -690,6 +714,24 @@ fn a_relief_face_that_would_not_look_like_the_light_binds_no_host() {
     assert_eq!(host("", &|triangle, [u, v]| [u + triangle as f32, v], &all_blue), Some(3), "whole repeats away: the same texels");
     assert_eq!(host("%VERTCOLORS", &flat, &middle_blue), None, "the corners of the relief are dark, the light is not");
     assert_eq!(host("", &flat, &middle_blue), Some(3), "a light that does not read the vertex colour");
+}
+
+/// WOR-4195: the hull under a lamp can be another object, so the lamp is the only
+/// host of its mesh. A relief face beside it, or mostly beside it, does not take it:
+/// the copy would glow where there is no light (the hull lamps of the Terrapin).
+#[test]
+fn a_relief_face_beside_a_light_does_not_take_it() {
+    // The relief and the light have one outline, 0.4 wide; the light lies `x` beside the relief.
+    let host = |x: f32| {
+        let (mut mesh, _) = colour_decal_scene([0.0101; 3], ("Illum", ""), ("MeshDecal", POM));
+        mesh.indices[..6].iter().for_each(|&vertex| mesh.positions[vertex as usize][2] = -100.0);
+        mesh.indices[12..15].iter().for_each(|&vertex| mesh.positions[vertex as usize][0] += x);
+        let plan = plan_split(&mesh, &light_mtl(GLOW), &[0, 0, 1, 2, 3], 4, None).unwrap();
+        plan.split_slots.first().map(|&(_, host)| host)
+    };
+    assert_eq!(host(0.0), Some(3), "on the light");
+    assert_eq!(host(0.41), None, "beside it");
+    assert_eq!(host(0.2), None, "a quarter of the face is on it");
 }
 
 /// WOR-3597: the relief's own alpha is read when the mesh has a light and no
