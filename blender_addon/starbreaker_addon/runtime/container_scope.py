@@ -1,10 +1,20 @@
-"""The empties that the exporter makes for the object containers (``interiors[]``) of a package. No bpy at import."""
+"""The objects of a package, and the empties that the exporter makes for its object containers (``interiors[]``).
+No bpy at import."""
 from __future__ import annotations
 
 import re
 from typing import Any, Iterable
 
+from .constants import PROP_PACKAGE_ROOT
+
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
+
+
+def own_objects(package_root: Any) -> list[Any]:
+    """The objects of this package, without the ones of another package parented under it."""
+    objects = [package_root, *package_root.children_recursive]
+    other = {child for obj in objects[1:] if obj.get(PROP_PACKAGE_ROOT) for child in (obj, *obj.children_recursive)}
+    return [obj for obj in objects if obj not in other] if other else objects
 
 
 def writer_anchor_name(interior: Any, index: int) -> str:

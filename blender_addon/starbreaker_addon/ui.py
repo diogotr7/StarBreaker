@@ -1523,16 +1523,21 @@ class STARBREAKER_PT_tools(Panel):
 
 def _complete_packages(context: bpy.types.Context, package_roots: list[bpy.types.Object], **options: bool) -> None:
     """``complete_package`` for each root. One that fails does not stop the others: the user gets its name."""
-    failed: list[str] = []
+    failed: dict[str, Exception] = {}
     for package_root in package_roots:
         name = package_root.name
         try:
             complete_package(context, package_root, **options)
         except Exception as exc:
             traceback.print_exc()
-            failed.append(f"{name}: the add-on could not finish this package ({exc}). The system console has the details.")
+            failed[name] = exc
+    _show_failed(failed)
+
+
+def _show_failed(failed: dict[str, Exception]) -> None:
     if failed:
-        old_export_ui.show_lines(failed)
+        old_export_ui.show_lines([f"{name}: the add-on could not finish this package ({exc}). The system console has the details."
+                                  for name, exc in failed.items()])
 
 
 def _loaded_file_timer(token: int | None = None) -> None:
@@ -1594,7 +1599,7 @@ def _starbreaker_blend_import_post(import_context: object, *_args: object) -> No
 
 
 def _duplicates_timer() -> None:
-    link_duplicates(bpy.context)
+    _show_failed({name: exc for name, exc in link_duplicates(bpy.context).items() if exc is not None})
 
 
 @persistent

@@ -64,7 +64,11 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   in the space of their object, so the user can move, turn or duplicate the ship (WOR-4289). The passes do their box tests
   with the ship where the exporter put it (`way_home`): test there too, or a turned ship gets other results. A ship
   duplicated in Game match gets its own light links from `link_duplicates` (a depsgraph handler and a timer in `ui.py`;
-  a script in the background calls it). When one interior is out of its place in the ship (`places` in the table), or the
+  a script in the background calls it). Each pass takes only the objects of its own ship (`own_objects`), not those of a ship
+  parented under it. A duplicate needs its own light sets, and Cycles allows 64 in a scene
+  (`cycles-and-bpy-pitfalls.md`): the probe boxes of the rooms over the limit light their whole box, so such a copy
+  does not look the same (`rooms_over_link_limit` in `starbreaker_area_light_report`). A fog volume that the user moves or
+  copies alone keeps the light of its old place. When one interior is out of its place in the ship (`places` in the table), or the
   file is older (no `moves_with_ship`) and the ship was moved, there is no probe box and the fog stays Realistic; the
   reason is in `starbreaker_env_probe_report`. A package appended into a scene of the other
   mode gets its passes at once (`lighting_mode` in `starbreaker_ready`, `MODE_STEPS`). The

@@ -24,7 +24,7 @@ def _load_environment_probes():
     constants = ModuleType(package.__name__ + ".constants")
     for name in ("ENV_PROBE_CUBE_CONVENTION", "ENV_PROBE_EQUIRECT_SIZE", "PROP_ENV_PROBE_HID_DIFFUSE",
                  "PROP_ENV_PROBE_HID_GLOSSY", "PROP_ENV_PROBE_ID", "PROP_ENV_PROBE_MIS_OFF", "PROP_ENV_PROBE_REPORT",
-                 "PROP_ENV_PROBE_SOURCE", "PROP_ENV_PROBE_STATES", "SCENE_AXIS_CONVERSION"):
+                 "PROP_ENV_PROBE_SOURCE", "PROP_ENV_PROBE_STATES", "PROP_PACKAGE_ROOT", "SCENE_AXIS_CONVERSION"):
         setattr(constants, name, name)
     constants.LIGHTING_MODE_GAME_MATCH, constants.SCENE_LIGHTING_MODE_DEFAULT = GAME_MATCH, REALISTIC
     constants.SCENE_LIGHTING_MODE_PROP = MODE_PROP

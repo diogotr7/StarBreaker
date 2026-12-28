@@ -11,7 +11,8 @@ from pathlib import Path
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _load_ui_function(name: str):
+def _load_ui_function(name: str, *others: str):
+    """The function ``name`` of ``ui.py`` and its namespace, with the functions ``others`` that it calls."""
     ui_path = ADDON_ROOT / "starbreaker_addon" / "ui.py"
     source = ui_path.read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -33,11 +34,10 @@ def _load_ui_function(name: str):
         ),
     }
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
+        if isinstance(node, ast.FunctionDef) and node.name in (name, *others):
             func_source = ast.get_source_segment(source, node)
             if func_source:
                 exec(compile(ast.parse(func_source), str(ui_path), "exec"), namespace)  # noqa: S102
-                break
     return namespace[name], namespace
 
 
@@ -107,7 +107,7 @@ class LoadedFileTimerTests(unittest.TestCase):
         self.assertEqual(calls, [([root], True)])
 
     def test_a_package_that_fails_does_not_stop_the_others_and_the_user_sees_its_name(self) -> None:
-        complete_packages, namespace = _load_ui_function("_complete_packages")
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")
         calls, shown, traces = [], [], []
 
         def complete(_context, root, **options) -> None:
@@ -127,7 +127,7 @@ class LoadedFileTimerTests(unittest.TestCase):
         self.assertIn("no such mesh", shown[0][0])
 
     def test_no_message_when_each_package_is_complete(self) -> None:
-        complete_packages, namespace = _load_ui_function("_complete_packages")
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")
         shown: list = []
         namespace["complete_package"] = lambda _context, _root: None
         namespace["old_export_ui"] = types.SimpleNamespace(show_lines=shown.append)

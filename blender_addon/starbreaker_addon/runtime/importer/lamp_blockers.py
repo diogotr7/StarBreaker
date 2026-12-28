@@ -7,6 +7,7 @@ import bpy
 import mathutils
 
 from .. import constants as C
+from ..container_scope import own_objects
 from ..light_link_budget import grant_receivers, scene_links
 
 
@@ -64,7 +65,7 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
     memberships, collections = scene_links(context.scene.objects, "blocker_collection")
     # Cycles applies its collection and set limits independently to shadow links.
     granted = grant_receivers(memberships, len(collections), ((blockers, blockers) for blockers in planned))
-    package = {package_root, *package_root.children_recursive}
+    package = set(own_objects(package_root))
     memberships, collections = scene_links([obj for obj in context.scene.objects if obj in package], "blocker_collection")
     granted_alone = grant_receivers(memberships, len(collections), ((blockers, blockers) for blockers in planned))
     for blockers in granted:

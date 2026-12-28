@@ -28,7 +28,7 @@ from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import game_match_table, package_passes  # noqa: E402
 from starbreaker_addon.runtime.importer.environment_probes import probe_frame  # noqa: E402
 from starbreaker_addon.runtime.material_handoff import MODE_STEPS  # noqa: E402
-from starbreaker_addon.runtime.paint_table import own_objects  # noqa: E402
+from starbreaker_addon.runtime.container_scope import own_objects  # noqa: E402
 
 FOLDER = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 SOURCE = FOLDER / "export/Packages/ship/scene.blend"

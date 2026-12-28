@@ -10,17 +10,18 @@ No pass makes a material. A slot or a step that the exporter did not finish is a
   scene, there are none, and it reads no package file.
 - ``run_passes(context, root, names)``: the named passes, in their order. The mark of a pass goes first and comes
   back at the end, so one that an error stops runs again on the next open.
-- ``link_duplicates(context)``: after the user duplicated a ship in Game match.
+- ``link_duplicates(context)``: after the user duplicated a ship in Game match. One that fails does not stop the others.
 - ``PackagePasses``: the passes that need the records of ``scene.json``.
 """
 
 from __future__ import annotations
 
+import traceback
 from typing import Any, Callable, Iterable
 
 from . import package_settings
 from .constants import PROP_PACKAGE_ROOT
-from .importer.area_lights import AreaLightsMixin, has_links_of_another_ship
+from .importer.area_lights import AreaLightsMixin, has_links_of_another_ship, remove_area_lights
 from .importer.environment_probes import EnvironmentProbesMixin
 from .importer.fog_volumes import FogVolumesMixin
 from .importer.shared_groups import merge_double_groups
@@ -132,14 +133,23 @@ def complete_package(context: Any, package_root: Any, *, appended: bool = False)
     return names
 
 
-def link_duplicates(context: Any) -> list[str]:
-    """Give each ship that the user duplicated in Game match the light links of its own rooms. The names of these ships."""
+def link_duplicates(context: Any) -> dict[str, Exception | None]:
+    """Give each ship that the user duplicated in Game match the light links of its own rooms.
+    These ships by name, with the error of one that failed. That one keeps no link: its boxes then light all that they
+    reach at their own place, and the next call does not try it again."""
     if not is_game_match(context):
-        return []
+        return {}
     copies = [obj for obj in context.scene.objects if obj.get(PROP_PACKAGE_ROOT) and has_links_of_another_ship(obj)]
+    done: dict[str, Exception | None] = {}
     for root in copies:
-        run_passes(context, root, (AREA_LIGHTS,))
-    return [root.name for root in copies]
+        done[root.name] = None
+        try:
+            run_passes(context, root, (AREA_LIGHTS,))
+        except Exception as exc:
+            traceback.print_exc()
+            remove_area_lights(root)
+            done[root.name] = exc
+    return done
 
 
 def after_a_change_of_parts(context: Any, package_root: Any, objects: Iterable[Any]) -> None:

@@ -29,7 +29,7 @@ import numpy as np
 
 from .. import env_probe_utils as epu
 from .. import fog_volume_utils as fvu
-from ..container_scope import interior_anchor
+from ..container_scope import interior_anchor, own_objects
 from ..constants import (
     PROP_FOG_HID_WORLD_SCATTER,
     PROP_FOG_VOLUME_AMBIENT,
@@ -78,7 +78,7 @@ class FogVolumesMixin:
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world
-        objects = [package_root, *package_root.children_recursive]
+        objects = own_objects(package_root)
         game_match = is_game_match(self.context)
         home, problem = way_home(package_root, lambda index: self._anchor_at(objects, interiors, index))
         probes, probe_skips = self._fog_probes(objects, interiors, home) if game_match else ([], {})

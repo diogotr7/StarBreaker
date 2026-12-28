@@ -31,6 +31,7 @@ from .constants import (
     PROP_GAME_MATCH_MATERIALS,
     PROP_GAME_MATCH_REGISTRY,
 )
+from .container_scope import own_objects
 
 #: The version of ``blend_assembly/game_match.rs`` that this add-on reads.
 TABLE_SCHEMA = 2
@@ -103,7 +104,7 @@ def keep_realistic_fog(package_root: Any) -> dict[str, Any]:
     if _table(package_root) is None:
         return {}
     registry = package_root[PROP_GAME_MATCH_REGISTRY]
-    shown = ((obj[PROP_FOG_VOLUME_ID], obj.material_slots[0].material) for obj in package_root.children_recursive
+    shown = ((obj[PROP_FOG_VOLUME_ID], obj.material_slots[0].material) for obj in own_objects(package_root)
              if obj.get(PROP_FOG_VOLUME_ID) and not obj.get(PROP_FOG_VOLUME_AMBIENT) and obj.material_slots)
     for key, material in _usable_with_one_id(shown).items():
         registry[f"{REALISTIC_PREFIX}{key}"] = material

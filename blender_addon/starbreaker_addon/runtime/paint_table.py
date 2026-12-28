@@ -106,6 +106,7 @@ from .constants import (
     PROP_TRANSLATION_REPORT,
     PROP_UI_PILOT_VIEW_HIDDEN,
 )
+from .container_scope import own_objects
 from .lighting_mode import is_game_match, sync_game_match_flag
 from .material_handoff import AREA_LIGHTS, with_paint_counts
 from .paint_changes import Changes
@@ -417,13 +418,6 @@ def _registry(package_root: Any) -> dict[int, Any]:
             raise PaintTableError(f"material number {key} is missing or not finished")
         registry[int(key)] = material
     return registry
-
-
-def own_objects(package_root: Any) -> list[Any]:
-    """The objects of this package, without the ones of another package parented under it."""
-    objects = [package_root, *package_root.children_recursive]
-    other = {child for obj in objects[1:] if obj.get(PROP_PACKAGE_ROOT) for child in (obj, *obj.children_recursive)}
-    return [obj for obj in objects if obj not in other] if other else objects
 
 
 def meshes_of_others(own: Iterable[Any]) -> frozenset[Any]:
