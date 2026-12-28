@@ -11,7 +11,8 @@
 //!
 //! Each object is read after its modifiers, also those for the NoDraw faces and the glass panes (`decal_receiver.rs`).
 //! An object in a box with a modifier that this module does not know is an error. So is a slot whose material is not
-//! finished. An error is the reason why the pass stays open, and then the file has nothing of it.
+//! finished, but not one of an object that names no material file: it takes no decal. An error is the reason why the
+//! pass stays open, and then the file has nothing of it.
 //!
 //! A decal mesh does not have what no picture shows: a face under a higher decal with a solid material, which has
 //! this decal in it too, and a mesh layer that no material of the mesh reads (WOR-4056).
@@ -356,17 +357,19 @@ impl Record {
     }
 }
 
-/// The material of each slot of an object in the scene. `added`: those of the slots that the relief
-/// pass over other objects added.
+/// The material of each slot of an object in the scene. `None`: the object names no material file, so the slot keeps its
+/// placeholder. `added`: those of the slots that the relief pass over other objects added.
 pub(super) fn slots_of(
     materials: &SceneMaterials, slots: &PaintedSlots, instance: &LinkedMeshInstance, index: usize, added: &[Option<String>],
 ) -> Result<Vec<Option<String>>, String> {
+    let has_no_file = slots.looks.get(&index).is_some_and(|(sidecar, _)| sidecar.is_none());
     let own = instance.material_slots.iter().enumerate().map(|(slot, placeholder)| {
         let place = (index, slot);
         // The decal over another object has its host now.
         let is_unbound = slots.unbound.get(&place).is_some_and(|unbound| *unbound != Unbound::OtherObject);
         match slots.names.get(&place).filter(|name| materials.materials.contains_key(*name)) {
             Some(name) if !is_unbound => Ok(Some(name.clone())),
+            None if has_no_file => Ok(None),
             _ => Err(format!("the material of slot {} is not finished", placeholder.name)),
         }
     });
