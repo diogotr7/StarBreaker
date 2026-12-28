@@ -1300,7 +1300,8 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   material path, the ordered authored slots, hidden-face policy, and
   decal and host-cut inputs, with the palette decal textures of the ship where
   the split reads them (WOR-3692), and with the lift rules of the other paints where one
-  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A library for an interior placement also has
+  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A decal slot that shares its name
+  with another slot also changes the ID, because the lift goes by slot number (WOR-4135). A library for an interior placement also has
   its own identity because its mesh is written in a different space.
   Consume the exact `mesh_asset` in the scene manifest. CHF character
   outfit paths follow the separate character catalogue contract. Run a

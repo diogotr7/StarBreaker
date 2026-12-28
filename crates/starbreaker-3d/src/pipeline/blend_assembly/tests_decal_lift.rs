@@ -43,7 +43,10 @@ fn an_item_of_a_ship_keeps_its_lift() {
 }
 
 #[test]
-fn the_add_on_has_the_same_cap() {
+fn the_add_on_has_the_same_limits() {
     let source = include_str!("../../../../../blender_addon/starbreaker_addon/runtime/constants.py");
     assert!(source.contains("DECAL_OFFSET_TEMPLATE_CAP = 0.0005\n"));
+    let source = include_str!("../../../../../blender_addon/starbreaker_addon/runtime/decal_offset.py");
+    assert!(source.contains("relative_strength = min(dimensions) * 0.005 if dimensions else DECAL_OFFSET_TEMPLATE_CAP\n"));
+    assert!(source.contains("normalized_strength = min(DECAL_OFFSET_TEMPLATE_CAP, max(0.00001, relative_strength))\n"));
 }
