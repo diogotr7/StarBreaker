@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import time
+import traceback
 
 import bpy
 import blf
@@ -1520,6 +1521,20 @@ class STARBREAKER_PT_tools(Panel):
                     animation_box.label(text=f"Animation UI error: {exc}")
 
 
+def _complete_packages(context: bpy.types.Context, package_roots: list[bpy.types.Object], **options: bool) -> None:
+    """``complete_package`` for each root. One that fails does not stop the others: the user gets its name."""
+    failed: list[str] = []
+    for package_root in package_roots:
+        name = package_root.name
+        try:
+            complete_package(context, package_root, **options)
+        except Exception as exc:
+            traceback.print_exc()
+            failed.append(f"{name}: the add-on could not finish this package ({exc}). The system console has the details.")
+    if failed:
+        old_export_ui.show_lines(failed)
+
+
 def _loaded_file_timer(token: int | None = None) -> None:
     """After a file opened: select its package, and run the passes that this scene still needs."""
     if token is not None and token != _LOAD_TOKEN:
@@ -1538,17 +1553,14 @@ def _loaded_file_timer(token: int | None = None) -> None:
         first_interval=0.25,
         persistent=False,
     )
-    for package_root in package_roots:
-        complete_package(context, package_root)
+    _complete_packages(context, package_roots)
 
 
 def _appended_timer(names: list[str]) -> None:
     """After an append: the objects are in the scene only when the operator is done."""
     context = bpy.context
-    for name in names:
-        package_root = context.scene.objects.get(name)
-        if package_root is not None:
-            complete_package(context, package_root, appended=True)
+    package_roots = [root for root in map(context.scene.objects.get, names) if root is not None]
+    _complete_packages(context, package_roots, appended=True)
 
 
 @persistent

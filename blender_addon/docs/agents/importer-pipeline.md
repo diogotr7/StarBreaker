@@ -12,7 +12,7 @@ them is at the tag `last-material-builder` (`git show last-material-builder:blen
 - `runtime/package_passes.py`, `complete_package(context, root)` runs after a file opens (`ui._loaded_file_timer`) and after
   an append (`ui._appended_timer`, `appended=True`). It runs only the passes that the mark `starbreaker_ready` on the
   root does not have for this scene (`runtime/material_handoff.py`). On a finished export in a new scene that is nothing, and no
-  package file is read. Timers do not run in `blender -b`: a script calls `complete_package` itself.
+  package file is read. A package that fails does not stop the others: a pop-up names it. Timers do not run in `blender -b`: a script calls `complete_package` itself.
 - The passes that the add-on can run: engine glow, shared glow, the Game match state, probe boxes, fog, lamps, skin media, world
   and transparent depth. The exporter alone does the relief decals, projected decals, raised sheets and holograms: a file
   without one of them gets a message (`runtime/old_export.py`), and the add-on does not repair it.

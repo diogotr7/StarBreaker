@@ -132,7 +132,7 @@ impl FoundSheets {
             if count == 1 {
                 return Err(reason);
             }
-            log::info!("[blend] the raised sheets are not finished in every paint: {reason}");
+            log::warn!("[blend] the raised sheets are not finished in every paint: {reason}");
             find(1)
         })
     }

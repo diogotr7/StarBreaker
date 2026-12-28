@@ -207,7 +207,7 @@ impl FoundDecals {
                 Ok(decals) => found.push(decals),
                 Err(reason) if paint == 0 => return Err(reason),
                 Err(reason) => {
-                    log::info!("[blend] the projected decals are not finished in every paint: {reason}");
+                    log::warn!("[blend] the projected decals are not finished in every paint: {reason}");
                     found.truncate(1);
                     break;
                 }

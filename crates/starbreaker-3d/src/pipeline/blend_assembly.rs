@@ -5157,7 +5157,7 @@ fn create_scene_blend_and_materials(
                                 sheets.into_iter().map(|sheets| sheets.pieces).collect()
                             }
                             Err(reason) => {
-                                log::info!("[blend] the raised sheets are not finished: {reason}");
+                                log::warn!("[blend] the raised sheets are not finished: {reason}");
                                 Vec::new()
                             }
                         };
@@ -5165,17 +5165,13 @@ fn create_scene_blend_and_materials(
                             &found, &mut ptrs, &mut scene_materials, mesh_instances_input, &sheets, &mut paint_table,
                         )?);
                     }
-                    Err(reason) => log::info!("[blend] the projected decals are not finished: {reason}"),
+                    Err(reason) => log::warn!("[blend] the projected decals are not finished: {reason}"),
                 }
                 foreign_hosts = Some((blocks, hosts));
                 foreign_meshes = Some(meshes);
             }
             // The root gets no mark of the pass, and none of the projected decals and the raised sheets, which draw on its meshes.
-            Err(reason) => {
-                let is_character = rig.is_some_and(|rig| !rig.skin_joints.is_empty());
-                let level = if is_character { log::Level::Info } else { log::Level::Warn };
-                log::log!(level, "[blend] the hosts of relief over other objects are not finished: {reason}");
-            }
+            Err(reason) => log::warn!("[blend] the hosts of relief over other objects are not finished: {reason}"),
         }
     }
     // Each slot draws the faces that the file has.
@@ -5351,7 +5347,7 @@ fn create_scene_blend_and_materials(
                 face_modifiers = made;
                 objects_finished = slots_finished && !scene_ui::has_mark_of_same_mesh(mesh_instances_input);
             }
-            Err(reason) => log::info!("[blend] the NoDraw faces and the glass panes are not finished: {reason}"),
+            Err(reason) => log::warn!("[blend] the NoDraw faces and the glass panes are not finished: {reason}"),
         }
     }
     for (&entry, &(nodraw_faces, glass_panes)) in &face_modifiers.objects {

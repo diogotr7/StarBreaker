@@ -2238,7 +2238,8 @@ has no `paints.json`.
   for the hull.
 
 A package whose paints change no object has no table, and neither has a weapon or a character: the add-on cannot change
-their paint. Another paint is then a new export with that paint.
+their paint. A weapon or an armour part has a separate object in the game for each paint, with its own export. A character
+has no other paints.
 
 ### Choice Table
 

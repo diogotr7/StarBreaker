@@ -94,7 +94,7 @@ impl ChoiceTable {
             names.collect::<Option<Vec<_>>>().filter(|meshes| !meshes.is_empty())
         };
         let Some(objects) = choice.linked.iter().map(|(object, _)| Some((*object, of_object(object)?))).collect::<Option<Vec<_>>>() else {
-            log::info!("[blend] the linked materials of choice {} {} are not finished", choice.slot, choice.option);
+            log::warn!("[blend] the linked materials of choice {} {} are not finished", choice.slot, choice.option);
             return;
         };
         for (object, meshes) in objects {

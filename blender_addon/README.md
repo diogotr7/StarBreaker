@@ -35,7 +35,7 @@ Typical flow:
 4. Use **Apply Paint** to switch the paint, the light-state buttons to switch lighting, and the animation list to pose or play clips.
 5. Use **Dump Metadata** to inspect the scene-instance or material contract in Blender text datablocks.
 
-Weapons and characters have no paint table: for another paint, export them again with that paint.
+Weapons and characters have no paint table. Each paint of a weapon or an armour part is a separate object in the game: export the object that has the paint. A character has no other paints.
 
 ## Rendering Interiors in Cycles
 

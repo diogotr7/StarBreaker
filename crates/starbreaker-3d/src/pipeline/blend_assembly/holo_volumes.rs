@@ -101,7 +101,7 @@ impl HoloVolumes {
         let cards = match cards(package, helpers) {
             Ok(cards) => cards,
             Err(reason) => {
-                log::info!("[blend] the radar holograms are not finished: {reason}");
+                log::warn!("[blend] the radar holograms are not finished: {reason}");
                 return Ok(None);
             }
         };

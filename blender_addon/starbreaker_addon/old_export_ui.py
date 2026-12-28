@@ -1,9 +1,10 @@
 """What the user sees of an old export (WOR-3922): one message on open and import, and a box that stays.
 
-``announce`` gives the lines of ``runtime/old_export.py`` in one pop-up, or prints them when Blender has
-no window. ``draw_old_exports`` is the box in the StarBreaker panel: one text for each old package of the
-file, also when another package is selected. ``blend_import_post`` covers File > Append and the Character
-Builder; ``ui.py`` calls ``announce_loaded`` when a file opens.
+``announce`` gives the lines of ``runtime/old_export.py`` to ``show_lines``: one pop-up, or a print when
+Blender has no window. ``ui.py`` also uses ``show_lines`` for a package that it could not finish.
+``draw_old_exports`` is the box in the StarBreaker panel: one text for each old package of the file, also
+when another package is selected. ``blend_import_post`` covers File > Append and the Character Builder;
+``ui.py`` calls ``announce_loaded`` when a file opens.
 """
 
 from __future__ import annotations
@@ -33,16 +34,13 @@ def forget() -> None:
     _old_roots = None
 
 
-def announce(package_roots) -> list[str]:
-    """Show one message for these packages. Returns its lines, also none."""
-    lines = messages(package_roots)
-    if not lines:
-        return lines
+def show_lines(lines: list[str]) -> None:
+    """One pop-up with these lines, or a print when Blender has no window."""
     windows = bpy.context.window_manager.windows
     if bpy.app.background or not windows:
         for line in lines:
             print(f"{TITLE}: {line}")
-        return lines
+        return
 
     def draw(popup, _context) -> None:
         for line in lines:
@@ -51,6 +49,13 @@ def announce(package_roots) -> list[str]:
 
     with bpy.context.temp_override(window=windows[0]):
         bpy.context.window_manager.popup_menu(draw, title=TITLE, icon="ERROR")
+
+
+def announce(package_roots) -> list[str]:
+    """Show one message for these packages. Returns its lines, also none."""
+    lines = messages(package_roots)
+    if lines:
+        show_lines(lines)
     return lines
 
 

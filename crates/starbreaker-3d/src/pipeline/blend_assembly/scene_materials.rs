@@ -307,7 +307,9 @@ impl SceneMaterials {
             slots.looks.insert(instance_index, (worn_sidecar.map(str::to_string), palette.map(str::to_string)));
             for (slot_index, slot) in instance.material_slots.iter().enumerate() {
                 let Some((path, source_id)) = worn_sidecar.zip(slot.source_id) else {
-                    log::debug!("[blend] not finished: slot {}: no record", slot.name);
+                    // With a material file the slot leaves the step `materials` open. One line, not one for each paint.
+                    let level = if look.is_none() && worn_sidecar.is_some() { log::Level::Warn } else { log::Level::Debug };
+                    log::log!(level, "[blend] not finished: slot {}: no record", slot.name);
                     continue;
                 };
                 let sidecar = ReadFiles::sidecar(&mut read.sidecars, package.files, path);

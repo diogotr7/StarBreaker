@@ -78,7 +78,7 @@ class LoadedFileTimerTests(unittest.TestCase):
         namespace["_loaded_package_roots"] = lambda _objects, max_depth=2: list(roots)
         namespace["_focus_loaded_package_root"] = lambda _context, root: calls.append(("focus", root.name))
         namespace["_deferred_focus_loaded_package_root"] = lambda name: calls.append(("focus again", name))
-        namespace["complete_package"] = lambda _context, root: calls.append(("complete", root.name))
+        namespace["_complete_packages"] = lambda _context, given: calls.extend(("complete", root.name) for root in given)
         namespace["bpy"].app.timers.register = lambda callback, **_when: callback()
         return timer, calls
 
@@ -102,9 +102,37 @@ class LoadedFileTimerTests(unittest.TestCase):
         timer, namespace = _load_ui_function("_appended_timer")
         root, calls = _MockObject("Ship.001"), []
         namespace["bpy"].context = types.SimpleNamespace(scene=types.SimpleNamespace(objects={"Ship.001": root}))
-        namespace["complete_package"] = lambda _context, given, appended=False: calls.append((given.name, appended))
+        namespace["_complete_packages"] = lambda _context, given, appended=False: calls.append((list(given), appended))
         timer(["Ship.001", "not linked to the scene"])
-        self.assertEqual(calls, [("Ship.001", True)])
+        self.assertEqual(calls, [([root], True)])
+
+    def test_a_package_that_fails_does_not_stop_the_others_and_the_user_sees_its_name(self) -> None:
+        complete_packages, namespace = _load_ui_function("_complete_packages")
+        calls, shown, traces = [], [], []
+
+        def complete(_context, root, **options) -> None:
+            calls.append((root.name, options))
+            if root.name == "Bad":
+                raise RuntimeError("no such mesh")
+
+        namespace["complete_package"] = complete
+        namespace["traceback"] = types.SimpleNamespace(print_exc=lambda: traces.append(True))
+        namespace["old_export_ui"] = types.SimpleNamespace(show_lines=shown.append)
+        complete_packages(None, [_MockObject("Bad"), _MockObject("Good")], appended=True)
+        self.assertEqual(calls, [("Bad", {"appended": True}), ("Good", {"appended": True})])
+        self.assertEqual(len(traces), 1)
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(len(shown[0]), 1)
+        self.assertIn("Bad", shown[0][0])
+        self.assertIn("no such mesh", shown[0][0])
+
+    def test_no_message_when_each_package_is_complete(self) -> None:
+        complete_packages, namespace = _load_ui_function("_complete_packages")
+        shown: list = []
+        namespace["complete_package"] = lambda _context, _root: None
+        namespace["old_export_ui"] = types.SimpleNamespace(show_lines=shown.append)
+        complete_packages(None, [_MockObject("Good")])
+        self.assertEqual(shown, [])
 
 
 class PackageControlTests(unittest.TestCase):
