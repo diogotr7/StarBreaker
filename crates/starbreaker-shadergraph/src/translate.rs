@@ -8,7 +8,8 @@
 //! - A loop is unrolled while its back-edge condition folds to a constant. A
 //!   loop that does not end in [`MAX_UNROLL`] iterations is refused; the
 //!   refusal names the inputs of a back-edge condition that does not fold
-//!   ([`LOOP_TRIP_INPUTS`]).
+//!   ([`LOOP_TRIP_INPUTS`]). [`translate_pixel`] goes on past such a loop, with
+//!   leaves that refuse only the values that read it (`unproven.rs`).
 //! - `OpKill` becomes the discard condition.
 //! - Function variables and outputs are memory (`memory.rs`). Each path has
 //!   its own memory, and the memories are joined where the paths meet. An
@@ -29,6 +30,7 @@ use crate::graph::{Graph, NodeId, Op, ScalarOp};
 use crate::light::LightRule;
 use crate::memory::{Mem, MemPtr};
 use crate::module::{Block, Merge, Module, Type};
+use crate::unproven;
 
 /// The largest number of iterations that a loop is unrolled to.
 pub const MAX_UNROLL: usize = 64;
@@ -159,11 +161,14 @@ pub(crate) struct Translator<'m> {
     /// A texture gather is a value read from that texture
     /// ([`translate_vertex_textures`]).
     pub gather_inputs: bool,
+    /// The loops that got unproven leaves, by the label of the header, with
+    /// the refusal of each. `None`: such a loop refuses the shader.
+    pub unproven: Option<Vec<(u32, String)>>,
 }
 
 /// Translate the entry function of `module`.
 pub fn translate(module: &Module) -> Result<Translation, Error> {
-    translate_with(module, None, false)
+    translate_with(module, None, false, false)
 }
 
 /// [`translate`] for the last vertex probe
@@ -172,17 +177,31 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
 /// to know that a value is read from a texture, never the value; no binding
 /// gives these inputs a value.
 pub(crate) fn translate_vertex_textures(module: &Module) -> Result<Translation, Error> {
-    translate_with(module, None, true)
+    translate_with(module, None, true, false)
 }
 
 /// Translate the entry function of a forward shader with lighting. The
 /// values that depend on the light sources of `light` can be light leaves
 /// (`light.rs`); the other values are exact, as with [`translate`].
 pub fn translate_lit(module: &Module, light: &LightRule) -> Result<Translation, Error> {
-    translate_with(module, Some(light.clone()), false)
+    translate_with(module, Some(light.clone()), false, false)
 }
 
-fn translate_with(module: &Module, light: Option<LightRule>, gather_inputs: bool) -> Result<Translation, Error> {
+/// Translate the pixel shader of a pass that the exporter takes some outputs
+/// of. As [`translate`], or [`translate_lit`] with a `light`, but what a loop
+/// writes that cannot be unrolled is an unproven leaf (`unproven.rs`).
+/// [`crate::variant::specialize`] refuses the roots that read one; a caller
+/// that uses the graph in another way must ask [`crate::unproven::refusal`].
+pub fn translate_pixel(module: &Module, light: Option<&LightRule>) -> Result<Translation, Error> {
+    translate_with(module, light.cloned(), false, true)
+}
+
+fn translate_with(
+    module: &Module,
+    light: Option<LightRule>,
+    gather_inputs: bool,
+    unproven: bool,
+) -> Result<Translation, Error> {
     let mut t = Translator {
         m: module,
         g: Graph::new(),
@@ -197,6 +216,7 @@ fn translate_with(module: &Module, light: Option<LightRule>, gather_inputs: bool
         lit: Vec::new(),
         witness: BTreeMap::new(),
         gather_inputs,
+        unproven: unproven.then(Vec::new),
     };
     let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
     let mut start = HashMap::new();
@@ -214,7 +234,13 @@ fn translate_with(module: &Module, light: Option<LightRule>, gather_inputs: bool
     }
     let start: Mem = Rc::new(start);
     let always = t.g.boolean(true);
-    let arrivals = t.run(module.entry, 0, always, &env, start.clone(), &[], false)?;
+    let arrivals = t.run(module.entry, 0, always, &env, start.clone(), &[], false).map_err(|e| {
+        // The first loop that is not proven is the refusal, as in a strict translation.
+        match t.unproven.iter().flatten().next() {
+            Some((_, why)) => Error::Unsupported(why.clone()),
+            None => e,
+        }
+    })?;
     let mut discard = t.g.boolean(false);
     let mut returns = Vec::new();
     for a in arrivals {
@@ -424,12 +450,22 @@ impl<'m> Translator<'m> {
         let mut exits = Vec::new();
         let mut away = Vec::new();
         let before = mem.clone();
+        // Once unproven, always unproven: an outer loop does not try it again.
+        let known = self.unproven.iter().flatten().find(|(label, _)| *label == header.label);
+        if let Some(why) = known.map(|(_, why)| why.clone()) {
+            return self.unproven_loop(header, merge, env, &before, stops, &why).map(|after| (Vec::new(), Some(after)));
+        }
         let mut entry = Arrival { target: Target::Label(header.label), pred, cond: always, env: env.clone(), mem };
         let body_stops: Vec<u32> = stops.iter().copied().chain([merge, cont, header.label]).collect();
         let cont_stops: Vec<u32> = stops.iter().copied().chain([merge, header.label]).collect();
         for iteration in 0.. {
             if iteration == MAX_UNROLL {
-                if self.g.const_bits(entry.cond).is_none() {
+                let why = if self.g.const_bits(entry.cond).is_some() {
+                    "loop does not fold to a constant trip count".to_owned()
+                } else if let Some(Error::Unsupported(why)) = unproven::refusal(&self.g, &self.g.live(&[entry.cond])) {
+                    // The count depends on a loop before: its refusal has the inputs.
+                    why
+                } else {
                     let mut leaves: Vec<&str> = (self.g.live(&[entry.cond]).into_iter())
                         .filter_map(|n| match &self.g.node(n).op {
                             Op::Leaf(name) => Some(name.as_str()),
@@ -438,9 +474,9 @@ impl<'m> Translator<'m> {
                         .collect();
                     leaves.sort_unstable();
                     leaves.dedup();
-                    return Err(Error::Unsupported(loop_trip_refusal(&leaves)));
-                }
-                return Err(Error::Unsupported("loop does not fold to a constant trip count".into()));
+                    loop_trip_refusal(&leaves)
+                };
+                return self.unproven_loop(header, merge, env, &before, stops, &why).map(|after| (Vec::new(), Some(after)));
             }
             let e = snapshot(&entry.env);
             let from =
@@ -451,7 +487,8 @@ impl<'m> Translator<'m> {
                 .into_iter()
                 .partition(|a| a.target == Target::Label(cont));
             if to_cont.len() > 1 {
-                return Err(Error::Unsupported("loop with several continue edges".into()));
+                let why = "loop with several continue edges";
+                return self.unproven_loop(header, merge, env, &before, stops, why).map(|after| (Vec::new(), Some(after)));
             }
             for a in to_cont {
                 arrivals.extend(self.run(cont, a.pred, a.cond, &a.env, a.mem, &cont_stops, false)?);
@@ -480,7 +517,10 @@ impl<'m> Translator<'m> {
                     return Ok((Vec::new(), Some(after)));
                 }
                 1 => entry = next.remove(0),
-                _ => return Err(Error::Unsupported("loop with several back edges".into())),
+                _ => {
+                    let why = "loop with several back edges";
+                    return self.unproven_loop(header, merge, env, &before, stops, why).map(|after| (Vec::new(), Some(after)));
+                }
             }
             self.stats.iterations += 1;
         }
