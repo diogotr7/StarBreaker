@@ -1,5 +1,53 @@
-//! Synthetic regressions for probe source precedence and cached cube failures.
+//! Synthetic regressions for probe EXR encoding, source precedence and cached failures.
 use super::*;
+
+#[test]
+fn probe_zip16_preserves_stacked_half_float_rgb() {
+    use exr::prelude::{Compression, FlatSamples, ReadChannels, ReadLayers, Vec2, f16, read};
+    use std::io::Cursor;
+
+    // Distinct samples for each channel and pixel across all six synthetic faces.
+    let face = 4;
+    let height = face * 6;
+    let rgb: Vec<f32> = (0..face * height * 3).map(|value| value as f32 / 8.0).collect();
+    let rle = super::super::float_rgb_to_exr(face, height, &rgb, true).unwrap();
+    let zip16 = encode_probe_cube(face, &rgb).unwrap();
+    let read_layer = |bytes: &[u8]| {
+        read()
+            .no_deep_data()
+            .largest_resolution_level()
+            .all_channels()
+            .first_valid_layer()
+            .all_attributes()
+            .from_buffered(Cursor::new(bytes))
+            .unwrap()
+            .layer_data
+    };
+
+    for (layer, compression) in [
+        (read_layer(&rle), Compression::RLE),
+        (read_layer(&zip16), Compression::ZIP16),
+    ] {
+        assert_eq!(layer.encoding.compression, compression);
+        assert_eq!(layer.size, Vec2(face as usize, height as usize));
+        let channels = &layer.channel_data.list;
+        assert_eq!(channels.len(), 3);
+        for (channel, (name, index)) in channels.iter().zip([("B", 2), ("G", 1), ("R", 0)]) {
+            assert!(channel.name.eq(name));
+            let FlatSamples::F16(samples) = &channel.sample_data else {
+                panic!("expected half-float channel {name}");
+            };
+            let expected = rgb
+                .chunks_exact(3)
+                .map(|pixel| f16::from_f32(pixel[index]).to_bits());
+            let actual = samples.iter().map(|sample| sample.to_bits());
+            assert!(
+                actual.eq(expected),
+                "pixel bits differ in {name} with {compression:?}"
+            );
+        }
+    }
+}
 
 const SOURCE: &str = "Data/Synthetic/probe_cm.dds";
 const SPECULAR: &str = "Data/Synthetic/probe_cm.exr";
