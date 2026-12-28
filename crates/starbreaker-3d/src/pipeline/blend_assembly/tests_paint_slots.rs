@@ -9,7 +9,7 @@ use super::tests_decal_sheets::{quads, square};
 use super::*;
 use crate::decomposed::texture_container_tests::fixture::archive_with_extra;
 use crate::material_slots::{cover_slots, load_default_material};
-use crate::mtl::{parse_mtl, PaintVariant};
+use crate::mtl::{parse_mtl, PaintVariant, PartPaint};
 use crate::pipeline::ship_paints::cover_mesh_slots;
 
 /// The material files of the ship and of two paints, each with its submaterials. The last one has no `<SubMaterials>`.
@@ -26,6 +26,7 @@ fn export(paints: &[(&str, &str)]) -> DecomposedExport {
 }
 
 /// The export of a ship that wears the paint `worn` (its number in `paints`). Its mesh has a face in each of its five slots.
+/// It covers the slots of the worn file as `glb_assembly` does, but does not run that code: a real export must check it.
 fn export_in(worn: Option<usize>, paints: &[(&str, &str)]) -> DecomposedExport {
     let encoded = |text: &str| crate::test_xml::encode(text);
     let paths: Vec<String> = paints.iter().map(|(name, _)| format!("Data\\Test\\{name}.mtl")).collect();
@@ -105,6 +106,28 @@ fn a_fresh_export_in_a_short_paint_has_the_materials_of_a_change_to_it() {
     let (fresh, changed) = (export_in(Some(0), &paints), export(&paints));
     assert!(records(&fresh).contains(&(4, "sign".into(), "NoDraw".into())), "{:?}", records(&fresh));
     assert_eq!(records(&fresh), records(&changed));
+}
+
+/// WOR-4309: the paint file of an attached part gets the same materials whichever file the part wears in the export.
+/// A missing decal has the default there: the decal rule is for the hull.
+#[test]
+fn a_short_paint_of_a_part_does_not_depend_on_the_file_that_the_part_wears() {
+    let archive = archive_with_extra(vec![("Data\\Materials\\material_default.mtl", crate::test_xml::encode(DEFAULT))]);
+    let file = |text: &str| parse_mtl(&crate::test_xml::encode(text)).unwrap();
+    let covered = |worn: &str| -> Vec<String> {
+        let mut children = create_test_input("ship", 1).children;
+        children[0].mesh = quads(&[0, 1, 2, 3, 4].map(|slot| (slot, square(2.0 * slot as f32, 0.0, 0.0))));
+        children[0].materials = Some(file(worn));
+        let part = PartPaint { child: 0, material_path: String::new(), materials: Some(file(SHORT)), palette: None };
+        let mut paints = [PaintVariant {
+            subgeometry_tag: "short".into(), palette_id: None, palette: None, display_name: None,
+            material_path: None, materials: None, parts: vec![part], is_equipped: false,
+        }];
+        cover_mesh_slots(&mut paints, &children[0].mesh, None, &children, &archive.p4k).unwrap();
+        paints[0].parts[0].materials.as_ref().unwrap().materials.iter().map(|material| material.name.clone()).collect()
+    };
+    assert_eq!(covered(OWN), ["hull", "trim", "material_default", "material_default", "material_default"]);
+    assert_eq!(covered(OWN), covered(SHORT));
 }
 
 #[test]

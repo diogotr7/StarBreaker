@@ -1857,7 +1857,8 @@ at each slot `index` of the mesh past the paint's `.mtl`: the engine default, or
 copy of the one material of a `.mtl` without `<SubMaterials>` (WOR-4194,
 `material_slots.rs`, `cover_slots`). A slot that is a `MeshDecal` in the ship's own
 `.mtl` draws nothing there, as in the game: its record is NoDraw, or there is none
-when no paint of the ship draws the slot (WOR-4309). A reader only looks up the
+when no paint of the ship draws the slot (WOR-4309). This decal rule is for the hull:
+a missing slot of an attached part has the engine default. A reader only looks up the
 `index`. This adds records and no field.
 
 A `.cdf` merges its attachments into one mesh with one sidecar, that of the

@@ -441,7 +441,8 @@ fn part_paints(
 /// Give each material file of the paints a material for every slot of the mesh that it
 /// paints ([`crate::material_slots::cover_slots`]). A paint can have fewer materials than
 /// the ship (WOR-4194). `own`: the ship's own material file, without a paint, which has the
-/// slots of `hull`. `children`: the scene's children.
+/// slots of `hull`. `children`: the scene's children. A part has no `own`: its child wears
+/// the file of the exported paint, so the result would depend on that paint.
 pub(crate) fn cover_mesh_slots(
     paints: &mut [PaintVariant],
     hull: &crate::Mesh,
@@ -450,10 +451,7 @@ pub(crate) fn cover_mesh_slots(
     p4k: &MappedP4k,
 ) -> Result<(), Error> {
     for paint in paints {
-        let parts = paint.parts.iter_mut().map(|part| {
-            let child = &children[part.child];
-            (&child.mesh, child.materials.as_ref(), part.materials.as_mut())
-        });
+        let parts = paint.parts.iter_mut().map(|part| (&children[part.child].mesh, None, part.materials.as_mut()));
         for (mesh, own, materials) in std::iter::once((hull, own, paint.materials.as_mut())).chain(parts) {
             if let Some(materials) = materials {
                 crate::material_slots::cover_slots(materials, mesh, own, || crate::material_slots::load_default_material(p4k))?;

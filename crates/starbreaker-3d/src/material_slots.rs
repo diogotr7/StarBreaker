@@ -21,6 +21,7 @@
 //! is a `MeshDecal` in the ship's own `.mtl` draws nothing without an entry in the
 //! paint: the game shows bare hull there (WOR-4249). The equipped paint and the
 //! paint list both use it, so an export in a paint and a change to it draw the same.
+//! This decal rule is for the hull. A missing slot of an attached part has the default.
 //! [`PartMaterials`] gives a mesh merged from several files (the attachments
 //! of a `.cdf`) one set, where each part still draws with its own materials.
 //! [`DEFAULT_MATERIAL_PATH`] is the engine default's P4k path.
