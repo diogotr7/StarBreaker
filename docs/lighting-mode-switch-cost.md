@@ -70,6 +70,18 @@ Smaller costs in the same direction:
 
 ## To Game match: the camera fade of the lamps
 
+**Fixed in WOR-4444 (29 Dec 2026).** Polaris, 2,044 lamps, 1,661 with a fade, add-on at `ec78708f6` plus the fix:
+
+| `apply_camera_fade`, all lamps | Clock (CPU), seconds |
+|---|---|
+| Old code, a rebuild of every fade | 159 (153) |
+| New code, first switch after the file is opened: the export has no fade, so it is built | 25 (25) and 35 (33), two runs |
+| New code, a later switch: the fade is kept | 0.15 (0.15) |
+
+The cause below is now measured, on the M50 (33,429 nodes): an edit away from the output takes 0.03 to 0.05 ms, the link
+to the output 0.4 ms, and any edit after the driver is there 0.35 ms. A new node name takes 0.16 ms. So the build now
+sets the output link and then the driver last. The rest of this section describes the code before the fix.
+
 `runtime/importer/area_lights.py:213` calls `apply_camera_fade` for each lamp. It removes the fade nodes and builds them
 again at every switch (`runtime/lamp_camera_fade.py:136-166`).
 
@@ -90,5 +102,4 @@ again at every switch (`runtime/lamp_camera_fade.py:136-166`).
   WOR-4174 already has such a box search (`_shadow_meshes`, `_near`), but only for rays that meet a mesh without a shadow.
 - **Rays, other way:** the exporter already writes these blocker sets (`blend_assembly/lamp_blockers.rs`). Check if the
   add-on can use them again instead of a new search. A user can move meshes after the import, so this needs care.
-- **Fade:** keep the nodes that are there when the window is the same. In a new build, add the driver and the link to the
-  output last.
+- **Fade:** done in WOR-4444, see above.
