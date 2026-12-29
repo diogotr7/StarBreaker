@@ -33,6 +33,18 @@ Hold `target/.sb-cargo.lock` exclusively for the full run of any other
 shared-target cleanup. A process check alone is insufficient.
 Plain `cargo clean` ignores the locks. Never run it on the shared target.
 
+- **Disk check in `sb-cargo`:** a full workspace build or test in the shared
+  target needs 75 GiB free: 40 GiB reserve plus 35 GiB growth. A second full
+  build in the same `sb-cargo --run` needs only the 40 GiB reserve. With too
+  little room, `sb-cargo` first runs the debug-only sweep below, then checks
+  again. If there is still too little, it stops with exit code 28 and cargo
+  does not run: free disk space, then run the command it prints again.
+  Builds of named packages and builds in another target directory are not
+  checked. Each sweep writes its list of files to `.paperclip/sweep-manifests/`.
+- **Builds from the owner's account:** the automatic sweep starts without an
+  agreed time and cannot see the owner's builds (read "Limit" below). The owner
+  approved this (WOR-3155). If the owner is building at that moment, that build
+  can fail once or rebuild some crates: run it again.
 - **Stale generations — `scripts/sweep_stale_deps.sh`:** a feature, flag,
   profile or toolchain change gives a crate a new hash, and cargo never
   deletes the old copy. No config stops that, so sweep it: the script keeps
