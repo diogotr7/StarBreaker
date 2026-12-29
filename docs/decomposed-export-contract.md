@@ -1869,6 +1869,15 @@ such a part uses from another `.mtl` is appended the same way, once per `.mtl`
 and slot, after the first `.mtl`'s submaterials (WOR-3105). No field changes:
 the mesh's authored IDs and the sidecar's `index` still match.
 
+A paint of such a mesh (`paints.json`, or an export in that paint) keeps those slots.
+Its `.mtl` goes on the parts that its DataCore entry lists in `MaterialAttachments`;
+a part that it does not list has its own material. So the sidecar of the paint has the
+source path of the file that the first part wears, which can be another file than that of
+the paint. An entry with a file and no list puts it on the parts that wear the file of
+the first part. A `MeshDecal` slot of a listed part with no entry in the paint draws
+nothing, as above. Two parts that a paint treats differently have slots of their own, also
+on one `.mtl` (WOR-4431, `material_slots.rs`, `paint_parts`). No field changes.
+
 A submaterial that its `.mtl` hides (the NoDraw shader; opacity never drops
 geometry, the shader's pass blends with it, WOR-2125) is left out of
 the mesh and the sidecar, unless another `.mtl` of the same paint family draws

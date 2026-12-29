@@ -312,7 +312,7 @@ impl Outfit {
                     p4k,
                     &r.garment.geometry,
                     &r.garment.material,
-                    "",
+                    &Default::default(),
                     opts,
                 );
                 let (mesh, materials, textures, nmc, palette, geometry_path, material_path, bones, skeleton_source_path) =

@@ -18,7 +18,7 @@ fn floats(values: &[f32]) -> Vec<u8> {
 }
 
 /// A `.chr` with [`BONES`] (`CompiledBones` v900).
-fn skeleton() -> Vec<u8> {
+pub(crate) fn skeleton() -> Vec<u8> {
     let mut chunk = (BONES.len() as u32).to_le_bytes().to_vec();
     for (_, parent, [x, y, z]) in BONES {
         chunk.extend([0; 8]);
@@ -35,7 +35,7 @@ fn skeleton() -> Vec<u8> {
 }
 
 /// A `.skinm` with [`TRIANGLE`] drawn at `bone`, in model space as the game stores it.
-fn part_on(bone: usize) -> Vec<u8> {
+pub(crate) fn part_on(bone: usize) -> Vec<u8> {
     let mut chunk = vec![0u8; 4 + 76 + 88 + 48];
     for (offset, count) in [(8, 3u32), (12, 3), (16, 1)] {
         chunk[offset..offset + 4].copy_from_slice(&count.to_le_bytes()); // vertices, indices, submeshes
@@ -79,7 +79,7 @@ fn every_part_of_a_character_definition_moves_into_bone_space() {
     };
 
     let (mesh, _, _, nmc, ..) =
-        load_geometry_parts(&archive.p4k, "Test/suit.cdf", "", "", &opts, &mut PngCache::new(), false).unwrap();
+        load_geometry_parts(&archive.p4k, "Test/suit.cdf", "", &Default::default(), &opts, &mut PngCache::new(), false).unwrap();
 
     assert_eq!(nmc.expect("the bones are the node hierarchy").nodes.len(), BONES.len());
     let nodes: Vec<u16> = mesh.submeshes.iter().map(|s| s.node_parent_index).collect();
@@ -129,7 +129,7 @@ fn a_merged_part_keeps_the_offset_of_its_own_node() {
     };
 
     let (mesh, ..) =
-        load_geometry_parts(&archive.p4k, "Test/engine.cdf", "", "", &opts, &mut PngCache::new(), false).unwrap();
+        load_geometry_parts(&archive.p4k, "Test/engine.cdf", "", &Default::default(), &opts, &mut PngCache::new(), false).unwrap();
 
     let housing = TRIANGLE.map(|[x, y, z]| [x, y + 2.0, z + 3.0]);
     assert_eq!(mesh.positions, [TRIANGLE, housing].concat());
@@ -164,8 +164,9 @@ fn listed_attachments_wear_the_material_of_the_entity() {
         ..Default::default()
     };
     let worn = |attachments: &str| -> Vec<String> {
+        let attachments = MaterialAttachments { worn: attachments.into(), paints: Vec::new() };
         let (mesh, materials, ..) = load_geometry_parts(
-            &archive.p4k, "Test/suit.cdf", "Test/painted.mtl", attachments, &opts, &mut PngCache::new(), false,
+            &archive.p4k, "Test/suit.cdf", "Test/painted.mtl", &attachments, &opts, &mut PngCache::new(), false,
         )
         .unwrap();
         let materials = materials.expect("a material set").materials;

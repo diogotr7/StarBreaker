@@ -472,6 +472,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/shared.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -605,6 +606,7 @@ mod tests {
                 }],
             }],
             source_path: Some("Data/Objects/layered.mtl".into()),
+            merged: None,
             paint_override: Some(crate::mtl::PaintOverrideInfo {
                 paint_item_name: "paint_variant_gold".into(),
                 subgeometry_tag: "VariantGold".into(),
@@ -720,6 +722,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/phase_two_glass.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -753,6 +756,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/hidden_panel.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -793,6 +797,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/mfd_screen.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -833,6 +838,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/shared.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -866,6 +872,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/nodraw.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -903,6 +910,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/decal.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }

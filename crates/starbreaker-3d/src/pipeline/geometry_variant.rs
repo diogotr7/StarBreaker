@@ -43,15 +43,46 @@ pub(super) fn resolve(
     select_paths(&variants, tag, material)
 }
 
+/// The `.cdf` attachments (`AName`s, comma-separated) that wear the entity's material.
+/// The others keep their own.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MaterialAttachments {
+    /// In the look that is loaded.
+    pub(crate) worn: String,
+    /// In each paint that brings a material file.
+    pub(crate) paints: Vec<String>,
+}
+
 /// `SGeometryDataParams.MaterialAttachments` of `record`, or of its variant
-/// tagged `tag`: the comma-separated `AName`s of the `.cdf` attachments that
-/// wear the entity's material. The others keep their own.
-pub(super) fn material_attachments(db: &Database, record: &Record, tag: Option<&str>) -> String {
+/// tagged `tag`, and those of its paints.
+pub(super) fn material_attachments(db: &Database, record: &Record, tag: Option<&str>) -> MaterialAttachments {
     db.compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams]")
         .ok()
         .and_then(|compiled| db.query::<Value>(&compiled, record).ok())
-        .and_then(|components| components.iter().find_map(|component| attachments_of(component, tag)))
+        .map(|components| MaterialAttachments {
+            worn: components.iter().find_map(|component| attachments_of(component, tag)).unwrap_or_default(),
+            paints: components.iter().flat_map(|component| paint_attachments(component)).collect(),
+        })
         .unwrap_or_default()
+}
+
+fn paint_attachments(component: &Value) -> Vec<String> {
+    paint_entries(component)
+        .filter(|(.., entry)| entry_material(entry).is_some())
+        .map(|(.., entry)| entry_attachments(entry).to_owned())
+        .collect()
+}
+
+/// The material file that a paint entry brings.
+pub(super) fn entry_material<'v>(entry: &'v Value) -> Option<&'v str> {
+    get_value_field(entry, "Material")
+        .and_then(|material| get_value_string(material, "path"))
+        .filter(|path| !path.is_empty())
+}
+
+/// The `MaterialAttachments` of a paint entry. A `materialVariants` entry has none.
+pub(super) fn entry_attachments<'v>(entry: &'v Value) -> &'v str {
+    get_value_string(entry, "MaterialAttachments").unwrap_or("")
 }
 
 fn attachments_of(component: &Value, tag: Option<&str>) -> Option<String> {

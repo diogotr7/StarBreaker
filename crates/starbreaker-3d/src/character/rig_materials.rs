@@ -227,6 +227,7 @@ mod tests {
         let mut mtl = crate::mtl::MtlFile {
             materials: Vec::new(),
             source_path: Some(r"Data\Objects\Heads\head.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
