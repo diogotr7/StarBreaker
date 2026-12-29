@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -333,6 +334,7 @@ class FleetCompareTests(unittest.TestCase):
         self.assertEqual(max(most), 2)
         self.assertLess(log.index(("cargo-slot", "exports", "C", "start")), log.index(("blender-slot", "blender", "A", "end")))
 
+    @unittest.skipIf(os.name == "nt", "the stand-in programs are scripts with a #! line, which Windows does not start")
     def test_a_ship_goes_through_both_turns_with_a_stand_in_exporter_and_blender(self) -> None:
         commit = sources.git("rev-parse", "HEAD").decode().strip()
         with tempfile.TemporaryDirectory() as temporary:
