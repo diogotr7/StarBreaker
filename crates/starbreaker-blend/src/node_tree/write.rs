@@ -118,7 +118,7 @@ impl SocketSpec {
 }
 
 /// A NUL-terminated text in a block of its own.
-pub(super) fn write_text(out: &mut Vec<u8>, ptr: u64, text: &str) {
+pub(super) fn write_text(out: &mut dyn crate::BlendSink, ptr: u64, text: &str) {
     write_block(out, b"DATA", 0, ptr, 1, &[text.as_bytes(), &[0]].concat());
 }
 
@@ -130,16 +130,16 @@ pub(super) fn neighbours(ptrs: &[u64], i: usize) -> (u64, u64) {
 impl NodeTree {
     /// Write the tree at `tree_ptr` as part of the lamp or material `owner_ptr`.
     /// Call it right after that ID's block.
-    pub fn write_embedded(&self, out: &mut Vec<u8>, owner_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
+    pub fn write_embedded(&self, out: &mut dyn crate::BlendSink, owner_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
         self.write_part(out, "NTShader Nodetree", owner_ptr, tree_ptr)
     }
 
     /// [`NodeTree::write_embedded`] for a world: Blender gives its tree another name.
-    pub fn write_world(&self, out: &mut Vec<u8>, world_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
+    pub fn write_world(&self, out: &mut dyn crate::BlendSink, world_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
         self.write_part(out, "NTWorld Nodetree", world_ptr, tree_ptr)
     }
 
-    fn write_part(&self, out: &mut Vec<u8>, name: &str, owner_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
+    fn write_part(&self, out: &mut dyn crate::BlendSink, name: &str, owner_ptr: u64, tree_ptr: u64) -> Result<(), NodeTreeError> {
         self.check()?;
         let mut tree = Record::new("bNodeTree");
         tree.text("id.name", name).i16("id.flag", ID_EMBEDDED).ptr("owner_id", owner_ptr);
@@ -150,7 +150,7 @@ impl NodeTree {
 
     /// Write `tree` (its ID fields and its kind are set) and everything it points to. The caller
     /// has run [`NodeTree::check`].
-    pub(super) fn write_blocks(&self, out: &mut Vec<u8>, mut tree: Record, code: &[u8; 4], tree_ptr: u64) {
+    pub(super) fn write_blocks(&self, out: &mut dyn crate::BlendSink, mut tree: Record, code: &[u8; 4], tree_ptr: u64) {
         let node_ptrs: Vec<u64> = self.nodes.iter().map(|n| n.ptr).collect();
         let link_ptrs: Vec<u64> = self.links.iter().map(|l| l.ptr).collect();
         tree.list("nodes", &node_ptrs)
@@ -199,7 +199,7 @@ impl NodeTree {
     }
 }
 
-fn write_node(out: &mut Vec<u8>, node: &Node, index: usize, (prev, next): (u64, u64)) {
+fn write_node(out: &mut dyn crate::BlendSink, node: &Node, index: usize, (prev, next): (u64, u64)) {
     let ptrs = |sockets: &[Socket]| sockets.iter().map(|s| s.ptr).collect::<Vec<_>>();
     let mut r = Record::new("bNode");
     r.ptr("next", next)
@@ -226,7 +226,7 @@ fn write_node(out: &mut Vec<u8>, node: &Node, index: usize, (prev, next): (u64, 
 }
 
 /// `link` gives the link pointer of a linked socket, `None` for an unlinked one.
-fn write_sockets(out: &mut Vec<u8>, sockets: &[Socket], input: bool, link: impl Fn(usize) -> Option<u64>) {
+fn write_sockets(out: &mut dyn crate::BlendSink, sockets: &[Socket], input: bool, link: impl Fn(usize) -> Option<u64>) {
     let ptrs: Vec<u64> = sockets.iter().map(|s| s.ptr).collect();
     for (i, socket) in sockets.iter().enumerate() {
         let (prev, next) = neighbours(&ptrs, i);

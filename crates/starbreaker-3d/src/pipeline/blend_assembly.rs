@@ -4,9 +4,11 @@
 //! Phase 1 (mesh decomposition):
 //! - Extract meshes from `DecomposedInput::children`
 //! - Build material slots with their names and authored material IDs
+//! - Write mesh files and paint splits in one export pool, including relief decal parts and stamps.
 //! - Write individual `.blend` files to `Data/Objects/...` paths; an interior
 //!   asset is one flat mesh in scene axes, or (a CGA, `AssetSpace::InteriorRig`)
 //!   its NMC hierarchy under an `<asset>_scene_axes` node that turns it to scene axes
+//! - Write the other paints' split meshes in the mesh file writer's thread pool
 //! - Return decomposed export with .blend mesh files instead of GLB
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
@@ -22,7 +24,10 @@
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use export_timing::{log_phase, MeshFileTiming, SLOW_MESH};
 
 use rayon::prelude::*;
 use starbreaker_common::progress::{report as report_progress, Progress};
@@ -97,6 +102,7 @@ struct MeshDataEntry {
     /// The border-cut part of each triangle (`decal_host_split`); `None` when
     /// nothing was cut, so each triangle is its own part.
     parts: Option<Vec<decal_host_split::CutPart>>,
+    cut_time: Duration,
 }
 
 impl MeshDataEntry {
@@ -110,8 +116,22 @@ impl MeshDataEntry {
     fn new(mut mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
         let node_objects = writes_node_objects(space, nmc.as_ref());
         lamp_raise::raise_lamps(&mut mesh, &materials, nmc.as_ref().filter(|_| node_objects));
+        let cut_start = Instant::now();
         let parts = decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, node_objects);
-        Self { mesh, materials, nmc, space, parts }
+        Self { mesh, materials, nmc, space, parts, cut_time: cut_start.elapsed() }
+    }
+
+    fn timed(name: &str, mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
+        let start = Instant::now();
+        let entry = Self::new(mesh, materials, nmc, space);
+        Self::log_cut_time(name, start.elapsed());
+        entry
+    }
+
+    fn log_cut_time(name: &str, elapsed: Duration) {
+        if elapsed > SLOW_MESH {
+            log_phase(format_args!("MeshDataEntry::new: {name:?} {:.3}s", elapsed.as_secs_f64()));
+        }
     }
 }
 
@@ -144,6 +164,7 @@ struct BuiltBlendAsset {
     relative_path: String,
     linked_mesh_refs: Vec<LinkedMeshRef>,
     source_nodes: Vec<LinkedSourceNode>,
+    timing: Option<MeshFileTiming>,
 }
 
 struct CyclesSceneProps {
@@ -171,7 +192,7 @@ fn allocate_cycles_scene_props(ptrs: &mut PtrAlloc, more: &[(&str, i32)]) -> Cyc
     }
 }
 
-fn write_cycles_scene_props(out: &mut Vec<u8>, props: &CyclesSceneProps) {
+fn write_cycles_scene_props(out: &mut dyn starbreaker_blend::BlendSink, props: &CyclesSceneProps) {
     write_block(out, b"DATA", SDNA_IDX_IDPROPERTY, props.root_ptr, 1, &props.root);
     write_block(
         out,
@@ -937,17 +958,30 @@ fn light_data_properties(
     props
 }
 
-/// The faces of the decal slots. A slot is known by its number in the material list of the mesh (`material_id`), not by its
-/// name: the X1 has a decal and a `NoDraw` slot that are both named `--` (WOR-4135).
-fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -> Vec<usize> {
-    let decal_slots = mesh_with_decals.decal_materials.iter().map(|material| material.material_index).collect::<HashSet<_>>();
-    let decals = mesh.submeshes.iter().filter(|submesh| decal_slots.contains(&(submesh.material_id as usize)));
-    decals
-        .flat_map(|submesh| {
-            let start_face = submesh.first_index / 3;
-            (start_face..start_face + submesh.num_indices / 3).map(|face| face as usize)
-        })
-        .collect()
+/// The faces of the decal slots in mesh order, each with its material index. A slot is known by its number in the material
+/// list of the mesh (`material_id`), not by its name: the X1 has a decal and a `NoDraw` slot that are both named `--`
+/// (WOR-4135). A lifted lamp has `LAMP_SHEET`, also when its stencil makes it a decal.
+fn decal_faces(mesh: &Mesh, decals: &MeshWithDecals, lamps: &[bool]) -> Option<Vec<(usize, usize)>> {
+    let decal_slots = decals.decal_materials.iter().map(|material| material.material_index).collect::<HashSet<_>>();
+    let mut faces = Vec::new();
+    let face_count = mesh.indices.len() / 3;
+    for submesh in &mesh.submeshes {
+        let material = submesh.material_id as usize;
+        if !decal_slots.contains(&material) {
+            continue;
+        }
+        let start = (submesh.first_index / 3) as usize;
+        let count = (submesh.num_indices / 3) as usize;
+        if count != 0 && start + count > face_count {
+            return None;
+        }
+        faces.extend((start..start + count).filter(|&face| lamps.get(face) != Some(&true)).map(|face| (face, material)));
+    }
+    faces.extend(lamps.iter().enumerate().filter_map(|(face, &lifted)| {
+        lifted.then_some((face, lamp_lift::LAMP_SHEET))
+    }));
+    faces.sort_unstable();
+    Some(faces)
 }
 
 /// How the faces of a decal material are lifted.
@@ -960,48 +994,51 @@ struct DecalLiftKind {
     sheet: bool,
 }
 
-/// Offset weights of the decal vertices that do not get the full lift: those of
-/// plain `MeshDecal` faces, and those of a sheet that lies in one plane with a
-/// later one (`decal_sheets`). A vertex of several faces takes the highest.
-/// `kind` takes a material index of `mesh_with_decals`. `lamps`: the faces of
-/// the `lamp_lift::lifted_lamps`, which go over every decal of their plane.
-fn decal_lift_weights(
+/// Group membership and lift weights for the selected decal and lamp faces.
+fn decal_group(
     mesh: &Mesh,
-    mesh_with_decals: &MeshWithDecals,
-    kind: impl Fn(usize) -> DecalLiftKind,
-    node_objects: bool,
-    lamps: &[usize],
-) -> HashMap<usize, f32> {
-    let mut faces = Vec::new();
-    for material in &mesh_with_decals.decal_materials {
-        let mut selected = mesh_with_decals.clone();
-        selected.decal_materials.retain(|other| other.material_index == material.material_index);
-        let kind = kind(material.material_index);
-        faces.extend(decal_face_indices_for_mesh(mesh, &selected).into_iter().map(|face| (face, material.material_index, kind)));
-    }
-    // A lamp with a stencil is also in the list of decal materials.
-    let is_lamp = lamps.iter().copied().collect::<HashSet<_>>();
-    faces.retain(|(face, ..)| !is_lamp.contains(face));
-    faces.extend(lamps.iter().map(|&face| (face, lamp_lift::LAMP_SHEET, DecalLiftKind { plain: false, sheet: true })));
-    faces.sort_by_key(|&(face, ..)| face);
-    let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
+    decals: &MeshWithDecals,
+    kind: Option<impl Fn(usize) -> DecalLiftKind>,
+    nodes: &[u16],
+    lamps: &[bool],
+) -> Option<VertexGroup> {
+    let faces = decal_faces(mesh, decals, lamps)?;
+    let kinds: HashMap<_, _> = kind.as_ref().into_iter().flat_map(|kind| {
+        decals.decal_materials.iter().map(move |material| {
+            let index = material.material_index;
+            (index, kind(index))
+        })
+    }).collect();
+    let face_kind = |material| {
+        if material == lamp_lift::LAMP_SHEET {
+            DecalLiftKind { plain: false, sheet: kind.is_some() }
+        } else if kind.is_some() {
+            kinds[&material]
+        } else {
+            DecalLiftKind { plain: false, sheet: false }
+        }
+    };
     let sheets = faces
         .iter()
-        .filter(|(_, _, kind)| kind.sheet)
-        .map(|&(face, material, kind)| decal_sheets::DecalFace { face, material, node: nodes[face], plain: kind.plain })
+        .filter_map(|&(face, material)| {
+            let kind = face_kind(material);
+            kind.sheet.then(|| decal_sheets::DecalFace { face, material, node: nodes[face], plain: kind.plain })
+        })
         .collect::<Vec<_>>();
     let steps = decal_sheets::sheet_steps(mesh, &sheets);
     let mut weights: HashMap<usize, f32> = HashMap::new();
-    for (face, _, kind) in faces {
-        let lift = if kind.plain { PLAIN_DECAL_OFFSET_WEIGHT } else { 1.0 };
+    for (face, material) in faces {
+        let lift = if face_kind(material).plain { PLAIN_DECAL_OFFSET_WEIGHT } else { 1.0 };
         let weight = lift - steps.get(&face).map_or(0.0, |&steps| steps as f32 * decal_sheets::SHEET_STEP_WEIGHT);
         for &vertex in &mesh.indices[face * 3..face * 3 + 3] {
             let highest = weights.entry(vertex as usize).or_insert(weight);
             *highest = highest.max(weight);
         }
     }
+    let mut vertex_indices: Vec<_> = weights.keys().copied().collect();
+    vertex_indices.sort_unstable();
     weights.retain(|_, weight| *weight < 1.0);
-    weights
+    Some(VertexGroup { name: DECAL_OFFSET_GROUP_NAME.to_string(), vertex_indices, weights })
 }
 
 /// Convert `DecomposedInput` into a decomposed export with individual `.blend` files.
@@ -1044,12 +1081,9 @@ pub fn write_decomposed_export_blend(
     // Phase 1: Extract mesh data from input children BEFORE calling write_decomposed_export.
     // Key by the exact final .blend mesh asset path; loose entity-name matching is not
     // stable enough for similarly named ship parts.
-    let mut mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
-    let mut child_mesh_data_map: HashMap<String, MeshDataEntry> = HashMap::new();
     let mut decal_alpha = decal_paint::DecalAlphaCache::new();
     // The meshes from before the cuts, of the objects with other materials in another paint.
     let repainted = paint_splits::repainted(&input);
-    let mut uncut_meshes: HashMap<String, Mesh> = HashMap::new();
 
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
     let paint_drawn = crate::paint_drawn::PaintDrawnIds::of_input(&input);
@@ -1062,61 +1096,37 @@ pub fn write_decomposed_export_blend(
     let root_mesh_asset = mesh_naming.path(
         &input.geometry_path, &input.entity_name, &input.material_path, input.root_materials.as_ref(), false,
     );
-    let root_material_view = crate::decomposed::build_decomposed_material_view(
-        &input.root_mesh,
-        input.root_materials.as_ref(),
-        input.root_nmc.as_ref(),
-        opts.include_nodraw,
-        opts.include_shields,
-        paint_drawn.for_materials(input.root_materials.as_ref()),
-    );
-    let mut materials = root_material_view.glb_materials.or(root_material_view.sidecar_materials);
-    let pictures = palette_art.for_materials(input.root_materials.as_ref());
-    decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &root_material_view.mesh, &mut materials, pictures);
-    if repainted.contains(&paint_table::HULL) {
-        uncut_meshes.insert(root_mesh_asset.to_ascii_lowercase(), root_material_view.mesh.clone());
-    }
-    mesh_data_map.insert(
-        root_mesh_asset.to_ascii_lowercase(),
-        MeshDataEntry::new(
-            root_material_view.mesh,
-            materials,
-            root_material_view.glb_nmc,
-            AssetSpace::Entity,
-        ),
-    );
-    
-    let mut child_mesh_assets = Vec::with_capacity(input.children.len());
-    for (child, place) in input.children.iter().zip(0..) {
-        let mesh_asset = mesh_naming.path(
+    let child_paths: Vec<_> = input.children.iter().map(|child| {
+        mesh_naming.path(
             &child.geometry_path, &child.entity_name, &child.material_path, child.materials.as_ref(), false,
+        )
+    }).collect();
+    let mesh_cuts::ShipMeshes {
+        meshes: mut mesh_data_map,
+        child_meshes: child_mesh_data_map,
+        uncut: uncut_meshes,
+        child_assets: child_mesh_assets,
+    } = mesh_cuts::collect_ship_meshes(&root_mesh_asset, &child_paths, &repainted, |place| {
+        let (mesh, source, nmc) = if place == paint_table::HULL {
+            (&input.root_mesh, input.root_materials.as_ref(), input.root_nmc.as_ref())
+        } else {
+            let child = &input.children[place as usize];
+            (&child.mesh, child.materials.as_ref(), child.nmc.as_ref())
+        };
+        let view = crate::decomposed::build_decomposed_material_view(
+            mesh, source, nmc, opts.include_nodraw, opts.include_shields,
+            paint_drawn.for_materials(source),
         );
-        let child_material_view = crate::decomposed::build_decomposed_material_view(
-            &child.mesh,
-            child.materials.as_ref(),
-            child.nmc.as_ref(),
-            opts.include_nodraw,
-            opts.include_shields,
-            paint_drawn.for_materials(child.materials.as_ref()),
-        );
-        let mut materials = child_material_view.glb_materials.or(child_material_view.sidecar_materials);
-        let pictures = palette_art.for_materials(child.materials.as_ref());
-        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &child_material_view.mesh, &mut materials, pictures);
-        if repainted.contains(&place) {
-            uncut_meshes.insert(mesh_asset.to_ascii_lowercase(), child_material_view.mesh.clone());
-        }
-        let entry = MeshDataEntry::new(
-            child_material_view.mesh,
+        let mut materials = view.glb_materials.or(view.sidecar_materials);
+        let pictures = palette_art.for_materials(source);
+        decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &view.mesh, &mut materials, pictures);
+        mesh_cuts::MeshToCut {
+            mesh: view.mesh,
             materials,
-            child_material_view.glb_nmc,
-            AssetSpace::Entity,
-        );
-        
-        let mesh_key = mesh_asset.to_ascii_lowercase();
-        child_mesh_assets.push(mesh_key.clone());
-        child_mesh_data_map.insert(mesh_key.clone(), entry.clone());
-        mesh_data_map.insert(mesh_key, entry);
-    }
+            nmc: view.glb_nmc,
+            space: AssetSpace::Entity,
+        }
+    });
     let hull_mesh_asset = root_mesh_asset.to_ascii_lowercase();
     let worn = paint_lifts::worn(&input, &hull_mesh_asset, &child_mesh_assets);
     let mut paint_lifts = paint_lifts::PaintLifts::find(&mesh_data_map, &worn);
@@ -1124,7 +1134,7 @@ pub fn write_decomposed_export_blend(
         decal_paint::load_decal_alpha(p4k, &mut decal_alpha, mesh, materials, palette_art.for_materials(Some(paint)));
     });
     drop((worn, uncut_meshes));
-    log::info!("[timing][blend] precollect_mesh_data: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("precollect_mesh_data: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
     
     // Extract minimal data needed for scene.blend before passing input to write_decomposed_export
@@ -1157,7 +1167,7 @@ pub fn write_decomposed_export_blend(
     let _extracted_empties = input.root_nmc.as_ref()
         .and_then(|nmc| extract_empties_from_nmc(&nmc.nodes).ok())
         .unwrap_or_default();
-    log::info!("[timing][blend] extract_lights_empties: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("extract_lights_empties: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
     
     let interior_mesh_opts = crate::pipeline::ExportOptions {
@@ -1166,11 +1176,10 @@ pub fn write_decomposed_export_blend(
     };
     let preload_start = Instant::now();
     let preloaded_interior_meshes = preload_interior_meshes(&input.interiors, p4k, &interior_mesh_opts);
-    log::info!(
-        "[timing][blend] preload_interior_meshes: {:.2}s ({} unique cgfs)",
+    log_phase(format_args!("preload_interior_meshes: {:.2}s ({} unique cgfs)",
         preload_start.elapsed().as_secs_f32(),
         preloaded_interior_meshes.len(),
-    );
+    ));
     let mut preloaded_interior_mesh_map: HashMap<String, Option<(Mesh, Option<crate::mtl::MtlFile>, Option<crate::nmc::NodeMeshCombo>)>> = input
         .interiors
         .unique_cgfs
@@ -1236,22 +1245,23 @@ pub fn write_decomposed_export_blend(
             opts.texture_container,
             existing_asset_paths,
         );
-    log::info!(
-        "[timing][blend] prewarm_textures: {:.2}s ({} assets, {} cached, {} mtl)",
+    log_phase(format_args!("prewarm_textures: {:.2}s ({} assets, {} cached, {} mtl)",
         prewarm_start.elapsed().as_secs_f32(),
         prewarm_assets.len(),
         prewarmed_png_cache.len(),
         prewarmed_mtl_cache.len(),
-    );
+    ));
+    drop(prewarm_assets);
     let prewarm_rough_start = Instant::now();
     let prewarmed_roughness_cache =
         crate::decomposed::prewarm_decomposed_roughness(p4k, &prewarm_ddna_sources, opts.texture_mip, opts.texture_container);
-    log::info!(
-        "[timing][blend] prewarm_roughness: {:.2}s ({} sources)",
+    log_phase(format_args!("prewarm_roughness: {:.2}s ({} sources)",
         prewarm_rough_start.elapsed().as_secs_f32(),
         prewarmed_roughness_cache.len(),
-    );
+    ));
 
+    let (mut interior_clone, mut interior_alpha, mut interior_cut) =
+        (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let mut interior_mesh_loader = |entry: &crate::pipeline::InteriorCgfEntry|
         -> Option<(Mesh, Option<crate::mtl::MtlFile>, Option<crate::nmc::NodeMeshCombo>)> {
         let lookup_key = crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref());
@@ -1269,17 +1279,26 @@ pub fn write_decomposed_export_blend(
             loaded.1.as_ref(),
             true,
         );
-        let material_view = crate::decomposed::build_decomposed_material_view(
+        let material_view = crate::decomposed::build_decomposed_material_view_with_clone(
             &loaded.0,
             loaded.1.as_ref(),
             loaded.2.as_ref(),
             opts.include_nodraw,
             opts.include_shields,
             paint_drawn.for_materials(loaded.1.as_ref()),
+            |mesh| {
+                let start = Instant::now();
+                let copied = mesh.clone();
+                interior_clone += start.elapsed();
+                copied
+            },
         );
         let mut materials = material_view.glb_materials.or(material_view.sidecar_materials);
+        let start = Instant::now();
         decal_paint::load_decal_alpha(p4k, &mut decal_alpha, &material_view.mesh, &mut materials, None);
-        let interior_entry = MeshDataEntry::new(
+        interior_alpha += start.elapsed();
+        let interior_entry = MeshDataEntry::timed(
+            &mesh_asset,
             material_view.mesh,
             materials,
             material_view.glb_nmc,
@@ -1289,7 +1308,8 @@ pub fn write_decomposed_export_blend(
                 AssetSpace::InteriorFlat
             },
         );
-        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), interior_entry);
+        interior_cut += interior_entry.cut_time;
+        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), Arc::new(interior_entry));
         Some(loaded)
     };
 
@@ -1313,7 +1333,13 @@ pub fn write_decomposed_export_blend(
         prewarmed_mtl_cache,
         &mut interior_mesh_loader,
     )?;
-    log::info!("[timing][blend] base_decomposed_export: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("base_decomposed_export: {:.2}s", phase_start.elapsed().as_secs_f32()));
+    log_phase(format_args!(
+        "interior_mesh_loader: clone={:.3}s alpha={:.3}s cut={:.3}s",
+        interior_clone.as_secs_f64(),
+        interior_alpha.as_secs_f64(),
+        interior_cut.as_secs_f64(),
+    ));
     // GLB assets are complete in the shared exporter. The native Blend pass
     // below schedules every scene mesh, which would otherwise overwrite GLBs
     // with compressed Blend payloads and add a redundant scene.blend.
@@ -1322,6 +1348,9 @@ pub fn write_decomposed_export_blend(
         return Ok(base_export);
     }
     let streamed_paths = base_export.streamed_paths.clone();
+    phase_start = Instant::now();
+    free_memory::give_back();
+    log_phase(format_args!("give_back_free_memory: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
     // Extract the exported projector_texture paths (EXR/PNG under the export
@@ -1353,14 +1382,19 @@ pub fn write_decomposed_export_blend(
     
     // Identify meshes with decals and collect vertex groups
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
-        for mesh_with_decals in meshes_with_decals {
-            let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
-            let groups = paint_lifts::decal_vertex_groups(entry, &entry.materials, &mesh_with_decals);
-            mesh_vertex_groups.extend(groups.map(|groups| (mesh_with_decals.mesh_path, groups)));
-        }
+        let groups: Vec<_> = meshes_with_decals
+            .into_par_iter()
+            .map(|mesh_with_decals| {
+                let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
+                let groups = paint_lifts::decal_vertex_groups(entry, &entry.materials, &mesh_with_decals)?;
+                Some((mesh_with_decals.mesh_path, groups))
+            })
+            .collect();
+        // The indexed collect keeps the original order. Later successful entries win.
+        mesh_vertex_groups.extend(groups.into_iter().flatten());
     }
     paint_lifts.add_to(&mut mesh_vertex_groups);
-    log::info!("[timing][blend] collect_decal_vertex_groups: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("collect_decal_vertex_groups: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
     report_progress(progress, NATIVE_BLEND_ASSETS_START, "Writing native .blend mesh assets with real geometry");
@@ -1370,7 +1404,7 @@ pub fn write_decomposed_export_blend(
     let mut refs_by_asset = HashMap::new();
     let mut source_nodes_by_asset = HashMap::new();
     let BaseFiles { mut blend_asset_jobs, mut manifest_files, other_files } = classify_base_files(base_export.files);
-    log::info!("[timing][blend] classify_base_files: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("classify_base_files: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
     let preview_instances = scene_manifest_instances(&manifest_files, &other_files);
@@ -1415,6 +1449,7 @@ pub fn write_decomposed_export_blend(
         }
         child_override_by_original.insert(original_key, override_path);
     }
+    drop(child_mesh_data_map);
     if !child_override_by_original.is_empty() {
         for file in &mut manifest_files {
             if !file.relative_path.ends_with("scene.json") {
@@ -1473,15 +1508,15 @@ pub fn write_decomposed_export_blend(
         }
     }
 
-    for built_asset in build_native_blend_assets(
+    for built_asset in build_native_blend_meshes(
         &blend_asset_jobs,
         &mesh_data_map,
         &mesh_vertex_groups,
         &scene_clips,
+        &mut paint_splits,
         opts.threads,
         progress,
-        NATIVE_BLEND_ASSETS_START,
-        NATIVE_BLEND_ASSETS_END,
+        NATIVE_BLEND_ASSETS_START..NATIVE_BLEND_ASSETS_END,
         existing_asset_loader,
     )? {
         refs_by_asset.insert(
@@ -1496,8 +1531,11 @@ pub fn write_decomposed_export_blend(
             blend_files.push(file);
         }
     }
-    paint_splits.make_meshes(&blend_asset_jobs, &scene_clips)?;
-    log::info!("[timing][blend] build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32());
+    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
+        .into_iter()
+        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset, skin.joint_names.clone())))
+        .collect();
+    log_phase(format_args!("build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
     let mut blend_file_order = Vec::new();
@@ -1629,7 +1667,7 @@ pub fn write_decomposed_export_blend(
             }
         }
     }
-    log::info!("[timing][blend] scene_instance_records: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("scene_instance_records: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
     let mesh_refs_where = |keep: fn(&LinkedMeshRef) -> bool| {
@@ -1653,16 +1691,13 @@ pub fn write_decomposed_export_blend(
     // Library paths are relative to scene.blend location, which is in Packages/{package}/
     // So we need ../../Data/Objects to reach the shared assets
     log::info!("[blend-debug] Creating scene.blend with {} children and {} lights", children_for_scene.len(), extracted_lights.len());
-    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
-        .iter()
-        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset.clone(), skin.joint_names.clone())))
-        .collect();
     let decal_lifts = if is_character { DecalLifts::of_character(&refs_by_asset) } else { DecalLifts::of_hull(hull_decal_lift) };
     let vertex_counts: HashMap<(String, String), usize> = refs_by_asset
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
         .collect();
-    let (scene_blend_bytes, scene_materials, foreign_meshes, raised_sheets) = create_scene_blend_and_materials(
+    let (scene_writer, scene_materials, foreign_meshes, raised_sheets) = create_scene_blend_and_materials(
+        starbreaker_blend::PackedBlendWriter::default(),
         &scene_package_name,
         &scene_entity_name,
         &scene_mesh_instances,
@@ -1679,18 +1714,15 @@ pub fn write_decomposed_export_blend(
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
         ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref())),
     )?;
-    log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
-    log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
-    
-    // Zstd frames with a seek table, as Blender saves
-    let compressed_scene = starbreaker_blend::compress_blend_bytes(&scene_blend_bytes);
+    log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_writer.raw_len());
+    let compressed_scene = scene_writer.finish();
     log::info!("[blend-debug] Compressed scene size: {} bytes", compressed_scene.len());
     log::info!("[blend-debug] First 20 bytes of compressed: {:?}", &compressed_scene[..20.min(compressed_scene.len())]);
-    log::info!("[timing][blend] scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("scene_blend_assembly: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
     let item_files = item_materials::write(&scene_package_name, &scene_mesh_instances, &scene_materials, foreign_meshes.as_ref(), raised_sheets.as_ref(), &mut manifest_files)?;
-    log::info!("[timing][blend] item_materials: {:.2}s", phase_start.elapsed().as_secs_f32());
+    log_phase(format_args!("item_materials: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
     
     // Combine blend mesh files with other files (NOT including base_export.scene.blend)
@@ -1709,8 +1741,8 @@ pub fn write_decomposed_export_blend(
         // PackageManifest kind ensures scene.blend is always written (not skipped by skip_existing_assets)
         kind: ExportedFileKind::PackageManifest,
     });
-    log::info!("[timing][blend] final_file_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
-    log::info!("[timing][blend] total: {:.2}s", total_start.elapsed().as_secs_f32());
+    log_phase(format_args!("final_file_assembly: {:.2}s", phase_start.elapsed().as_secs_f32()));
+    log_phase(format_args!("total: {:.2}s", total_start.elapsed().as_secs_f32()));
 
     report_progress(progress, 1.0, "Export complete");
 
@@ -2480,7 +2512,7 @@ fn position_box(raw: &[u8]) -> [f32; 3] {
     })
 }
 
-fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<LinkedSourceNode>) {
+fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<LinkedSourceNode>, u64) {
     #[derive(Debug, Clone)]
     struct ObjectInfo {
         name: String,
@@ -2505,6 +2537,8 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
         vert_layers_ptr: u64,
     }
 
+    let face_count_offset = starbreaker_blend::dna::layout("Mesh").offset("totpoly");
+    let mut face_count = 0;
     let mut object_order = Vec::new();
     let mut objects_by_ptr = HashMap::new();
     let mut meshes_by_ptr = HashMap::new();
@@ -2525,6 +2559,9 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
             let data = &blend_bytes[data_start..data_end];
             // The end of the last field read below (`totcol`).
             if data.len() >= 1620 {
+                if let Ok(count) = u64::try_from(starbreaker_blend::reader::i32_at(data, face_count_offset)) {
+                    face_count += count;
+                }
                 let raw = &data[42..300];
                 let end = raw.iter().position(|&byte| byte == 0).unwrap_or(raw.len());
                 meshes_by_ptr.insert(
@@ -2553,7 +2590,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 materials_by_ptr.insert(old_ptr, (String::from_utf8_lossy(&raw[..end]).to_string(), properties_ptr));
             }
         } else if code == b"DATA" {
-            data_by_ptr.insert(old_ptr, blend_bytes[data_start..data_end].to_vec());
+            data_by_ptr.insert(old_ptr, &blend_bytes[data_start..data_end]);
             let sdna = u32::from_le_bytes(blend_bytes[offset + 4..offset + 8].try_into().unwrap());
             sdna_by_ptr.insert(old_ptr, sdna);
         } else if code == b"OB\0\0" {
@@ -2643,7 +2680,8 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
             let positions = attribute("position")
                 .and_then(|array| data_by_ptr.get(&array)?.get(0..8))
                 .and_then(|raw| data_by_ptr.get(&u64::from_le_bytes(raw.try_into().unwrap())))
-                .map_or(&[][..], Vec::as_slice);
+                .copied()
+                .unwrap_or_default();
             // `bDeformGroup`: the next one, the one before, then the name.
             let mut group_names = Vec::new();
             let mut group_ptr = mesh_info.map_or(0, |mesh| mesh.vgroup_first_ptr);
@@ -2730,7 +2768,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
         })
         .collect();
 
-    (linked_mesh_refs, source_nodes)
+    (linked_mesh_refs, source_nodes, face_count)
 }
 
 fn mesh_object_refs_from_blend_bytes(blend_bytes: &[u8]) -> Vec<LinkedMeshRef> {
@@ -2772,7 +2810,7 @@ fn reusable_native_blend_asset(
     if needed_attributes.contains(&decal_host::HOST_CUT_PROPERTY) && !decal_host::cut_is_current(&blend_bytes) {
         return Ok(None);
     }
-    let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
+    let (mut linked_mesh_refs, source_nodes, _) = blend_link_data_from_bytes(&blend_bytes);
     // One written before the decal groups of the other paints (WOR-4027).
     if !needed_lifts.iter().all(|number| linked_mesh_refs.iter().any(|r| r.paint_lifts.iter().any(|(other, _)| other == number))) {
         return Ok(None);
@@ -2806,6 +2844,7 @@ fn reusable_native_blend_asset(
         relative_path: job.blend_path.clone(),
         linked_mesh_refs,
         source_nodes,
+        timing: None,
     }))
 }
 
@@ -2859,11 +2898,12 @@ fn mesh_asset_blend(
 
 fn build_native_blend_asset(
     job: &BlendAssetJob,
-    mesh_data_map: &HashMap<String, MeshDataEntry>,
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<BuiltBlendAsset, Error> {
+    let timer = starbreaker_blend::job_timing::JobTimer::start();
     let mesh_entry = mesh_data_map.get(&job.blend_key);
     let needed_attributes = mesh_entry
         .map(|entry| {
@@ -2886,9 +2926,11 @@ fn build_native_blend_asset(
             job.blend_path
         )));
     };
+    let write_start = timer.elapsed();
     let blend_bytes = mesh_asset_blend(&job.mesh_name, mesh_entry, vgroups.as_ref(), clips)?;
+    let write = timer.elapsed() - write_start;
     // Extract link data from uncompressed bytes before compressing for storage
-    let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
+    let (mut linked_mesh_refs, source_nodes, face_count) = blend_link_data_from_bytes(&blend_bytes);
     if linked_mesh_refs.is_empty() {
         linked_mesh_refs.push(LinkedMeshRef {
             object_name: job.mesh_name.clone(),
@@ -2907,7 +2949,16 @@ fn build_native_blend_asset(
         });
     }
     // Zstd frames with a seek table, as Blender saves
+    let pack_start = timer.elapsed();
     let compressed = starbreaker_blend::compress_blend_bytes(&blend_bytes);
+    let packed = timer.elapsed();
+    let pack = packed - pack_start;
+    let timing = (mesh_entry.cut_time + (packed - write_start) > SLOW_MESH).then_some(MeshFileTiming {
+        faces: face_count,
+        cut: mesh_entry.cut_time,
+        write,
+        pack,
+    });
 
     Ok(BuiltBlendAsset {
         file: Some(ExportedFile {
@@ -2918,39 +2969,22 @@ fn build_native_blend_asset(
         relative_path: job.blend_path.clone(),
         linked_mesh_refs,
         source_nodes,
+        timing,
     })
 }
 
-fn build_native_blend_assets(
+/// Write the mesh files and the other paints' splits within the same thread budget.
+fn build_native_blend_meshes(
     jobs: &[BlendAssetJob],
-    mesh_data_map: &HashMap<String, MeshDataEntry>,
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
+    paint_splits: &mut paint_splits::PaintSplits,
     threads: usize,
     progress: Option<&Progress>,
-    progress_from: f32,
-    progress_to: f32,
+    progress_range: std::ops::Range<f32>,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<Vec<BuiltBlendAsset>, Error> {
-    let total_jobs = jobs.len().max(1);
-    let progress_range = progress_to - progress_from;
-    if threads == 1 || jobs.len() <= 1 {
-        return jobs
-            .iter()
-            .enumerate()
-            .map(|(index, job)| {
-                let built = build_native_blend_asset(job, mesh_data_map, mesh_vertex_groups, clips, existing_asset_loader)?;
-                let fraction = (index + 1) as f32 / total_jobs as f32;
-                report_progress(
-                    progress,
-                    progress_from + progress_range * fraction,
-                    "Writing native .blend mesh assets with real geometry",
-                );
-                Ok(built)
-            })
-            .collect();
-    }
-
     let mut builder = rayon::ThreadPoolBuilder::new();
     if threads > 0 {
         builder = builder.num_threads(threads);
@@ -2958,22 +2992,57 @@ fn build_native_blend_assets(
     let pool = builder
         .build()
         .map_err(|err| Error::Other(format!("failed to build blend export thread pool: {err}")))?;
+
+    let build_assets = || {
+        build_native_blend_assets(
+            jobs,
+            mesh_data_map,
+            mesh_vertex_groups,
+            clips,
+            progress,
+            progress_range.start,
+            progress_range.end,
+            existing_asset_loader,
+        )
+    };
+    // With one thread, `join` does the mesh files and then the splits.
     pool.install(|| {
-        let completed = AtomicUsize::new(0);
-        jobs.par_iter()
-            .map(|job| {
-                let built = build_native_blend_asset(job, mesh_data_map, mesh_vertex_groups, clips, existing_asset_loader)?;
-                let finished = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                let fraction = finished as f32 / total_jobs as f32;
-                report_progress(
-                    progress,
-                    progress_from + progress_range * fraction,
-                    "Writing native .blend mesh assets with real geometry",
-                );
-                Ok(built)
-            })
-            .collect()
+        let (assets, splits) = rayon::join(build_assets, || paint_splits.make_meshes(jobs, clips));
+        let assets = assets?;
+        splits?;
+        Ok(assets)
     })
+}
+
+fn build_native_blend_assets(
+    jobs: &[BlendAssetJob],
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
+    mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
+    clips: &[crate::clip::Clip],
+    progress: Option<&Progress>,
+    progress_from: f32,
+    progress_to: f32,
+    existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
+) -> Result<Vec<BuiltBlendAsset>, Error> {
+    let total_jobs = jobs.len().max(1);
+    let progress_range = progress_to - progress_from;
+    let completed = AtomicUsize::new(0);
+    let assets = jobs
+        .par_iter()
+        .map(|job| {
+            let built = build_native_blend_asset(job, mesh_data_map, mesh_vertex_groups, clips, existing_asset_loader)?;
+            let finished = completed.fetch_add(1, Ordering::Relaxed) + 1;
+            let fraction = finished as f32 / total_jobs as f32;
+            report_progress(
+                progress,
+                progress_from + progress_range * fraction,
+                "Writing native .blend mesh assets with real geometry",
+            );
+            Ok(built)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    export_timing::log_mesh_files(&assets);
+    Ok(assets)
 }
 
 /// Object name of an NMC node that has the asset wrapper's name: the wrapper
@@ -4096,16 +4165,18 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     package_files: Option<&package_files::PackageFiles<'_>>,
 ) -> Result<Vec<u8>, Error> {
     let scene = create_scene_blend_and_materials(
+        Vec::new(),
         package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
         &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), custom_normal_mesh_refs, &DecalLifts::of_hull(hull_decal_lift), rig, package_files,
     );
     scene.map(|(bytes, ..)| bytes)
 }
 
-/// The bytes of `scene.blend`, its finished materials, the meshes that the relief decals over other objects
-/// changed, and the raised sheets. `None`: that pass is not finished.
+/// Writes `scene.blend` to the supplied sink and returns it with the finished materials, the meshes
+/// that the relief decals over other objects changed, and the raised sheets. `None`: that pass is not finished.
 #[allow(clippy::too_many_arguments)]
-fn create_scene_blend_and_materials(
+fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
+    mut out: S,
     package_name: &str,
     root_entity_name: &str,
     mesh_instances_input: &[LinkedMeshInstance],
@@ -4121,7 +4192,7 @@ fn create_scene_blend_and_materials(
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
-) -> Result<(Vec<u8>, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>, Option<raised_sheets::RaisedSheets>), Error> {
+) -> Result<(S, scene_materials::SceneMaterials, Option<foreign_meshes::ForeignMeshes>, Option<raised_sheets::RaisedSheets>), Error> {
     let children_count = mesh_instances_input.len();
     let mut used_light_names = HashMap::new();
     let mut light_source_names = HashMap::new();
@@ -5237,26 +5308,36 @@ fn create_scene_blend_and_materials(
     let changed_objects = || foreign_meshes.iter().flat_map(|found| &found.objects);
     let mut new_meshes: HashMap<usize, Vec<u64>> = HashMap::new(); // instance -> the address of each mesh
     // The meshes that the file shows come first: they have the names that they have in a file with one paint.
+    let mut meshes_in_order = Vec::new();
     for is_shown in [true, false] {
         for object in changed_objects() {
             let shown = object.paints[0].mesh;
             for place in (0..object.meshes.len()).filter(|place| (Some(*place) == shown) == is_shown) {
-                let first = object.paints.iter().find(|paint| paint.mesh == Some(place)).expect("a paint shows each mesh");
-                let added: Vec<u64> = first
-                    .added
-                    .iter()
-                    .map(|name| name.as_ref().map_or(0, |name| material_block(&mut ptrs, &mut scene_material_order, name)))
-                    .collect();
-                let (mesh, library, _) = linked_mesh_ids[object.instance];
-                let linked = foreign_meshes::LinkedMesh { mesh, library };
-                let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, keep_source);
-                new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
-                if is_shown {
-                    let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
-                    let (_, object, materials, links) = &mut local_mesh_object_data[entry];
-                    foreign_meshes::point_at_mesh(object, (materials, links), ptr, &local_mesh_object_entries[entry].6, added.len());
-                }
+                meshes_in_order.push((is_shown, object, place));
             }
+        }
+    }
+    // The indexed parallel iterator collects one shape per mesh in placement order.
+    let shapes: Vec<_> = if keep_source {
+        meshes_in_order.par_iter().map(|&(_, object, place)| Some(object.meshes[place].shape())).collect()
+    } else {
+        vec![None; meshes_in_order.len()]
+    };
+    for ((is_shown, object, place), shape) in meshes_in_order.into_iter().zip(shapes) {
+        let first = object.paints.iter().find(|paint| paint.mesh == Some(place)).expect("a paint shows each mesh");
+        let added: Vec<u64> = first
+            .added
+            .iter()
+            .map(|name| name.as_ref().map_or(0, |name| material_block(&mut ptrs, &mut scene_material_order, name)))
+            .collect();
+        let (mesh, library, _) = linked_mesh_ids[object.instance];
+        let linked = foreign_meshes::LinkedMesh { mesh, library };
+        let ptr = mesh_blocks.add(&mut ptrs, &object.meshes[place], linked, &added, shape);
+        new_meshes.entry(object.instance).or_insert_with(|| vec![0; object.meshes.len()])[place] = ptr;
+        if is_shown {
+            let entry = local_mesh_object_entries.iter().position(|entry| entry.3 == object.instance).expect("the pass has only objects of the scene");
+            let (_, object, materials, links) = &mut local_mesh_object_data[entry];
+            foreign_meshes::point_at_mesh(object, (materials, links), ptr, &local_mesh_object_entries[entry].6, added.len());
         }
     }
     // The materials of the slots that the pass adds in the other paints. Those of the decal meshes have their blocks.
@@ -5413,7 +5494,6 @@ fn create_scene_blend_and_materials(
     }
     
     // Assemble .blend file
-    let mut out: Vec<u8> = Vec::with_capacity(1024 * 1024);
     out.extend_from_slice(BLEND_MAGIC);
     
     let file_global = build_file_global(STARTUP_UI_SCREEN_PTR, scene_ptr, view_layer_ptr);
@@ -5563,7 +5643,6 @@ fn create_scene_blend_and_materials(
     write_block(&mut out, b"DNA1", SDNA_IDX_DNA1, 0x01, 1, DNA1_BYTES);
     write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
     
-    // Return uncompressed for now (Phase 2 will handle compression)
     Ok((out, scene_materials, foreign_meshes, raised_sheets))
 }
 
@@ -5702,6 +5781,9 @@ mod mesh_steps;
 mod part_tree;
 mod face_zones;
 pub(crate) mod decal_host;
+mod export_timing;
+mod free_memory;
+mod mesh_cuts;
 mod decal_host_cut_path;
 mod decal_host_light;
 mod decal_host_lookup;

@@ -299,8 +299,8 @@ fn a_mesh_asset_with_an_older_binding_is_written_again() {
         mesh_name: "decal_host".to_string(),
         blend_key: "data/decal_host.blend".to_string(),
     };
-    let entry = MeshDataEntry { mesh: scene(), materials: scene_mtl(), nmc: None, space: AssetSpace::Entity, parts: None };
-    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let entry = MeshDataEntry { mesh: scene(), materials: scene_mtl(), nmc: None, space: AssetSpace::Entity, parts: None, cut_time: std::time::Duration::ZERO };
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(entry))]);
     let build = |bytes: Vec<u8>| {
         let loader = move |_: &str| Some(bytes.clone());
         build_native_blend_asset(&job, &map, &HashMap::new(), &[], Some(&loader)).unwrap()
@@ -501,6 +501,39 @@ fn colour_decal_scene(z: [f32; 3], colour: (&str, &str), pom: (&str, &str)) -> (
     mesh.colors.as_mut().unwrap().extend([[0; 4]; 3]);
     mesh.submeshes.push(submesh(3, 4, 1));
     (mesh, mtl(&[("HardSurface", ""), pom, ("GlassPBR", ""), colour]))
+}
+
+#[test]
+fn relief_parts_and_stamps_write_identical_bytes_across_thread_counts() {
+    let (mut mesh, mut materials) = colour_decal_scene([0.0095; 3], ("MeshDecal", ""), ("MeshDecal", POM));
+    materials.as_mut().unwrap().materials[3].decal_alpha = alpha_map(|_, _| 255);
+
+    // The original relief overlaps paint. Give the same host three more stamps clear of paint.
+    for (dx, dy) in [(0.8, 0.0), (0.0, -0.8), (0.8, -0.8)] {
+        let first_vertex = mesh.positions.len() as u32;
+        let first_face = mesh.indices.len() as u32 / 3;
+        mesh.positions.extend_from_within(4..7);
+        for p in &mut mesh.positions[first_vertex as usize..] {
+            p[0] += dx;
+            p[1] += dy;
+        }
+        mesh.indices.extend(first_vertex..first_vertex + 3);
+        mesh.uvs.as_mut().unwrap().extend_from_within(4..7);
+        mesh.secondary_uvs.as_mut().unwrap().extend_from_within(4..7);
+        mesh.colors.as_mut().unwrap().extend_from_within(4..7);
+        mesh.submeshes.push(submesh(1, first_face, 1));
+    }
+
+    let write = |threads| {
+        rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+            let plan = plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 1, 1, 1], 4, None).unwrap();
+            assert_eq!(plan.material_indices, [0, 0, 1, 2, 3, 4, 4, 4]);
+            mesh_to_blend("relief_parts", &mesh, &materials, None, None, &[], &[]).unwrap()
+        })
+    };
+    let serial = write(1);
+    let parallel = write(4);
+    assert!(serial == parallel, "relief decal output differs across thread counts");
 }
 
 /// An alpha map of 100 x 100 with `alpha` at each pixel.

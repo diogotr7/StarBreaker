@@ -13,11 +13,14 @@
 #   `target/tmp`, never /tmp.
 #
 # USAGE
-#   perf_bench.sh <entity> <label> [--runs 3] [--outdir DIR]
+#   perf_bench.sh <entity> <label> [--runs 3] [--outdir DIR] [--mip N] [--threads N]
 #     <entity>    entity name, e.g. anvl_carrack (never defaulted — always yours)
 #     <label>     tag for this endpoint, e.g. base / post-item14
 #     --runs N    number of runs (default 3; the skill requires 3+)
 #     --outdir D  where bench dirs+logs go (default <repo>/target/tmp)
+#     --mip N     texture mip (default 0)
+#     --threads N exporter threads (default: the exporter's own)
+#   Two or more exporters in turn, with an output compare: perf_compare.py.
 #
 #   Machine must be QUIET (the skill GATES benchmarking on asking the user).
 #   Memory stats come from /proc/self/status at phase boundaries (debug log
@@ -36,7 +39,7 @@ trap _marker EXIT
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/.." && pwd)"
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
   "" | -h | --help) usage; trap - EXIT; exit 0 ;;
@@ -48,10 +51,14 @@ label="$1"; shift
 
 runs=3
 outdir="$repo_root/target/tmp"
+mip=0
+threads=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --runs)   runs="${2:?--runs needs a value}"; shift 2 ;;
     --outdir) outdir="${2:?--outdir needs a value}"; shift 2 ;;
+    --mip)    mip="${2:?--mip needs a value}"; shift 2 ;;
+    --threads) threads=(--threads "${2:?--threads needs a value}"); shift 2 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 64 ;;
   esac
 done
@@ -61,6 +68,11 @@ bin="${SB_BENCH_BIN:-$repo_root/target/release/starbreaker}"
 [[ -x "$bin" ]] || { echo "perf_bench: no binary at $bin (cargo build --release -p starbreaker, or set SB_BENCH_BIN)" >&2; exit 1; }
 
 mkdir -p "$outdir"
+case "$entity" in
+  room_tns) what=(socpak export 'rm\surf\tns\surf_base_tns_001.socpak') ;;
+  room_lob) what=(socpak export 'rm\surf\lob\surf_base_lob_001.socpak') ;;
+  *) what=(entity export "$entity") ;;
+esac
 
 # --- preflight: quiet machine ----------------------------------------------
 echo "=== preflight ==="
@@ -95,7 +107,7 @@ for ((r = 1; r <= runs; r++)); do
   echo
   echo "=== run $r/$runs -> $dir ==="
   /usr/bin/time -v env RUST_LOG=info "$bin" \
-    entity export "$entity" "$dir" --kind decomposed --lod 0 --mip 0 --materials all \
+    "${what[@]}" "$dir" --kind decomposed --lod 0 --mip "$mip" --materials all "${threads[@]}" \
     > "$log" 2>&1 || { echo "perf_bench: run $r FAILED — see $log" >&2; tail -20 "$log" >&2; exit 1; }
 
   grep -aE "Elapsed \(wall|Percent of CPU|Maximum resident|\[timing\]" "$log" || true

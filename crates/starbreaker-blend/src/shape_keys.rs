@@ -88,7 +88,7 @@ impl ShapeKeyData {
     }
 
     /// Write the `KE` block, its `AnimData` and its key blocks with their data.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_block(out, b"KE\0\0", SDNA_IDX_KEY, self.key_ptr, 1, &self.key);
         if let Some((ptr, data)) = &self.anim {
             write_block(out, b"DATA", crate::action::SDNA_IDX_ANIM_DATA, *ptr, 1, data);

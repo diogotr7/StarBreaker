@@ -142,7 +142,7 @@ impl NodeTree {
     }
 
     /// The tree's `AnimData` and everything below it.
-    pub(super) fn write_drivers(&self, out: &mut Vec<u8>) {
+    pub(super) fn write_drivers(&self, out: &mut dyn crate::BlendSink) {
         write_anim_data(out, &self.drivers, Some(self));
     }
 }
@@ -163,12 +163,12 @@ impl ObjectDrivers {
     }
 
     /// Write the blocks among the data of the object.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_anim_data(out, &self.0, None);
     }
 }
 
-fn write_anim_data(out: &mut Vec<u8>, drivers: &[Driver], tree: Option<&NodeTree>) {
+fn write_anim_data(out: &mut dyn crate::BlendSink, drivers: &[Driver], tree: Option<&NodeTree>) {
     let Some(first) = drivers.first() else { return };
     let curves: Vec<u64> = drivers.iter().map(|d| d.ptrs[1]).collect();
     let mut anim = Record::new("AnimData");
@@ -223,7 +223,7 @@ fn identity_key(value: f32) -> Record {
     key
 }
 
-fn write_variable(out: &mut Vec<u8>, variable: &DriverVariable, ptr: u64, path_ptr: u64, (prev, next): (u64, u64)) {
+fn write_variable(out: &mut dyn crate::BlendSink, variable: &DriverVariable, ptr: u64, path_ptr: u64, (prev, next): (u64, u64)) {
     let mut target = Record::new("DriverTarget");
     target.ptr("rna_path", path_ptr).i32("idtype", ID_OB); // context_property 0 = the active scene
     if let Some(object) = variable.object {

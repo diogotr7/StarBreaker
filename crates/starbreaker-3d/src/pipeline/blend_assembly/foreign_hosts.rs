@@ -14,10 +14,13 @@
 //! The pass starts from the linked mesh. In a paint that gives the object another decal host split it starts from the mesh
 //! of that split (`paint_splits.rs`), whose added slots count as slots of the pass.
 
+mod kept_paints;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+use kept_paints::KeptPaints;
 use rayon::prelude::*;
 use starbreaker_blend::blender_matrix::Mat4;
 use starbreaker_blend::dna::layout;
@@ -122,18 +125,16 @@ struct PaintInput {
 struct Done {
     runs: Vec<(PaintInput, Arc<Answer>)>,
     /// What the next run can take from them.
-    kept: relief_hosts::Kept,
+    kept: KeptPaints,
+    timing: relief_hosts::RunTiming,
 }
 
 impl Done {
-    /// The answer for a paint, from an earlier run with the same input when there is one.
-    fn answer(&mut self, input: &PaintInput, objects: &mut [Object], maps: &AlphaMaps) -> Result<Arc<Answer>, String> {
+    /// The answer for a paint, from an earlier run with the same input when there is one. `start`: when its work began, for the log.
+    fn answer(&mut self, input: &PaintInput, objects: &mut [Object], maps: &AlphaMaps, start: Instant) -> Result<Arc<Answer>, String> {
         if let Some((_, answer)) = self.runs.iter().find(|(other, _)| other == input) {
+            log_counts(answer, objects.len(), start, start.elapsed(), None, None);
             return Ok(answer.clone());
-        }
-        let start = Instant::now();
-        if self.runs.last().is_some_and(|(last, _)| last.meshes != input.meshes) {
-            self.kept = relief_hosts::Kept::default(); // it is for other meshes
         }
         for (object, slots) in objects.iter_mut().zip(&input.slots) {
             object.slots.clone_from(slots);
@@ -141,14 +142,17 @@ impl Done {
         for (object, lift) in objects.iter_mut().zip(&input.lifts) {
             (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
         }
-        let answer = relief_hosts::find_foreign_hosts_in_paint(&relief_hosts::Scene {
+        let prepare = start.elapsed();
+        let answer = self.kept.solve(&input.meshes, &relief_hosts::Scene {
             objects,
             materials: &input.materials,
             refused: &input.refused,
             alpha_map: &|number| maps.read(number),
             layers: &LAYERS,
-        }, &mut self.kept)?;
-        log_counts(&answer, objects.len(), start);
+        }, &mut self.timing)?;
+        // Compare diagnostics with the last solver run, even after a whole-answer hit.
+        let changes = self.runs.last().map(|(last, _)| relief_hosts::changed_objects(&last.meshes, &input.meshes));
+        log_counts(&answer, objects.len(), start, prepare, Some(&self.timing), changes);
         Ok(self.add(input.clone(), answer))
     }
 
@@ -228,6 +232,7 @@ impl SceneMaterials {
         let mut starts = Starts::default();
         let mut lost = BTreeSet::new();
         for (paint, slots) in paints.iter().enumerate() {
+            let paint_start = Instant::now();
             let in_paint = |(object, &index): (&u64, &usize)| {
                 let instance = &instances[index];
                 let linked = &meshes[&(&*instance.mesh_asset, &*instance.mesh_name)];
@@ -246,7 +251,7 @@ impl SceneMaterials {
                     shown
                 };
                 let shown: Vec<_> = objects.iter_mut().zip(in_paint).map(place).collect();
-                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done, &mut lost)
+                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done, &mut lost, paint_start)
             });
             match found {
                 Ok(answer) => answers.push(answer),
@@ -261,6 +266,7 @@ impl SceneMaterials {
         lost.extend(maps.errors());
         lost.iter().for_each(|reason| log::warn!("[blend] relief over other objects: {reason}"));
         log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.runs.len());
+        drop(done);
         Ok(ForeignHosts {
             objects: drawn,
             instances: shown,
@@ -276,7 +282,7 @@ impl SceneMaterials {
     #[allow(clippy::too_many_arguments)]
     fn hosts_in_paint(
         &self, instances: &[LinkedMeshInstance], shown: &[Shown], slots: &PaintedSlots, objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Done,
-        lost: &mut BTreeSet<String>,
+        lost: &mut BTreeSet<String>, mut start: Instant,
     ) -> Result<PaintAnswer, String> {
         let mut numbers = Numbers::default();
         let slots_of = |Shown { instance: index, start, .. }: &Shown| {
@@ -297,7 +303,7 @@ impl SceneMaterials {
         let meshes = objects.iter().map(|object| Arc::as_ptr(&object.mesh) as usize).collect();
         let mut input = PaintInput { slots, lifts: shown.iter().map(|shown| shown.lift).collect(), materials, refused, meshes };
         let answer = loop {
-            let answer = done.answer(&input, objects, maps)?;
+            let answer = done.answer(&input, objects, maps, start)?;
             let unfinished = self.unfinished_hosts(&numbers, &answer)?;
             if unfinished.is_empty() {
                 break answer;
@@ -312,6 +318,7 @@ impl SceneMaterials {
             if input.refused.len() == known {
                 return Err("a decal got a host that it cannot have".into());
             }
+            start = Instant::now();
         };
         Ok(PaintAnswer { keys: numbers.keys, answer, starts })
     }
@@ -404,13 +411,38 @@ fn host_not_finished(instance: &LinkedMeshInstance, decal: usize, host: Option<u
     format!("{}: the decal {} has no copy of its host {}, which is not finished", instance.name, name(decal), host.map_or("no slot", name))
 }
 
-fn log_counts(answer: &Answer, objects: usize, start: Instant) {
+fn log_counts(
+    answer: &Answer, objects: usize, start: Instant, prepare: std::time::Duration,
+    timing: Option<&relief_hosts::RunTiming>, mesh_changes: Option<usize>,
+) {
+    if !log::log_enabled!(log::Level::Info) {
+        return;
+    }
+    let whole_reused = timing.is_none();
+    let unused = relief_hosts::RunTiming::default();
+    let timing = timing.unwrap_or(&unused);
+    let cut_reused = if whole_reused { "skipped" } else if timing.cut_reused { "yes" } else { "no" };
+    let changes = match (mesh_changes, &timing.changes) {
+        (Some(meshes), Some(changes)) => format!(
+            "meshes={meshes} hosts={} lights={} relief={} lift={}",
+            changes.hosts, changes.lights, changes.relief, changes.lifts,
+        ),
+        _ if whole_reused || timing.cut_reused => "skipped".to_string(),
+        _ => "first_solver_run".to_string(),
+    };
     let sum = |count: fn(&relief_hosts::ObjectAnswer) -> usize| answer.objects.iter().map(count).sum::<usize>();
     log::info!(
-        "[blend] relief over other objects: {} cuts, {} faces over others, {} hidden, {} clear, {} bound; {objects} objects, {:.1} s",
+        "[blend] relief over other objects: {} cuts, {} faces over others, {} hidden, {} clear, {} bound; {objects} objects, {:.1} s; \
+         prepare={:.3}s trees={:.3}s first_border_query_worker_sum={:.3}s cut_worker_sum={:.3}s \
+         cut_parallel_wall={:.3}s cut_reconcile_wall={:.3}s \
+         post_cut_rays={:.3}s bind={:.3}s whole_reused={whole_reused} cut_reused={cut_reused} changed_objects={changes}",
         answer.rounds.iter().map(|round| round.cuts).sum::<usize>(),
         sum(|object| object.over.len()), sum(|object| object.hidden.len()), sum(|object| object.clear.len()), sum(|object| object.bound),
         start.elapsed().as_secs_f64(),
+        (prepare + timing.prepare).as_secs_f64(), timing.trees.as_secs_f64(),
+        timing.cut.first_query.as_secs_f64(), timing.cut.worker_cut.as_secs_f64(),
+        timing.cut.parallel.as_secs_f64(), timing.cut.reconcile.as_secs_f64(),
+        timing.rays.as_secs_f64(), timing.bind.as_secs_f64(),
     );
 }
 

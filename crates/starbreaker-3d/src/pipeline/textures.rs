@@ -1216,10 +1216,14 @@ pub(crate) fn load_diffuse_texture(
         p4k,
         base_path: p4k_dds_path,
     };
-    let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
+    let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |colour, _| {
+        let mip = select_available_mip(mip_level as usize, colour);
+        (mip..mip + 1, 0..0)
+    })
+    .ok()?;
 
     // Use requested mip level, clamped to available levels
-    let mip = (mip_level as usize).min(dds.mip_count().saturating_sub(1));
+    let mip = select_available_mip(mip_level as usize, dds.mip_count());
     let (w, h) = dds.dimensions(mip);
     let rgba = dds.decode_rgba(mip).ok()?;
 
@@ -1342,19 +1346,23 @@ fn decode_normal_rgba(
         p4k,
         base_path: p4k_dds_path,
     };
-    let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
-    let (dw, dh) = ({ dds.header.width }, { dds.header.height });
+    let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |colour, alpha| {
+        let mip = select_normal_texture_mip(mip_level as usize, colour, alpha);
+        (mip..mip + 1, mip..mip + 1)
+    })
+    .ok()?;
+    let (dw, dh) = ({ dds.header().width }, { dds.header().height });
     log::debug!("  normal: {tif_path} → {format:?}, {dw}x{dh}");
 
     let mip = select_normal_texture_mip(
         mip_level as usize,
         dds.mip_count(),
-        dds.alpha_mip_data.len(),
+        dds.alpha_mip_count(),
     );
     let (w, h) = dds.dimensions(mip);
     let mut rgba = dds.decode_rgba(mip).ok()?;
 
-    if dds.has_alpha_mips()
+    if dds.alpha_mip_count() != 0
         && let Ok(smoothness) = dds.decode_alpha_mip(mip)
         && smoothness.len() * 4 == rgba.len()
     {
@@ -1429,15 +1437,23 @@ fn load_roughness_texture_result_impl(
         p4k,
         base_path: p4k_path,
     };
-    let dds = DdsFile::from_split(&base_bytes, &sibling_reader)
-        .map_err(|_| RoughnessTextureLoadError::InvalidDds)?;
+    let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |_, alpha| {
+        let first = select_available_mip(mip_level as usize, alpha);
+        let end = if container == TextureContainer::Dds {
+            alpha
+        } else {
+            first + 1
+        };
+        (0..0, first..end)
+    })
+    .map_err(|_| RoughnessTextureLoadError::InvalidDds)?;
 
-    if !dds.has_alpha_mips() {
+    if dds.alpha_mip_count() == 0 {
         return Err(RoughnessTextureLoadError::MissingAlphaMips);
     }
 
     let requested_mip = mip_level as usize;
-    let mip = select_available_mip(requested_mip, dds.alpha_mip_data.len());
+    let mip = select_available_mip(requested_mip, dds.alpha_mip_count());
     let mip_selection = if mip == requested_mip {
         "requested"
     } else {
@@ -1463,7 +1479,7 @@ fn load_roughness_texture_result_impl(
     // Pass-through performs no decode or PNG encode, including statistics. Keep
     // structural provenance and omit pixel statistics for compressed smoothness.
     let dds_bytes = (container == TextureContainer::Dds)
-        .then(|| starbreaker_dds::package::write_package_dds(&dds, mip_level, true))
+        .then(|| dds.write_package_dds(mip_level, true))
         .flatten();
     let (png, package_bytes, container, smoothness_stats, roughness_stats) = if let Some(bytes) =
         dds_bytes
@@ -1505,7 +1521,7 @@ fn load_roughness_texture_result_impl(
         alpha_mip_layout,
         width: w,
         height: h,
-        alpha_mip_count: dds.alpha_mip_data.len() as u32,
+        alpha_mip_count: dds.alpha_mip_count() as u32,
         smoothness_min: smoothness_stats.map(|stats| stats.0),
         smoothness_max: smoothness_stats.map(|stats| stats.1),
         smoothness_mean: smoothness_stats.map(|stats| stats.2),
@@ -1901,6 +1917,13 @@ fn encode_package_texture_dds(
             return None;
         }
     }
-    let dds = DdsFile::from_split(bytes, siblings).ok()?;
-    starbreaker_dds::package::write_package_dds(&dds, mip, alpha)
+    let dds = DdsFile::from_split_selected(bytes, siblings, |colour, smoothness| {
+        if alpha {
+            (0..0, select_available_mip(mip as usize, smoothness)..smoothness)
+        } else {
+            (select_available_mip(mip as usize, colour)..colour, 0..0)
+        }
+    })
+    .ok()?;
+    dds.write_package_dds(mip, alpha)
 }

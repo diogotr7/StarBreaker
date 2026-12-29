@@ -132,14 +132,14 @@ impl SkinMedia {
     }
 
     /// Write the drivers of a source among the data of its object.
-    pub(super) fn write_drivers(&self, out: &mut Vec<u8>, entry: usize) {
+    pub(super) fn write_drivers(&self, out: &mut dyn starbreaker_blend::BlendSink, entry: usize) {
         if let Some(source) = self.sources.get(&entry) {
             source.drivers.write(out);
         }
     }
 
     /// The node groups of the modifiers.
-    pub(super) fn write_groups(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_groups(&self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), Error> {
         let written = self.groups.iter().try_for_each(|group| group.write(out));
         written.map_err(|error| Error::Other(format!("skin media of scene.blend: {error}")))
     }

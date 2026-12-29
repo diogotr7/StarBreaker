@@ -30,9 +30,9 @@ const NODRAW: (&str, &str) = ("NoDraw", "");
 type Submaterials<'a> = &'a [(&'a str, &'a str)];
 
 /// Three squares side by side, of the submaterials 0 to 2.
-fn hull(own: Submaterials) -> HashMap<String, MeshDataEntry> {
+fn hull(own: Submaterials) -> HashMap<String, Arc<MeshDataEntry>> {
     let mesh = quads(&[(0, square(0.0, 0.0, 0.0)), (1, square(2.0, 0.0, 0.0)), (2, square(4.0, 0.0, 0.0))]);
-    HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity))])
+    HashMap::from([("hull".to_string(), Arc::new(MeshDataEntry::new(mesh, mtl(own), None, AssetSpace::Entity)))])
 }
 
 /// The number of each paint, and the vertices with their weights of each new group.
@@ -88,16 +88,45 @@ fn a_paint_with_no_decal_on_the_mesh_gets_no_group_and_lifts_nothing() {
     assert_eq!(lifts(&[PAINT, TEXT, PAINT], &[&[PAINT, NODRAW, PAINT], &[PAINT, PAINT, PAINT]]), (vec![none, none], vec![]));
 }
 
+#[test]
+fn a_cut_keeps_the_group_numbers_when_a_paint_has_no_vertices() {
+    let own = [PAINT, TEXT, PAINT];
+    let meshes = hull(&own);
+    let paints = [[PLAIN, PAINT, PAINT], [PAINT, PAINT, PLAIN], [PAINT, PLAIN, PAINT]];
+    let files = paints.map(|paint| mtl(&paint).unwrap());
+    let worn: Vec<_> = ["left", "right", "middle"].into_iter().zip(&files)
+        .map(|(paint, materials)| Worn { asset: "hull", place: HULL_PLACE, paint, materials }).collect();
+    let lifts = PaintLifts::find(&meshes, &worn);
+
+    let mesh = quads(&[(0, square(0.0, 0.0, 0.0)), (1, square(2.0, 0.0, 0.0))]);
+    let own = mtl(&own).unwrap();
+    let cut = MeshDataEntry::new(mesh, Some(own.clone()), None, AssetSpace::Entity);
+    let groups = lifts.groups_on("hull", &cut, &own);
+    let names: Vec<_> = groups.iter().map(|group| group.name.as_str()).collect();
+    assert_eq!(names, [DECAL_OFFSET_GROUP_NAME, "starbreaker_decal_offset_1", "starbreaker_decal_offset_3"]);
+}
+
+#[test]
+fn paint_groups_reuse_first_rules_across_batches_and_skip_no_lift_numbers() {
+    let own = [PAINT, TEXT, PAINT];
+    let (left, right, middle) = ([PLAIN, PAINT, PAINT], [PAINT, PAINT, PLAIN], [PAINT, PLAIN, PAINT]);
+    let none = [PAINT, PAINT, PAINT];
+    let both = [PLAIN, PAINT, PLAIN];
+    let (numbers, groups) = lifts(&own, &[&left, &none, &right, &middle, &both, &left, &none, &own]);
+    assert_eq!(numbers, [Some(1), Some(NO_LIFT), Some(2), Some(3), Some(4), Some(1), Some(NO_LIFT), None]);
+    assert_eq!(groups, [all(0..4, 0.5), all(8..12, 0.5), all(4..8, 0.5), [all(0..4, 0.5), all(8..12, 0.5)].concat()]);
+}
+
 /// The lamps of the Terrapin Medic (WOR-4186): the own paint lifts the part on the first node and the other paint does not.
 /// The part on the second node is a decal in both.
 #[test]
 fn a_part_that_only_the_own_paint_lifts_stays_down_in_the_other() {
     let own = mtl(&[TEXT, TEXT, PAINT]).unwrap();
-    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh;
+    let mut mesh = hull(&[TEXT, TEXT, PAINT]).remove("hull").unwrap().mesh.clone();
     for submesh in &mut mesh.submeshes {
         submesh.node_parent_index = u16::from(submesh.material_id > 0);
     }
-    let meshes = HashMap::from([("hull".to_string(), MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity))]);
+    let meshes = HashMap::from([("hull".to_string(), Arc::new(MeshDataEntry::new(mesh, Some(own.clone()), Some(two_nodes()), AssetSpace::Entity)))]);
     let numbers = |painted: Submaterials| {
         let painted = mtl(painted).unwrap();
         let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: HULL_PLACE, paint: "red", materials: &painted }]);
@@ -130,7 +159,7 @@ fn a_slot_with_the_name_of_a_decal_slot_stays_down() {
         file
     };
     let entry = |own: &MtlFile| {
-        let mut mesh = hull(&[PAINT; 3]).remove("hull").unwrap().mesh;
+        let mut mesh = hull(&[PAINT; 3])["hull"].mesh.clone();
         mesh.submeshes.iter_mut().for_each(|submesh| submesh.material_name = Some("--".into()));
         MeshDataEntry::new(mesh, Some(own.clone()), None, AssetSpace::Entity)
     };
@@ -138,7 +167,7 @@ fn a_slot_with_the_name_of_a_decal_slot_stays_down() {
     let (own, paint) = (named(&[PAINT, NODRAW, NODRAW]), named(&[PAINT, TEXT, NODRAW]));
 
     let fresh = PaintLifts::default().groups_on("hull", &entry(&paint), &paint);
-    let meshes = HashMap::from([("hull".to_string(), entry(&own))]);
+    let meshes = HashMap::from([("hull".to_string(), Arc::new(entry(&own)))]);
     let lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: HULL_PLACE, paint: "red", materials: &paint }]);
     let changed = lifts.groups_on("hull", &meshes["hull"], &own);
     assert_eq!((vertices(fresh), vertices(changed)), (vec![vec![4, 5, 6, 7]], vec![vec![4, 5, 6, 7]]));
@@ -147,7 +176,7 @@ fn a_slot_with_the_name_of_a_decal_slot_stays_down() {
 #[test]
 fn a_submesh_takes_the_material_of_its_number_in_the_file() {
     let mut meshes = hull(&[PAINT, PAINT, PAINT]);
-    let submeshes = &mut meshes.get_mut("hull").unwrap().mesh.submeshes;
+    let submeshes = &mut Arc::make_mut(meshes.get_mut("hull").unwrap()).mesh.submeshes;
     submeshes[2].source_material_id = Some(5);
     let paint = mtl(&[PAINT, PAINT, PAINT, PAINT, PAINT, DECAL]).unwrap();
     let mut lifts = PaintLifts::find(&meshes, &[Worn { asset: "hull", place: 3, paint: "red", materials: &paint }]);
@@ -160,7 +189,7 @@ fn a_submesh_takes_the_material_of_its_number_in_the_file() {
 /// The end of the name of a mesh file: that of a hull, or of the only part of a ship, with these paints.
 fn file_name(part: bool, own: Submaterials, paints: &[Submaterials]) -> String {
     let mut input = create_test_input("ship", 1);
-    let mesh = hull(own).remove("hull").unwrap().mesh;
+    let mesh = hull(own).remove("hull").unwrap().mesh.clone();
     if part {
         (input.children[0].mesh, input.children[0].materials) = (mesh, mtl(own));
     } else {

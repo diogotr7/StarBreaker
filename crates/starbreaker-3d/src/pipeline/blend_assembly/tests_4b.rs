@@ -233,7 +233,7 @@ fn decal_faces_are_those_of_the_slot_number_in_the_mesh() {
     let material = DecalMaterial { material_name: "--".to_string(), is_decal: true, is_pom: false, material_index: 1 };
     let decals = MeshWithDecals { mesh_path: "hull".to_string(), decal_materials: vec![material], decal_face_indices: Vec::new() };
 
-    assert_eq!(decal_face_indices_for_mesh(&mesh, &decals), vec![1]);
+    assert_eq!(decal_faces(&mesh, &decals, &[]).unwrap(), vec![(1, 1)]);
 }
 
 #[test]
@@ -334,10 +334,8 @@ fn plain_mesh_decal_vertices_lift_half_way() {
     ];
     let sources = materials.iter().map(|(n, s, m)| (n.to_string(), s.to_string(), m.to_string(), vec![])).collect();
     let decals = identify_meshes_with_decals(&[("hull".to_string(), sources)]).unwrap().remove(0);
-    let faces = decal_face_indices_for_mesh(&mesh, &decals);
-    let mut group = collect_decal_vertices(&decals, &faces, &mesh.indices, 3).unwrap().vertex_groups.remove(0);
     let kind = |i: usize| DecalLiftKind { plain: is_plain_mesh_decal(materials[i].1, materials[i].2), sheet: true };
-    group.weights = decal_lift_weights(&mesh, &decals, kind, true, &[]);
+    let group = decal_group(&mesh, &decals, Some(kind), &decal_host_split::face_nodes(&mesh), &[]).unwrap();
 
     assert_eq!(group.vertex_indices, vec![2, 3, 4, 5, 6]);
     assert_eq!(group.weights, HashMap::from([(2, 0.5), (3, 0.5)]));

@@ -13,12 +13,13 @@ fn lift(thickness: f32, scale: f32, is_character: bool) -> f32 {
     let mut mesh = square(0.0, 0.2, 0.0);
     mesh.positions[2][2] = thickness;
     let bytes = mesh_to_blend("Magazine", &mesh, &None, None, None, &[], &[]).unwrap();
-    let (mut refs, _) = blend_link_data_from_bytes(&bytes);
+    let (mut refs, _, _) = blend_link_data_from_bytes(&bytes);
     refs[0].object_scale = [scale; 3];
     let lifts = if is_character { DecalLifts::of_character(&HashMap::from([(RIFLE.to_string(), refs)])) } else { DecalLifts::of_hull(LARGE_HULL_DECAL_LIFT) };
     let magazine = object(1, "Magazine", RIFLE, slot("relief", 2));
     let decals = HashSet::from([(RIFLE.to_ascii_lowercase(), "Magazine".to_string())]);
     let (bytes, ..) = create_scene_blend_and_materials(
+        Vec::new(),
         "Seat", "Seat", &[magazine], &[], &HashMap::new(), &decals, &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), &HashSet::new(), &lifts, None, None,
     )
     .unwrap();

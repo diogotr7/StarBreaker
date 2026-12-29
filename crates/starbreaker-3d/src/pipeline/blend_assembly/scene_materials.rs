@@ -141,7 +141,7 @@ impl SceneMaterial {
         self.cycles = Properties::new(ptrs, vec![("cycles".to_string(), IdPropValue::Group(vec![sampling]))]);
     }
 
-    pub(super) fn write(&self, out: &mut Vec<u8>, name: &str, ptr: u64) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, name: &str, ptr: u64) -> Result<(), Error> {
         let properties_ptr = self.properties.root_ptr();
         let block = build_material_with_node_tree_and_properties(name, self.tree_ptr, properties_ptr);
         let shadow = if self.cull_back { CULL_BACKFACE_SHADOW } else { 0 };
@@ -404,7 +404,7 @@ impl SceneMaterials {
     }
 
     /// The datablock of this name: the finished material, or a placeholder.
-    pub(super) fn write(&self, out: &mut Vec<u8>, name: &str, ptr: u64) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, name: &str, ptr: u64) -> Result<(), Error> {
         let Some(material) = self.materials.get(name) else {
             Record::from_bytes("Material", build_material_with_node_tree_and_properties(name, 0, 0)).write(out, b"MA\0\0", ptr);
             return Ok(());
@@ -438,7 +438,7 @@ impl SceneMaterials {
     }
 
     /// The node groups and images of the materials.
-    pub(super) fn write_library(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_library(&self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), Error> {
         self.library.write(out).map_err(|error| Error::Other(format!("node groups of scene.blend: {error}")))
     }
 

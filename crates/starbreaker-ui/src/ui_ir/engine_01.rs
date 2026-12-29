@@ -1060,6 +1060,7 @@ fn build_ui_ir_nodes(
     is_hud_canvas: bool,
 ) -> Vec<UiIrNode> {
     let mut nodes = Vec::with_capacity(ordered_ids.len());
+    let mut tag_names = StyleTagNames::new(canvas_fetcher);
     for id in ordered_ids {
         let Some(node) = scene.nodes.get(&id) else {
             continue;
@@ -1104,7 +1105,7 @@ fn build_ui_ir_nodes(
             })
         };
         let resolved_style_tags = resolved_style_tags_for_node(
-            canvas_fetcher,
+            &mut tag_names,
             scene,
             node,
             id,
@@ -1114,7 +1115,7 @@ fn build_ui_ir_nodes(
         // The node's OWN tags (no ancestor inheritance) — used for icon/shape
         // tinting so a raster image isn't tinted by an inherited container tag.
         let own_style_tags = own_style_tags_for_node(
-            canvas_fetcher,
+            &mut tag_names,
             node,
             id,
             &binding_resolver,

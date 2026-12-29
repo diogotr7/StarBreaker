@@ -57,7 +57,7 @@ fn door_entry(space: AssetSpace) -> MeshDataEntry {
         nodes: vec![node("door_asset", None, [0.0; 3]), node("leaf", Some(0), [1.0, 2.0, 3.0])],
         material_indices: vec![0],
     };
-    MeshDataEntry { mesh, materials: None, nmc: Some(nmc), space, parts: None }
+    MeshDataEntry { mesh, materials: None, nmc: Some(nmc), space, parts: None, cut_time: std::time::Duration::ZERO }
 }
 
 fn build(space: AssetSpace) -> BuiltBlendAsset {
@@ -66,7 +66,7 @@ fn build(space: AssetSpace) -> BuiltBlendAsset {
         mesh_name: "door_asset_LOD0".to_string(),
         blend_key: "data/door_asset_lod0.blend".to_string(),
     };
-    let map = HashMap::from([(job.blend_key.clone(), door_entry(space))]);
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(door_entry(space)))]);
     build_native_blend_asset(&job, &map, &HashMap::new(), &[], None).unwrap()
 }
 
@@ -135,7 +135,7 @@ fn an_interior_cga_asset_on_disk_without_its_scene_axes_node_is_written_again() 
         None,
     )
     .unwrap();
-    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let map = HashMap::from([(job.blend_key.clone(), Arc::new(entry))]);
     for (label, bytes, reused) in [
         ("flat", stored(AssetSpace::InteriorFlat), false),
         ("rig, no scene-axes node", wrapper_turned, false),

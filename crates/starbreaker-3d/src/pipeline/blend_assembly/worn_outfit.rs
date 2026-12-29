@@ -75,7 +75,7 @@ impl WornOutfit {
     }
 
     /// The groups of the modifiers.
-    pub(super) fn write_groups(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_groups(&self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), Error> {
         self.groups.values().try_for_each(|group| group.write(out)).map_err(|error| Error::Other(format!("covered zones of scene.blend: {error}")))
     }
 
@@ -124,7 +124,7 @@ impl ListedBases {
         write_ptr(view_layer, layout("ViewLayer").offset("object_bases") + 8, last);
     }
 
-    pub(super) fn write(&self, out: &mut Vec<u8>) {
+    pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink) {
         self.0.iter().for_each(|(ptr, data)| write_block(out, b"DATA", SDNA_IDX_BASE, *ptr, 1, data));
     }
 }

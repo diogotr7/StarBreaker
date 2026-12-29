@@ -56,12 +56,21 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use super::decal_host::{face_roles, face_values, plane_barycentric, SlotRole};
 use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, line_through, Run};
 use super::decal_host_polygon::{
-    add, blend_vertex, dot, face_diameter, face_size, length, newell_normal, plane_basis, scale, sub, triangulate, Vec3,
+    add, blend_vertex, dot, face_diameter, face_size, length, newell_normal, plane_basis, scale, sub, triangulate,
+    Vec3,
 };
 use super::decal_paint::is_light;
 use super::nearest_triangle::TriangleTree;
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
+
+/// The part of the border cut that a triangle belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CutPart {
+    pub id: u32,
+    /// The size of the face that it was cut from; 0 when that face was not cut (`SOURCE_SIZE_LAYER`).
+    pub source_size: f32,
+}
 
 /// A chain point nearer than this to a decal face's boundary counts as on it,
 /// relative to the face size (so a second run does not cut slivers along the first cut).
@@ -71,14 +80,6 @@ const ON_PLANE: f64 = 1e-4;
 /// half a step on each axis, so it lies up to sqrt(3)/2 of a step (of the
 /// largest coordinate) off the chain line it was cut on (WOR-2522).
 const FLOAT32_STEP: f64 = 1.0 / (1u64 << 23) as f64;
-
-/// The part of the border cut that a triangle belongs to.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CutPart {
-    pub id: u32,
-    /// The size of the face that it was cut from; 0 when that face was not cut (`SOURCE_SIZE_LAYER`).
-    pub source_size: f32,
-}
 
 /// Cut the POM decal faces of `mesh` along the host borders under them and
 /// write the triangles back; return the part of each triangle, or `None` when

@@ -219,7 +219,7 @@ impl ActionData {
     }
 
     /// Write the `AC` block and its data.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_block(out, b"AC\0\0", SDNA_IDX_ACTION, self.action_ptr, 1, &self.action);
         for (sdna, ptr, count, data) in &self.blocks {
             write_block(out, b"DATA", *sdna, *ptr, *count, data);

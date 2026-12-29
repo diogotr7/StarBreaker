@@ -1,6 +1,7 @@
 //! A manifest names each file by the case it has on disk (WOR-3245): screen
 //! and lamp images stored under an earlier folder's case, and files reused
-//! from an export folder that already has them.
+//! from an export folder that already has them. The sidecar cases also check
+//! reuse eligibility, precedence, and source registration.
 use super::texture_container_tests::fixture::archive_with_extra;
 use super::*;
 
@@ -122,7 +123,7 @@ fn a_material_sidecar_names_itself_as_it_is_stored() {
 
 /// A mesh with a slot past its source `.mtl` gets its sidecar made again, also in an outfit export.
 #[test]
-fn a_sidecar_that_is_made_again_keeps_its_name_on_disk() {
+fn sidecar_reuse_preserves_slot_rules_path_precedence_and_source_mapping() {
     let source = crate::test_xml::encode(
         r#"<Material MtlFlags="256"><SubMaterials><Material Name="own" Shader="Illum"/></SubMaterials></Material>"#,
     );
@@ -132,18 +133,98 @@ fn a_sidecar_that_is_made_again_keeps_its_name_on_disk() {
     let mut with_default = (*own).clone();
     with_default.materials.push(own.materials[0].clone());
     let existing = on_disk("Data/TEST/part_TEX0.materials.json");
-    let mut sidecar = |materials: &MtlFile, indices: &[u32], reuse: bool| {
-        let mut files = OutputFiles::new();
-        let path = write_material_sidecar(
-            &mut files, &fixture.p4k, &mut PngCache::new(), &mut HashMap::new(), &mut HashMap::new(),
+    let requested = "Data/Test/part_TEX0.materials.json";
+    let mut sidecar = |files: &mut OutputFiles, materials: &MtlFile, slots: SidecarSlots<'_>, reuse: bool| {
+        let path = write_material_sidecar_with(
+            files, &fixture.p4k, &mut PngCache::new(), &mut HashMap::new(), &mut HashMap::new(),
             &mut RoughnessCache::new(), "Packages/P/palettes.json", "part", "Data/Test/part.cgf", "Data/Test/part.mtl",
-            materials, indices, 0, Some(&existing), &mut mtl_cache, TextureContainer::Png, None, reuse,
+            materials, slots, 0, Some(&existing), &mut mtl_cache, TextureContainer::Png, None, false, reuse,
         );
-        let is_written = files.contains_key(&path);
-        (path, is_written)
+        assert_eq!(files.material_sidecar_sources[&path], "Data/Test/part.mtl");
+        path
     };
-    let name = "Data/TEST/part_TEX0.materials.json".to_string();
-    assert_eq!(sidecar(&own, &[0], true), (name.clone(), false), "named, not made again");
-    assert_eq!(sidecar(&with_default, &[0, 1], true), (name, true));
-    assert_eq!(sidecar(&own, &[0], false), ("Data/Test/part_TEX0.materials.json".to_string(), true), "a full export");
+    let no_paint = BTreeSet::new();
+    let interior = SidecarSlots::Interior {
+        include_nodraw: false,
+        paint_drawn: &no_paint,
+    };
+    let mut files = OutputFiles::new();
+    let path = sidecar(&mut files, &own, interior, true);
+    assert_eq!(path, "Data/TEST/part_TEX0.materials.json");
+    assert!(!files.contains_key(&path));
+    assert_eq!(files.material_sidecar_reuse_hits, 1);
+
+    let path = sidecar(&mut files, &with_default, interior, true);
+    assert_eq!(path, "Data/TEST/part_TEX0.materials.json");
+    assert!(files.contains_key(&path));
+    assert_eq!(files.material_sidecar_reuse_hits, 1);
+
+    let mut files = OutputFiles::new();
+    let path = sidecar(&mut files, &own, interior, false);
+    assert_eq!(path, requested);
+    let bytes = files.get(&path).unwrap();
+
+    // With both candidates present, the writer names the one from this export.
+    files.material_sidecar_sources.clear();
+    assert_eq!(sidecar(&mut files, &own, interior, true), requested);
+    assert_eq!(files.get(requested).as_deref(), Some(bytes.as_slice()));
+
+    // Past-source slots also prevent reuse of a sidecar written in this export.
+    let variant = sidecar(&mut files, &with_default, SidecarSlots::Projected(&[0, 1]), false);
+    assert_ne!(variant, requested);
+    assert!(files.contains_key(&variant));
+    assert_eq!(files.get(requested).as_deref(), Some(bytes.as_slice()));
+    assert_eq!(files.material_sidecar_reuse_hits, 1);
+
+    // A hidden tail slot matters only when a paint or include_nodraw keeps it.
+    with_default.materials[1].is_nodraw = true;
+    assert_eq!(sidecar(&mut files, &with_default, interior, true), requested);
+    let drawn = BTreeSet::from([1]);
+    let painted = SidecarSlots::Interior { include_nodraw: false, paint_drawn: &drawn };
+    assert_ne!(sidecar(&mut files, &with_default, painted, true), requested);
+    let include_nodraw = SidecarSlots::Interior { include_nodraw: true, paint_drawn: &no_paint };
+    assert_ne!(sidecar(&mut files, &with_default, include_nodraw, true), requested);
+    assert_eq!(files.material_sidecar_reuse_hits, 2);
+}
+
+/// The set of a merged mesh has the slots of its later parts after those of the first one, also when the file has
+/// more materials than the first part (WOR-4431). Neither the sidecar of an interior nor the prewarm reads those.
+#[test]
+fn only_the_slots_of_the_first_part_come_from_the_source_file() {
+    let source = crate::test_xml::encode(
+        r#"<Material MtlFlags="256"><SubMaterials><Material Name="own" Shader="Illum"/>
+          <Material Name="spare" Shader="Illum"><Textures>
+            <Texture Map="TexSlot1" File="Data/Test/spare_diff.dds"/>
+          </Textures></Material></SubMaterials></Material>"#,
+    );
+    let fixture = archive_with_extra(vec![(r"Data\Test\part.mtl", source)]);
+    let mut mtl_cache = MtlCache::new();
+    let file = load_mtl_cached(&fixture.p4k, &mut mtl_cache, "Data/Test/part.mtl").unwrap();
+    let mut first = (*file).clone();
+    first.materials.truncate(1);
+    let mut merged = crate::material_slots::PartMaterials::new(first, Default::default()).finish();
+    let later = SubMaterial { name: "later".into(), ..file.materials[0].clone() };
+    merged.materials.push(later);
+
+    // The slot of the later part is not in the file, so the file's own sidecar on the disk does not serve it.
+    let existing = on_disk("Data/Test/part_TEX0.materials.json");
+    let mut files = OutputFiles::new();
+    let path = write_material_sidecar_with(
+        &mut files, &fixture.p4k, &mut PngCache::new(), &mut HashMap::new(), &mut HashMap::new(),
+        &mut RoughnessCache::new(), "Packages/P/palettes.json", "part", "Data/Test/part.cgf", "Data/Test/part.mtl",
+        &merged, SidecarSlots::Interior { include_nodraw: false, paint_drawn: &BTreeSet::new() }, 0, Some(&existing),
+        &mut mtl_cache, TextureContainer::Png, None, false, true,
+    );
+    assert_eq!(files.material_sidecar_reuse_hits, 0);
+    let sidecar: serde_json::Value = serde_json::from_slice(&files.get(&path).unwrap()).unwrap();
+    let names: Vec<_> = sidecar["submaterials"].as_array().unwrap().iter().map(|record| &record["submaterial_name"]).collect();
+    assert_eq!(names, ["own", "later"]);
+
+    let mut loads_spare = |materials: MtlFile| {
+        let assets = [(materials, "Data/Test/part.mtl".to_string(), "Data/Test/part.cgf".to_string())];
+        let requests = collect_prewarm_requests(&fixture.p4k, &assets, 0, &mut mtl_cache);
+        requests.textures.iter().any(|(path, ..)| path.ends_with("spare_diff.dds"))
+    };
+    assert!(loads_spare((*file).clone()));
+    assert!(!loads_spare(merged));
 }

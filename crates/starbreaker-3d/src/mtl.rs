@@ -269,14 +269,14 @@ pub struct MatLayer {
     pub file_missing: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextureSlotBinding {
     pub slot: String,
     pub path: String,
     pub is_virtual: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PublicParam {
     pub name: String,
     pub value: String,

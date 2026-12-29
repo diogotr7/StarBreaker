@@ -32,7 +32,7 @@ impl NodesModifier {
     /// Write the block among the data of the object, between the modifiers `next` and `prev`.
     /// `uid`: a number that no other modifier of the object has; Blender takes a random one, and the
     /// other types of modifier of the exporter have 0. `is_active`: it is the last one that was added.
-    pub fn write(&self, out: &mut Vec<u8>, name: &str, (next, prev): (u64, u64), uid: i32, is_active: bool) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink, name: &str, (next, prev): (u64, u64), uid: i32, is_active: bool) {
         let mut modifier = Record::new("NodesModifierData");
         modifier
             .ptr("modifier.next", next)

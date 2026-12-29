@@ -230,7 +230,7 @@ impl Record {
     }
 
     /// Write the struct as one block with the address `ptr`.
-    pub fn write(&self, out: &mut Vec<u8>, code: &[u8; 4], ptr: u64) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink, code: &[u8; 4], ptr: u64) {
         write_block(out, code, self.layout.sdna_index, ptr, 1, &self.data);
     }
 }

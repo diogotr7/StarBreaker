@@ -4,6 +4,7 @@ use crate::animation::rig_sources::{RigSource, rig_sources};
 use starbreaker_datacore::{Database, types::Record};
 use starbreaker_p4k::MappedP4k;
 
+/// Discover rigs in export order, reusing the ship's own interiors when supplied.
 pub(crate) fn discover_animation_sources(
     db: &Database,
     p4k: &MappedP4k,
@@ -11,6 +12,7 @@ pub(crate) fn discover_animation_sources(
     root_geometry: Option<&str>,
     children: &[crate::types::ResolvedNode],
     opts: &ExportOptions,
+    root_interiors: Option<&LoadedInteriors>,
 ) -> Vec<RigSource> {
     let entity = db
         .resolve_string2(record.name_offset)
@@ -86,11 +88,17 @@ pub(crate) fn discover_animation_sources(
             }
         }
     }
-    let mut lights = crate::socpak::light_component::LightResolver::new(db);
-    let interiors = load_interiors(db, p4k, record, opts, &mut lights);
-    let by_geometry = interior_controllers_by_geometry(db, record, &interiors);
-    for entry in interiors.unique_cgfs {
-        let controller = entry.animation_controller.or_else(|| {
+    let loaded;
+    let interiors = if let Some(interiors) = root_interiors {
+        interiors
+    } else {
+        let mut lights = crate::socpak::light_component::LightResolver::new(db);
+        loaded = load_interiors(db, p4k, record, opts, &mut lights);
+        &loaded
+    };
+    let by_geometry = interior_controllers_by_geometry(db, record, interiors);
+    for entry in &interiors.unique_cgfs {
+        let controller = entry.animation_controller.clone().or_else(|| {
             by_geometry
                 .get(&geometry_key(&entry.cgf_path))
                 .cloned()
@@ -159,6 +167,54 @@ fn resolve_rig(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplied_interiors_preserve_animation_controller_order() {
+        let Ok(found) = starbreaker_common::discover::find_p4k() else {
+            eprintln!("skipping: no Data.p4k installed");
+            return;
+        };
+        let p4k = MappedP4k::open(found.path).unwrap();
+        let dcb = p4k
+            .read_file(r"Data\Game2.dcb")
+            .or_else(|_| p4k.read_file(r"Data\Game.dcb"))
+            .unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let index = starbreaker_datacore::loadout::EntityIndex::new(&db);
+        let record = index.find_record("AEGS_Idris_P").expect("Idris-P fixture");
+        let opts = ExportOptions {
+            kind: ExportKind::Decomposed,
+            include_animations: true,
+            include_attachments: false,
+            ..Default::default()
+        };
+        let mut lights = crate::socpak::light_component::LightResolver::new(&db);
+        let interiors = load_interiors(&db, &p4k, record, &opts, &mut lights);
+
+        // With no child rigs, every controller in this list comes from the ship's interiors.
+        let controllers = |root_interiors: Option<&LoadedInteriors>| {
+            discover_animation_sources(&db, &p4k, record, None, &[], &opts, root_interiors)
+                .into_iter()
+                .filter_map(|source| {
+                    let controller = source.controller?;
+                    Some((
+                        source.owner_entity,
+                        source.skeleton_path,
+                        source.namespace,
+                        controller.animation_database,
+                        controller.animation_controller,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        };
+        let independently_loaded = controllers(None);
+        assert!(
+            independently_loaded.len() > 1,
+            "Idris-P fixture must exercise the order of multiple interior controllers"
+        );
+        assert_eq!(controllers(Some(&interiors)), independently_loaded);
+    }
+
     #[test]
     fn unresolved_child_geometry_uses_fallback_or_skips() {
         let archive = MappedP4k::open(

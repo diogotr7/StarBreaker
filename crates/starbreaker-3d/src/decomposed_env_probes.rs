@@ -1,16 +1,22 @@
 //! Environment probe records of the decomposed `scene.json` (WOR-1823).
 //!
-//! [`probe_record`] serialises one baked probe of an interior container and
-//! writes its specular (`*_cm.dds`) and diffuse (`*_cm_diff.dds`) cubes to the
-//! export root as half-float EXR: mip 0, the six faces stacked top to bottom in DDS face
+//! [`probe_records`] serialises the baked probes of one interior container and
+//! exports their specular (`*_cm.dds`) and diffuse (`*_cm_diff.dds`) cubes to the
+//! export root as ZIP16 half-float EXR: mip 0, the six faces stacked top to bottom in DDS face
 //! order (+X, -X, +Y, -Y, +Z, -Z), each face in stored row order
 //! ([`CUBE_LAYOUT`]). Cube bytes come from the probe's socpak when it holds them,
-//! else from the P4k.
-use std::collections::HashMap;
+//! else from the P4k. Cubes are encoded in bounded parallel batches and
+//! inserted in first-seen order.
+use std::collections::{HashMap, HashSet};
 
+use exr::prelude::Encoding;
+use rayon::prelude::*;
 use starbreaker_p4k::MappedP4k;
 
-use super::{ExistingAssetPaths, OutputFiles, existing_asset, float_rgb_to_exr, insert_binary_file, normalize_source_path, replace_extension};
+use super::{
+    ExistingAssetPaths, OutputFiles, existing_asset, insert_binary_file, normalize_source_path,
+    replace_extension, rgb_to_exr,
+};
 use crate::error::Error;
 use crate::socpak::environment_probe::{EnvironmentProbe, diffuse_sibling};
 
@@ -20,48 +26,96 @@ pub(crate) const CUBE_LAYOUT: &str = "dds_faces_stacked_y";
 /// Exported cube path (or `None` when it failed) per authored source path.
 pub(crate) type CubeCache = HashMap<String, Option<String>>;
 
-/// The `scene.json` record of one probe, with its cubes exported.
-pub(crate) fn probe_record(
-    probe: &EnvironmentProbe,
+/// Bound the number of cubes holding decode and EXR encode buffers at once.
+const CUBE_BATCH_SIZE: usize = 4;
+
+struct CubeJob<'a> {
+    source: String,
+    exr_path: String,
+    socpak_bytes: Option<&'a [u8]>,
+}
+
+/// Export one container's cubes and return its probe records in authored order.
+pub(crate) fn probe_records(
+    probes: &[EnvironmentProbe],
     files: &mut OutputFiles,
     p4k: &MappedP4k,
     existing_asset_paths: Option<&ExistingAssetPaths>,
     cache: &mut CubeCache,
+) -> Result<Vec<serde_json::Value>, Error> {
+    export_cubes(probes, files, p4k, existing_asset_paths, cache, |source| {
+        log::warn!(
+            "environment probe cube '{source}' not exported: missing, unreadable, or not a BC6H cube"
+        );
+    });
+    probes.iter().map(|probe| probe_record(probe, cache)).collect()
+}
+
+fn probe_record(
+    probe: &EnvironmentProbe,
+    cache: &CubeCache,
 ) -> Result<serde_json::Value, Error> {
     let mut value = serde_json::to_value(probe)?;
-    let mut export = |source: &str, bytes: Option<&[u8]>| {
-        export_cube(files, p4k, existing_asset_paths, cache, source, bytes)
-    };
     let source = probe.cubemap_source.as_deref();
-    let specular = source.and_then(|src| export(src, probe.specular_cube_dds.as_deref()));
+    let specular = source.and_then(|src| cache[src].as_deref());
     let diffuse = source
         .and_then(diffuse_sibling)
-        .and_then(|src| export(&src, probe.diffuse_cube_dds.as_deref()));
+        .and_then(|src| cache[&src].as_deref());
     value["specular_cube"] = serde_json::json!(specular);
     value["diffuse_cube"] = serde_json::json!(diffuse);
     value["cube_layout"] = serde_json::json!(CUBE_LAYOUT);
     Ok(value)
 }
 
-fn export_cube(
+fn export_cubes<'a>(
+    probes: &'a [EnvironmentProbe],
     files: &mut OutputFiles,
     p4k: &MappedP4k,
     existing_asset_paths: Option<&ExistingAssetPaths>,
     cache: &mut CubeCache,
-    source: &str,
-    socpak_bytes: Option<&[u8]>,
-) -> Option<String> {
-    if let Some(hit) = cache.get(source) {
-        return hit.clone();
+    mut warn_missing: impl FnMut(&str),
+) {
+    let mut seen = HashSet::new();
+    let mut jobs = Vec::new();
+    let mut queue = |source: &str, socpak_bytes: Option<&'a [u8]>| {
+        // Match the cache's authored source key and retain the first probe's
+        // bytes, including None, which requests a read from the archive.
+        if cache.contains_key(source) || !seen.insert(source.to_owned()) {
+            return;
+        }
+        let exr_path = replace_extension(&normalize_source_path(p4k, source), ".exr");
+        if let Some(path) = existing_asset(existing_asset_paths, &exr_path) {
+            cache.insert(source.to_owned(), Some(path));
+        } else {
+            jobs.push(CubeJob { source: source.to_owned(), exr_path, socpak_bytes });
+        }
+    };
+    for probe in probes {
+        if let Some(source) = probe.cubemap_source.as_deref() {
+            queue(source, probe.specular_cube_dds.as_deref());
+            if let Some(diffuse) = diffuse_sibling(source) {
+                queue(&diffuse, probe.diffuse_cube_dds.as_deref());
+            }
+        }
     }
-    let exr_path = replace_extension(&normalize_source_path(p4k, source), ".exr");
-    let result = existing_asset(existing_asset_paths, &exr_path)
-        .or_else(|| cube_exr(p4k, source, socpak_bytes).map(|exr| insert_binary_file(files, exr_path, exr)));
-    if result.is_none() {
-        log::warn!("environment probe cube '{source}' not exported: missing, unreadable, or not a BC6H cube");
+
+    // Rayon collects the indexed slice in input order. Keep insertion serial:
+    // distinct authored sources can normalize to the same output path.
+    for batch in jobs.chunks_mut(CUBE_BATCH_SIZE) {
+        let encoded: Vec<_> = batch
+            .par_iter()
+            .map(|job| cube_exr(p4k, &job.source, job.socpak_bytes))
+            .collect();
+        for (job, exr) in batch.iter_mut().zip(encoded) {
+            let result = exr.map(|bytes| {
+                insert_binary_file(files, std::mem::take(&mut job.exr_path), bytes)
+            });
+            if result.is_none() {
+                warn_missing(&job.source);
+            }
+            cache.insert(std::mem::take(&mut job.source), result);
+        }
     }
-    cache.insert(source.to_owned(), result.clone());
-    result
 }
 
 /// Mip 0 of a BC6H cube as an EXR, faces stacked per [`CUBE_LAYOUT`].
@@ -76,8 +130,16 @@ pub(crate) fn cube_exr(p4k: &MappedP4k, source: &str, socpak_bytes: Option<&[u8]
         }
     };
     let (face, rgb) = dds.decode_bc6h_cube_faces(0).ok()??;
-    float_rgb_to_exr(face, face * 6, &rgb, true)
+    encode_probe_cube(face, &rgb)
 }
+
+fn encode_probe_cube(face: u32, rgb: &[f32]) -> Option<Vec<u8>> {
+    rgb_to_exr(face, face * 6, rgb, true, Encoding::SMALL_LOSSLESS)
+}
+
+#[cfg(test)]
+#[path = "decomposed_env_probe_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod live_tests {

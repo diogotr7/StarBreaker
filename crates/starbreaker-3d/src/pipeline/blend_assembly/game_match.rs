@@ -341,7 +341,7 @@ impl GameMatch {
         Ok(self.materials.len() - 1)
     }
 
-    pub(super) fn write_images(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_images(&self, out: &mut dyn starbreaker_blend::BlendSink) -> Result<(), Error> {
         self.images.write(out).map_err(|error| Error::Other(format!("probe images of scene.blend: {error}")))
     }
 

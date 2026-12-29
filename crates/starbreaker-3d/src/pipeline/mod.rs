@@ -404,12 +404,23 @@ pub(crate) struct P4kSiblingReader<'a> {
     pub(crate) base_path: String,
 }
 
+impl P4kSiblingReader<'_> {
+    fn sibling_entry(&self, suffix: &str) -> Option<&starbreaker_p4k::P4kEntry> {
+        self.p4k.entry_case_insensitive(&format!("{}{suffix}", self.base_path))
+    }
+}
+
 impl ReadSibling for P4kSiblingReader<'_> {
     fn read_sibling(&self, suffix: &str) -> Option<Vec<u8>> {
-        let path = format!("{}{suffix}", self.base_path);
-        self.p4k
-            .entry_case_insensitive(&path)
-            .and_then(|entry| self.p4k.read(entry).ok())
+        self.p4k.read(self.sibling_entry(suffix)?).ok()
+    }
+
+    fn sibling_len(&self, suffix: &str) -> Option<usize> {
+        let entry = self.sibling_entry(suffix)?;
+        if !entry.supports_read() {
+            return None;
+        }
+        usize::try_from(entry.uncompressed_size).ok()
     }
 }
 
