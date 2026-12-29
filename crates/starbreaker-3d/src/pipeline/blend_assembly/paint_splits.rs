@@ -162,9 +162,12 @@ impl PaintSplits {
     }
 
     fn insert_cuts(&mut self, batch: Vec<CutJob<'_, &MtlFile>>, lifts: &PaintLifts) {
-        for (asset, own, entry) in cut_batch(batch) {
+        let cuts = cut_batch(batch, |asset, own, entry| {
             let groups = lifts.groups_on(asset, &entry, own);
-            self.splits.entry(asset.to_string()).or_default().push(Arc::new(Split { entry, groups }));
+            (asset, Split { entry, groups })
+        });
+        for (asset, split) in cuts {
+            self.splits.entry(asset.to_string()).or_default().push(Arc::new(split));
         }
     }
 

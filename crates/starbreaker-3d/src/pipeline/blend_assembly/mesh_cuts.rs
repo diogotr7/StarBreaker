@@ -24,18 +24,24 @@ pub(super) struct MeshToCut {
 pub(super) type CutJob<'a, T> = (&'a str, T, MeshToCut);
 
 /// Rayon collects this indexed iterator in input order. Emit timing lines on
-/// the caller thread, after all cuts in the batch have finished.
-pub(super) fn cut_batch<'a, T: Send>(
+/// the caller thread, after all jobs in the batch have finished. Each worker
+/// calls `finish` on its cut before returning the result.
+pub(super) fn cut_batch<'a, T: Send, R: Send, F>(
     jobs: Vec<CutJob<'a, T>>,
-) -> impl Iterator<Item = (&'a str, T, MeshDataEntry)> + use<'a, T> {
+    finish: F,
+) -> impl Iterator<Item = R> + use<'a, T, R, F>
+where
+    F: Fn(&'a str, T, MeshDataEntry) -> R + Sync,
+{
     let cut: Vec<_> = jobs.into_par_iter().map(|(name, tag, job)| {
         let start = Instant::now();
         let entry = MeshDataEntry::new(job.mesh, job.materials, job.nmc, job.space);
-        (name, tag, entry, start.elapsed())
+        let elapsed = start.elapsed();
+        (name, finish(name, tag, entry), elapsed)
     }).collect();
-    cut.into_iter().map(|(name, tag, entry, elapsed)| {
+    cut.into_iter().map(|(name, result, elapsed)| {
         MeshDataEntry::log_cut_time(name, elapsed);
-        (name, tag, entry)
+        result
     })
 }
 
@@ -92,7 +98,7 @@ pub(super) fn collect_ship_meshes(
 
 impl ShipMeshes {
     fn insert_cuts(&mut self, batch: Vec<CutJob<'_, (i32, &String)>>) {
-        for (_, (place, key), entry) in cut_batch(batch) {
+        for (_, (place, key), entry) in cut_batch(batch, |name, tag, entry| (name, tag, entry)) {
             let entry = Arc::new(entry);
             if place != HULL {
                 self.child_meshes.insert(key.clone(), Arc::clone(&entry));
