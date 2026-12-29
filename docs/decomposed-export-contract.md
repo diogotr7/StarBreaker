@@ -753,19 +753,23 @@ Materials of the Game match lighting mode (WOR-3857). No object uses them in the
 keeps them in it with two custom properties:
 
 - `starbreaker_game_match_materials`: a JSON text, `{"environment_probes": [[<id>, <number>], ...], "fog_volumes":
-  [[<id>, <number>], ...], "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`. The ID is that of the add-on's object (`starbreaker_env_probe_id`,
+  [[<id>, <number>], ...], "moves_with_ship": true, "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`. The ID is that of the add-on's object (`starbreaker_env_probe_id`,
   `starbreaker_fog_volume_id`): `<index of the interior>:<entity_id, or name>`. The probes are in the engine's order.
   A fog volume that no probe reaches is not in the list: its material is the same in both modes. `places` has the
   first three rows of the world matrix of each interior's empty, as the exporter wrote it (WOR-3858).
+  `moves_with_ship` (WOR-4289): the materials are in the space of their object. A file without it has places in the
+  world in them.
 - `starbreaker_game_match_registry`: a group, number as text -> pointer to the material. The add-on adds the
   Realistic material of each fog volume, `realistic:<id>`, when it first shows the other one.
 
 `SB Env Probe Fill <name>` is the material of a probe's box, `SB Fog Volume <name>.001` the fog with the light of the
 probes. Their images are packed in the file: half-float EXR, `Linear Rec.709`, `SB Env Probe <cube> probe_axes
 <diffuse|specular|fog>`, with the source, the convention, the kind and the size in `starbreaker_env_probe_source`, by
-which the add-on finds them. The materials hold places in the world, so they are right only while each interior
-is where the exporter put it: the add-on compares `places`. When an interior has moved, or the file has
-neither property, the package gets no probe boxes in
+which the add-on finds them. Each material starts from the space of its object (`Vector Transform`, World to Object),
+so a ship that is moved, turned or duplicated takes its light along. A material also has the probes and the Ambient
+lights of other interiors that reach it, so it is right only while the interiors are together as the exporter put them:
+the add-on compares `places`, as one group with `moves_with_ship`, else each in the world. When an interior is out of its
+place, or the file has neither property, the package gets no probe boxes in
 Game match and its fog keeps the Realistic material. The reason is in `starbreaker_env_probe_report`.
 A probe whose cube cannot be read, or whose place is not known, has no material and is not in those of the probes next to
 it. A fog volume does not have the light of such a probe, and with no other probe it is not in the list (WOR-4285).

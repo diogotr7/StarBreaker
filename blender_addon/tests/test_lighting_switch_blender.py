@@ -33,7 +33,7 @@ class LightingSwitchBlenderTests(unittest.TestCase):
             self.assertTrue(result.is_file(), run.stdout[-3000:] + run.stderr[-3000:])
             report = json.loads(result.read_text(encoding="utf-8"))
             self.assertTrue(report["good"], run.stderr[-6000:])
-            self.assertEqual(report["run"], 5)
+            self.assertEqual(report["run"], 9)
 
 
 if __name__ == "__main__":

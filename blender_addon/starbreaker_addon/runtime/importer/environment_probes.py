@@ -15,8 +15,8 @@ run's fill. In Game match, for each ``interiors[].environment_probes[]`` record 
 (``env_probe_utils.probe_skip_reason``) it:
 
 1. takes the finished material of the box from the file (``game_match_table.py``, WOR-3858). The add-on makes
-   none: a probe with no material there is skipped. The materials hold places in the world, so when the user moved
-   an interior of the package, all are skipped (``interior_moved`` in the report) and the rooms keep the Cycles bounce;
+   none: a probe with no material there is skipped. The light goes with the ship (WOR-4289), but when the user moved one
+   interior within it, all are skipped (``interior_moved`` in the report) and the rooms keep the Cycles bounce;
 2. builds a box object (``env_probe_<name>``) of the probe's ``box_size_m`` under the
    interior's container anchor, seen by diffuse and glossy rays only (camera, transmission,
    shadow and volume rays do not). Its material rebuilds the ray origin and runs the engine loop there over
@@ -43,6 +43,9 @@ run's fill. In Game match, for each ``interiors[].environment_probes[]`` record 
    of MIS is a diffuse or glossy ray, which now meets the box before the lamp, so a lamp would
    lose that share of its light (lit surfaces fell to 0.6x of the game in WOR-1825's pose A).
    The engine's lamps are analytic, and light sampling alone is the same estimate.
+
+All box tests are along the axes of the world with the ship where the exporter put it (``way_home``), because the exporter
+chose the lights and the probes of each material there. So a turned ship hides the same meshes.
 
 Each run removes the boxes and restores the visibility and lamp MIS of the last run first. The
 package root holds the run's report (``starbreaker_env_probe_report``, with the engine order).
@@ -90,11 +93,11 @@ import numpy as np
 import mathutils
 
 from .. import env_probe_utils as epu
-from ..game_match_table import PROBES, stored_materials
+from ..game_match_table import PROBES, stored_materials, way_home
 from ..lighting_mode import is_game_match
 from ..instance_glow import state_glow
 from .light_power import affects_surfaces, is_ambient
-from ..container_scope import interior_anchor
+from ..container_scope import interior_anchor, own_objects
 from ..constants import (
     ENV_PROBE_CUBE_CONVENTION,
     PROP_ENV_PROBE_HID_DIFFUSE,
@@ -137,14 +140,16 @@ def _box_mesh(name: str, size: tuple) -> Any:
     return mesh
 
 
-def _world_aabb(obj: Any) -> tuple[np.ndarray, np.ndarray]:
+def _aabb_at_home(home: np.ndarray, obj: Any) -> tuple[np.ndarray, np.ndarray]:
     corners = np.array([tuple(obj.matrix_world @ mathutils.Vector(corner)) for corner in obj.bound_box])
+    corners = corners @ home[:3, :3].T + home[:3, 3]
     return corners.min(axis=0), corners.max(axis=0)
 
 
 def remove_environment_probes(package_root: Any) -> None:
     """Remove the last run's boxes and give back the diffuse visibility and lamp MIS it took."""
-    for obj in [package_root, *package_root.children_recursive]:
+    objects = own_objects(package_root)  # a ship parented under this one has its own boxes
+    for obj in objects:
         if obj.get(PROP_ENV_PROBE_HID_DIFFUSE):
             obj.visible_diffuse = True
             del obj[PROP_ENV_PROBE_HID_DIFFUSE]
@@ -154,7 +159,7 @@ def remove_environment_probes(package_root: Any) -> None:
         if obj.get(PROP_ENV_PROBE_MIS_OFF):
             obj.data.cycles.use_multiple_importance_sampling = True
             del obj[PROP_ENV_PROBE_MIS_OFF]
-    for obj in [o for o in package_root.children_recursive if o.get(PROP_ENV_PROBE_ID)]:
+    for obj in [o for o in objects if o.get(PROP_ENV_PROBE_ID)]:
         mesh, materials = obj.data, [slot.material for slot in obj.material_slots]
         bpy.data.objects.remove(obj)
         if mesh is not None and mesh.users == 0:
@@ -179,11 +184,12 @@ class EnvironmentProbesMixin:
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world for anchors and meshes
-        objects = [package_root, *package_root.children_recursive]
+        objects = own_objects(package_root)
         rows: list[dict[str, Any]] = []
         baked: list[dict[str, Any]] = []
-        ambient = self._ambient_lights(objects, interiors)
-        stored, problem = stored_materials(package_root, PROBES, lambda index: self._anchor_at(objects, interiors, index))
+        home, problem = way_home(package_root, lambda index: self._anchor_at(objects, interiors, index))
+        ambient = self._ambient_lights(objects, interiors, home)
+        stored = stored_materials(package_root, PROBES) if problem is None else {}
         for index, interior in enumerate(interiors):
             if not interior.environment_probes:
                 continue
@@ -199,10 +205,10 @@ class EnvironmentProbesMixin:
                 if row["skip"] is not None:
                     continue
                 frame = probe_frame(probe)
-                world = anchor.matrix_world @ frame
+                world = home @ np.array(anchor.matrix_world @ frame)
                 baked.append({
                     "row": row, "probe": probe, "anchor": anchor, "key": key, "frame": frame,
-                    "aabb": epu.box_world_aabb([list(r) for r in world], probe.box_size_m),
+                    "aabb": epu.box_world_aabb(world, probe.box_size_m),
                 })
         baked.sort(key=lambda item: epu.probe_order_key(item["probe"]))
         for item in baked:
@@ -211,8 +217,8 @@ class EnvironmentProbesMixin:
             item["row"]["ambient_lights"] = [light["name"] for light in lights]
         anchors = list(dict.fromkeys(item["anchor"] for item in baked))
         boxes = [item["aabb"] for item in baked]
-        hidden = self._hide_rooms_from_probe_rays(anchors, objects, boxes) if boxes else 0
-        lamps = self._light_sample_lamps_only(anchors) if boxes else 0
+        hidden = self._hide_rooms_from_probe_rays(anchors, objects, boxes, home) if boxes else 0
+        lamps = self._light_sample_lamps_only(anchors, objects) if boxes else 0
         report = {
             "convention": ENV_PROBE_CUBE_CONVENTION,
             "boxes": len(boxes),
@@ -231,8 +237,8 @@ class EnvironmentProbesMixin:
     def _anchor_at(self, objects: list[Any], interiors: list[Any], index: int) -> Any:
         return interior_anchor(objects, index, interiors[index]) if index < len(interiors) else None
 
-    def _ambient_lights(self, objects: list[Any], interiors: list[Any]) -> list[dict[str, Any]]:
-        """The engine Ambient lights of every container, in world space, with their active
+    def _ambient_lights(self, objects: list[Any], interiors: list[Any], home: np.ndarray) -> list[dict[str, Any]]:
+        """The engine Ambient lights of every container, where they are with the ship at ``home``, with their active
         state's ``C`` (colour × ``intensity_raw``). A light with ``affects_objects = false``, an
         unknown state, or no container anchor is left out (it changes no surface)."""
         lights = []
@@ -247,6 +253,7 @@ class EnvironmentProbesMixin:
                 if colour is None or not light.radius:
                     continue
                 position = anchor.matrix_world @ SCENE_AXIS_CONVERSION @ mathutils.Vector(light.position)
+                position = home[:3, :3] @ np.array(position) + home[:3, 3]
                 lights.append({"name": light.name, "position": tuple(position), "radius": light.radius, "colour": colour})
         return lights
 
@@ -282,7 +289,8 @@ class EnvironmentProbesMixin:
         return obj
 
     @staticmethod
-    def _hide_rooms_from_probe_rays(anchors: list[Any], objects: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:
+    def _hide_rooms_from_probe_rays(anchors: list[Any], objects: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]],
+                                    home: np.ndarray) -> int:
         """Hide from diffuse and glossy rays each mesh under a filled container that reaches a
         box, and from diffuse rays each other package mesh that reaches one (WOR-1974: the
         seats and loadout items sit beside the container; WOR-2121: the hull, which
@@ -294,7 +302,7 @@ class EnvironmentProbesMixin:
             in_room = obj in rooms
             if obj.type != "MESH" or obj.get(PROP_ENV_PROBE_ID) or not (obj.visible_diffuse or (in_room and obj.visible_glossy)):
                 continue
-            low, high = _world_aabb(obj)
+            low, high = _aabb_at_home(home, obj)
             if not any(epu.aabbs_overlap(low, high, box_low, box_high) for box_low, box_high in boxes):
                 continue
             if obj.visible_diffuse:
@@ -307,15 +315,15 @@ class EnvironmentProbesMixin:
         return hidden
 
     @staticmethod
-    def _light_sample_lamps_only(anchors: list[Any]) -> int:
+    def _light_sample_lamps_only(anchors: list[Any], objects: list[Any]) -> int:
         """Turn off MIS on each lamp under a filled container (a lamp shared by two objects
         is marked once; ``remove_environment_probes`` gives it back)."""
+        rooms = {obj for anchor in anchors for obj in anchor.children_recursive}
         changed = 0
-        for anchor in anchors:
-            for obj in anchor.children_recursive:
-                if obj.type != "LIGHT" or not obj.data.cycles.use_multiple_importance_sampling:
-                    continue
-                obj.data.cycles.use_multiple_importance_sampling = False
-                obj[PROP_ENV_PROBE_MIS_OFF] = True
-                changed += 1
+        for obj in objects:
+            if obj not in rooms or obj.type != "LIGHT" or not obj.data.cycles.use_multiple_importance_sampling:
+                continue
+            obj.data.cycles.use_multiple_importance_sampling = False
+            obj[PROP_ENV_PROBE_MIS_OFF] = True
+            changed += 1
         return changed

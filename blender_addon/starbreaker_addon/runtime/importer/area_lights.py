@@ -39,6 +39,10 @@ unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit`
 same limit holds for the blocker collections; the report has ``lamps_over_link_limit`` only when a lamp
 got none because of other packages. A package that is over the limit alone has the report of the exporter (WOR-4057).
 
+A ship that the user duplicates in Game match has the links of the first one (``has_links_of_another_ship``). ``ui.py`` runs this
+pass on the copy (WOR-4289). The pass takes only the objects of its own ship (``own_objects``): a ship parented under another
+one has its own pass and its own links.
+
 Each run first removes the receiver and blocker collections of the last run, but not the blocker collections of the
 paint table: a paint change in the Realistic mode takes those and does not run this pass (``paint_lamps.py``, WOR-3916).
 The package root holds the report (``starbreaker_area_light_report``).
@@ -66,7 +70,7 @@ from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
 from ..paint_lamps import table_collections
 from .lamp_blockers import link_local_blockers
-from ..container_scope import interior_anchor
+from ..container_scope import interior_anchor, own_objects
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
     PROP_AREA_LIGHT_REPORT,
@@ -86,7 +90,7 @@ UNRESOLVED = "unresolved"
 def remove_area_lights(package_root: Any, keep: Any = frozenset()) -> None:
     """Remove the last run's receiver and blocker collections and clear receiver marks. The lamps leave the
     collections in ``keep``, which stay in the file."""
-    for obj in package_root.children_recursive:
+    for obj in own_objects(package_root):
         if keep and obj.type == "LIGHT" and obj.light_linking.blocker_collection in keep:
             obj.light_linking.blocker_collection = None
         if PROP_AREA_LIGHT_ROOM in obj:
@@ -100,6 +104,13 @@ def remove_area_lights(package_root: Any, keep: Any = frozenset()) -> None:
         if empty_receiver is not None:
             bpy.data.objects.remove(empty_receiver, do_unlink=True)
         bpy.data.collections.remove(collection)
+
+
+def has_links_of_another_ship(package_root: Any) -> bool:
+    """True for a ship that the user duplicated in Game match: its lamps and probe boxes light the rooms of the first one."""
+    linked = (obj.light_linking.receiver_collection for obj in own_objects(package_root) if PROP_AREA_LIGHT_ROOM in obj)
+    owners = {collection.get(PROP_AREA_RECEIVERS) for collection in linked if collection is not None}
+    return bool(owners - {None, package_root, package_root.name})
 
 
 def _probe_affects_this_area_only(box: Any) -> bool:
@@ -116,15 +127,15 @@ class AreaLightsMixin:
 
     def apply_area_lights(self) -> dict[str, Any]:
         package_root = self.package_root
-        remove_area_lights(package_root, keep=table_collections(package_root.children_recursive))
+        objects = own_objects(package_root)
+        remove_area_lights(package_root, keep=table_collections(objects))
         game_match = is_game_match(self.context)
-        lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
+        lamps = [obj for obj in objects if obj.type == "LIGHT"]
         game_terms = apply_lamp_game_terms(lamps, game_match)
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world
         scene = self.package.scene
-        objects = [package_root, *package_root.children_recursive]
         anchors = {index: interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
         records = alr.light_records_by_owner(scene)
         matched_lamps = []
