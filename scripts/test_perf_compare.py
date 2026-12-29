@@ -120,7 +120,7 @@ class PerfCompareTests(unittest.TestCase):
             "[t INFO x] [timing][ui] binding=a kind=b total=0.125s",
             "[t INFO x] [timing][ui] binding=c kind=b total=0.125s",
             "[t INFO x] [timing][socpak] animated_interior_children (3 children): 0.40s",
-            "[t INFO x] [blend] relief over other objects: 5 cuts; 9 objects, 1.5 s; prepare=0.100s trees=0.200s cut_objects=7",
+            "[t INFO x] [blend] relief over other objects: 5 cuts; 9 objects, 1.5 s; prepare=0.100s trees=0.200s",
         ])
         self.assertEqual(perf_compare.stages(log), {
             "load_landing_gear + flatten_tree": 0.29, "blend/preload_interior_meshes": 0.12, "blend/MeshDataEntry::new": 0.75,

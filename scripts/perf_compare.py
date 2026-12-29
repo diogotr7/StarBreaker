@@ -129,7 +129,9 @@ def digest(path, unpack):
 
 
 def exporter_ids(folder):
-    return {json.loads(p.read_text())["exporter"]["source_sha256"].encode() for p in folder.rglob("*export_stamp.json")}
+    ids = {json.loads(p.read_text())["exporter"]["source_sha256"].encode() for p in folder.rglob("*export_stamp.json")}
+    # A room (``socpak export``) has no stamp. Its graph index names the exporter too.
+    return ids | {json.loads(p.read_text())["exporter"].encode() for p in folder.glob("Data/ShaderGraphs/index.json")}
 
 
 def same_but_for_ids(old, new, ids):

@@ -68,6 +68,11 @@ bin="${SB_BENCH_BIN:-$repo_root/target/release/starbreaker}"
 [[ -x "$bin" ]] || { echo "perf_bench: no binary at $bin (cargo build --release -p starbreaker, or set SB_BENCH_BIN)" >&2; exit 1; }
 
 mkdir -p "$outdir"
+case "$entity" in
+  room_tns) what=(socpak export 'rm\surf\tns\surf_base_tns_001.socpak') ;;
+  room_lob) what=(socpak export 'rm\surf\lob\surf_base_lob_001.socpak') ;;
+  *) what=(entity export "$entity") ;;
+esac
 
 # --- preflight: quiet machine ----------------------------------------------
 echo "=== preflight ==="
@@ -102,7 +107,7 @@ for ((r = 1; r <= runs; r++)); do
   echo
   echo "=== run $r/$runs -> $dir ==="
   /usr/bin/time -v env RUST_LOG=info "$bin" \
-    entity export "$entity" "$dir" --kind decomposed --lod 0 --mip "$mip" --materials all "${threads[@]}" \
+    "${what[@]}" "$dir" --kind decomposed --lod 0 --mip "$mip" --materials all "${threads[@]}" \
     > "$log" 2>&1 || { echo "perf_bench: run $r FAILED — see $log" >&2; tail -20 "$log" >&2; exit 1; }
 
   grep -aE "Elapsed \(wall|Percent of CPU|Maximum resident|\[timing\]" "$log" || true
