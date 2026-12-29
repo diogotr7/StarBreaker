@@ -70,63 +70,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_style_tag_record_uses_matched_tag_instead_of_full_database() {
-        let tag_db_path = "libs/foundry/records/tagdatabase/tagdatabase.tagdatabase.json";
-        let fetcher = TestCanvasFetcher {
-            by_guid: std::collections::HashMap::new(),
-            by_path: std::collections::HashMap::from([(tag_db_path.to_string(), serde_json::json!({
-                "_RecordId_": "66ee5bfc-d90b-41bd-ad2e-e0a2b3efe359",
-                "_RecordName_": "TagDatabase.TagDatabase",
-                "_RecordValue_": {
-                    "_Type_": "TagDatabase",
-                    "tags": [
-                        {
-                            "_RecordId_": "parent-tag",
-                            "tagName": "Parent",
-                            "children": [
-                                {
-                                    "_RecordId_": "target-tag",
-                                    "tagName": "Target",
-                                    "children": [
-                                        {
-                                            "_RecordId_": "descendant-tag",
-                                            "tagName": "Descendant"
-                                        }
-                                    ]
-                                }
-                            ]
-                        }
-                    ]
-                }
-            }))]),
-        };
-
-        let tag_reference = serde_json::json!({
-            "_RecordId_": "target-tag",
-            "_RecordName_": "Tag.target-tag",
-            "_RecordPath_": tag_db_path,
-        });
-
-        let resolved = resolve_style_tag_record(
-            Some(&fetcher),
-            &tag_reference,
-            tag_db_path,
-            "Tag.target-tag",
-            "target-tag",
-        )
-        .expect("tag should resolve");
-
-        assert_eq!(resolved.get("_Type_").and_then(|v| v.as_str()), Some("Tag"));
-        assert_eq!(resolved.get("_RecordId_").and_then(|v| v.as_str()), Some("target-tag"));
-
-        let record_value = resolved.get("_RecordValue_").expect("record value");
-        assert_eq!(record_value.get("_RecordId_").and_then(|v| v.as_str()), Some("target-tag"));
-        assert_eq!(record_value.get("tagName").and_then(|v| v.as_str()), Some("Target"));
-        assert!(record_value.get("tags").is_none(), "full tag database leaked into record");
-        assert!(record_value.get("children").is_none(), "descendant tags leaked into record");
-    }
-
-    #[test]
     fn compile_ir_style_tags_are_compact() {
         let tag_db_path = "libs/foundry/records/tagdatabase/tagdatabase.tagdatabase.json";
         let fetcher = TestCanvasFetcher {

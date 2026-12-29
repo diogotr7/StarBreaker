@@ -66,7 +66,7 @@ pub trait CanvasFetcher {
 
     /// Fetch a record as a shared [`Rc`], for read-only consumers that would
     /// otherwise force a deep clone of a large record on every call (e.g. tag
-    /// resolution re-fetching the whole `TagDatabase` per style-tag). The default
+    /// resolution reading the whole `TagDatabase`). The default
     /// wraps [`Self::fetch_canvas_by_path`]; a memoising fetcher can return its
     /// cached `Rc` directly so repeated fetches are a refcount bump, not a clone.
     fn fetch_canvas_by_path_shared(
