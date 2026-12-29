@@ -587,7 +587,28 @@ Some game meshes store the normals of a mirrored decal against its winding
 (WOR-3557). The loader turns the three normals, and the sign of the tangents,
 of such a decal face (`SubMaterial::is_decal`) when all three point against the
 face and none of its vertices belongs to a face that stays. Vertices are never
-split. No other material changes. (`decal_normals.rs`)
+split. This rule changes no other material. (`decal_normals.rs`)
+
+### Parts whose normals look in
+
+Some game meshes hold a mirrored part whose stored normals all point into the
+part, so it renders black (WOR-4498). The loader turns such normals and the sign
+of the tangents. Positions and the corner order stay. This applies to every
+material. It is the first of the steps that change faces or normals: before
+[Reversed solid faces](#reversed-solid-faces), the drop of coincident faces and
+[Backward decal normals](#backward-decal-normals), which all take the result.
+
+- **Closed part** (the faces of one node that hang together by position, each
+  edge used as often in one direction as in the other): it looks in when its
+  corner order gives it a positive volume, larger than its area times one step
+  of the file's positions, and all its faces go against their normals.
+- **Open part:** it proves nothing alone, because a room wall seen from inside
+  looks the same. It may turn only when its node has a closed part that looks in
+  and more than half of the area of the node's closed parts is backward.
+
+Faces that share vertices turn together, and only when more than half of their
+area is backward faces that may turn. Vertices are never split.
+(`inward_normals.rs`)
 
 ### Reversed solid faces
 
@@ -598,9 +619,9 @@ face when it lies on a good face: same submesh, same plane (within one step of
 the file's positions), some shared area,
 and a corner order that agrees with its normals. Its vertices and normals stay.
 A reversed face with no good face under it stays: there the normals can be the
-wrong part. This happens before the coincident faces
-are dropped. Faces of one-sided, alpha-tested and blended materials stay as
-they are. (`reversed_faces.rs`)
+wrong part (see [Parts whose normals look in](#parts-whose-normals-look-in)).
+This happens before the coincident faces are dropped. Faces of one-sided,
+alpha-tested and blended materials stay as they are. (`reversed_faces.rs`)
 
 ### Decal offset in the mesh `.blend`
 
