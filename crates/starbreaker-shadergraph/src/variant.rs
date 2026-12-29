@@ -130,6 +130,13 @@ pub trait Binding {
         None
     }
 
+    /// The function of the view angle that a pixel input is (WOR-4065).
+    /// Specialization writes it from the `view` inputs and records it in the
+    /// variant key.
+    fn facing(&self, _leaf: &str) -> Option<crate::vertex::FacingExpr> {
+        None
+    }
+
     /// The expression of the time of a uniform leaf that the material moves
     /// with time (a texture matrix cell that a TexMod animates).
     fn moving(&self, _leaf: &str) -> Option<crate::time::TimeExpr> {
@@ -708,6 +715,10 @@ impl Rules for Structural<'_> {
         if kind == Kind::F {
             if let Some(a) = self.binding.uv_affine_cells(name) {
                 return self.moving_affine(out, name, &a).map(Some);
+            }
+            if let Some(expr) = self.binding.facing(name) {
+                self.affine.insert(format!("facing:{name}:{expr:?}"), 0);
+                return Ok(Some(expr.emit(out)));
             }
             // A uniform that the material moves with time, read by the pixel
             // shader itself: its expression of the time.
