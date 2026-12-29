@@ -101,6 +101,8 @@ pub(super) struct ForeignMeshes {
     pub(super) objects: Vec<ObjectMeshes>,
     /// Each paint has its meshes. Else only the paint of the export has them.
     pub(super) is_for_every_paint: bool,
+    /// No decal lost its host or its material. Else the pass stays open.
+    pub(super) is_complete: bool,
 }
 
 impl SceneMaterials {
@@ -109,13 +111,16 @@ impl SceneMaterials {
         &mut self, ptrs: &mut PtrAlloc, instances: &[LinkedMeshInstance], found: &ForeignHosts, paints: usize,
     ) -> Result<ForeignMeshes, String> {
         let mut objects: BTreeMap<usize, ObjectMeshes> = BTreeMap::new();
-        self.add_paint(ptrs, instances, found, 0, &mut objects)?;
+        let mut is_complete = self.add_paint(ptrs, instances, found, 0, &mut objects)? && found.lost.is_empty();
         let mut is_for_every_paint = found.paints.len() == paints;
         for paint in (1..paints).take_while(|_| found.paints.len() == paints) {
-            if let Err(reason) = self.add_paint(ptrs, instances, found, paint, &mut objects) {
-                log::warn!("[blend] the relief over other objects is not finished in every paint: {reason}");
-                is_for_every_paint = false;
-                break;
+            match self.add_paint(ptrs, instances, found, paint, &mut objects) {
+                Ok(has_all) => is_complete &= has_all,
+                Err(reason) => {
+                    log::warn!("[blend] the relief over other objects is not finished in every paint: {reason}");
+                    is_for_every_paint = false;
+                    break;
+                }
             }
         }
         let mut objects: Vec<_> = objects.into_values().collect();
@@ -129,14 +134,14 @@ impl SceneMaterials {
         for object in &mut objects {
             object.paints.resize(if is_for_every_paint { paints } else { 1 }, ObjectInPaint::default());
         }
-        Ok(ForeignMeshes { objects, is_for_every_paint })
+        Ok(ForeignMeshes { objects, is_for_every_paint, is_complete })
     }
 
-    /// Give the objects what the pass found for this paint.
+    /// Give the objects what the pass found for this paint. `false`: an added slot has no finished material, and is empty.
     fn add_paint(
         &mut self, ptrs: &mut PtrAlloc, instances: &[LinkedMeshInstance], found: &ForeignHosts, paint: usize,
         objects: &mut BTreeMap<usize, ObjectMeshes>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let PaintAnswer { keys, answer, starts } = &found.paints[paint];
         // The mesh that the split of the paint gives an object stays where the pass changes nothing.
         let mut changed: BTreeMap<u32, (&Arc<relief_hosts::Mesh>, &[Slot], &[u32])> =
@@ -144,13 +149,18 @@ impl SceneMaterials {
         for ObjectAnswer { object, mesh, slots, added_slots, .. } in &answer.objects {
             changed.extend(mesh.as_ref().map(|mesh| (*object, (mesh, &**slots, &**added_slots))));
         }
+        let mut has_all = true;
         let started: HashMap<u32, &Arc<StoredMesh>> = starts.iter().map(|(object, start, _)| (*object, &start.stored)).collect();
         for (object, (mesh, slots, added_slots)) in changed {
             let instance = found.instances[object as usize];
             let source = &instances[instance];
             let stored = *started.get(&object).unwrap_or(&&found.meshes[&(source.mesh_asset.clone(), source.mesh_name.clone())].1);
             let own = instances[instance].material_slots.len();
-            let added = slots[own..].iter().map(|slot| self.material_of(ptrs, keys, slot)).collect::<Result<_, _>>()?;
+            let added = slots[own..].iter().map(|slot| self.material_of(ptrs, keys, slot)).collect::<Result<Vec<_>, _>>()?;
+            if slots[own..].iter().zip(&added).any(|(slot, name)| *slot != Slot::Empty && name.is_none()) {
+                log::warn!("[blend] relief over other objects: {}: a decal that a paint adds is not finished", source.name);
+                has_all = false;
+            }
             let added_slots: Vec<i32> = added_slots.iter().map(|&slot| slot as i32).collect();
             let of_object = objects.entry(instance).or_insert_with(|| ObjectMeshes { instance, meshes: Vec::new(), paints: Vec::new() });
             let is_same = |other: &ForeignMesh| Arc::ptr_eq(&other.stored, stored) && other.added_slots == added_slots && (Arc::ptr_eq(&other.mesh, mesh) || other.mesh == *mesh);
@@ -161,18 +171,16 @@ impl SceneMaterials {
             of_object.paints.resize(paint, ObjectInPaint::default());
             of_object.paints.push(ObjectInPaint { mesh: Some(place), added });
         }
-        Ok(())
+        Ok(has_all)
     }
 
-    /// The material that an added slot draws.
+    /// The material that an added slot draws. `None`: the slot is empty, or its material is not finished.
     fn material_of(&mut self, ptrs: &mut PtrAlloc, keys: &[Option<usize>], slot: &Slot) -> Result<Option<String>, String> {
-        let name = |number: &u32| {
-            let name = keys[*number as usize].and_then(|key| self.finished(key));
-            name.map(str::to_string).ok_or("a slot of the relief pass has a material that is not finished")
-        };
+        let finished = |number: &u32| keys[*number as usize].and_then(|key| self.finished(key)).map(str::to_string);
+        let name = |number: &u32| finished(number).ok_or("a slot of the relief pass has a material that is not finished");
         Ok(Some(match slot {
             Slot::Empty => return Ok(None),
-            Slot::Material(material) => name(material)?,
+            Slot::Material(material) => return Ok(finished(material)),
             Slot::Variant { decal, variant: Variant::Host(host) } => {
                 let (decal, host) = (name(decal)?, name(host)?);
                 self.host_copy(ptrs, &decal, &host).ok_or_else(|| format!("no copy of {host} can draw {decal}"))?

@@ -502,8 +502,11 @@ impl Search<'_> {
                 return Ok(None);
             }
             let armature = scene.armature_of(object, stored).ok_or_else(|| format!("{name}: a lamp is near it, and only Blender can apply its modifiers"))?;
-            let slots = slots_of(materials, slots, &scene.instances[instance], instance, added).map_err(|error| format!("{name}: a lamp is near it, and {error}"))?;
-            let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
+            let slots = slots_of(materials, slots, &scene.instances[instance], instance, added);
+            if let Some(slot) = slots.unfinished.first() {
+                return Err(format!("{name}: a lamp is near it, and the material of slot {slot} is not finished"));
+            }
+            let of_slots: Vec<_> = slots.names.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
             Ok(Some((object, Shape { mesh: mesh.clone(), modifiers: modifiers(&of_slots, armature, displace) })))
         };
         let shapes = self.view_layer.par_iter().map(shape).collect::<Result<Vec<_>, String>>()?;

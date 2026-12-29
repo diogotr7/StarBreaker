@@ -7,6 +7,8 @@ code. Make a worktree of the tag and give its folder as <repo>:
     git worktree add <repo> last-material-builder
     blender -b --factory-startup --python-exit-code 1 --python projected_decals_fixture.py -- <repo> <out file>
 
+The lift of each cut is 0: the exporter lifts the faces by a rule of its own (WOR-4391).
+
 One record on each line. A number is the hex of its little endian bytes: `d` float64, `f` float32.
   frame <position d3> <rotation d4> <half extent d or -> <transform d16 or ->
         <container frame d16, rows> <matrix of the empty f16, rows> <unit axes d9>
@@ -248,9 +250,9 @@ def dump_objects():
             place = obj.matrix_world @ Vector((random.uniform(0.4, 1.2), random.uniform(0.4, 1.2), random.uniform(-0.1, 0.2)))
             return frame(Matrix.LocRotScale(place, turn or random_rotation(), Vector([scale] * 3)))
 
-        dump_object(obj, [(near(0.45), 0.001, (0, 1, 2)), (near(0.3), 0.003, (2,)), (near(5.0), 0.001, (0, 2)), (near(0.0001), 0.001, (1,)),
-                          (frame(Matrix.Translation(obj.matrix_world.translation + Vector((90, 0, 0)))), 0.001, (0, 1, 2)),
-                          (frame(obj.matrix_world @ Matrix.LocRotScale(Vector((0.8, 0.8, 0)), None, Vector([0.5] * 3))), 0.002, (0, 1, 2))])
+        dump_object(obj, [(near(0.45), 0.0, (0, 1, 2)), (near(0.3), 0.0, (2,)), (near(5.0), 0.0, (0, 2)), (near(0.0001), 0.0, (1,)),
+                          (frame(Matrix.Translation(obj.matrix_world.translation + Vector((90, 0, 0)))), 0.0, (0, 1, 2)),
+                          (frame(obj.matrix_world @ Matrix.LocRotScale(Vector((0.8, 0.8, 0)), None, Vector([0.5] * 3))), 0.0, (0, 1, 2))])
 
 
 dump_frames()

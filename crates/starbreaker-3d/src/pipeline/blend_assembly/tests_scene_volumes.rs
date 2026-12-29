@@ -277,6 +277,26 @@ fn a_card_has_the_shape_of_its_image() {
     }
 }
 
+/// The other radar keeps its card, and the pass stays open (WOR-4285).
+#[test]
+fn a_card_that_cannot_be_written_costs_only_itself() {
+    let broken = |field: &str, value: Value| {
+        let mut radar = radar();
+        *radar.pointer_mut(field).unwrap() = value;
+        radar
+    };
+    for (what, broken) in [
+        ("no sidecar", broken("/holo_volume/card_material_sidecar", Value::Null)),
+        ("no image", broken("/generated_image_path", json!("Data/UI/missing.png"))),
+        ("no number", broken("/holo_volume/radius", json!("wide"))),
+    ] {
+        let (bytes, warnings) = crate::test_log::warnings_of(|| Scene { radar: vec![broken, radar()], ..Scene::default() }.write());
+        assert_eq!(objects(&bytes, "holo_"), ["holo_Radar_Helper"], "{what}");
+        assert_eq!(passes(&bytes).unwrap().get("holo_volumes"), None, "{what}");
+        assert!(warnings.iter().any(|warning| warning.contains("hologram") && warning.contains("Radar_Helper")), "{what}: {warnings:?}");
+    }
+}
+
 /// When the exporter cannot make a card, the pass stays open.
 #[test]
 fn a_card_that_cannot_be_written_leaves_the_pass_open() {
@@ -289,7 +309,7 @@ fn a_card_that_cannot_be_written_leaves_the_pass_open() {
         ("a decal", Scene { cards: vec![decal], ..scene() }),
         ("two materials", Scene { cards: vec![card_record(), card_record()], ..scene() }),
         ("no image", Scene { with_image: false, ..scene() }),
-        ("no sidecar", Scene { radar: vec![radar(), no_sidecar], ..scene() }),
+        ("no sidecar", Scene { radar: vec![no_sidecar], ..scene() }),
     ] {
         let bytes = scene.write();
         assert!(objects(&bytes, "holo_").is_empty(), "{what}");

@@ -8,7 +8,8 @@
 //! and the original material stay, so other slots with that material keep their shadow.
 //!
 //! The pass comes after the relief decals over other objects and the projected decals, and draws on their
-//! result. An error is the reason why the pass stays open, and then the file has nothing of it.
+//! result. A sheet whose material is not finished keeps its placeholder, and all others have their copies:
+//! [`FoundSheets::lost`] has the reason, and the pass stays open. An error is one for which the file has nothing of it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -53,6 +54,8 @@ pub(super) struct FoundSheets {
     pub(super) objects: BTreeMap<usize, Vec<(usize, String)>>,
     /// For each decal mesh.
     pub(super) pieces: Vec<BTreeSet<u32>>,
+    /// The sheets with no copy, because their material is not finished.
+    pub(super) lost: BTreeSet<String>,
 }
 
 /// The surfaces that can be a sheet or lie under one: the numbers ([`PaintedSlots::keys`]) and the finished
@@ -183,18 +186,26 @@ impl FoundSheets {
         }
         let tasks: Vec<_> = tasks.into_values().collect();
         let sheets = tasks.par_iter().map(|task| raised_sheet_slots(task.mesh, task.scale, &task.opaque)).collect::<Result<Vec<_>, String>>()?;
-        let mut found: Vec<_> = paints.iter().map(|paint| Self { objects: BTreeMap::new(), pieces: vec![BTreeSet::new(); paint.decals.pieces.len()] }).collect();
+        let mut found: Vec<_> = paints.iter().map(|paint| Self { pieces: vec![BTreeSet::new(); paint.decals.pieces.len()], ..Self::default() }).collect();
         for (task, sheets) in tasks.iter().zip(sheets).filter(|(_, sheets)| !sheets.is_empty()) {
             for user in &task.users {
                 match *user {
                     User::Piece(paint, piece) => found[paint].pieces[piece].clone_from(&sheets),
                     User::Instance(paint, instance) => {
                         let names = slots_of(paint, instance);
-                        let sheet = |&slot: &u32| match names[slot as usize].0 {
-                            Some(name) => Ok((slot as usize, name.to_string())),
-                            None => Err(format!("the material of slot {slot} of {}, which is a raised sheet, is not finished", scene.instances[instance].name)),
-                        };
-                        found[paint].objects.insert(instance, sheets.iter().map(sheet).collect::<Result<_, _>>()?);
+                        let mut finished = Vec::new();
+                        for &slot in &sheets {
+                            match names[slot as usize].0 {
+                                Some(name) => finished.push((slot as usize, name.to_string())),
+                                None => {
+                                    let reason = format!("{}: the material of slot {slot}, which is a raised sheet, is not finished", scene.instances[instance].name);
+                                    found[paint].lost.insert(reason);
+                                }
+                            }
+                        }
+                        if !finished.is_empty() {
+                            found[paint].objects.insert(instance, finished);
+                        }
                     }
                 }
             }
@@ -216,6 +227,8 @@ pub(super) type SheetSlots = BTreeMap<usize, Vec<(usize, String, String)>>;
 pub(super) struct RaisedSheets {
     /// The slots in each paint, first the one of the export.
     pub(super) paints: Vec<SheetSlots>,
+    /// Each sheet has its copy. Else the pass stays open.
+    pub(super) is_complete: bool,
 }
 
 impl RaisedSheets {
@@ -257,7 +270,9 @@ impl SceneMaterials {
             "[blend] {slots} slots of {} objects and {pieces} decal meshes are raised sheets, with {} materials that cast no shadow in {} paints; {changed} objects have sheets in other slots in some paint",
             paints[0].len(), copies.len(), paints.len(),
         );
-        RaisedSheets { paints }
+        let lost: BTreeSet<&String> = found.iter().flat_map(|sheets| &sheets.lost).collect();
+        lost.iter().for_each(|reason| log::warn!("[blend] raised sheets: {reason}"));
+        RaisedSheets { paints, is_complete: lost.is_empty() }
     }
 }
 

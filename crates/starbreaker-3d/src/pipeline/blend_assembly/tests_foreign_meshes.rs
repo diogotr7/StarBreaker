@@ -59,9 +59,13 @@ fn object_named<'a>(blend: &'a BlendFile, name: &str) -> Block<'a> {
 
 /// The mesh of the decal, and the name of the material of each of its slots.
 fn decal_mesh(bytes: &[u8]) -> (StoredMesh, Vec<Option<String>>) {
+    mesh_of(bytes, "Decal")
+}
+
+fn mesh_of(bytes: &[u8], object: &str) -> (StoredMesh, Vec<Option<String>>) {
     let blend = BlendFile::parse(bytes).unwrap();
     let field = |name: &str| layout("Object").offset(name);
-    let object = object_named(&blend, "Decal");
+    let object = object_named(&blend, object);
     let mesh = blend.block(ptr_at(object.data, field("data"))).unwrap();
     let stored = StoredMesh::read(&blend, mesh.id_name()).unwrap();
     let pointers = blend.ptr_array(ptr_at(object.data, field("mat")));
@@ -226,17 +230,72 @@ fn a_paint_with_another_result_has_another_mesh() {
     assert_eq!(lengths, [2, 2, 1]);
 }
 
-/// The hull of the paint `red` is not finished, so its hosts are not known. The file still opens with the hosts of
-/// its own paint.
+/// A second hull with a decal over it, away from the first pair. Each case leaves one slot of the first pair, or of
+/// `Panel`, open (WOR-4285).
 #[test]
-fn a_paint_that_the_exporter_cannot_finish_leaves_the_pass_to_the_add_on() {
+fn a_slot_that_is_not_finished_costs_only_its_own_decal() {
+    let open = |mut record: Value| {
+        record["record_key"] = json!("");
+        record
+    };
+    let named = |mut record: Value, name: &str, id: u32| {
+        record["index"] = json!(id);
+        record["blender_material_name"] = json!(format!("seat:{name}"));
+        record["record_key"] = json!(format!("key {name}"));
+        record
+    };
+    let (other_hull, other_decal) = (named(solid(), "other hull", 3), named(relief(), "other relief", 4));
+    // The decal of `Panel` has its host in its own object.
+    let split = BlendMaterialSlot { host_slot: Some(0), ..slot("other relief", 4) };
+    let panel = |id: u32| (LinkedMeshInstance { material_slots: vec![slot("hull", id), split.clone()], ..object(4, "Panel", "Data/Objects/panel.blend", slot("hull", id)) }, square(20.0, 21.0, 0.0));
+    // A second object with the materials of `Decal`, over the same hull.
+    let twin = (object(4, "Decal3", "Data/Objects/decal3.blend", slot("relief", 2)), square(-0.9, -0.1, 0.0005));
+    let cases = [
+        ("the host in another object", open(solid()), relief(), None, "Decal", "seat:hull"),
+        ("the host of two objects", open(solid()), relief(), Some(twin), "Decal3", "seat:hull"),
+        ("the relief", solid(), open(relief()), None, "", "seat:relief"),
+        ("the host in its object", open(solid()), other_decal.clone(), Some(panel(1)), "Panel", "hull"),
+    ];
+    for (what, hull, decal, more, left, reason) in cases {
+        let mut files = package_files(GRAPH, vec![hull, decal, other_hull.clone(), other_decal.clone()]);
+        let (more, more_mesh): (Vec<_>, Vec<_>) = more.into_iter().unzip();
+        let mut objects = vec![
+            object(0, "Hull", HULL, slot("hull", 1)), object(1, "Decal", DECAL, slot("relief", 2)),
+            object(2, "Hull2", "Data/Objects/hull2.blend", slot("other hull", 3)), object(3, "Decal2", "Data/Objects/decal2.blend", slot("other relief", 4)),
+        ];
+        objects.extend(more);
+        for (object, mesh) in objects.iter().zip([square(-1.0, 2.0, 0.0), square(0.0, 1.0, 0.0005), square(9.0, 12.0, 0.0), square(10.0, 11.0, 0.0005)].into_iter().chain(more_mesh)) {
+            files.push(file(&object.mesh_asset, mesh_to_blend(&object.name, &mesh, &None, None, None, &[], &[]).unwrap()));
+        }
+        let (bytes, warnings) = crate::test_log::warnings_of(|| write_scene(&files, &objects, None));
+        let (_, slots) = mesh_of(&bytes, "Decal2");
+        assert!(slots.len() == 2 && slots[1].as_deref().unwrap().starts_with("seat:other relief__host_relief_"), "{what}: {slots:?}");
+        if left.starts_with("Decal") {
+            let blend = BlendFile::parse(&bytes).unwrap();
+            let mesh = blend.block(ptr_at(object_named(&blend, left).data, layout("Object").offset("data"))).unwrap();
+            assert_eq!(&mesh.code[..2], b"ID", "{what}: it keeps its linked mesh");
+        }
+        // The two passes that draw on the result lost nothing.
+        let passes = passes(&bytes);
+        assert_eq!((passes.get("pom_foreign_hosts"), &passes["projected_decals"], &passes["raised_sheets"]), (None, &json!(1), &json!(1)), "{what}");
+        assert!(warnings.iter().any(|warning| warning.contains("relief over other objects") && warning.contains(left) && warning.contains(reason)), "{what}: {warnings:?}");
+    }
+}
+
+/// The hull of the paint `red` is not finished, so the decal has no host there. The other paints have their hosts
+/// (WOR-4285), and the add-on refuses the paint `red`: the hull has a slot that is not finished.
+#[test]
+fn a_paint_that_the_exporter_cannot_finish_costs_only_its_own_hosts() {
     let mut open = solid();
     open["record_key"] = json!("");
     let bytes = painted_scene(open);
     let header: Value = serde_json::from_str(&text_with(&bytes, "\"paints\"").unwrap()).unwrap();
-    assert_eq!(header["hosts"], json!(false));
-    assert_eq!(passes(&bytes)["pom_foreign_hosts"], 1);
+    assert_eq!(header["hosts"], json!(true));
+    assert_eq!(passes(&bytes).get("pom_foreign_hosts"), None);
     let blend = BlendFile::parse(&bytes).unwrap();
     let [object, mesh] = decal_properties(&blend);
-    assert!(!object.contains_key("starbreaker_paint_meshes") && mesh.contains_key("starbreaker_source_mesh"));
+    assert_eq!(numbers(&object["starbreaker_paint_meshes"]), [0, 0, 1], "the linked mesh in the paint `red`");
+    assert!(mesh.contains_key("starbreaker_source_mesh"));
+    let hull = pointer_properties(&blend, &object_named(&blend, "Hull"));
+    assert_eq!(numbers(&hull["starbreaker_paint_slots_2"]), [-2]);
 }

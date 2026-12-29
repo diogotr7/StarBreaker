@@ -17,7 +17,7 @@ fake_nodes.install()
 _DRAWING = {f"starbreaker_addon.character.{name}": mock.MagicMock() for name in ("picture", "body_shape_scene")}
 with mock.patch.dict(sys.modules, _DRAWING):
     from starbreaker_addon.character import armour_scene, choice_table, choices_scene, finished_items, relief_meshes  # noqa: E402
-from starbreaker_addon.runtime import material_handoff, paint_table  # noqa: E402
+from starbreaker_addon.runtime import material_handoff, package_passes, paint_table  # noqa: E402
 
 
 class PaintTests(unittest.TestCase):
@@ -43,6 +43,35 @@ class PaintTests(unittest.TestCase):
             header=types.SimpleNamespace(has_hosts=True, has_sheets=True), paints=[],
             parts=[types.SimpleNamespace(obj=None, slots=[[-2], [1]])])
         paint_table._refuse_unfinished({paint_table.PROP_PAINT_DECALS: 1}, table, 1)
+
+
+class PackageFilesTests(unittest.TestCase):
+    """The package folder was moved, and the exporter left the step of the lamps to the add-on (WOR-4285)."""
+
+    def change_paint(self, has_blockers: bool, load: mock.Mock) -> mock.Mock:
+        """Change the paint; the changes that it began. `load` reads the files of the package."""
+        paints = [types.SimpleNamespace(id=name, name=name) for name in "ab"]
+        table = types.SimpleNamespace(header=types.SimpleNamespace(has_blockers=has_blockers), parts=[], paints=paints, active=0)
+        changes = mock.Mock(side_effect=KeyError("the first change"))
+        with mock.patch.multiple(
+                paint_table, _read=lambda _root: table, _refuse_unfinished=mock.Mock(), own_objects=lambda _root: [],
+                is_game_match=lambda _context: False, meshes_of_others=mock.Mock(), Changes=changes), \
+                mock.patch.object(package_passes, "PackagePasses", load):
+            try:
+                paint_table.apply_paint_from_table(None, {}, "b")
+            except KeyError:
+                pass
+        return changes
+
+    def test_missing_files_stop_the_change_of_the_paint_before_it_begins(self) -> None:
+        for error in (RuntimeError("synthetic"), FileNotFoundError("synthetic")):
+            with self.subTest(type(error)), self.assertRaisesRegex(RuntimeError, "synthetic.*Nothing was changed"):
+                self.change_paint(False, mock.Mock(side_effect=error))
+
+    def test_a_finished_table_reads_no_file(self) -> None:
+        load = mock.Mock()
+        self.assertEqual((self.change_paint(True, load).call_count, load.call_count), (1, 0))
+        self.assertEqual((self.change_paint(False, load).call_count, load.call_count), (1, 1))
 
 
 def block(left=(), slots=("m_a",)) -> dict:

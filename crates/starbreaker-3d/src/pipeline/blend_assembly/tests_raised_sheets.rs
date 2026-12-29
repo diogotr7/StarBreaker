@@ -74,15 +74,17 @@ fn a_part_that_is_no_sheet_keeps_its_material() {
     assert_eq!(slot_materials(&both), [["seat:hull", COPY], ["seat:stripe", "seat:hull__raised_sheet"]]);
 }
 
-/// The file then has nothing of the pass, and no mark.
+/// The other sheets keep their copies, and the pass has no mark (WOR-4285).
 #[test]
-fn a_stripe_that_the_add_on_builds_leaves_the_pass_to_it() {
+fn a_stripe_that_is_not_finished_costs_only_its_own_copy() {
     let mut open = record("stripe", 2);
     open["record_key"] = json!("");
     let bytes = scene(0.006, open.clone(), &[object("Hull", ["hull", "stripe"])]);
     assert_eq!(passes(&bytes).get("raised_sheets"), None);
     assert!(finished(&bytes).iter().all(|name| !name.contains("raised")));
     assert_eq!(passes(&bytes)["projected_decals"], 1);
+    let bytes = scene(0.006, open.clone(), &[object("Hull", ["hull", "stripe"]), object("Other", ["stripe", "hull"])]);
+    assert_eq!((passes(&bytes).get("raised_sheets"), &slot_materials(&bytes)[1][1]), (None, &"seat:hull__raised_sheet".to_string()));
     // The panel under a sheet need not be finished.
     let bytes = scene(0.006, open, &[object("Hull", ["stripe", "hull"])]);
     assert_eq!(passes(&bytes)["raised_sheets"], 1);
@@ -141,14 +143,14 @@ fn the_table_has_the_sheets_of_each_paint() {
     assert_eq!(slot_materials(&bytes), [["seat:hull", "seat:nothing"]]);
 }
 
-/// The file still opens with the sheets of its own paint.
+/// The other paints keep their sheets (WOR-4285). The add-on refuses the paint, whose slot is not finished.
 #[test]
-fn a_paint_whose_stripe_the_add_on_builds_leaves_the_sheets_of_the_others_to_it() {
+fn a_paint_whose_stripe_is_not_finished_costs_only_its_own_sheet() {
     let mut open = stripe("seat:red", "Illum");
     open["record_key"] = json!("");
     let bytes = painted(record("stripe", 2), open);
-    assert_eq!(passes(&bytes)["raised_sheets"], 1);
+    assert_eq!(passes(&bytes).get("raised_sheets"), None);
     assert_eq!(slot_materials(&bytes), [["seat:hull", COPY]]);
     let (has_sheets, _, rows) = sheets(&bytes);
-    assert_eq!((has_sheets, rows), (false, [None, None]));
+    assert_eq!((has_sheets, rows), (true, [Some(vec![None, Some(COPY.to_string())]), None]));
 }

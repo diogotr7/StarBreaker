@@ -64,19 +64,20 @@ pub(super) fn room_lifted(
     root: Value, hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight], records: Vec<Value>, more: Vec<ExportedFile>,
     groups: Option<&Vec<VertexGroup>>, lifts: &paint_lifts::PaintLifts,
 ) -> Vec<u8> {
-    room_of(None, root, hull, projectors, has_normals, lamps, records, more, groups, lifts, false)
+    room_of(None, root, hull, projectors, has_normals, lamps, records, more, groups, lifts, None)
 }
 
 /// As [`room_with`], with the object `Wall` that names no material file. It has the mesh and the place of the hull.
 pub(super) fn room_with_wall(hull: Value, projectors: Vec<Value>, lamps: &[ExtractedLight], records: Vec<Value>) -> Vec<u8> {
-    room_of(None, json!({"palette_id": null}), hull, projectors, true, lamps, records, Vec::new(), None, &paint_lifts::PaintLifts::default(), true)
+    room_of(None, json!({"palette_id": null}), hull, projectors, true, lamps, records, Vec::new(), None, &paint_lifts::PaintLifts::default(), Some(None))
 }
 
-/// `clips`: the hull is on an armature that these move. `has_wall`: see [`room_with_wall`].
+/// `clips`: the hull is on an armature that these move. `wall`: `None` for no wall, `Some(None)` for the one of
+/// [`room_with_wall`], else one with this record, which has the ID 2.
 #[allow(clippy::too_many_arguments)]
 fn room_of(
     clips: Option<&[crate::clip::Clip]>, root: Value, hull: Value, projectors: Vec<Value>, has_normals: bool, lamps: &[ExtractedLight],
-    records: Vec<Value>, more: Vec<ExportedFile>, groups: Option<&Vec<VertexGroup>>, lifts: &paint_lifts::PaintLifts, has_wall: bool,
+    records: Vec<Value>, more: Vec<ExportedFile>, groups: Option<&Vec<VertexGroup>>, lifts: &paint_lifts::PaintLifts, wall: Option<Option<Value>>,
 ) -> Vec<u8> {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[-1.5, -1.5, 0.0], [1.5, -1.5, 0.0], [1.5, 1.5, 0.0], [-1.5, 1.5, 0.0]];
@@ -87,7 +88,7 @@ fn room_of(
         zone: None, material_name: Some("own".into()), material_id: 0, source_material_id: None, first_index: 0, num_indices: 6,
         first_vertex: 0, num_vertices: 4, node_parent_index: 0,
     }];
-    let mut files = package_files(GRAPH, vec![hull]);
+    let mut files = package_files(GRAPH, std::iter::once(hull).chain(wall.clone().flatten()).collect());
     let scene = json!({"root_entity": root, "interiors": [{"name": "cabin", "parent_entity_name": null, "projectors": projectors, "lights": records}]});
     files.retain(|file| file.relative_path != "Packages/Seat/scene.json");
     files.extend([
@@ -101,7 +102,10 @@ fn room_of(
         parent_empty_name: Some("interior_cabin_000".into()), is_interior: true, instance_glow: Some(r#"{"active": [1.0, 0.5, 0.0]}"#.into()),
         ..instance(vec![slot("hull", 1)])
     };
-    let wall = has_wall.then(|| LinkedMeshInstance { name: "Wall".into(), material_sidecar: None, ..hull.clone() });
+    let wall = wall.map(|record| LinkedMeshInstance {
+        name: "Wall".into(), material_sidecar: record.as_ref().and(hull.material_sidecar.clone()),
+        material_slots: vec![slot("wall", if record.is_some() { 2 } else { 1 })], ..hull.clone()
+    });
     let objects: Vec<_> = std::iter::once(hull).chain(wall).collect();
     let refs = if has_normals { HashSet::from([(HULL.to_ascii_lowercase(), "Hull".to_string())]) } else { HashSet::new() };
     let key = HULL.to_ascii_lowercase();
@@ -252,7 +256,7 @@ fn a_projector_with_no_proved_box_is_only_an_empty() {
     assert_eq!(passes(&bytes)["projected_decals"], 1);
 }
 
-/// The file then has nothing of the pass, and no mark.
+/// The object has no decal then, and the pass has no mark.
 #[test]
 fn an_object_that_the_pass_cannot_use_leaves_it_open() {
     let mut open = record("hull", 1);
@@ -262,9 +266,10 @@ fn an_object_that_the_pass_cannot_use_leaves_it_open() {
         ("other modifiers make the normals", room(record("hull", 1), vec![projector(16, json!(1.0))], false)),
     ] {
         let blend = BlendFile::parse(&bytes).unwrap();
-        assert!(!blend.ids(b"OB").any(|object| object.id_name().contains("projector_")), "{what}");
+        assert_eq!(decals_of(&blend), [""; 0], "{what}");
+        object(&blend, "projector_cabin_c3_o16");
         assert_eq!(passes(&bytes).get("projected_decals"), None, "{what}");
-        assert_eq!(text_with(&bytes, "\"compatibility_rule\""), None, "{what}");
+        assert_eq!(report(&bytes)["decal_meshes"], 0, "{what}");
     }
     // Out of the box, neither of them matters.
     let far = |mut projector: Value| {
@@ -274,6 +279,26 @@ fn an_object_that_the_pass_cannot_use_leaves_it_open() {
     assert_eq!(passes(&room(record("hull", 1), vec![far(projector(16, json!(1.0)))], false))["projected_decals"], 1);
 }
 
+fn decals_of(blend: &BlendFile) -> Vec<String> {
+    blend.ids(b"OB").map(|object| object.id_name().to_string()).filter(|name| name.starts_with("decal ")).collect()
+}
+
+/// The other objects in the box keep their decals, and the export says which slot it is (WOR-4285).
+#[test]
+fn a_slot_that_is_not_finished_costs_only_its_own_decals() {
+    let mut open = record("wall", 2);
+    open["record_key"] = json!("");
+    let (bytes, warnings) = crate::test_log::warnings_of(|| {
+        let (root, lifts) = (json!({"palette_id": null}), paint_lifts::PaintLifts::default());
+        room_of(None, root, record("hull", 1), vec![projector(16, json!(1.0))], true, &[], Vec::new(), Vec::new(), None, &lifts, Some(Some(open)))
+    });
+    assert_eq!(decals_of(&BlendFile::parse(&bytes).unwrap()), ["decal projector_cabin_c3_o16 Hull"]);
+    let passes = passes(&bytes);
+    assert_eq!((passes.get("projected_decals"), &passes["raised_sheets"]), (None, &json!(1)));
+    let slot = material_slot_name("seat", "wall", 2);
+    assert!(warnings.iter().any(|warning| warning.contains("projected decal") && warning.contains("Wall") && warning.contains(&slot)), "{warnings:?}");
+}
+
 /// The exporter leaves the placeholder of an object that names no material file: there is nothing to finish (WOR-4284).
 #[test]
 fn an_object_with_no_material_file_takes_no_decal_and_the_others_keep_theirs() {
@@ -281,8 +306,7 @@ fn an_object_with_no_material_file_takes_no_decal_and_the_others_keep_theirs() {
     assert_eq!(passes(&bytes)["projected_decals"], 1);
     let blend = BlendFile::parse(&bytes).unwrap();
     object(&blend, "Wall");
-    let decals: Vec<_> = blend.ids(b"OB").map(|object| object.id_name().to_string()).filter(|name| name.starts_with("decal ")).collect();
-    assert_eq!(decals, ["decal projector_cabin_c3_o16 Hull"]);
+    assert_eq!(decals_of(&blend), ["decal projector_cabin_c3_o16 Hull"]);
     // An object that has a file and is not finished still leaves the pass open.
     let mut open = record("hull", 1);
     open["record_key"] = json!("");
@@ -293,7 +317,7 @@ fn an_object_with_no_material_file_takes_no_decal_and_the_others_keep_theirs() {
 #[test]
 fn a_decal_lies_on_a_part_whose_armature_is_at_rest() {
     let decals = |clips: &[crate::clip::Clip]| {
-        let bytes = room_of(Some(clips), json!({"palette_id": null}), record("hull", 1), vec![projector(16, json!(1.0))], true, &[], Vec::new(), Vec::new(), None, &paint_lifts::PaintLifts::default(), false);
+        let bytes = room_of(Some(clips), json!({"palette_id": null}), record("hull", 1), vec![projector(16, json!(1.0))], true, &[], Vec::new(), Vec::new(), None, &paint_lifts::PaintLifts::default(), None);
         let blend = BlendFile::parse(&bytes).unwrap();
         assert_ne!(ptr_at(object(&blend, "Hull").data, at("modifiers")), 0, "the armature modifier");
         let count = blend.ids(b"OB").filter(|object| object.id_name().starts_with("decal ")).count();

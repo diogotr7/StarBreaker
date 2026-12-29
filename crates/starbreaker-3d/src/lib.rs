@@ -40,6 +40,8 @@ pub mod riglogic;
 pub mod validation;
 pub mod ui_pipeline;
 #[cfg(test)]
+pub(crate) mod test_log;
+#[cfg(test)]
 pub(crate) mod test_p4k;
 #[cfg(test)]
 pub(crate) mod test_xml;

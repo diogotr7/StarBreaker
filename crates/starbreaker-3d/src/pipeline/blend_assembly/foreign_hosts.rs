@@ -5,8 +5,11 @@
 //! `importer/relief_pom_host_foreign.py` at the tag `last-material-builder`. The objects come from
 //! [`ObjectBlocks`], the object blocks of `scene.blend` before the file is complete, so the matrices
 //! and the order are those that Blender gives. What a material is comes from its record
-//! (`relief_facts.rs`), also for one that is not finished. An error is the reason why the pass stays
-//! open.
+//! (`relief_facts.rs`), also for one that is not finished.
+//!
+//! A decal whose material, host or map is not finished keeps what it has, and all others get their hosts:
+//! [`ForeignHosts::lost`] has the reason. An error is one for which the pass can give nothing at all. In both cases
+//! the pass stays open.
 //!
 //! The pass starts from the linked mesh. In a paint that gives the object another decal host split it starts from the mesh
 //! of that split (`paint_splits.rs`), whose added slots count as slots of the pass.
@@ -82,6 +85,8 @@ pub(super) struct ForeignHosts {
     pub(super) meshes: HashMap<(String, String), (Arc<relief_hosts::Mesh>, Arc<StoredMesh>)>,
     /// For each paint. Only the one of the export when the pass cannot be done in another paint.
     pub(super) paints: Vec<PaintAnswer>,
+    /// What the pass could not do for single decals, in any paint.
+    pub(super) lost: BTreeSet<String>,
 }
 
 /// What the pass gives for one paint.
@@ -104,7 +109,7 @@ struct Shown {
 }
 
 /// All of the input that a paint can change.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct PaintInput {
     slots: Vec<Vec<Slot>>,
     /// The decal offset of each object: how far, and the group.
@@ -125,6 +130,32 @@ struct Done {
 }
 
 impl Done {
+    /// The answer for a paint, from an earlier run with the same input when there is one. `start`: when its work began, for the log.
+    fn answer(&mut self, input: &PaintInput, objects: &mut [Object], maps: &AlphaMaps, start: Instant) -> Result<Arc<Answer>, String> {
+        if let Some((_, answer)) = self.runs.iter().find(|(other, _)| other == input) {
+            log_counts(answer, objects.len(), start, start.elapsed(), None, None);
+            return Ok(answer.clone());
+        }
+        for (object, slots) in objects.iter_mut().zip(&input.slots) {
+            object.slots.clone_from(slots);
+        }
+        for (object, lift) in objects.iter_mut().zip(&input.lifts) {
+            (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
+        }
+        let prepare = start.elapsed();
+        let answer = self.kept.solve(&input.meshes, &relief_hosts::Scene {
+            objects,
+            materials: &input.materials,
+            refused: &input.refused,
+            alpha_map: &|number| maps.read(number),
+            layers: &LAYERS,
+        }, &mut self.timing)?;
+        // Compare diagnostics with the last solver run, even after a whole-answer hit.
+        let changes = self.runs.last().map(|(last, _)| relief_hosts::changed_objects(&last.meshes, &input.meshes));
+        log_counts(&answer, objects.len(), start, prepare, Some(&self.timing), changes);
+        Ok(self.add(input.clone(), answer))
+    }
+
     fn add(&mut self, input: PaintInput, mut answer: Answer) -> Arc<Answer> {
         // Most objects have the same mesh in all paints. One copy is enough: on a big ship it is more than a GB.
         let meshes = |answer: &Answer| answer.objects.iter().filter_map(|object| Some((object.object, object.mesh.clone()?))).collect::<HashMap<_, _>>();
@@ -199,6 +230,7 @@ impl SceneMaterials {
         let mut done = Done::default();
         let mut answers = Vec::new();
         let mut starts = Starts::default();
+        let mut lost = BTreeSet::new();
         for (paint, slots) in paints.iter().enumerate() {
             let paint_start = Instant::now();
             let in_paint = |(object, &index): (&u64, &usize)| {
@@ -219,7 +251,7 @@ impl SceneMaterials {
                     shown
                 };
                 let shown: Vec<_> = objects.iter_mut().zip(in_paint).map(place).collect();
-                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done, paint_start)
+                self.hosts_in_paint(instances, &shown, slots, &mut objects, &mut maps, &mut done, &mut lost, paint_start)
             });
             match found {
                 Ok(answer) => answers.push(answer),
@@ -231,6 +263,8 @@ impl SceneMaterials {
                 }
             }
         }
+        lost.extend(maps.errors());
+        lost.iter().for_each(|reason| log::warn!("[blend] relief over other objects: {reason}"));
         log::info!("[blend] relief over other objects: {} paints have {} different inputs", answers.len(), done.runs.len());
         drop(done);
         Ok(ForeignHosts {
@@ -240,13 +274,15 @@ impl SceneMaterials {
             rest_bones,
             meshes: meshes.into_iter().map(|((asset, name), mesh)| ((asset.to_string(), name.to_string()), mesh)).collect(),
             paints: answers,
+            lost,
         })
     }
 
     /// `shown`: each of the `objects` in the paint. They have their mesh, and get their slots here.
+    #[allow(clippy::too_many_arguments)]
     fn hosts_in_paint(
         &self, instances: &[LinkedMeshInstance], shown: &[Shown], slots: &PaintedSlots, objects: &mut [Object], maps: &mut AlphaMaps, done: &mut Done,
-        start: Instant,
+        lost: &mut BTreeSet<String>, mut start: Instant,
     ) -> Result<PaintAnswer, String> {
         let mut numbers = Numbers::default();
         let slots_of = |Shown { instance: index, start, .. }: &Shown| {
@@ -254,57 +290,47 @@ impl SceneMaterials {
             // The pair of a split slot that the paint does not use can have no meaning in it.
             let is_unused = |slot: usize| instance.material_slots[slot].host_slot.is_some() && start.as_ref().is_some_and(|start| !start.uses(slot));
             let own = 0..instance.material_slots.len();
-            let mut all = own.map(|slot| if is_unused(slot) { Ok(Slot::Empty) } else { self.slot(instance, slots, (*index, slot), &mut numbers) }).collect::<Result<Vec<_>, _>>()?;
+            let mut all = own.map(|slot| if is_unused(slot) { Ok(Slot::Empty) } else { self.slot(instance, slots, (*index, slot), &mut numbers, lost) }).collect::<Result<Vec<_>, _>>()?;
             for &(decal, host) in start.iter().flat_map(|start| &start.added) {
-                all.push(self.added_slot(instance, slots, (*index, decal), (*index, host), &mut numbers)?);
+                all.push(self.added_slot(instance, slots, (*index, decal), (*index, host), &mut numbers, lost));
             }
             Ok(all)
         };
         let slots = shown.iter().map(slots_of).collect::<Result<Vec<Vec<Slot>>, String>>()?;
-        let materials = self.materials_of(&numbers, maps)?;
+        let materials = self.materials_of(&numbers, maps, lost);
         let refused = self.refused(&numbers, &materials);
         let starts = (0..).zip(shown).zip(&slots).filter_map(|((object, shown), slots)| Some((object, shown.start.clone()?, slots.clone()))).collect();
         let meshes = objects.iter().map(|object| Arc::as_ptr(&object.mesh) as usize).collect();
-        let input = PaintInput { slots, lifts: shown.iter().map(|shown| shown.lift).collect(), materials, refused, meshes };
-        let known = done.runs.iter().find(|(other, _)| *other == input).map(|(_, answer)| answer.clone());
-        let answer = match known {
-            Some(answer) => {
-                log_counts(&answer, objects.len(), start, start.elapsed(), None, None);
-                answer
+        let mut input = PaintInput { slots, lifts: shown.iter().map(|shown| shown.lift).collect(), materials, refused, meshes };
+        let answer = loop {
+            let answer = done.answer(&input, objects, maps, start)?;
+            let unfinished = self.unfinished_hosts(&numbers, &answer)?;
+            if unfinished.is_empty() {
+                break answer;
             }
-            None => {
-                for (object, slots) in objects.iter_mut().zip(&input.slots) {
-                    object.slots.clone_from(slots);
-                }
-                for (object, lift) in objects.iter_mut().zip(&input.lifts) {
-                    (object.decal_lift, object.lift_group) = lift.unwrap_or((0.0, None));
-                }
-                let prepare = start.elapsed();
-                let answer = done.kept.solve(&input.meshes, &relief_hosts::Scene {
-                    objects,
-                    materials: &input.materials,
-                    refused: &input.refused,
-                    alpha_map: &|number| maps.read(number),
-                    layers: &LAYERS,
-                }, &mut done.timing)?;
-                maps.error()?;
-                // Compare diagnostics with the last solver run, even after a whole-answer hit.
-                let changes = done.runs.last().map(|(last, _)| {
-                    relief_hosts::changed_objects(&last.meshes, &input.meshes)
-                });
-                log_counts(&answer, objects.len(), start, prepare, Some(&done.timing), changes);
-                done.add(input, answer)
+            // Once more without these pairs: the decal over such a host then stays as it is.
+            // Objects with the same materials have the same pair.
+            let known = input.refused.len();
+            for (object, pair, reason) in unfinished {
+                lost.insert(format!("{}: {reason}", instances[shown[object as usize].instance].name));
+                input.refused.insert(pair);
             }
+            if input.refused.len() == known {
+                return Err("a decal got a host that it cannot have".into());
+            }
+            start = Instant::now();
         };
-        self.check_hosts(&numbers, &answer)?;
         Ok(PaintAnswer { keys: numbers.keys, answer, starts })
     }
 
-    fn slot(&self, instance: &LinkedMeshInstance, slots: &PaintedSlots, place: (usize, usize), numbers: &mut Numbers) -> Result<Slot, String> {
+    /// `lost`: gets the reason when the decal of the slot stays a multiply.
+    fn slot(
+        &self, instance: &LinkedMeshInstance, slots: &PaintedSlots, place: (usize, usize), numbers: &mut Numbers, lost: &mut BTreeSet<String>,
+    ) -> Result<Slot, String> {
         let key = slots.keys.get(&place).copied();
         let number = numbers.of(key);
         if slots.unbound.get(&place) == Some(&Unbound::HostNotWritten) {
-            return Err(format!("the host of slot {} in {} is not finished", instance.material_slots[place.1].name, instance.name));
+            lost.insert(host_not_finished(instance, place.1, instance.material_slots[place.1].host_slot));
         }
         let own = key.and_then(|key| self.finished(key));
         if slots.names.get(&place).map(String::as_str) == own {
@@ -317,30 +343,37 @@ impl SceneMaterials {
     }
 
     /// A slot that the split of the paint adds, as `bind_relief_hosts` binds one of the mesh file.
-    fn added_slot(&self, instance: &LinkedMeshInstance, slots: &PaintedSlots, decal: (usize, usize), host: (usize, usize), numbers: &mut Numbers) -> Result<Slot, String> {
+    fn added_slot(
+        &self, instance: &LinkedMeshInstance, slots: &PaintedSlots, decal: (usize, usize), host: (usize, usize), numbers: &mut Numbers, lost: &mut BTreeSet<String>,
+    ) -> Slot {
         let number = numbers.of(slots.keys.get(&decal).copied());
-        let Some(name) = slots.names.get(&decal).filter(|name| self.materials[*name].role == Role::Relief) else { return Ok(Slot::Material(number)) };
+        let Some(name) = slots.names.get(&decal).filter(|name| self.materials[*name].role == Role::Relief) else { return Slot::Material(number) };
         let Some(host_name) = slots.names.get(&host) else {
-            return Err(format!("the host of slot {} in {} is not finished", instance.material_slots[decal.1].name, instance.name));
+            lost.insert(host_not_finished(instance, decal.1, Some(host.1)));
+            return Slot::Material(number);
         };
         if !self.can_host(host_name) || !self.library.has_relief(&self.materials[name].tree) {
-            return Ok(Slot::Material(number));
+            return Slot::Material(number);
         }
-        Ok(Slot::Variant { decal: number, variant: Variant::Host(numbers.of(slots.keys.get(&host).copied())) })
+        Slot::Variant { decal: number, variant: Variant::Host(numbers.of(slots.keys.get(&host).copied())) }
     }
 
-    fn materials_of(&self, numbers: &Numbers, maps: &mut AlphaMaps) -> Result<Vec<Material>, String> {
+    fn materials_of(&self, numbers: &Numbers, maps: &mut AlphaMaps, lost: &mut BTreeSet<String>) -> Vec<Material> {
         let material = |key: &Option<usize>| {
-            let Some(planned) = key.and_then(|key| self.planned(key)) else { return Ok(Material::default()) };
+            let Some(planned) = key.and_then(|key| self.planned(key)) else { return Material::default() };
             let mut material = planned.facts.material;
             // A decal whose graph the game does not have draws no relief.
             material.is_relief &= match &planned.made {
                 Ok(name) => self.materials[name].role == Role::Relief,
-                Err(reason) if material.is_relief => return Err(format!("the relief is not finished: {}): {reason}", planned.about)),
-                Err(_) => false,
+                Err(reason) => {
+                    if material.is_relief {
+                        lost.insert(format!("the relief is not finished: {}): {reason}", planned.about));
+                    }
+                    false
+                }
             };
             material.alpha_map = planned.facts.alpha_map.as_ref().map(|path| maps.number(path));
-            Ok(material)
+            material
         };
         numbers.keys.iter().map(material).collect()
     }
@@ -358,17 +391,24 @@ impl SceneMaterials {
         refused
     }
 
-    /// Each host that a decal got must be a material that the exporter has.
-    fn check_hosts(&self, numbers: &Numbers, answer: &Answer) -> Result<(), String> {
-        for slot in answer.objects.iter().flat_map(|object| &object.slots) {
-            let Slot::Variant { variant: Variant::Host(host), .. } = slot else { continue };
+    /// The hosts that a decal got and that the exporter does not have: the object, the pair (decal, host) and the reason.
+    fn unfinished_hosts(&self, numbers: &Numbers, answer: &Answer) -> Result<BTreeSet<(u32, (u32, u32), String)>, String> {
+        let mut found = BTreeSet::new();
+        for (object, slot) in answer.objects.iter().flat_map(|object| object.slots.iter().map(|slot| (object.object, slot))) {
+            let Slot::Variant { decal, variant: Variant::Host(host) } = slot else { continue };
             let planned = numbers.keys[*host as usize].and_then(|key| self.planned(key)).ok_or("a decal lies over a material with no record")?;
             if let Err(reason) = &planned.made {
-                return Err(format!("the host is not finished: {}): {reason}", planned.about));
+                found.insert((object, (*decal, *host), format!("the host of a decal is not finished: {}): {reason}", planned.about)));
             }
         }
-        Ok(())
+        Ok(found)
     }
+}
+
+/// The reason for a decal that keeps its multiply. `host`: the slot of its host.
+fn host_not_finished(instance: &LinkedMeshInstance, decal: usize, host: Option<usize>) -> String {
+    let name = |slot: usize| instance.material_slots.get(slot).map_or("no slot", |slot| &slot.name);
+    format!("{}: the decal {} has no copy of its host {}, which is not finished", instance.name, name(decal), host.map_or("no slot", name))
 }
 
 fn log_counts(
@@ -483,9 +523,9 @@ impl AlphaMaps<'_> {
         map.get_or_init(|| alpha_map(self.files, path)).as_ref().ok()?.clone()
     }
 
-    fn error(&self) -> Result<(), String> {
-        let error = self.maps.iter().find_map(|(_, map)| map.get()?.as_ref().err());
-        error.map_or(Ok(()), |error| Err(error.clone()))
+    /// The maps that cannot be read. The pass then has no map for that decal, as when the file is missing.
+    fn errors(&self) -> impl Iterator<Item = String> + '_ {
+        self.maps.iter().filter_map(|(_, map)| map.get()?.as_ref().err().cloned())
     }
 }
 

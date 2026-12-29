@@ -47,6 +47,8 @@ pub(super) struct ProjectedDecals {
     pub(super) reports: Vec<String>,
     /// A decal object that is not the same in each paint -> the address of its mesh in each paint. `None`: it is not there.
     pub(super) in_paints: HashMap<u64, Vec<Option<u64>>>,
+    /// No object lost a decal ([`FoundDecals::lost`]). Else the pass stays open.
+    pub(super) is_complete: bool,
 }
 
 /// The name of the report on the package root.
@@ -263,7 +265,7 @@ impl ProjectedDecals {
         table: &mut PaintTable,
     ) -> Result<Self, Error> {
         table.add_decals(paints.len());
-        let mut made = Self::default();
+        let mut made = Self { is_complete: paints.iter().all(|decals| decals.lost.is_empty()), ..Self::default() };
         let exported = &paints[0];
         if exported.projectors.is_empty() {
             return Ok(made);

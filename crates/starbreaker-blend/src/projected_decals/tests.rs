@@ -1,6 +1,7 @@
 //! The geometry is that of the old add-on in Blender, bit for bit:
 //! `tests/data/projected_decals_fixture.py` runs its code (tag `last-material-builder`) and says how to
-//! read its records. Then hand-made cases of the cut.
+//! read its records. The lift is not that of the add-on, so its records have none. Then hand-made cases of the cut and
+//! of the lift.
 
 use std::collections::HashSet;
 use std::iter::Peekable;
@@ -295,4 +296,188 @@ fn a_decal_has_the_layers_that_its_materials_read() {
     assert_eq!(names(vec![reads("read"), reads("unread")], &[]), ["read"], "the mesh has no face of the second slot");
     assert_eq!(names(vec![reads("other")], &["unread"]), ["unread"]);
     assert_eq!(names(Vec::new(), &[]), ["read", "unread"]);
+}
+
+/// The sides of a pipe along y with a decal on all of it. Each face has its own vertices.
+fn pipe(sides: usize, radius: f64) -> Mesh {
+    let mut mesh = Mesh::default();
+    let ring = |side: usize| (side % sides) as f64 * std::f64::consts::TAU / sides as f64;
+    for side in 0..sides {
+        for (angle, y) in [(ring(side), 0.0), (ring(side), 1.0), (ring(side + 1), 1.0), (ring(side + 1), 0.0)] {
+            mesh.arrays.positions.push([(radius * angle.cos()) as f32, y, (radius * angle.sin()) as f32]);
+        }
+    }
+    mesh.arrays.corner_verts = (0..4 * sides as u32).collect();
+    mesh.arrays.face_offsets = (0..=sides as i32).map(|face| 4 * face).collect();
+    mesh
+}
+
+/// The same faces, and each of them again from behind.
+fn with_back(mut mesh: Mesh) -> Mesh {
+    let arrays = &mut mesh.arrays;
+    let back: Vec<u32> = arrays.corner_verts.chunks(4).flat_map(|face| face.iter().rev().copied()).collect();
+    arrays.corner_verts.extend(back);
+    arrays.face_offsets = (0..=arrays.corner_verts.len() as i32 / 4).map(|face| 4 * face).collect();
+    mesh
+}
+
+/// A box from -1 to 1 whose sides lean in by `lean` at the top. Each face has its own vertices.
+fn block(lean: f32) -> Mesh {
+    let mut mesh = Mesh::default();
+    for face in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+        mesh.arrays.positions.extend(face.map(|corner: u8| {
+            let sign = |axis: u8| if corner >> axis & 1 == 0 { -1.0 } else { 1.0 };
+            [sign(0) * if corner < 4 { 1.0 } else { 1.0 - lean }, sign(1), sign(2)]
+        }));
+    }
+    mesh.arrays.corner_verts = (0..24).collect();
+    mesh.arrays.face_offsets = (0..=6).map(|face| 4 * face).collect();
+    mesh
+}
+
+/// The corners of each face.
+fn faces_of(cut: &Cut) -> Vec<Vec<[f64; 3]>> {
+    let arrays = &cut.mesh.arrays;
+    arrays.face_offsets.windows(2).map(|ends| arrays.positions[ends[0] as usize..ends[1] as usize].iter().map(|position| position.map(f64::from)).collect()).collect()
+}
+
+fn far(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|axis| (a[axis] - b[axis]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// The edges that no other face has in the other direction.
+fn open_edges(faces: &[Vec<[f64; 3]>]) -> usize {
+    let edges: Vec<_> = faces.iter().flat_map(|face| (0..face.len()).map(|i| (face[i], face[(i + 1) % face.len()]))).collect();
+    edges.iter().filter(|(a, b)| !edges.iter().any(|(c, d)| far(*a, *d) < 1e-6 && far(*b, *c) < 1e-6)).count()
+}
+
+fn cut_of(mesh: Mesh, place: &Frame, height: f64) -> Cut {
+    Receiver::plain(mesh).cuts(&[(place, 1)], &[0], height).unwrap().remove(0).unwrap()
+}
+
+/// WOR-4391: each face moved along its own normal, and the bare surface showed between them.
+#[test]
+fn a_lifted_decal_has_no_gap_between_its_faces() {
+    let everything = cube([0.0; 3], 3.0);
+    for height in [0.001, 0.005] {
+        assert_eq!(open_edges(&faces_of(&cut_of(block(0.0), &everything, height))), 0, "a box at {height}");
+        assert_eq!(open_edges(&faces_of(&cut_of(block(0.9), &everything, height))), 0, "a wedge at {height}");
+        // The two ends of each side are open.
+        assert_eq!(open_edges(&faces_of(&cut_of(pipe(12, 0.05), &everything, height))), 24, "a pipe at {height}");
+        // The planes of the box cut the pipe in the middle of its sides.
+        let part = cut_of(pipe(12, 0.05), &cube([0.0, 0.5, 0.0], 0.2), height);
+        assert_eq!(open_edges(&faces_of(&part)), 24, "a part of a pipe at {height}");
+    }
+}
+
+/// The decal offset of the object moves each face along its own normal, so the object is open at its edges. The gap does
+/// not grow with the height of the decal.
+#[test]
+fn a_gap_of_the_object_itself_does_not_grow() {
+    let mesh = block(0.0);
+    let mut shown = mesh.arrays.positions.clone();
+    for (face, normal) in shown.chunks_mut(4).zip([[0.0, 0.0, -1.0f32], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]) {
+        face.iter_mut().for_each(|position| *position = std::array::from_fn(|axis| position[axis] + 0.001 * normal[axis]));
+    }
+    let points = mesh.arrays.positions.clone();
+    let cut = Receiver::plain(mesh).moved_to(shown.clone()).cuts(&[(&cube([0.0; 3], 3.0), 1)], &[0], 0.005).unwrap().remove(0).unwrap();
+    for ((corner, shown), point) in faces_of(&cut).into_iter().flatten().zip(shown).zip(points) {
+        // The corners of the faces at one point of the box all move the same way.
+        let want = std::array::from_fn(|axis| f64::from(shown[axis]) + 0.005 * f64::from(point[axis].signum()));
+        assert!(far(corner, want) < 1e-6, "{corner:?} {want:?}");
+    }
+}
+
+/// Each face is in its own plane, moved by the height: the shared point is where the planes meet.
+#[test]
+fn a_lifted_face_stays_in_its_plane() {
+    let cut = cut_of(block(0.0), &cube([0.0; 3], 3.0), 0.005);
+    for face in faces_of(&cut) {
+        for corner in face {
+            assert!(corner.iter().all(|c| (c.abs() - 1.005).abs() < 1e-6), "{corner:?}");
+        }
+    }
+    for face in faces_of(&cut_of(pipe(12, 0.05), &cube([0.0; 3], 3.0), 0.005)) {
+        for corner in face {
+            let (across, middle) = (corner[0].hypot(corner[2]), (std::f64::consts::PI / 12.0).cos());
+            assert!((across * middle - (0.05 * middle + 0.005)).abs() < 1e-6, "{corner:?}");
+        }
+    }
+}
+
+/// The front and the back of a sheet have the same points. Each side stays whole and on its own side.
+#[test]
+fn the_two_sides_of_a_sheet_go_apart() {
+    let faces = faces_of(&cut_of(with_back(pipe(8, 0.05)), &cube([0.0; 3], 3.0), 0.005));
+    let (front, back) = faces.split_at(8);
+    assert_eq!((open_edges(front), open_edges(back)), (16, 16));
+    let across = |faces: &[Vec<[f64; 3]>]| faces.iter().flatten().map(|corner| corner[0].hypot(corner[2])).collect::<Vec<_>>();
+    assert!(across(front).iter().all(|&across| across > 0.054), "{front:?}");
+    assert!(across(back).iter().all(|&across| across < 0.046), "{back:?}");
+}
+
+/// The planes of the ridge of a roof meet more than two lifts away. There the faces lie lower, but never at the
+/// surface, and a higher mesh is above a lower one in the same measure.
+#[test]
+fn a_sharp_edge_stays_near_the_surface_and_keeps_the_order() {
+    let (receiver, everything) = (Receiver::plain(block(1.0)), cube([0.0; 3], 3.0));
+    let [low, high] = receiver.cuts(&[(&everything, 1), (&everything, 2)], &[0], 0.001).unwrap().try_into().unwrap();
+    let (low, high) = (faces_of(&low.unwrap()), faces_of(&high.unwrap()));
+    assert_eq!((open_edges(&low), open_edges(&high)), (0, 0));
+    let mut farthest = 0.0f64;
+    for (low, high) in low.iter().flatten().zip(high.iter().flatten()) {
+        // The ridge is at x = 0 and z = 1; the other corners are at 1 or -1.
+        let base: [f64; 3] = std::array::from_fn(|axis| if axis == 0 && low[2] > 0.0 { 0.0 } else { low[axis].signum() });
+        let moved = far(*low, base);
+        assert!(moved > 0.0009 && moved < 0.002_001, "{low:?}");
+        assert!((far(*high, base) - 2.0 * moved).abs() < 1e-6 && (far(*high, *low) - moved).abs() < 1e-6, "{low:?} {high:?}");
+        farthest = farthest.max(moved);
+    }
+    assert!(farthest > 0.001_999, "{farthest}");
+}
+
+/// The sides of a needle look all ways at its tip, so they cannot all stay together there. The edges that open are the
+/// ones with a large turn: two are enough. The flat ones stay closed, and so do the edges at the base.
+#[test]
+fn a_tip_opens_only_at_its_sharpest_edges() {
+    let looks = [80.0f64, 100.0, 180.0, 260.0, 280.0, 360.0];
+    let base = |side: usize| {
+        let (before, after) = (looks[(side + 5) % 6] - if side % 6 == 0 { 360.0 } else { 0.0 }, looks[side % 6]);
+        let (angle, across) = (((before + after) / 2.0).to_radians(), 0.01 / ((after - before) / 2.0).to_radians().cos());
+        [(across * angle.cos()) as f32, (across * angle.sin()) as f32, 0.0]
+    };
+    let mut mesh = Mesh::default();
+    mesh.arrays.positions = (0..6).flat_map(|side| [base(side), base(side + 1), [0.0, 0.0, 1.0]]).collect();
+    mesh.arrays.corner_verts = (0..18).collect();
+    mesh.arrays.face_offsets = (0..=6).map(|face| 3 * face).collect();
+    let faces = faces_of(&cut_of(mesh, &cube([0.0; 3], 3.0), 0.005));
+    // The six at the base have one face each. Each edge that opens counts for both of its faces.
+    assert_eq!(open_edges(&faces), 6 + 2 * 2);
+    for crease in [[0, 1], [3, 4]] {
+        assert_eq!(open_edges(&crease.map(|side| faces[side].clone())), 4, "{crease:?}");
+    }
+}
+
+/// The normals of a regular pyramid lie on one circle, but for the rounding of its points. All its sides can stay
+/// together at the tip, whichever way it looks.
+#[test]
+fn a_shallow_tip_stays_closed() {
+    for (sides, slope) in [(4, 15.0f64), (4, 45.0), (6, 15.0), (12, 30.0)] {
+        for turn in 0..100 {
+            let (about_z, about_x) = (f64::from(turn), f64::from(turn) * 0.37);
+            let place = |around: f64, across: f64, up: f64| {
+                let (x, y) = (across * (around + about_z).cos(), across * (around + about_z).sin());
+                [x as f32, (y * about_x.cos() - up * about_x.sin()) as f32, (y * about_x.sin() + up * about_x.cos()) as f32]
+            };
+            let base = |side: usize| place((side % sides) as f64 * std::f64::consts::TAU / sides as f64, 0.1, 0.0);
+            let tip = place(0.0, 0.0, 0.1 * slope.to_radians().tan());
+            let mut mesh = Mesh::default();
+            mesh.arrays.positions = (0..sides).flat_map(|side| [base(side), base(side + 1), tip]).collect();
+            mesh.arrays.corner_verts = (0..3 * sides as u32).collect();
+            mesh.arrays.face_offsets = (0..=sides as i32).map(|face| 3 * face).collect();
+            let faces = faces_of(&cut_of(mesh, &cube([0.0; 3], 3.0), 0.005));
+            // The edges at the base have one face each.
+            assert_eq!(open_edges(&faces), sides, "{sides} sides, {slope} degrees, turn {turn}");
+        }
+    }
 }

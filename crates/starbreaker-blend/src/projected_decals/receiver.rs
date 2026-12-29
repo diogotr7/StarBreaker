@@ -10,12 +10,13 @@ use std::sync::Arc;
 use super::clip::{Weights, clip_to_box};
 use super::frames::{Frame, frame_of};
 use super::modifiers::{Modifiers, Shown};
+use super::shared_lift::shared_lifts;
 use crate::blender_bmesh::{Layer, MeshArrays};
 use crate::blender_matrix::Mat4;
 use crate::blender_mesh::check_mesh;
 use crate::custom_normals::{CUSTOM_NORMAL_ATTRIBUTE, encode_corner_normals};
 use crate::relief_hosts::Mesh;
-use crate::relief_hosts::arithmetic::{M3, P3, V3, narrow, np_dot, np_inverse, np_norm, row_times, wide};
+use crate::relief_hosts::arithmetic::{P3, V3, narrow, np_dot, np_inverse, np_norm, wide};
 use crate::relief_hosts::part::corner_mesh;
 use crate::relief_hosts::srgb;
 
@@ -90,6 +91,13 @@ impl Receiver {
         }
     }
 
+    /// The modifiers of the object moved its vertices to `positions`.
+    #[cfg(test)]
+    pub(super) fn moved_to(mut self, positions: Vec<V3>) -> Self {
+        self.positions = positions;
+        self
+    }
+
     /// Leave out of the decal meshes what the materials do not show. `uses`: by slot. `shown`: the layers that
     /// stay also when no material names them.
     pub fn with_uses(mut self, uses: Vec<SlotUse>, shown: Vec<String>) -> Self {
@@ -102,13 +110,13 @@ impl Receiver {
         self.bounds
     }
 
-    /// The decal mesh of each projector: the faces in `slots` that reach its box, cut to it and moved along their
-    /// normals. `None`: it has no such face. `projectors`: the box and the depth. One with a larger depth draws over
-    /// the others, and has them in its material.
+    /// The decal mesh of each projector: the faces in `slots` that reach its box, cut to it and lifted off the surface.
+    /// Faces that share an edge stay together (`shared_lift`). `None`: it has no such face. `projectors`: the box and
+    /// the depth. One with a larger depth draws over the others, and has them in its material.
     ///
     /// So a mesh does not have a face under a higher solid decal. And it lies one `step` (metres in the world) above
-    /// the highest mesh that still has one of its faces. More would open a gap at each edge of the object, with
-    /// nothing in it (WOR-4056). All of a mesh has one height: the object can have surfaces closer together than a
+    /// the highest mesh that still has one of its faces, and not more: a mesh far off the surface shows its height
+    /// (WOR-4056). All of a mesh has one height: the object can have surfaces closer together than a
     /// step, and they must keep their order.
     pub fn cuts(&self, projectors: &[(&Frame, u32)], slots: &[u32], step: f64) -> Result<Vec<Option<Cut>>, String> {
         let mut from_top: Vec<usize> = (0..projectors.len()).collect();
@@ -118,6 +126,12 @@ impl Receiver {
         for &projector in &from_top {
             faces[projector] = self.faces_inside(projectors[projector].0, slots, &mut hidden);
         }
+        // One for all the meshes: then a higher one is above a lower one at each point.
+        let mut used: Vec<usize> = faces.iter().flatten().flat_map(|faces| faces.sources.iter().copied()).collect();
+        used.sort_unstable();
+        used.dedup();
+        let (arrays, axes) = (&self.mesh.arrays, std::array::from_fn(|row| std::array::from_fn(|column| self.world[row][column])));
+        let lifts = shared_lifts(&arrays.positions, &self.positions, &arrays.corner_verts, &arrays.face_offsets, &used, &axes);
         // Face of the object -> the steps to the highest mesh that has it.
         let mut tops: HashMap<usize, u32> = HashMap::new();
         let mut cuts: Vec<Option<Cut>> = projectors.iter().map(|_| None).collect();
@@ -128,7 +142,7 @@ impl Receiver {
             for &projector in level {
                 let Some(faces) = &faces[projector] else { continue };
                 let steps = 1 + faces.sources.iter().filter_map(|face| tops.get(face)).max().copied().unwrap_or_default();
-                cuts[projector] = Some(self.cut(faces, f64::from(steps) * step)?);
+                cuts[projector] = Some(self.cut(faces, &lifts, f64::from(steps) * step)?);
                 made.extend(faces.sources.iter().map(|&face| (face, steps)));
             }
             for (face, steps) in made {
@@ -139,13 +153,15 @@ impl Receiver {
         Ok(cuts)
     }
 
-    /// The decal mesh with these faces, moved `lift` metres (in the world) along their normals.
-    fn cut(&self, faces: &Faces, lift: f64) -> Result<Cut, String> {
+    /// The decal mesh with these faces, `height` metres (in the world) above the surface. `lifts`: how far each corner
+    /// of the object moves for one metre.
+    fn cut(&self, faces: &Faces, lifts: &[P3], height: f64) -> Result<Cut, String> {
         let arrays = &self.mesh.arrays;
         let count = faces.corners.len() - 1;
-        let position = |corner: usize| wide(self.positions[arrays.corner_verts[corner] as usize]);
-        let mut positions = faces.interpolate(position);
-        self.lift(faces, &mut positions, lift);
+        let positions = faces.interpolate(|corner| {
+            let (position, lift) = (wide(self.positions[arrays.corner_verts[corner] as usize]), lifts[corner]);
+            std::array::from_fn(|axis| position[axis] + lift[axis] * height)
+        });
         let normals: Vec<V3> = faces
             .interpolate(|corner| wide(self.corner_normals[corner]))
             .into_iter()
@@ -248,32 +264,6 @@ impl Receiver {
         }
         (!faces.sources.is_empty()).then_some(faces)
     }
-
-    /// Move each face `lift` metres in the world along its normal.
-    fn lift(&self, faces: &Faces, positions: &mut [P3], lift: f64) {
-        let axes: M3 = std::array::from_fn(|row| std::array::from_fn(|column| self.world[row][column]));
-        let inverse = np_inverse(&axes);
-        for face in faces.ranges() {
-            let corners = &positions[face.clone()];
-            // Newell's normal. `np.add.reduceat` adds the first term to the sum of the others.
-            let terms: Vec<P3> = (0..corners.len())
-                .map(|i| {
-                    let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
-                    [(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])]
-                })
-                .collect();
-            let normal = std::array::from_fn(|axis| terms[0][axis] + pairwise_sum(&terms[1..], axis));
-            let normal = row_times(normal, &inverse);
-            let length = np_norm(normal);
-            if length > 0.0 {
-                let normal = normal.map(|c| c / length.max(1e-30) * lift);
-                let lift: P3 = std::array::from_fn(|row| np_dot(normal, inverse[row]));
-                for position in &mut positions[face] {
-                    *position = std::array::from_fn(|i| position[i] + lift[i]);
-                }
-            }
-        }
-    }
 }
 
 /// The bounds in the world of the box around `positions`, which is `margin` larger on each side.
@@ -311,23 +301,6 @@ fn outcode(point: &P3) -> u8 {
 /// `matrix @ matrix` of numpy, by rows.
 fn np_times(a: &Frame, b: &Frame) -> Frame {
     std::array::from_fn(|row| std::array::from_fn(|column| (0..4).fold(0.0, |sum, k| sum + a[row][k] * b[k][column])))
-}
-
-/// `pairwise_sum` of numpy.
-fn pairwise_sum(terms: &[P3], axis: usize) -> f64 {
-    if terms.len() < 8 {
-        return terms.iter().fold(0.0, |sum, term| sum + term[axis]);
-    }
-    if terms.len() > 128 {
-        let half = terms.len() / 2;
-        let (first, second) = terms.split_at(half - half % 8);
-        return pairwise_sum(first, axis) + pairwise_sum(second, axis);
-    }
-    let blocks = terms.chunks_exact(8);
-    let rest = blocks.remainder();
-    let r: [f64; 8] = blocks.map(|block| std::array::from_fn(|i| block[i][axis])).reduce(|sum: [f64; 8], block: [f64; 8]| std::array::from_fn(|i| sum[i] + block[i])).expect("eight terms");
-    let sum = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
-    rest.iter().fold(sum, |sum, term| sum + term[axis])
 }
 
 impl Faces {
