@@ -22,6 +22,7 @@ save, as the panel of the add-on does when it asks for it, so it is compared too
 
 from __future__ import annotations
 
+import gc
 import json
 from pathlib import Path
 import sys
@@ -153,6 +154,7 @@ def build(job: dict) -> None:
 def read(job: dict) -> None:
     from ready_file_snapshot import Snapshot
 
+    gc.disable()  # as ready_file_snapshot.py: a snapshot is millions of small objects, and each full collection walks them all
     for source, target in job["files"].items():
         bpy.ops.wm.open_mainfile(filepath=source, load_ui=False)
         for obj in [obj for obj in bpy.data.objects if obj.get(NOTE) == "decal"]:
