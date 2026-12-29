@@ -73,15 +73,21 @@ pub(super) fn quaternion(axes: Mat3) -> Quat {
     }
 }
 
+/// The nearest `f32` to the angle. `f32::atan2` calls the C library of the system, and the last bit of
+/// its answer differs between them (glibc 2.35 and 2.43), so an export would depend on the PC.
+fn atan2(y: f32, x: f32) -> f32 {
+    f64::from(y).atan2(f64::from(x)) as f32
+}
+
 /// `mat3_normalized_to_eul`.
 pub(super) fn euler(axes: Mat3) -> [f32; 3] {
     let [x, y, z] = [axes.x_axis, axes.y_axis, axes.z_axis];
     let cos_y = x.x.hypot(x.y);
     if cos_y <= QUARTER_TURN_LIMIT {
-        return [(-z.y).atan2(y.y), (-x.z).atan2(cos_y), 0.0];
+        return [atan2(-z.y, y.y), atan2(-x.z, cos_y), 0.0];
     }
-    let first = [y.z.atan2(z.z), (-x.z).atan2(cos_y), x.y.atan2(x.x)];
-    let second = [(-y.z).atan2(-z.z), (-x.z).atan2(-cos_y), (-x.y).atan2(-x.x)];
+    let first = [atan2(y.z, z.z), atan2(-x.z, cos_y), atan2(x.y, x.x)];
+    let second = [atan2(-y.z, -z.z), atan2(-x.z, -cos_y), atan2(-x.y, -x.x)];
     let size = |angles: [f32; 3]| angles.into_iter().map(f32::abs).sum::<f32>();
     if size(first) > size(second) { second } else { first }
 }

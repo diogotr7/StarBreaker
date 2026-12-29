@@ -346,7 +346,7 @@ class FleetCompareTests(unittest.TestCase):
             blender.write_text(BLENDER.format(python=sys.executable, folder=folder))
             for program in (exporter, blender):
                 program.chmod(0o755)
-            command = [str(folder), "--commit", commit, "--ships", "A,B", "--parts", "own,paints,new", "--p4k", "x", "--blender", str(blender), "--free", "0"]
+            command = [str(folder), "--commit", commit, "--last-builder", commit, "--ships", "A,B", "--parts", "own,paints,new", "--p4k", "x", "--blender", str(blender), "--free", "0"]
             fleet_compare.main(command)
             for ship in ("A", "B"):
                 state = json.loads((folder / "ships" / ship / "state.json").read_text())
@@ -455,7 +455,7 @@ class FleetCompareTests(unittest.TestCase):
             commit = sources.git("rev-parse", "HEAD").decode().strip()
             (folder / "ships" / "B").mkdir(parents=True)  # the part 'own' wrote which paints the ship has
             (folder / "ships" / "B" / "state.json").write_text(json.dumps({"parts": {}, "compare": {}, "paints": {"paint_mtl": {"id": "palette/c", "named": []}}}))
-            command = [str(folder), "--commit", commit, "--approved", commit, "--ships", "A,B", "--paint-ships", str(folder / "paint-ships"), "--table"]
+            command = [str(folder), "--commit", commit, "--last-builder", commit, "--approved", commit, "--ships", "A,B", "--paint-ships", str(folder / "paint-ships"), "--table"]
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 fleet_compare.main(command)

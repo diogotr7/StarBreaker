@@ -53,7 +53,7 @@ import time
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from ready_file_check import Comparison, file_problems, read_snapshot, save_snapshot  # noqa: E402
-from fleet_compare_sources import accept, accepted, addon_folder, builder_commit, codes, made_from, still_counts, without_layout_ids, without_relief_numbers  # noqa: E402
+from fleet_compare_sources import LAST_BUILDER, accept, accepted, addon_folder, builder_commit, codes, made_from, still_counts, without_layout_ids, without_relief_numbers  # noqa: E402
 
 PARTS = ("own", "paints", "approved", "new")
 PAINT_PORT = "hardpoint_paint"
@@ -277,7 +277,7 @@ class Ship:
         """The add-on finishes the scene. Returns the saved snapshot of each state. A big ship has only one in memory at a time."""
         out = self.work / f"{label}-out"
         out.mkdir()
-        addon = source["commit"] if paints is not None else builder_commit(source["commit"])
+        addon = source["commit"] if paints is not None else builder_commit(source["commit"], self.args.last_builder)
         build = self.blender(f"build-{label}", {"do": "build", "addon": str(addon_folder(self.args.folder, addon)), "scene": str(scene),
                                                 "out": str(out), "finished": paints is not None, "paints": paints or {}, "every": self.args.every_paint,
                                                 "named": {name: self.state["paints"][name]["named"] for name in paints or {}}})
@@ -505,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("folder", type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--approved", help="the commit of the approved renders, for the part of that name")
+    parser.add_argument("--last-builder", default=LAST_BUILDER, help="the commit whose add-on makes the old way of a commit with no material builder")
     parser.add_argument("--ships", required=True, help="entity names, comma separated, or a file with one on each line")
     parser.add_argument("--parts", default=",".join(PARTS))
     parser.add_argument("--paint-ships", type=Path, help="a file with the only ships that do 'paints' and 'approved'; without it all do")
@@ -531,8 +532,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.accept:
         return not accept(args.folder, args.accept.resolve(), args.ships)
     args.same = accepted(args.folder)
-    args.commit_from = made_from(args.folder, args.commit)
-    args.approved_from = made_from(args.folder, args.approved) if args.approved else None
+    args.commit_from = made_from(args.folder, args.commit, args.last_builder)
+    args.approved_from = made_from(args.folder, args.approved, args.last_builder) if args.approved else None
     if args.compare:
         for name in args.ships:
             Ship(args, name).compare_saved()

@@ -51,9 +51,9 @@ def addon_folder(folder: Path, commit: str) -> Path:
     return target
 
 
-def builder_commit(commit: str) -> str:
-    """The commit whose add-on makes the old way of ``commit``."""
-    return commit if git("ls-tree", commit, ADDON + BUILDER) else git("rev-parse", f"{LAST_BUILDER}^{{commit}}").decode().strip()
+def builder_commit(commit: str, last: str = LAST_BUILDER) -> str:
+    """The commit whose add-on makes the old way of ``commit``: ``last`` when it has no builder of its own."""
+    return commit if git("ls-tree", commit, ADDON + BUILDER) else git("rev-parse", f"{last}^{{commit}}").decode().strip()
 
 
 def build_modules(addon: Path) -> set[str]:
@@ -93,10 +93,10 @@ def source_groups(tree: str, modules: set[str]) -> dict[str, dict[str, str]]:
     return groups
 
 
-def made_from(folder: Path, commit: str) -> dict[str, str]:
+def made_from(folder: Path, commit: str, last_builder: str = LAST_BUILDER) -> dict[str, str]:
     """The commit and a digest of each group of its files. ``<folder>/sources/<sha>.json`` gets the files."""
     commit = git("rev-parse", commit).decode().strip()
-    builder = builder_commit(commit)
+    builder = builder_commit(commit, last_builder)
     modules = build_modules(addon_folder(folder, builder) / "starbreaker_addon")
     groups = {"addon": source_groups(git("ls-tree", "-r", builder).decode(), modules)["addon"],
               "exporter": source_groups(git("ls-tree", "-r", commit).decode(), set())["exporter"]}
