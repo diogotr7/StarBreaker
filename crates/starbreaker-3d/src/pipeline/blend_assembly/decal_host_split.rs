@@ -59,12 +59,20 @@ use super::decal_host::{face_roles, face_values, plane_barycentric, SlotRole};
 use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, Run};
 use super::decal_host_part::{FacePart, FlatFace, Way};
 use super::decal_host_polygon::{
-    add, blend_vertex, dot, face_diameter, length, newell_normal, scale, sub, triangulate, Vec3,
+    add, blend_vertex, dot, face_diameter, face_size, length, newell_normal, scale, sub, triangulate, Vec3,
 };
 use super::decal_paint::is_light;
 use super::nearest_triangle::TriangleTree;
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
+
+/// The part of the border cut that a triangle belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CutPart {
+    pub id: u32,
+    /// The size of the face that it was cut from; 0 when that face was not cut (`SOURCE_SIZE_LAYER`).
+    pub source_size: f32,
+}
 
 /// Cut the POM decal faces of `mesh` along the host borders under them and
 /// write the triangles back; return the part of each triangle, or `None` when
@@ -74,7 +82,7 @@ pub(crate) fn split_decal_faces_at_host_borders(
     mesh: &mut Mesh,
     materials: &Option<MtlFile>,
     node_objects: bool,
-) -> Option<Vec<u32>> {
+) -> Option<Vec<CutPart>> {
     let roles = face_roles(mesh, materials);
     let with_role = |role| (0..roles.len()).filter(|&face| roles[face] == role).collect::<Vec<_>>();
     // The surfaces whose borders cut: the hosts, and the lights that blend.
@@ -446,8 +454,8 @@ fn adjacent(poly: &[u32], a: u32, b: u32) -> bool {
 
 /// Write the polygon faces back as triangles: the parts of each original face in
 /// its place, an unchanged triangle as it was; the submesh ranges follow.
-/// Returns the polygon (index in `faces`) each triangle was written from.
-fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec<u32> {
+/// Returns the part of each triangle; its ID is the index in `faces` of the polygon it was written from.
+fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec<CutPart> {
     let count = mesh.indices.len() / 3;
     let mut children = vec![Vec::new(); count];
     for (face, &origin) in parent.iter().enumerate().skip(count) {
@@ -458,6 +466,8 @@ fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec
     let mut start = Vec::with_capacity(count + 1);
     for face in 0..count {
         start.push(indices.len() as u32 / 3);
+        let source = [0, 1, 2].map(|k| mesh.positions[mesh.indices[face * 3 + k] as usize].map(f64::from));
+        let source_size = if children[face].is_empty() { 0.0 } else { face_size(&source) as f32 };
         for part in std::iter::once(face).chain(children[face].iter().copied()) {
             let poly = &faces[part];
             if part < count && poly[..] == mesh.indices[part * 3..part * 3 + 3] {
@@ -465,7 +475,7 @@ fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec
             } else {
                 indices.extend(triangulate(poly, &mesh.positions).into_iter().flatten());
             }
-            parts.resize(indices.len() / 3, part as u32);
+            parts.resize(indices.len() / 3, CutPart { id: part as u32, source_size });
         }
     }
     start.push(indices.len() as u32 / 3);

@@ -1,7 +1,7 @@
 //! Random-read benchmarks. Auto-discovers Data.p4k via starbreaker-common;
 //! respects SC_DATA_P4K override. Skips silently if no archive can be found.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use starbreaker_common::discover::find_p4k;
 use starbreaker_p4k::MappedP4k;
 use std::hint::black_box;
@@ -60,6 +60,20 @@ fn bench_read(c: &mut Criterion) {
             black_box(p4k.read(black_box(&entry)).expect("read"));
         });
     });
+
+    // The largest Zstd entry up to 512 MiB: decode speed, not lookup.
+    let large = p4k
+        .entries()
+        .iter()
+        .filter(|e| e.compression_method == 100 && e.uncompressed_size <= 512 * 1024 * 1024)
+        .max_by_key(|e| e.uncompressed_size);
+    if let Some(entry) = large {
+        group.sample_size(10);
+        group.throughput(Throughput::Bytes(entry.uncompressed_size));
+        group.bench_function("read_large_entry", |b| {
+            b.iter(|| black_box(p4k.read(black_box(entry)).expect("read")));
+        });
+    }
     group.finish();
 }
 

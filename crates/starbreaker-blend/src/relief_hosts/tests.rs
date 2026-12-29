@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::{Answer, HostLayer, Material, Mesh, Object, Scene, Slot, Variant, find_foreign_hosts, srgb};
+use super::{Answer, HostLayer, Material, Mesh, Object, SOURCE_SIZE_LAYER, Scene, Slot, Variant, find_foreign_hosts, srgb};
 use crate::blender_bmesh::{Layer, MeshArrays};
 use crate::blender_matrix::IDENTITY;
 
@@ -147,4 +147,23 @@ fn an_added_slot_with_faces_that_stay_is_not_free() {
     let drawn: Vec<Slot> = slots.iter().map(|&slot| ship.slots[slot as usize]).collect();
     assert_eq!(drawn, [Slot::Material(1), own(1), own(2)]);
     assert_eq!(ship.added_slots, [2, 3]);
+}
+
+/// WOR-4195: the border of a lamp cuts the relief round it into parts smaller than the distance to
+/// the hull of another object. They keep the host of the face they were cut from.
+#[test]
+fn a_cut_part_reaches_as_far_as_the_face_it_was_cut_from() {
+    let host = |source_size: Option<f32>| {
+        let mut part = Arc::unwrap_or_clone(square(0.0));
+        part.arrays.positions.iter_mut().for_each(|[x, y, z]| (*x, *y, *z) = (0.4 + 0.1 * *x, 0.4 + 0.1 * *y, 0.5));
+        if let Some(size) = source_size {
+            part.arrays.corner_layers.push(Layer::Float(vec![size; 4]));
+            part.corner_names.push(SOURCE_SIZE_LAYER.to_string());
+        }
+        host_of(&answer(&[object(Arc::new(part), 0), object(square(0.0), 1)], &[]))
+    };
+    assert_eq!(host(Some(1.0)), Some(1), "cut from a face of 1 m, 0.5 m over the hull");
+    assert_eq!(host(Some(0.3)), None, "cut from a face of 0.3 m");
+    assert_eq!(host(Some(0.0)), None, "not cut");
+    assert_eq!(host(None), None, "a mesh with no cut");
 }

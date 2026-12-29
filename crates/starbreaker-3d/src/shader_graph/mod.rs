@@ -28,7 +28,8 @@
 //!
 //! Parts: `select` (the shader cache: which compiled shader a material
 //! selects, what its inputs are from the vertex shaders, and the parameter
-//! defaults), `passes` (selected techniques, per-module vertex bindings and
+//! defaults), `drawn` (the target channels that a surface value reads),
+//! `passes` (selected techniques, per-module vertex bindings and
 //! composition of alpha and colour), `values` (the values of a
 //! material), `textures` (which image each texture reads), `record` (the
 //! values in the sidecar, the index, the report), `hair_lobes` (the two-lobe cut of the
@@ -42,6 +43,7 @@ mod glass_video;
 pub(crate) mod select;
 pub(crate) mod textures;
 pub(crate) mod values;
+mod drawn;
 mod hair_lobes;
 mod passes;
 pub(crate) mod pass_opacity;
@@ -76,11 +78,15 @@ mod illum_transparent_tests;
 #[cfg(test)]
 mod passes_fixture;
 #[cfg(test)]
+mod drawn_tests;
+#[cfg(test)]
 mod source1_alpha_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
 mod stencil_tests;
+#[cfg(test)]
+mod unproven_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -101,9 +107,9 @@ use starbreaker_shadergraph::tidy::hair::{self, HairCut};
 use starbreaker_shadergraph::tidy::lit::{self, LitCut};
 use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
-use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant, specialize};
+use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant};
 use starbreaker_shadergraph::vertex::Assumption;
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate, translate_lit};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate_pixel, unproven};
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
@@ -180,7 +186,7 @@ struct EngineTexture {
 }
 
 /// The output files of an export, shared by the worker threads.
-type Files<'a> = Mutex<&'a mut OutputFiles>;
+type Files<'a, 'b> = Mutex<&'a mut OutputFiles<'b>>;
 
 /// The part of the state of one export that the worker threads share.
 struct Shared {
@@ -352,12 +358,19 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
         if let (Some((rule, mesh)), Some(blend)) = (lit, blend) {
             let light = LightRule { sources: rule.light.clone() };
-            let mut t = translate_lit(&module, &light).map_err(|e| e.to_string())?;
+            let mut t = translate_pixel(&module, Some(&light)).map_err(|e| e.to_string())?;
             let first = target(&t, 0)?.to_vec();
             let colour = [first[0], first[1], first[2]];
+            // The cut picks the roles by what the lighting reads, and leaves
+            // the light out: both could hide a loop that is not proven.
+            if let Some(refused) = unproven::refusal(&t.graph, &cut::cone(&t.graph, &t.witness, &colour)) {
+                return Err(refused.to_string());
+            }
             let opacity = forward_opacity(&t, blend)?;
             let mask = cut::lit_mask(&t.graph, &light);
-            if opacity.iter().chain([&t.discard]).any(|&n| mask[n as usize]) {
+            // An opacity that the blend does not use is not drawn (`drawn`).
+            let asked: &[NodeId] = if drawn::blends_by_opacity(blend) { &opacity } else { &[] };
+            if asked.iter().chain([&t.discard]).any(|&n| mask[n as usize]) {
                 return Err("the opacity or the discard of a lit forward pass reads light".into());
             }
             let witness = std::mem::take(&mut t.witness);
@@ -376,7 +389,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
             roots.push(t.discard);
             return Ok(Translated { graph: t.graph, roots, lit, hair });
         }
-        let mut t = translate(&module).map_err(|e| e.to_string())?;
+        let mut t = translate_pixel(&module, None).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         if let Some(blend) = blend {
             let roots = forward_roots(&mut t, blend)?;
@@ -547,6 +560,15 @@ impl Shared {
         values
     }
 
+    /// True if the game blends the G-buffer pass `compiled` of `sub` onto the
+    /// surface below. The blend comes from a runtime flag of the object, or
+    /// from a generation flag of the material (`decal_flag`).
+    fn decal_blend(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial, compiled: &select::Compiled) -> bool {
+        let t = &self.tables[table];
+        t.alpha_blend_flag.as_deref().is_some_and(|flag| source.has_runtime_flag(compiled, flag))
+            || t.decal_flag.as_ref().is_some_and(|flag| self.flags(source, table, sub).contains(flag))
+    }
+
     /// The variant of `sub`, and the binding of its pixel inputs
     /// ([`Shared::material_mesh`]).
     fn specialized(
@@ -560,9 +582,9 @@ impl Shared {
         texture_sizes: BTreeMap<String, (u32, u32)>,
         texture_averages: BTreeMap<String, Option<f32>>,
     ) -> Result<(Variant, MeshBinding), String> {
-        let translated = prepared.translated.as_ref().as_ref().map_err(|e| {
-            missing_data::runtime_loop(e, &self.tables[table].runtime_values).unwrap_or_else(|| e.clone())
-        })?;
+        let runtime_loop =
+            |e: String| missing_data::runtime_loop(&e, &self.tables[table].runtime_values).unwrap_or(e);
+        let translated = prepared.translated.as_ref().as_ref().map_err(|e| runtime_loop(e.clone()))?;
         let mut values = self.values(source, table, sub, has_palette);
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
@@ -575,13 +597,22 @@ impl Shared {
         }
         values.mesh = mesh;
         let binding = TableBinding::new(&self.tables[table], &values);
+        // An input that only a channel reads that is not drawn does not refuse.
+        let pass = match prepared.selected.blend {
+            Some(blend) => drawn::Pass::Forward(blend),
+            None if self.decal_blend(source, table, sub, &prepared.selected.colour) => {
+                drawn::Pass::Decal { relief: relief_decal::is_relief_multiply(sub) }
+            }
+            None => drawn::Pass::GBuffer,
+        };
+        let drawn = drawn::Drawn::new(translated, pass, &binding)?;
         // A value of each triangle that the graph still reads (WOR-1122).
         let prefix = &self.tables[table].stage_input_prefix;
         let mut triangle: BTreeSet<String> = prepared.pixel.per_triangle.as_ref().clone();
         if let Some(alpha) = &prepared.alpha {
             triangle.extend(alpha.per_triangle.iter().map(|leaf| passes::alpha_leaf(prefix, leaf)));
         }
-        if let Some(leaf) = per_triangle::reads(&translated.graph, &translated.roots, &binding, &triangle) {
+        if let Some(leaf) = per_triangle::reads(&translated.graph, &drawn.roots, &binding, &triangle) {
             return Err(per_triangle::reason(&leaf));
         }
         // A value that a vertex shader reads from a texture that the engine
@@ -589,7 +620,7 @@ impl Shared {
         let alpha_textures = prepared.alpha.as_ref().map(|alpha| alpha.vertex_textures.as_ref());
         if let Some(reason) = per_triangle::vertex_texture_refusal(
             &translated.graph,
-            &translated.roots,
+            &drawn.roots,
             &binding,
             &prepared.pixel.vertex_textures,
             alpha_textures,
@@ -600,10 +631,10 @@ impl Shared {
         // A value that the engine sets at run time (`Table::runtime_values`).
         let runtime = &self.tables[table].runtime_values;
         let runtime_leaves: BTreeSet<String> = runtime.keys().cloned().collect();
-        if let Some(leaf) = per_triangle::reads(&translated.graph, &translated.roots, &binding, &runtime_leaves) {
+        if let Some(leaf) = per_triangle::reads(&translated.graph, &drawn.roots, &binding, &runtime_leaves) {
             return Err(format!("{}{leaf} ({})", missing_data::RUNTIME_VALUE, runtime[&leaf]));
         }
-        let variant = specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())?;
+        let variant = drawn.variant(&translated.graph, &binding).map_err(|e| runtime_loop(e.to_string()))?;
         // The exporter writes the mesh steps only for a material that the
         // table's rule names (`Table::mesh_steps`): any other graph that
         // reads them would read nothing.
@@ -1046,6 +1077,7 @@ impl Shared {
         let made = translated.as_ref().as_ref().ok();
         let (cut, lobes) = (made.and_then(|t| t.lit.clone()), made.and_then(|t| t.hair.clone()));
         let flags = self.flags(source, table, sub);
+        let decal_blend = self.decal_blend(source, table, sub, compiled);
         let table = &self.tables[table];
         // Part of the graph's key: a relief decal and another decal can have
         // the same variant, and only the relief decal's graph has this alpha.
@@ -1069,10 +1101,6 @@ impl Shared {
                 let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
                 // A decal that the game blends onto the surface below writes no
                 // lighting model: it is lit as the surface of lighting model 0.
-                // The blend comes from a runtime flag of the object, or from a
-                // generation flag of the material (`decal_flag`).
-                let decal_blend = table.alpha_blend_flag.as_deref().is_some_and(|flag| source.has_runtime_flag(compiled, flag))
-                    || table.decal_flag.as_ref().is_some_and(|flag| flags.contains(flag));
                 let lighting_type = if decal_blend {
                     *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
                 } else {

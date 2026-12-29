@@ -105,9 +105,11 @@ fn each_cut_decal_part_is_written_as_one_polygon_with_no_needle() {
     let mtl = materials(3, DECAL);
     let mut mesh = short_edge_scene();
     let parts = split_decal_faces_at_host_borders(&mut mesh, &mtl, false).expect("the decal is cut");
-    let decal_parts = faces_of(&mesh, DECAL).into_iter().map(|f| parts[f]).collect::<BTreeSet<_>>();
+    let decal_parts = faces_of(&mesh, DECAL).into_iter().map(|f| parts[f].id).collect::<BTreeSet<_>>();
     let bytes = mesh_parts_to_blend("decal", &mesh, &mtl, None, None, &[], &[], Some(&parts)).unwrap();
     let out = written(&bytes, "decal");
+    // Each part has a host, so none looks for one farther out (WOR-4195).
+    assert!(!super::super::mesh_steps::has_attributes(&bytes, &[starbreaker_blend::relief_hosts::SOURCE_SIZE_LAYER]));
 
     // The decal faces moved to split slots (3 and up): one per cut part.
     let decal_faces = (0..out.material.len()).filter(|&f| out.material[f] >= 3).collect::<Vec<_>>();

@@ -6,6 +6,8 @@ lifts the decal relief visibly off the surface, so the ship importer's template
 clones (WOR-2308), the CharacterBuilder's linked items (`link_item`,
 WOR-2310) and its fresh build (`scene_import`, WOR-2317) all limit it with `limit_template_decal_offset`: to 0.5 % of the
 object's smallest dimension, never above `DECAL_OFFSET_TEMPLATE_CAP`.
+
+The exporter gives each object of a character the same limit (`decal_lift.rs`, WOR-4073): change both together.
 """
 
 from __future__ import annotations

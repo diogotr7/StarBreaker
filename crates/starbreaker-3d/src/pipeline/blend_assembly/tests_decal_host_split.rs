@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::decal_host::plan_split;
-use super::decal_host_polygon::triangulate;
+use super::decal_host_polygon::{face_size, triangulate};
 use super::decal_host_split::{cut_decal_faces, split_decal_faces_at_host_borders};
 use super::*;
 use crate::types::{Mesh, SubMesh};
@@ -239,9 +239,13 @@ fn decal_area(mesh: &Mesh) -> f64 {
 fn a_face_across_a_host_border_is_cut_along_it() {
     let mtl = materials(3, DECAL);
     let mut mesh = first_scene(false);
+    let size = face_size(&triangle(&mesh, faces_of(&mesh, DECAL)[0]).map(|v| point(&mesh, v))) as f32; // of both faces
     let parts = split_decal_faces_at_host_borders(&mut mesh, &mtl, false);
     let parts = parts.expect("the face is cut");
     assert_eq!(parts.len(), mesh.indices.len() / 3, "one part per triangle");
+    // The size of the face before the cut, on the parts of the cut faces only (WOR-4195).
+    let decal = faces_of(&mesh, DECAL);
+    assert!((0..parts.len()).all(|face| parts[face].source_size == if decal.contains(&face) { size } else { 0.0 }), "{parts:?}");
     for face in faces_of(&mesh, DECAL) {
         let xs = triangle(&mesh, face).map(|v| point(&mesh, v)[0]);
         let left = xs.iter().all(|&x| x <= 2.0 + 1e-4);

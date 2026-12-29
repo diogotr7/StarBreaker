@@ -1188,6 +1188,12 @@ pub(crate) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
     png
 }
 
+/// Whether `png` has the chunk of [`tag_png_color_encoding`]. A plain image has
+/// it; the image of a normal map does not ([`load_normal_texture`]).
+pub(crate) fn has_png_color_encoding(png: &[u8]) -> bool {
+    matches!(png.get(PNG_IHDR_END + 4..PNG_IHDR_END + 8), Some(b"sRGB" | b"gAMA"))
+}
+
 pub(crate) fn load_diffuse_texture(
     p4k: &MappedP4k,
     tif_path: &str,

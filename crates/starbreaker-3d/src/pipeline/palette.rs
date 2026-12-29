@@ -17,6 +17,7 @@ use starbreaker_datacore::query::value::Value;
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
+use crate::character::catalogue::localized;
 use crate::mtl;
 
 use super::{datacore_path_to_p4k, decode_png, load_diffuse_texture};
@@ -500,8 +501,7 @@ pub(crate) fn build_paint_display_name_map(
         let Some(display_name) = loc_compiled
             .as_ref()
             .and_then(|compiled| db.query_single::<Value>(compiled, record).ok().flatten())
-            .and_then(|value| localization_key_from_value(&value))
-            .and_then(|key| localization.get(&key).cloned())
+            .and_then(|value| paint_display_name(&value, localization))
         else {
             continue;
         };
@@ -523,15 +523,13 @@ pub(crate) fn build_paint_display_name_map(
     display_names
 }
 
-fn localization_key_from_value(value: &Value) -> Option<String> {
-    let key = match value {
-        Value::String(text) | Value::Locale(text) => text.to_string(),
-        _ => return None,
-    };
-    if key.is_empty() || key == "@LOC_UNINITIALIZED" || key == "@LOC_EMPTY" {
-        return None;
+/// The English name of a paint item from its `Localization.Name` value, by
+/// the rule of every item name ([`localized`]): a placeholder is no name.
+fn paint_display_name(value: &Value, localization: &HashMap<String, String>) -> Option<String> {
+    match value {
+        Value::String(key) | Value::Locale(key) => localized(key, localization),
+        _ => None,
     }
-    Some(key.strip_prefix('@').unwrap_or(&key).to_lowercase())
 }
 
 pub(crate) fn populate_palette_display_name(
@@ -810,6 +808,19 @@ mod tests {
         for name in ["Objects/test/body.mtl", "Data/Objects/test/body.mtl", "data\\Objects\\test\\body.mtl"] {
             assert_eq!(resolve_mtl_p4k_path(name, geometry), "Data\\Objects\\test\\body.mtl");
         }
+    }
+
+    #[test]
+    fn a_placeholder_text_is_no_paint_name() {
+        // The Vanguard turret's paint items all name `@LOC_PLACEHOLDER` (WOR-3899).
+        let localization = parse_localization(
+            b"LOC_PLACEHOLDER=<= PLACEHOLDER =>\nitem_Name_stand_in=PLACEHOLDER\nitem_Name_named=Vanguard Fortuna Livery\n",
+        );
+        let name = |key| paint_display_name(&Value::Locale(key), &localization);
+        assert_eq!(name("@LOC_PLACEHOLDER"), None);
+        assert_eq!(name("@item_Name_stand_in"), None);
+        assert_eq!(name("@LOC_EMPTY"), None);
+        assert_eq!(name("@item_Name_named").as_deref(), Some("Vanguard Fortuna Livery"));
     }
 
     fn object(

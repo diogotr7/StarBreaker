@@ -127,7 +127,7 @@ pub fn ensure_clip_assets(
         })?;
         let shared = shared_clip(clip, bone_names.as_ref().expect("loaded above"));
         let bytes = serde_json::to_vec(&clip_asset_json(entry, &shared)).expect("serialize clip asset");
-        write_atomic(&path, &bytes).map_err(io)?;
+        write_atomic(root, &relative, &bytes).map_err(io)?;
         report.written.push(relative);
     }
     Ok((paths, report))

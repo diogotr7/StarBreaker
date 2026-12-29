@@ -72,7 +72,9 @@ An optional `additions` array attaches an item to a hull port that the entity's
 loadout does not name. Each entry supplies `port` (the hull node name), `class`
 (a short DataCore class name, not the entity itself) and `evidence` (why the item belongs there). An
 addition is inferred, not game data: a port that the loadout fills keeps the
-loadout's item. A built-in addition that would close a loop with these entries is
+loadout's item. With `"replace": true` the entry takes that port instead: the
+loadout's item goes, with everything on it, and the new item brings its own default
+loadout. No built-in entry does this. A built-in addition that would close a loop with these entries is
 left out with a warning. Keep the JSON with the export command to reproduce the package.
 
 ### Skybox world
@@ -628,12 +630,19 @@ longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
 WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 
+An object of a character (body, clothes, items) gets at most 0.5 % of the thinnest side of its mesh, times the
+scale of the object, and at most 0.5 mm (WOR-4073). The add-on puts the same limit on each item that it links, so
+an outfit change gives the lift of a fresh export. The mesh file itself keeps 5 mm. (`decal_lift.rs`)
+
 **Other paints** (WOR-4027, additive): the group has the decals of the ship's own paint. Where another paint has other
 decals on the mesh, or gives them another weight, the mesh has one more group for each different set,
 `starbreaker_decal_offset_<n>`, `n` from 1. An object that is the same in the paint does not have the group.
 `starbreaker_paint_lifts` in the [paint table](#paint-table) says which group each paint uses. An object with a decal only in
-another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object leaves the
-modifier as in the own paint. (`paint_lifts.rs`)
+another paint has the modifier too, off in the viewport and in the render. A paint with no decal on the object turns the
+modifier off, as in an export with that paint. (`paint_lifts.rs`)
+
+A face goes up when its own slot is a decal. The slot counts, not its name: a `.mtl` can have more than one slot with
+the same name (WOR-4135).
 
 ### Engine glow on the package root of `scene.blend`
 
@@ -826,7 +835,7 @@ match and back makes the collections again. The blockers of the other paints are
 
 What each mesh object has besides its materials (WOR-4029):
 
-- **`StarBreaker NoDraw Faces`**, first in the modifier stack: it deletes the faces of the slots whose material the
+- **`StarBreaker NoDraw Faces`**, first in the modifier stack (after `StarBreaker Zones` of a character): it deletes the faces of the slots whose material the
   game does not draw. **`StarBreaker Glass Panes`**, next in the stack: it moves the faces of each `GlassPBR` slot with
   `alpha_config.cull_back` 0.5 mm along their normals. An object has one only when a face of its mesh has such a slot.
 - **Their node groups** have the name of the modifier and the slots (`StarBreaker Glass Panes 0,3`). Objects with the
@@ -1293,7 +1302,8 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   material path, the ordered authored slots, hidden-face policy, and
   decal and host-cut inputs, with the palette decal textures of the ship where
   the split reads them (WOR-3692), and with the lift rules of the other paints where one
-  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A library for an interior placement also has
+  needs a `starbreaker_decal_offset_<n>` group (WOR-4052). A decal slot that shares its name
+  with another slot also changes the ID, because the lift goes by slot number (WOR-4135). A library for an interior placement also has
   its own identity because its mesh is written in a different space.
   Consume the exact `mesh_asset` in the scene manifest. CHF character
   outfit paths follow the separate character catalogue contract. Run a
@@ -1342,7 +1352,13 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   end. The decal material builds its tangent frame (decal normal map, POM UV
   frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
   UVs can have zero area, where MikkTSpace is undefined.
-- **`starbreaker_decal_host_cut`** (mesh ID property, int 18): written on every
+- **`starbreaker_decal_source_size`** (corner layer, FLOAT, WOR-4195): written when
+  the border cut cut a face of the mesh and a part of it has no host in the mesh. Each
+  corner of such a part holds the size of the face it was cut from (the largest distance
+  of a corner from the first one, in metres), every other corner 0. The search for a host in another object reaches that
+  far, so a small part finds the hull that the whole face lies over. The add-on does
+  not read it.
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 19): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles; value 2 an older binding, where no Illum surface was a
@@ -1367,10 +1383,12 @@ mesh is needed for it (`pipeline/blend_assembly/decal_host.rs`).
   value 15 one where such a light was not moved over the relief above it (WOR-3768);
   value 16 one where an opaque light was not lifted with a mark under it that draws its
   own surface, and such a mark counted as relief (WOR-3831); value 17 one that compared
-  the stored places of a marking and the relief, not the drawn ones (WOR-3874).
+  the stored places of a marking and the relief, not the drawn ones (WOR-3874); value 18 one
+  that gave relief beside a light a copy of it, when the light was the only host near, and had no
+  `starbreaker_decal_source_size` (WOR-4195).
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 18, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
+  not 19, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 
@@ -2199,7 +2217,8 @@ has no `paints.json`.
 - `subgeometry_tag`: the tag of the entry, in either list.
 - `palette_id`: `palette/` and the tag in lower case, without `Paint_`. It is in
   `palettes.json` when the entry or, failing that, the ship has a palette.
-- `display_name`: the localized name of the paint item, or `null`.
+- `display_name`: the localized name of the paint item, or `null` when it has none
+  (no text, a reserved `@LOC_*` key or the game's placeholder text).
 - `equipped` (additive): `true` in the row of the paint that `scene.json` and `scene.blend` show. No row has
   it when the ship wears its own look.
 - `exterior_material_sidecar`: the material file of the hull. `null` when the hull keeps
@@ -2718,7 +2737,10 @@ an older export or of one without the shader graph option has the same time
 as its `.mtl` but no records, and its materials import as missing data
 (WOR-2489). Only meshes, textures and shader graph files
 (`ExportedFileKind::may_keep_existing_copy`) keep an existing copy that has
-the time of its source.
+the time of its source. A plain slot and a normal slot that name one normal map
+ask for one file name but get different images. If the existing file is the image
+of the other slot, the export keeps it and writes its own as `<name>-<hash>.png`,
+the name that the second image gets in a full export.
 
 ### Pixel input bindings
 
@@ -3894,7 +3916,7 @@ say when the exporter could not read the texture or the faces of one. So the add
   (DataCore path); `geometry`: the package geometry path.
 - `covered_zones`: the zone hashes of this piece that other worn items cover
   (`character::clothing::hidden_zones`, the engine's layer rule), sorted. The
-  add-on hides the faces whose `starbreaker_zone` is in the list.
+  `scene.blend` hides the faces whose `starbreaker_zone` is in the list, and the add-on does so after a change.
 - `head_tags` (`pieces[]` and `rigid[]`): the tags the item publishes to the head items
   (`character::clothing::Clothing::head_tags`): for head wear
   (`SCItemClothingParams.Type` = `ClothingTypeHeadWear`) its `HairTag`
@@ -3924,7 +3946,7 @@ keeps the parent's mesh; with none, the parent's mesh
 for each child mesh too (`character::items::head_item_variants`: same port
 and record; own `.skin`, wrapped like the base), so a swap of head
 wear needs no new `scene.blend`. Each head item mesh that is not the one drawn
-is in `covered_objects`; the add-on hides it and shows it again when a later
+is in `covered_objects`; `scene.blend` hides it, and the add-on shows it again when a later
 outfit draws it. Brows and lashes have no tagged children and never change. A
 package made before this rule has no variant objects: under a hat its hair is
 hidden, not swapped. The GLB form writes only the drawn mesh.
@@ -4016,6 +4038,15 @@ degrees, as for a ship port offset). In `scene.blend` the writer parents the
 child's anchor to that bone of the package armature (`PARBONE`, with
 `parentinv` taking it from the bone's tail back to its head), when no node of
 that name exists. So the item follows the pose with no add-on step.
+
+What the outfit covers is hidden in `scene.blend` (WOR-4388), so a file that is opened with no add-on shows no skin
+through the clothes. The file has the state that the add-on makes after a change:
+
+- Each mesh object of an item with `covered_zones` has the modifier `StarBreaker Zones`, first in the stack. The meshes of
+  an item share the node group `StarBreaker Zones of <object>`. The add-on makes a group of its own at a change.
+- The mesh objects and the anchor of each name in `covered_objects`, and of each object that only options of an `item` slot
+  of `choices` that are not `current` have, are hidden in the render (`hide_render`) and in the view layer (`hide_get()`). They have
+  `starbreaker_hidden_by_outfit` = true: the add-on shows only objects with this mark again.
 
 Hiding the zones in Blender: one Geometry Nodes modifier on each piece deletes
 the faces of a boolean face attribute that the add-on sets from

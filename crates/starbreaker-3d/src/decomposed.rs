@@ -69,6 +69,8 @@ pub(crate) struct DecomposedInput {
 /// A manifest must name the second one: the game's own paths differ in case,
 /// and a case-sensitive file system does not find a file by another case.
 pub type ExistingAssetPaths = HashMap<String, String>;
+/// Reads a file of an [`ExistingAssetPaths`] table by its path.
+pub(crate) type ExistingAssetLoader<'a> = &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync);
 
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
 
@@ -1210,6 +1212,7 @@ pub(crate) fn write_decomposed_export(
     progress: Option<&Progress>,
     existing_asset_paths: Option<&ExistingAssetPaths>,
     existing_interior_assets: Option<&ExistingInteriorAssetMap>,
+    existing_asset_loader: Option<ExistingAssetLoader<'_>>,
     png_cache: PngCache,
     roughness_cache: RoughnessCache,
     mtl_cache: MtlCache,
@@ -1230,6 +1233,7 @@ pub(crate) fn write_decomposed_export(
     } else {
         opts.stream_output_root.clone()
     });
+    files.existing_asset_loader = existing_asset_loader;
     let world = opts.world_socpak.as_deref()
         .map(|path| crate::skybox::export_world(p4k, path, &mut files))
         .transpose()?;
@@ -4408,9 +4412,12 @@ fn export_texture_asset(
 
     let requested_path =
         texture_relative_path(p4k, source_path, flavor, texture_mip, TextureContainer::Png);
-    if let Some(existing) = existing_asset(existing_asset_paths, &requested_path) {
+    let on_disk = existing_asset(existing_asset_paths, &requested_path);
+    if let Some(existing) = &on_disk
+        && existing_image_fits(files, p4k, source_path, flavor, existing)
+    {
         texture_cache.insert(cache_key, existing.clone());
-        return Some(existing);
+        return Some(existing.clone());
     }
 
     let bytes = match flavor {
@@ -4440,9 +4447,38 @@ fn export_texture_asset(
         ),
     }?;
 
-    let stored_path = insert_binary_file(files, requested_path, bytes);
+    let stored_path = match on_disk {
+        // The other image of this source has the name, and another package can
+        // bind it: this one gets the name that a full export gives the second.
+        Some(other) => {
+            let path = hashed_variant_path(&other, &bytes);
+            existing_asset(existing_asset_paths, &path).unwrap_or_else(|| insert_binary_file(files, path, bytes))
+        }
+        None => insert_binary_file(files, requested_path, bytes),
+    };
     texture_cache.insert(cache_key, stored_path.clone());
     Some(stored_path)
+}
+
+/// Whether the file `existing` of an earlier export is the image that a slot of
+/// `flavor` gets from `source_path`. A plain slot and a normal slot share a file
+/// name, and their images differ when the source is a normal map: only the
+/// plain one has a color tag. A file that cannot be read does not fit. An export
+/// with no loader for its existing files matches them by name only.
+fn existing_image_fits(
+    files: &OutputFiles,
+    p4k: &MappedP4k,
+    source_path: &str,
+    flavor: TextureFlavor,
+    existing: &str,
+) -> bool {
+    let Some(load) = files.existing_asset_loader else { return true };
+    if flavor == TextureFlavor::Roughness || !crate::pipeline::is_normal_map(p4k, source_path) {
+        return true;
+    }
+    load(existing).is_some_and(|png| {
+        crate::pipeline::has_png_color_encoding(&png) == (flavor == TextureFlavor::Generic)
+    })
 }
 
 fn load_texture_dds(
@@ -5181,7 +5217,7 @@ pub(crate) enum StoredBytes {
     Streamed { len: u64 },
 }
 
-pub(crate) struct OutputFiles {
+pub(crate) struct OutputFiles<'a> {
     files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
     /// Canonical .mtl source for each written or reused material sidecar.
@@ -5192,9 +5228,11 @@ pub(crate) struct OutputFiles {
     /// memory. This is what keeps a capital-ship export from holding its whole
     /// ~3 GB payload resident until the final CLI write loop.
     stream_root: Option<std::path::PathBuf>,
+    /// Reads the files of an earlier export that this one can reuse.
+    existing_asset_loader: Option<ExistingAssetLoader<'a>>,
 }
 
-impl OutputFiles {
+impl OutputFiles<'_> {
     pub(crate) fn new() -> Self {
         Self::with_stream_root(None)
     }
@@ -5205,6 +5243,7 @@ impl OutputFiles {
             material_sidecar_sources: HashMap::new(),
             material_sidecar_reuse_hits: 0,
             stream_root,
+            existing_asset_loader: None,
         }
     }
     pub(crate) fn contains_key(&self, key: &str) -> bool {
@@ -6040,7 +6079,8 @@ pub(crate) fn prewarm_decomposed_textures(
     } = collect_prewarm_requests(p4k, assets, texture_mip, &mut mtl_cache);
     // Honour `--skip-existing-assets`: the writer short-circuits on
     // `existing_asset_paths` BEFORE consulting the cache, so decoding those
-    // textures here would be paid in full and never consulted.
+    // textures here would be paid in full and never consulted. The few that
+    // `existing_image_fits` refuses are decoded by the writer.
     let jobs: Vec<(String, TextureFlavor, u32)> = requests
         .into_iter()
         .filter(|(path, flavor, mip)| {

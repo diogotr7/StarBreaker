@@ -4,7 +4,10 @@
 names Blender): new bones at their rest, a garment bound by an Armature
 modifier with its mesh still linked, a rigid item on its port bone at
 `local_transform_sc` (`gear_scene`), a covered body zone hidden, and all of it gone again when the
-outfit comes off.
+outfit comes off. The exporter makes the same node group for the zones
+(`crates/starbreaker-nodes/src/face_modifiers.rs`, `zones_group`): both sides must give
+`tests/fixtures/zones_group.json` of that crate, but for the name and the places of the nodes. After a change
+write it again with `python3 tests/test_character_armour_blender.py --write` and port the change.
 
 `character_armour_swap_probe.py` (game data, runs when also
 `STARBREAKER_ARMOUR_SWAP` names `<package A scene.blend>`, `<swap result json>`
@@ -24,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +36,7 @@ HERE = Path(__file__).parent
 BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"))
 SWAP = os.environ.get("STARBREAKER_ARMOUR_SWAP", "")
 OUTFITS = os.environ.get("STARBREAKER_ARMOUR_OUTFITS", "")
+ZONES_GROUP = HERE.parents[1] / "crates" / "starbreaker-nodes" / "tests" / "fixtures" / "zones_group.json"
 
 
 def _run(probe: str, *args: str) -> dict:
@@ -66,6 +71,7 @@ class CharacterArmourBlenderTests(unittest.TestCase):
         self.assertEqual(out["after_undress"], {"assets": ["Data/body.blend", "Data/head.blend"], "faces": 2,
                                                 "zone_modifier": False, "head_hidden": False,
                                                 "stored": []})
+        self.assertEqual(out["zone_group"], json.loads(ZONES_GROUP.read_text(encoding="utf-8")))
 
     @unittest.skipUnless(SWAP, "STARBREAKER_ARMOUR_SWAP is not set (game data)")
     def test_swap_equals_a_fresh_export(self) -> None:
@@ -82,4 +88,9 @@ class CharacterArmourBlenderTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if "--write" in sys.argv:
+        with tempfile.TemporaryDirectory() as directory:
+            made = _run("character_armour_blender_probe.py", directory)["zone_group"]
+        ZONES_GROUP.write_text(json.dumps(made, indent=1) + "\n", encoding="utf-8", newline="\n")
+    else:
+        unittest.main()

@@ -75,6 +75,7 @@ Use these instead of hand-written shard loops and probe scripts (WOR-1209).
 | --- | --- | --- |
 | Census of one or more families, with the rows that changed against the base | `uv run python scripts/shader_census.py <Family> --base feature/shader-graph` | 1–6 min; a cached tree is instant |
 | Census of every family (does my change touch other families?) | `uv run python scripts/shader_census.py --base feature/shader-graph` | about 5 min |
+| New game build: refusals that the stored baseline does not have | `uv run python scripts/shader_census.py --p4k <Data.p4k> --baseline` | instant if the archive did not change, else 15 min (`--shards 6`) |
 | Ship import proof: export (always with shader graphs), headless Blender, count per family | `scripts/build-release-cli.sh`, then `bash scripts/shader_import_probe.sh aurora_mk2 "$PAPERCLIP_RUN_SCRATCH_DIR/ships" <Family>` | 3–5 min |
 
 - The census caches each result in `target/shader-census/`, keyed by the git tree
@@ -83,6 +84,11 @@ Use these instead of hand-written shard loops and probe scripts (WOR-1209).
   head census of the last one. Run the same family list on head and base.
 - The census builds the base itself in a temporary worktree when it has no cached
   result. Do not revert your files to measure the base.
+- `--baseline` compares with `shader-census-baseline.json` in this folder and lists
+  each new class of refusal (family and reason) with an example material and the
+  path of the refused shader. Exit code 3: there is a new class. After its issues
+  are filed, `--write-baseline` stores the new state. Commit only that JSON file:
+  the shaders (`target/shader-census/<key>/spirv/`) are game content.
 - `shader_import_probe.sh` prints `PROBE {json}` (translated / missing_data /
   hand_port for each family, hand-port names, the translation report) and
   `HAND_PORT: <n>`. A retired family is done when its `hand_port` count is 0.

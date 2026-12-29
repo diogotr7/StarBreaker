@@ -2716,8 +2716,8 @@ fn hull_decal_lift_in_scene(vehicle_length: Option<f32>) -> f32 {
 #[test]
 fn hull_decals_of_a_small_vehicle_get_the_small_lift() {
     // MRAI Pulse and DRAK Golem: the smallest and the longest of the ships WOR-3419 names.
-    assert_eq!(hull_decal_lift_in_scene(Some(3.5)), SMALL_HULL_DECAL_LIFT as f32);
-    assert_eq!(hull_decal_lift_in_scene(Some(15.5)), SMALL_HULL_DECAL_LIFT as f32);
+    assert_eq!(hull_decal_lift_in_scene(Some(3.5)), decal_lift::SMALL_HULL_DECAL_LIFT as f32);
+    assert_eq!(hull_decal_lift_in_scene(Some(15.5)), decal_lift::SMALL_HULL_DECAL_LIFT as f32);
 }
 
 /// WOR-3691: on the MISC Razor the paint lies up to 1.48 mm above the print
@@ -3034,7 +3034,7 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
         missile_without_offset: false,
         instance_glow: None,
     };
-    let props = scene_instance_properties("pkg", &instance, LARGE_HULL_DECAL_LIFT);
+    let props = scene_instance_properties("pkg", &instance, &DecalLifts::of_hull(LARGE_HULL_DECAL_LIFT));
     let entity = props.iter().find(|(key, _)| key == "starbreaker_entity_name").map(|(_, value)| value);
     assert!(matches!(entity, Some(IdPropValue::String(name)) if name == "rifle@back"), "{entity:?}");
 }

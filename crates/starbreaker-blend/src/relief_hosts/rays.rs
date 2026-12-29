@@ -70,7 +70,7 @@ pub(super) struct FaceRay {
 
 /// `_face_rays`: a ray for each of the `faces`, in order.
 pub(super) fn face_rays(part: &Part, faces: impl Iterator<Item = u32>) -> Vec<FaceRay> {
-    let (shape, lift) = (&part.shape, part.lift());
+    let (shape, lift, source_size) = (&part.shape, part.lift(), part.source_sizes());
     faces
         .map(|face| {
             let verts = part.face_verts(face);
@@ -85,7 +85,7 @@ pub(super) fn face_rays(part: &Part, faces: impl Iterator<Item = u32>) -> Vec<Fa
                 }
             }
             let from = shape.position(verts[0]);
-            let size = verts.iter().map(|&vert| length(sub(shape.position(vert), from))).fold(0.0, f64::max);
+            let size = verts.iter().map(|&vert| length(sub(shape.position(vert), from))).fold(source_size(face), f64::max);
             FaceRay {
                 face,
                 point: best.expect("a face has a triangle").1,

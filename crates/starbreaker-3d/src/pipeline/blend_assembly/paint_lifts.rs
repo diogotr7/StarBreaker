@@ -194,7 +194,7 @@ impl PaintLifts {
     /// All decal groups of a mesh asset on another cut of it, `entry`: that of its `own` materials, then those of the paints.
     pub(super) fn groups_on(&self, asset: &str, entry: &MeshDataEntry, own: &MtlFile) -> Vec<VertexGroup> {
         let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(own))]).ok().and_then(|mut decals| decals.pop());
-        let own = decals.and_then(|decals| decal_vertex_groups(entry, &entry.mesh, &Some(own.clone()), &decals));
+        let own = decals.and_then(|decals| decal_vertex_groups(entry, &Some(own.clone()), &decals));
         let painted = (1..).zip(self.materials.get(asset).into_iter().flatten());
         own.into_iter().flatten().chain(painted.filter_map(|(number, painted)| painted_group(asset, entry, painted, number))).collect()
     }
@@ -244,13 +244,8 @@ impl PaintLifts {
 
 /// The decal group with this number, for a paint with these materials. `None`: the mesh has no decal with them.
 fn painted_group(asset: &str, entry: &MeshDataEntry, painted: &MtlFile, number: i32) -> Option<VertexGroup> {
-    // By number: a submesh has the name of the own material.
-    let mut mesh = entry.mesh.clone();
-    for submesh in &mut mesh.submeshes {
-        (submesh.material_name, submesh.source_material_id) = (None, None);
-    }
     let decals = identify_meshes_with_decals(&[(asset.to_string(), decal_sources(painted))]).ok()?.pop()?;
-    let mut group = decal_vertex_groups(entry, &mesh, &Some(painted.clone()), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())?;
+    let mut group = decal_vertex_groups(entry, &Some(painted.clone()), &decals)?.pop().filter(|group| !group.vertex_indices.is_empty())?;
     group.name = group_name(number)?;
     Some(group)
 }
@@ -287,10 +282,9 @@ pub(super) fn decal_sources(materials: &MtlFile) -> Vec<DecalMaterialSource> {
     materials.materials.iter().map(source).collect()
 }
 
-/// The decal group of a mesh asset with these materials. `mesh`: the one of the `entry`, or a copy with other names.
-pub(super) fn decal_vertex_groups(
-    entry: &MeshDataEntry, mesh: &Mesh, materials: &Option<MtlFile>, decals: &MeshWithDecals,
-) -> Option<Vec<VertexGroup>> {
+/// The decal group of a mesh asset with these materials.
+pub(super) fn decal_vertex_groups(entry: &MeshDataEntry, materials: &Option<MtlFile>, decals: &MeshWithDecals) -> Option<Vec<VertexGroup>> {
+    let mesh = &entry.mesh;
     let node_objects = writes_node_objects(entry.space, entry.nmc.as_ref());
     let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
     let places = entry.nmc.as_ref().filter(|_| node_objects).map(decal_paint::node_places);

@@ -5,9 +5,7 @@
 //! `STARBREAKER_CLI` are set, with `SB_APP_EXPORT_ENTITY` (a record name) or `SB_APP_EXPORT_SOCPAK` (text that
 //! only one container path has, and that is its file name with no extension: it names the CLI's package).
 //!
-//! Two differences are known. The export stamp records the output root, which only the CLI has. And the app's
-//! socpak export has no animations (`export_socpaks`), so that test compares a second export that has them;
-//! the first one, `app-socpak`, is what a user of the app gets.
+//! One difference is known: the export stamp records the output root, which only the CLI has.
 
 use super::*;
 use crate::character_export::compare_with_cli::files;
@@ -133,32 +131,32 @@ fn the_app_socpak_export_is_the_cli_export() {
         .map(|entry| entry.name.clone())
         .collect();
     assert_eq!(paths.len(), 1, "one container: {paths:?}");
-    let export = |folder: &str, include_animations: bool| {
-        let root = setup.work.join(folder);
-        let opts = starbreaker_3d::ExportOptions {
-            include_attachments: false,
-            include_animations,
-            apply_default_animation_pose: false,
-            ..options()
-        };
-        let export = starbreaker_3d::socpaks_to_decomposed_blend_reusing_assets(
-            &db,
-            &setup.p4k,
-            &paths,
-            &socpak_export_name(&paths[0]),
-            &opts,
-            None,
-            Some(&|_: &str| None),
-            &mut |_| {},
-        )
-        .unwrap();
-        for file in &export.files {
-            let path = root.join(&file.relative_path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            write_decomposed_file(file, &path, true, None, &setup.p4k).unwrap();
-        }
-        root
+    let root = setup.work.join("app-socpak");
+    let request = SocpakExportRequest {
+        socpak_paths: paths.clone(),
+        output_dir: root.display().to_string(),
+        lod: LOD,
+        mip: MIP,
+        material_mode: "all".into(),
+        include_lights: true,
+        overwrite_existing_assets: true,
+        include_nodraw: false,
+        socpak_path_filter: None,
     };
-    export("app-socpak", false);
-    assert_same_as_cli(&setup, "socpak", &export("app-socpak-animations", true));
+    let export = starbreaker_3d::socpaks_to_decomposed_blend_reusing_assets(
+        &db,
+        &setup.p4k,
+        &paths,
+        &socpak_export_name(&paths[0]),
+        &socpak_export_options(&request),
+        None,
+        Some(&|_: &str| None),
+        &mut |_| {},
+    )
+    .unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    for file in &export.files {
+        write_decomposed_file(file, &root, true, None, &setup.p4k).unwrap();
+    }
+    assert_same_as_cli(&setup, "socpak", &root);
 }

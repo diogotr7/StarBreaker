@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Subcommand;
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::loadout::{EntityIndex, LoadoutNode};
-use starbreaker_datacore::loadout_repairs::{LoadoutAliasEntry, insert_addition, insert_alias};
+use starbreaker_datacore::loadout_repairs::{LoadoutAliasEntry, insert_addition, insert_alias, insert_replacement};
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
@@ -429,7 +429,7 @@ pub enum EntityCommand {
         /// Attach a Skybox OC from the archive to the decomposed package.
         #[arg(long, conflicts_with = "dump_hierarchy")]
         world: Option<String>,
-        /// JSON mapping for missing loadout classes and unnamed ports, scoped to one archive build and entity.
+        /// JSON mapping for missing loadout classes and for items on hull ports, scoped to one archive build and entity.
         /// Its entries win over the built-in ones.
         #[arg(long, value_name = "JSON")]
         loadout_aliases: Option<PathBuf>,
@@ -548,6 +548,9 @@ struct LoadoutAdditionEntry {
     class: String,
     /// Why the item belongs on the port: the game data does not say it.
     evidence: String,
+    /// Take the port also when the loadout fills it.
+    #[serde(default)]
+    replace: bool,
 }
 
 /// Entity index for an export: the entries of the override file at `path`, then
@@ -587,8 +590,12 @@ fn export_entity_index<'a>(
         if entry.port.trim().is_empty() || entry.evidence.trim().is_empty() {
             return Err(CliError::InvalidInput("a loadout addition needs a port and its evidence".into()));
         }
-        let inserted = insert_addition(&mut index, record, &entry.port, &entry.class, [0.0; 3])
-            .map_err(CliError::InvalidInput)?;
+        let inserted = if entry.replace {
+            insert_replacement(&mut index, record, &entry.port, &entry.class)
+        } else {
+            insert_addition(&mut index, record, &entry.port, &entry.class, [0.0; 3])
+        }
+        .map_err(CliError::InvalidInput)?;
         if !inserted {
             return Err(CliError::InvalidInput(format!(
                 "loadout addition on '{}' repeats the port",

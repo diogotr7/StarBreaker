@@ -152,6 +152,16 @@ fn compose(mut colour: Translated, alpha: Translated, prefix: &str) -> Result<Tr
 }
 
 impl ShaderGraphs {
+    /// The compiled pixel shaders (SHA-256 in hex, SPIR-V) that `sub` selects,
+    /// the colour pass first, or the reason why it selects none. For the
+    /// census (`shader_variants --families`), which keeps a refused shader.
+    pub fn material_spirv(&self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let table = self.shared.table_in_cache(p4k, &sub.shader)?;
+        let selected = self.shared.selected(self.shared.source(p4k)?, table, sub)?;
+        let shaders = std::iter::once(&selected.colour).chain(selected.alpha.as_ref());
+        Ok(shaders.map(|s| (s.hash.clone(), s.spirv.clone())).collect())
+    }
+
     fn pixel(
         &mut self,
         table: usize,

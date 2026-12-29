@@ -1,0 +1,183 @@
+{
+ "archive": {
+  "size": 165456519168,
+  "mtime": 1797676642
+ },
+ "refused": [
+  {
+   "family": "Eye",
+   "reason": "not supported: input without a rule: ExposureState.0[*].incidentSmooth",
+   "count": 1
+  },
+  {
+   "family": "Hair",
+   "reason": "no vertex shader of a static mesh links to the pixel shader",
+   "count": 3
+  },
+  {
+   "family": "HardSurface",
+   "reason": "texture without a file: RoomMap1 (the slot is empty, and the engine default Engine/EngineAssets/Textures/gray_cm.dds of $TexSlot7 is a cube map, and the graph samples 2-D images)",
+   "count": 2
+  },
+  {
+   "family": "Illum",
+   "reason": "no vertex shader of a static mesh links to the pixel shader",
+   "count": 19
+  },
+  {
+   "family": "Illum",
+   "reason": "no vertex shader of a static mesh links to the pixel shader: the vertex shaders read a storage buffer (SlimInstanceIndices, SlimInstanceLod)",
+   "count": 1
+  },
+  {
+   "family": "Illum",
+   "reason": "the lit colour does not fit the rules of the table: the normal rule fits 6 base values, not 3",
+   "count": 1
+  },
+  {
+   "family": "Illum",
+   "reason": "the reflectance of a blended decal has no known form",
+   "count": 1
+  },
+  {
+   "family": "MeshDecal",
+   "reason": "the reflectance of a blended decal has no known form",
+   "count": 5
+  },
+  {
+   "family": "UIPlane",
+   "reason": "not supported: input without a value: size(emissiveTextureMat).x (the texture has an input but no image size)",
+   "count": 1
+  },
+  {
+   "family": "distancenebula",
+   "reason": "no binding table for the family distancenebula",
+   "count": 128
+  },
+  {
+   "family": "frozenocean",
+   "reason": "no binding table for the family frozenocean",
+   "count": 5
+  },
+  {
+   "family": "geometrybeam",
+   "reason": "no binding table for the family geometrybeam",
+   "count": 18
+  },
+  {
+   "family": "laser_projectile",
+   "reason": "no binding table for the family laser_projectile",
+   "count": 34
+  },
+  {
+   "family": "particleimposter",
+   "reason": "no binding table for the family particleimposter",
+   "count": 36
+  },
+  {
+   "family": "particles",
+   "reason": "no binding table for the family particles",
+   "count": 286
+  },
+  {
+   "family": "ping",
+   "reason": "no binding table for the family ping",
+   "count": 64
+  },
+  {
+   "family": "pingcig",
+   "reason": "no binding table for the family pingcig",
+   "count": 4
+  },
+  {
+   "family": "planetocean",
+   "reason": "no binding table for the family planetocean",
+   "count": 25
+  },
+  {
+   "family": "planetterrain",
+   "reason": "no binding table for the family planetterrain",
+   "count": 39
+  },
+  {
+   "family": "planetterrainv5",
+   "reason": "no binding table for the family planetterrainv5",
+   "count": 2
+  },
+  {
+   "family": "raindropoccluder",
+   "reason": "no binding table for the family raindropoccluder",
+   "count": 1
+  },
+  {
+   "family": "referenceimage",
+   "reason": "no binding table for the family referenceimage",
+   "count": 1
+  },
+  {
+   "family": "sdfdebugdraw",
+   "reason": "no binding table for the family sdfdebugdraw",
+   "count": 1
+  },
+  {
+   "family": "sky",
+   "reason": "no binding table for the family sky",
+   "count": 2
+  },
+  {
+   "family": "skyhdr",
+   "reason": "no binding table for the family skyhdr",
+   "count": 2
+  },
+  {
+   "family": "slug",
+   "reason": "no binding table for the family slug",
+   "count": 15
+  },
+  {
+   "family": "slugimage",
+   "reason": "no binding table for the family slugimage",
+   "count": 1
+  },
+  {
+   "family": "spacedust",
+   "reason": "no binding table for the family spacedust",
+   "count": 76
+  },
+  {
+   "family": "starfield",
+   "reason": "no binding table for the family starfield",
+   "count": 6
+  },
+  {
+   "family": "templbeamproc",
+   "reason": "no binding table for the family templbeamproc",
+   "count": 109
+  },
+  {
+   "family": "upscalehalfres",
+   "reason": "no binding table for the family upscalehalfres",
+   "count": 1
+  },
+  {
+   "family": "vfx_transparent",
+   "reason": "no binding table for the family vfx_transparent",
+   "count": 202
+  },
+  {
+   "family": "waterdecal",
+   "reason": "no binding table for the family waterdecal",
+   "count": 18
+  },
+  {
+   "family": "waterfall",
+   "reason": "no binding table for the family waterfall",
+   "count": 16
+  },
+  {
+   "family": "watervolume",
+   "reason": "no binding table for the family watervolume",
+   "count": 29
+  }
+ ]
+}

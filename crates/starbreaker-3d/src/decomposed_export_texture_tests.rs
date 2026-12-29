@@ -68,6 +68,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
         None,
         None,
         None,
+        None,
         PngCache::new(),
         RoughnessCache::new(),
         HashMap::new(),

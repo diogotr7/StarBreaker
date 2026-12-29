@@ -8,6 +8,7 @@ use rustc_hash::FxHasher;
 use starbreaker_common::SpanReader;
 use std::hash::{Hash, Hasher};
 
+use crate::bounded::{decode_deflate, decode_zstd};
 use crate::crypto;
 use crate::embedded::{checked_end, payload_offset};
 use crate::error::P4kError;
@@ -170,14 +171,14 @@ impl<'a> P4kArchive<'a> {
 
         let raw = reader.read_bytes(entry.compressed_size as usize)?;
 
-        let hint = entry.uncompressed_size as usize;
+        let declared = entry.uncompressed_size;
         match (entry.is_encrypted, entry.compression_method) {
             (true, 100) => {
                 let decrypted = crypto::decrypt(raw)?;
-                zstd_decompress(&decrypted, hint)
+                decode_zstd(&decrypted, declared)
             }
-            (false, 100) => zstd_decompress(raw, hint),
-            (false, 8) => deflate_decompress(raw, hint),
+            (false, 100) => decode_zstd(raw, declared),
+            (false, 8) => decode_deflate(raw, declared),
             (false, 0) => Ok(raw.to_vec()),
             (true, method) => Err(P4kError::EncryptedNonZstd(method)),
             (_, method) => Err(P4kError::UnsupportedCompression(method)),
@@ -206,14 +207,14 @@ impl<'a> P4kArchive<'a> {
         let mut raw = vec![0u8; size];
         pread_exact(file, &mut raw, data_offset)?;
 
-        let hint = entry.uncompressed_size as usize;
+        let declared = entry.uncompressed_size;
         match (entry.is_encrypted, entry.compression_method) {
             (true, 100) => {
                 let decrypted = crypto::decrypt(&raw)?;
-                zstd_decompress(&decrypted, hint)
+                decode_zstd(&decrypted, declared)
             }
-            (false, 100) => zstd_decompress(&raw, hint),
-            (false, 8) => deflate_decompress(&raw, hint),
+            (false, 100) => decode_zstd(&raw, declared),
+            (false, 8) => decode_deflate(&raw, declared),
             (false, 0) => Ok(raw),
             (true, method) => Err(P4kError::EncryptedNonZstd(method)),
             (_, method) => Err(P4kError::UnsupportedCompression(method)),
@@ -809,26 +810,6 @@ fn skip_cig_extra(reader: &mut SpanReader) -> Result<(), P4kError> {
         .ok_or(P4kError::ArchiveBounds("CIG extra field is shorter than its header"))?;
     reader.advance(payload_size)?;
     Ok(())
-}
-
-/// Decompress zstd data into a buffer of the entry's uncompressed size.
-fn zstd_decompress(data: &[u8], size_hint: usize) -> Result<Vec<u8>, P4kError> {
-    let mut output = Vec::with_capacity(size_hint);
-    structured_zstd::decoding::FrameDecoder::new()
-        .decode_all_to_vec(data, &mut output)
-        .map_err(|e| P4kError::Decompression(format!("zstd: {e}")))?;
-    Ok(output)
-}
-
-/// Decompress deflate data with a pre-allocation hint.
-fn deflate_decompress(data: &[u8], size_hint: usize) -> Result<Vec<u8>, P4kError> {
-    let cursor = std::io::Cursor::new(data);
-    let mut decoder = flate2::read::DeflateDecoder::new(cursor);
-    let mut output = Vec::with_capacity(size_hint);
-    decoder
-        .read_to_end(&mut output)
-        .map_err(|e| P4kError::Decompression(format!("deflate: {e}")))?;
-    Ok(output)
 }
 
 #[cfg(test)]
