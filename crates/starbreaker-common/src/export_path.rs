@@ -85,9 +85,39 @@ pub fn file(root: &Path, relative: &str, create_parents: bool) -> io::Result<Pat
     Ok(path)
 }
 
+/// Write a file below the root, which is made if missing, without following links below it.
+pub fn write(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(root)?;
+    fs::write(file(root, relative, true)?, bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_stays_below_the_root() {
+        let dir = std::env::temp_dir().join(format!("sb-export-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("out");
+        write(&root, "Data/a.txt", b"inside").unwrap();
+        assert_eq!(fs::read(root.join("Data/a.txt")).unwrap(), b"inside");
+        assert!(write(&root, "../outside.txt", b"new").is_err());
+        assert!(write(&root, "Data/../../outside.txt", b"new").is_err());
+        assert!(!dir.join("outside.txt").exists());
+        #[cfg(unix)]
+        {
+            let target = dir.join("target");
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("a.txt"), b"old").unwrap();
+            std::os::unix::fs::symlink(&target, root.join("folder")).unwrap();
+            std::os::unix::fs::symlink(target.join("a.txt"), root.join("file.txt")).unwrap();
+            assert!(write(&root, "folder/a.txt", b"new").is_err());
+            assert!(write(&root, "file.txt", b"new").is_err());
+            assert_eq!(fs::read(target.join("a.txt")).unwrap(), b"old");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn requires_unambiguous_relative_paths() {

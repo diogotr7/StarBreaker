@@ -8,7 +8,7 @@
 //!
 //! A paint item (`AttachDef.Type` `Paints`) names a tag (`@Paint_Gladius_X`). The tag
 //! selects an entry of the ship, in `SubGeometry` or in `materialVariants`
-//! ([`paint_entries`]), and the same on each part that inherits the ship's model tag
+//! ([`paint_entries`]), and the same on each part that has an entry for the tag
 //! (`starbreaker_datacore::loadout::host_painted_look`). Parts that wear the paint of
 //! their ship follow the hull ([`super::root_paint`]).
 //!
@@ -160,21 +160,21 @@ pub(crate) fn without_paint(parts: &[ResolvedNode]) -> Vec<ResolvedNode> {
         .collect()
 }
 
-/// Give the parts that inherit the ship's model tag the look of the paint `tag`,
-/// whatever paint they wear now.
+/// Give the parts that have a variant for the paint `tag` its look, and the others
+/// their own, whatever paint they wear now.
 fn wear_host_paint(db: &Database, parts: &mut [ResolvedNode], tag: &str) {
     for part in parts {
         let own = part.unpainted.clone().unwrap_or_else(|| PartLook {
             material_path: part.material_path.clone(),
             geometry_tag: part.geometry_tag.clone(),
         });
-        let Some(look) = host_painted_look(db, &part.record, &own, tag) else {
-            continue;
-        };
+        let (look, passes_tag_on) = host_painted_look(db, &part.record, &own, tag);
         part.material_path = look.material_path;
         part.geometry_tag = look.geometry_tag;
         part.unpainted = Some(own);
-        wear_host_paint(db, &mut part.children, tag);
+        if passes_tag_on {
+            wear_host_paint(db, &mut part.children, tag);
+        }
     }
 }
 

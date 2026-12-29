@@ -319,6 +319,23 @@ fn an_addition_fills_only_a_port_the_loadout_leaves_out() {
 }
 
 #[test]
+fn a_replacement_takes_a_port_the_loadout_fills() {
+    let data = database(ENTITIES, LOADOUTS);
+    let db = Database::from_bytes(&data).unwrap();
+    let mut idx = EntityIndex::new(&db);
+    let ship = idx.find_record("Turret").unwrap();
+    assert!(idx.insert_loadout_replacement(ship, "TOP", "Barrel"));
+    assert!(!idx.insert_loadout_addition(ship, "top", "Gun", [0.0; 3]), "a later entry does not undo it");
+    assert!(idx.insert_loadout_replacement(ship, "bottom", "Barrel"), "an empty port is fine too");
+    let turret = resolve_loadout_indexed(&idx, ship);
+    assert_eq!(
+        tree(&turret.root.children),
+        "left=Gun(bar=Barrel) right=Gun(bar=Barrel) TOP=Barrel bottom=Barrel",
+        "the old item goes with everything on it"
+    );
+}
+
+#[test]
 fn an_addition_cannot_attach_an_entity_to_itself() {
     let data = database(ENTITIES, LOADOUTS);
     let db = Database::from_bytes(&data).unwrap();

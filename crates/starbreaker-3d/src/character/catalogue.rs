@@ -395,7 +395,7 @@ pub fn ensure_catalogue(
     }
     let catalogue = Catalogue::load(p4k, db, &localization(p4k), archive_build_id);
     let bytes = serde_json::to_vec_pretty(&catalogue).expect("serialize catalogue");
-    write_atomic(&path, &bytes).map_err(io)?;
+    write_atomic(root, CATALOGUE_FILE, &bytes).map_err(io)?;
     report.written.push(CATALOGUE_FILE.into());
     Ok((catalogue, report))
 }

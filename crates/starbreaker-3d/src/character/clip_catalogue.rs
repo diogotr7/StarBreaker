@@ -243,7 +243,7 @@ pub fn ensure_clip_catalogue(
         return Ok((catalogue, report));
     }
     let catalogue = ClipCatalogue::load(p4k, db, gender, archive_build_id)?;
-    write_atomic(&path, &serde_json::to_vec_pretty(&catalogue).expect("serialize clip catalogue")).map_err(io)?;
+    write_atomic(root, &file, &serde_json::to_vec_pretty(&catalogue).expect("serialize clip catalogue")).map_err(io)?;
     report.written.push(file);
     Ok((catalogue, report))
 }

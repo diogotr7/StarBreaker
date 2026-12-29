@@ -96,6 +96,25 @@ fn write_missing_keeps_existing_files_and_writes_scene_last() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// WOR-2869: no write outside the export root, by `..` or through a link.
+#[test]
+fn write_missing_stays_in_the_export_root() {
+    let dir = scratch("containment");
+    let root = dir.join("root");
+    fs::create_dir(&root).unwrap();
+    let mesh = |path: &str| [file(path, b"new", ExportedFileKind::MeshAsset)];
+    assert!(write_missing(&root, &mesh("Data/../../new.blend")).is_err());
+    assert!(!dir.join("new.blend").exists());
+    #[cfg(unix)]
+    {
+        fs::write(dir.join("mesh.blend"), b"old").unwrap();
+        std::os::unix::fs::symlink(&dir, root.join("Data")).unwrap();
+        assert!(write_missing(&root, &mesh("Data/mesh.blend")).is_err());
+        assert_eq!(fs::read(dir.join("mesh.blend")).unwrap(), b"old");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// WOR-2100: a shared sidecar that an older exporter wrote names graph files
 /// of an older contract, which the add-on refuses (magenta eyes). A sidecar
 /// whose JSON differs is written again; one with the same JSON (other key
