@@ -2057,20 +2057,8 @@ pub async fn start_export(
         let errors = AtomicUsize::new(0);
         let succeeded_ids: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-        // 0 = auto (use available cores minus one spare core), otherwise use
-        // the requested count from the UI slider.
-        let requested_or_auto_threads = if requested_threads > 0 {
-            requested_threads
-        } else {
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-                .saturating_sub(1)
-                .max(1)
-        };
-        let num_threads = requested_or_auto_threads.min(total.max(1));
         let pool = match rayon::ThreadPoolBuilder::new()
-            .num_threads(num_threads)
+            .num_threads(export_thread_count(requested_threads))
             .build()
         {
             Ok(pool) => pool,
@@ -2164,6 +2152,20 @@ pub async fn start_export(
 #[tauri::command]
 pub fn cancel_export(state: State<'_, AppState>) {
     state.export_cancel.store(true, Ordering::SeqCst);
+}
+
+/// Worker threads for one export run: the count from the UI slider, or for 0
+/// (auto) all cores but one. The number of ships does not limit it: the export
+/// of one ship is parallel inside and does that work on the same pool.
+fn export_thread_count(requested: usize) -> usize {
+    if requested > 0 {
+        return requested;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .saturating_sub(1)
+        .max(1)
 }
 
 /// Export a single entity below `output_root`: a bundled file or a package.
@@ -2360,7 +2362,7 @@ mod export_containment_tests;
 mod tests {
     use super::{
         app_export_options, decomposed_package_directory_name, export_entity_name,
-        prepare_decomposed_output_root, sanitize_export_name, should_skip_existing_decomposed_asset,
+        export_thread_count, prepare_decomposed_output_root, sanitize_export_name, should_skip_existing_decomposed_asset,
         snapshot_export_progress, socpak_export_options, source_asset_candidates, ExportProgressSlot,
         SocpakExportRequest,
     };
@@ -2373,6 +2375,14 @@ mod tests {
     fn every_app_export_writes_shader_graph_records() {
         // WOR-2508: a graphless sidecar would replace a shared one with records.
         assert!(app_export_options().shader_graphs);
+    }
+
+    #[test]
+    fn an_export_uses_the_threads_of_the_slider_or_all_cores_but_one() {
+        // WOR-4532: the pool was no larger than the number of ships, so one ship got one thread.
+        assert_eq!(export_thread_count(6), 6);
+        let cores = std::thread::available_parallelism().unwrap().get();
+        assert_eq!(export_thread_count(0), (cores - 1).max(1));
     }
 
     #[test]
