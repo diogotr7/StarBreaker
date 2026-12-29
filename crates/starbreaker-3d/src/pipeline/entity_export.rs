@@ -857,6 +857,11 @@ fn load_mesh_with_binding(
         })?;
     }
     before_drop(&mut mesh, &mesh_bytes);
+    // First: the steps below take the normals as the side a face looks to.
+    let inward = crate::inward_normals::turn_inward_part_normals(&mut mesh);
+    if inward > 0 {
+        log::debug!("{geometry_path}: turned the normals of {inward} faces on parts whose normals look in");
+    }
     // Before the drop: a turned face counts as a cover of the faces under it.
     let reversed = crate::reversed_faces::turn_reversed_solid_faces(&mut mesh, mtl_file.as_ref());
     if reversed > 0 {

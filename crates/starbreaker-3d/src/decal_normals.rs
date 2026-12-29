@@ -22,7 +22,7 @@ use crate::types::Mesh;
 
 /// Twice the area vector of a face, on the side of its corner order; `None` for
 /// a face without area.
-fn area_vector(positions: &[[f32; 3]], tri: &[u32]) -> Option<[f32; 3]> {
+pub(crate) fn area_vector(positions: &[[f32; 3]], tri: &[u32]) -> Option<[f32; 3]> {
     let [a, b, c] = [0, 1, 2].map(|k| positions[tri[k] as usize]);
     let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
     let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];

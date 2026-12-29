@@ -17,7 +17,7 @@
 //! with it and looks the way of its normals ([`crate::mesh_cover::lies_on`]).
 //! The good face shows which side is out. A reversed face alone does not: on a
 //! wing mount of the F8C the corner order is right and the normals of the whole
-//! part look in.
+//! part look in ([`crate::inward_normals`]).
 //!
 //! Only the corner order changes: vertices and normals stay. Only two-sided
 //! materials ([`SubMaterial::authored_two_sided`]) that fill each pixel
