@@ -143,6 +143,15 @@ impl Body<'_, '_> {
     fn scene_value(&mut self, value: SceneValue) -> SocketRef {
         let node = self.node("ShaderNodeAttribute", "");
         value.set_on(&mut self.builder, node);
-        self.builder.output(node, "Fac")
+        let (seen, is_there) = (self.builder.output(node, "Fac"), self.builder.output(node, "Alpha"));
+        let default = value.at_start();
+        if default == 0.0 {
+            return seen; // what the node gives for a property that the scene does not have
+        }
+        let mix = self.mix_node("Scene value or default");
+        self.builder.link(is_there, (mix, 0));
+        self.builder.set_input((mix, 2), Constant::Float(default));
+        self.builder.link(seen, (mix, 3));
+        (mix, 0)
     }
 }

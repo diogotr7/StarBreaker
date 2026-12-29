@@ -23,7 +23,7 @@ pub const NODE_CATALOGUE_JSON: &str = include_str!("../data/node_catalogue.json"
 
 #[derive(Debug, Deserialize)]
 pub struct Catalogue {
-    /// The version of the graph groups (`graph_emit.EMITTER_VERSION`).
+    /// The version of the graph groups: a new number when `emit` makes other nodes for a graph.
     pub emitter_version: i32,
     pub nodes: FxHashMap<String, CatalogueNode>,
 }

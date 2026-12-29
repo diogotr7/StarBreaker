@@ -1,6 +1,6 @@
 //! The groups of each graph in `tests/fixtures/emitted_groups.json` are the ones that the old
 //! add-on made. `blender_addon/tests/test_graph_plan_parity.py` at the tag `last-material-builder`
-//! wrote the file.
+//! wrote the file. WOR-4109 added the nodes with the label "Scene value or default" to it.
 
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};

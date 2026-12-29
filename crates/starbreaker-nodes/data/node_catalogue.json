@@ -1,6 +1,6 @@
 {
  "blender": [5, 1],
- "emitter_version": 5,
+ "emitter_version": 6,
  "nodes": {
   "FunctionNodeBooleanMath": {
    "name": "Boolean Math",
