@@ -3,7 +3,8 @@
 //! An Attribute node of the type View Layer reads a custom property of the scene, and 0 when the
 //! scene has none. So [`SceneValue::set_on`] is the only code that makes such a node, and the
 //! exporter writes every value of [`SceneValue::ALL`] into the scene of `scene.blend`: the file is
-//! right without the add-on. The add-on's side is `runtime/scene_values.py`: its settings change
+//! right without the add-on. An object in another scene gets a start value that is not 0 from its
+//! own nodes (`scene_value` in `emit/view.rs`). The add-on's side is `runtime/scene_values.py`: its settings change
 //! the same custom properties. `blender_addon/tests/test_scene_values.py` compares the two.
 
 use crate::builder::{Builder, Setting};
