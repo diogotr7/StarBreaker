@@ -1054,6 +1054,8 @@ pub(crate) fn build_decomposed_material_view_with_clone(
     }
 }
 
+/// [`filter_cloned_geometry`] on a copy of the mesh, for tests that need the drawn part of one.
+#[cfg(test)]
 pub(crate) fn filter_mesh_geometry(
     mesh: &Mesh,
     materials: Option<&MtlFile>,

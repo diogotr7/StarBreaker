@@ -5460,7 +5460,7 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
     let anchors = instance_anchor_data.iter_mut().zip(&instance_anchor_entries).map(|((ptr, data), entry)| (*ptr, data, entry.1));
     let meshes = local_mesh_object_data.iter_mut().zip(&local_mesh_object_entries).map(|((ptr, data, _, _), entry)| (*ptr, data, entry.3));
     let mut hidden_objects = Vec::new();
-    for (ptr, data, idx) in anchors.chain(meshes).filter(|(_, _, idx)| worn_outfit.hides(&mesh_instances_input[*idx])) {
+    for (ptr, data, _) in anchors.chain(meshes).filter(|(_, _, idx)| worn_outfit.hides(&mesh_instances_input[*idx])) {
         worn_outfit::hide_in_render(data);
         hidden_objects.push(ptr);
     }
