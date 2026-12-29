@@ -23,13 +23,15 @@
 //! paint list both use it, so an export in a paint and a change to it draw the same.
 //! This decal rule is for the hull. A missing slot of an attached part has the default.
 //! [`PartMaterials`] gives a mesh merged from several files (the attachments
-//! of a `.cdf`) one set, where each part still draws with its own materials.
+//! of a `.cdf`) one set, where each part still draws with its own materials, and
+//! [`paint_parts`] dresses that set in a paint: only the parts that the paint
+//! lists in `MaterialAttachments` wear its `.mtl` ([`MergedParts`]).
 //! [`DEFAULT_MATERIAL_PATH`] is the engine default's P4k path.
 
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::error::Error;
-use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
+use crate::mtl::{MaterialSetAuthoredData, MtlFile, ShaderFamily, SubMaterial};
 use crate::types::{Mesh, SubMesh};
 
 /// P4k path of the engine's default material.
@@ -89,13 +91,17 @@ pub(crate) fn cover_slots(
         materials.materials.resize(count, material);
         return Ok(());
     }
-    let own_decal = |slot: usize| {
-        own.and_then(|own| own.materials.get(slot)).filter(|own| own.shader_family() == ShaderFamily::MeshDecal)
-    };
-    let missing: Vec<_> = (materials.materials.len()..count).map(|slot| own_decal(slot).map(undrawn)).collect();
+    let own = |slot: usize| own.and_then(|own| own.materials.get(slot));
+    let missing: Vec<_> = (materials.materials.len()..count).map(|slot| own(slot).and_then(undrawn_decal)).collect();
     let default = if missing.iter().any(Option::is_none) { Some(default_material()?) } else { None };
     materials.materials.extend(missing.into_iter().filter_map(|material| material.or_else(|| default.clone())));
     Ok(())
+}
+
+/// What a slot that a paint has no entry for draws, when `own`, the ship's own material there, is a
+/// `MeshDecal`: nothing. `None`: the slot has the engine default.
+fn undrawn_decal(own: &SubMaterial) -> Option<SubMaterial> {
+    (own.shader_family() == ShaderFamily::MeshDecal).then(|| undrawn(own))
 }
 
 /// A NoDraw material with the name of `material` and nothing else of it.
@@ -132,49 +138,99 @@ fn set_slot(submesh: &mut SubMesh, slot: u32) {
     submesh.source_material_id = Some(slot);
 }
 
+/// Whether the comma-separated `attachments` (`MaterialAttachments`) name the attachment `name`.
+pub(crate) fn is_listed(attachments: &str, name: &str) -> bool {
+    attachments.split(',').any(|listed| listed.trim().eq_ignore_ascii_case(name))
+}
+
+/// Where a part of a merged mesh gets its material from, in each look of its entity.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PartLooks {
+    /// `AName` of the `.cdf` attachment.
+    pub(crate) name: Option<String>,
+    /// The first part, with no material of its own: it wears the entity's in every look.
+    pub(crate) bare: bool,
+    /// Whether each paint of the entity that brings a material file lists the part.
+    pub(crate) listed: Vec<bool>,
+    /// The part's own set, when it wears the entity's now and a paint does not list it.
+    pub(crate) own: Option<Arc<MtlFile>>,
+}
+
+/// Parts that wear the same file as each other in every look, so they can share slots.
+#[derive(Debug, Clone)]
+struct PartGroup {
+    looks: PartLooks,
+    /// The file they wear now ([`source_key`]).
+    source: Option<String>,
+}
+
+impl PartGroup {
+    fn new(looks: PartLooks, worn: &MtlFile) -> Self {
+        Self { looks, source: source_key(worn) }
+    }
+
+    fn is_same(&self, other: &Self) -> bool {
+        let key = |group: &Self| {
+            (group.source.clone(), group.looks.bare, group.looks.own.as_deref().and_then(source_key))
+        };
+        self.source.is_some() && key(self) == key(other) && self.looks.listed == other.looks.listed
+    }
+}
+
+/// The parts behind the material set of a merged mesh. [`paint_parts`] reads it.
+#[derive(Debug, Clone)]
+pub struct MergedParts {
+    groups: Vec<PartGroup>,
+    /// For each slot of the set: its group, and its slot in the file that the group wears.
+    slots: Vec<(usize, u32)>,
+    /// The slots of the first part's file. The later ones belong to other parts.
+    pub(crate) first_len: usize,
+}
+
 /// The one material set of a mesh merged from several parts, each resolved
 /// against its own `.mtl` ([`resolve_material_slots`]).
 ///
 /// The first part's set keeps its slots. A material of a later part is added
 /// after them, once per `.mtl` and slot, so a slot past the first `.mtl` means
-/// the same to every reader as the engine default does.
+/// the same to every reader as the engine default does. Parts that a paint
+/// treats differently do not share a slot, also on one `.mtl` (WOR-4431).
 pub(crate) struct PartMaterials {
     pub(crate) materials: MtlFile,
-    /// `.mtl` path (lower case) and slot in it, to the slot in `materials`.
-    slots: HashMap<(String, u32), u32>,
-    first_len: usize,
+    parts: MergedParts,
 }
 
 impl PartMaterials {
-    pub(crate) fn new(materials: MtlFile) -> Self {
-        let mut slots = HashMap::new();
-        if let Some(source) = source_key(&materials) {
-            slots.extend((0..materials.materials.len() as u32).map(|slot| ((source.clone(), slot), slot)));
-        }
+    pub(crate) fn new(materials: MtlFile, looks: PartLooks) -> Self {
         let first_len = materials.materials.len();
-        Self { materials, slots, first_len }
+        let parts = MergedParts {
+            groups: vec![PartGroup::new(looks, &materials)],
+            slots: (0..first_len as u32).map(|slot| (0, slot)).collect(),
+            first_len,
+        };
+        Self { materials, parts }
     }
 
     /// Point the submeshes of `mesh`, whose slots index `part`, at the same
     /// materials in the merged set.
-    pub(crate) fn add_part(&mut self, mesh: &mut Mesh, part: &MtlFile) {
-        let source = source_key(part);
+    pub(crate) fn add_part(&mut self, mesh: &mut Mesh, part: &MtlFile, looks: PartLooks) {
+        let MergedParts { groups, slots, .. } = &mut self.parts;
         // A part without a source path shares slots only with itself.
-        let mut own = HashMap::new();
+        let group = PartGroup::new(looks, part);
+        let group = groups.iter().position(|other| other.is_same(&group)).unwrap_or_else(|| {
+            groups.push(group);
+            groups.len() - 1
+        });
         for submesh in &mut mesh.submeshes {
             let Some(material) = part.materials.get(submesh.material_id as usize) else {
                 continue; // no such slot after `resolve_material_slots`
             };
-            let materials = &mut self.materials.materials;
-            let mut append = || {
-                materials.push(material.clone());
-                materials.len() as u32 - 1
-            };
-            let slot = match &source {
-                Some(source) => *self.slots.entry((source.clone(), submesh.material_id)).or_insert_with(append),
-                None => *own.entry(submesh.material_id).or_insert_with(&mut append),
-            };
-            set_slot(submesh, slot);
+            let origin = (group, submesh.material_id);
+            let slot = slots.iter().position(|slot| *slot == origin).unwrap_or_else(|| {
+                slots.push(origin);
+                self.materials.materials.push(material.clone());
+                slots.len() - 1
+            });
+            set_slot(submesh, slot as u32);
         }
         // A single material serves every slot; with more than one it cannot.
         if self.added_any() {
@@ -184,8 +240,61 @@ impl PartMaterials {
 
     /// Whether a later part added a material to the first part's set.
     pub(crate) fn added_any(&self) -> bool {
-        self.materials.materials.len() > self.first_len
+        self.materials.materials.len() > self.parts.first_len
     }
+
+    /// The set, with the parts behind it.
+    pub(crate) fn finish(mut self) -> MtlFile {
+        self.materials.merged = Some(Arc::new(self.parts));
+        self.materials
+    }
+}
+
+/// The material set of a mesh in a paint that brings the file `paint` for the parts in `attachments`
+/// (`MaterialAttachments` of the paint). `worn`: the set of the mesh in the look it was loaded in. The slots
+/// of the mesh stay.
+///
+/// A mesh of one part wears `paint` as it is. In a merged mesh each part that the paint does not list wears
+/// the material of its own, as in the loader. A paint with an empty list goes on the parts that wear the
+/// file of the first part. A slot that the paint has no entry for follows the rule of [`cover_slots`].
+/// `default_material` is only called when a slot needs it.
+pub(crate) fn paint_parts(
+    worn: &MtlFile,
+    paint: MtlFile,
+    attachments: &str,
+    default_material: impl Fn() -> Result<SubMaterial, Error>,
+) -> Result<MtlFile, Error> {
+    let Some(parts) = &worn.merged else {
+        return Ok(paint);
+    };
+    let first = &parts.groups[0];
+    let wears_paint = |group: &PartGroup| match attachments.trim() {
+        "" => group.source == first.source,
+        _ => group.looks.bare || group.looks.name.as_deref().is_some_and(|name| is_listed(attachments, name)),
+    };
+    if parts.groups.iter().all(wears_paint) && parts.slots.iter().enumerate().all(|(slot, (_, own))| slot == *own as usize) {
+        return Ok(paint);
+    }
+    // `None`: the group keeps what it wears.
+    let files: Vec<Option<&MtlFile>> =
+        parts.groups.iter().map(|group| if wears_paint(group) { Some(&paint) } else { group.looks.own.as_deref() }).collect();
+    let materials = parts.slots.iter().zip(&worn.materials).map(|(&(group, slot), worn)| match files[group] {
+        None => Ok(worn.clone()),
+        Some(file) if !file.material_set.sub_materials => Ok(file.materials[0].clone()),
+        Some(file) => {
+            let missing = || if wears_paint(&parts.groups[group]) { undrawn_decal(worn) } else { None };
+            file.materials.get(slot as usize).cloned().or_else(missing).map_or_else(&default_material, Ok)
+        }
+    });
+    let materials = materials.collect::<Result<_, _>>()?;
+    let first = files[0].unwrap_or(worn);
+    Ok(MtlFile {
+        materials,
+        source_path: first.source_path.clone(),
+        merged: worn.merged.clone(),
+        paint_override: None,
+        material_set: MaterialSetAuthoredData { sub_materials: true, ..first.material_set.clone() },
+    })
 }
 
 fn source_key(materials: &MtlFile) -> Option<String> {
@@ -208,7 +317,6 @@ pub(crate) fn load_default_material(p4k: &starbreaker_p4k::MappedP4k) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mtl::MaterialSetAuthoredData;
 
     fn material(name: &str) -> SubMaterial {
         SubMaterial {
@@ -242,6 +350,7 @@ mod tests {
         MtlFile {
             materials: names.iter().map(|n| material(n)).collect(),
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: MaterialSetAuthoredData { sub_materials, ..Default::default() },
         }
@@ -338,6 +447,24 @@ mod tests {
         assert!(only_the_decal.materials[2].should_hide());
     }
 
+    /// WOR-4431: a part of a merged mesh that wears a short paint follows the same rule. The part that the paint
+    /// does not list keeps its decal.
+    #[test]
+    fn a_mesh_decal_of_a_merged_part_that_a_short_paint_does_not_have_draws_nothing() {
+        let with_decal = |path: &str, names: &[&str]| {
+            let mut file = sourced(path, names);
+            file.materials[1].shader = "MeshDecal".into();
+            file
+        };
+        let looks = |name: &str, listed| PartLooks { name: Some(name.into()), listed: vec![listed], ..Default::default() };
+        let mut parts = PartMaterials::new(with_decal("cage.mtl", &["c0", "c1"]), looks("cage", false));
+        parts.add_part(&mut mesh(&[0, 1, 2]), &with_decal("trunk.mtl", &["t0", "t1", "t2"]), looks("trunk", true));
+        let paint = paint_parts(&parts.finish(), sourced("paint.mtl", &["p0"]), "trunk", || Ok(material("material_default")));
+        let drawn: Vec<_> = paint.unwrap().materials.iter().map(|m| (m.name.clone(), m.should_hide())).collect();
+        let expected = [("c0", false), ("c1", false), ("p0", false), ("t1", true), ("material_default", false)];
+        assert_eq!(drawn, expected.map(|(name, hidden)| (name.to_string(), hidden)));
+    }
+
     #[test]
     fn a_paint_of_one_material_covers_every_slot_with_it() {
         let mut paint = mtl(&["only"], false);
@@ -364,21 +491,21 @@ mod tests {
     fn each_merged_part_draws_with_its_own_materials() {
         let nozzle = sourced("nozzle.mtl", &["n0", "n1", "n2"]);
         let hull = sourced("hull.mtl", &["h0", "h1", "h2", "h3", "h4"]);
-        let mut parts = PartMaterials::new(nozzle.clone());
+        let mut parts = PartMaterials::new(nozzle.clone(), PartLooks::default());
 
         let mut housing = mesh(&[4, 1]);
-        parts.add_part(&mut housing, &hull);
+        parts.add_part(&mut housing, &hull, PartLooks::default());
         assert_eq!(drawn(&housing, &parts.materials), ["h4", "h1"]);
 
         // The same `.mtl` again adds nothing for a slot it already has.
         let mut second = mesh(&[1, 0]);
-        parts.add_part(&mut second, &sourced("HULL.mtl", &["h0", "h1", "h2", "h3", "h4"]));
+        parts.add_part(&mut second, &sourced("HULL.mtl", &["h0", "h1", "h2", "h3", "h4"]), PartLooks::default());
         assert_eq!(drawn(&second, &parts.materials), ["h1", "h0"]);
         assert_eq!(parts.materials.materials.len(), 6);
 
         // A part of the first `.mtl` keeps its slots.
         let mut same = mesh(&[2]);
-        parts.add_part(&mut same, &nozzle);
+        parts.add_part(&mut same, &nozzle, PartLooks::default());
         assert_eq!(slots(&same), [2]);
         assert_eq!(parts.materials.source_path.as_deref(), Some("nozzle.mtl"));
 
@@ -397,9 +524,9 @@ mod tests {
     /// A single material serves every slot, until a second part adds its own.
     #[test]
     fn a_single_material_first_part_does_not_serve_the_other_parts() {
-        let mut parts = PartMaterials::new(mtl(&["only"], false));
+        let mut parts = PartMaterials::new(mtl(&["only"], false), PartLooks::default());
         let mut extra = mesh(&[1]);
-        parts.add_part(&mut extra, &mtl(&["a", "b"], true));
+        parts.add_part(&mut extra, &mtl(&["a", "b"], true), PartLooks::default());
         assert!(parts.added_any());
         resolve_material_slots(&mut extra, &mut parts.materials, || panic!("not needed")).unwrap();
         assert_eq!(drawn(&extra, &parts.materials), ["b"]);

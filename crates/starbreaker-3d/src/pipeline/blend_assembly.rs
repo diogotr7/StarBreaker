@@ -5789,6 +5789,8 @@ mod tests_hand_made;
 mod tests_paint_decals;
 
 #[cfg(test)]
+mod tests_merged_paint;
+#[cfg(test)]
 mod tests_paint_lifts;
 #[cfg(test)]
 mod tests_paint_slots;

@@ -67,6 +67,7 @@ fn a_specular_image_is_a_normal_map_only_in_a_slot_with_that_role() {
             let materials = MtlFile {
                 materials: vec![material],
                 source_path: None,
+                merged: None,
                 paint_override: None,
                 material_set: Default::default(),
             };

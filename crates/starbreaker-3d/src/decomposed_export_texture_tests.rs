@@ -26,6 +26,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
     let material = MtlFile {
         materials: vec![sub],
         source_path: None,
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     };
@@ -204,6 +205,7 @@ fn variant_material_layout_identity() {
     let alpha = MtlFile {
         materials: vec![material("alpha_hull", false), material("trim", false)],
         source_path: Some(alpha_path.into()),
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     };

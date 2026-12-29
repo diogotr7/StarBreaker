@@ -425,6 +425,7 @@ fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     crate::mtl::MtlFile {
         materials: names.iter().map(|n| sub(n)).collect(),
         source_path: Some("Data/Objects/test.mtl".into()),
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     }

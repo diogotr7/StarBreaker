@@ -18,6 +18,7 @@ fn mtl(path: &str, materials: Vec<SubMaterial>) -> MtlFile {
     MtlFile {
         materials,
         source_path: Some(path.into()),
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     }
