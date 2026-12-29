@@ -17,6 +17,16 @@ def own_objects(package_root: Any) -> list[Any]:
     return [obj for obj in objects if obj not in other] if other else objects
 
 
+def separate_lamp_data(package_root: Any, objects: Iterable[Any]) -> None:
+    """Give the lamps of this package their own data where a lamp among ``objects`` of another package has the same.
+    A linked duplicate of a ship (Alt D) shares it, and the passes write in it: the camera fade, the shadow, the sampling."""
+    own = [obj for obj in own_objects(package_root) if obj.type == "LIGHT"]
+    shared = {obj.data for obj in set(objects).difference(own) if obj.type == "LIGHT"}
+    for lamp in own:
+        if lamp.data in shared:
+            lamp.data = lamp.data.copy()
+
+
 def writer_anchor_name(interior: Any, index: int) -> str:
     """The name the Rust ``.blend`` writer gives a container anchor (``interior_parent_empty_name``)."""
     parent = interior.parent_entity_name

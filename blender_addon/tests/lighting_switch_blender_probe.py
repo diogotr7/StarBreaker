@@ -13,6 +13,7 @@ import math
 import re
 import sys
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest import mock
 
@@ -27,6 +28,7 @@ from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import game_match_table, package_passes  # noqa: E402
 from starbreaker_addon.runtime.importer.environment_probes import probe_frame  # noqa: E402
+from starbreaker_addon.runtime.lamp_camera_fade import CAMERA_FADE_NODE  # noqa: E402
 from starbreaker_addon.runtime.material_handoff import MODE_STEPS  # noqa: E402
 from starbreaker_addon.runtime.container_scope import own_objects  # noqa: E402
 
@@ -70,6 +72,15 @@ def plain(text: str | None) -> str | None:
     return re.sub(r"\.\d{3}\b", "", text) if text is not None else None
 
 
+def lamp_look(lamp) -> dict:
+    """The shadow and the camera fade: which lamp its distance follows, and if the fade reaches the light."""
+    tree = lamp.data.node_tree
+    drivers = tree.animation_data.drivers if tree.animation_data else ()
+    follows = {variable.targets[0].id == lamp for curve in drivers for variable in curve.driver.variables if variable.name[0] == "l"}
+    return {"shadow": lamp.data.use_shadow, "fade follows itself": follows,
+            "fade links on": [not link.is_muted for link in tree.links if link.from_node.name == CAMERA_FADE_NODE]}
+
+
 def look(root) -> dict:
     """The boxes and the fog of the package with their materials, and the visibility of the other objects."""
     rows = {}
@@ -79,6 +90,7 @@ def look(root) -> dict:
             rows[key] = (plain(obj.name), material.name, ship.digest(material), obj.get(LIT), len(obj.data.vertices))
     rows["others"] = {plain(obj.name): (obj.visible_diffuse, obj.visible_glossy) for obj in own_objects(root)
                       if not obj.get(PROBE_ID)}
+    rows["lamps"] = {plain(obj.name): lamp_look(obj) for obj in own_objects(root) if obj.type == "LIGHT"}
     fogs = json.loads(plain(root[FOG_REPORT]))
     # Of the scene when the pass of this ship ran: another ship can still have the other mode then. So read the world.
     del fogs["world_hidden_from_volume_scatter"]
@@ -98,13 +110,13 @@ def lit_objects(root) -> dict:
     return {key: set(box.light_linking.receiver_collection.objects) for key, box in objects(root, PROBE_ID).items()}
 
 
-def duplicate(root):
-    """What Shift D does with the whole ship. The root of the copy."""
+def duplicate(root, linked: bool = False):
+    """What Shift D does with the whole ship, or Alt D (``linked``: both ships share the lamp data). The root of the copy."""
     bpy.ops.object.select_all(action="DESELECT")
     for obj in [root, *root.children_recursive]:
         obj.select_set(True)
     bpy.context.view_layer.objects.active = root
-    bpy.ops.object.duplicate()
+    bpy.ops.object.duplicate(linked=linked)
     bpy.context.view_layer.update()
     return bpy.context.view_layer.objects.active
 
@@ -150,6 +162,10 @@ def add_room(root, interior) -> None:
     wall.matrix_local = probe_frame(interior.environment_probes[0])
     beside = add_child(anchor, "beside", 0.1)  # just outside the larger box, by the axes of the world
     beside.matrix_world = Matrix.Translation(CONTAINER @ probe_frame(interior.environment_probes[1]).translation + Vector((4.5, 0.0, 0.0)))
+    lamp = bpy.data.objects.new("lamp", bpy.data.lights.new("lamp", "POINT"))
+    lamp.data.use_nodes = True
+    anchor.users_collection[0].objects.link(lamp)
+    lamp.parent = anchor
     for record in interior.fog_volumes:
         obj = add_child(anchor, f"fog_{record.name}", 2.0)  # the unit shape
         obj.matrix_local = probe_frame(record) @ Matrix.Scale(0.5, 4)
@@ -170,10 +186,12 @@ def make_file() -> dict:
     light = {"name": "glow", "light_type": "Ambient", "semantic_light_kind": "ambient_proxy", "position": [0.0, 0.0, 0.0],
              "rotation": [1.0, 0.0, 0.0, 0.0], "radius": 9.0, "active_state": "on",
              "states": {"on": {"intensity_raw": 1.0, "color": [2.0, 1.0, 0.5]}}}
+    lamp = {**light, "name": "lamp", "light_type": "Omni", "semantic_light_kind": "point", "shadow_casting": False,
+            "fade_min_distance_m": 0.0, "fade_min_fade_m": 5.0}
     ship.write_json(scene, {**json.loads(scene.read_text(encoding="utf-8")), "interiors": [{
         "name": "cabin", "container_transform": [list(column) for column in CONTAINER.transposed()],
         "environment_probes": [probe("near", [0.5, 0.0, 1.0], [3.0, 4.0, 3.0]), probe("far", [0.8, 0.0, 0.9], [6.0, 7.0, 6.0])],
-        "lights": [light], "placements": [], "fog_volumes": [fog("mist", 0.5), fog("dry", 90.0)]}]})
+        "lights": [light, lamp], "placements": [], "fog_volumes": [fog("mist", 0.5), fog("dry", 90.0)]}]})
     root, _mesh = ship.ship(scene)
     add_room(root, PackageBundle.load(scene).scene.interiors[0])
     switch(GAME_MATCH)
@@ -181,6 +199,7 @@ def make_file() -> dict:
     assert shown(root, PROBE_ID) == {"0:id-near": "lit 0:id-near", "0:id-far": "lit 0:id-far"}, built
     assert shown(root, FOG_ID) == {MIST: f"lit {MIST}", DRY: "fog_dry"}, built
     assert json.loads(objects(root, FOG_ID)[MIST][LIT])["ambient_lights"] == ["glow"], built
+    assert built[GAME_MATCH]["lamps"] == {"lamp": {"shadow": False, "fade follows itself": {True}, "fade links on": [True]}}, built
     assert built[GAME_MATCH]["others"]["wall"] == (False, False), built
     assert built[GAME_MATCH]["others"]["beside"] == (True, True), built
     switch(REALISTIC)
@@ -280,12 +299,12 @@ class SwitchTests(unittest.TestCase):
                     self.check_light_of_the_probes(self.root)
 
     def test_a_duplicate_has_the_same_light_at_its_own_place(self) -> None:
-        for mode_first in (True, False):
-            with self.subTest(mode_first=mode_first):
+        for mode_first, linked in product((True, False), repeat=2):
+            with self.subTest(mode_first=mode_first, linked=linked):
                 self.open(SOURCE)
                 if mode_first:
                     switch(GAME_MATCH)
-                copy = duplicate(self.root)
+                copy = duplicate(self.root, linked)
                 self.assertNotEqual(copy, self.root)
                 copy.matrix_world = MOVES["moved and turned"] @ copy.matrix_world
                 bpy.context.view_layer.update()

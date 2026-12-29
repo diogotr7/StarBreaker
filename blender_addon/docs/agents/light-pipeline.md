@@ -65,7 +65,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   with the ship where the exporter put it (`way_home`): test there too, or a turned ship gets other results. A ship
   duplicated in Game match gets its own light links from `link_duplicates` (a depsgraph handler and a timer in `ui.py`;
   a script in the background calls it). Each pass takes only the objects of its own ship (`own_objects`), not those of a ship
-  parented under it. A duplicate needs its own light sets, and Cycles allows 64 in a scene
+  parented under it. A linked duplicate (Alt D) shares the lamp data of the first ship, and the passes write in it, so
+  `PackagePasses` first gives the ship its own (`separate_lamp_data`). A duplicate needs its own light sets, and Cycles allows 64 in a scene
   (`cycles-and-bpy-pitfalls.md`): the probe boxes of the rooms over the limit light their whole box, so such a copy
   does not look the same (`rooms_over_link_limit` in `starbreaker_area_light_report`). A fog volume that the user moves or
   copies alone keeps the light of its old place. When one interior is out of its place in the ship (`places` in the table), or the

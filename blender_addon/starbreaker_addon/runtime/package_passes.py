@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable
 
 from . import package_settings
 from .constants import PROP_PACKAGE_ROOT
+from .container_scope import separate_lamp_data
 from .importer.area_lights import AreaLightsMixin, has_links_of_another_ship, remove_area_lights
 from .importer.environment_probes import EnvironmentProbesMixin
 from .importer.fog_volumes import FogVolumesMixin
@@ -44,6 +45,7 @@ class PackagePasses(EnvironmentProbesMixin, FogVolumesMixin, AreaLightsMixin):
         from .package_ops import _load_package_from_root
 
         self.context, self.package_root = context, package_root
+        separate_lamp_data(package_root, context.scene.objects)
         self.package = _load_package_from_root(package_root)
 
 
