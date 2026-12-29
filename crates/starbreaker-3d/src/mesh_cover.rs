@@ -263,11 +263,12 @@ pub fn covered_triangles(triangles: &[Option<Triangle>]) -> Vec<bool> {
 }
 
 /// For each of `faces`: whether it shares some area with one of `under` that
-/// lies in its plane, looks the same way and moves with it.
-pub fn lies_on(faces: &[Triangle], under: &[Triangle]) -> Vec<bool> {
+/// lies in its plane, looks the same way and moves with it. Corners up to `step`
+/// off the plane count as in it (the step of the file's positions).
+pub fn lies_on(faces: &[Triangle], under: &[Triangle], step: f32) -> Vec<bool> {
     // One list, faces first: the tree holds only the triangles after them.
     let all: Vec<Option<Triangle>> = faces.iter().chain(under).copied().map(Some).collect();
-    let tolerance = rounding(&all);
+    let tolerance = rounding(&all).max(f64::from(step));
     let prisms: Vec<Option<Prism>> = all.iter().map(|t| t.and_then(|t| Prism::new(t.corners))).collect();
     let bounds: Vec<Bounds> = all.iter().map(|t| Bounds::of(t.iter().flat_map(|t| t.corners))).collect();
     let solid = (faces.len() as u32..all.len() as u32).filter(|&t| prisms[t as usize].is_some()).collect();

@@ -16,6 +16,13 @@ pub fn decode_half4(raw: [u16; 4]) -> [f32; 4] {
     ]
 }
 
+/// Half the size of the bounding box on one axis, as positions are scaled by it.
+/// At least 1.0, matching CryEngine-Converter: when the box is < 2m in an axis,
+/// this effectively outputs raw SNorm values for that axis (no bbox scaling).
+fn half_extent(min: f32, max: f32) -> f32 {
+    ((max - min) / 2.0).max(1.0)
+}
+
 /// Dequantize a position from signed-normalized i16 values to world-space f32.
 ///
 /// The raw u16 values are reinterpreted as signed i16 and divided by 32767
@@ -26,14 +33,17 @@ pub fn dequantize_position(raw: [u16; 3], min: &[f32; 3], max: &[f32; 3]) -> [f3
     let mut result = [0.0f32; 3];
     for i in 0..3 {
         let snorm = raw[i] as i16 as f32 / 32767.0;
-        // Clamp half_extent to minimum 1.0 per axis, matching CryEngine-Converter.
-        // When the bbox extent is < 2m in an axis, clamping to 1.0 effectively
-        // outputs raw SNorm values for that axis (no bbox scaling).
-        let half_extent = ((max[i] - min[i]) / 2.0).max(1.0);
+        let half_extent = half_extent(min[i], max[i]);
         let center = (max[i] + min[i]) / 2.0;
         result[i] = snorm * half_extent + center;
     }
     result
+}
+
+/// The largest distance between two neighbouring values of a position that
+/// [`dequantize_position`] reads: 1/32767 of the largest half extent.
+pub fn position_step(min: &[f32; 3], max: &[f32; 3]) -> f32 {
+    (0..3).map(|i| half_extent(min[i], max[i])).fold(0.0, f32::max) / 32767.0
 }
 
 /// Normal (vec3) and tangent (vec4, w = bitangent sign) extracted from a TBN quaternion.
@@ -211,6 +221,18 @@ mod tests {
         // With Z sign bit set
         let v2 = decode_packed_unit_vector(0x3FFF | (0x3FFF << 15) | (1 << 30));
         assert!((v2[2] + 1.0).abs() < 0.01, "Z should be ~-1, got {}", v2[2]);
+    }
+
+    /// One step of the raw value moves the position by the step, also in a box
+    /// under 2 m.
+    #[test]
+    fn position_step_is_one_raw_step() {
+        for size in [1.0, 40.0] {
+            let (min, max) = ([0.0; 3], [size, 0.5, 0.5]);
+            let [a, b] = [0, 1].map(|raw| dequantize_position([raw, 0, 0], &min, &max)[0]);
+            assert!((b - a - position_step(&min, &max)).abs() < 1e-5 * size);
+            assert!(b > a);
+        }
     }
 
     #[test]

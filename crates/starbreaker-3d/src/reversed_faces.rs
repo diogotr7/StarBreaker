@@ -13,10 +13,11 @@
 //!   the faces under it.
 //!
 //! A face turns only when it lies on a good face: one of the same submesh, in
-//! its plane, that shares some area with it and looks the way of its normals
-//! ([`crate::mesh_cover::lies_on`]). The good face shows which side is out. A
-//! reversed face alone does not: on a wing mount of the F8C the corner order
-//! is right and the normals of the whole part look in.
+//! its plane (within one step of the file's positions), that shares some area
+//! with it and looks the way of its normals ([`crate::mesh_cover::lies_on`]).
+//! The good face shows which side is out. A reversed face alone does not: on a
+//! wing mount of the F8C the corner order is right and the normals of the whole
+//! part look in.
 //!
 //! Only the corner order changes: vertices and normals stay. Only two-sided
 //! materials ([`SubMaterial::authored_two_sided`]) that fill each pixel
@@ -25,6 +26,7 @@
 //! would show it. For decals see [`crate::decal_normals`].
 
 use crate::decal_normals::against_normals;
+use crate::dequant::position_step;
 use crate::mesh_cover::lies_on;
 use crate::mesh_dedup::{motion_ids, triangle};
 use crate::mtl::{MtlFile, SubMaterial};
@@ -37,6 +39,7 @@ pub fn turn_reversed_solid_faces(mesh: &mut Mesh, materials: Option<&MtlFile>) -
     let (Some(mtl), Some(normals)) = (materials, mesh.normals.as_ref()) else { return 0 };
     let vertices = mesh.positions.len().min(normals.len());
     let against = |tri: [u32; 3]| against_normals(&mesh.positions, normals, &tri);
+    let step = position_step(&mesh.scaling_min, &mesh.scaling_max);
     let mut motions = None;
     // Where the corners of the faces to turn start in the index buffer.
     let mut turned: Vec<usize> = Vec::new();
@@ -64,7 +67,7 @@ pub fn turn_reversed_solid_faces(mesh: &mut Mesh, materials: Option<&MtlFile>) -
             .filter(|&(_, [a, b, c])| against([a, c, b]))
             .filter_map(|(_, tri)| triangle(mesh, motions, &tri))
             .collect();
-        turned.extend(at.iter().zip(lies_on(&reversed, &good)).filter(|(_, on)| *on).map(|(at, _)| *at));
+        turned.extend(at.iter().zip(lies_on(&reversed, &good, step)).filter(|(_, on)| *on).map(|(at, _)| *at));
     }
     for &at in &turned {
         mesh.indices.swap(at + 1, at + 2);
@@ -157,6 +160,21 @@ mod tests {
             two.indices = vec![0, 2, 1, 3, 4, 5];
             assert_eq!(turn_reversed_solid_faces(&mut two, Some(&materials())), 0);
             assert_eq!(two.indices, [0, 2, 1, 3, 4, 5]);
+        }
+    }
+
+    /// The file stores positions in steps, so the good face can lie one step off
+    /// the plane; two steps off, it is another surface.
+    #[test]
+    fn a_good_face_within_one_position_step_counts() {
+        let step = crate::dequant::position_step(&[0.0; 3], &[1.0; 3]);
+        for (off, turned) in [(0.9 * step, 1), (2.0 * step, 0)] {
+            let mut two = mesh();
+            two.positions.extend([[0.0, 0.0, off], [1.0, 0.0, off], [0.0, 1.0, off]]);
+            two.normals = Some(vec![[0.0, 0.0, 1.0]; 6]);
+            two.submeshes.truncate(1);
+            two.indices = vec![0, 2, 1, 3, 4, 5];
+            assert_eq!(turn_reversed_solid_faces(&mut two, Some(&materials())), turned);
         }
     }
 
