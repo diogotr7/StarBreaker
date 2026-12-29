@@ -19,8 +19,7 @@
 //! - `arithmetic`: the rounding of `mathutils`, `numpy` and Python.
 //! - `scene`: the input types; `part`: an object at work, its triangles and its slots.
 //! - `rays`: the ray trees and the hosts under a face.
-//! - `cut_path`, `cut`, `cut_all`: the cuts at host borders, of a face, an object and all objects;
-//!   `object_cuts`: those that the next run can take.
+//! - `cut_path`, `cut`, `cut_all`: the cuts at host borders, of a face, an object and all objects.
 //! - `alpha_map`, `cover`, `hole`: the faces that must take no clone.
 //! - `bind`: the slots and the host values of the corners, and the faces over a light; `srgb`: byte
 //!   colours.
@@ -33,7 +32,6 @@ mod cut;
 mod cut_all;
 mod cut_path;
 mod hole;
-mod object_cuts;
 pub(crate) mod part;
 mod rays;
 mod scene;
@@ -55,7 +53,6 @@ pub use scene::{Cover, HostLayer, LightKind, Material, Mesh, Object, Scene, Slot
 
 use cover::Covers;
 use cut_all::cut_all;
-use object_cuts::ObjectCuts;
 use part::{Part, Shape};
 use rays::HostTree;
 
@@ -141,15 +138,8 @@ fn slots_with(scene: &Scene, parts: &[Part], is_wanted: impl Fn(&Object, &Materi
         .collect()
 }
 
-/// Cut the relief decals of `parts`. `None` without a decal or without a host. `old`: the cuts of each
-/// object in the run before; the second result is for the next run.
-fn cut_objects(
-    scene: &Scene,
-    parts: &mut [Part],
-    input: &CutInput,
-    old: &ObjectCuts,
-    timing: &mut RunTiming,
-) -> Result<Option<(CutObjects, ObjectCuts)>, String> {
+/// Cut the relief decals of `parts`. `None` without a decal or without a host.
+fn cut_objects(scene: &Scene, parts: &mut [Part], input: &CutInput, timing: &mut RunTiming) -> Result<Option<CutObjects>, String> {
     let start = Instant::now();
     let relief = relief_faces(scene, parts);
     timing.prepare += start.elapsed();
@@ -163,7 +153,7 @@ fn cut_objects(
     let start = Instant::now();
     let lights = HostTree::new(parts, &input.lights, false)?;
     timing.trees += start.elapsed();
-    let (rounds, object_cuts, cut_timing) = cut_all(parts, &relief, &hosts, lights.as_ref(), &input.hosts, old)?;
+    let (rounds, cut_timing) = cut_all(parts, &relief, &hosts, lights.as_ref(), &input.hosts)?;
     timing.cut = cut_timing;
     if rounds.iter().any(|round| round.cuts > 0) {
         // The triangle numbers of a cut mesh are stale.
@@ -171,8 +161,7 @@ fn cut_objects(
         hosts = HostTree::new(parts, &input.hosts, false)?.ok_or("relief hosts: no host after the cuts")?;
         timing.trees += start.elapsed();
     }
-    let shapes = parts.iter().map(|part| part.shape.clone()).collect();
-    Ok(Some((CutObjects { rounds, shapes, hosts }, object_cuts)))
+    Ok(Some(CutObjects { rounds, shapes: parts.iter().map(|part| part.shape.clone()).collect(), hosts }))
 }
 
 /// All that the cuts depend on: for each slot of each object, and how far each object lifts its decals.
@@ -195,26 +184,16 @@ struct CutObjects {
 
 /// What a run of the pass leaves for the next paint of the same objects: the cuts, which are most of
 /// the work, are the same in all paints with the same hosts, lights, relief decals and decal offsets.
-/// In other paints an object can still take its own cut again.
 #[derive(Default)]
 pub struct Kept {
     /// The objects before the cuts.
     shapes: Vec<Shape>,
     cut: Option<(Arc<CutInput>, CutObjects)>,
-    /// From the last run that cut.
-    object_cuts: ObjectCuts,
 }
 
 impl Kept {
-    /// For the same objects with other meshes for some of them: an object that has its mesh still can
-    /// take its cut from here.
-    pub fn for_other_meshes(&self) -> Self {
-        Self { object_cuts: self.object_cuts.clone(), ..Self::default() }
-    }
-
     /// Bytes in the retained shape vectors and their distinct triangulations, before and after cuts.
-    /// Mesh payloads are shared through Arcs. This count also excludes the host tree, the cut
-    /// records, and what the cuts of single objects keep beside these shapes (borders, a replaced cut).
+    /// Mesh payloads are shared through Arcs. This count also excludes the host tree and cut records.
     pub fn shape_bytes(&self) -> usize {
         let mut seen = HashSet::new();
         let shape_bytes = |shapes: &Vec<Shape>| {
@@ -275,11 +254,8 @@ pub fn find_foreign_hosts_timed(scene: &Scene, kept: &mut Kept, timing: &mut Run
     }
     timing.previous = Some(input.clone());
     if !timing.cut_reused {
-        kept.cut = None; // of the old one, only the cuts of single objects are of use
-        let Some((cut, object_cuts)) = cut_objects(scene, &mut parts, &input, &kept.object_cuts, timing)? else {
-            return Ok(Answer::default());
-        };
-        kept.object_cuts = object_cuts;
+        kept.cut = None; // the old one needs its memory no more
+        let Some(cut) = cut_objects(scene, &mut parts, &input, timing)? else { return Ok(Answer::default()) };
         kept.cut = Some((input, cut));
     }
     let CutObjects { rounds, shapes, hosts } = &kept.cut.as_ref().expect("made above").1;

@@ -23,9 +23,8 @@ impl KeptPaints {
             (first, "first")
         } else {
             if self.alternate.as_ref().is_none_or(|entry| entry.meshes.as_slice() != meshes) {
-                // Drop the evicted shapes and cut before any solver allocations for this set. The new entry
-                // starts with the cuts of single objects of the first one, which stay in memory anyway.
-                self.alternate = Some(Entry { meshes: meshes.to_vec(), kept: first.kept.for_other_meshes() });
+                // Drop the evicted shapes and cut before any solver allocations for this set.
+                self.alternate = Some(Entry { meshes: meshes.to_vec(), kept: Kept::default() });
             }
             (self.alternate.as_mut().expect("alternate entry selected"), "alternate")
         };

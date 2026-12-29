@@ -110,18 +110,6 @@ impl Borders {
         let points = used.iter().map(|&point| part.place.point(wide(positions[welded[point] as usize]))).collect();
         Ok(Self { points, edges, normals, chains, chain_of })
     }
-
-    /// Whether a cut along the other border is the same to the last bit. For `==` the zeros of both
-    /// signs are one, but a cut can store either. `chain_of` comes from `chains`.
-    pub(super) fn has_same_bits(&self, other: &Self) -> bool {
-        let same = |a: &[P3], b: &[P3]| {
-            a.len() == b.len() && a.iter().flatten().zip(b.iter().flatten()).all(|(a, b)| a.to_bits() == b.to_bits())
-        };
-        self.edges == other.edges
-            && self.chains == other.chains
-            && same(&self.points, &other.points)
-            && same(&self.normals, &other.normals)
-    }
 }
 
 /// The corners of a face now.

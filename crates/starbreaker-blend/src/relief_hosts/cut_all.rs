@@ -9,8 +9,6 @@
 //! Here all objects are cut at the same time, with the borders before any cut. Then each object, in
 //! the order of the scene, is checked against the borders that it would have read there. When one is
 //! another border, the object is cut again with the right ones.
-//!
-//! An object takes its cut from the run before (`object_cuts.rs`) when all input of that cut is the same.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -19,7 +17,6 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 
 use super::cut::{Borders, cut_at_foreign_borders};
-use super::object_cuts::{ObjectCut, ObjectCuts};
 use super::part::Part;
 use super::rays::HostTree;
 use super::timing::CutTiming;
@@ -32,10 +29,6 @@ struct CutObject<'a> {
     rounds: Vec<CutRound>,
     /// The other objects, in the order in which their borders were read first.
     read: Vec<u32>,
-    /// Its cut, for the next run. `None` unless it had one round.
-    kept: Option<Arc<ObjectCut>>,
-    /// Whether the first round is from an earlier run.
-    is_reused: bool,
 }
 
 /// The input of [`cut_object`] for one object.
@@ -46,54 +39,25 @@ struct Work<'a> {
     across: BTreeMap<u32, Across>,
 }
 
-/// The first round of an object: one of the `old` cuts when it had the same input, and whether it is one.
-fn first_cut(
-    part: &Part,
-    faces: &[u32],
-    across: &BTreeMap<u32, Across>,
-    old: &[Arc<ObjectCut>],
-    border_of: &mut dyn FnMut(u32) -> Result<Arc<Borders>, String>,
-) -> Result<(Arc<ObjectCut>, bool), String> {
-    // The borders that `cut_at_foreign_borders` reads, in its order.
-    let others: BTreeSet<u32> = across.values().flat_map(|across| &across.others).copied().collect();
-    let borders = others.into_iter().map(&mut *border_of).collect::<Result<Vec<_>, String>>()?;
-    if let Some(same) = old.iter().find(|old| old.is_for(part, faces, across, &borders)) {
-        return Ok((same.clone(), true));
-    }
-    let cut = cut_at_foreign_borders(part, across, border_of)?;
-    let mesh = part.shape.mesh.clone();
-    Ok((Arc::new(ObjectCut { mesh, faces: faces.to_vec(), across: across.clone(), borders, cut }), false))
-}
-
-/// `old`: the cuts of the object in the run before.
 fn cut_object<'a>(
     mut part: Part<'a>,
     work: &Work,
     hosts: &HostTree,
     lights: Option<&HostTree>,
-    old: &[Arc<ObjectCut>],
     border_of: &mut dyn FnMut(u32) -> Result<Arc<Borders>, String>,
 ) -> Result<CutObject<'a>, String> {
     let (mut rounds, mut read) = (Vec::new(), Vec::new());
     let mut faces: Vec<u32> = work.decals.keys().copied().collect();
     let mut across = work.across.clone();
-    let (mut first, mut is_reused) = (None, false);
     while !across.is_empty() {
         let corners = |part: &Part, face: u32| part.face_corners(face).len();
         let before: Vec<usize> = faces.iter().map(|&face| corners(&part, face)).collect();
-        let mut border = |other: u32| {
+        let cut = cut_at_foreign_borders(&part, &across, &mut |other| {
             if !read.contains(&other) {
                 read.push(other);
             }
             border_of(other)
-        };
-        let cut = if rounds.is_empty() {
-            let (cut, is_old) = first_cut(&part, &faces, &across, old, &mut border)?;
-            is_reused = is_old;
-            first.insert(cut).cut.clone()
-        } else {
-            cut_at_foreign_borders(&part, &across, &mut border)?
-        };
+        })?;
         let mut cuts = 0;
         if let Some((shape, count)) = cut {
             (part.shape, cuts) = (shape, count);
@@ -107,28 +71,22 @@ fn cut_object<'a>(
             .map(|(face, _)| face)
             .collect();
         rounds.push(CutRound { object: work.number, across, cuts });
-        // With the tree of this run, also after an old cut: it can show a host that was not there before.
         across = hosts.faces_across_others(&part, work.number, faces.iter().copied(), lights);
     }
-    let kept = first.filter(|_| rounds.len() == 1);
-    Ok(CutObject { part, rounds, read, kept, is_reused })
+    Ok(CutObject { part, rounds, read })
 }
 
-/// Cut the decal faces at the borders of the hosts in other objects. `old`: from the run before; the
-/// second result is for the next one.
+/// Cut the decal faces at the borders of the hosts in other objects.
 pub(super) fn cut_all(
     parts: &mut [Part],
     relief: &[(u32, BTreeMap<u32, u32>)],
     hosts: &HostTree,
     lights: Option<&HostTree>,
     host_slots: &[Vec<bool>],
-    old: &ObjectCuts,
-) -> Result<(Vec<CutRound>, ObjectCuts, CutTiming), String> {
-    let border = |parts: &[Part], number: u32, is_cut: bool| {
-        Borders::new(&parts[number as usize], &host_slots[number as usize]).map(|border| old.shared(number, is_cut, border))
-    };
+) -> Result<(Vec<CutRound>, CutTiming), String> {
+    let border = |parts: &[Part], number: u32| Borders::new(&parts[number as usize], &host_slots[number as usize]).map(Arc::new);
     let uncut: Vec<OnceLock<Result<Arc<Borders>, String>>> = parts.iter().map(|_| OnceLock::new()).collect();
-    let uncut_border = |parts: &[Part], number: u32| uncut[number as usize].get_or_init(|| border(parts, number, false)).clone();
+    let uncut_border = |parts: &[Part], number: u32| uncut[number as usize].get_or_init(|| border(parts, number)).clone();
     let parallel = Instant::now();
     let all: Vec<(Work, CutObject, Duration, Duration)> = {
         let parts = &*parts;
@@ -140,7 +98,7 @@ pub(super) fn cut_all(
                 let across = hosts.faces_across_others(part, *number, decals.keys().copied(), lights);
                 let query_time = timer.elapsed();
                 let work = Work { number: *number, decals, across };
-                let cut = cut_object(part.clone(), &work, hosts, lights, old.of(*number), &mut |other| uncut_border(parts, other))?;
+                let cut = cut_object(part.clone(), &work, hosts, lights, &mut |other| uncut_border(parts, other))?;
                 Ok((work, cut, query_time, timer.elapsed() - query_time))
             })
             .collect::<Result<_, String>>()?
@@ -151,7 +109,6 @@ pub(super) fn cut_all(
     let reconcile = Instant::now();
     let mut rounds = Vec::new();
     let mut is_cut = BTreeSet::new();
-    let mut object_cuts = ObjectCuts::default();
     // The borders that a cut in turn reads.
     let mut borders: BTreeMap<u32, Arc<Borders>> = BTreeMap::new();
     for (work, mut cut, first_query, first_cut) in all {
@@ -161,13 +118,7 @@ pub(super) fn cut_all(
             if let Some(border) = borders.get(&other) {
                 return Ok(border.clone());
             }
-            let border = if is_cut.contains(&other) {
-                let border = border(parts, other, true)?;
-                object_cuts.borders.insert((other, true), border.clone());
-                border
-            } else {
-                uncut_border(parts, other)?
-            };
+            let border = if is_cut.contains(&other) { border(parts, other)? } else { uncut_border(parts, other)? };
             borders.insert(other, border.clone());
             Ok(border)
         };
@@ -179,39 +130,58 @@ pub(super) fn cut_all(
                 break; // the borders after this one are perhaps not read
             }
         }
-        let mut kept: Vec<Arc<ObjectCut>> = cut.kept.take().into_iter().collect();
         if !is_right {
-            let part = parts[work.number as usize].clone();
-            cut = cut_object(part, &work, hosts, lights, old.of(work.number), &mut |other| read(parts, other))?;
-            kept.extend(cut.kept.take());
+            cut = cut_object(parts[work.number as usize].clone(), &work, hosts, lights, &mut |other| read(parts, other))?;
         }
-        if !kept.is_empty() {
-            object_cuts.cuts.insert(work.number, kept);
-        }
-        timing.objects += usize::from(!cut.rounds.is_empty());
-        timing.reused += usize::from(cut.is_reused);
         if cut.rounds.iter().any(|round| round.cuts > 0) {
             is_cut.insert(work.number);
             parts[work.number as usize] = cut.part;
         }
         rounds.append(&mut cut.rounds);
     }
-    for (number, border) in (0..).zip(uncut) {
-        if let Some(Ok(border)) = border.into_inner() {
-            object_cuts.borders.insert((number, false), border);
-        }
-    }
     timing.reconcile = reconcile.elapsed();
-    Ok((rounds, object_cuts, timing))
+    Ok((rounds, timing))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::part::Shape;
     use super::super::rays::HostTree;
-    use super::super::tests::{rectangles, with_slots};
-    use super::super::Object;
+    use super::super::tests::object;
+    use super::super::{Mesh, Object, Slot};
     use super::*;
+    use crate::blender_bmesh::{Layer, MeshArrays};
+
+    /// Rectangles (low x, low y, high x, high y, height, slot) that share the points at one place.
+    fn rectangles(faces: &[([f32; 4], f32, i32)]) -> Arc<Mesh> {
+        let mut arrays = MeshArrays { face_offsets: vec![0], ..MeshArrays::default() };
+        for &([left, low, right, high], z, slot) in faces {
+            let corners = [[left, low, z], [right, low, z], [right, high, z], [left, high, z]].map(|point| {
+                let place = arrays.positions.iter().position(|own| *own == point);
+                place.unwrap_or_else(|| {
+                    arrays.positions.push(point);
+                    arrays.positions.len() - 1
+                }) as u32
+            });
+            for i in 0..4 {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let place = arrays.edges.iter().position(|edge| *edge == [a, b] || *edge == [b, a]);
+                arrays.corner_edges.push(place.unwrap_or_else(|| {
+                    arrays.edges.push([a, b]);
+                    arrays.edges.len() - 1
+                }) as u32);
+            }
+            arrays.corner_verts.extend(corners);
+            arrays.face_offsets.push(arrays.corner_verts.len() as i32);
+            arrays.material_index.push(slot);
+        }
+        arrays.corner_layers = vec![Layer::Float2(vec![[0.0; 2]; arrays.corner_verts.len()])];
+        Arc::new(Mesh { arrays, vert_names: Vec::new(), corner_names: vec!["UVMap".to_string()] })
+    }
+
+    fn with_slots(mesh: Arc<Mesh>, slots: &[u32]) -> Object {
+        Object { slots: slots.iter().map(|&material| Slot::Material(material)).collect(), ..object(mesh, 0) }
+    }
 
     /// The cuts one object after the other.
     fn cut_in_turn(parts: &mut [Part], relief: &[(u32, BTreeMap<u32, u32>)], hosts: &HostTree, host_slots: &[Vec<bool>]) -> Vec<CutRound> {
@@ -220,7 +190,7 @@ mod tests {
             let part = parts[*number as usize].clone();
             let across = hosts.faces_across_others(&part, *number, decals.keys().copied(), None);
             let work = Work { number: *number, decals, across };
-            let cut = cut_object(part, &work, hosts, None, &[], &mut |other| {
+            let cut = cut_object(part, &work, hosts, None, &mut |other| {
                 let border = || Borders::new(&parts[other as usize], &host_slots[other as usize]).map(Arc::new);
                 Ok(borders.entry(other).or_insert(border()?).clone())
             });
@@ -254,7 +224,7 @@ mod tests {
 
             let (mut wanted, mut found) = (parts(), parts());
             let rounds = cut_in_turn(&mut wanted, &relief, &hosts, &host_slots);
-            assert_eq!(cut_all(&mut found, &relief, &hosts, None, &host_slots, &ObjectCuts::default()).unwrap().0, rounds, "{order:?}");
+            assert_eq!(cut_all(&mut found, &relief, &hosts, None, &host_slots).unwrap().0, rounds, "{order:?}");
             for (found, wanted) in found.iter().zip(&wanted) {
                 assert_eq!(found.shape.mesh, wanted.shape.mesh, "{order:?}");
             }
