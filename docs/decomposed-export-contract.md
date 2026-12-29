@@ -801,6 +801,14 @@ empty with the name, place and properties of the projector, in the collection of
     with this decal in its material. If no face is left, there is no decal object (WOR-4056).
   - The mesh is 1 mm above the highest decal mesh that has one of its faces, or above the surface if there is none.
     Boxes that overlap it but have no face left under it do not lift it.
+  - Faces that share an edge stay together, so the lifted mesh has no gap that shows the bare surface (WOR-4391). A point
+    that they share goes to the nearest place at least one lift above the planes of all its faces: at an edge, where the
+    lifted planes meet. It moves 2 lifts at most, so at a very sharp edge the faces lie lower. Faces that would lie lower
+    than half a lift there do not all stay together: two that turn away from each other by more than 151 degrees, as the
+    two sides of a sheet do, or faces that look all ways, as the sides of a needle do at its tip. Then the faces that
+    turn least from each other stay together, and the sharpest edges open. All the decal meshes of an object use the
+    same places, in units of the lift, so they keep their order. A gap that a modifier of the object itself opens at an
+    edge (the 1 mm decal offset) stays as it is, and does not grow with the height.
   - The mesh has only the layers that its materials read, and those that it shows as active or default.
   - `starbreaker_projector_receivers` on the empty, and `decal_meshes` in the report, do not count a decal that has no
     object for this reason.
