@@ -13,6 +13,9 @@
 //! positions ([`rounding`]): faces further apart than that are two surfaces.
 //! A triangle that is covered only in part stays whole.
 //!
+//! [`lies_on`] asks less: whether a face shares some area with a face under it
+//! in the same plane ([`crate::reversed_faces`]).
+//!
 //! This module uses only `std`, so `rustc --test` can run it alone.
 
 /// One triangle of a submesh.
@@ -73,6 +76,15 @@ impl Prism {
     /// Whether `other` lies in this plane and looks the same way.
     fn carries(&self, other: &Prism, tolerance: f64) -> bool {
         dot(self.normal, other.normal) > 0.0 && other.corners.iter().all(|&p| self.above_plane(p).abs() <= tolerance)
+    }
+
+    /// Whether the two triangles of one plane share some area: no edge of
+    /// either has the other one outside it.
+    fn overlaps(&self, other: &Prism, tolerance: f64) -> bool {
+        let apart = |a: &Prism, b: &Prism| {
+            (0..3).any(|e| b.corners.iter().all(|&p| a.outside_edge(e, p) >= -tolerance))
+        };
+        !apart(self, other) && !apart(other, self)
     }
 
     /// Append the parts of the convex polygon `piece` outside this triangle.
@@ -248,6 +260,33 @@ pub fn covered_triangles(triangles: &[Option<Triangle>]) -> Vec<bool> {
         });
     }
     covered
+}
+
+/// For each of `faces`: whether it shares some area with one of `under` that
+/// lies in its plane, looks the same way and moves with it.
+pub fn lies_on(faces: &[Triangle], under: &[Triangle]) -> Vec<bool> {
+    // One list, faces first: the tree holds only the triangles after them.
+    let all: Vec<Option<Triangle>> = faces.iter().chain(under).copied().map(Some).collect();
+    let tolerance = rounding(&all);
+    let prisms: Vec<Option<Prism>> = all.iter().map(|t| t.and_then(|t| Prism::new(t.corners))).collect();
+    let bounds: Vec<Bounds> = all.iter().map(|t| Bounds::of(t.iter().flat_map(|t| t.corners))).collect();
+    let solid = (faces.len() as u32..all.len() as u32).filter(|&t| prisms[t as usize].is_some()).collect();
+    let tree = Tree::new(solid, &bounds);
+    let mut stack = Vec::new();
+    (0..faces.len())
+        .map(|t| {
+            let Some(face) = &prisms[t] else { return false };
+            let min = bounds[t].min.map(|x| f64::from(x) - tolerance);
+            let max = bounds[t].max.map(|x| f64::from(x) + tolerance);
+            tree.any(&mut stack, t, min, max, |o| {
+                // Either plane will do: that of a small triangle is less exact.
+                under[o - faces.len()].motion == faces[t].motion
+                    && prisms[o].as_ref().is_some_and(|o| {
+                        (o.carries(face, tolerance) || face.carries(o, tolerance)) && o.overlaps(face, tolerance)
+                    })
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

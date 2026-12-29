@@ -143,7 +143,7 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, rule: impl Fn(&SubMesh) -> Opt
 
 /// The triangle on the vertices `corners`; `None` when its corners do not
 /// move together.
-fn triangle(mesh: &Mesh, motions: &[u32], corners: &[u32]) -> Option<Triangle> {
+pub(crate) fn triangle(mesh: &Mesh, motions: &[u32], corners: &[u32]) -> Option<Triangle> {
     let position = |i: usize| mesh.positions.get(corners[i] as usize).copied();
     let motion = |i: usize| motions.get(corners[i] as usize).copied();
     let first = motion(0)?;
@@ -153,7 +153,7 @@ fn triangle(mesh: &Mesh, motions: &[u32], corners: &[u32]) -> Option<Triangle> {
 
 /// One id per vertex; vertices share an id exactly when their skin influences
 /// hold the same bits.
-fn motion_ids(mesh: &Mesh) -> Vec<u32> {
+pub(crate) fn motion_ids(mesh: &Mesh) -> Vec<u32> {
     if mesh.skin.is_none() {
         return vec![0; mesh.positions.len()];
     }

@@ -594,7 +594,10 @@ split. No other material changes. (`decal_normals.rs`)
 Some game meshes hold a stray face whose corner order goes against its three
 normals (WOR-4377). On a two-sided material that fills each pixel
 (`SubMaterial::covers_every_pixel`) the loader turns the corner order of such a
-face; its vertices and normals stay. This happens before the coincident faces
+face when it lies on a good face: same submesh, same plane, some shared area,
+and a corner order that agrees with its normals. Its vertices and normals stay.
+A reversed face with no good face under it stays: there the normals can be the
+wrong part. This happens before the coincident faces
 are dropped. Faces of one-sided, alpha-tested and blended materials stay as
 they are. (`reversed_faces.rs`)
 

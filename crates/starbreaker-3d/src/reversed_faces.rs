@@ -12,6 +12,12 @@
 //!   runs before [`crate::mesh_dedup`], so a turned face counts as a cover of
 //!   the faces under it.
 //!
+//! A face turns only when it lies on a good face: one of the same submesh, in
+//! its plane, that shares some area with it and looks the way of its normals
+//! ([`crate::mesh_cover::lies_on`]). The good face shows which side is out. A
+//! reversed face alone does not: on a wing mount of the F8C the corner order
+//! is right and the normals of the whole part look in.
+//!
 //! Only the corner order changes: vertices and normals stay. Only two-sided
 //! materials ([`SubMaterial::authored_two_sided`]) that fill each pixel
 //! ([`SubMaterial::covers_every_pixel`]) are changed. On a one-sided material
@@ -19,6 +25,8 @@
 //! would show it. For decals see [`crate::decal_normals`].
 
 use crate::decal_normals::against_normals;
+use crate::mesh_cover::lies_on;
+use crate::mesh_dedup::{motion_ids, triangle};
 use crate::mtl::{MtlFile, SubMaterial};
 use crate::types::Mesh;
 
@@ -28,7 +36,10 @@ use crate::types::Mesh;
 pub fn turn_reversed_solid_faces(mesh: &mut Mesh, materials: Option<&MtlFile>) -> usize {
     let (Some(mtl), Some(normals)) = (materials, mesh.normals.as_ref()) else { return 0 };
     let vertices = mesh.positions.len().min(normals.len());
-    let mut count = 0;
+    let against = |tri: [u32; 3]| against_normals(&mesh.positions, normals, &tri);
+    let mut motions = None;
+    // Where the corners of the faces to turn start in the index buffer.
+    let mut turned: Vec<usize> = Vec::new();
     for submesh in &mesh.submeshes {
         let solid = |m: &SubMaterial| m.authored_two_sided() && m.covers_every_pixel();
         if !mtl.materials.get(submesh.material_id as usize).is_some_and(solid) {
@@ -36,14 +47,29 @@ pub fn turn_reversed_solid_faces(mesh: &mut Mesh, materials: Option<&MtlFile>) -
         }
         let start = (submesh.first_index as usize).min(mesh.indices.len());
         let end = (start + submesh.num_indices as usize).min(mesh.indices.len());
-        for tri in mesh.indices[start..end].chunks_exact_mut(3) {
-            if tri.iter().all(|&i| (i as usize) < vertices) && against_normals(&mesh.positions, normals, tri) {
-                tri.swap(1, 2);
-                count += 1;
-            }
+        let faces = || {
+            let corners = mesh.indices[start..end].chunks_exact(3).map(|t| [t[0], t[1], t[2]]).enumerate();
+            corners.filter(|(_, tri)| tri.iter().all(|&i| (i as usize) < vertices))
+        };
+        // The reversed faces, already with the other corner order.
+        let reversed: Vec<(usize, [u32; 3])> =
+            faces().filter(|&(_, t)| against(t)).map(|(at, [a, b, c])| (start + 3 * at, [a, c, b])).collect();
+        if reversed.is_empty() {
+            continue;
         }
+        let motions = motions.get_or_insert_with(|| motion_ids(mesh));
+        let (at, reversed): (Vec<_>, Vec<_>) =
+            reversed.iter().filter_map(|(at, tri)| Some((*at, triangle(mesh, motions, tri)?))).unzip();
+        let good: Vec<_> = faces()
+            .filter(|&(_, [a, b, c])| against([a, c, b]))
+            .filter_map(|(_, tri)| triangle(mesh, motions, &tri))
+            .collect();
+        turned.extend(at.iter().zip(lies_on(&reversed, &good)).filter(|(_, on)| *on).map(|(at, _)| *at));
     }
-    count
+    for &at in &turned {
+        mesh.indices.swap(at + 1, at + 2);
+    }
+    turned.len()
 }
 
 #[cfg(test)]
@@ -112,6 +138,26 @@ mod tests {
         let mut mixed = mesh();
         mixed.normals.as_mut().unwrap()[0] = [0.0, 0.0, -1.0];
         assert_eq!(turn_reversed_solid_faces(&mut mixed, Some(&materials())), 0);
+    }
+
+    /// Without a good face under it nothing shows which of the two is wrong:
+    /// alone, beside a good face, or above one, a reversed face stays.
+    #[test]
+    fn keeps_a_reversed_face_that_lies_on_no_good_face() {
+        let mut alone = mesh();
+        alone.indices.truncate(3);
+        alone.submeshes.truncate(1);
+        alone.submeshes[0].num_indices = 3;
+        assert_eq!(turn_reversed_solid_faces(&mut alone, Some(&materials())), 0);
+        for good in [[[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], [[0.0, 0.0, 0.1], [1.0, 0.0, 0.1], [0.0, 1.0, 0.1]]] {
+            let mut two = mesh();
+            two.positions.extend(good);
+            two.normals = Some(vec![[0.0, 0.0, 1.0]; 6]);
+            two.submeshes.truncate(1);
+            two.indices = vec![0, 2, 1, 3, 4, 5];
+            assert_eq!(turn_reversed_solid_faces(&mut two, Some(&materials())), 0);
+            assert_eq!(two.indices, [0, 2, 1, 3, 4, 5]);
+        }
     }
 
     /// Turned first, a stray face on a good one counts as its cover: one of
