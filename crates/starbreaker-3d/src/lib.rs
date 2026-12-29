@@ -24,6 +24,7 @@ pub mod material_slots;
 mod mesh_cover;
 pub mod mesh_dedup;
 pub mod decal_normals;
+pub mod reversed_faces;
 mod material_semantics;
 pub mod nmc;
 pub(crate) mod paint_art;

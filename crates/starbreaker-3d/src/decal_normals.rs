@@ -20,27 +20,33 @@
 use crate::mtl::{MtlFile, SubMaterial};
 use crate::types::Mesh;
 
+/// Twice the area vector of a face, on the side of its corner order; `None` for
+/// a face without area.
+fn area_vector(positions: &[[f32; 3]], tri: &[u32]) -> Option<[f32; 3]> {
+    let [a, b, c] = [0, 1, 2].map(|k| positions[tri[k] as usize]);
+    let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    (n != [0.0; 3]).then_some(n)
+}
+
+/// Whether all three vertex normals of a face point against its corner order.
+/// The indices must be in range.
+pub(crate) fn against_normals(positions: &[[f32; 3]], normals: &[[f32; 3]], tri: &[u32]) -> bool {
+    area_vector(positions, tri).is_some_and(|f| {
+        tri.iter().all(|&i| {
+            let n = normals[i as usize];
+            n[0] * f[0] + n[1] * f[1] + n[2] * f[2] < 0.0
+        })
+    })
+}
+
 /// Turn the normals of the backward decal faces (see the module docs), with
 /// the bitangent sign of their tangents, so the bitangent keeps its direction.
 /// Without materials nothing changes. Returns the number of faces turned.
 pub fn turn_backward_decal_normals(mesh: &mut Mesh, materials: Option<&MtlFile>) -> usize {
     let (Some(mtl), Some(normals)) = (materials, mesh.normals.as_mut()) else { return 0 };
     let positions = &mesh.positions;
-    // Twice the area vector of a face; `None` for a face without area.
-    let area_vector = |tri: &[u32]| -> Option<[f32; 3]> {
-        let [a, b, c] = [0, 1, 2].map(|k| positions[tri[k] as usize]);
-        let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-        (n != [0.0; 3]).then_some(n)
-    };
-    let backward = |tri: &[u32]| {
-        area_vector(tri).is_some_and(|f| {
-            tri.iter().all(|&i| {
-                let n = normals[i as usize];
-                n[0] * f[0] + n[1] * f[1] + n[2] * f[2] < 0.0
-            })
-        })
-    };
+    let backward = |tri: &[u32]| against_normals(positions, normals, tri);
     // Every drawn face with a side, and whether its normals turn.
     let mut faces: Vec<(&[u32], bool)> = Vec::new();
     for submesh in &mesh.submeshes {
@@ -50,7 +56,7 @@ pub fn turn_backward_decal_normals(mesh: &mut Mesh, materials: Option<&MtlFile>)
         let sided = mesh.indices[start..end]
             .chunks_exact(3)
             .filter(|tri| tri.iter().all(|&i| (i as usize) < positions.len().min(normals.len())))
-            .filter(|tri| area_vector(tri).is_some());
+            .filter(|tri| area_vector(positions, tri).is_some());
         faces.extend(sided.map(|tri| (tri, decal && backward(tri))));
     }
     if !faces.iter().any(|&(_, turn)| turn) {

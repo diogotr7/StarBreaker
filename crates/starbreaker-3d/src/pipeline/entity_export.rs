@@ -854,6 +854,11 @@ fn load_mesh_with_binding(
         })?;
     }
     before_drop(&mut mesh, &mesh_bytes);
+    // Before the drop: a turned face counts as a cover of the faces under it.
+    let reversed = crate::reversed_faces::turn_reversed_solid_faces(&mut mesh, mtl_file.as_ref());
+    if reversed > 0 {
+        log::debug!("{geometry_path}: turned the corner order of {reversed} reversed solid faces");
+    }
     let dropped = crate::mesh_dedup::drop_opaque_coincident_triangles(&mut mesh, mtl_file.as_ref());
     if dropped > 0 {
         log::debug!("{geometry_path}: dropped {dropped} coincident copy triangles on opaque materials");

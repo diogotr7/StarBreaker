@@ -589,6 +589,15 @@ of such a decal face (`SubMaterial::is_decal`) when all three point against the
 face and none of its vertices belongs to a face that stays. Vertices are never
 split. No other material changes. (`decal_normals.rs`)
 
+### Reversed solid faces
+
+Some game meshes hold a stray face whose corner order goes against its three
+normals (WOR-4377). On a two-sided material that fills each pixel
+(`SubMaterial::covers_every_pixel`) the loader turns the corner order of such a
+face; its vertices and normals stay. This happens before the coincident faces
+are dropped. Faces of one-sided, alpha-tested and blended materials stay as
+they are. (`reversed_faces.rs`)
+
 ### Decal offset in the mesh `.blend`
 
 **Lamps that blend** (WOR-3725): the game draws a glow card (an `Illum` that glows, is no
