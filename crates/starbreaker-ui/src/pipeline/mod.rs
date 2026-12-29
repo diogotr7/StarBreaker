@@ -137,7 +137,7 @@ pub struct RadarSpokeInput {
 /// greyscale. The compositor draws the returned image into the node's rect.
 /// Returns `None` when no vehicle geometry is available (e.g. non-vehicle
 /// exports), leaving the node unrendered.
-pub trait HologramFetcher: Sync {
+pub trait HologramFetcher {
     fn fetch_vehicle_hologram(&self, width: u32, height: u32, tint: [f32; 4]) -> Option<HologramImage>;
 
     /// Render the MFD-radar scope for a `BuildingBlocks_WidgetWindow`/`Primitive`
@@ -926,8 +926,6 @@ pub fn render_for_binding_ir_with_diagnostics(
     });
     let atlas = crate::bb_atlas::AtlasLibrary::new(inputs.asset_fetcher, atlas_manufacturer_id);
 
-    let loc_fetcher = inputs.loc_fetcher;
-
     // The canvas alpha is the UI's coverage, as in the engine's render
     // target; fully covered pixels keep the style background RGB, partial
     // ones are straight UI colour (WOR-2147, WOR-2343, `rtt_alpha`).
@@ -938,7 +936,7 @@ pub fn render_for_binding_ir_with_diagnostics(
                 &ir,
                 &ctx,
                 &atlas,
-                &|key| loc_fetcher.and_then(|f| f.fetch_loc(key)),
+                &|key| inputs.loc_fetcher.and_then(|f| f.fetch_loc(key)),
                 clear,
             ),
         })

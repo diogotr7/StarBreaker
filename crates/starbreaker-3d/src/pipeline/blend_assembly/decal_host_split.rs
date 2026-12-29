@@ -43,11 +43,9 @@
 //! did not end. This set holds every chain that can cut the face, and `cut_runs` decides each.
 //! Every chain stops at a junction of three or more border edges, so a junction inside a face ends
 //! each chain there and none cuts; the face also tries the paths through each junction in that same
-//! box (`junction_paths`, WOR-2537), after the chains. After each cut the same border is tried on all
-//! parts again, except on a part whose polygon did not change since that border failed to cut it
-//! (`decal_host_part`). A cut vertex on an edge blends the two edge ends; a cut vertex inside a face
-//! blends the corners of the part's triangle that holds it (`decal_host_polygon::blend_vertex`), so
-//! the decal keeps its own UVs and its authored normals.
+//! box (`junction_paths`, WOR-2537), after the chains. A cut vertex on an edge blends the two edge
+//! ends; a cut vertex inside a face blends the corners of the part's triangle that holds it
+//! (`decal_host_polygon::blend_vertex`), so the decal keeps its own UVs and its authored normals.
 //!
 //! Unlike in the old cut, a run that would not cut (its ends at one corner, or at the two ends of
 //! one edge with no corner between) is refused before any edge is split, so no stray vertex is left
@@ -56,10 +54,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::decal_host::{face_roles, face_values, plane_barycentric, SlotRole};
-use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, Run};
-use super::decal_host_part::{FacePart, FlatFace, Way};
+use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, line_through, Run};
 use super::decal_host_polygon::{
-    add, blend_vertex, dot, face_diameter, face_size, length, newell_normal, scale, sub, triangulate, Vec3,
+    add, blend_vertex, dot, face_diameter, face_size, length, newell_normal, plane_basis, scale, sub, triangulate,
+    Vec3,
 };
 use super::decal_paint::is_light;
 use super::nearest_triangle::TriangleTree;
@@ -73,6 +71,15 @@ pub(crate) struct CutPart {
     /// The size of the face that it was cut from; 0 when that face was not cut (`SOURCE_SIZE_LAYER`).
     pub source_size: f32,
 }
+
+/// A chain point nearer than this to a decal face's boundary counts as on it,
+/// relative to the face size (so a second run does not cut slivers along the first cut).
+const ON_PLANE: f64 = 1e-4;
+
+/// Relative step of a float32 value: a stored cut corner is rounded by up to
+/// half a step on each axis, so it lies up to sqrt(3)/2 of a step (of the
+/// largest coordinate) off the chain line it was cut on (WOR-2522).
+const FLOAT32_STEP: f64 = 1.0 / (1u64 << 23) as f64;
 
 /// Cut the POM decal faces of `mesh` along the host borders under them and
 /// write the triangles back; return the part of each triangle, or `None` when
@@ -189,19 +196,23 @@ pub(super) fn cut_decal_faces(
     let mut cutter = Cutter::new(mesh, faces, parent, &decal);
     let mut cuts = 0;
     for (index, &face) in decal.iter().enumerate() {
-        let mut parts = vec![FacePart::new(face)];
+        let mut parts = vec![face];
         let mut pending = near[index].iter().copied().collect::<VecDeque<_>>();
         while let Some(&chain) = pending.front() {
-            let mut first_cut = |way: Way| {
-                parts.iter_mut().enumerate().find_map(|(i, part)| {
-                    cutter.cut_once(part, chain, &chain_points[chain], way).map(|other| (i, other))
+            let cut = parts.iter().enumerate().find_map(|(i, &part)| {
+                cutter.cut_once(part, &chain_points[chain]).map(|other| (i, other))
+            });
+            let through = |cutter: &mut Cutter| {
+                parts.iter().enumerate().find_map(|(i, &part)| {
+                    let line = cutter.line_through_loop(part, &chain_points[chain])?;
+                    cutter.cut_once(part, &line).map(|other| (i, other))
                 })
             };
-            let cut = first_cut(Way::Along).or_else(|| light_loops[chain].then(|| first_cut(Way::Through)).flatten());
+            let cut = cut.or_else(|| light_loops[chain].then(|| through(&mut cutter)).flatten());
             match cut {
                 Some((i, other)) => {
                     let part = parts.remove(i);
-                    parts.extend([part, FacePart::new(other)]);
+                    parts.extend([part, other]);
                     cuts += 1;
                 }
                 None => {
@@ -285,28 +296,44 @@ impl<'a> Cutter<'a> {
         self.mesh.positions[vertex as usize].map(f64::from)
     }
 
-    /// Cut `part` along the first run across it of `chain`, the points of border `border`, or of
-    /// a line through that closed border (`way`); return the new part.
-    fn cut_once(&mut self, part: &mut FacePart, border: usize, chain: &[Vec3], way: Way) -> Option<usize> {
-        part.update(&self.faces[part.face], |v| self.position(v));
-        if part.is_uncut_by(border, way) {
+    /// Cut face `part` along the first run of `chain` across it; return the new part.
+    fn cut_once(&mut self, part: usize, chain: &[Vec3]) -> Option<usize> {
+        let points = self.faces[part].iter().map(|&v| self.position(v)).collect::<Vec<_>>();
+        let normal = newell_normal(&points);
+        if length(normal) == 0.0 {
             return None;
         }
-        let other = part.flat.as_ref().and_then(|flat| match way {
-            Way::Along => self.cut_first_run(part.face, flat, chain),
-            Way::Through => self.cut_first_run(part.face, flat, &flat.line_through_loop(chain)?),
-        });
-        if other.is_none() {
-            part.set_uncut_by(border, way);
-        }
-        other
+        let (origin, size) = (points[0], face_diameter(&points));
+        let (u, v) = plane_basis(normal);
+        let flat = |p: Vec3| [dot(sub(p, origin), u), dot(sub(p, origin), v)];
+        let polygon = points.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let path = chain.iter().map(|&p| (dot(normal, sub(p, origin)).abs() <= size).then(|| flat(p))).collect::<Vec<_>>();
+        let largest = points.iter().flatten().fold(0.0f64, |m, c| m.max(c.abs()));
+        let eps = (ON_PLANE * size).max(3f64.sqrt() * FLOAT32_STEP * largest);
+        cut_runs(&polygon, &path, eps)
+            .iter()
+            .find_map(|run| self.cut_along(part, run, chain, normal, origin, eps))
     }
 
-    /// Cut face `part` (`flat`: its polygon now) along the first run of `chain` across it; return the new part.
-    fn cut_first_run(&mut self, part: usize, flat: &FlatFace, chain: &[Vec3]) -> Option<usize> {
-        cut_runs(&flat.polygon, &flat.path(chain), flat.eps)
-            .iter()
-            .find_map(|run| self.cut_along(part, run, chain, flat.normal, flat.origin, flat.eps))
+    /// The ends of a line across face `part` through the closed border `chain`,
+    /// when it lies in the face (`line_through`): no run of the chain cuts the
+    /// face then, but one cuts each of the two parts the line leaves.
+    fn line_through_loop(&self, part: usize, chain: &[Vec3]) -> Option<[Vec3; 2]> {
+        let points = self.faces[part].iter().map(|&v| self.position(v)).collect::<Vec<_>>();
+        let normal = newell_normal(&points);
+        if length(normal) == 0.0 {
+            return None;
+        }
+        let (origin, size) = (points[0], face_diameter(&points));
+        if chain.iter().any(|&p| dot(normal, sub(p, origin)).abs() > size) {
+            return None;
+        }
+        let (u, v) = plane_basis(normal);
+        let flat = |p: Vec3| [dot(sub(p, origin), u), dot(sub(p, origin), v)];
+        let polygon = points.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let path = chain.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let ends = line_through(&polygon, &path, ON_PLANE * size)?;
+        Some(ends.map(|[x, y]| add(origin, add(scale(u, x), scale(v, y)))))
     }
 
     /// The face corner at a boundary point, or `None` when the edge must be split there.

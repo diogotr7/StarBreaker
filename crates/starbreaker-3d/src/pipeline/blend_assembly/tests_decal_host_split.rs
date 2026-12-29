@@ -1,7 +1,6 @@
 //! Tests of the decal host rule of WOR-2488 in the exporter (WOR-2527): the
 //! border cut (`decal_host_split`) and the host straight under each decal
-//! face (`decal_host::plan_split`). The Aurora Mk2 cases are in the child module `aurora`,
-//! faces with many cuts in `many_cuts`.
+//! face (`decal_host::plan_split`). The Aurora Mk2 cases are in the child module `aurora`.
 
 use std::collections::BTreeSet;
 
@@ -484,5 +483,4 @@ fn a_material_border_on_split_vertices_cuts() {
 }
 
 mod aurora;
-mod many_cuts;
 mod ngon;

@@ -9,7 +9,7 @@
 //! feed both kinds of surface.
 //!
 //! - [`render_with_coverage_alpha`]: renders the canvas over the style
-//!   background (the RGB of covered pixels), renders it concurrently over a
+//!   background (the RGB of covered pixels), renders it again over a
 //!   transparent clear, and takes the alpha of the second. Two renders
 //!   because the additive (linear-light) draws do not split into "over
 //!   transparent, then over the background".
@@ -23,7 +23,6 @@
 
 use image::RgbaImage;
 
-use super::timing::timed;
 use crate::canvas::RgbaColor;
 use crate::error::UiError;
 
@@ -36,27 +35,13 @@ const TRANSPARENT: RgbaColor = RgbaColor { r: 0, g: 0, b: 0, a: 0 };
 /// taken out, the straight UI colour.
 pub(super) fn render_with_coverage_alpha(
     background: RgbaColor,
-    render: impl Fn(RgbaColor) -> Result<RgbaImage, UiError> + Sync,
+    render: impl Fn(RgbaColor) -> Result<RgbaImage, UiError>,
 ) -> Result<RgbaImage, UiError> {
-    let draw_background = || timed("render_background", || render(background));
+    let mut image = render(background)?;
     if background.a == 0 {
-        return draw_background();
+        return Ok(image);
     }
-    // A cold atlas entry can be decoded by both draws. Each gets the
-    // same pixels, and the atlas releases its lock before decoding.
-    let (image, coverage) = rayon::join(draw_background, || {
-        timed("render_coverage", || render(TRANSPARENT))
-    });
-    // Keep the background error if both draws fail.
-    let image = image?;
-    apply_coverage(background, image, coverage?)
-}
-
-fn apply_coverage(
-    background: RgbaColor,
-    mut image: RgbaImage,
-    coverage: RgbaImage,
-) -> Result<RgbaImage, UiError> {
+    let coverage = render(TRANSPARENT)?;
     if coverage.dimensions() != image.dimensions() {
         return Err(UiError::RenderError(format!(
             "coverage render is {:?}, the canvas render {:?}",
@@ -98,18 +83,13 @@ fn unmix_background(pixel: &mut [u8; 4], background: RgbaColor, alpha: u8) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use image::{Rgba, RgbaImage};
 
     use super::*;
 
     /// One pixel: `clear`, then a straight source-over in linear light of
     /// `rgb` at alpha `a`, as the compositor draws a translucent element.
-    fn one_pixel(
-        rgb: [u8; 3],
-        a: f32,
-    ) -> impl Fn(RgbaColor) -> Result<RgbaImage, UiError> + Sync {
+    fn one_pixel(rgb: [u8; 3], a: f32) -> impl Fn(RgbaColor) -> Result<RgbaImage, UiError> {
         move |clear: RgbaColor| {
             let mut img = RgbaImage::from_pixel(1, 1, Rgba([clear.r, clear.g, clear.b, clear.a]));
             crate::colour::blend_straight_linear(&mut img.get_pixel_mut(0, 0).0, rgb, a);
@@ -118,52 +98,6 @@ mod tests {
     }
 
     const BLACK: RgbaColor = RgbaColor { r: 0, g: 0, b: 0, a: 255 };
-
-    #[test]
-    fn transparent_background_draws_once() {
-        let draws = AtomicUsize::new(0);
-        let expected = one_pixel([255; 3], 0.5)(TRANSPARENT).unwrap();
-        let image = render_with_coverage_alpha(TRANSPARENT, |clear| {
-            draws.fetch_add(1, Ordering::Relaxed);
-            one_pixel([255; 3], 0.5)(clear)
-        })
-        .unwrap();
-        assert_eq!(draws.load(Ordering::Relaxed), 1);
-        assert_eq!(image, expected);
-    }
-
-    #[test]
-    fn both_draws_fail_with_background_error_first() {
-        let draws = AtomicUsize::new(0);
-        let error = render_with_coverage_alpha(BLACK, |clear| {
-            draws.fetch_add(1, Ordering::Relaxed);
-            let message = if clear.a == 0 {
-                "coverage"
-            } else {
-                "background"
-            };
-            Err(UiError::RenderError(message.into()))
-        })
-        .unwrap_err();
-        assert_eq!(draws.load(Ordering::Relaxed), 2);
-        assert!(matches!(error, UiError::RenderError(message) if message == "background"));
-    }
-
-    #[test]
-    fn concurrent_draws_match_sequential_pixels() {
-        let render = |RgbaColor { r, g, b, a }| {
-            let mut image = RgbaImage::from_pixel(3, 1, Rgba([r, g, b, a]));
-            for (pixel, alpha) in image.pixels_mut().zip([0.0, 0.5, 1.0]) {
-                crate::colour::blend_straight_linear(&mut pixel.0, [255; 3], alpha);
-            }
-            Ok::<_, UiError>(image)
-        };
-        let background = render(BLACK).unwrap();
-        let coverage = render(TRANSPARENT).unwrap();
-        let sequential = apply_coverage(BLACK, background, coverage).unwrap();
-        let concurrent = render_with_coverage_alpha(BLACK, render).unwrap();
-        assert_eq!(concurrent, sequential);
-    }
 
     #[test]
     fn translucent_white_over_black_stays_straight_white() {

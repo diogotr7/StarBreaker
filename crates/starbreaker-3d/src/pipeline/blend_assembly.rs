@@ -5787,7 +5787,6 @@ mod mesh_cuts;
 mod decal_host_cut_path;
 mod decal_host_light;
 mod decal_host_lookup;
-mod decal_host_part;
 pub(crate) mod decal_host_polygon;
 mod decal_host_split;
 mod decal_lift;

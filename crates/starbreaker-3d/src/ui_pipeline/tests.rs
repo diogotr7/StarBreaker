@@ -185,7 +185,6 @@ fn shared_canvas_index_preserves_lookup_order_and_per_fetcher_cache() {
     let export = UiExportData {
         db: &db,
         canvas_names: Default::default(),
-        draw_cache: Default::default(),
         map: Default::default(),
         ini: starbreaker_ui::bb_loc_p4k::load_global_ini(|_| None),
     };

@@ -25,7 +25,7 @@
 /// Implementers should look up `key` in a localization database (e.g.
 /// `Data\Localization\english\global.ini` from the P4K archive) and return the
 /// English-language value, or `None` if the key is absent.
-pub trait LocFetcher: Sync {
+pub trait LocFetcher {
     fn fetch_loc(&self, key: &str) -> Option<String>;
 }
 
