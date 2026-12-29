@@ -146,3 +146,62 @@ fn projector_without_material_sidecar_refuses_composition() {
     let without = p.with_material_sidecar(None);
     assert_eq!(without.refusals.last(), Some(&"projector_material_unavailable"));
 }
+
+
+#[test]
+fn static_descriptor_port_for_authored_entity_is_not_spawned_twice() {
+    // Synthetic fixture: the interaction point is offset from the physical
+    // entity placement; both XML encodings must preserve the authored entity.
+    let actual = meshes(r#"<Entities>
+        <Entity Name="Synthetic_Console" EntityClass="Synthetic_Console"
+            EntityClassGUID="33330000-0000-0000-0000-000000000003"
+            EntityCryGUID="cccc0000-0000-0000-0000-000000000003" Pos="2,3,4"/>
+    </Entities>"#);
+    assert_eq!(actual.len(), 1);
+    let descriptor = r#"<ObjectContainer><TileItemPortEntries>
+        <ItemPort name="Port4_Synthetic_Console[RoomSetup]" type="Noattach"
+            flags="static" resourceLinkToParent="0" interactionOffset="2,3,1"/>
+        <ItemPort name="Port5_Synthetic_Console-001[RoomSetup]" type="Noattach"
+            flags="static" resourceLinkToParent="0" interactionOffset="5,3,4"/>
+        <ItemPort name="Port6_Synthetic_Console[RoomSetup]" type="Noattach"
+            flags="static" resourceLinkToParent="1" interactionOffset="8,3,4"/>
+        <ItemPort name="Port7_Synthetic_Console[RoomSetup]" type="Attach"
+            flags="static" resourceLinkToParent="0" interactionOffset="9,3,4"/>
+        <ItemPort name="Port8_Synthetic_Unmatched[RoomSetup]" type="Noattach"
+            flags="static" resourceLinkToParent="0" interactionOffset="10,3,4"/>
+    </TileItemPortEntries></ObjectContainer>"#;
+    for data in [descriptor.as_bytes().to_vec(), crate::test_xml::encode(descriptor)] {
+        let inferred = extract_item_port_meshes_from_container_xml(
+            &data, glam::Mat4::IDENTITY.to_cols_array_2d(), None, &actual);
+        let mut x: Vec<_> = inferred.iter().map(|m| m.transform[3][0] as i32).collect();
+        x.sort();
+        assert_eq!(x, [5, 8, 9, 10], "only the exact local static reference is redundant");
+        // Existing entity keeps its own transform and ID.
+        assert_eq!(actual[0].transform[3][..3], [2., 3., 4.]);
+        assert!(actual[0].entity.entity_id.is_some());
+    }
+}
+
+#[test]
+fn ambiguous_or_unidentified_descriptor_port_is_preserved() {
+    let source = r#"<Entities>
+        <Entity Name="Synthetic_Console" EntityClass="Synthetic_Console"
+            EntityClassGUID="33330000-0000-0000-0000-000000000003"
+            EntityCryGUID="cccc0000-0000-0000-0000-000000000003" Pos="2,3,4"/>
+    </Entities>"#;
+    let actual = meshes(source);
+    let descriptor = r#"<ObjectContainer><ItemPort name="Port4_Synthetic_Console[RoomSetup]"
+        type="Noattach" flags="static" resourceLinkToParent="0" interactionOffset="2,3,1"/>
+    </ObjectContainer>"#;
+    let mut ambiguous = actual.clone();
+    ambiguous.push(actual[0].clone());
+    let mut unidentified = actual.clone();
+    unidentified[0].entity.entity_id = None;
+    let mut different_class = actual.clone();
+    different_class[0].entity.authored_class = Some("Synthetic_Different".into());
+    for authored in [&ambiguous[..], &unidentified, &different_class, &[]] {
+        let inferred = extract_item_port_meshes_from_container_xml(
+            descriptor.as_bytes(), glam::Mat4::IDENTITY.to_cols_array_2d(), None, authored);
+        assert_eq!(inferred.len(), 1);
+    }
+}

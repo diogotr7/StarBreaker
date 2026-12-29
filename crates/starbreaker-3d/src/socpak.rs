@@ -47,6 +47,7 @@ mod entity_tests;
 #[path = "socpak_geom_link_tests.rs"]
 mod geom_link_tests;
 mod geom_link;
+mod item_port_identity;
 mod room_containment;
 pub(crate) mod room_volume;
 pub(crate) mod environment_probe;
@@ -341,12 +342,14 @@ pub fn load_interior_from_socpak(
         }
     }
 
-    meshes.extend(extract_root_item_port_meshes(
+    let item_port_meshes = extract_root_item_port_meshes(
         &inner,
         &name,
         container_transform,
         root_item_port_reference_candidates,
-    ));
+        &meshes,
+    );
+    meshes.extend(item_port_meshes);
     if let Some((_, descriptor)) = read_root_container_xml(&inner, &name) {
         light_anchor::assign_item_port_positions(
             &mut lights,
@@ -971,6 +974,7 @@ fn extract_root_item_port_meshes(
     root_name: &str,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
+    authored: &[InteriorMesh],
 ) -> Vec<InteriorMesh> {
     let Some((entry_name, data)) = read_root_container_xml(inner, root_name) else {
         return Vec::new();
@@ -987,6 +991,7 @@ fn extract_root_item_port_meshes(
         &data,
         container_transform,
         root_item_port_reference_transform,
+        authored,
     );
     let kept = filter_item_port_meshes_to_editor_bounds(meshes, root_bounds);
     if !kept.is_empty() {
@@ -1003,12 +1008,14 @@ fn extract_item_port_meshes_from_container_xml(
     data: &[u8],
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    authored: &[InteriorMesh],
 ) -> Vec<InteriorMesh> {
     if let Ok(xml) = starbreaker_cryxml::from_bytes(data) {
         return extract_item_port_meshes_from_cryxml(
             &xml,
             container_transform,
             root_item_port_reference_transform,
+            authored,
         );
     }
 
@@ -1019,6 +1026,7 @@ fn extract_item_port_meshes_from_container_xml(
         text,
         container_transform,
         root_item_port_reference_transform,
+        authored,
     )
 }
 
@@ -1026,12 +1034,14 @@ fn extract_item_port_meshes_from_cryxml(
     xml: &CryXml,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    authored: &[InteriorMesh],
 ) -> Vec<InteriorMesh> {
     fn walk(
         xml: &CryXml,
         node: &starbreaker_cryxml::CryXmlNode,
         container_transform: [[f32; 4]; 4],
         root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+        authored: &[InteriorMesh],
         meshes: &mut Vec<InteriorMesh>,
     ) {
         if xml.node_tag(node) == "ItemPort" {
@@ -1040,6 +1050,7 @@ fn extract_item_port_meshes_from_cryxml(
                 &attrs,
                 container_transform,
                 root_item_port_reference_transform,
+                authored,
                 meshes,
             );
         }
@@ -1049,6 +1060,7 @@ fn extract_item_port_meshes_from_cryxml(
                 child,
                 container_transform,
                 root_item_port_reference_transform,
+                authored,
                 meshes,
             );
         }
@@ -1060,6 +1072,7 @@ fn extract_item_port_meshes_from_cryxml(
         xml.root(),
         container_transform,
         root_item_port_reference_transform,
+        authored,
         &mut meshes,
     );
     inherit_colocated_item_port_rotations(&mut meshes);
@@ -1070,6 +1083,7 @@ fn extract_item_port_meshes_from_text_xml(
     text: &str,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    authored: &[InteriorMesh],
 ) -> Vec<InteriorMesh> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -1094,6 +1108,7 @@ fn extract_item_port_meshes_from_text_xml(
                     &borrowed,
                     container_transform,
                     root_item_port_reference_transform,
+                    authored,
                     &mut meshes,
                 );
             }
@@ -1194,8 +1209,12 @@ fn push_item_port_mesh(
     attrs: &HashMap<&str, &str>,
     container_transform: [[f32; 4]; 4],
     root_item_port_reference_transform: Option<[[f32; 4]; 4]>,
+    authored: &[InteriorMesh],
     meshes: &mut Vec<InteriorMesh>,
 ) {
+    if item_port_identity::is_authored_static_reference(attrs, authored) {
+        return;
+    }
     let Some(entity_class_name) = attrs
         .get("name")
         .and_then(|value| normalize_item_port_entity_name(value))
@@ -1234,21 +1253,7 @@ fn push_item_port_mesh(
 }
 
 fn normalize_item_port_entity_name(port_name: &str) -> Option<String> {
-    let candidate = if let Some(rest) = port_name.strip_prefix("Port") {
-        let digit_count = rest.chars().take_while(|ch| ch.is_ascii_digit()).count();
-        if digit_count > 0 && rest.get(digit_count..digit_count + 1) == Some("_") {
-            &rest[digit_count + 1..]
-        } else {
-            port_name
-        }
-    } else {
-        port_name
-    };
-
-    let candidate = candidate.split('[').next()?.trim();
-    if candidate.is_empty() {
-        return None;
-    }
+    let candidate = item_port_identity::instance_name(port_name)?;
 
     let candidate = if let Some((base, suffix)) = candidate.rsplit_once('-') {
         if !base.is_empty() && !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()) {
@@ -1280,6 +1285,7 @@ fn infer_root_item_port_reference_transform(
         root_xml_data,
         glam::Mat4::IDENTITY.to_cols_array_2d(),
         None,
+        &[],
     );
     if item_ports.is_empty() {
         return root_item_port_reference_candidates.first().copied();
@@ -2728,6 +2734,7 @@ mod tests {
             xml,
             glam::Mat4::IDENTITY.to_cols_array_2d(),
             None,
+            &[],
         );
         assert_eq!(meshes.len(), 1);
         assert_eq!(
@@ -2760,6 +2767,7 @@ mod tests {
             xml,
             build_container_transform([-3.875, -26.562, 3.625], [0.0, 0.0, 0.0]),
             None,
+            &[],
         );
         assert_eq!(meshes.len(), 1);
         assert!((meshes[0].transform[3][0] - 10.417123).abs() < 1e-6);
@@ -2787,6 +2795,7 @@ mod tests {
             xml,
             build_container_transform([-3.875, -26.562, 3.625], [0.0, 0.0, 0.0]),
             Some(glam::Mat4::IDENTITY.to_cols_array_2d()),
+            &[],
         );
         assert_eq!(meshes.len(), 1);
         assert!((meshes[0].transform[3][0] - 7.625).abs() < 1e-6);
@@ -2817,6 +2826,7 @@ mod tests {
             xml,
             glam::Mat4::IDENTITY.to_cols_array_2d(),
             None,
+            &[],
         );
         assert_eq!(meshes.len(), 2);
 
