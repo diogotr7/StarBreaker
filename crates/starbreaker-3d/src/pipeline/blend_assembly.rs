@@ -4,6 +4,7 @@
 //! Phase 1 (mesh decomposition):
 //! - Extract meshes from `DecomposedInput::children`
 //! - Build material slots with their names and authored material IDs
+//! - Write mesh files and paint splits in one export pool, including relief decal parts and stamps.
 //! - Write individual `.blend` files to `Data/Objects/...` paths; an interior
 //!   asset is one flat mesh in scene axes, or (a CGA, `AssetSpace::InteriorRig`)
 //!   its NMC hierarchy under an `<asset>_scene_axes` node that turns it to scene axes
@@ -1503,17 +1504,26 @@ pub fn write_decomposed_export_blend(
         }
     }
 
-    for built_asset in build_native_blend_assets(
-        &blend_asset_jobs,
-        &mesh_data_map,
-        &mesh_vertex_groups,
-        &scene_clips,
-        opts.threads,
-        progress,
-        NATIVE_BLEND_ASSETS_START,
-        NATIVE_BLEND_ASSETS_END,
-        existing_asset_loader,
-    )? {
+    let mut builder = rayon::ThreadPoolBuilder::new();
+    if opts.threads > 0 {
+        builder = builder.num_threads(opts.threads);
+    }
+    let mesh_pool = builder
+        .build()
+        .map_err(|err| Error::Other(format!("failed to build blend export thread pool: {err}")))?;
+    let built_assets = mesh_pool.install(|| {
+        build_native_blend_assets(
+            &blend_asset_jobs,
+            &mesh_data_map,
+            &mesh_vertex_groups,
+            &scene_clips,
+            progress,
+            NATIVE_BLEND_ASSETS_START,
+            NATIVE_BLEND_ASSETS_END,
+            existing_asset_loader,
+        )
+    })?;
+    for built_asset in built_assets {
         refs_by_asset.insert(
             built_asset.relative_path.clone(),
             built_asset.linked_mesh_refs.clone(),
@@ -1530,7 +1540,8 @@ pub fn write_decomposed_export_blend(
         .into_iter()
         .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset, skin.joint_names.clone())))
         .collect();
-    paint_splits.make_meshes(&blend_asset_jobs, &scene_clips)?;
+    mesh_pool.install(|| paint_splits.make_meshes(&blend_asset_jobs, &scene_clips))?;
+    drop(mesh_pool);
     log_phase(format_args!("build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
@@ -2974,7 +2985,6 @@ fn build_native_blend_assets(
     mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
     mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
     clips: &[crate::clip::Clip],
-    threads: usize,
     progress: Option<&Progress>,
     progress_from: f32,
     progress_to: f32,
@@ -2982,48 +2992,21 @@ fn build_native_blend_assets(
 ) -> Result<Vec<BuiltBlendAsset>, Error> {
     let total_jobs = jobs.len().max(1);
     let progress_range = progress_to - progress_from;
-    if threads == 1 || jobs.len() <= 1 {
-        let assets = jobs
-            .iter()
-            .enumerate()
-            .map(|(index, job)| {
-                let built = build_native_blend_asset(job, mesh_data_map, mesh_vertex_groups, clips, existing_asset_loader)?;
-                let fraction = (index + 1) as f32 / total_jobs as f32;
-                report_progress(
-                    progress,
-                    progress_from + progress_range * fraction,
-                    "Writing native .blend mesh assets with real geometry",
-                );
-                Ok(built)
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        export_timing::log_mesh_files(&assets);
-        return Ok(assets);
-    }
-
-    let mut builder = rayon::ThreadPoolBuilder::new();
-    if threads > 0 {
-        builder = builder.num_threads(threads);
-    }
-    let pool = builder
-        .build()
-        .map_err(|err| Error::Other(format!("failed to build blend export thread pool: {err}")))?;
-    let assets = pool.install(|| {
-        let completed = AtomicUsize::new(0);
-        jobs.par_iter()
-            .map(|job| {
-                let built = build_native_blend_asset(job, mesh_data_map, mesh_vertex_groups, clips, existing_asset_loader)?;
-                let finished = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                let fraction = finished as f32 / total_jobs as f32;
-                report_progress(
-                    progress,
-                    progress_from + progress_range * fraction,
-                    "Writing native .blend mesh assets with real geometry",
-                );
-                Ok(built)
-            })
-            .collect::<Result<Vec<_>, Error>>()
-    })?;
+    let completed = AtomicUsize::new(0);
+    let assets = jobs
+        .par_iter()
+        .map(|job| {
+            let built = build_native_blend_asset(job, mesh_data_map, mesh_vertex_groups, clips, existing_asset_loader)?;
+            let finished = completed.fetch_add(1, Ordering::Relaxed) + 1;
+            let fraction = finished as f32 / total_jobs as f32;
+            report_progress(
+                progress,
+                progress_from + progress_range * fraction,
+                "Writing native .blend mesh assets with real geometry",
+            );
+            Ok(built)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     export_timing::log_mesh_files(&assets);
     Ok(assets)
 }

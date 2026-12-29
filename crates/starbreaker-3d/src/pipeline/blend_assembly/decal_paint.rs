@@ -19,6 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use glam::{DAffine3, DMat3, DVec3};
 use starbreaker_p4k::MappedP4k;
 
@@ -424,7 +426,7 @@ pub(super) fn faces_over_paint(
         (subs[face].map(std::ptr::from_ref), mesh.positions[vertex].map(bits), uv.map(bits))
     };
     let stamps = stamps(&relief, |face| corners(face).map(|vertex| corner_key(face, vertex)), part_of);
-    for stamp in stamps {
+    let hides_paint = |stamp: &[usize]| {
         let relief = stamp.iter().map(|&face| triangle(face)).collect::<Vec<_>>();
         let strongest = relief.iter().flat_map(|face| grid_weights().map(|weights| face.alpha(weights))).max();
         let shows = COVERING_ALPHA.min(strongest.unwrap_or(0).div_ceil(2));
@@ -437,7 +439,12 @@ pub(super) fn faces_over_paint(
                 hidden[kind] += area * shares.1[kind];
             }
         }
-        if (0..3).any(|kind| hidden[kind] > 0.0 && hidden[kind] >= MIN_HIDDEN_SHARE * covered[kind]) {
+        (0..3).any(|kind| hidden[kind] > 0.0 && hidden[kind] >= MIN_HIDDEN_SHARE * covered[kind])
+    };
+    let chunk_size = stamps.len().div_ceil(rayon::current_num_threads());
+    let decisions = stamps.par_iter().with_min_len(chunk_size).map(|stamp| hides_paint(stamp)).collect::<Vec<_>>();
+    for (stamp, hides) in stamps.into_iter().zip(decisions) {
+        if hides {
             for face in stamp {
                 over_paint[face] = true;
             }
