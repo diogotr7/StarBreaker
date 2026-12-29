@@ -14,6 +14,7 @@ const CUBE: &str = "Data/Ships/room_cm.exr";
 const DIFFUSE_CUBE: &str = "Data/Ships/room_cm_diff.exr";
 /// In another folder, with the name of `CUBE`.
 const OTHER_CUBE: &str = "Data/Ships/hall/room_cm.exr";
+const OTHER_DIFFUSE_CUBE: &str = "Data/Ships/hall/room_cm_diff.exr";
 
 fn probe(name: &str, x: f64, priority: u32) -> Value {
     json!({
@@ -160,11 +161,43 @@ fn a_probe_that_the_add_on_does_not_draw_has_no_material() {
     }
 }
 
-/// When one part cannot be made, the file has no table.
+/// The steps with a part that the exporter could not make (`UNFINISHED` in the add-on).
+fn unfinished(bytes: &[u8]) -> Value {
+    serde_json::from_str::<Value>(&text_with(bytes, "\"passes\"").unwrap()).unwrap()["unfinished"].clone()
+}
+
+/// The other probes and the other fog volumes keep their materials (WOR-4285). The passes have their marks, which are
+/// for the Realistic mode, so the root says what is lost.
 #[test]
-fn a_cube_that_cannot_be_read_leaves_the_materials_to_the_add_on() {
+fn a_cube_that_cannot_be_read_costs_only_its_probe() {
+    let mut broken = probe("broken", 0.0, 9);
+    (broken["specular_cube"], broken["diffuse_cube"]) = (json!(OTHER_CUBE), json!(OTHER_DIFFUSE_CUBE));
+    let mut hall = probe("hall", 50.0, 0);
+    hall["diffuse_cube"] = json!(OTHER_DIFFUSE_CUBE);
+    let room = json!({
+        "environment_probes": [broken, probe("front", 0.0, 0), hall],
+        "fog_volumes": [fog("mist", 0.0), fog("hall mist", 50.0)],
+    });
+    let bad = || b"no image".to_vec();
+    let cubes = [(CUBE, cube()), (DIFFUSE_CUBE, cube()), (OTHER_CUBE, bad()), (OTHER_DIFFUSE_CUBE, bad())];
+    let (bytes, warnings) = crate::test_log::warnings_of(|| write(room, &cubes));
+    let table = table(&bytes).unwrap();
+    assert_eq!(table["environment_probes"], json!([["0:id of front", 0], ["0:id of hall", 1]]));
+    assert_eq!(table["fog_volumes"], json!([["0:id of mist", 2]]), "only the broken probe reaches the other fog");
+    let count_of = |material: &str| count(&node_types(&bytes, material), "ShaderNodeTexEnvironment");
+    assert_eq!((count_of("SB Env Probe Fill front"), count_of("SB Fog Volume mist.001")), (2, 1), "without the broken probe");
+    assert_eq!((passes(&bytes), unfinished(&bytes)), (every_pass(), json!(["environment_probes", "fog_volumes"])));
+    for lost in ["broken", "hall mist"] {
+        assert!(warnings.iter().any(|warning| warning.contains("Game match") && warning.contains(lost)), "{lost}: {warnings:?}");
+    }
+    assert_eq!(unfinished(&write(json!({"environment_probes": [probe("front", 0.0, 0)]}), &cubes)), Value::Null);
+}
+
+/// With no material left, the file has no table, and the root still says what is lost.
+#[test]
+fn a_file_with_no_material_for_the_mode_has_no_table() {
     let room = json!({"environment_probes": [probe("front", 0.0, 0)], "fog_volumes": [fog("mist", 0.0)]});
-    let bytes = write(room, &[(CUBE, cube()), (DIFFUSE_CUBE, b"no image".to_vec())]);
-    assert_eq!(table(&bytes), None);
+    let bytes = write(room, &[(CUBE, b"no image".to_vec()), (DIFFUSE_CUBE, b"no image".to_vec())]);
+    assert_eq!((table(&bytes), unfinished(&bytes)), (None, json!(["environment_probes", "fog_volumes"])));
     assert_eq!((names(&bytes, b"MA"), names(&bytes, b"IM")), (vec!["SB Fog Volume mist".to_string()], vec![]));
 }

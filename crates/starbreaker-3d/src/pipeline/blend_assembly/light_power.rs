@@ -57,14 +57,25 @@ pub(super) fn power_per_intensity(
 /// 0.35 mm). Engine constant, not in the data; the add-on has the same constant.
 pub(super) const ENGINE_MIN_BULB_RADIUS_M: f32 = 0.002;
 
+/// Largest half-angle (degrees) a light has in the engine: its light node stores
+/// `min(FOV / 2, 87.5)` and uses that angle everywhere (rule section
+/// 1, "The largest angle", WOR-4185). Engine constant, not in the data.
+pub(super) const ENGINE_MAX_HALF_ANGLE_DEG: f32 = 87.5;
+
+/// The half-angle (degrees) the engine uses for a light authored with `outer_angle_deg`
+/// (`projectorParams.FOV / 2`), or `None` without an angle above 0.
+pub(super) fn engine_half_angle(outer_angle_deg: Option<f32>) -> Option<f32> {
+    outer_angle_deg.filter(|a| *a > 0.0).map(|a| a.min(ENGINE_MAX_HALF_ANGLE_DEG))
+}
+
 /// The bulb radius the engine's shader uses (`1 / attenuationParams.y`, WOR-1733):
-/// Omni / SoftOmni `max(rb, 0.002)`; Projector that over `tan(outer half-angle)`
-/// (`None` without a usable angle). Other lamp types have none here.
+/// Omni / SoftOmni `max(rb, 0.002)`; Projector that over `tan` of its [`engine_half_angle`]
+/// (`None` without an angle). Other lamp types have none here.
 pub(super) fn engine_bulb_radius(lamp_type: i16, bulb_radius_m: f32, outer_angle_deg: Option<f32>) -> Option<f32> {
     let rb = bulb_radius_m.max(ENGINE_MIN_BULB_RADIUS_M);
     match lamp_type {
         0 => Some(rb),
-        2 => outer_angle_deg.filter(|a| *a > 0.0 && *a < 90.0).map(|a| rb / a.to_radians().tan()),
+        2 => engine_half_angle(outer_angle_deg).map(|a| rb / a.to_radians().tan()),
         _ => None,
     }
 }
@@ -109,11 +120,11 @@ pub(super) fn cycles_window(
     }
 }
 
-/// The spot cone of a Planar light (WOR-2108): `outer_angle` is half its
-/// `projectorParams.FOV`; the rectangle is `planeWidth` (lamp +X) by `planeHeight`.
-/// `None` without an angle in `(0, 90)` degrees or without the plane size.
+/// The spot cone of a Planar light (WOR-2108) from its [`engine_half_angle`]; the
+/// rectangle is `planeWidth` (lamp +X) by `planeHeight`. `None` without an angle or
+/// without the plane size.
 fn planar_cone(outer_angle_deg: Option<f32>, plane_size: Option<(f32, f32)>) -> Option<PlanarCone> {
-    let outer = outer_angle_deg.filter(|a| *a > 0.0 && *a < 90.0)?;
+    let outer = engine_half_angle(outer_angle_deg)?;
     let (width, height) = plane_size?;
     Some(PlanarCone { cos_outer: outer.to_radians().cos(), half_size: [width * 0.5, height * 0.5] })
 }

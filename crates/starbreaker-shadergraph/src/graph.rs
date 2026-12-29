@@ -16,6 +16,7 @@ mod import;
 use std::collections::HashMap;
 
 pub use crate::fold::ScalarOp;
+use crate::unproven::is_unproven;
 
 /// Index of a node in its graph. Operands always have a lower index.
 pub type NodeId = u32;
@@ -118,6 +119,8 @@ const CANONICAL_NAN: u32 = 0x7FC0_0000;
 pub struct Graph {
     nodes: Vec<Node>,
     index: HashMap<Node, NodeId>,
+    /// For each node: it reads an unproven leaf ([`crate::unproven`]).
+    unproven: Vec<bool>,
 }
 
 impl Graph {
@@ -144,9 +147,19 @@ impl Graph {
             return n;
         }
         let n = self.nodes.len() as NodeId;
+        let leaf = match &node.op {
+            Op::Leaf(name) | Op::Field { leaf: name, .. } => is_unproven(name),
+            _ => false,
+        };
+        self.unproven.push(leaf || node.args.iter().any(|&a| self.reads_unproven(a)));
         self.nodes.push(node.clone());
         self.index.insert(node, n);
         n
+    }
+
+    /// True if `n` depends on an unproven leaf ([`crate::unproven`]).
+    pub fn reads_unproven(&self, n: NodeId) -> bool {
+        self.unproven[n as usize]
     }
 
     /// A constant from its bits. Float NaNs become one NaN, and -0 becomes 0.
@@ -305,6 +318,12 @@ impl Graph {
                 v[i] = bits;
                 op.fold(&v)
             }, kind);
+        }
+        // The identities below take an operand as a finite number (`x * 0` is
+        // 0). That is not proven for this one, so it stays in the graph: only
+        // a branch that is not taken drops it.
+        if kind == Kind::F && a.iter().any(|&x| self.reads_unproven(x)) {
+            return self.intern(Op::Scalar(op), kind, a.to_vec());
         }
         let fc = |i: usize| cv.get(i).copied().flatten().map(f32::from_bits);
         let (c0, c1) = (cv[0], cv.get(1).copied().flatten());

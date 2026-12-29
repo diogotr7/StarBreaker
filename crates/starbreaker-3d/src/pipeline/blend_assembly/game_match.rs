@@ -16,10 +16,13 @@
 //! turns or duplicates (`moves_with_ship`; a file without it has places in the world, WOR-4289). A material
 //! also has the probes of the other interiors that reach it, so [`Placements`] must know where each one is.
 //! `places` has the first three rows of each one's world matrix: the add-on uses the materials only
-//! while the interiors are in these places relative to each other. When one part cannot be made, the
-//! file has no table: Game match then has no probe light and no lit fog.
+//! while the interiors are in these places relative to each other.
+//!
+//! A probe that cannot be made is in no material, and a fog volume with no other probe has no entry. The marks of the
+//! passes are for the Realistic mode, so [`GameMatch::unfinished`] tells the add-on which pass lost something, and the
+//! user gets a message (WOR-4285).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use glam::DMat4;
@@ -31,6 +34,7 @@ use starbreaker_nodes::{fog_tree, probe_tree, to_python_json, AmbientLight, BoxP
 
 use super::blender_matrix::{Matrix, Placements};
 use super::fog_volumes::FogVolumes;
+use super::handoff::{ENVIRONMENT_PROBES, FOG_VOLUMES};
 use super::holo_volumes::free_name;
 use super::instance_glow::state_glow;
 use super::package_files::Package;
@@ -107,10 +111,11 @@ struct PlacedProbe<'a> {
     diffuse_cube: Option<&'a str>,
     /// The probe's box, by the steps of `_probe_frame`.
     world: Matrix,
-    /// The same place by the steps of `_fog_probes`: another last bit.
-    fog_world: Matrix,
-    /// The axes of the container.
-    container: Matrix,
+    from_world: Matrix,
+    /// From the same place by the steps of `_fog_probes`: another last bit.
+    from_fog_world: Matrix,
+    /// From the axes of the container.
+    from_container: Matrix,
     bounds: Bounds,
 }
 
@@ -164,6 +169,8 @@ pub(super) struct GameMatch {
     fog: Vec<(String, usize)>,
     /// The index of each interior, and the first three rows of its world matrix.
     places: Vec<(usize, Vec<f32>)>,
+    /// The passes that do not have all of their materials.
+    pub(super) unfinished: BTreeSet<&'static str>,
 }
 
 impl GameMatch {
@@ -181,24 +188,29 @@ impl GameMatch {
             let world = placements.world((*anchor)?)?;
             Some((index, world.0[..3].as_flattened().to_vec()))
         });
-        let made = match place(package, &interiors, &anchors, placements) {
-            Ok((probes, _)) if probes.is_empty() => Ok(Self::default()),
-            Ok((probes, lights)) => Self::make(ptrs, package, fog, placements, &probes, &lights)?.map(|made| Self { places: places.collect(), ..made }),
-            Err(reason) => Err(reason),
-        };
-        Ok(made.unwrap_or_else(|reason| {
-            log::warn!("[blend] the materials of the Game match mode are not in the file: {reason}");
-            Self::default()
-        }))
+        let mut made = Self { places: places.collect(), ..Self::default() };
+        let (probes, lights) = place(package, &interiors, &anchors, placements, |reason| made.lose(ENVIRONMENT_PROBES.0, &reason));
+        if !probes.is_empty() {
+            made.make(ptrs, package, fog, placements, &probes, &lights)?;
+        }
+        Ok(made)
     }
 
-    /// The outer error stops the export, the inner one leaves the file with no table.
+    fn lose(&mut self, pass: &'static str, reason: &str) {
+        log::warn!("[blend] the Game match mode does not have all of its light: {reason}");
+        self.unfinished.insert(pass);
+    }
+
     fn make(
+        &mut self,
         ptrs: &mut PtrAlloc, package: &Package, fog: &FogVolumes, placements: &Placements, probes: &[PlacedProbe], lights: &[AmbientLight],
-    ) -> Result<Result<Self, String>, Error> {
+    ) -> Result<(), Error> {
         let mut lit_fog = Vec::new();
         for volume in &fog.volumes {
-            let Some(anchor) = placements.world(volume.parent) else { return Ok(Err(format!("the place of the fog {} is not known", volume.name))) };
+            let Some(anchor) = placements.world(volume.parent) else {
+                self.lose(FOG_VOLUMES.0, &format!("the place of the fog {} is not known", volume.name));
+                continue;
+            };
             // The unit shape is from -1 to 1.
             let bounds = bounds(&anchor.times(&matrix(&volume.frame)), [2.0; 3]);
             let reached: Vec<_> = probes.iter().filter(|probe| probe.diffuse_cube.is_some() && overlap(&bounds, &probe.bounds)).collect();
@@ -216,66 +228,81 @@ impl GameMatch {
                 wanted.push(cube);
             }
         }
-        let baked: Result<Vec<_>, _> = wanted.par_iter().map(|&(path, cube_use)| bake(package, path, cube_use)).collect();
-        let baked = match baked {
-            Ok(baked) => baked,
-            Err(reason) => return Ok(Err(reason)),
-        };
-        let mut made = Self::default();
-        let mut images = HashMap::new();
+        let baked: Vec<_> = wanted.par_iter().map(|&(path, cube_use)| bake(package, path, cube_use)).collect();
+        let (mut images, mut broken) = (HashMap::new(), HashMap::new());
         for (cube, files) in wanted.into_iter().zip(baked) {
-            let ptrs: Vec<_> = files.into_iter().map(|file| made.add_image(ptrs, cube.0, file)).collect();
-            images.insert(cube, ptrs);
+            match files {
+                Ok(files) => {
+                    let ptrs: Vec<_> = files.into_iter().map(|file| self.add_image(ptrs, cube.0, file)).collect();
+                    images.insert(cube, ptrs);
+                }
+                Err(reason) => {
+                    broken.insert(cube, reason);
+                }
+            }
         }
+        let mut boxes = Vec::new();
+        for probe in probes {
+            match broken.get(&(probe.specular_cube, CubeUse::Box)) {
+                Some(reason) => self.lose(ENVIRONMENT_PROBES.0, &format!("the probe {}: {reason}", probe.probe.name)),
+                None => boxes.push(probe),
+            }
+        }
+        for (volume, reached, ..) in &mut lit_fog {
+            reached.retain(|probe| {
+                let reason = probe.diffuse_cube.and_then(|cube| broken.get(&(cube, CubeUse::Fog)));
+                if let Some(reason) = reason {
+                    self.lose(FOG_VOLUMES.0, &format!("the fog {} without the probe {}: {reason}", volume.name, probe.probe.name));
+                }
+                reason.is_none()
+            });
+        }
+        lit_fog.retain(|(_, reached, ..)| !reached.is_empty());
 
         let mut names = HashSet::new();
-        for placed in probes {
-            let Some(inner) = made.box_material(ptrs, placed, probes, lights, &images) else {
-                return Ok(Err(format!("the box of the probe {} has no volume", placed.probe.name)));
-            };
+        for &placed in &boxes {
+            let inner = self.box_material(ptrs, placed, &boxes, lights, &images);
             let name = format!("SB Env Probe Fill {}", free_name(&mut names, &placed.probe.name));
-            let number = made.write(ptrs, inner, name)?;
-            made.probes.push((placed.id.clone(), number));
+            let number = self.write(ptrs, inner, name)?;
+            self.probes.push((placed.id.clone(), number));
         }
         // The Realistic material of the same record has the first name.
         let mut names = fog.names.clone();
         for (volume, reached, lights, place) in lit_fog {
             let mut sources = Vec::new();
             for probe in reached {
-                let (Some(cube), Some(inverse), Some(container)) = (probe.diffuse_cube, probe.fog_world.inverse(), probe.container.inverse()) else {
-                    return Ok(Err(format!("the box of the probe {} has no volume", probe.probe.name)));
-                };
-                let to_box = Matrix::diagonal(probe.size.map(|edge| (2.0 / edge) as f32)).times(&inverse);
+                let cube = probe.diffuse_cube.expect("the probe reaches the fog with it");
+                let to_box = Matrix::diagonal(probe.size.map(|edge| (2.0 / edge) as f32)).times(&probe.from_fog_world);
                 sources.push(FogProbe {
                     to_box: [0, 1, 2].map(|row| to_box.0[row]),
-                    to_cube: container.rows3(),
+                    to_cube: probe.from_container.rows3(),
                     image: images[&(cube, CubeUse::Fog)][0],
                     color: probe.probe.color.unwrap_or([1.0; 3]),
                     intensity: probe.probe.intensity.unwrap_or(0.0),
                 });
             }
             let tree = fog_tree(ptrs, volume.shape, volume.color, &volume.medium, Some(FogLight { place, probes: &sources, ambient: &lights }));
-            made.images.use_tree(&tree);
+            self.images.use_tree(&tree);
             let name = format!("SB Fog Volume {}", free_name(&mut names, &volume.name));
             let material = SceneMaterial::plain(ptrs, tree);
-            let number = made.write(ptrs, material, name)?;
-            made.fog.push((volume.id.clone(), number));
+            let number = self.write(ptrs, material, name)?;
+            self.fog.push((volume.id.clone(), number));
         }
-        log::info!("[blend] scene.blend has {} probe and {} fog materials for the Game match mode", made.probes.len(), made.fog.len());
-        Ok(Ok(made))
+        log::info!("[blend] scene.blend has {} probe and {} fog materials for the Game match mode", self.probes.len(), self.fog.len());
+        Ok(())
     }
 
-    /// The material of the box of `placed`: each probe whose box touches it. `None`: a box has no volume.
+    /// The material of the box of `placed`: each of the `probes` whose box touches it.
     fn box_material<'a>(
-        &mut self, ptrs: &mut PtrAlloc, placed: &PlacedProbe, probes: &[PlacedProbe<'a>], lights: &[AmbientLight],
+        &mut self, ptrs: &mut PtrAlloc, placed: &PlacedProbe, probes: &[&PlacedProbe<'a>], lights: &[AmbientLight],
         images: &HashMap<(&'a str, CubeUse), Vec<u64>>,
-    ) -> Option<SceneMaterial> {
+    ) -> SceneMaterial {
         let mut shown = Vec::new();
         for other in probes.iter().filter(|other| overlap(&placed.bounds, &other.bounds)) {
-            let frame = if std::ptr::eq(other, placed) {
+            let frame = if std::ptr::eq(*other, placed) {
                 None
             } else {
-                let local = other.world.inverse()?.times(&placed.world);
+                let local = other.from_world.times(&placed.world);
                 Some(ProbeFrame { location: local.location(), rotation: local.rotation() })
             };
             let image = &images[&(other.specular_cube, CubeUse::Box)];
@@ -290,13 +317,12 @@ impl GameMatch {
                 specular_image: image[1],
             });
         }
-        let to_box = placed.world.inverse()?;
-        let lights: Vec<_> = reaching(lights, &placed.bounds).into_iter().map(|light| in_space(light, &to_box)).collect();
+        let lights: Vec<_> = reaching(lights, &placed.bounds).into_iter().map(|light| in_space(light, &placed.from_world)).collect();
         let tree = probe_tree(ptrs, &shown, &lights);
         self.images.use_tree(&tree);
         let mut material = SceneMaterial::plain(ptrs, tree);
         material.hide_from_light_samples(ptrs);
-        Some(material)
+        material
     }
 
     /// Gives the address of the image.
@@ -362,10 +388,10 @@ fn bake(package: &Package, path: &str, cube_use: CubeUse) -> Result<Vec<Baked>, 
 }
 
 /// The probes that the add-on draws, in the engine's order, and the Ambient lights. An interior with
-/// no empty has none, as in the add-on.
+/// no empty has none, as in the add-on. `lose` gets the reason for each one that has no place.
 fn place<'a>(
-    package: &Package, interiors: &'a [Interior], anchors: &[Option<u64>], placements: &Placements,
-) -> Result<(Vec<PlacedProbe<'a>>, Vec<AmbientLight>), String> {
+    package: &Package, interiors: &'a [Interior], anchors: &[Option<u64>], placements: &Placements, mut lose: impl FnMut(String),
+) -> (Vec<PlacedProbe<'a>>, Vec<AmbientLight>) {
     let axes = Matrix(scene_axis_matrix().transpose().to_cols_array_2d());
     let (mut probes, mut lights) = (Vec::new(), Vec::new());
     for ((index, interior), anchor) in interiors.iter().enumerate().zip(anchors) {
@@ -375,11 +401,19 @@ fn place<'a>(
         if drawn.is_empty() && ambient.is_empty() {
             continue;
         }
-        let anchor = placements.world(anchor).ok_or_else(|| format!("the place of the interior {} is not known", interior.name))?;
+        let Some(anchor) = placements.world(anchor) else {
+            lose(format!("the place of the interior {} is not known", interior.name));
+            continue;
+        };
         let container = anchor.times(&axes);
         lights.extend(ambient.into_iter().map(|light| in_space(light, &container)));
         for (probe, specular_cube, size) in drawn {
             let world = anchor.times(&axes.times(&probe.frame()));
+            let inverses = (world.inverse(), container.times(&probe.frame()).inverse(), container.inverse());
+            let (Some(from_world), Some(from_fog_world), Some(from_container)) = inverses else {
+                lose(format!("the box of the probe {} has no volume", probe.name));
+                continue;
+            };
             let id = probe.entity_id.as_deref().filter(|id| !id.is_empty()).unwrap_or(&probe.name);
             probes.push(PlacedProbe {
                 probe,
@@ -388,8 +422,9 @@ fn place<'a>(
                 specular_cube,
                 diffuse_cube: probe.diffuse_cube.as_deref().filter(|path| package.files.has(path)),
                 world,
-                fog_world: container.times(&probe.frame()),
-                container,
+                from_world,
+                from_fog_world,
+                from_container,
                 bounds: bounds(&world, size),
             });
         }
@@ -401,7 +436,7 @@ fn place<'a>(
         let (a, b) = (key(a), key(b));
         a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
     });
-    Ok((probes, lights))
+    (probes, lights)
 }
 
 /// An Ambient light of the engine that changes surfaces (`_ambient_lights`), in the space of its interior.

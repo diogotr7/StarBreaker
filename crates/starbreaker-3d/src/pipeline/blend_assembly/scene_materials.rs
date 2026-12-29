@@ -233,11 +233,12 @@ pub(super) struct Planned {
 }
 
 impl Planned {
-    fn log_line(&self) -> String {
+    /// A material that is not finished is a fault of the export, and a user can send the reason (WOR-4285).
+    fn log_line(&self) -> (log::Level, String) {
         let Self { about, made, slots, .. } = self;
         match made {
-            Ok(_) => format!("the exporter finishes material {about}, {slots} slots)"),
-            Err(reason) => format!("not finished: material {about}, {slots} slots): {reason}"),
+            Ok(_) => (log::Level::Debug, format!("the exporter finishes material {about}, {slots} slots)")),
+            Err(reason) => (log::Level::Warn, format!("not finished: material {about}, {slots} slots): {reason}")),
         }
     }
 }
@@ -256,9 +257,9 @@ impl SceneMaterials {
     /// One line for each key from number `first` on, and for the decals since the last call.
     fn log_planned(&mut self, first: usize) {
         let mut lines: Vec<_> = self.planned.values().filter(|planned| planned.number >= first).map(Planned::log_line).collect();
-        lines.extend(std::mem::take(&mut self.bindings).log_lines());
+        lines.extend(std::mem::take(&mut self.bindings).log_lines().map(|line| (log::Level::Debug, line)));
         lines.sort();
-        lines.iter().for_each(|line| log::debug!("[blend] {line}"));
+        lines.iter().for_each(|(level, line)| log::log!(*level, "[blend] {line}"));
     }
 
     /// The slots of the ship in the paint of the export.
@@ -631,8 +632,8 @@ impl SceneMaterials {
     /// The material of a hologram card that shows `canvas` (`holo_volumes.rs`).
     pub(super) fn card(&mut self, ptrs: &mut PtrAlloc, package: &Package, card: &CardSource, canvas: Canvas) -> Result<SceneMaterial, String> {
         let record = card.record()?;
-        self.has_card_cover |= ReliefFacts::of(record).material.cover.is_some();
         let translation = Translation::read(package, record, None, None)?;
+        self.has_card_cover |= ReliefFacts::of(record).material.cover.is_some();
         let tree = self.library.card_tree(ptrs, &card.graph, translation.inputs(None), canvas);
         // A card has no palette, not the one of the package.
         let scope = self.scope(package, None);

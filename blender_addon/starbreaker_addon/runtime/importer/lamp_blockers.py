@@ -33,8 +33,44 @@ def _geom_link_meshes(scene, anchors, container, brush_key):
     return meshes
 
 
+def _throws_shadow(obj):
+    return obj.type == "MESH" and obj.visible_shadow and not obj.hide_render
+
+
+def _shadow_meshes(context, depsgraph):
+    """The meshes that `Scene.ray_cast` can meet and that throw a shadow, in its order, each with the box around it in the world."""
+    meshes = []
+    for obj in context.view_layer.objects:
+        if not (_throws_shadow(obj) and obj.visible_get()):
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        corners = [evaluated.matrix_world @ mathutils.Vector(corner) for corner in evaluated.bound_box]
+        meshes.append((evaluated, [min(axis) for axis in zip(*corners)], [max(axis) for axis in zip(*corners)]))
+    return meshes
+
+
+def _near(meshes, origin):
+    reach = 2 * C.LAMP_ORIGIN_SHADOW_TOLERANCE_M  # with room for the rounding of the boxes
+    return [evaluated for evaluated, low, high in meshes
+            if all(least - reach <= at <= most + reach for least, at, most in zip(low, origin, high))]
+
+
+def _first_on_ray(meshes, origin, direction):
+    """The first of the evaluated `meshes` that the ray meets inside the lamp-origin tolerance, or None."""
+    nearest, first = C.LAMP_ORIGIN_SHADOW_TOLERANCE_M, None
+    for obj in meshes:
+        inverse = obj.matrix_world.inverted_safe()
+        along = inverse.to_3x3() @ direction
+        # `Object.ray_cast` takes the ray and its length in the space of the object.
+        hit, location, _, _ = obj.ray_cast(inverse @ origin, along, distance=nearest * along.length)
+        if hit and (distance := (obj.matrix_world @ location - origin).length) < nearest:
+            nearest, first = distance, obj
+    return first
+
+
 def link_local_blockers(context, package_root, scene, anchors, lamps):
     """Exclude the GeomLink brush and mesh hits strictly inside the lamp-origin tolerance.
+    A ray goes through what throws no shadow, such as a decal mesh, to the first mesh that throws one.
     The number of lamps with an exclusion, and of those that got none only because other packages use the light sets
     of the scene. A lamp that gets none with its package alone in the scene does not count: another run of the pass cannot help it."""
     if not lamps:
@@ -43,6 +79,7 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
     # Probe toward the faces, edges and corners of a cube centered on the origin.
     directions = [mathutils.Vector(axis).normalized() for axis in product((-1, 0, 1), repeat=3) if any(axis)]
     planned = {}
+    shadow_meshes = None
     for lamp, owner, record in lamps:
         if lamp.light_linking.blocker_collection is not None:
             continue  # preserve a user-authored blocker collection
@@ -51,12 +88,21 @@ def link_local_blockers(context, package_root, scene, anchors, lamps):
         world = lamp.matrix_world
         origin = world.translation
         forward = (world.to_quaternion() @ mathutils.Vector((0, 0, -1))).normalized()
+        near = None
         for direction in (*directions, forward):
             hit, location, _, _, obj, _ = context.scene.ray_cast(
                 depsgraph, origin, direction, distance=C.LAMP_ORIGIN_SHADOW_TOLERANCE_M)
-            if hit and (location - origin).length < C.LAMP_ORIGIN_SHADOW_TOLERANCE_M:
-                if obj.type == "MESH" and obj.visible_shadow and not obj.hide_render:
-                    blockers.add(obj.original)
+            if not hit or (location - origin).length >= C.LAMP_ORIGIN_SHADOW_TOLERANCE_M:
+                continue
+            if not _throws_shadow(obj):
+                # `Scene.ray_cast` stops here. A second one from this place would miss a mesh at the same place.
+                if shadow_meshes is None:
+                    shadow_meshes = _shadow_meshes(context, depsgraph)
+                if near is None:
+                    near = _near(shadow_meshes, origin)
+                obj = _first_on_ray(near, origin, direction)
+            if obj is not None:
+                blockers.add(obj.original)
         if blockers:
             planned.setdefault(frozenset(blockers), []).append(lamp)
     if not planned:

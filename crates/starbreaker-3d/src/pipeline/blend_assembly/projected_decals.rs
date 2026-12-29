@@ -10,9 +10,10 @@
 //! `projected_decal_objects.rs` writes the datablocks.
 //!
 //! Each object is read after its modifiers, also those for the NoDraw faces and the glass panes (`decal_receiver.rs`).
-//! An object in a box with a modifier that this module does not know is an error. So is a slot whose material is not
-//! finished, but not one of an object that names no material file: it takes no decal. An error is the reason why the
-//! pass stays open, and then the file has nothing of it.
+//! An object in a box with a modifier that this module does not know takes no decal, and so does a slot whose material
+//! is not finished. All others keep theirs, [`FoundDecals::lost`] has the reason, and the pass stays open. A slot of an
+//! object that names no material file takes no decal either: that is no fault. An error is one for which there can be no
+//! decal at all.
 //!
 //! A decal mesh does not have what no picture shows: a face under a higher decal with a solid material, which has
 //! this decal in it too, and a mesh layer that no material of the mesh reads (WOR-4056).
@@ -131,6 +132,8 @@ pub(super) struct FoundDecals {
     pub(super) projectors: Vec<Projector>,
     /// Paints in which an object looks the same share its pieces.
     pub(super) pieces: Vec<Arc<Piece>>,
+    /// The decals that are not there because the exporter could not finish something.
+    pub(super) lost: BTreeSet<String>,
 }
 
 /// The scene that the projectors draw on in one paint: the result of the relief pass over other objects.
@@ -152,6 +155,17 @@ struct OnObject {
     /// Its materials that take no decal.
     notes: Vec<Value>,
     pieces: Vec<Arc<Piece>>,
+    /// Why it does not have all of its decals.
+    lost: Vec<String>,
+}
+
+/// The materials of the slots of an object in one paint.
+#[derive(PartialEq)]
+pub(super) struct ShownSlots {
+    /// `None`: the slot is empty or keeps its placeholder.
+    pub(super) names: Vec<Option<String>>,
+    /// The names of the slots whose material, or whose host, should be finished and is not. They have no name above.
+    pub(super) unfinished: Vec<String>,
 }
 
 /// All that a paint can change for the decals of an object.
@@ -159,8 +173,7 @@ struct OnObject {
 struct Look {
     /// Its address, which is one of the scene and so stays.
     mesh: usize,
-    /// The material of each slot. The error counts only for an object near a projector.
-    slots: Result<Vec<Option<String>>, String>,
+    slots: ShownSlots,
     /// Its decal offset.
     displace: Option<Displace>,
 }
@@ -199,8 +212,7 @@ impl<'a> Scene<'a> {
 }
 
 impl FoundDecals {
-    /// The decals in each of the `paints`, first the one of the export. Only that one when the pass cannot be
-    /// done in another paint. `scene`: the scene in the paint with that number. `anchor` gives the address of the
+    /// The decals in each of the `paints`, first the one of the export. `scene`: the scene in the paint with that number. `anchor` gives the address of the
     /// interior's empty by its name.
     pub(super) fn find<'a>(
         materials: &SceneMaterials, paints: &[&PaintedSlots], scene: impl Fn(usize) -> Scene<'a>, anchor: impl Fn(&str) -> Option<u64>,
@@ -210,16 +222,10 @@ impl FoundDecals {
         let mut done = Done::new();
         let mut found = Vec::new();
         for (paint, slots) in paints.iter().enumerate() {
-            match Self::in_paint((materials, &uses), slots, &scene(paint), projectors.clone(), &boxes, &mut done) {
-                Ok(decals) => found.push(decals),
-                Err(reason) if paint == 0 => return Err(reason),
-                Err(reason) => {
-                    log::warn!("[blend] the projected decals are not finished in every paint: {reason}");
-                    found.truncate(1);
-                    break;
-                }
-            }
+            found.push(Self::in_paint((materials, &uses), slots, &scene(paint), projectors.clone(), &boxes, &mut done));
         }
+        let lost: BTreeSet<&String> = found.iter().flat_map(|decals| &decals.lost).collect();
+        lost.iter().for_each(|reason| log::warn!("[blend] projected decals: {reason}"));
         let looks = done.values().map(Vec::len);
         log::info!("[blend] projected decals: {} paints, {} objects with {} different looks", found.len(), done.len(), looks.sum::<usize>());
         Ok(found)
@@ -227,22 +233,23 @@ impl FoundDecals {
 
     fn in_paint(
         (materials, uses): (&SceneMaterials, &Uses), slots: &PaintedSlots, scene: &Scene, mut projectors: Vec<Projector>, boxes: &[(usize, Reach)], done: &mut Done,
-    ) -> Result<Self, String> {
+    ) -> Self {
         let changed = scene.changed_meshes();
         let on_objects = scene.hosts.objects.par_iter().zip(&scene.hosts.instances).map(|(&object, &instance)| {
             let source = &scene.instances[instance];
             let (mesh, stored, added) = scene.mesh_of(instance, &changed).expect("the relief pass read the mesh of each host");
             let look = Look { mesh: Arc::as_ptr(mesh) as usize, slots: slots_of(materials, slots, source, instance, added), displace: displace(scene, object, stored) };
             if let Some((_, known)) = done.get(&instance).into_iter().flatten().find(|(other, _)| *other == look) {
-                return Ok((instance, None, known.clone()));
+                return (instance, None, known.clone());
             }
             let made = on_object((materials, uses), &projectors, boxes, scene, (object, instance), (mesh, stored), &look);
-            let made = made.map_err(|error| format!("{}: {error}", source.name))?;
-            Ok((instance, Some(look), Arc::new(made)))
+            let made = made.unwrap_or_else(|reason| OnObject { lost: vec![reason], ..OnObject::default() });
+            (instance, Some(look), Arc::new(made))
         });
-        let on_objects = on_objects.collect::<Result<Vec<_>, String>>()?;
-        let mut pieces = Vec::new();
+        let on_objects: Vec<_> = on_objects.collect();
+        let (mut pieces, mut lost) = (Vec::new(), BTreeSet::new());
         for (instance, new_look, on_object) in on_objects {
+            lost.extend(on_object.lost.iter().map(|reason| format!("{}: {reason}", scene.instances[instance].name)));
             for note in &on_object.notes {
                 for &reaching in &on_object.reaching {
                     let notes = &mut projectors[reaching].notes;
@@ -260,7 +267,7 @@ impl FoundDecals {
                 done.entry(instance).or_default().push((look, on_object));
             }
         }
-        Ok(Self { projectors, pieces })
+        Self { projectors, pieces, lost }
     }
 }
 
@@ -357,23 +364,28 @@ impl Record {
     }
 }
 
-/// The material of each slot of an object in the scene. `None`: the object names no material file, so the slot keeps its
-/// placeholder. `added`: those of the slots that the relief pass over other objects added.
+/// The material of each slot of an object in the scene. `added`: those of the slots that the relief pass over other
+/// objects added.
 pub(super) fn slots_of(
     materials: &SceneMaterials, slots: &PaintedSlots, instance: &LinkedMeshInstance, index: usize, added: &[Option<String>],
-) -> Result<Vec<Option<String>>, String> {
+) -> ShownSlots {
+    let mut unfinished = Vec::new();
     let has_no_file = slots.looks.get(&index).is_some_and(|(sidecar, _)| sidecar.is_none());
     let own = instance.material_slots.iter().enumerate().map(|(slot, placeholder)| {
         let place = (index, slot);
         // The decal over another object has its host now.
         let is_unbound = slots.unbound.get(&place).is_some_and(|unbound| *unbound != Unbound::OtherObject);
         match slots.names.get(&place).filter(|name| materials.materials.contains_key(*name)) {
-            Some(name) if !is_unbound => Ok(Some(name.clone())),
-            None if has_no_file => Ok(None),
-            _ => Err(format!("the material of slot {} is not finished", placeholder.name)),
+            Some(name) if !is_unbound => Some(name.clone()),
+            None if has_no_file => None,
+            _ => {
+                unfinished.push(placeholder.name.clone());
+                None
+            }
         }
     });
-    own.chain(added.iter().map(|name| Ok(name.clone()))).collect()
+    let names = own.chain(added.iter().cloned()).collect();
+    ShownSlots { names, unfinished }
 }
 
 /// The decal offset of an object in the paint of the scene.
@@ -405,7 +417,7 @@ fn on_object(
         return Ok(OnObject::default());
     }
     let armature = scene.armature_of(object, stored).ok_or("a projected decal reaches it, and only Blender can apply its modifiers")?;
-    let slots = look.slots.as_ref().map_err(String::clone)?;
+    let slots = &look.slots.names;
     let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
     let receiver = Receiver::new(mesh.clone(), stored.face_names(), world, &modifiers(&of_slots, armature, displace))?;
     let Some(bounds) = receiver.bounds() else { return Ok(OnObject::default()) };
@@ -414,6 +426,7 @@ fn on_object(
     if made.reaching.is_empty() {
         return Ok(made);
     }
+    made.lost.extend(look.slots.unfinished.iter().map(|slot| format!("none on slot {slot}, whose material is not finished")));
     let mut allowed = Vec::new();
     for (slot, name) in slots.iter().enumerate() {
         let Some(name) = name else { continue };

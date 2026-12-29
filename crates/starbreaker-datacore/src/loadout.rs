@@ -4,8 +4,8 @@
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
 //! An item's SubGeometry variant comes from its port; the tags of the entity it
 //! is attached to can select a variant's paint (`parent_tag_variant`), and the
-//! ship's equipped paint ([`equipped_paint`]) repaints the parts that inherit its
-//! model tag (`host_paint_variant`).
+//! ship's equipped paint ([`equipped_paint`]) repaints the parts that have a
+//! variant for its tag (`host_paint_variant`).
 //! An attached item keeps its own class default loadout on each port that the
 //! entry attaching it does not name (`collect_default_entries`). A port that no
 //! loadout names holds the port's own default item (`default_item_loadout`).
@@ -93,14 +93,22 @@ pub struct LoadoutClassAlias<'a> {
     pub geometry_path: Option<String>,
 }
 
+/// An item for a hull port that the loadout does not name, or names another item for.
+struct LoadoutAddition {
+    entry: ManualLoadoutEntry,
+    /// Turn on the port (as [`LoadoutNode::offset_rotation`]).
+    rotation: [f32; 3],
+    /// Take the port also when the loadout fills it.
+    replaces: bool,
+}
+
 /// Pre-built index for fast entity lookups and cached compiled query paths.
 pub struct EntityIndex<'a> {
     /// Lowercase short-name → record index in `db.records()`.
     name_map: HashMap<String, usize>,
     loadout_aliases: HashMap<String, LoadoutClassAlias<'a>>,
-    /// Extra entries per entity record, for hull ports its loadout never names,
-    /// each with its rotation on the port (as [`LoadoutNode::offset_rotation`]).
-    loadout_additions: HashMap<crate::types::CigGuid, Vec<(ManualLoadoutEntry, [f32; 3])>>,
+    /// Extra entries per entity record, for its own hull ports.
+    loadout_additions: HashMap<crate::types::CigGuid, Vec<LoadoutAddition>>,
     pub db: &'a Database<'a>,
     /// Cached compiled paths keyed by struct_index → (geom_path, mtl_path).
     geom_paths: std::cell::RefCell<HashMap<i32, Option<(CompiledPath, CompiledPath)>>>,
@@ -162,11 +170,29 @@ impl<'a> EntityIndex<'a> {
         class_name: &str,
         rotation: [f32; 3],
     ) -> bool {
+        self.push_addition(entity, port, class_name, rotation, false)
+    }
+
+    /// As [`Self::insert_loadout_addition`], unturned, but `class_name` takes the port
+    /// also when the loadout of `entity` fills it. The item that was there goes, with
+    /// everything on it.
+    pub fn insert_loadout_replacement(&mut self, entity: &Record, port: &str, class_name: &str) -> bool {
+        self.push_addition(entity, port, class_name, [0.0; 3], true)
+    }
+
+    fn push_addition(
+        &mut self,
+        entity: &Record,
+        port: &str,
+        class_name: &str,
+        rotation: [f32; 3],
+        replaces: bool,
+    ) -> bool {
         if self.find_record(class_name).is_none_or(|class| self.addition_loops(entity, class)) {
             return false;
         }
         let entries = self.loadout_additions.entry(entity.id).or_default();
-        if entries.iter().any(|(entry, _)| entry.item_port_name.eq_ignore_ascii_case(port)) {
+        if entries.iter().any(|addition| addition.entry.item_port_name.eq_ignore_ascii_case(port)) {
             return false;
         }
         let entry = ManualLoadoutEntry {
@@ -174,7 +200,7 @@ impl<'a> EntityIndex<'a> {
             entity_class_name: class_name.to_owned(),
             ..Default::default()
         };
-        entries.push((entry, rotation));
+        entries.push(LoadoutAddition { entry, rotation, replaces });
         true
     }
 
@@ -188,7 +214,7 @@ impl<'a> EntityIndex<'a> {
                 .get(&class.id)
                 .into_iter()
                 .flatten()
-                .filter_map(|(entry, _)| self.find_record(&entry.entity_class_name))
+                .filter_map(|addition| self.find_record(&addition.entry.entity_class_name))
                 .any(|next| self.addition_loops(entity, next))
     }
 
@@ -319,19 +345,19 @@ fn parent_tag_variant(components: &[Value], parent_tags: &str) -> Option<ParentT
 
 /// The paint item in a `paint` port of `children`, with its `@Tag` (`None` when it
 /// authors none). The tag names an entry of the ship's `SubGeometry` or
-/// `materialVariants`, and of each attached part that inherits the model tag.
+/// `materialVariants`, and of each attached part that has a variant for the paint.
 pub fn equipped_paint<'n>(db: &Database, children: &'n [LoadoutNode]) -> Option<(&'n LoadoutNode, Option<String>)> {
     let paint = children.iter().find(|c| c.item_port_name.to_ascii_lowercase().contains("paint"))?;
     let tags = attach_def_tags(db, &paint.record);
     Some((paint, tags.split_whitespace().find_map(|t| t.strip_prefix('@')).map(str::to_owned)))
 }
 
-/// The variant that the host's paint tag selects on an attached part: only with
-/// `inheritModelTagFromHost`, from `SubGeometry`, else from `materialVariants`.
+/// The variant that the host's paint tag selects on an attached part: from
+/// `SubGeometry`, else from `materialVariants`. A paint tag names one paint, so a
+/// part that lists it has a variant for that paint, with or without
+/// `inheritModelTagFromHost`: the Idris nose weapons list every Idris paint and
+/// do not set the flag.
 fn host_paint_variant(components: &[Value], paint_tag: &str) -> Option<ParentTagVariant> {
-    if !inherits_model_tag(components) {
-        return None;
-    }
     parent_tag_variant(components, paint_tag).or_else(|| {
         components
             .iter()
@@ -349,30 +375,30 @@ fn inherits_model_tag(components: &[Value]) -> bool {
     components.iter().any(|c| get_bool_field(c, "inheritModelTagFromHost") == Some(true))
 }
 
-/// What the paint `paint_tag` of the host makes of a part that looks like `own`.
-/// `None` when the part does not inherit the host's model tag: no paint of the host
-/// changes it, and it has no tag to give to its own parts.
-pub fn host_painted_look(db: &Database, record: &Record, own: &PartLook, paint_tag: &str) -> Option<PartLook> {
-    let components = geometry_components(db, record);
-    if !inherits_model_tag(&components) {
-        return None;
-    }
-    Some(match host_paint_variant(&components, paint_tag) {
+/// What the paint `paint_tag` of the host makes of a part that looks like `own`, and
+/// whether the part gives the tag to its own parts. A part without a variant for the
+/// tag keeps `own`. Only a part that inherits the host's model tag passes it on.
+pub fn host_painted_look(db: &Database, record: &Record, own: &PartLook, paint_tag: &str) -> (PartLook, bool) {
+    painted_look(&geometry_components(db, record), own, paint_tag)
+}
+
+fn painted_look(components: &[Value], own: &PartLook, paint_tag: &str) -> (PartLook, bool) {
+    let look = match host_paint_variant(components, paint_tag) {
         Some(variant) => PartLook {
             material_path: variant.material_path.or_else(|| own.material_path.clone()),
             geometry_tag: Some(variant.tag),
         },
         None => own.clone(),
-    })
+    };
+    (look, inherits_model_tag(components))
 }
 
-/// Repaint the attached parts that inherit the host's model tag.
+/// Repaint the attached parts that have a variant for the host's paint tag
+/// ([`host_painted_look`]).
 fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], paint_tag: &str) {
     for child in children {
         let own = PartLook { material_path: child.material_path.clone(), geometry_tag: child.geometry_tag.clone() };
-        let Some(look) = host_painted_look(db, &child.record, &own, paint_tag) else {
-            continue;
-        };
+        let (look, passes_tag_on) = host_painted_look(db, &child.record, &own, paint_tag);
         if look != own {
             log::info!(
                 "  host paint '{paint_tag}': {} material {:?} -> {:?}",
@@ -382,7 +408,9 @@ fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], paint_tag: &str
             child.geometry_tag = look.geometry_tag;
             child.unpainted = Some(own);
         }
-        apply_host_paint(db, &mut child.children, paint_tag);
+        if passes_tag_on {
+            apply_host_paint(db, &mut child.children, paint_tag);
+        }
     }
 }
 
@@ -1046,10 +1074,15 @@ pub fn resolve_loadout_with_vehicle_port_flags(
 
     let mut children = Vec::new();
     collect_default_entries(idx, record, &HashSet::new(), &mut children, 0);
-    for (entry, rotation) in idx.loadout_additions.get(&record.id).into_iter().flatten() {
-        if children.iter().any(|child| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name)) {
-            log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
-            continue;
+    for LoadoutAddition { entry, rotation, replaces } in idx.loadout_additions.get(&record.id).into_iter().flatten() {
+        let on_port = |child: &LoadoutNode| child.item_port_name.eq_ignore_ascii_case(&entry.item_port_name);
+        if let Some(filled) = children.iter().find(|child| on_port(child)) {
+            if !replaces {
+                log::warn!("loadout addition: {} is already filled by the loadout of {entity_name}", entry.item_port_name);
+                continue;
+            }
+            log::info!("loadout replacement: {} on {} -> {}", filled.entity_name, entry.item_port_name, entry.entity_class_name);
+            children.retain(|child| !on_port(child));
         }
         let mut nodes = manual_loadout_nodes(idx, std::slice::from_ref(entry), 0, mesh_exists);
         for node in &mut nodes {
@@ -1379,9 +1412,31 @@ mod tests {
         let fin = part(true, vec![]);
         assert_eq!(pick(&fin, "350R_base"), Some(("350r_Base".into(), Some("350r.mtl".into()))));
         assert_eq!(pick(&fin, "350r"), None, "whole tags only");
-        assert_eq!(pick(&part(false, vec![]), "350r_Base"), None, "the part does not inherit");
         let both = part(true, vec![geometry_node("350r_Base", "fin.cga", vec![])]);
         assert_eq!(pick(&both, "350r_Base"), Some(("350r_Base".into(), None)), "SubGeometry goes first");
+    }
+
+    /// The Idris nose weapons: they do not inherit the model tag, yet each lists a
+    /// variant for the tag of each Idris paint. One paint brings a palette only.
+    #[test]
+    fn host_paint_repaints_a_part_that_lists_the_paint_tag_itself() {
+        let gun = [object("SGeometryResourceParams", vec![
+            ("Geometry", geometry_node("", "gun.cga", vec![
+                geometry_node("Paint_Idris_Camo", "gun.cga", vec![]),
+                geometry_node("Paint_Idris_Shark", "gun.cga", vec![]),
+            ])),
+            ("inheritModelTagFromHost", Value::Bool(false)),
+        ])];
+        let pick = |tag| host_paint_variant(&gun, tag).map(|v| (v.tag, v.material_path));
+        assert_eq!(pick("paint_idris_shark"), Some(("Paint_Idris_Shark".into(), None)));
+        assert_eq!(pick("Paint_Idris"), None, "whole tags only");
+        assert_eq!(pick("Paint_Sabre"), None, "a paint the gun does not list");
+
+        // The paint list puts each paint on the same gun: one it does not list gives its own look back.
+        let own = PartLook { material_path: Some("gun.mtl".into()), geometry_tag: None };
+        let shark = PartLook { geometry_tag: Some("Paint_Idris_Shark".into()), ..own.clone() };
+        assert_eq!(painted_look(&gun, &own, "Paint_Idris_Shark"), (shark, false), "and the tag stops here");
+        assert_eq!(painted_look(&gun, &own, "Paint_Sabre"), (own, false));
     }
 
     fn attach_impl(type_name: &'static str, helper_name: &'static str) -> Value<'static> {

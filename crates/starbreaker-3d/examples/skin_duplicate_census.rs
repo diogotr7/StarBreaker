@@ -6,11 +6,12 @@
 //!
 //! Loads every `.skinm` / `.cgfm` under the prefix (default
 //! `Data\Objects\Characters\`) with its metadata file and `.mtl`, counts the
-//! coincident copies (`starbreaker_3d::mesh_dedup`) that the export drops and
+//! coincident copies and the triangles fully under later ones
+//! (`starbreaker_3d::mesh_dedup`) that the export drops and
 //! those it keeps, and prints one line per file with copies, then the
 //! totals. `CENSUS_SUBMESHES=1` adds one line
 //! per submesh with copies: material, shader, gen mask and whether it blends.
-//! `kept` counts the triangles in the same place as a later one that the
+//! `kept` counts the triangles in the same place as later ones that the
 //! export keeps (blended, or a surface that can cut pixels out).
 
 use std::error::Error;

@@ -78,7 +78,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   The rule for which mode a change goes in is in `blender_addon/AGENTS.md`, "Lighting mode".
 - Realistic shadow exclusions (WOR-2642) apply to lamps authored with
   `shadow_casting: false`. `importer/lamp_blockers.py` excludes the lamp's
-  GeomLink brush and nearby mesh ray hits from that lamp's shadows. Cycles
+  GeomLink brush and nearby mesh ray hits from that lamp's shadows. A ray goes through a mesh
+  that throws no shadow, such as a projected decal, to the first one that does (WOR-4174). Cycles
   processes the exclusions per object, so any part of an excluded mesh can
   pass light from that lamp. The area pass clears its generated collections
   when it runs again. The exporter does the same

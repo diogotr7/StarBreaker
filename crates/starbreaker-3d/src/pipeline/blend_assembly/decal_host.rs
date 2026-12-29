@@ -16,9 +16,10 @@
 //!   (one NMC node, or a whole flat mesh), so every host it sees shares the decal's space (WOR-2550). A bound face
 //!   moves to an extra material slot for its (decal slot, host slot) pair, and the host's UV sets and vertex colour at
 //!   its corners go to the `starbreaker_decal_host_*` corner layers. Each corner's game tangent goes to the
-//!   `starbreaker_decal_tangent` layer (WOR-2618; the cut blends it at the vertices it adds). Weights are
-//!   plane-barycentric (they extrapolate past the host triangle); colour is interpolated in linear space, alpha as
-//!   stored.
+//!   `starbreaker_decal_tangent` layer (WOR-2618; the cut blends it at the vertices it adds). The size of
+//!   the face that a part with no host here was cut from goes to [`SOURCE_SIZE_LAYER`], for the hosts in other
+//!   objects (`foreign_hosts`, WOR-4195). Weights are plane-barycentric (they extrapolate past the host triangle);
+//!   colour is interpolated in linear space, alpha as stored.
 //! - [`DecalHostLayers`]: the split on the faces the writers write (each part
 //!   one polygon, `polygons`, WOR-2582) in the writers' block pattern
 //!   (allocate, attribute entries, blocks), like `mesh_steps::MeshStepLayers`, plus the
@@ -29,14 +30,16 @@
 
 use std::collections::BTreeMap;
 
+use starbreaker_blend::relief_hosts::SOURCE_SIZE_LAYER;
 use starbreaker_blend::{
     allocate_idprop_blocks, build_attribute, build_attribute_array, bytes4_data, floats2_data, floats4_data,
     write_block, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc, ATTR_DOMAIN_CORNER,
-    ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT_COLOR, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
+    ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT_COLOR, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
 use super::decal_host_light::{copy_shows_light, LightTriangle};
 use super::decal_host_lookup::{host_under, surface_at};
+use super::decal_host_split::CutPart;
 use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
 use super::decal_paint::{faces_over_paint, is_light, NodeCovers};
 use super::nearest_triangle::TriangleTree;
@@ -55,8 +58,9 @@ const HOST_MATERIAL_IDS_PROPERTY: &str = "starbreaker_decal_host_material_ids";
 /// a mesh asset without it was bound by the older nearest-host rule.
 pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The [`HOST_CUT_PROPERTY`] value the writers write; reuse needs this value.
-/// 18 since a painted marking counts as under the relief where the lift draws it so
-/// (WOR-3874). Value 17: an opaque light is lifted with the mark under it that draws its own
+/// 19 since relief beside a light does not take it as host, and a cut part with no host has the size of its
+/// source face ([`SOURCE_SIZE_LAYER`], WOR-4195). Value 18: a painted
+/// marking counts as under the relief where the lift draws it so (WOR-3874). Value 17: an opaque light is lifted with the mark under it that draws its own
 /// surface, and such a mark is no relief (WOR-3831). Value 16: such a light goes up over the relief above it (WOR-3768). Value 15: a
 /// light that blends counts as a light, and is lifted with the relief under it (WOR-3725). Value 14: a light
 /// inside a relief face is cut out of it, and a copy that would
@@ -78,7 +82,7 @@ pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// an opaque Illum surface is a host and the nearest host has a distance limit
 /// (WOR-3172). Value 2 marked parts bound without both, value 1 cut parts
 /// written as triangles, whose needles can flip under the decal offset (WOR-2582).
-pub(crate) const HOST_CUT_VALUE: i32 = 18;
+pub(crate) const HOST_CUT_VALUE: i32 = 19;
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -223,6 +227,10 @@ pub(crate) struct SplitPlan {
     /// Per corner, the game tangent of its vertex ([`DECAL_TANGENT_LAYER`]);
     /// `None` without game tangents. Written whether or not a face binds.
     pub decal_tangent: Option<Vec<[f32; 4]>>,
+    /// Per corner, `CutPart::source_size` of a face with no host ([`SOURCE_SIZE_LAYER`]), 0 for a
+    /// bound face: it has the host it lies on, and a search farther out finds what is behind that
+    /// (WOR-4195). `None` when all are 0.
+    pub source_size: Option<Vec<f32>>,
 }
 
 /// Plane-barycentric weights of `p` in the plane of `a b c`, or `None` for a
@@ -298,7 +306,7 @@ pub(crate) fn plan_split(
     materials: &Option<MtlFile>,
     material_indices: &[i32],
     slot_count: usize,
-    parts: Option<&[u32]>,
+    parts: Option<&[CutPart]>,
 ) -> Option<SplitPlan> {
     plan_node_split(mesh, materials, material_indices, slot_count, parts, None)
 }
@@ -313,7 +321,7 @@ pub(super) fn plan_node_split(
     materials: &Option<MtlFile>,
     material_indices: &[i32],
     slot_count: usize,
-    parts: Option<&[u32]>,
+    parts: Option<&[CutPart]>,
     nodes: Option<(&NodeCovers, usize)>,
 ) -> Option<SplitPlan> {
     let roles = face_roles(mesh, materials);
@@ -325,7 +333,7 @@ pub(super) fn plan_node_split(
     let host_faces = (0..roles.len()).filter(|&face| roles[face] == SlotRole::Host).collect::<Vec<_>>();
     let host_triangles = host_faces.iter().map(|&face| corners(face).map(position)).collect::<Vec<_>>();
     let tree = TriangleTree::new(host_triangles.clone());
-    let part_of = |face: usize| parts.map_or(face, |parts| parts[face] as usize);
+    let part_of = |face: usize| parts.map_or(face, |parts| parts[face].id as usize);
     // A bound face hides the paint or light under it, so its stamp keeps its slot (WOR-3323, WOR-3597).
     let over_paint = faces_over_paint(mesh, materials, &tree, &host_triangles, part_of, nodes);
 
@@ -426,6 +434,11 @@ pub(super) fn plan_node_split(
         }
         layer
     });
+    let source_size = parts.map(|parts| {
+        let mut sizes = parts.iter().map(|part| part.source_size).collect::<Vec<_>>();
+        bound.iter().for_each(|&(face, ..)| sizes[face] = 0.0);
+        sizes
+    });
     Some(SplitPlan {
         material_indices: new_indices,
         split_slots,
@@ -436,6 +449,9 @@ pub(super) fn plan_node_split(
         decal_tangent: mesh.tangents.as_ref().map(|tangents| {
             mesh.indices.iter().map(|&vertex| tangents[vertex as usize]).collect()
         }),
+        source_size: source_size
+            .filter(|sizes| sizes.iter().any(|&size| size > 0.0))
+            .map(|sizes| sizes.into_iter().flat_map(|size| [size; 3]).collect()),
     })
 }
 
@@ -472,7 +488,7 @@ impl DecalHostLayers {
         materials: &Option<MtlFile>,
         material_indices: &[i32],
         source_ids: &[Option<u32>],
-        parts: Option<&[u32]>,
+        parts: Option<&[CutPart]>,
         nodes: Option<(&NodeCovers, usize)>,
     ) -> Option<Self> {
         let plan = plan_node_split(mesh, materials, material_indices, source_ids.len(), parts, nodes)?;
@@ -488,6 +504,10 @@ impl DecalHostLayers {
         }
         if let Some(tangent) = &plan.decal_tangent {
             values.push((DECAL_TANGENT_LAYER, ATTR_TYPE_FLOAT_COLOR, floats4_data(&polys.corners(tangent))));
+        }
+        if let Some(sizes) = &plan.source_size {
+            let data = polys.corners(sizes).into_iter().flat_map(f32::to_le_bytes).collect();
+            values.push((SOURCE_SIZE_LAYER, ATTR_TYPE_FLOAT, data));
         }
         let layers = values
             .into_iter()

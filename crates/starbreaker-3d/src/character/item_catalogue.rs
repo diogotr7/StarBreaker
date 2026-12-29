@@ -144,7 +144,7 @@ pub fn ensure_item_catalogue(
         return Ok((catalogue, report));
     }
     let catalogue = ItemCatalogue::load(db, localization, armour, archive_build_id);
-    write_atomic(&path, &serde_json::to_vec_pretty(&catalogue).expect("serialize item catalogue")).map_err(io)?;
+    write_atomic(root, ITEM_CATALOGUE_FILE, &serde_json::to_vec_pretty(&catalogue).expect("serialize item catalogue")).map_err(io)?;
     report.written.push(ITEM_CATALOGUE_FILE.into());
     Ok((catalogue, report))
 }

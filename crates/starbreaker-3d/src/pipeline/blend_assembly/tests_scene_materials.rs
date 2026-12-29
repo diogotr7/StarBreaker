@@ -549,3 +549,15 @@ fn the_decal_of_a_palette_keeps_the_colour_space_that_its_file_names() {
     let space = layout("Image").offset("colorspace_settings");
     assert_eq!(starbreaker_blend::reader::cstr(image.data, space, 64), "Linear Rec.709");
 }
+
+/// A user who reports a slot that is not finished can send the reason: it is in the normal log (WOR-4285).
+#[test]
+fn the_reason_for_an_unfinished_slot_is_a_warning() {
+    let mut left = record("left", 3);
+    left["record_key"] = json!("");
+    let (_, warnings) =
+        crate::test_log::warnings_of(|| scene_blend(vec![record("leather", 1), left], &[instance(vec![slot("leather", 1), slot("left", 3)])]));
+    let reasons: Vec<_> = warnings.iter().filter(|warning| warning.contains("not finished: material")).collect();
+    assert_eq!(reasons.len(), 1, "{warnings:?}");
+    assert!(reasons[0].contains("seat:left") && reasons[0].contains("the record has no key"), "{reasons:?}");
+}

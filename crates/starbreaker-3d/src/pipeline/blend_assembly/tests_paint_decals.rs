@@ -92,15 +92,16 @@ fn a_paint_hides_a_decal_and_shows_one_that_the_export_hides() {
     }
 }
 
-/// The file still opens with the decals of its own paint.
+/// The other paints keep their decals (WOR-4285). The hull has no finished slot in that paint, so the add-on refuses it.
 #[test]
-fn a_paint_that_the_exporter_cannot_finish_leaves_the_decals_of_the_others_to_the_add_on() {
+fn a_paint_that_the_exporter_cannot_finish_costs_only_its_own_decals() {
     let mut open = named("seat:red hull");
     open["record_key"] = json!("");
     let bytes = painted(record("hull", 1), open);
-    assert_eq!(passes(&bytes)["projected_decals"], 1);
+    assert_eq!(passes(&bytes).get("projected_decals"), None);
     let blend = BlendFile::parse(&bytes).unwrap();
-    object(&blend, DECAL);
-    assert_eq!(object_with(&blend, HAS_DECALS), None);
-    assert_eq!(Properties { blend: &blend }.numbers(DECAL, "starbreaker_paint_slots_0"), None);
+    let properties = Properties { blend: &blend };
+    assert!(object_with(&blend, HAS_DECALS).is_some());
+    assert_eq!(properties.numbers(DECAL, HIDDEN), Some(vec![0, 1]));
+    assert_eq!(properties.numbers("Hull", "starbreaker_paint_slots_1"), Some(vec![-2]));
 }

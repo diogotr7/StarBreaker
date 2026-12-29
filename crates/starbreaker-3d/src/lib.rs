@@ -21,6 +21,7 @@ pub mod mesh_rig;
 pub mod parity;
 pub mod mtl;
 pub mod material_slots;
+mod mesh_cover;
 pub mod mesh_dedup;
 pub mod decal_normals;
 mod material_semantics;
@@ -38,6 +39,8 @@ pub mod chrparams;
 pub mod riglogic;
 pub mod validation;
 pub mod ui_pipeline;
+#[cfg(test)]
+pub(crate) mod test_log;
 #[cfg(test)]
 pub(crate) mod test_p4k;
 #[cfg(test)]

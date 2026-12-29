@@ -7,12 +7,13 @@
 //! blocker that the lamp leaves out. Lamps with the same blockers share a collection, as long as Cycles
 //! has room for one more ([`grant`]).
 //!
-//! The rays see the objects as the add-on has them at the end of a load, so also the decal meshes. An
-//! error is the reason why the add-on must do the pass: a lamp is near an object whose shape only
-//! Blender knows, or whose material is not finished.
+//! The rays see the objects as the add-on has them at the end of a load. They go through an object that throws
+//! no shadow, such as a decal mesh, to the first one that throws one. An error is the reason why the add-on must
+//! do the pass: a lamp is near an object that throws a shadow and whose shape only Blender knows, or whose
+//! material is not finished.
 //!
-//! A paint changes what a ray meets when it gives an object another mesh, other faces that are not drawn or move, or
-//! another decal. So the pass finds the blockers in each paint. Paints with the same objects near the lamps share the
+//! A paint changes what a ray meets when it gives an object another mesh, or other faces that are not drawn or
+//! move. So the pass finds the blockers in each paint. Paints with the same objects near the lamps share the
 //! result, and lists with the same objects share a collection ([`Exclusions::write`], `paint_table/lamps.rs`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -275,7 +276,9 @@ impl Exclusions {
         let origins: Vec<[f32; 3]> = lamps.iter().map(|(number, ..)| location(&worlds[&finished.lamps[*number].object])).collect();
         // A lamp has no faces, and the file has only those of `numbers`.
         let all_lamps: HashSet<u64> = finished.lamps.iter().map(|lamp| lamp.object).collect();
-        let others: Vec<u64> = finished.view_layer.iter().copied().filter(|object| !all_lamps.contains(object)).collect();
+        // What throws no shadow, such as a decal mesh, does not stop a ray: a blocker can lie behind it.
+        let throws_shadow = |object: u64| tree.visibility(object) & (HIDE_SHADOW | HIDE_RENDER) == 0;
+        let others: Vec<u64> = finished.view_layer.iter().copied().filter(|object| !all_lamps.contains(object) && throws_shadow(*object)).collect();
         let stored = stored_meshes(&tree, &exported, finished.decals, &others, paints.len())?;
         let search = Search { tree: &tree, worlds: &worlds, decals: finished.decals, view_layer: &others, origins: &origins, stored };
         let find = |shapes: &[(u64, Shape)], absent: &BTreeSet<u64>| -> Result<Self, String> {
@@ -291,10 +294,7 @@ impl Exclusions {
                 for direction in directions(&worlds[&finished.lamps[number].object]) {
                     let hit = ray_cast(around.iter().map(|(_, object)| object), origin, direction, ORIGIN_TOLERANCE as f32);
                     let Some((place, _)) = hit.filter(|(_, location)| distance(*location, origin) < ORIGIN_TOLERANCE) else { continue };
-                    // The nearest one can hide a blocker behind it: a decal mesh throws no shadow itself.
-                    if tree.visibility(around[place].0) & (HIDE_SHADOW | HIDE_RENDER) == 0 {
-                        blockers.insert(around[place].0);
-                    }
+                    blockers.insert(around[place].0);
                 }
                 blockers
             };
@@ -466,6 +466,7 @@ struct Search<'a> {
     tree: &'a Tree,
     worlds: &'a HashMap<u64, Mat4>,
     decals: &'a HashMap<u64, Vec<Option<u64>>>,
+    /// Only the objects that throw a shadow.
     view_layer: &'a [u64],
     origins: &'a [[f32; 3]],
     stored: HashMap<u64, Arc<Mesh>>,
@@ -479,7 +480,7 @@ impl Search<'_> {
         bounds.is_some_and(|(low, high)| self.origins.iter().any(|origin| is_in(&low, &high, origin)))
     }
 
-    /// The objects that a ray from one of the origins can meet in a paint, in the order of the view layer.
+    /// The objects of `view_layer` that a ray from one of the origins can meet in a paint, in the order of the view layer.
     fn near_shapes(&self, materials: &SceneMaterials, slots: &PaintedSlots, scene: &Scene, paint: usize) -> Result<Vec<(u64, Shape)>, String> {
         let changed = scene.changed_meshes();
         let shape = |&object: &u64| -> Result<Option<(u64, Shape)>, String> {
@@ -502,8 +503,11 @@ impl Search<'_> {
                 return Ok(None);
             }
             let armature = scene.armature_of(object, stored).ok_or_else(|| format!("{name}: a lamp is near it, and only Blender can apply its modifiers"))?;
-            let slots = slots_of(materials, slots, &scene.instances[instance], instance, added).map_err(|error| format!("{name}: a lamp is near it, and {error}"))?;
-            let of_slots: Vec<_> = slots.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
+            let slots = slots_of(materials, slots, &scene.instances[instance], instance, added);
+            if let Some(slot) = slots.unfinished.first() {
+                return Err(format!("{name}: a lamp is near it, and the material of slot {slot} is not finished"));
+            }
+            let of_slots: Vec<_> = slots.names.iter().map(|name| Some(&materials.materials[name.as_ref()?])).collect();
             Ok(Some((object, Shape { mesh: mesh.clone(), modifiers: modifiers(&of_slots, armature, displace) })))
         };
         let shapes = self.view_layer.par_iter().map(shape).collect::<Result<Vec<_>, String>>()?;

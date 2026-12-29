@@ -8,6 +8,7 @@
 //!
 //! The option of the export has a row as the others: the way back is a choice too. An option with a
 //! slot that the exporter cannot finish has no row, and the add-on cannot change to it.
+//! The export can show what no option gives (no hair), so also one option alone can change an object (WOR-4285).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -65,6 +66,8 @@ pub(super) struct ChoiceTable {
     /// Object -> its different rows.
     rows: HashMap<String, Vec<Row>>,
     registry: MaterialRegistry,
+    /// A row has another material than the export shows in that slot.
+    changes_an_object: bool,
 }
 
 impl ChoiceTable {
@@ -74,17 +77,17 @@ impl ChoiceTable {
         let choices = read_choices(&package.scene);
         let painted = materials.wear_all(ptrs, package, choices.iter().map(|choice| wear(choice, instances)));
         for (choice, slots) in choices.iter().zip(&painted) {
-            table.add(choice, slots, instances);
+            table.add(choice, slots, materials.slots(), instances);
         }
-        if table.rows.values().all(|rows| rows.len() < 2) {
+        if !table.changes_an_object {
             return Self::default();
         }
         log::info!("[blend] {} choices change linked objects with {} materials", table.choices.len(), table.registry.names().len());
         table
     }
 
-    /// The rows of an option, or none when a slot of it is not finished.
-    fn add(&mut self, choice: &Choice, slots: &PaintedSlots, instances: &[LinkedMeshInstance]) {
+    /// The rows of an option, or none when a slot of it is not finished. `exported`: the slots as the export shows them.
+    fn add(&mut self, choice: &Choice, slots: &PaintedSlots, exported: &PaintedSlots, instances: &[LinkedMeshInstance]) {
         let of_object = |object: &str| -> Option<Vec<(usize, Vec<&String>)>> {
             let own = instances.iter().enumerate().filter(|(_, instance)| instance.entity_name == object);
             let names = own.map(|(index, instance)| {
@@ -98,6 +101,8 @@ impl ChoiceTable {
             return;
         };
         for (object, meshes) in objects {
+            let is_changed = |(index, names): &(usize, Vec<&String>)| (0..).zip(names).any(|(slot, name)| exported.names.get(&(*index, slot)) != Some(*name));
+            self.changes_an_object |= meshes.iter().any(is_changed);
             let row: Row =
                 meshes.into_iter().map(|(index, names)| (index, names.into_iter().map(|name| self.registry.number(name)).collect())).collect();
             let rows = self.rows.entry(object.to_string()).or_default();

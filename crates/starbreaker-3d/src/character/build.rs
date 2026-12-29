@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use starbreaker_common::export_path;
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 
@@ -63,7 +64,8 @@ impl ExportRootLock {
     /// process (or another handle in this process) holds it.
     pub fn acquire(root: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(root)?;
-        let file = OpenOptions::new().create(true).truncate(false).write(true).open(root.join(LOCK_FILE))?;
+        let path = export_path::file(root, LOCK_FILE, false)?;
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         file.lock()?;
         Ok(Self { _file: file })
     }
@@ -189,12 +191,12 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
     });
     let mut report = WriteReport::default();
     for file in order {
-        let path = root.join(&file.relative_path);
+        let path = export_path::file(root, &file.relative_path, false)?;
         if path.try_exists()? && kept_file_is_current(&path, file)? {
             report.kept.push(file.relative_path.clone());
             continue;
         }
-        write_atomic(&path, &file.bytes)?;
+        write_atomic(root, &file.relative_path, &file.bytes)?;
         report.written.push(file.relative_path.clone());
     }
     Ok(report)
@@ -268,13 +270,14 @@ fn add_new_palettes(root: &Path, scene: &str, files: &[ExportedFile]) -> Result<
         return Ok(None);
     }
     let bytes = serde_json::to_vec_pretty(&manifest).expect("serialize palettes.json");
-    write_atomic(&path, &bytes).map_err(|e| BuildError::new("io", format!("{}: {e}", path.display())))?;
+    write_atomic(root, &relative, &bytes).map_err(|e| BuildError::new("io", format!("{}: {e}", path.display())))?;
     Ok(Some(relative))
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Write the file `relative` of the export root `root` to a temporary name in its folder, then rename it.
+pub(crate) fn write_atomic(root: &Path, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let path = export_path::file(root, relative, true)?;
     let parent = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = parent.join(format!(
         ".{name}.{}.{}.tmp",
@@ -286,7 +289,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         out.write_all(bytes)?;
         out.sync_all()?;
         drop(out);
-        fs::rename(&temp, path)
+        fs::rename(&temp, &path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
@@ -562,7 +565,7 @@ pub fn build_package(
         let mut manifests: Vec<&ExportedFile> = std::iter::once(&character_record).chain(&manifests).collect();
         manifests.sort_by_key(|f| f.relative_path.ends_with("/scene.json"));
         for file in manifests {
-            write_atomic(&root.join(&file.relative_path), &file.bytes).map_err(io)?;
+            write_atomic(root, &file.relative_path, &file.bytes).map_err(io)?;
             files.written.push(file.relative_path.clone());
         }
         files

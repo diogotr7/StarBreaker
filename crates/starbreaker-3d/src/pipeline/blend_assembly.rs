@@ -64,6 +64,7 @@ use crate::pipeline::{
 use crate::types::Mesh;
 use crate::nmc::NodeMeshCombo;
 use crate::mtl::MtlFile;
+use decal_lift::{hull_decal_lift, DecalLifts};
 
 /// Cycles ends a ray after this many transparent surfaces and draws black. The engine has no such
 /// limit, so a package has the maximum of Cycles (`TRANSPARENT_MAX_BOUNCES` in the add-on).
@@ -85,11 +86,6 @@ const DECAL_OFFSET_STRENGTH: f32 = 0.005;
 /// the game authors a few millimetres under the paint; it needs a hull big
 /// enough that nobody sees the gap (WOR-3419).
 const LARGE_HULL_DECAL_LIFT: f64 = 0.005;
-/// Clears the paint over the print of the Razor, up to 1.48 mm (WOR-3691).
-const SMALL_HULL_DECAL_LIFT: f64 = 0.002;
-/// A vehicle shorter than this (metres) gets the small lift: on a bike 5 mm is
-/// up to 21 px of a 4K picture, and its decals float beside the hull.
-const SMALL_HULL_MAX_LENGTH: f32 = 16.0;
 
 /// Internal structure to hold mesh data for .blend file generation
 #[derive(Clone)]
@@ -100,7 +96,7 @@ struct MeshDataEntry {
     space: AssetSpace,
     /// The border-cut part of each triangle (`decal_host_split`); `None` when
     /// nothing was cut, so each triangle is its own part.
-    parts: Option<Vec<u32>>,
+    parts: Option<Vec<decal_host_split::CutPart>>,
 }
 
 impl MeshDataEntry {
@@ -286,7 +282,7 @@ fn entity_root_properties(package_name: &str, entity_name: &str) -> Vec<(String,
 /// The properties of each object of a scene instance. `starbreaker_entity_name`
 /// is the package entity it belongs to (scene.json `entity_name`), so the add-on finds a package
 /// child by name (a carried rifle: WOR-1447); the mesh object's name is `source_object_name`.
-fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
+fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, decal_lifts: &DecalLifts) -> Vec<(String, IdPropValue)> {
     let instance_json = serde_json::json!({
         "entity_name": instance.entity_name,
         "mesh_asset": instance.mesh_asset,
@@ -307,7 +303,7 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, h
         ("starbreaker_instance_json".to_string(), IdPropValue::String(instance_json)),
         (
             "starbreaker_decal_offset_strength".to_string(),
-            IdPropValue::Double(instance_decal_offset_strength(instance, hull_decal_lift)),
+            IdPropValue::Double(decal_lifts.strength(instance)),
         ),
     ];
     if let Some(material_sidecar) = &instance.material_sidecar {
@@ -321,42 +317,6 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance, h
     }
     props.extend(instance_glow::object_properties(instance.instance_glow.as_deref()));
     props
-}
-
-/// Determine the Blender Displace modifier strength for the decal-offset pass on
-/// a scene instance.
-///
-/// Interior instances (and all loadout items parented inside the interior) use a
-/// smaller offset (0.001) because interior geometry is scaled more tightly and a
-/// 0.005 offset causes visible lifting on flat panels.  Exterior hull meshes use
-/// `hull_decal_lift` (see [`hull_decal_lift`]) to clear the thicker paint/decal
-/// stacking that occurs on the outside of the ship.
-///
-/// Decision tree:
-/// 1. `is_interior == true` → **0.001** (interior geometry + interior loadout)
-/// 2. `material_sidecar` path contains `/ships/` and does **not** contain `_int_`
-///    → **`hull_decal_lift`** (exterior hull)
-/// 3. Everything else (exterior loadout/accessories) → **0.001**
-fn instance_decal_offset_strength(instance: &LinkedMeshInstance, hull_decal_lift: f64) -> f64 {
-    if instance.is_interior {
-        return MIN_DECAL_OFFSET_STRENGTH;
-    }
-    if let Some(sidecar) = &instance.material_sidecar {
-        let lower = sidecar.to_lowercase();
-        if lower.contains("/ships/") && !lower.contains("_int_") && !lower.contains("_int_master") {
-            return hull_decal_lift;
-        }
-    }
-    MIN_DECAL_OFFSET_STRENGTH
-}
-
-/// The decal lift for the hull of a vehicle of this length. An unknown length
-/// (no vehicle, or no authored box) keeps the large lift, which hides no decal.
-fn hull_decal_lift(vehicle_length: Option<f32>) -> f64 {
-    match vehicle_length {
-        Some(length) if length < SMALL_HULL_MAX_LENGTH => SMALL_HULL_DECAL_LIFT,
-        _ => LARGE_HULL_DECAL_LIFT,
-    }
 }
 
 fn has_decal_offset_vertices(vertex_groups: Option<&Vec<VertexGroup>>) -> bool {
@@ -977,32 +937,17 @@ fn light_data_properties(
     props
 }
 
+/// The faces of the decal slots. A slot is known by its number in the material list of the mesh (`material_id`), not by its
+/// name: the X1 has a decal and a `NoDraw` slot that are both named `--` (WOR-4135).
 fn decal_face_indices_for_mesh(mesh: &Mesh, mesh_with_decals: &MeshWithDecals) -> Vec<usize> {
-    let decal_material_indices = mesh_with_decals
-        .decal_materials
-        .iter()
-        .map(|material| material.material_index)
-        .collect::<HashSet<_>>();
-    let decal_material_names = mesh_with_decals
-        .decal_materials
-        .iter()
-        .map(|material| material.material_name.as_str())
-        .collect::<HashSet<_>>();
-    let mut decal_face_indices = Vec::new();
-    for submesh in &mesh.submeshes {
-        let include_submesh = if let Some(name) = submesh.material_name.as_deref() {
-            decal_material_names.contains(name)
-        } else {
-            let material_id = submesh.source_material_id.unwrap_or(submesh.material_id) as usize;
-            decal_material_indices.contains(&material_id)
-        };
-        if include_submesh {
+    let decal_slots = mesh_with_decals.decal_materials.iter().map(|material| material.material_index).collect::<HashSet<_>>();
+    let decals = mesh.submeshes.iter().filter(|submesh| decal_slots.contains(&(submesh.material_id as usize)));
+    decals
+        .flat_map(|submesh| {
             let start_face = submesh.first_index / 3;
-            let num_faces = submesh.num_indices / 3;
-            decal_face_indices.extend((start_face..start_face + num_faces).map(|face| face as usize));
-        }
-    }
-    decal_face_indices
+            (start_face..start_face + submesh.num_indices / 3).map(|face| face as usize)
+        })
+        .collect()
 }
 
 /// How the faces of a decal material are lifted.
@@ -1038,9 +983,7 @@ fn decal_lift_weights(
     let is_lamp = lamps.iter().copied().collect::<HashSet<_>>();
     faces.retain(|(face, ..)| !is_lamp.contains(face));
     faces.extend(lamps.iter().map(|&face| (face, lamp_lift::LAMP_SHEET, DecalLiftKind { plain: false, sheet: true })));
-    // Two submaterials of one name both select the faces of that name.
-    faces.sort_by_key(|&(face, material, _)| (face, material));
-    faces.dedup_by_key(|&mut (face, _, _)| face);
+    faces.sort_by_key(|&(face, ..)| face);
     let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
     let sheets = faces
         .iter()
@@ -1187,6 +1130,7 @@ pub fn write_decomposed_export_blend(
     // Extract minimal data needed for scene.blend before passing input to write_decomposed_export
     let scene_entity_name = input.entity_name.clone();
     let hull_decal_lift = hull_decal_lift(input.vehicle_length);
+    let is_character = input.character.is_some();
     // Each entity's skeleton (scene.blend gives each its armature): the
     // root's, and each child's by its mesh asset.
     let scene_root_bones = input.root_bones.clone();
@@ -1363,6 +1307,7 @@ pub fn write_decomposed_export_blend(
         base_progress.as_ref(),
         existing_asset_paths,
         existing_interior_assets,
+        existing_asset_loader,
         prewarmed_png_cache,
         prewarmed_roughness_cache,
         prewarmed_mtl_cache,
@@ -1410,7 +1355,7 @@ pub fn write_decomposed_export_blend(
     if let Ok(meshes_with_decals) = identify_meshes_with_decals(&mesh_materials) {
         for mesh_with_decals in meshes_with_decals {
             let entry = &mesh_data_map[&mesh_with_decals.mesh_path];
-            let groups = paint_lifts::decal_vertex_groups(entry, &entry.mesh, &entry.materials, &mesh_with_decals);
+            let groups = paint_lifts::decal_vertex_groups(entry, &entry.materials, &mesh_with_decals);
             mesh_vertex_groups.extend(groups.map(|groups| (mesh_with_decals.mesh_path, groups)));
         }
     }
@@ -1712,6 +1657,7 @@ pub fn write_decomposed_export_blend(
         .iter()
         .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset.clone(), skin.joint_names.clone())))
         .collect();
+    let decal_lifts = if is_character { DecalLifts::of_character(&refs_by_asset) } else { DecalLifts::of_hull(hull_decal_lift) };
     let vertex_counts: HashMap<(String, String), usize> = refs_by_asset
         .iter()
         .flat_map(|(asset, refs)| refs.iter().map(|mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), mesh_ref.vertex_count)))
@@ -1726,7 +1672,7 @@ pub fn write_decomposed_export_blend(
         &paint_lifts,
         &paint_splits,
         &custom_normal_mesh_refs,
-        hull_decal_lift,
+        &decal_lifts,
         Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts, clips: &scene_clips }),
         Some(&package_files::PackageFiles::new(
             manifest_files.iter().chain(&other_files).chain(&blend_files), existing_asset_paths, existing_asset_loader,
@@ -1858,7 +1804,7 @@ fn mesh_parts_to_blend(
     vertex_groups: Option<&Vec<VertexGroup>>,
     bones: &[crate::skeleton::Bone],
     clips: &[crate::clip::Clip],
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
 ) -> Result<Vec<u8>, Error> {
     if let Some(nmc) = nmc.filter(|nmc| !nmc.nodes.is_empty()) {
         // PARITY GAP (plan D): the NMC hierarchy path writes no armature; its
@@ -1875,7 +1821,7 @@ fn mesh_to_blend_flat(
     vertex_groups: Option<&Vec<VertexGroup>>,
     bones: &[crate::skeleton::Bone],
     clips: &[crate::clip::Clip],
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
 ) -> Result<Vec<u8>, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -2351,7 +2297,7 @@ struct MeshObjectExport {
     mesh: Mesh,
     vertex_groups: Option<Vec<VertexGroup>>,
     /// The border-cut part of each triangle (`subset_parts`).
-    parts: Option<Vec<u32>>,
+    parts: Option<Vec<decal_host_split::CutPart>>,
 }
 
 fn empty_anchor_mesh() -> Mesh {
@@ -2504,6 +2450,8 @@ struct LinkedMeshRef {
     /// wrapper must not add Weld / Weighted Normal (see mesh_modifiers).
     has_custom_normals: bool,
     vertex_count: usize,
+    /// The box of the mesh, before the scale of the object.
+    size: [f32; 3],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2521,6 +2469,15 @@ pub struct LinkedSourceNode {
     pub loc: [f32; 3],
     pub quat: [f32; 4],
     pub scale: [f32; 3],
+}
+
+/// The size of the box around these positions, three `f32` each.
+fn position_box(raw: &[u8]) -> [f32; 3] {
+    std::array::from_fn(|axis| {
+        let values = raw.chunks_exact(12).map(|vertex| f32::from_le_bytes(vertex[axis * 4..axis * 4 + 4].try_into().unwrap()));
+        let (low, high) = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| (low.min(value), high.max(value)));
+        if low <= high { high - low } else { 0.0 }
+    })
 }
 
 fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<LinkedSourceNode>) {
@@ -2671,18 +2628,22 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            // `Attribute` structs are 24 bytes, the name pointer first.
-            let has_custom_normals = mesh_info
-                .and_then(|mesh| data_by_ptr.get(&mesh.attrs_ptr).map(|attrs| (mesh, attrs)))
-                .is_some_and(|(mesh, attrs)| {
-                    attrs.chunks_exact(24).take(mesh.attrs_count).any(|attr| {
-                        let name_ptr = u64::from_le_bytes(attr[0..8].try_into().unwrap());
-                        data_by_ptr.get(&name_ptr).is_some_and(|name| {
-                            name.split(|&byte| byte == 0).next()
-                                == Some(starbreaker_blend::custom_normals::CUSTOM_NORMAL_ATTRIBUTE.as_bytes())
-                        })
+            // `Attribute` structs are 24 bytes: the name pointer first, the pointer to the `AttributeArray` at 16.
+            let attribute = |name: &str| {
+                let mesh = mesh_info?;
+                let pointer = |data: &[u8], at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+                let mut attributes = data_by_ptr.get(&mesh.attrs_ptr)?.chunks_exact(24).take(mesh.attrs_count);
+                attributes
+                    .find(|attr| {
+                        data_by_ptr.get(&pointer(attr, 0)).is_some_and(|raw| raw.split(|&byte| byte == 0).next() == Some(name.as_bytes()))
                     })
-                });
+                    .map(|attr| pointer(attr, 16))
+            };
+            let has_custom_normals = attribute(starbreaker_blend::custom_normals::CUSTOM_NORMAL_ATTRIBUTE).is_some();
+            let positions = attribute("position")
+                .and_then(|array| data_by_ptr.get(&array)?.get(0..8))
+                .and_then(|raw| data_by_ptr.get(&u64::from_le_bytes(raw.try_into().unwrap())))
+                .map_or(&[][..], Vec::as_slice);
             // `bDeformGroup`: the next one, the one before, then the name.
             let mut group_names = Vec::new();
             let mut group_ptr = mesh_info.map_or(0, |mesh| mesh.vgroup_first_ptr);
@@ -2748,6 +2709,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 paint_lifts,
                 has_custom_normals,
                 vertex_count: mesh_info.map_or(0, |mesh| mesh.vertex_count),
+                size: position_box(positions),
             })
         })
         .collect();
@@ -2836,6 +2798,7 @@ fn reusable_native_blend_asset(
             paint_lifts: Vec::new(),
             has_custom_normals: false,
             vertex_count: 0,
+            size: [0.0; 3],
         });
     }
     Ok(Some(BuiltBlendAsset {
@@ -2940,6 +2903,7 @@ fn build_native_blend_asset(
             paint_lifts: lifts,
             has_custom_normals: !mesh_modifiers::writes_normal_modifiers(&mesh_entry.mesh),
             vertex_count: 0, // the file has no mesh object
+            size: [0.0; 3],
         });
     }
     // Zstd frames with a seek table, as Blender saves
@@ -3210,7 +3174,7 @@ fn subset_mesh_for_submeshes(
 
 /// The parts of the triangles `Mesh::subset(submesh_indices)` keeps, in its
 /// order (submesh by submesh; a triangle with an out-of-range index dropped).
-fn subset_parts(mesh: &Mesh, submesh_indices: &[usize], parts: Option<&[u32]>) -> Option<Vec<u32>> {
+fn subset_parts(mesh: &Mesh, submesh_indices: &[usize], parts: Option<&[decal_host_split::CutPart]>) -> Option<Vec<decal_host_split::CutPart>> {
     let parts = parts?;
     let mut kept = Vec::new();
     for source in submesh_indices.iter().filter_map(|&index| mesh.submeshes.get(index)) {
@@ -3253,7 +3217,7 @@ fn allocate_mesh_block(
     mut material_slot_indices: Vec<usize>,
     material_slots: &[BlendMaterialSlot],
     materials: &Option<crate::mtl::MtlFile>,
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
     nodes: Option<(&decal_paint::NodeCovers, usize)>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
@@ -3602,7 +3566,7 @@ fn mesh_to_blend_hierarchy(
     materials: &Option<crate::mtl::MtlFile>,
     nmc: &NodeMeshCombo,
     vertex_groups: Option<&Vec<VertexGroup>>,
-    parts: Option<&[u32]>,
+    parts: Option<&[decal_host_split::CutPart]>,
 ) -> Result<Vec<u8>, Error> {
     let (material_slots, full_submesh_slots) = blend_material_slots(name, mesh, materials);
     let mut submesh_slot_by_material_id = HashMap::new();
@@ -3987,8 +3951,8 @@ pub struct LinkedMeshInstance {
 }
 
 /// The custom properties of a local mesh object.
-fn local_mesh_properties(package_name: &str, instance: &LinkedMeshInstance, hull_decal_lift: f64) -> Vec<(String, IdPropValue)> {
-    let mut properties = scene_instance_properties(package_name, instance, hull_decal_lift);
+fn local_mesh_properties(package_name: &str, instance: &LinkedMeshInstance, decal_lifts: &DecalLifts) -> Vec<(String, IdPropValue)> {
+    let mut properties = scene_instance_properties(package_name, instance, decal_lifts);
     properties.extend(slot_ids::object_property(&instance.material_slots));
     for (is_set, property) in [
         (scene_ui::is_off(instance), scene_ui::OFF_PROPERTY),
@@ -4133,7 +4097,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
 ) -> Result<Vec<u8>, Error> {
     let scene = create_scene_blend_and_materials(
         package_name, root_entity_name, mesh_instances_input, lights, light_projector_texture_map, decal_mesh_refs,
-        &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), custom_normal_mesh_refs, hull_decal_lift, rig, package_files,
+        &paint_lifts::PaintLifts::default(), &paint_splits::PaintSplits::default(), custom_normal_mesh_refs, &DecalLifts::of_hull(hull_decal_lift), rig, package_files,
     );
     scene.map(|(bytes, ..)| bytes)
 }
@@ -4153,7 +4117,7 @@ fn create_scene_blend_and_materials(
     // (lowercase mesh asset, source object) whose mesh carries `custom_normal`:
     // their wrappers get no Weld / Weighted Normal (see mesh_modifiers).
     custom_normal_mesh_refs: &HashSet<(String, String)>,
-    hull_decal_lift: f64,
+    decal_lifts: &DecalLifts,
     rig: Option<&SceneRig<'_>>,
     // The files that the finished materials are made from. `None`: only placeholders.
     package_files: Option<&package_files::PackageFiles<'_>>,
@@ -4224,15 +4188,18 @@ fn create_scene_blend_and_materials(
     // One with no slot has only its own: it shows no material.
     let object_palettes: HashMap<usize, String> =
         scene_materials.slots().looks.iter().filter(|(idx, _)| !mesh_instances_input[**idx].material_slots.is_empty()).filter_map(|(idx, (sidecar, palette))| sidecar.as_ref().and(palette.clone()).map(|palette| (*idx, palette))).collect();
+    let mut worn_outfit = package.as_ref().map(|package| worn_outfit::WornOutfit::read(&package.scene)).unwrap_or_default();
+    let hidden_marks: Vec<_> = mesh_instances_input.iter().map(|instance| worn_outfit.property(instance)).collect();
     let mesh_object_properties = |idx: usize| {
         let instance = &mesh_instances_input[idx];
-        let mut properties = local_mesh_properties(package_name, instance, hull_decal_lift);
+        let mut properties = local_mesh_properties(package_name, instance, decal_lifts);
         if let Some(palette) = object_palettes.get(&idx) {
             properties.retain(|(name, _)| name != PALETTE_PROPERTY);
             properties.push((PALETTE_PROPERTY.to_string(), IdPropValue::String(palette.clone())));
         }
         properties.extend(paint_table::place_property(&scene_places, instance));
         properties.extend(choice_table.object_properties(idx, instance));
+        properties.extend(hidden_marks[idx].clone());
         properties
     };
     let base_ptr = ptrs.alloc();
@@ -4315,7 +4282,7 @@ fn create_scene_blend_and_materials(
         }
         let anchor_ptr = ptrs.alloc();
         let anchor_coll_obj_ptr = ptrs.alloc();
-        let mut anchor_props = scene_instance_properties(package_name, instance, hull_decal_lift);
+        let mut anchor_props = scene_instance_properties(package_name, instance, decal_lifts);
         if let (Some(owner), Some(node)) = (&instance.parent_entity_name, &instance.parent_node_name) {
             anchor_props.push(("starbreaker_attachment_owner".into(), IdPropValue::String(owner.clone())));
             anchor_props.push(("starbreaker_attachment_node".into(), IdPropValue::String(node.clone())));
@@ -4327,6 +4294,7 @@ fn create_scene_blend_and_materials(
         if let Some(index) = instance.landing_gear_index {
             anchor_props.push(("starbreaker_landing_gear_index".into(), IdPropValue::Int(index)));
         }
+        anchor_props.extend(hidden_marks[idx].clone());
         let anchor_idprops = allocate_idprop_blocks(&mut ptrs, anchor_props);
         let mut local_source_node_ptrs = HashMap::new();
         let mut local_source_node_entries = Vec::new();
@@ -4616,7 +4584,7 @@ fn create_scene_blend_and_materials(
     for &object_ptr in &fog_volumes.objects {
         interior_coll_obj_ptrs.push((ptrs.alloc(), object_ptr));
     }
-    for &(object_ptr, is_interior) in holo_volumes.iter().flat_map(|holo| &holo.objects) {
+    for &(object_ptr, is_interior) in &holo_volumes.objects {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
     }
@@ -4662,8 +4630,7 @@ fn create_scene_blend_and_materials(
     }
     let motion_blur_curve_points_data = build_motion_blur_shutter_curve_points();
     let tool_settings_data = build_tool_settings();
-    let view_layer_data = build_view_layer("ViewLayer", base_ptr, layer_collection_ptr);
-    let base_data = build_base(package_root_ptr);
+    let mut view_layer_data = build_view_layer("ViewLayer", base_ptr, layer_collection_ptr);
     
     package_coll_obj_ptrs.push((root_collection_object_ptr, package_root_ptr));
     package_coll_obj_ptrs.push((entity_root_collection_object_ptr, entity_root_ptr));
@@ -5110,9 +5077,9 @@ fn create_scene_blend_and_materials(
         (0..local_mesh_object_data.len()).for_each(|entry| skin_media.write_drivers(&mut file, entry));
         rigs.objects().iter().for_each(|rig_object| rig_object.write(&mut file));
         file.extend_from_slice(&fog_volumes.blocks);
-        file.extend_from_slice(holo_volumes.as_ref().map_or(&[], |holo| &holo.blocks));
+        file.extend_from_slice(&holo_volumes.blocks);
         let mesh = |(entry, modifiers): (&(u64, _, _, usize, _, _, _), &mesh_modifiers::MeshModifiers)| {
-            let strength = instance_decal_offset_strength(&mesh_instances_input[entry.3], hull_decal_lift) as f32;
+            let strength = decal_lifts.strength(&mesh_instances_input[entry.3]) as f32;
             (entry.0, (entry.3, (modifiers.decal_offset != 0).then_some(strength)))
         };
         let item = |(anchor, idx, ..): &(u64, usize, _, _)| {
@@ -5201,8 +5168,7 @@ fn create_scene_blend_and_materials(
                 lamp_blockers::Lamp { name, source_name: light_source_names.get(name).map_or(name, String::as_str), object: *object, data }
             })
             .collect();
-        let is_complete = projected_decals.is_some() && holo_volumes.is_some();
-        let passes = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| is_complete);
+        let passes = foreign_hosts.as_ref().zip(foreign_meshes.as_ref()).filter(|_| projected_decals.is_some());
         let scene = |paint: usize| passes.map(|((blocks, hosts), foreign)| projected_decals::Scene {
             package, instances: mesh_instances_input, blocks, hosts, foreign, paint,
         });
@@ -5362,15 +5328,30 @@ fn create_scene_blend_and_materials(
     for (&entry, &(nodraw_faces, glass_panes)) in &face_modifiers.objects {
         let modifiers = &mut local_mesh_modifier_ptrs[entry];
         (modifiers.nodraw_faces, modifiers.glass_panes) = (nodraw_faces, glass_panes);
+    }
+    for (entry, modifiers) in local_mesh_modifier_ptrs.iter_mut().enumerate() {
+        modifiers.covered_zones = worn_outfit.modifier(&mut ptrs, &mesh_instances_input[local_mesh_object_entries[entry].3]);
         set_object_modifiers_listbase(&mut local_mesh_object_data[entry].1, modifiers.first(), modifiers.last());
     }
+    // The materials of the Game match mode hold places in the world, so each object has its place now.
+    let game_match = match &package {
+        Some(package) => {
+            let roots = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)];
+            let empties = parent_empty_data.iter().chain(&instance_anchor_data).chain(&source_empty_data).map(|(ptr, data)| (*ptr, data));
+            let meshes = local_mesh_object_data.iter().map(|(ptr, data, _, _)| (*ptr, data));
+            let placements = blender_matrix::Placements::new(roots.into_iter().chain(empties).chain(meshes).map(|(ptr, data)| (ptr, &**data)));
+            game_match::GameMatch::plan(&mut ptrs, package, &fog_volumes, &placements, |name| parent_empty_ptr_by_name.get(name).copied())?
+        }
+        None => Default::default(),
+    };
     let mut root_properties = package_root_properties(package_name);
     let engine_glow = package_files.and_then(|files| engine_glow_root::root_properties(package_name, files));
     if let Some(world) = &world {
-        let sampled = glows_sampled && !holo_volumes.as_ref().is_some_and(|holo| holo.has_unknown_glow);
+        let sampled = glows_sampled && !holo_volumes.has_unknown_glow;
         root_properties.extend(handoff::root_properties(
-            &scene_materials, &fog_volumes, holo_volumes.as_ref(), &skin_media, world, sampled, foreign_meshes.is_some(), projected_decals.as_ref(),
-            raised_sheets.is_some(), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
+            &scene_materials, &fog_volumes, &holo_volumes, &game_match, &skin_media, world, sampled,
+            foreign_meshes.as_ref().is_some_and(|meshes| meshes.is_complete), projected_decals.as_ref(),
+            raised_sheets.as_ref().is_some_and(|sheets| sheets.is_complete), exclusions.as_ref().map(|exclusions| lamp_states.report(lights.len(), exclusions[0].lamp_count())),
             engine_glow.is_some(), objects_finished,
         ));
     }
@@ -5388,22 +5369,22 @@ fn create_scene_blend_and_materials(
     root_properties.extend(paint_table.changing_texts(reports.as_slice()));
     root_properties.extend(choice_table.root_properties(&scene_material_order)?);
 
-    // The materials of the Game match mode hold places in the world, so each object has its place now.
-    let game_match = match &package {
-        Some(package) => {
-            let roots = [(package_root_ptr, &package_root_data), (entity_root_ptr, &entity_root_data)];
-            let empties = parent_empty_data.iter().chain(&instance_anchor_data).chain(&source_empty_data).map(|(ptr, data)| (*ptr, data));
-            let meshes = local_mesh_object_data.iter().map(|(ptr, data, _, _)| (*ptr, data));
-            let placements = blender_matrix::Placements::new(roots.into_iter().chain(empties).chain(meshes).map(|(ptr, data)| (ptr, &**data)));
-            game_match::GameMatch::plan(&mut ptrs, package, &fog_volumes, &placements, |name| parent_empty_ptr_by_name.get(name).copied())?
-        }
-        None => Default::default(),
-    };
     root_properties.extend(game_match.root_properties()?);
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
     if let Some(props) = &package_root_idprops {
         write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, props.root_ptr);
     }
+
+    // After the passes that skip a hidden object: an outfit change can show it, with what they give it.
+    let anchors = instance_anchor_data.iter_mut().zip(&instance_anchor_entries).map(|((ptr, data), entry)| (*ptr, data, entry.1));
+    let meshes = local_mesh_object_data.iter_mut().zip(&local_mesh_object_entries).map(|((ptr, data, _, _), entry)| (*ptr, data, entry.3));
+    let mut hidden_objects = Vec::new();
+    for (ptr, data, idx) in anchors.chain(meshes).filter(|(_, _, idx)| worn_outfit.hides(&mesh_instances_input[*idx])) {
+        worn_outfit::hide_in_render(data);
+        hidden_objects.push(ptr);
+    }
+    let bases = worn_outfit::ListedBases::new(&mut ptrs, (base_ptr, package_root_ptr), hidden_objects.into_iter());
+    bases.link(&mut view_layer_data);
 
     // Allocate string data for library filenames (uses entity name, not scene name)
     let scene_name_bytes = format!("{}\0", package_name);
@@ -5452,7 +5433,7 @@ fn create_scene_blend_and_materials(
     }
     write_block(&mut out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings_ptr, 1, &tool_settings_data);
     write_block(&mut out, b"DATA", SDNA_IDX_VIEW_LAYER, view_layer_ptr, 1, &view_layer_data);
-    write_block(&mut out, b"DATA", SDNA_IDX_BASE, base_ptr, 1, &base_data);
+    bases.write(&mut out);
     write_block(&mut out, b"DATA", SDNA_IDX_LAYER_COLLECTION, layer_collection_ptr, 1, &root_layer_collection_data);
     write_block(&mut out, b"DATA", SDNA_IDX_LAYER_COLLECTION, default_layer_coll_ptr, 1, &default_layer_coll_data);
     write_block(&mut out, b"DATA", SDNA_IDX_LAYER_COLLECTION, package_layer_coll_ptr, 1, &package_layer_coll_data);
@@ -5520,7 +5501,7 @@ fn create_scene_blend_and_materials(
         modifiers.write(
             &mut out,
             rigs.bound_armature(idx).unwrap_or(0),
-            instance_decal_offset_strength(instance, hull_decal_lift) as f32,
+            decal_lifts.strength(instance) as f32,
         );
         rigs.write_link(&mut out, *object_ptr);
         skin_media.write_drivers(&mut out, idx);
@@ -5538,14 +5519,13 @@ fn create_scene_blend_and_materials(
         decals.write_into(&mut out)?;
     }
     out.extend_from_slice(&fog_volumes.blocks);
-    if let Some(holo_volumes) = &holo_volumes {
-        out.extend_from_slice(&holo_volumes.blocks);
-    }
+    out.extend_from_slice(&holo_volumes.blocks);
     out.extend_from_slice(&game_match.blocks);
     game_match.write_images(&mut out)?;
     scene_materials.write_library(&mut out)?;
     skin_media.write_groups(&mut out)?;
     face_modifiers.write_groups(&mut out)?;
+    worn_outfit.write_groups(&mut out)?;
     
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
@@ -5727,6 +5707,7 @@ mod decal_host_light;
 mod decal_host_lookup;
 pub(crate) mod decal_host_polygon;
 mod decal_host_split;
+mod decal_lift;
 pub(crate) mod decal_paint;
 mod decal_sheets;
 mod lamp_blockers;
@@ -5788,6 +5769,7 @@ mod mesh_shape;
 mod package_files;
 mod choice_table;
 mod material_registry;
+mod worn_outfit;
 pub(crate) mod paint_lifts;
 mod paint_splits;
 mod paint_table;
@@ -5819,11 +5801,15 @@ mod tests_paint_lamps;
 #[cfg(test)]
 mod tests_choice_table;
 #[cfg(test)]
+mod tests_worn_outfit;
+#[cfg(test)]
 mod tests_item_materials;
 #[cfg(test)]
 mod tests_relief_hosts;
 #[cfg(test)]
 mod tests_foreign_meshes;
+#[cfg(test)]
+mod tests_decal_lift;
 #[cfg(test)]
 mod tests_projected_decals;
 #[cfg(test)]
@@ -6248,7 +6234,8 @@ pub fn extract_lights_from_interiors(
                 light_info.inner_angle,
                 light_info.outer_angle,
             ) {
-                let spot_size = outer.to_radians() * 2.0;  // Full cone aperture
+                // Full cone aperture; the gobo lookup divides by the tangent of its half.
+                let spot_size = light_power::engine_half_angle(Some(outer)).unwrap_or(0.0).to_radians() * 2.0;
                 let spot_blend = if outer > 0.0 {
                     (1.0 - (inner / outer)).max(0.0).min(1.0)  // Feather width, clamped
                 } else {

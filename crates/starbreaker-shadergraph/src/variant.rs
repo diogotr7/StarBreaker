@@ -38,6 +38,7 @@ use crate::Error;
 use crate::contract::PalettePart;
 use crate::difftest::RandomInputs;
 use crate::graph::{Deriv, Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
+use crate::unproven;
 
 mod level;
 
@@ -501,6 +502,8 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 }
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
+            // The constant for a derivative must not hide what is not proven.
+            Op::Deriv(which) if out.reads_unproven(args[0]) => Mapped::Node(out.deriv(*which, args[0])),
             Op::Deriv(which) => 'deriv: {
                 if let Some(d) = pixel_derivative(&mut out, rules, *which, args[0])? {
                     break 'deriv Mapped::Node(d);
@@ -623,6 +626,8 @@ fn integer_sources(g: &Graph, roots: &[NodeId], binding: &dyn Binding, strict: b
             })),
         }
     }
+    // An unproven leaf has no value: `specialize` refuses it if it is left.
+    out.retain(|source| !unproven::is_unproven(source.leaf()));
     out
 }
 
@@ -857,6 +862,9 @@ impl LiveRules<'_> {
 
     fn unpacked(&mut self, out: &mut Graph, field: NodeId, unpack: Unpack) -> Option<NodeId> {
         let Op::Field { leaf, shift, width } = out.node(field).op.clone() else { return None };
+        if unproven::is_unproven(&leaf) {
+            return None;
+        }
         let live = self.binding.live(&leaf, Some((shift, width)), unpack);
         let value = self.binding.value(Kind::I, &leaf).map(|word| {
             let bits = field_value(word, shift, width);
@@ -872,7 +880,8 @@ impl LiveRules<'_> {
 
 impl Rules for LiveRules<'_> {
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
-        if self.integers || kind != Kind::F || self.binding.external(name) || name.starts_with(LIVE_PREFIX) {
+        let kept = name.starts_with(LIVE_PREFIX) || unproven::is_unproven(name);
+        if self.integers || kind != Kind::F || kept || self.binding.external(name) {
             return Ok(None);
         }
         let live = self.binding.live(name, None, Unpack::Float);
@@ -901,8 +910,25 @@ impl Rules for LiveRules<'_> {
     }
 }
 
+/// The constant of an integer input, or the reason why it has none.
+fn structural_value(binding: &dyn Binding, source: &Source) -> Result<u32, String> {
+    let leaf = source.leaf();
+    // A view value with a constant of the table (`Eye`:
+    // `g_RenderFeatureFlags`) folds as a material value does.
+    if binding.external(leaf) && binding.constant(leaf).is_none() {
+        return Err(format!("mesh or view input in integer logic: {leaf}"));
+    }
+    let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
+    let word = binding.value(kind, leaf).ok_or_else(|| no_value(binding, leaf))?;
+    Ok(match source {
+        Source::Field(_, shift, width) => field_value(word, *shift, *width),
+        Source::Leaf(..) => word,
+    })
+}
+
 /// The variant of the material with the values of `binding`, for the part of
-/// `graph` that `roots` read.
+/// `graph` that `roots` read. Refused if they still read what a loop with no
+/// proven number of steps writes (`unproven.rs`).
 pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Result<Variant, Error> {
     // 1. Structural values, to a fixed point.
     let mut structural: BTreeMap<Source, u32> = BTreeMap::new();
@@ -912,32 +938,38 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     let mut rules =
         Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
     let (mut g, mut r) = rebuild(graph, roots, &mut rules)?;
+    // Integer inputs without a value, in the order they are found, with the
+    // reason. A value of the same round can switch off the code that reads
+    // one, so it is an error only if the graph still reads it when no search
+    // finds a new value.
+    let mut aside: Vec<(Source, String)> = Vec::new();
     let mut settled = false;
     for _ in 0..8 {
-        let mut new: Vec<Source> =
-            integer_sources(&g, &r, binding, false).into_iter().filter(|s| !structural.contains_key(s)).collect();
-        if new.is_empty() {
-            new = integer_sources(&g, &r, binding, true).into_iter().filter(|s| !structural.contains_key(s)).collect();
+        let mut found = false;
+        let mut open = BTreeSet::new();
+        for strict in [false, true] {
+            open = integer_sources(&g, &r, binding, strict).into_iter().filter(|s| !structural.contains_key(s)).collect();
+            for source in &open {
+                match structural_value(binding, source) {
+                    Ok(value) => {
+                        structural.insert(source.clone(), value);
+                        found = true;
+                    }
+                    Err(_) if aside.iter().any(|(s, _)| s == source) => {}
+                    Err(why) => aside.push((source.clone(), why)),
+                }
+            }
+            if found {
+                break;
+            }
         }
-        if new.is_empty() {
+        if !found {
+            // `open` is of the strict search, which finds all that the other one does.
+            if let Some((_, why)) = aside.into_iter().find(|(source, _)| open.contains(source)) {
+                return Err(unsupported(why));
+            }
             settled = true;
             break;
-        }
-        for source in new {
-            // A view value with a constant of the table (`Eye`:
-            // `g_RenderFeatureFlags`) folds as a material value does.
-            if binding.external(source.leaf()) && binding.constant(source.leaf()).is_none() {
-                return Err(unsupported(format!("mesh or view input in integer logic: {}", source.leaf())));
-            }
-            let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
-            let word = binding
-                .value(kind, source.leaf())
-                .ok_or_else(|| unsupported(no_value(binding, source.leaf())))?;
-            let value = match source {
-                Source::Field(_, shift, width) => field_value(word, shift, width),
-                Source::Leaf(..) => word,
-            };
-            structural.insert(source, value);
         }
         let mut rules =
             Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
@@ -956,6 +988,9 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     }
     // Folding can remove the last use of an input: only what the graph still
     // reads is an input, and only that needs a value.
+    if let Some(refused) = unproven::refusal(&g, &g.live(&r)) {
+        return Err(refused);
+    }
     let mut used = BTreeSet::new();
     for n in g.live(&r) {
         let node = g.node(n);

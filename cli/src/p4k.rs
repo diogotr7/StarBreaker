@@ -1,9 +1,11 @@
+//! Lists a P4k archive and extracts it, with optional conversion, below the output folder only.
+
 use std::fs::File;
-use std::io::BufWriter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use clap::{Subcommand, ValueEnum};
+use starbreaker_common::export_path;
 use starbreaker_p4k::{MappedP4k, P4kArchive, P4kEntry};
 
 use crate::common::{load_p4k, matches_filter};
@@ -207,10 +209,10 @@ fn extract(
 
     eprint!("Pre-creating directories... ");
     let dirs = P4kArchive::unique_directories(&entries);
+    std::fs::create_dir_all(&output)?;
     for dir in &dirs {
-        let dir_path = output.join(dir.replace('\\', "/"));
-        if let Err(e) = std::fs::create_dir_all(&dir_path) {
-            eprintln!("[ERR] create dir {}: {e}", dir_path.display());
+        if let Err(e) = export_path::directory(&output, &dir.replace('\\', "/"), true) {
+            eprintln!("[ERR] create dir {dir}: {e}");
         }
     }
     eprintln!("{} directories created.", dirs.len());
@@ -270,15 +272,13 @@ fn extract(
                         &error_count, &converted_count,
                     ) {
                         // Not convertible — write raw.
-                        let out_path = output.join(entry.name.replace('\\', "/"));
-                        if let Err(e) = write_file(&out_path, &data) {
+                        if let Err(e) = write_entry(&output, &entry.name, &data) {
                             error_count.fetch_add(1, Ordering::Relaxed);
                             eprintln!("\n[ERR] Write {}: {e}", entry.name);
                         }
                     }
                 } else {
-                    let out_path = output.join(entry.name.replace('\\', "/"));
-                    if let Err(e) = write_file(&out_path, &data) {
+                    if let Err(e) = write_entry(&output, &entry.name, &data) {
                         error_count.fetch_add(1, Ordering::Relaxed);
                         eprintln!("\n[ERR] Write {}: {e}", entry.name);
                     }
@@ -325,18 +325,9 @@ fn extract(
     Ok(())
 }
 
-fn write_file(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let file = File::create(path)?;
-    if data.len() > 65536 {
-        let mut writer = BufWriter::with_capacity(data.len().min(1 << 20), file);
-        writer.write_all(data)?;
-        writer.flush()?;
-    } else {
-        let mut file = file;
-        file.write_all(data)?;
-    }
-    Ok(())
+/// Write an archive entry at its archive path below `output`.
+fn write_entry(output: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    export_path::write(output, &name.replace('\\', "/"), data)
 }
 
 // ---------------------------------------------------------------------------
@@ -383,7 +374,7 @@ impl starbreaker_dds::ReadSibling for P4kSiblingReader<'_> {
 fn convert_and_write(
     entry: &P4kEntry,
     data: &[u8],
-    output: &std::path::Path,
+    output: &Path,
     conv: &ConvertFlags,
     p4k: Option<&MappedP4k>,
     error_count: &AtomicU64,
@@ -394,8 +385,7 @@ fn convert_and_write(
         match starbreaker_cryxml::from_bytes(data) {
             Ok(cryxml) => {
                 let xml = format!("{cryxml}");
-                let out_path = output.join(entry.name.replace('\\', "/"));
-                if let Err(e) = write_file(&out_path, xml.as_bytes()) {
+                if let Err(e) = write_entry(output, &entry.name, xml.as_bytes()) {
                     error_count.fetch_add(1, Ordering::Relaxed);
                     eprintln!("\n[ERR] Write (cryxml→xml) {}: {e}", entry.name);
                 } else {
@@ -414,11 +404,13 @@ fn convert_and_write(
     if (conv.dds_png || conv.dds_merge) && is_base_dds(&entry.name) {
         match parse_dds_with_siblings(data, &entry.name, p4k) {
             Ok(dds) => {
-                let rel = entry.name.replace('\\', "/");
                 if conv.dds_png {
+                    let rel = entry.name.replace('\\', "/");
                     let png_rel = format!("{}.png", &rel[..rel.len() - 4]);
-                    let out_path = output.join(&png_rel);
-                    match dds.save_png(&out_path, 0) {
+                    let saved = export_path::file(output, &png_rel, true)
+                        .map_err(starbreaker_dds::DdsError::from)
+                        .and_then(|path| dds.save_png(&path, 0));
+                    match saved {
                         Ok(()) => { converted_count.fetch_add(1, Ordering::Relaxed); }
                         Err(e) => {
                             error_count.fetch_add(1, Ordering::Relaxed);
@@ -427,8 +419,7 @@ fn convert_and_write(
                     }
                 }
                 if conv.dds_merge {
-                    let out_path = output.join(&rel);
-                    match write_file(&out_path, &dds.to_dds()) {
+                    match write_entry(output, &entry.name, &dds.to_dds()) {
                         Ok(()) => { converted_count.fetch_add(1, Ordering::Relaxed); }
                         Err(e) => {
                             error_count.fetch_add(1, Ordering::Relaxed);
@@ -544,4 +535,113 @@ fn suggest_filter(filter: Option<&str>, entries: &[P4kEntry]) {
     eprintln!("  --filter '**/*.xml'                       all .xml files");
     eprintln!("  --filter 'Data/Objects/ships/aurora/*.dds' .dds directly in aurora/");
     eprintln!("  --filter 'Data/Objects/ships/aurora/**'    everything under aurora/");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A P4k v2 archive of stored members.
+    fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let (mut bytes, mut directory, mut names) = (Vec::new(), Vec::new(), Vec::new());
+        for &(name, payload) in members {
+            let mut entry = [0; 204];
+            for (field, value) in [(10, payload.len()), (18, payload.len()), (26, bytes.len()), (34, names.len())] {
+                entry[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes());
+            }
+            bytes.extend_from_slice(payload);
+            directory.extend(entry);
+            names.extend(name.bytes().chain([0]));
+        }
+        let mut footer = [0; 175];
+        for (field, value) in [
+            (0, members.len()),
+            (16, bytes.len()),
+            (24, directory.len()),
+            (40, bytes.len() + directory.len()),
+            (48, names.len()),
+        ] {
+            footer[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes());
+        }
+        footer[169..171].copy_from_slice(&2u16.to_le_bytes());
+        footer[171..175].copy_from_slice(&0x696A694Au32.to_le_bytes());
+        [bytes, directory, names, footer.to_vec()].concat()
+    }
+
+    /// A 4x4 DXT1 texture with one mip.
+    fn dds() -> Vec<u8> {
+        let mut words = [0u32; 32];
+        words[0] = u32::from_le_bytes(*b"DDS ");
+        words[1] = 124;
+        words[3] = 4; // height
+        words[4] = 4; // width
+        words[7] = 1; // mip count
+        words[19] = 32; // pixel format size
+        words[20] = 4; // FourCC flag
+        words[21] = u32::from_le_bytes(*b"DXT1");
+        let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        bytes.extend([0; 8]);
+        bytes
+    }
+
+    fn run(dir: &Path, members: &[(&str, &[u8])], convert: &[Converter]) {
+        let p4k = dir.join("Data.p4k");
+        fs::write(&p4k, archive(members)).unwrap();
+        extract(Some(p4k), dir.join("out"), None, None, Some(1), ConvertFlags::from_list(convert)).unwrap();
+    }
+
+    #[test]
+    fn extract_refuses_a_parent_folder_in_a_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let texture = dds();
+        let members: [(&str, &[u8]); 4] = [
+            ("Data/../../outside.txt", b"new"),
+            ("../new/outside.txt", b"new"),
+            ("../outside.dds", &texture),
+            ("Data/inside.dds", &texture),
+        ];
+        let modes: [&[Converter]; 3] = [&[], &[Converter::DdsPng], &[Converter::DdsMerge]];
+        for convert in modes {
+            run(dir, &members, convert);
+            let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            names.sort();
+            assert_eq!(names, ["Data.p4k", "out"]);
+        }
+        assert!(dir.join("out/Data/inside.dds").is_file());
+        assert!(dir.join("out/Data/inside.png").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_does_not_write_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let (out, target) = (dir.join("out"), dir.join("target"));
+        fs::create_dir(&out).unwrap();
+        fs::create_dir(&target).unwrap();
+        for name in ["a.txt", "a.dds", "a.png"] {
+            fs::write(target.join(name), b"old").unwrap();
+            symlink(target.join(name), out.join(name)).unwrap();
+        }
+        symlink(&target, out.join("folder")).unwrap();
+        let texture = dds();
+        let members: [(&str, &[u8]); 5] = [
+            ("a.txt", b"new"),
+            ("a.dds", &texture),
+            ("folder/a.txt", b"new"),
+            ("folder/a.dds", &texture),
+            ("folder/new/b.txt", b"new"),
+        ];
+        let modes: [&[Converter]; 3] = [&[], &[Converter::DdsPng], &[Converter::DdsMerge]];
+        for convert in modes {
+            run(dir, &members, convert);
+            for name in ["a.txt", "a.dds", "a.png"] {
+                assert_eq!(fs::read(target.join(name)).unwrap(), b"old", "{name}");
+            }
+            assert_eq!(fs::read_dir(&target).unwrap().count(), 3);
+        }
+    }
 }

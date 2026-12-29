@@ -39,6 +39,8 @@
 //!   unrolled, `OpKill` becomes a discard condition. (`exec`, `library` and
 //!   `image` hold the instructions, `memory` the function variables and the
 //!   outputs.)
+//! - [`unproven`]: the values of a loop that is not unrolled, in a pixel shader
+//!   of which only some outputs are taken.
 //! - [`interp`]: a reference interpreter with real control flow and its own
 //!   arithmetic, on the values of [`value`]. (`interp/library.rs` holds its
 //!   GLSL.std.450 and image instructions.)
@@ -78,6 +80,7 @@ pub mod reads;
 pub mod tidy;
 pub mod time;
 pub mod translate;
+pub mod unproven;
 mod validate;
 pub mod value;
 pub mod variant;
@@ -89,7 +92,7 @@ pub use contract::{
     SurfaceOutputs, ValueType,
 };
 pub use module::Module;
-pub use translate::{Stats, Translation, translate, translate_lit};
+pub use translate::{Stats, Translation, translate, translate_lit, translate_pixel};
 pub use validate::{ContractError, ErrorCode, parse_graph, parse_graph_value, validate};
 
 /// Why a module was not translated or not interpreted.

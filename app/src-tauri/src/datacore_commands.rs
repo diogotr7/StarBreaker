@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use tauri::State;
 
+use starbreaker_common::export_path;
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::enums::{ConversionType, DataType};
 use starbreaker_datacore::reader::SpanReader;
@@ -388,7 +389,6 @@ pub async fn dc_export_records(
                 Some(dot) => format!("{}.{ext}", &file_name[..dot]),
                 None => format!("{file_name}.{ext}"),
             };
-            let out_path = std::path::Path::new(&output_dir).join(&out_name);
 
             if i % 20 == 0 || i + 1 == count {
                 let short = out_name.rsplit('/').next().unwrap_or(&out_name).to_string();
@@ -408,7 +408,7 @@ pub async fn dc_export_records(
             } else {
                 starbreaker_datacore::export::to_json(&db, record)?
             };
-            std::fs::write(&out_path, &data)?;
+            export_path::write(std::path::Path::new(&output_dir), &out_name, &data)?;
             written += 1;
         }
 
@@ -467,11 +467,6 @@ pub async fn dc_export_folder(
                 Some(dot) => format!("{}.{ext}", &file_name[..dot]),
                 None => format!("{file_name}.{ext}"),
             };
-            let out_path = std::path::Path::new(&output_dir).join(&out_name);
-
-            if let Some(parent) = out_path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
 
             if i % 20 == 0 || i + 1 == count {
                 let short = out_name.rsplit('/').next().unwrap_or(&out_name).to_string();
@@ -489,7 +484,7 @@ pub async fn dc_export_folder(
             } else {
                 starbreaker_datacore::export::to_json(&db, record)?
             };
-            std::fs::write(&out_path, &data)?;
+            export_path::write(std::path::Path::new(&output_dir), &out_name, &data)?;
         }
 
         Ok::<_, AppError>(count)

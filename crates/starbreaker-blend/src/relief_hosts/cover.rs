@@ -264,6 +264,7 @@ impl<'a> Covers<'a> {
     ) -> BTreeSet<u32> {
         let mut out = BTreeSet::new();
         let part = &self.parts[number as usize];
+        let source_size = part.source_sizes();
         let of_stamp: Vec<(u32, usize)> = stamp
             .iter()
             .flat_map(|&face| {
@@ -280,7 +281,8 @@ impl<'a> Covers<'a> {
                     return None;
                 }
                 let normal = geometry.normals[triangle].map(|c| c / area);
-                let reach = corners.iter().map(|&corner| np_norm(np_sub(corner, corners[0]))).fold(0.0, f64::max);
+                let source = part.place.scale * source_size(face);
+                let reach = corners.iter().map(|&corner| np_norm(np_sub(corner, corners[0]))).fold(source, f64::max);
                 let near = self.near(&corners, normal, reach, lift);
                 Some(Relief { face, corners, uvs: geometry.uvs[triangle], area, normal, reach, near })
             })

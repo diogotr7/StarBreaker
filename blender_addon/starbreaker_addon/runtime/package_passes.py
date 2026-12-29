@@ -92,10 +92,11 @@ _CALLS: dict[str, Callable[[Any, Any, Callable[[], PackagePasses]], Any]] = {
 }
 
 
-def run_passes(context: Any, package_root: Any, names: Iterable[str]) -> None:
-    """Run the passes ``names`` in their order, in the lighting mode of the scene."""
+def run_passes(context: Any, package_root: Any, names: Iterable[str], loaded_package: PackagePasses | None = None) -> None:
+    """Run the passes ``names`` in their order, in the lighting mode of the scene. ``loaded_package``: the package,
+    when the caller has read its files already."""
     names = set(names)
-    loaded: list[PackagePasses] = []
+    loaded = [] if loaded_package is None else [loaded_package]
 
     def package() -> PackagePasses:
         if not loaded:

@@ -29,6 +29,12 @@
 //! whole export path (the graph file is made and checked, not written), and
 //! only its result counts. `CENSUS_SHARD=k/n` (environment) reads only every
 //! n-th file from the k-th, so that n processes can run one census.
+//! `*` in the family list: also each shader that the list does not name, as a
+//! family of its own (a game patch can bring a shader with no binding table).
+//! `CENSUS_SPIRV_DIR` (environment): the compiled shaders of each refused
+//! submaterial go there as `<SHA-256>.spv`, and its `fail` line ends with
+//! `\t<file>,...` (nothing if the refusal is that it selects no shader). They
+//! are game content: never commit them.
 //!
 //! ```text
 //! cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> --inventory <out dir>
@@ -247,18 +253,26 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
     let p4k = MappedP4k::open(p4k_path)?;
     let mut graphs = ShaderGraphs::open(&p4k, None)?;
     let paths = census_paths(&p4k, list)?;
+    let every = families.iter().any(|f| f == "*");
+    let spirv_dir = std::env::var_os("CENSUS_SPIRV_DIR").map(std::path::PathBuf::from);
     // family -> (submaterials, translated, reason -> examples, missing-data cause -> count, stencil only)
     type Counts = (usize, usize, BTreeMap<String, Vec<String>>, BTreeMap<&'static str, usize>, usize);
-    let mut out: BTreeMap<&str, Counts> = BTreeMap::new();
+    let mut out: BTreeMap<String, Counts> = BTreeMap::new();
     for path in &paths {
         let Some(mtl) = load_material_file(&p4k, path) else { continue };
         let mut found = BTreeSet::new();
         for sub in &mtl.materials {
-            let Some(family) = families.iter().find(|f| f.eq_ignore_ascii_case(&sub.shader)) else { continue };
-            if found.insert(family.as_str()) {
+            // The engine looks up a shader by name without case, so a shader that
+            // the list does not name counts under its lower-case name.
+            let family = match families.iter().find(|f| f.eq_ignore_ascii_case(&sub.shader)) {
+                Some(family) => family.clone(),
+                None if every => sub.shader.to_ascii_lowercase(),
+                None => continue,
+            };
+            if found.insert(family.clone()) {
                 eprintln!("file {family} {path}");
             }
-            let entry = out.entry(family.as_str()).or_default();
+            let entry = out.entry(family.clone()).or_default();
             entry.0 += 1;
             // The export path alone decides: it binds the texture slots, checks
             // the surface and proves the tidy graph. A census check of its own
@@ -282,14 +296,25 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
                     *entry.3.entry(cause.id()).or_default() += 1;
                 }
                 None => {
-                    eprintln!("fail {family} {path} {}\t{why}", sub.name);
+                    let mut kept = Vec::new();
+                    if let Some(dir) = &spirv_dir {
+                        for (hash, spirv) in graphs.material_spirv(&p4k, sub).unwrap_or_default() {
+                            let name = format!("{hash}.spv");
+                            if !dir.join(&name).exists() {
+                                std::fs::write(dir.join(&name), spirv)?;
+                            }
+                            kept.push(name);
+                        }
+                    }
+                    eprintln!("fail {family} {path} {}\t{why}\t{}", sub.name, kept.join(","));
                     entry.2.entry(why).or_default().push(format!("{path} {}", sub.name))
                 }
             }
         }
     }
-    for family in families {
-        let Some((total, translated, reasons, shared, stencil)) = out.get(family.as_str()) else {
+    let unnamed: Vec<String> = out.keys().filter(|f| !families.contains(f)).cloned().collect();
+    for family in families.iter().filter(|f| *f != "*").chain(&unnamed) {
+        let Some((total, translated, reasons, shared, stencil)) = out.get(family) else {
             println!("{family}: no submaterial");
             continue;
         };

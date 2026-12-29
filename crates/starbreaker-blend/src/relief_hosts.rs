@@ -52,6 +52,12 @@ use cut_all::cut_all;
 use part::{Part, Shape};
 use rays::HostTree;
 
+/// The corner layer (`FLOAT`) with the size of the face that a relief face was cut from by the
+/// exporter's own cut; 0 for a face that was not cut, or that has a host in its own mesh. How far a
+/// host can be depends on the size of the face, and a cut must not take a host away: the small parts
+/// beside a lamp lie over the same hull as the face did (WOR-4195).
+pub const SOURCE_SIZE_LAYER: &str = "starbreaker_decal_source_size";
+
 /// A decal face that lies over more than one host.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Across {

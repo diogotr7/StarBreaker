@@ -16,7 +16,7 @@
 //! not always the same last bit.
 
 use super::{
-    HALF_PI, Space, TRIGO_THRESHOLD, V3, add, data_to_normal, dot, for_each_fan, normal_to_data, normalize, scale, validate,
+    Space, TRIGO_THRESHOLD, V3, add, data_to_normal, dot, for_each_fan, normal_to_data, normalize, scale, validate,
 };
 
 /// The part of a Blender mesh that its corner normals depend on.
@@ -87,7 +87,7 @@ impl CornerMesh<'_> {
     /// Walk the fans with `sharp_edges` in place of the mesh's own tags.
     fn for_each_fan(&self, face_normals: &[V3], sharp_edges: &[bool], visit: impl FnMut(&[usize], &Space)) {
         let tags = SharpTags { corner_edges: self.corner_edges, edges: sharp_edges, faces: self.sharp_faces };
-        for_each_fan(self.positions, self.corner_verts, self.offsets, face_normals, Some(&tags), HALF_PI, visit);
+        for_each_fan(self.positions, self.corner_verts, self.offsets, face_normals, Some(&tags), visit);
     }
 
     /// The corner before `corner` in its face.
@@ -189,7 +189,7 @@ pub fn encode_corner_normals(
             let sum = fan.iter().fold([0.0f32; 3], |sum, &corner| add(sum, normals[corner]));
             scale(sum, 1.0 / fan.len() as f32)
         };
-        let value = normal_to_data(space, custom, HALF_PI);
+        let value = normal_to_data(space, custom);
         for &corner in fan {
             data[corner] = value;
         }

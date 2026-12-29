@@ -223,3 +223,33 @@ fn list_dir_character_customizer() {
         "expected MasculineDefault"
     );
 }
+
+/// The bounded read uses the decoder's slice API, so it checks the streaming one.
+#[test]
+fn read_large_entry_matches_the_bounded_read() {
+    let Some(p4k) = open_p4k_or_skip() else {
+        return;
+    };
+
+    for encrypted in [false, true] {
+        let entry = p4k
+            .entries()
+            .iter()
+            .filter(|e| e.compression_method == 100 && e.is_encrypted == encrypted)
+            .filter(|e| e.uncompressed_size <= 512 * 1024 * 1024)
+            .max_by_key(|e| e.uncompressed_size)
+            .expect("No Zstd entries found");
+        println!("Reading {} ({} bytes)", entry.name, entry.uncompressed_size);
+
+        let data = p4k.read(entry).expect("Failed to read large entry");
+        assert_eq!(data.len() as u64, entry.uncompressed_size);
+        let bounded = p4k
+            .read_file_bounded(
+                &entry.name,
+                entry.compressed_size as usize,
+                entry.uncompressed_size as usize,
+            )
+            .expect("Failed to read large entry with limits");
+        assert!(data == bounded, "The two reads differ");
+    }
+}

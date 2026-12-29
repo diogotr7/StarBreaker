@@ -115,6 +115,16 @@ Blender area lamps emitted over the whole hemisphere: the Scorpius wing keys
 (FOV 65, aimed along the wing) lit the inner wing faces blue where the game
 leaves them almost dark (ext_shadow_left HDR ship ratio 6.63 -> 1.52).
 
+**The largest angle (WOR-4185).** The engine's light node stores the half-angle
+`min(FOV / 2, 87.5°)`, for each light type (setter and
+light setup in the 5.0.205 executable; formulas paraphrased, nothing copied). The same
+stored angle gives the projector's bulb radius `max(rb, 0.002) / tan(angle)` (the value
+measured in "The lamp upload" below, passed on with the light's per-frame setup), the
+projector matrix, the Planar cone and the linked glow (section 4). So a light with FOV 180
+is a light of 175°: finite bulb radius (`rb / 22.9`), a distance window and a gobo that
+covers 87.5° to each side. The export keeps the authored `FOV / 2` in `outer_angle`; the
+lamp writer applies the limit (`light_power.rs`, `engine_half_angle`).
+
 The distance window applies to Planar lights too (WOR-1517): `TiledLight_ProcessLight`
 multiplies every non-ambient light, Planar included, by
 `GetLightForcedDistanceFade(d, 1/R, 1/f)`, with `d` the distance to the closest
@@ -933,7 +943,7 @@ use_soft_falloff = off
 With the power `4π² I n²`, the last factor turns the inverse square into the engine's
 `I / rb_gpu² * phys(d) * fade(d)` for `d > rb_gpu`, for every `t` from 0. `rb` here is the
 engine's `rb_gpu` (WOR-1733): `max(rb, 0.002)` for Omni / SoftOmni, that over
-`tan(outer half-angle)` for a Projector (a projector with no angle gets no window). (Inside the
+`tan(outer half-angle, at most 87.5°)` for a Projector (a projector with no angle gets no window). (Inside the
 bulb Cycles' sphere light does not follow `1/d²`, so it is not exact there;
 see "Large bulbs".)
 The power stays as in the table, so EEVEE (which ignores light node trees and
@@ -946,8 +956,7 @@ Where it lives (built in WOR-1361): the exporter writes it into the
 opened. The add-on's `create_light` (the `import_package` path) builds the same
 tree from the record's `bulb_radius_m`, `attenuation_tweak` and `radius_m`
 (`importer/light_power.py`); with the add-on's gobo group the window multiplies
-the gobo strength. A lamp with a light radius not above 0 or a
-projector angle of 90° or more gets no window; the add-on also makes none for `t = 0`. The state switch does not touch
+the gobo strength. A lamp with a light radius not above 0 gets no window. The state switch does not touch
 it: it holds no intensity. The graph, with `d` = `length` of the shaded point (the
 point of "Light clip box"; see "Large bulbs" for why not Ray Length):
 `g = (d/(rb n)) / (1 + t max(d/rb - 1, 0))`, `h = saturate((1 - d/R) / f)` (one

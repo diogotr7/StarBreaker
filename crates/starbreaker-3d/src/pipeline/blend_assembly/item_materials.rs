@@ -40,8 +40,8 @@ pub(crate) const MATERIALS_FILE: &str = "materials_file";
 
 /// Write the item files, and their fields into the outfit block of `scene.json`. Nothing when the
 /// package is no character, or when none of its materials is finished. `foreign`: the meshes that the relief
-/// decals over other objects changed, `None` when that pass is not finished. `raised`: the raised sheets on these
-/// meshes, `None` when that pass is not finished.
+/// decals over other objects changed, `None` when the file has nothing of that pass. `raised`: the raised sheets on these
+/// meshes, `None` when it has nothing of that pass. A pass that lost something is not in `passes` of the outfit.
 pub(super) fn write(
     package: &str, instances: &[LinkedMeshInstance], materials: &SceneMaterials, foreign: Option<&ForeignMeshes>, raised: Option<&RaisedSheets>,
     manifests: &mut [ExportedFile],
@@ -77,7 +77,9 @@ pub(super) fn write(
         }
         Ok(())
     })?;
-    outfit[FINISHED] = outfit_fields(materials, foreign.map(|_| POM_FOREIGN_HOSTS).into_iter().chain(raised.map(|_| RAISED_SHEETS)));
+    let hosts = foreign.filter(|foreign| foreign.is_complete).map(|_| POM_FOREIGN_HOSTS);
+    let sheets = raised.filter(|raised| raised.is_complete).map(|_| RAISED_SHEETS);
+    outfit[FINISHED] = outfit_fields(materials, hosts.into_iter().chain(sheets));
     manifest.bytes = serde_json::to_vec_pretty(&scene).map_err(|error| Error::Other(format!("{scene_path}: {error}")))?;
     Ok(files)
 }
