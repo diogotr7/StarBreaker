@@ -116,6 +116,8 @@ bash scripts/perf_bench.sh "<entity>" base         # --runs N to override (Linux
 
 The byte-identity oracle and the twice-run determinism check are
 `bash scripts/perf_oracle.sh <baseline_dir> <new_dir> [--determinism <entity>]`;
+two or more exporters in turn (A, B, A, B) on a list of ships, with the output
+compare and a table of the stages, is `uv run python scripts/perf_compare.py`;
 cross-commit A/B timing is `bash scripts/perf_bisect.sh <sha> <entity> <label>`
 (builds at the sha, benches, always restores HEAD). Keep one baseline export dir
 for the oracle. Record the numbers in the task list / scratchpad so later deltas
