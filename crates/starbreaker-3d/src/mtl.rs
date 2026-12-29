@@ -136,6 +136,9 @@ pub struct MtlFile {
     pub source_path: Option<String>,
     /// Resolved paint override selector metadata when this material set came from a SubGeometry match.
     pub paint_override: Option<PaintOverrideInfo>,
+    /// Set when this is the set of a mesh merged from several parts: `source_path` then names the file of
+    /// the first part only (`crate::material_slots`).
+    pub merged: Option<std::sync::Arc<crate::material_slots::MergedParts>>,
     /// Raw authored material-set metadata from the root `<Material>` node when this file contains submaterials.
     pub material_set: MaterialSetAuthoredData,
 }
@@ -902,6 +905,7 @@ pub fn parse_mtl(data: &[u8]) -> Result<MtlFile, Error> {
     Ok(MtlFile {
         materials,
         source_path: None,
+        merged: None,
         paint_override: None,
         material_set,
     })
@@ -1503,6 +1507,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -1521,6 +1526,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -1539,6 +1545,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };

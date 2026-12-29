@@ -12,8 +12,11 @@
 //! A `CA_BONE` part is placed by its CDF placement attributes
 //! (`super::bone_placement`) and rigidly bound to its bone. The node offsets of
 //! each later part are baked into it before the merge (`bake_part_nodes`).
-//! An attachment the entity lists in `MaterialAttachments` wears the entity's material.
+//! An attachment the entity lists in `MaterialAttachments` wears the entity's material. The set of a
+//! merged mesh knows its parts, for the paints ([`crate::material_slots::paint_parts`]).
 //! Public types: `GeometryPart`, `ResolvedGeometry`.
+
+use std::sync::Arc;
 
 use starbreaker_datacore::error::QueryError;
 use starbreaker_datacore::database::Database;
@@ -21,7 +24,7 @@ use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
 use crate::error::Error;
-use crate::material_slots::PartMaterials;
+use crate::material_slots::{is_listed, PartLooks, PartMaterials};
 use crate::mtl;
 use crate::nmc;
 use crate::types::MaterialTextures;
@@ -29,6 +32,7 @@ use crate::types::MaterialTextures;
 use super::bone_placement::BonePlacement;
 use super::decal_lod_uvs::take_lod1_decal_uvs;
 use super::default_pose::apply_default_animation_pose_for_skel;
+use super::geometry_variant::MaterialAttachments;
 use super::{
     ExportFormat, ExportKind, ExportOptions, MaterialMode, PngCache, bone_world_transform,
     datacore_path_to_p4k, load_material_textures, query_item_palette, resolve_material,
@@ -179,7 +183,7 @@ pub(crate) fn export_entity_from_paths(
     p4k: &MappedP4k,
     geometry_path: &str,
     material_path: &str,
-    material_attachments: &str,
+    material_attachments: &MaterialAttachments,
     opts: &ExportOptions,
 ) -> Result<EntityPayload, Error> {
     export_entity_from_paths_cached(
@@ -197,7 +201,7 @@ pub(crate) fn export_entity_from_paths_cached(
     p4k: &MappedP4k,
     geometry_path: &str,
     material_path: &str,
-    material_attachments: &str,
+    material_attachments: &MaterialAttachments,
     opts: &ExportOptions,
     png_cache: &mut PngCache,
     use_model_bbox: bool,
@@ -246,7 +250,7 @@ fn load_geometry_parts(
     p4k: &MappedP4k,
     geometry_path: &str,
     material_path: &str,
-    material_attachments: &str,
+    material_attachments: &MaterialAttachments,
     opts: &ExportOptions,
     png_cache: &mut PngCache,
     use_model_bbox: bool,
@@ -263,7 +267,8 @@ fn load_geometry_parts(
     Error,
 > {
     let mut resolved = resolve_geometry_files(p4k, geometry_path)?;
-    resolved.wear_entity_material(material_path, material_attachments);
+    let looks = resolved.part_looks(p4k, material_path, material_attachments);
+    resolved.wear_entity_material(material_path, &material_attachments.worn);
     let primary_path = resolved.parts[0].path.clone();
     let skeleton_source_path =
         skeleton_source_paths(resolved.skeleton_path.as_deref(), &primary_path)
@@ -305,8 +310,10 @@ fn load_geometry_parts(
         material_mode: MaterialMode::Colors,
         ..opts.clone()
     };
-    let mut materials = mtl_file.map(PartMaterials::new);
-    for part in &resolved.parts[1..] {
+    let mut looks = looks.into_iter();
+    let first_looks = looks.next().unwrap_or_default();
+    let mut materials = mtl_file.map(|mtl_file| PartMaterials::new(mtl_file, first_looks));
+    for (part, looks) in resolved.parts[1..].iter().zip(looks) {
         match load_single_mesh(
             p4k,
             &part.path,
@@ -320,7 +327,7 @@ fn load_geometry_parts(
                     bake_part_nodes(&mut extra_mesh, &part_nmc.nodes);
                 }
                 match (materials.as_mut(), extra_mtl) {
-                    (Some(materials), Some(extra_mtl)) => materials.add_part(&mut extra_mesh, &extra_mtl),
+                    (Some(materials), Some(extra_mtl)) => materials.add_part(&mut extra_mesh, &extra_mtl, looks),
                     _ => log::warn!("  CDF part '{}': no material set, slots left as authored", part.path),
                 }
                 if let Some(ref bone_name) = part.bone_name {
@@ -348,7 +355,7 @@ fn load_geometry_parts(
             opts.material_mode.experimental(),
         ));
     }
-    let mtl_file = materials.map(|m| m.materials);
+    let mtl_file = materials.map(|m| if resolved.parts.len() > 1 { m.finish() } else { m.materials });
 
     // Only here, after the merge: each part is in model space until all parts
     // move into bone space together (WOR-3412).
@@ -536,10 +543,25 @@ impl ResolvedGeometry {
         }
         for part in &mut self.parts {
             let Some(name) = part.attachment_name.as_deref() else { continue };
-            if attachments.split(',').any(|listed| listed.trim().eq_ignore_ascii_case(name)) {
+            if is_listed(attachments, name) {
                 part.material_override = Some(material.to_owned());
             }
         }
+    }
+
+    /// How each part gets its material in the paints of the entity. Read it before
+    /// [`Self::wear_entity_material`], which replaces the materials that the CDF authors.
+    fn part_looks(&self, p4k: &MappedP4k, material: &str, attachments: &MaterialAttachments) -> Vec<PartLooks> {
+        let looks = |(index, part): (usize, &GeometryPart)| {
+            let is_in = |list: &str| part.attachment_name.as_deref().is_some_and(|name| is_listed(list, name));
+            let listed: Vec<bool> = attachments.paints.iter().map(|list| is_in(list)).collect();
+            let bare = index == 0 && part.material_override.is_none();
+            let loses_own = !bare && !material.is_empty() && is_in(&attachments.worn) && listed.contains(&false);
+            let authored = part.material_override.as_deref().unwrap_or_default();
+            let own = loses_own.then(|| load_nmc_and_material(p4k, &part.path, authored).1).flatten();
+            PartLooks { name: part.attachment_name.clone(), bare, listed, own: own.map(Arc::new) }
+        };
+        self.parts.iter().enumerate().map(looks).collect()
     }
 }
 
@@ -892,7 +914,7 @@ fn nmc_covers_mesh_submesh_nodes(nmc: Option<&nmc::NodeMeshCombo>, mesh: &crate:
 
 #[cfg(test)]
 #[path = "merged_parts_tests.rs"]
-mod merged_parts_tests;
+pub(crate) mod merged_parts_tests;
 
 #[cfg(test)]
 mod tests {

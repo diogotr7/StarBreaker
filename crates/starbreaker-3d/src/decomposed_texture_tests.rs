@@ -172,6 +172,7 @@ fn smoothness_ref_and_prewarm_do_not_decode_or_encode_png() {
     let material = MtlFile {
         materials: vec![sub],
         source_path: None,
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     };

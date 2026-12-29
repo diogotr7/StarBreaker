@@ -159,7 +159,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     let hull = painter.wear(
         equipped.as_ref().map(|(item, tag)| (tag.as_str(), item.as_str())),
         &mut resolved.children,
-    );
+    )?;
     if let (Some((item, tag)), None) = (&equipped, &hull.entry) {
         log::warn!("  paint '{item}': tag '{tag}' not found in SubGeometry or materialVariants");
     }
@@ -220,7 +220,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
             } else {
-                match export_entity_from_paths(p4k, gear_path, "", "", &child_opts) {
+                match export_entity_from_paths(p4k, gear_path, "", &Default::default(), &child_opts) {
                     Ok((
                         gear_mesh,
                         gear_mtl,
@@ -512,7 +512,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             equipped: equipped.as_ref().map(|(_, tag)| tag.as_str()),
             hull_file_is_paint,
         };
-        let mut paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names);
+        let mut paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names)?;
         super::ship_paints::cover_mesh_slots(&mut paint_variants, &root_mesh, painter.materials.as_ref(), &child_payloads, p4k)?;
         log::info!("[timing] paint list: {:.2}s", phase_start.elapsed().as_secs_f32());
         let decomposed_progress =

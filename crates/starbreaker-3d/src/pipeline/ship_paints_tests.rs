@@ -125,3 +125,113 @@ fn the_300i_has_its_paints_with_the_material_of_each_part() {
     assert!(is_red(&red["material"]), "{red}");
     assert!(red["parts"].as_array().unwrap().iter().any(|part| is_red(&part["material"])), "{red}");
 }
+
+/// A power suit: a `.cdf` with a cage, a foot and an emblem, which all author `base.mtl`.
+/// The suit has the file `own` for the attachments `own_list`, and one paint with `red.mtl`
+/// for `paint_list`. Returns the material that each part draws with: in the suit's own look,
+/// in an export with the paint, and in the paint of the paint list.
+fn suit_looks(own: &str, own_list: &'static str, paint_list: &'static str) -> [Vec<String>; 3] {
+    use crate::pipeline::entity_export::merged_parts_tests::{part_on, skeleton};
+    let cdf = r#"<CharacterDefinition><Model File="Test/suit.chr"/><AttachmentList>
+        <Attachment Type="CA_SKIN" AName="cage" Binding="Test/cage.skin" Material="Test/base"/>
+        <Attachment Type="CA_SKIN" AName="foot" Binding="Test/foot.skin" Material="Test/base"/>
+        <Attachment Type="CA_SKIN" AName="emblem" Binding="Test/foot.skin" Material="Test/base"/>
+        </AttachmentList></CharacterDefinition>"#;
+    let file = |name: &str| {
+        crate::test_xml::encode(&format!(r#"<Material><SubMaterials><Material Name="{name}" Shader="Illum"/></SubMaterials></Material>"#))
+    };
+    let archive = crate::decomposed::texture_container_tests::fixture::archive_with_extra(vec![
+        (r"Data\Test\suit.cdf", crate::test_xml::encode(cdf)),
+        (r"Data\Test\suit.chr", skeleton()),
+        (r"Data\Test\cage.skinm", part_on(1)),
+        (r"Data\Test\foot.skinm", part_on(2)),
+        (r"Data\Test\base.mtl", file("base")),
+        (r"Data\Test\logo.mtl", file("logo")),
+        (r"Data\Test\red.mtl", file("red")),
+    ]);
+    let object = |fields| Value::Object { type_name: "", fields, record_id: None };
+    let component = object(vec![("Geometry", object(vec![("SubGeometry", Value::Array(vec![object(vec![
+        ("Tags", Value::String("Paint_Red")),
+        ("Geometry", object(vec![
+            ("Material", object(vec![("path", Value::String("Test/red.mtl"))])),
+            ("MaterialAttachments", Value::String(paint_list)),
+        ])),
+    ])]))]))]);
+
+    let opts = ExportOptions { material_mode: MaterialMode::Colors, lod_level: 0, ..Default::default() };
+    let attachments = super::super::geometry_variant::MaterialAttachments { worn: own_list.into(), paints: vec![paint_list.into()] };
+    let (mesh, materials, ..) =
+        export_entity_from_paths(&archive.p4k, "Test/suit.cdf", own, &attachments, &opts).unwrap();
+
+    // The record has no field, so the component is handed to the painter below.
+    let mut data = starbreaker_datacore::dcb_builder::DcbBuilder::new();
+    let name_offset = data.add_string2("EntityClassDefinition");
+    data.struct_defs.push(starbreaker_datacore::types::StructDefinition {
+        name_offset,
+        parent_type_index: -1,
+        attribute_count: 0,
+        first_attribute_index: 0,
+        struct_size: 0,
+    });
+    let data = data.build();
+    let db = Database::from_bytes(&data).unwrap();
+    let record = Record {
+        name_offset: starbreaker_datacore::types::StringId2(-1),
+        file_name_offset: starbreaker_datacore::types::StringId(-1),
+        tag_offset: starbreaker_datacore::types::StringId2(-1),
+        struct_index: 0,
+        id: CigGuid::from_bytes([1; 16]),
+        instance_index: 0,
+        struct_size: 0,
+    };
+    let mut painter = ShipPainter::new(&db, &archive.p4k, &record, "Test/suit.cdf", None, materials);
+    painter.components = vec![component];
+    let drawn = |materials: Option<&MtlFile>| -> Vec<String> {
+        let materials = &materials.expect("a material set").materials;
+        mesh.submeshes.iter().map(|submesh| materials[submesh.material_id as usize].name.clone()).collect()
+    };
+    let fresh = painter.wear(Some(("Paint_Red", "red")), &mut []).unwrap();
+    let scene = PaintedScene { parts: &[], unpainted: &[], payloads: HashMap::new(), gears: 0, equipped: None, hull_file_is_paint: false };
+    let paints = painter.paint_list(&scene, &opts, &HashMap::new()).unwrap();
+    [drawn(painter.materials.as_ref()), drawn(fresh.materials.as_ref()), drawn(paints[0].materials.as_ref())]
+}
+
+/// WOR-4431: the cage of the suit comes first in its mesh, and the paint does not list it.
+#[test]
+fn an_export_in_a_paint_puts_its_file_on_the_parts_that_it_lists() {
+    let [own, fresh, _] = suit_looks("Test/logo.mtl", "foot", "foot");
+    assert_eq!(own, ["base", "logo", "base"]);
+    assert_eq!(fresh, ["base", "red", "base"]);
+}
+
+#[test]
+fn a_paint_change_puts_its_file_on_the_parts_that_it_lists() {
+    let [.., change] = suit_looks("Test/logo.mtl", "foot", "foot");
+    assert_eq!(change, ["base", "red", "base"]);
+}
+
+/// The suit lists no part and all wear one file, so only the paint tells the foot from the others.
+#[test]
+fn a_part_that_only_the_paint_lists_has_slots_of_its_own() {
+    let [own, fresh, change] = suit_looks("Test/base.mtl", "", "foot");
+    assert_eq!(own, ["base"; 3]);
+    assert_eq!(fresh, ["base", "red", "base"]);
+    assert_eq!(change, fresh);
+}
+
+/// The foot wears the suit's file, but the paint lists only the cage: the foot goes back to the one that the `.cdf` authors.
+#[test]
+fn a_part_that_the_paint_leaves_out_wears_its_own_material() {
+    let [own, fresh, change] = suit_looks("Test/logo.mtl", "foot", " Cage ");
+    assert_eq!(own, ["base", "logo", "base"]);
+    assert_eq!(fresh, ["red", "base", "base"]);
+    assert_eq!(change, fresh);
+}
+
+/// A paint with a file and no list goes on the parts that wear the file of the first part. The others keep theirs.
+#[test]
+fn a_paint_with_no_list_goes_on_the_parts_with_the_file_of_the_first() {
+    let [_, fresh, change] = suit_looks("Test/logo.mtl", "foot", "");
+    assert_eq!(fresh, ["red", "base", "red"]);
+    assert_eq!(change, fresh);
+}

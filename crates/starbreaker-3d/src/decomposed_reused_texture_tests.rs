@@ -54,6 +54,7 @@ fn export(p4k: &MappedP4k, roles: &[&str], disk: &Disk) -> DecomposedExport {
         root_materials: Some(MtlFile {
             materials,
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }),
