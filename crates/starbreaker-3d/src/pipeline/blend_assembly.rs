@@ -8,6 +8,7 @@
 //! - Write individual `.blend` files to `Data/Objects/...` paths; an interior
 //!   asset is one flat mesh in scene axes, or (a CGA, `AssetSpace::InteriorRig`)
 //!   its NMC hierarchy under an `<asset>_scene_axes` node that turns it to scene axes
+//! - Write the other paints' split meshes in the mesh file writer's thread pool
 //! - Return decomposed export with .blend mesh files instead of GLB
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
@@ -1348,6 +1349,9 @@ pub fn write_decomposed_export_blend(
     }
     let streamed_paths = base_export.streamed_paths.clone();
     phase_start = Instant::now();
+    free_memory::give_back();
+    log_phase(format_args!("give_back_free_memory: {:.2}s", phase_start.elapsed().as_secs_f32()));
+    phase_start = Instant::now();
 
     // Extract the exported projector_texture paths (EXR/PNG under the export
     // root) from the generated scene.json, so scene.blend points at the files
@@ -1504,26 +1508,17 @@ pub fn write_decomposed_export_blend(
         }
     }
 
-    let mut builder = rayon::ThreadPoolBuilder::new();
-    if opts.threads > 0 {
-        builder = builder.num_threads(opts.threads);
-    }
-    let mesh_pool = builder
-        .build()
-        .map_err(|err| Error::Other(format!("failed to build blend export thread pool: {err}")))?;
-    let built_assets = mesh_pool.install(|| {
-        build_native_blend_assets(
-            &blend_asset_jobs,
-            &mesh_data_map,
-            &mesh_vertex_groups,
-            &scene_clips,
-            progress,
-            NATIVE_BLEND_ASSETS_START,
-            NATIVE_BLEND_ASSETS_END,
-            existing_asset_loader,
-        )
-    })?;
-    for built_asset in built_assets {
+    for built_asset in build_native_blend_meshes(
+        &blend_asset_jobs,
+        &mesh_data_map,
+        &mesh_vertex_groups,
+        &scene_clips,
+        &mut paint_splits,
+        opts.threads,
+        progress,
+        NATIVE_BLEND_ASSETS_START..NATIVE_BLEND_ASSETS_END,
+        existing_asset_loader,
+    )? {
         refs_by_asset.insert(
             built_asset.relative_path.clone(),
             built_asset.linked_mesh_refs.clone(),
@@ -1540,8 +1535,6 @@ pub fn write_decomposed_export_blend(
         .into_iter()
         .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset, skin.joint_names.clone())))
         .collect();
-    mesh_pool.install(|| paint_splits.make_meshes(&blend_asset_jobs, &scene_clips))?;
-    drop(mesh_pool);
     log_phase(format_args!("build_native_blend_assets: {:.2}s", phase_start.elapsed().as_secs_f32()));
     phase_start = Instant::now();
 
@@ -2977,6 +2970,47 @@ fn build_native_blend_asset(
         linked_mesh_refs,
         source_nodes,
         timing,
+    })
+}
+
+/// Write the mesh files and the other paints' splits within the same thread budget.
+fn build_native_blend_meshes(
+    jobs: &[BlendAssetJob],
+    mesh_data_map: &HashMap<String, Arc<MeshDataEntry>>,
+    mesh_vertex_groups: &HashMap<String, Vec<VertexGroup>>,
+    clips: &[crate::clip::Clip],
+    paint_splits: &mut paint_splits::PaintSplits,
+    threads: usize,
+    progress: Option<&Progress>,
+    progress_range: std::ops::Range<f32>,
+    existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
+) -> Result<Vec<BuiltBlendAsset>, Error> {
+    let mut builder = rayon::ThreadPoolBuilder::new();
+    if threads > 0 {
+        builder = builder.num_threads(threads);
+    }
+    let pool = builder
+        .build()
+        .map_err(|err| Error::Other(format!("failed to build blend export thread pool: {err}")))?;
+
+    let build_assets = || {
+        build_native_blend_assets(
+            jobs,
+            mesh_data_map,
+            mesh_vertex_groups,
+            clips,
+            progress,
+            progress_range.start,
+            progress_range.end,
+            existing_asset_loader,
+        )
+    };
+    // With one thread, `join` does the mesh files and then the splits.
+    pool.install(|| {
+        let (assets, splits) = rayon::join(build_assets, || paint_splits.make_meshes(jobs, clips));
+        let assets = assets?;
+        splits?;
+        Ok(assets)
     })
 }
 
@@ -5748,6 +5782,7 @@ mod part_tree;
 mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;
+mod free_memory;
 mod mesh_cuts;
 mod decal_host_cut_path;
 mod decal_host_light;

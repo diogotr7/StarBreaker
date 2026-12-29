@@ -361,6 +361,74 @@ mod tests {
         AssetSpace,
     };
 
+    fn mesh_job(name: &str) -> BlendAssetJob {
+        let path = format!("{name}.blend");
+        BlendAssetJob { blend_path: path.clone(), mesh_name: name.into(), blend_key: path }
+    }
+
+    fn other_paints(job: &BlendAssetJob, meshes: impl IntoIterator<Item = Mesh>) -> PaintSplits {
+        let splits = meshes.into_iter().map(|mesh| Arc::new(Split {
+            entry: MeshDataEntry::new(mesh, None, None, AssetSpace::Entity),
+            groups: Vec::new(),
+        })).collect();
+        PaintSplits {
+            splits: HashMap::from([(job.blend_key.clone(), splits)]),
+            ..PaintSplits::default()
+        }
+    }
+
+    #[test]
+    fn mesh_files_and_paint_splits_match_with_one_or_many_threads() {
+        use super::super::build_native_blend_meshes;
+
+        let jobs = [mesh_job("second"), mesh_job("first")];
+        let meshes = jobs.iter().map(|job| (
+            job.blend_key.clone(),
+            Arc::new(MeshDataEntry::new(scene(), None, None, AssetSpace::Entity)),
+        )).collect();
+        let mut moved = scene();
+        moved.positions[0][0] += 1.0;
+        for jobs in [&jobs[..1], &jobs[..]] {
+            let export = |threads| {
+                let mut paints = other_paints(&jobs[0], [scene(), moved.clone()]);
+                let files = build_native_blend_meshes(
+                    jobs, &meshes, &HashMap::new(), &[], &mut paints, threads, None, 0.0..1.0, None,
+                ).unwrap().into_iter().map(|asset| {
+                    let file = asset.file.unwrap();
+                    (file.relative_path, file.bytes)
+                }).collect::<Vec<_>>();
+                (files, paints.meshes)
+            };
+            let serial = export(1);
+            assert_eq!(serial.0.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+                jobs.iter().map(|job| &job.blend_path).collect::<Vec<_>>());
+            let splits = &serial.1[&(jobs[0].blend_key.clone(), jobs[0].mesh_name.clone())];
+            assert_eq!(splits.len(), 2);
+            assert_ne!(splits[0].as_ref().unwrap(), splits[1].as_ref().unwrap());
+            assert_eq!(serial, export(4));
+        }
+    }
+
+    #[test]
+    fn mesh_file_error_wins_when_both_writers_fail() {
+        use super::super::build_native_blend_meshes;
+
+        let jobs = [mesh_job("missing")];
+        let mut invalid = scene();
+        invalid.normals = Some(Vec::new());
+        let mut paints = other_paints(&jobs[0], [invalid]);
+        assert!(paints.make_meshes(&jobs, &[]).is_err());
+        for threads in [1, 4] {
+            let Err(error) = build_native_blend_meshes(
+                &jobs, &HashMap::new(), &HashMap::new(), &[], &mut paints,
+                threads, None, 0.0..1.0, None,
+            ) else {
+                panic!("both mesh writers should fail");
+            };
+            assert!(error.to_string().contains("no mesh payload"), "{error}");
+        }
+    }
+
     #[test]
     fn paint_splits_keep_first_seen_numbers_across_batches() {
         let asset = "test.blend";
