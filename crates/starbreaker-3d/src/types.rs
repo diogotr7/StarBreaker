@@ -1258,6 +1258,10 @@ pub struct InteriorMesh {
 /// Identity, authored links and inline loadout of one `.soc` entity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SocEntityRef {
+    /// Name of the authored .soc entity instance.
+    pub authored_name: Option<String>,
+    /// Class name as authored on the .soc entity.
+    pub authored_class: Option<String>,
     /// `EntityCryGUID`: the entity's id within its object container. The
     /// targets of other entities' `EntityLinks` name it.
     pub entity_id: Option<String>,

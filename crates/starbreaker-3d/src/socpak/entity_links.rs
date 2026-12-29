@@ -24,6 +24,8 @@ pub(crate) fn entity_ref(xml: &CryXml, entity: &CryXmlNode) -> SocEntityRef {
         .map(|(_, value)| value.to_string())
         .filter(|value| super::is_nonzero_guid(value));
     SocEntityRef {
+        authored_name: attr(xml, entity, "Name").filter(|v| !v.is_empty()).map(str::to_string),
+        authored_class: attr(xml, entity, "EntityClass").filter(|v| !v.is_empty()).map(str::to_string),
         entity_id,
         links: entity_links(xml, entity),
         inline_loadout: inline_loadout(xml, entity),
