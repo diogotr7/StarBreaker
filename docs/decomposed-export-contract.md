@@ -746,25 +746,30 @@ when the scene has no such property, so the scene always has all of them, as cus
 - `starbreaker_adapted_luminance`: 0.18, and `starbreaker_mean_log_luminance`: its log2, the engine at exposure 1.
 
 They belong to the scene of the file. An object that is appended or linked into another scene reads the values of that
-scene: 0 when it has none and the add-on is off, the defaults above when the add-on is on.
+scene. When it has none, the object gets the defaults above, with the add-on on or off: the node group of a shader mixes
+in each default that is not 0 where the Alpha of the Attribute node is 0 (WOR-4109).
 
 Materials of the Game match lighting mode (WOR-3857). No object uses them in the state of the file; the package root
 keeps them in it with two custom properties:
 
 - `starbreaker_game_match_materials`: a JSON text, `{"environment_probes": [[<id>, <number>], ...], "fog_volumes":
-  [[<id>, <number>], ...], "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`. The ID is that of the add-on's object (`starbreaker_env_probe_id`,
+  [[<id>, <number>], ...], "moves_with_ship": true, "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`. The ID is that of the add-on's object (`starbreaker_env_probe_id`,
   `starbreaker_fog_volume_id`): `<index of the interior>:<entity_id, or name>`. The probes are in the engine's order.
   A fog volume that no probe reaches is not in the list: its material is the same in both modes. `places` has the
   first three rows of the world matrix of each interior's empty, as the exporter wrote it (WOR-3858).
+  `moves_with_ship` (WOR-4289): the materials are in the space of their object. A file without it has places in the
+  world in them.
 - `starbreaker_game_match_registry`: a group, number as text -> pointer to the material. The add-on adds the
   Realistic material of each fog volume, `realistic:<id>`, when it first shows the other one.
 
 `SB Env Probe Fill <name>` is the material of a probe's box, `SB Fog Volume <name>.001` the fog with the light of the
 probes. Their images are packed in the file: half-float EXR, `Linear Rec.709`, `SB Env Probe <cube> probe_axes
 <diffuse|specular|fog>`, with the source, the convention, the kind and the size in `starbreaker_env_probe_source`, by
-which the add-on finds them. The materials hold places in the world, so they are right only while each interior
-is where the exporter put it: the add-on compares `places`. When an interior has moved, or the file has
-neither property, the package gets no probe boxes in
+which the add-on finds them. Each material starts from the space of its object (`Vector Transform`, World to Object),
+so a ship that is moved, turned or duplicated takes its light along. A material also has the probes and the Ambient
+lights of other interiors that reach it, so it is right only while the interiors are together as the exporter put them:
+the add-on compares `places`, as one group with `moves_with_ship`, else each in the world. When an interior is out of its
+place, or the file has neither property, the package gets no probe boxes in
 Game match and its fog keeps the Realistic material. The reason is in `starbreaker_env_probe_report`.
 A probe whose cube cannot be read, or whose place is not known, has no material and is not in those of the probes next to
 it. A fog volume does not have the light of such a probe, and with no other probe it is not in the list (WOR-4285).
@@ -844,10 +849,11 @@ lamps as they are in that mode (the add-on sets the same state after a mode chan
   `starbreaker_realistic_changed`.
 - **Blockers:** a lamp with `shadow_casting: false` has a collection `SB Shadow Exclusions <lamp>` when a mesh is
   nearer than 2 cm to its origin, or when it belongs to a placed brush. The meshes in it throw no shadow in its light.
+  A mesh that throws no shadow in any light, such as a decal mesh, does not count as the nearest one: the mesh behind it does.
   Lamps with the same meshes share one. Cycles has room for 64 sets, so the first ones in the scene get it.
 - **The package root** has the counts in `starbreaker_area_light_report`.
 
-When such a lamp is near an object that has other modifiers, or a material that is not finished, or when
+When such a lamp is near an object that throws a shadow and has other modifiers, or a material that is not finished, or when
 the file has nothing of one of the passes that make meshes, the file has no collection and no mark, and the add-on does the pass. A change to Game
 match and back makes the collections again. The blockers of the other paints are in the paint table.
 
@@ -1850,11 +1856,15 @@ multi-material override too short for the mesh falls back to the mesh's own
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
-The mesh keeps the slots of the ship's own `.mtl` in every paint (`paints.json`).
-So the sidecar of a paint has a record at each slot `index` of the mesh past the
-paint's `.mtl`: the engine default, or a copy of the one material of a `.mtl`
-without `<SubMaterials>` (WOR-4194, `material_slots.rs`, `cover_slots`). A reader
-only looks up the `index`. This adds records and no field.
+The mesh keeps the slots of the ship's own `.mtl` in every paint (`paints.json`),
+also when the ship is exported in that paint. So the sidecar of a paint has a record
+at each slot `index` of the mesh past the paint's `.mtl`: the engine default, or a
+copy of the one material of a `.mtl` without `<SubMaterials>` (WOR-4194,
+`material_slots.rs`, `cover_slots`). A slot that is a `MeshDecal` in the ship's own
+`.mtl` draws nothing there, as in the game: its record is NoDraw, or there is none
+when no paint of the ship draws the slot (WOR-4309). This decal rule is for the hull:
+a missing slot of an attached part has the engine default. A reader only looks up the
+`index`. This adds records and no field.
 
 A `.cdf` merges its attachments into one mesh with one sidecar, that of the
 first part's `.mtl`. Each later part draws with its own material: the
@@ -1862,6 +1872,15 @@ attachment's `Material`, else the material its geometry file names. A material
 such a part uses from another `.mtl` is appended the same way, once per `.mtl`
 and slot, after the first `.mtl`'s submaterials (WOR-3105). No field changes:
 the mesh's authored IDs and the sidecar's `index` still match.
+
+A paint of such a mesh (`paints.json`, or an export in that paint) keeps those slots.
+Its `.mtl` goes on the parts that its DataCore entry lists in `MaterialAttachments`;
+a part that it does not list has its own material. So the sidecar of the paint has the
+source path of the file that the first part wears, which can be another file than that of
+the paint. An entry with a file and no list puts it on the parts that wear the file of
+the first part. A `MeshDecal` slot of a listed part with no entry in the paint draws
+nothing, as above. Two parts that a paint treats differently have slots of their own, also
+on one `.mtl` (WOR-4431, `material_slots.rs`, `paint_parts`). No field changes.
 
 A submaterial that its `.mtl` hides (the NoDraw shader; opacity never drops
 geometry, the shader's pass blends with it, WOR-2125) is left out of

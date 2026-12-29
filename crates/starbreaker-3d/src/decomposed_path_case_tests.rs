@@ -186,3 +186,45 @@ fn sidecar_reuse_preserves_slot_rules_path_precedence_and_source_mapping() {
     assert_ne!(sidecar(&mut files, &with_default, include_nodraw, true), requested);
     assert_eq!(files.material_sidecar_reuse_hits, 2);
 }
+
+/// The set of a merged mesh has the slots of its later parts after those of the first one, also when the file has
+/// more materials than the first part (WOR-4431). Neither the sidecar of an interior nor the prewarm reads those.
+#[test]
+fn only_the_slots_of_the_first_part_come_from_the_source_file() {
+    let source = crate::test_xml::encode(
+        r#"<Material MtlFlags="256"><SubMaterials><Material Name="own" Shader="Illum"/>
+          <Material Name="spare" Shader="Illum"><Textures>
+            <Texture Map="TexSlot1" File="Data/Test/spare_diff.dds"/>
+          </Textures></Material></SubMaterials></Material>"#,
+    );
+    let fixture = archive_with_extra(vec![(r"Data\Test\part.mtl", source)]);
+    let mut mtl_cache = MtlCache::new();
+    let file = load_mtl_cached(&fixture.p4k, &mut mtl_cache, "Data/Test/part.mtl").unwrap();
+    let mut first = (*file).clone();
+    first.materials.truncate(1);
+    let mut merged = crate::material_slots::PartMaterials::new(first, Default::default()).finish();
+    let later = SubMaterial { name: "later".into(), ..file.materials[0].clone() };
+    merged.materials.push(later);
+
+    // The slot of the later part is not in the file, so the file's own sidecar on the disk does not serve it.
+    let existing = on_disk("Data/Test/part_TEX0.materials.json");
+    let mut files = OutputFiles::new();
+    let path = write_material_sidecar_with(
+        &mut files, &fixture.p4k, &mut PngCache::new(), &mut HashMap::new(), &mut HashMap::new(),
+        &mut RoughnessCache::new(), "Packages/P/palettes.json", "part", "Data/Test/part.cgf", "Data/Test/part.mtl",
+        &merged, SidecarSlots::Interior { include_nodraw: false, paint_drawn: &BTreeSet::new() }, 0, Some(&existing),
+        &mut mtl_cache, TextureContainer::Png, None, false, true,
+    );
+    assert_eq!(files.material_sidecar_reuse_hits, 0);
+    let sidecar: serde_json::Value = serde_json::from_slice(&files.get(&path).unwrap()).unwrap();
+    let names: Vec<_> = sidecar["submaterials"].as_array().unwrap().iter().map(|record| &record["submaterial_name"]).collect();
+    assert_eq!(names, ["own", "later"]);
+
+    let mut loads_spare = |materials: MtlFile| {
+        let assets = [(materials, "Data/Test/part.mtl".to_string(), "Data/Test/part.cgf".to_string())];
+        let requests = collect_prewarm_requests(&fixture.p4k, &assets, 0, &mut mtl_cache);
+        requests.textures.iter().any(|(path, ..)| path.ends_with("spare_diff.dds"))
+    };
+    assert!(loads_spare((*file).clone()));
+    assert!(!loads_spare(merged));
+}

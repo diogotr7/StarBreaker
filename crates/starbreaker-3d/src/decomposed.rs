@@ -750,6 +750,7 @@ fn project_sidecar_materials(
     let non_hidden_materials = MtlFile {
         materials: filtered_materials,
         source_path: materials.source_path.clone(),
+        merged: materials.merged.clone(),
         paint_override: materials.paint_override.clone(),
         material_set: materials.material_set.clone(),
     };
@@ -877,6 +878,7 @@ pub(crate) fn build_decomposed_material_view_with_clone(
     let non_hidden_materials = MtlFile {
         materials: filtered_materials.clone(),
         source_path: materials.source_path.clone(),
+        merged: materials.merged.clone(),
         paint_override: materials.paint_override.clone(),
         material_set: materials.material_set.clone(),
     };
@@ -1035,6 +1037,7 @@ pub(crate) fn build_decomposed_material_view_with_clone(
     let glb_materials = MtlFile {
         materials: filtered_materials,
         source_path: materials.source_path.clone(),
+        merged: materials.merged.clone(),
         paint_override: materials.paint_override.clone(),
         material_set: materials.material_set.clone(),
     };
@@ -3006,7 +3009,7 @@ fn write_material_sidecar_with(
     // slots past it (engine default material): that content differs, and
     // `insert_canonical` gives it its own path.
     let past_source = source.as_ref().is_some_and(|source| {
-        let source_count = source.materials.len();
+        let source_count = source_slots(source, materials);
         match slots {
             SidecarSlots::Projected(indices) => indices.iter().take(materials.materials.len())
                 .any(|&index| index as usize >= source_count),
@@ -3136,6 +3139,13 @@ fn add_declared_param_defaults(
     }
 }
 
+/// How many slots of `materials` are those of its source file `source`. The set of a merged mesh has the
+/// slots of its later parts after those of the first one, whatever the length of the file is.
+fn source_slots(source: &MtlFile, materials: &MtlFile) -> usize {
+    let count = source.materials.len();
+    materials.merged.as_ref().map_or(count, |parts| count.min(parts.first_len))
+}
+
 /// The sidecar content from the parsed source, so
 /// every mesh of one `.mtl` writes the same sidecar. A submaterial the source
 /// hides is left out unless `fallback_indices` lists it.
@@ -3147,8 +3157,8 @@ fn canonical_sidecar_materials_from_source(
     if let Some(parsed) = source {
         let mut original_indices = Vec::new();
         let mut non_hidden = Vec::new();
-        let source_count = parsed.materials.len() as u32;
-        for (idx, material) in canonical_source_slots(parsed, fallback_indices) {
+        let source_count = source_slots(parsed, fallback_materials) as u32;
+        for (idx, material) in canonical_source_slots(parsed, fallback_materials, fallback_indices) {
             original_indices.push(idx);
             non_hidden.push(material.clone());
         }
@@ -3163,6 +3173,7 @@ fn canonical_sidecar_materials_from_source(
         let canonical = MtlFile {
             materials: non_hidden,
             source_path: parsed.source_path.clone(),
+            merged: fallback_materials.merged.clone(),
             paint_override: parsed.paint_override.clone(),
             material_set: parsed.material_set.clone(),
         };
@@ -3173,14 +3184,15 @@ fn canonical_sidecar_materials_from_source(
     (fallback_materials.clone(), fallback_indices.to_vec())
 }
 
+/// The slots of `materials` that come from its source file ([`source_slots`]).
 /// A hidden source slot stays when the caller keeps it, for example when a
 /// paint of the same family draws its faces. The sidecar marks it NoDraw.
 fn canonical_source_slots<'a>(
     source: &'a MtlFile,
+    materials: &MtlFile,
     fallback_indices: &'a [u32],
-) -> impl Iterator<Item = (u32, &'a SubMaterial)> + 'a {
-    source
-        .materials
+) -> impl Iterator<Item = (u32, &'a SubMaterial)> + use<'a> {
+    source.materials[..source_slots(source, materials)]
         .iter()
         .enumerate()
         .map(|(idx, material)| (idx as u32, material))
@@ -7682,6 +7694,7 @@ mod tests {
         let mut first = MtlFile {
             materials: vec![sample_submaterial()],
             source_path: Some(source.into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -7749,6 +7762,7 @@ mod tests {
         let material = Arc::new(MtlFile {
             materials: vec![sample_submaterial()],
             source_path: Some(source.into()),
+            merged: None,
             paint_override: None,
             material_set: crate::mtl::MaterialSetAuthoredData {
                 attributes: vec![crate::mtl::AuthoredAttribute {
@@ -7855,6 +7869,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![sample_submaterial()],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: Some(crate::mtl::PaintOverrideInfo {
                 paint_item_name: "paint_black_gold".into(),
                 subgeometry_tag: "BlackGold".into(),
@@ -8420,6 +8435,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![material],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -8490,6 +8506,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![material],
             source_path: Some("Data/Materials/UI/rtt_comms_opaque_hightech.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -8568,6 +8585,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -8809,6 +8827,7 @@ mod tests {
         let materials = MtlFile {
             materials: Vec::new(),
             source_path: Some("Data\\Objects\\Ships\\Test\\canonical.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -8827,6 +8846,7 @@ mod tests {
         let materials = MtlFile {
             materials: Vec::new(),
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -8857,6 +8877,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![nodraw, hull, glass],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -8934,6 +8955,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![proxy, hull, decal],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9019,6 +9041,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hull, trim],
             source_path: Some("Data/Objects/Ships/Test/interior.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9077,6 +9100,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![nodraw, hull],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9136,6 +9160,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hull],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9180,6 +9205,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hull],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9224,6 +9250,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hull],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9660,6 +9687,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![glow_material],
             source_path: Some("Data/Objects/Ships/Test/root.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -9698,6 +9726,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![material],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -10099,6 +10128,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hidden.clone(), hull.clone(), decal.clone()],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -10168,6 +10198,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hull.clone(), hidden.clone(), decal.clone()],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -10210,6 +10241,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![mat0.clone(), mat1.clone()],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -10279,6 +10311,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![hull, hidden, decal],
             source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };

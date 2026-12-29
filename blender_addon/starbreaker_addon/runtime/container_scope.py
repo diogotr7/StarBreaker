@@ -1,10 +1,30 @@
-"""The empties that the exporter makes for the object containers (``interiors[]``) of a package. No bpy at import."""
+"""The objects of a package, and the empties that the exporter makes for its object containers (``interiors[]``).
+No bpy at import."""
 from __future__ import annotations
 
 import re
 from typing import Any, Iterable
 
+from .constants import PROP_PACKAGE_ROOT
+
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
+
+
+def own_objects(package_root: Any) -> list[Any]:
+    """The objects of this package, without the ones of another package parented under it."""
+    objects = [package_root, *package_root.children_recursive]
+    other = {child for obj in objects[1:] if obj.get(PROP_PACKAGE_ROOT) for child in (obj, *obj.children_recursive)}
+    return [obj for obj in objects if obj not in other] if other else objects
+
+
+def separate_lamp_data(package_root: Any, objects: Iterable[Any]) -> None:
+    """Give the lamps of this package their own data where a lamp among ``objects`` of another package has the same.
+    A linked duplicate of a ship (Alt D) shares it, and the passes write in it: the camera fade, the shadow, the sampling."""
+    own = [obj for obj in own_objects(package_root) if obj.type == "LIGHT"]
+    shared = {obj.data for obj in set(objects).difference(own) if obj.type == "LIGHT"}
+    for lamp in own:
+        if lamp.data in shared:
+            lamp.data = lamp.data.copy()
 
 
 def writer_anchor_name(interior: Any, index: int) -> str:

@@ -12,6 +12,9 @@
 //! (`starbreaker_datacore::loadout::host_painted_look`). Parts that wear the paint of
 //! their ship follow the hull ([`super::root_paint`]).
 //!
+//! The body of a power suit is a mesh merged from the parts of a `.cdf`. Only the parts that the paint
+//! lists wear its file ([`paint_parts`]).
+//!
 //! The paints of a ship ([`paint_tags`]) are its tagged entries. One is left out when
 //! only paint items for another ship select it: the 300i also authors the paints of the
 //! 315p. An item fits when it has every tag that the `Paints` port of the ship requires
@@ -31,7 +34,9 @@ use starbreaker_p4k::MappedP4k;
 
 use super::palette::{extract_subgeometry_palette, get_value_array, get_value_field, get_value_string, paint_entries};
 use super::root_paint::{PartFiles, apply_root_paint};
+use super::geometry_variant::{entry_attachments, entry_material};
 use super::*;
+use crate::material_slots::{load_default_material, paint_parts};
 use crate::mtl::{MtlFile, PaintOverrideInfo, PaintVariant, PartPaint, TintPalette};
 use crate::types::ResolvedNode;
 
@@ -81,23 +86,31 @@ impl<'a> ShipPainter<'a> {
     /// Paint the ship: the look of the hull is returned, `parts` get theirs. `parts`
     /// is a tree fresh from the loadout, or [`without_paint`]. `source_name` names the
     /// palette of the paint. Without a paint the ship's own look goes to the parts.
-    pub(crate) fn wear(&self, paint: Option<(&str, &str)>, parts: &mut [ResolvedNode]) -> HullLook {
-        let hull = match paint {
+    pub(crate) fn wear(&self, paint: Option<(&str, &str)>, parts: &mut [ResolvedNode]) -> Result<HullLook, Error> {
+        let (mut hull, attachments) = match paint {
             Some((tag, source_name)) => {
                 wear_host_paint(self.db, parts, tag);
                 self.hull(tag, source_name)
             }
-            None => HullLook { palette: self.palette.clone(), materials: self.materials.clone(), entry: None },
+            None => (HullLook { palette: self.palette.clone(), materials: self.materials.clone(), entry: None }, None),
         };
         apply_root_paint(
             self.db, self.p4k, self.record, parts, self.geometry_path,
             hull.materials.as_ref(), hull.palette.as_ref(), &self.files,
         );
-        hull
+        // Only now: the parts compare with the file that the paint names.
+        if let (Some(own), Some(attachments)) = (&self.materials, attachments) {
+            hull.materials = hull
+                .materials
+                .map(|paint| paint_parts(own, paint, attachments, || load_default_material(self.p4k)))
+                .transpose()?;
+        }
+        Ok(hull)
     }
 
     /// The hull in the paint `tag`. What the entry does not author stays the ship's own.
-    fn hull(&self, tag: &str, source_name: &str) -> HullLook {
+    /// With the material file of the paint, also the attachments that wear it.
+    fn hull(&self, tag: &str, source_name: &str) -> (HullLook, Option<&str>) {
         let own = || (self.palette.clone(), self.materials.clone());
         let entry = self
             .components
@@ -106,24 +119,24 @@ impl<'a> ShipPainter<'a> {
             .find(|(_, _, authored, _)| authored.trim().eq_ignore_ascii_case(tag));
         let Some((list, index, authored, entry)) = entry else {
             let (palette, materials) = own();
-            return HullLook { palette, materials, entry: None };
+            return (HullLook { palette, materials, entry: None }, None);
         };
         log::debug!("  paint '{tag}' is {list}[{index}]");
-        let path = get_value_field(entry, "Material")
-            .and_then(|material| get_value_string(material, "path"))
-            .filter(|path| !path.is_empty())
-            .map(datacore_path_to_p4k);
+        let path = entry_material(entry).map(datacore_path_to_p4k);
+        let paint_file = path.as_deref().and_then(|path| try_load_mtl(self.p4k, path));
+        let attachments = paint_file.is_some().then(|| entry_attachments(entry));
         let (own_palette, own_materials) = own();
-        HullLook {
+        let look = HullLook {
             palette: extract_subgeometry_palette(entry, Some(source_name.to_string())).or(own_palette),
-            materials: path.as_deref().and_then(|path| try_load_mtl(self.p4k, path)).or(own_materials),
+            materials: paint_file.or(own_materials),
             entry: Some(PaintOverrideInfo {
                 paint_item_name: source_name.to_string(),
                 subgeometry_tag: authored.to_string(),
                 subgeometry_index: index,
                 material_path: path.map(|path| path.replace('\\', "/")),
             }),
-        }
+        };
+        (look, attachments)
     }
 
     /// The paints of the ship. `equipped` is always one of them when the ship has an
@@ -338,20 +351,20 @@ impl ShipPainter<'_> {
         scene: &PaintedScene,
         opts: &ExportOptions,
         display_names: &HashMap<String, String>,
-    ) -> Vec<PaintVariant> {
+    ) -> Result<Vec<PaintVariant>, Error> {
         let paints = self.paints(scene.equipped);
         let mut trees = Vec::with_capacity(paints.len());
         let hulls: Vec<_> = paints
             .iter()
             .map(|paint| {
                 let mut parts = without_paint(scene.unpainted);
-                let hull = self.wear(Some((&paint.tag, &canonical_tag(&paint.tag))), &mut parts);
+                let hull = self.wear(Some((&paint.tag, &canonical_tag(&paint.tag))), &mut parts)?;
                 trees.push(parts);
-                hull
+                Ok(hull)
             })
-            .collect();
+            .collect::<Result<_, Error>>()?;
         let parts = part_paints(self.db, self.p4k, opts, scene.parts, &trees, &scene.payloads);
-        paints
+        let variants = paints
             .into_iter()
             .zip(hulls)
             .zip(parts)
@@ -389,7 +402,8 @@ impl ShipPainter<'_> {
                     materials,
                 }
             })
-            .collect()
+            .collect();
+        Ok(variants)
     }
 }
 
@@ -440,18 +454,21 @@ fn part_paints(
 
 /// Give each material file of the paints a material for every slot of the mesh that it
 /// paints ([`crate::material_slots::cover_slots`]). A paint can have fewer materials than
-/// the ship (WOR-4194). `children`: the scene's children.
+/// the ship (WOR-4194). `own`: the ship's own material file, without a paint, which has the
+/// slots of `hull`. `children`: the scene's children. A part has no `own`: its child wears
+/// the file of the exported paint, so the result would depend on that paint.
 pub(crate) fn cover_mesh_slots(
     paints: &mut [PaintVariant],
     hull: &crate::Mesh,
+    own: Option<&MtlFile>,
     children: &[crate::types::EntityPayload],
     p4k: &MappedP4k,
 ) -> Result<(), Error> {
     for paint in paints {
-        let parts = paint.parts.iter_mut().map(|part| (&children[part.child].mesh, part.materials.as_mut()));
-        for (mesh, materials) in std::iter::once((hull, paint.materials.as_mut())).chain(parts) {
+        let parts = paint.parts.iter_mut().map(|part| (&children[part.child].mesh, None, part.materials.as_mut()));
+        for (mesh, own, materials) in std::iter::once((hull, own, paint.materials.as_mut())).chain(parts) {
             if let Some(materials) = materials {
-                crate::material_slots::cover_slots(materials, mesh, || crate::material_slots::load_default_material(p4k))?;
+                crate::material_slots::cover_slots(materials, mesh, own, || crate::material_slots::load_default_material(p4k))?;
             }
         }
     }
@@ -476,7 +493,7 @@ pub fn ship_paint_report(
     let unpainted = without_paint(&ship.children);
     let painter = ShipPainter::new(db, p4k, record, &geometry, query_tint_palette(db, record), materials);
     let equipped = equipped_paint_tag(db, &tree.root.children);
-    let hull = painter.wear(equipped.as_ref().map(|(item, tag)| (tag.as_str(), item.as_str())), &mut ship.children);
+    let hull = painter.wear(equipped.as_ref().map(|(item, tag)| (tag.as_str(), item.as_str())), &mut ship.children)?;
     let mut specs = Vec::new();
     collect_child_payload_specs(&ship.children, &ship.entity_name, None, &mut specs);
     let scene = PaintedScene {
@@ -490,7 +507,7 @@ pub fn ship_paint_report(
     let source = |file: &Option<MtlFile>| file.as_ref().and_then(|file| file.source_path.clone());
     let name = |palette: &Option<TintPalette>| palette.as_ref().and_then(|palette| palette.source_name.clone());
     let paints: Vec<_> = painter
-        .paint_list(&scene, &opts, display_names)
+        .paint_list(&scene, &opts, display_names)?
         .iter()
         .map(|paint| {
             let parts: Vec<_> = paint

@@ -1174,6 +1174,7 @@ impl Table {
             Component::Constant(v) => Some(MeshSource::Constant(*v)),
             Component::UvAffine(coefficients) => Some(MeshSource::UvAffine(*coefficients)),
             Component::UvAffineCells(a) => Some(MeshSource::UvAffineCells(a.clone())),
+            Component::Facing(expr) => Some(MeshSource::Facing(expr.clone())),
             Component::ViewDistance => Some(MeshSource::ViewDistance),
             Component::ViewDepth => Some(MeshSource::ViewDepth),
             Component::ViewTangent(axis) => Some(MeshSource::ViewTangent(*axis)),
@@ -1306,6 +1307,10 @@ pub enum MeshSource {
     /// with time ([`crate::vertex::AffineCells`]): the variant writes each
     /// cell as its [`MaterialValues::moving`] expression of the `time` input.
     UvAffineCells(crate::vertex::AffineCells),
+    /// A function of the view angle ([`Component::Facing`]): the variant
+    /// computes it from the `view` inputs `view_tangent` and `view_distance`.
+    /// Its JSON form is for a survey to print; a table cannot name one.
+    Facing(crate::vertex::FacingExpr),
     /// The vertex shader writes `factor` times the product of these uniform
     /// leaves of the vertex shader ([`Component::Uniforms`]). It is one
     /// number for each material: the binding gives each leaf the value that
@@ -1330,6 +1335,7 @@ impl MeshSource {
             MeshSource::Screen(axis) => json!({"screen": axis}),
             MeshSource::CameraRight(axis) => json!({"camera_right": axis}),
             MeshSource::UvAffineCells(a) => json!({"uv_affine": a.base, "cells": a.cells}),
+            MeshSource::Facing(expr) => json!({"facing": format!("{expr:?}")}),
             MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
         }
     }
@@ -1745,6 +1751,13 @@ impl Binding for TableBinding<'_> {
         }
     }
 
+    fn facing(&self, leaf: &str) -> Option<crate::vertex::FacingExpr> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Facing(expr)) => Some(expr.clone()),
+            _ => None,
+        }
+    }
+
     fn moving(&self, leaf: &str) -> Option<crate::time::TimeExpr> {
         let rule = self.table.material_attributes.get(leaf)?;
         self.material.moving.get(&rule.attribute).cloned()
@@ -1784,7 +1797,7 @@ impl Binding for TableBinding<'_> {
             ) => true,
             Some(_) => false,
             None => {
-                leaf == crate::time::TIME
+                [crate::time::TIME, crate::bind::VIEW_DISTANCE, crate::bind::VIEW_NORMAL].contains(&leaf)
                     || self.table.view_fields.values().flatten().any(|f| f.input == leaf)
                     || self.table.view_inputs.values().any(|rule| rule.input == leaf)
                     || leaf.starts_with(self.table.stage_input_prefix.as_str())

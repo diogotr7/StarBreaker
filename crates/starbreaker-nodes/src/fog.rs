@@ -9,7 +9,7 @@ use starbreaker_blend::PtrAlloc;
 
 use crate::builder::{Builder, Constant, Setting};
 use crate::layout::arrange;
-use crate::probe::{fog_ambient, tint, AmbientLight, FogProbe};
+use crate::probe::{fog_ambient, tint, FogLight};
 
 /// The shape of a fog volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,11 +29,9 @@ pub struct FogMedium {
 }
 
 /// A Principled Volume of `color`. The density is
-/// `noise_offset * density * max(soft edge - offset, 0)`. With `probes` (Game match) it also sends
-/// out their light, which the lights in `ambient` scale.
-pub fn fog_tree(
-    ptrs: &mut PtrAlloc, shape: FogShape, color: [f64; 3], medium: &FogMedium, probes: &[FogProbe], ambient: &[AmbientLight],
-) -> NodeTree {
+/// `noise_offset * density * max(soft edge - offset, 0)`. With `light` (Game match) it also sends
+/// out the light of the probes.
+pub fn fog_tree(ptrs: &mut PtrAlloc, shape: FogShape, color: [f64; 3], medium: &FogMedium, light: Option<FogLight>) -> NodeTree {
     let mut tree = NodeTree::default();
     let mut fog = Fog(Builder { ptrs, tree: &mut tree });
     let volume = fog.0.add("ShaderNodeVolumePrincipled");
@@ -52,7 +50,7 @@ pub fn fog_tree(
         }
     };
     fog.feed(density, value);
-    if let Some(light) = fog_ambient(fog.builder(), probes, ambient) {
+    if let Some(light) = light.and_then(|light| fog_ambient(fog.builder(), light)) {
         let light = tint(fog.builder(), light, color);
         let [emission, strength] = ["Emission Color", "Emission Strength"].map(|name| fog.0.input(volume, name));
         fog.0.link(light, emission);
@@ -157,7 +155,7 @@ mod tests {
 
     fn tree(shape: FogShape, inv_soft_edge: Option<f64>) -> NodeTree {
         let medium = FogMedium { density: 0.1, offset: 0.25, inv_soft_edge, noise_offset: 0.5 };
-        fog_tree(&mut PtrAlloc::new(0x1000), shape, [0.25, 0.5, 1.0], &medium, &[], &[])
+        fog_tree(&mut PtrAlloc::new(0x1000), shape, [0.25, 0.5, 1.0], &medium, None)
     }
 
     /// The value of an output of the tree at a point, by the operations of the nodes.

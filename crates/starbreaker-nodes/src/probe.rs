@@ -6,6 +6,9 @@
 //!
 //! The nodes are added in the order of those files: the number in the name of a node comes from it.
 //! The matrices are in single precision, as Blender has them.
+//!
+//! No material holds a place in the world (WOR-4289): each one starts from the space of its object. So the
+//! light goes with a ship that the user moves, turns or duplicates.
 
 use starbreaker_blend::node_tree::{NodeTree, SocketRef, NODE_DO_OUTPUT};
 use starbreaker_blend::PtrAlloc;
@@ -43,12 +46,23 @@ pub struct BoxProbe {
     pub specular_image: u64,
 }
 
+/// The light of the probes in a fog volume.
+#[derive(Debug, Clone, Copy)]
+pub struct FogLight<'a> {
+    /// The rows from the space of the object to the space that `probes` and `ambient` are in: the
+    /// place that the object has in the file.
+    pub place: [[f32; 4]; 3],
+    /// In the engine's order.
+    pub probes: &'a [FogProbe],
+    pub ambient: &'a [AmbientLight],
+}
+
 /// One probe that lights a fog volume.
 #[derive(Debug, Clone)]
 pub struct FogProbe {
-    /// The rows from world space to the box, whose faces are at -1 and 1.
+    /// The rows to the box, whose faces are at -1 and 1.
     pub to_box: [[f32; 4]; 3],
-    /// The rows from world space to the frame of the cube.
+    /// The rows to the frame of the cube.
     pub to_cube: [[f32; 3]; 3],
     /// The address of the image of the diffuse cube.
     pub image: u64,
@@ -56,7 +70,8 @@ pub struct FogProbe {
     pub intensity: f64,
 }
 
-/// An Ambient light of the engine, in world space. It scales the light of the probes.
+/// An Ambient light of the engine. It scales the light of the probes. For a probe box it is in the space
+/// of the box, for a fog volume in that of [`FogLight::place`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct AmbientLight {
     pub position: [f64; 3],
@@ -228,7 +243,7 @@ impl Shader<'_> {
         total.map_or(light, |total| self.vector("ADD", &[total.into(), light.into()]))
     }
 
-    /// `ambient_light_gain` of one light at the world point `origin`, with the direction of the ray
+    /// `ambient_light_gain` of one light at the point `origin`, with the direction of the ray
     /// for the normal of the surface.
     fn surface_gain(&mut self, light: &AmbientLight, origin: SocketRef, ray: SocketRef) -> SocketRef {
         let to_light = self.vector("SUBTRACT", &[light.position.into(), origin.into()]);
@@ -263,6 +278,11 @@ impl Shader<'_> {
         let amount = self.math("MULTIPLY", root, root);
         let change = self.scale(light.color.map(|channel| channel - 1.0), amount);
         self.vector("ADD", &[change.into(), [1.0; 3].into()])
+    }
+
+    /// From the space of `rows` to the one that they give, a point with the fourth column.
+    fn rows(&mut self, kind: &str, vector: SocketRef, rows: &[[f32; 4]; 3]) -> SocketRef {
+        self.affine(vector, rows.map(|[x, y, z, _]| [x, y, z]), (kind == "POINT").then(|| rows.map(|row| row[3])))
     }
 
     /// `rows * vector`, with the fourth column when `translate`.
@@ -320,9 +340,13 @@ pub fn probe_tree(ptrs: &mut PtrAlloc, probes: &[BoxProbe], ambient: &[AmbientLi
         total = Some(shader.sum(total, light));
     }
     let mut total = total.expect("a box shows its own probe");
-    for light in ambient {
-        let gain = shader.surface_gain(light, world_origin, toward);
-        total = shader.vector("MULTIPLY", &[total.into(), gain.into()]);
+    if !ambient.is_empty() {
+        // The user can also scale the ship.
+        let ray = shader.vector("NORMALIZE", &[direction.into()]);
+        for light in ambient {
+            let gain = shader.surface_gain(light, origin, ray);
+            total = shader.vector("MULTIPLY", &[total.into(), gain.into()]);
+        }
     }
     let emission = shader.0.add("ShaderNodeEmission");
     let color = shader.0.input(emission, "Color");
@@ -343,20 +367,21 @@ pub fn probe_tree(ptrs: &mut PtrAlloc, probes: &[BoxProbe], ambient: &[AmbientLi
     tree
 }
 
-/// The colour of the light that the fog gets from `probes` (in the engine's order), times the gain
-/// of each light in `ambient`. `None` with no probe.
-pub(crate) fn fog_ambient(builder: Builder, probes: &[FogProbe], ambient: &[AmbientLight]) -> Option<SocketRef> {
-    if probes.is_empty() {
-        return None;
-    }
+/// The colour of the light that the fog gets from the probes, times the gain of each Ambient light.
+/// `None` with no probe.
+pub(crate) fn fog_ambient(builder: Builder, FogLight { place, probes, ambient }: FogLight) -> Option<SocketRef> {
     let mut shader = Shader(builder);
     let geometry = shader.0.add("ShaderNodeNewGeometry");
     let [incoming, position] = ["Incoming", "Position"].map(|name| shader.0.output(geometry, name));
+    let position = shader.to_object("POINT", position);
+    let position = shader.rows("POINT", position, &place);
     let view = shader.scale(incoming, -1.0);
+    let view = shader.to_object("VECTOR", view);
+    let view = shader.rows("VECTOR", view, &place);
     let view = shader.vector("NORMALIZE", &[view.into()]);
     let (mut weights, mut total) = (None, None);
     for probe in probes {
-        let cube = shader.affine(position, probe.to_box.map(|[x, y, z, _]| [x, y, z]), Some(probe.to_box.map(|row| row[3])));
+        let cube = shader.rows("POINT", position, &probe.to_box);
         let attenuation = shader.attenuation(cube, FOG_PROBE_FALLOFF_MAX);
         let (weight, sum) = shader.blend(weights, attenuation);
         weights = Some(sum);

@@ -45,8 +45,9 @@ from .constants import (
     PROP_SUBMATERIAL_JSON,
     PROP_TRANSLATED_WEAR,
 )
+from .container_scope import own_objects
 from .material_handoff import copy_for_addon
-from .paint_table import meshes_of_others, own_objects
+from .paint_table import meshes_of_others
 from .receiver_groups import ReceiverOwners, remove_unused_receiver_groups, value_nodes
 
 ENGINE, SHARED = "engine", "shared"

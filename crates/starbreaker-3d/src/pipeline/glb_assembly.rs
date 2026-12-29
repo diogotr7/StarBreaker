@@ -171,7 +171,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     let hull = painter.wear(
         equipped.as_ref().map(|(item, tag)| (tag.as_str(), item.as_str())),
         &mut resolved.children,
-    );
+    )?;
     if let (Some((item, tag)), None) = (&equipped, &hull.entry) {
         log::warn!("  paint '{item}': tag '{tag}' not found in SubGeometry or materialVariants");
     }
@@ -180,9 +180,10 @@ pub fn assemble_glb_with_loadout_with_progress(
     if let (Some(mtl), Some(entry)) = (root_mtl.as_mut(), hull.entry) {
         mtl.paint_override = Some(entry);
     }
-    // The paint's material set serves the mesh's slots the engine's way too.
+    // The equipped paint covers the mesh's slots as each paint of the list does. The mesh
+    // keeps its slots: another paint on this scene needs them (WOR-4309).
     if let Some(mtl) = root_mtl.as_mut() {
-        crate::material_slots::resolve_material_slots(&mut root_mesh, mtl, || {
+        crate::material_slots::cover_slots(mtl, &root_mesh, painter.materials.as_ref(), || {
             crate::material_slots::load_default_material(p4k)
         })?;
     }
@@ -231,7 +232,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
             } else {
-                match export_entity_from_paths(p4k, gear_path, "", "", &child_opts) {
+                match export_entity_from_paths(p4k, gear_path, "", &Default::default(), &child_opts) {
                     Ok((
                         gear_mesh,
                         gear_mtl,
@@ -523,8 +524,8 @@ pub fn assemble_glb_with_loadout_with_progress(
             equipped: equipped.as_ref().map(|(_, tag)| tag.as_str()),
             hull_file_is_paint,
         };
-        let mut paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names);
-        super::ship_paints::cover_mesh_slots(&mut paint_variants, &root_mesh, &child_payloads, p4k)?;
+        let mut paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names)?;
+        super::ship_paints::cover_mesh_slots(&mut paint_variants, &root_mesh, painter.materials.as_ref(), &child_payloads, p4k)?;
         log::info!("[timing] paint list: {:.2}s", phase_start.elapsed().as_secs_f32());
         let decomposed_progress =
             progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));

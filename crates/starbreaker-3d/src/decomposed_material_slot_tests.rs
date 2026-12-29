@@ -12,6 +12,7 @@ fn mtl(names: &[&str], sub_materials: bool) -> MtlFile {
     MtlFile {
         materials: names.iter().map(|name| submaterial(name)).collect(),
         source_path: Some("Data/Materials/Test/override.mtl".into()),
+        merged: None,
         paint_override: None,
         material_set: crate::mtl::MaterialSetAuthoredData { sub_materials, ..Default::default() },
     }

@@ -71,7 +71,7 @@ pub(super) fn collect_prewarm_requests(
         // Prewarm has no caller-kept indices. The writer loads any additional
         // requests on demand, including requests for caller-kept hidden slots.
         let final_slots: Vec<_> = match source {
-            Some(source) => canonical_source_slots(source, &[]).map(|(_, slot)| slot).collect(),
+            Some(source) => canonical_source_slots(source, materials, &[]).map(|(_, slot)| slot).collect(),
             None => materials.materials.iter().collect(),
         };
         let inputs: Vec<_> = final_slots

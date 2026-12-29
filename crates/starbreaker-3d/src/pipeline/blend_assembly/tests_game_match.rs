@@ -114,7 +114,7 @@ fn the_file_has_a_table_of_the_materials_that_no_object_uses() {
     assert_eq!((places.as_array().unwrap().len(), &places[0][0]), (1, &json!(0)), "one interior: {places}");
     assert_eq!(places[0][1].as_array().unwrap().len(), 12);
     assert_eq!(table, json!({
-        "schema": 2, "environment_probes": [["0:id of front", 0], ["0:id of back", 1], ["0:id of far", 2]], "fog_volumes": [["0:id of mist", 3]],
+        "schema": 2, "moves_with_ship": true, "environment_probes": [["0:id of front", 0], ["0:id of back", 1], ["0:id of far", 2]], "fog_volumes": [["0:id of mist", 3]],
     }));
     let wanted = ["SB Env Probe Fill front", "SB Env Probe Fill back", "SB Env Probe Fill far", "SB Fog Volume mist.001"];
     assert_eq!(registry(&bytes), (0..).zip(wanted).map(|(number, name): (usize, _)| (number.to_string(), name.to_string())).collect::<Vec<_>>());
@@ -129,8 +129,9 @@ fn the_file_has_a_table_of_the_materials_that_no_object_uses() {
     for (material, probes, lights) in [("front", 2, 1), ("back", 2, 1), ("far", 1, 0)] {
         let types = node_types(&bytes, &format!("SB Env Probe Fill {material}"));
         assert_eq!((count(&types, "ShaderNodeTexEnvironment"), count(&types, "ShaderNodeMapping")), (2 * probes, 2 * (probes - 1)), "{material}");
-        // Two for the ray, twelve for a probe and one to add it to the probes before it, eight for a light.
-        assert_eq!(count(&types, "ShaderNodeVectorMath"), 2 + 12 * probes + (probes - 1) + 8 * lights, "{material}");
+        // Two for the ray, twelve for a probe and one to add it to the probes before it, eight for a light
+        // and one for the ray of all lights.
+        assert_eq!(count(&types, "ShaderNodeVectorMath"), 2 + 12 * probes + (probes - 1) + 8 * lights + lights.min(1), "{material}");
     }
     assert_eq!(count(&node_types(&bytes, "SB Fog Volume mist.001"), "ShaderNodeTexEnvironment"), 1);
     assert_eq!(count(&node_types(&bytes, "SB Fog Volume mist"), "ShaderNodeTexEnvironment"), 0);

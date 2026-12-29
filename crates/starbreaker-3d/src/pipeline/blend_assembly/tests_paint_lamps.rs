@@ -56,14 +56,14 @@ fn a_paint_with_other_colours_changes_no_blocker() {
     assert!(blockers(&blend, "near").is_some());
 }
 
-/// The decal on the hull is the nearest mesh, and it goes away with the faces: no paint has a blocker.
+/// The decal on the hull goes away with the faces, and the rays go through it: only the hull is a blocker.
 #[test]
-fn the_rays_of_a_paint_meet_its_own_decals() {
-    for (hull, red) in [(record("hull", 1), not_drawn()), (not_drawn(), named("seat:red hull"))] {
+fn a_decal_changes_no_blocker_of_a_paint() {
+    for (hull, red, places) in [(record("hull", 1), not_drawn(), [0, -1]), (not_drawn(), named("seat:red hull"), [-1, 0])] {
         let bytes = lit(hull, red, vec![projector(16, json!(1.0))]);
         let blend = BlendFile::parse(&bytes).unwrap();
         let properties = Properties { blend: &blend };
-        assert_eq!((has_every_paint(&properties), properties.numbers("near", PLACES), collections(&blend)), (true, None, 0));
+        assert_eq!((has_every_paint(&properties), properties.numbers("near", PLACES), collections(&blend)), (true, Some(places.to_vec()), 1));
     }
 }
 

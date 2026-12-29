@@ -65,12 +65,13 @@ fn a_lamp_on_its_fixture_leaves_the_fixture_out_of_its_shadows() {
     }));
 }
 
-/// The rays see the decal mesh, which throws no shadow, before the hull. The add-on finds no blocker then too.
+/// The decal mesh is nearer than the hull and throws no shadow: the rays go through it.
 #[test]
-fn a_decal_mesh_can_be_the_nearest_one() {
+fn a_decal_mesh_does_not_hide_the_blocker_behind_it() {
     let bytes = lit(vec![(lamp("near", 0.01), false)], record("hull", 1), vec![projector(16, json!(1.0))]);
     assert_eq!((passes(&bytes)["projected_decals"].clone(), passes(&bytes)["area_lights"].clone()), (json!(1), json!(1)));
-    assert_eq!(blockers(&BlendFile::parse(&bytes).unwrap(), "near"), None);
+    let hull = ("SB Shadow Exclusions near".to_string(), vec![("Hull".to_string(), 1)]);
+    assert_eq!(blockers(&BlendFile::parse(&bytes).unwrap(), "near"), Some(hull));
 }
 
 #[test]

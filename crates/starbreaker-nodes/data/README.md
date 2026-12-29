@@ -1,6 +1,6 @@
 # Node data of Blender 5.1
 
-`src/data.rs` reads these files. **Never edit them by hand.**
+`src/data.rs` reads these files. **Never edit them by hand** (one field excepted, below).
 
 - `fixed_groups.json`: each node group that does not depend on a material (`SB To Principled <type>`,
   `SB Projected Decal`, `SB_MissingData` and so on), with its nodes, settings, sockets and links.
@@ -21,6 +21,9 @@ To record the files again, use a worktree of the tag. The script writes into the
     <blender 5.1> -b --factory-startup --python-exit-code 1 --python blender_addon/scripts/dump_node_data.py -- <out folder>
 
 To change a group, change the code in that worktree and record again.
+
+One field is edited by hand: `emitter_version` in `node_catalogue.json`. Give it a new number when the Rust code makes
+other nodes for the same graph, and keep that number when you record again. It is 6 since WOR-4109.
 
 ## Where the numbers come from
 

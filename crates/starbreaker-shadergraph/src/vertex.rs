@@ -19,7 +19,9 @@
 //! the value, not from its numbers: the clip-space `w` that the shader writes
 //! again (the depth of the point), a product of uniforms and constants, and
 //! such a product times one mesh value. Explicit material matrix cells also
-//! permit a structural affine UV/UV2 proof (vertex_affine.rs).
+//! permit a structural affine UV/UV2 proof (vertex_affine.rs). A value that
+//! is only a function of the view angle, with the material's own values, keeps
+//! that function (vertex_facing.rs).
 //! [`bind`] puts the results of all vertex shaders that link to one pixel
 //! shader together, and gives no binding if they do not agree.
 //!
@@ -113,6 +115,9 @@ use std::collections::BTreeMap;
 
 #[path = "vertex_affine.rs"]
 mod affine;
+#[path = "vertex_facing.rs"]
+mod facing;
+pub use facing::FacingExpr;
 
 use rspirv::spirv::{BuiltIn, StorageClass};
 
@@ -167,6 +172,11 @@ pub enum Component {
     /// texture matrix cells that the material moves with time
     /// ([`AffineCells`]). Only a re-probe that names such cells gives it.
     UvAffineCells(AffineCells),
+    /// A function of the view angle alone (vertex_facing.rs): the alpha
+    /// cut-off that Illum and Vegetation raise with `OpacityViewFalloff` on a
+    /// surface seen from the side (WOR-4065). Only a re-probe gives one that
+    /// reads a uniform: it needs the material's values.
+    Facing(FacingExpr),
     /// A value that the vertex shader reads from these textures (variable
     /// names, sorted) for each vertex, in the last probe
     /// ([`Probed::with_vertex_textures`]): HardSurface `%TERRAIN_BLENDING`,
@@ -924,8 +934,15 @@ pub(crate) fn layout(
                 Some(Component::Constant(_)) if reads_uniform && scaled.is_some() => None,
                 other => other,
             };
+            // A function of the view angle can be the same on all probes and
+            // still change past the angle of each of them (a step).
+            let facing = match named {
+                None | Some(Component::Constant(_)) if scaled.is_none() => facing::facing(graph, root, streams, &probes, uniform),
+                _ => None,
+            };
+            let named = named.filter(|_| facing.is_none());
             // Only a name from the probe values assumes the probe's uniforms.
-            assumed.push(if named.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
+            assumed.push(if named.is_some() || facing.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
             // An exact affine proof takes precedence over tolerant numeric
             // names: a small authored scale must not become identity UV.
             let affine = affine::uv_affine(graph, root, streams, uniform, cell).and_then(|a| {
@@ -935,7 +952,7 @@ pub(crate) fn layout(
                     && c[..4].iter().all(|v| *v == 0.0 || *v == 1.0);
                 (!identity).then_some(Component::UvAffine(c))
             });
-            components.push(affine.or(named).or(scaled).unwrap_or_else(|| {
+            components.push(affine.or(named).or(scaled).or(facing.map(Component::Facing)).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
                     .map(|leaf| stream_of(streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
@@ -1056,7 +1073,9 @@ pub const NO_VERTEX_SHADER: &str = "no vertex shader of a static mesh links to t
 /// an instance value in one shader and not in another has two sources, and
 /// the majority does not decide (WOR-640 review). Two products of uniforms
 /// are equal only if they have the same factor and leaves. The result is that
-/// of the layout that the most vertex shaders have.
+/// of the layout that the most vertex shaders have. A function of the view
+/// angle ([`Component::Facing`]) is a derived value here, and stays a
+/// function only if all vertex shaders have the same one.
 pub fn bind(
     pixel: &Module,
     layouts: &[&VertexLayout],
@@ -1081,10 +1100,13 @@ pub fn bind(
     }
     // `Uniforms` and `ScaledMesh` are not in the exception: a product agrees
     // only with itself.
-    let same = |a: &Component, b: &Component| match (a, b) {
-        (Component::Derived(a), Component::Derived(b)) => {
-            instance_value(a, vertex_instance) == instance_value(b, vertex_instance)
-        }
+    let derived = |c: &Component| match c {
+        Component::Derived(from) => Some(instance_value(from, vertex_instance)),
+        Component::Facing(_) => Some(None),
+        _ => None,
+    };
+    let same = |a: &Component, b: &Component| match (derived(a), derived(b)) {
+        (Some(a), Some(b)) => a == b,
         _ => a == b,
     };
     let leaves: Vec<String> =
@@ -1108,14 +1130,16 @@ pub fn bind(
             best = i;
         }
     }
-    let mut scalars = groups[best].0.iter();
-    let mut binding = BTreeMap::new();
-    for (_, name, count) in &inputs {
-        for (i, component) in scalars.by_ref().take(*count).enumerate() {
-            binding.insert(input_leaf(name, *count, i), (*component).clone());
+    let agreed = |i: usize, component: &Component| {
+        let Component::Facing(expr) = component else { return component.clone() };
+        let other = groups.iter().map(|(g, _)| g[i]).find(|c| !matches!(c, Component::Facing(e) if e.agrees(expr)));
+        match other {
+            None => component.clone(),
+            Some(Component::Derived(from)) => Component::Derived(from.clone()),
+            Some(other) => Component::Derived(vec![format!("{other:?}")]),
         }
-    }
-    Ok(binding)
+    };
+    Ok(leaves.into_iter().zip(&groups[best].0).enumerate().map(|(i, (leaf, c))| (leaf, agreed(i, c))).collect())
 }
 
 #[cfg(test)]

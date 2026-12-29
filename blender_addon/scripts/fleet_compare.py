@@ -286,7 +286,8 @@ class Ship:
         times, strict = said["TIMES"], said.get("STRICT")
         states = ["own", *paints, "back"] if paints else ["own"]
         states += ["old_glow"] if strict and strict["old_glow"] else []
-        read = self.blender(f"read-{label}", {"do": "read", "files": {str(out / f"{s}.blend"): str(out / f"{s}.json") for s in states}})
+        # One Blender for each state, one after the other: the memory of a state goes back to the PC before the next one.
+        read = round(sum(self.blender(f"read-{label}-{s}", {"do": "read", "files": {str(out / f"{s}.blend"): str(out / f"{s}.json")}}) for s in states), 1)
         start, found = time.time(), {}
         for state in states:
             name = label if state == "own" else f"{label}-{state}"
