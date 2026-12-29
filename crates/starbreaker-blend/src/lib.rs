@@ -721,10 +721,11 @@ pub const CYCLES_RENDER_SETTINGS: [(&str, i32); 9] = [
     // on the CPU.
     ("denoiser", 4),
     ("denoising_use_gpu", 1),
-    // The viewport uses OpenImageDenoise too, on the GPU by Blender's default
-    // (`preview_denoising_use_gpu`). It was OptiX because of a viewport crash
-    // in June 2026; Blender 5.3.1 did not crash on large scenes (WOR-3449).
-    ("preview_denoiser", 4),
+    // The viewport uses OptiX. OpenImageDenoise takes its GPU memory outside of
+    // Cycles, so when a large ship fills the card it fails with "Invalid argument"
+    // and the viewport stays a thin strip. For OptiX, Cycles makes room: it moves
+    // textures to main memory (WOR-4547).
+    ("preview_denoiser", 2),
 ];
 
 /// The properties that hold `values`, the render settings of Cycles by name: one address of
