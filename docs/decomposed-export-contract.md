@@ -845,10 +845,11 @@ lamps as they are in that mode (the add-on sets the same state after a mode chan
   `starbreaker_realistic_changed`.
 - **Blockers:** a lamp with `shadow_casting: false` has a collection `SB Shadow Exclusions <lamp>` when a mesh is
   nearer than 2 cm to its origin, or when it belongs to a placed brush. The meshes in it throw no shadow in its light.
+  A mesh that throws no shadow in any light, such as a decal mesh, does not count as the nearest one: the mesh behind it does.
   Lamps with the same meshes share one. Cycles has room for 64 sets, so the first ones in the scene get it.
 - **The package root** has the counts in `starbreaker_area_light_report`.
 
-When such a lamp is near an object that has other modifiers, or a material that is not finished, or when
+When such a lamp is near an object that throws a shadow and has other modifiers, or a material that is not finished, or when
 the file has nothing of one of the passes that make meshes, the file has no collection and no mark, and the add-on does the pass. A change to Game
 match and back makes the collections again. The blockers of the other paints are in the paint table.
 
