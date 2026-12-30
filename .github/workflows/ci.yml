@@ -21,6 +21,7 @@ on:
       - "app/**"
       - "blender_addon/**"
       - ".github/workflows/ci.yml"
+      - ".gitattributes"
       - "scripts/check_ui_hardcoding.sh"
       - "scripts/lib/**"
   # Triggers for both same-repo and fork PRs targeting main. Fork PRs run
@@ -37,6 +38,7 @@ on:
       - "app/**"
       - "blender_addon/**"
       - ".github/workflows/ci.yml"
+      - ".gitattributes"
       - "scripts/check_ui_hardcoding.sh"
       - "scripts/lib/**"
   workflow_dispatch:
