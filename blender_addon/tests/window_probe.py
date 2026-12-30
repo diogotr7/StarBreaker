@@ -49,7 +49,7 @@ def require_no_gpu() -> None:
 def blender_program() -> str:
     program = os.environ.get("BLENDER_BIN") or shutil.which("blender") or "/snap/bin/blender"
     # The snap command is setuid, which does not work in the box: take the program in the snap.
-    return "/snap/blender/current/blender" if Path(program).resolve().name == "snap" else program
+    return "/snap/blender/current/blender" if Path(program).parent == Path("/snap/bin") else program
 
 
 @contextmanager

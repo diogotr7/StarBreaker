@@ -58,6 +58,13 @@ class GuardTest(unittest.TestCase):
         self.assertEqual([f.name for f in windowed if "window_probe.require_no_gpu()" not in f.read_text()], [])
 
 
+class ProgramTest(unittest.TestCase):
+    def test_a_snap_command_gives_the_program_in_the_snap(self):
+        for given, taken in (("/snap/bin/blender", "/snap/blender/current/blender"), ("/opt/blender/blender", "/opt/blender/blender")):
+            with mock.patch.dict(os.environ, BLENDER_BIN=given):
+                self.assertEqual(window_probe.blender_program(), taken)
+
+
 @unittest.skipUnless(can_run(), "needs bwrap and Xvfb")
 class LauncherTest(unittest.TestCase):
     def setUp(self):
