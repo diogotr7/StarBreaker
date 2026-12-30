@@ -7,7 +7,8 @@ What comes after the first ``--`` goes to Blender (``BLENDER_BIN``, else the one
 
 A window in Xvfb draws on the real GPU, the one of the user's desktop: two such probes at once ended the desktop (WOR-4563).
 Here Blender runs in ``bwrap`` with a ``/dev`` that holds no graphics card, so Vulkan, OpenGL, CUDA and OptiX cannot reach one,
-whatever a probe or a saved view asks for. Mesa's llvmpipe draws on the CPU: pictures are right, times are not those of a GPU.
+whatever a probe or a saved view asks for. Mesa's llvmpipe draws on the CPU: times are not those of a GPU,
+and the floor grid and axis lines of a slanted 3D view come out as blocks (hide them: ``overlay.show_floor``, ``show_axis_x``, ``show_axis_y``).
 A Cycles render also runs on the CPU. When Blender ends, or on a timeout, everything that it started ends too.
 
 ``require_no_gpu()``, called by each window probe inside Blender, stops a run that was not started this way. No bpy.

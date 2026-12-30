@@ -11,6 +11,7 @@ prints for a timer is in the output of Blender: look for ``Error:`` there too.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import bpy
@@ -67,7 +68,16 @@ def steps():
     yield "no list"
 
 
+def tab_is_open() -> bool:
+    """The add-on opens its tab in a timer, after the first draw of the sidebar: how soon depends on the speed of the draw."""
+    areas = bpy.context.window_manager.windows[0].screen.areas
+    return any(region.active_panel_category == "StarBreaker"
+               for area in areas if area.type == "VIEW_3D" for region in area.regions if region.type == "UI")
+
+
 def run() -> float | None:
+    if not tab_is_open() and time.monotonic() < tab_deadline:
+        return 0.5
     try:
         state = next(running)
     except StopIteration:
@@ -87,4 +97,5 @@ window = bpy.context.window_manager.windows[0]
 for value in ("PRESS", "RELEASE"):
     window.event_simulate("ESC", value)  # the splash
 running = steps()
+tab_deadline = time.monotonic() + 60  # then the check of "load" fails
 bpy.app.timers.register(run, first_interval=4.0, persistent=True)  # after the timers of the load

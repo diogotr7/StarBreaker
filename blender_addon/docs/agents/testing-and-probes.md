@@ -51,6 +51,8 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   both. Without it a window in Xvfb draws on the real GPU, the one of the user's desktop: two Marauders at once ended with
   `VK_ERROR_DEVICE_LOST` in both, a thread that hangs in the driver, and a dead desktop (WOR-4563, WOR-4565).
   A new window probe calls `window_probe.require_no_gpu()` first; `test_window_probe.py` checks that.
+  llvmpipe draws the floor grid and axis lines of a slanted 3D view as blocks: hide them for a picture. The rest is right.
+  It is slow: wait for a state (`panel_draw_screens.tab_is_open`), not for a number of seconds.
 - Xvfb is not on PATH here: the launcher takes the one at `~/.cache/xvfb` (`apt-get download xvfb && dpkg-deb -x`, no root).
 - The saved window layout of an exported `scene.blend` has every 3D view in Solid, so opening one starts no Cycles viewport (WOR-4565).
 - UI screenshots: open a saved `.blend` (no splash). `Region.active_panel_category` can be set
