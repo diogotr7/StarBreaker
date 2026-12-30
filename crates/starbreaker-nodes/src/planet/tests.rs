@@ -98,8 +98,15 @@ impl Reader<'_> {
 
 fn body() -> (Library, NodeTree) {
     let mut library = Library::default();
-    let surface = PlanetSurface { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"], reflectance: [0.03, 0.04, 0.05] };
-    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &surface);
+    let ground = Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] };
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05] });
+    (library, tree)
+}
+
+fn gas_giant() -> (Library, NodeTree) {
+    let mut library = Library::default();
+    let ground = Ground::Gas { clouds: "//clouds.exr", tint: "//tint.exr" };
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05] });
     (library, tree)
 }
 
@@ -183,9 +190,32 @@ fn the_edges_of_the_table_are_held() {
 
 #[test]
 fn the_images_have_linear_values() {
-    let (library, _) = body();
-    let images: Vec<_> = library.images().map(|image| (&*image.path, image.color_space)).collect();
-    assert_eq!(images, [("//c.exr", "Non-Color"), ("//m0.exr", LINEAR), ("//m1.exr", LINEAR)]);
+    let images = |library: Library| library.images().map(|image| (image.path.to_string(), image.color_space)).collect::<Vec<_>>();
+    let wanted = |images: &[(&str, &'static str)]| images.iter().map(|(path, space)| (path.to_string(), *space)).collect::<Vec<_>>();
+    assert_eq!(images(body().0), wanted(&[("//c.exr", "Non-Color"), ("//m0.exr", LINEAR), ("//m1.exr", LINEAR)]));
+    assert_eq!(images(gas_giant().0), wanted(&[("//clouds.exr", "Non-Color"), ("//tint.exr", LINEAR)]));
+}
+
+#[test]
+fn a_gas_giant_has_the_tint_at_the_green_of_its_clouds() {
+    // The first row has the columns 0 to 3 in red. The rows below it do not count.
+    let tint = Picture { size: [4, 2], texels: (0..8).map(|i| [f64::from(i % 4), 0.5, f64::from(i / 4)]).collect() };
+    let (_, tree) = gas_giant();
+    let color = |green: f64, point: [f64; 3]| {
+        // The west half of the map has the value, the east half has 0.
+        let clouds = Picture { size: [4, 1], texels: vec![[0.9, green, 0.7], [0.9, green, 0.7], [0.0; 3], [0.0; 3]] };
+        let pictures = [("Cloud Map", &clouds), ("Tint Gradient", &tint)];
+        let reader = Reader { tree: &tree, point, pictures: &pictures };
+        let lighting = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeGroup").unwrap();
+        let albedo = tree.node_ref(lighting).inputs().position(|socket| socket.name == "Albedo").unwrap();
+        reader.output(tree.source((lighting, albedo)).unwrap())
+    };
+    let west = [0.0, 1.0, 0.0];
+    // Column 1.5 and column 0.5 of the texel centres; both ends are held.
+    for (green, red) in [(0.5, 1.5), (0.25, 0.5), (0.0, 0.0), (1.0, 3.0)] {
+        assert_near(color(green, west), [red, 0.5, 0.0]);
+    }
+    assert_near(color(1.0, [0.0, -1.0, 0.0]), [0.0, 0.5, 0.0]);
 }
 
 #[test]

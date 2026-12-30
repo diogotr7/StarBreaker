@@ -88,6 +88,9 @@ def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
     surface = planet["surface"]
     u = 0.5 + np.arctan2(-up[:, 1], -up[:, 0]) / (2 * np.pi)
     v = 0.5 - np.arcsin(np.clip(up[:, 2], -1, 1)) / np.pi
+    if "cloud_map" in surface:
+        clouds = _sample(_file(root, surface["cloud_map"]["image"]), u, v, wrap=True)
+        return _sample(_file(root, surface["tint_gradient"]["image"]), clouds[:, 1], np.zeros(len(up)), wrap=False)
     climate = _sample(_file(root, surface["climate_map"]["image"]), u, v, wrap=True)
     return sum(_sample(_file(root, path), climate[:, 0], climate[:, 1], wrap=False) for path in surface["near_colors"]) / 2
 

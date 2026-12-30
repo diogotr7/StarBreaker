@@ -1,8 +1,9 @@
 //! The images that the surface of a body reads, as linear float EXR files.
 //!
-//! [`climate_exr`] keeps the two channels of the climate map with no rounding to 8 bits.
-//! [`table_exr`] makes the colours of one table level linear: the game does that before it filters
-//! a texture, and Cycles filters an 8-bit sRGB image first (WOR-4650).
+//! [`values_exr`] keeps the two channels of a global map with no rounding to 8 bits.
+//! [`table_exr`] and [`tint_exr`] make the colours of a table level and of the tint gradient of a
+//! gas giant linear: the game does that before it filters a texture, and Cycles filters an 8-bit
+//! sRGB image first (WOR-4650).
 
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
@@ -13,30 +14,46 @@ use crate::decomposed::rgb_to_exr;
 use crate::pipeline::P4kSiblingReader;
 use crate::pipeline::palette::srgb_to_linear;
 
-/// The climate map at the P4k path `path`: red and green are its two values, blue is 0.
-pub(super) fn climate_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
+/// The global map at the P4k path `path`, a climate map or a cloud map: red and green are its two
+/// values, blue is 0.
+pub(super) fn values_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
+    let image = read_dds(p4k, path)?;
+    if image.is_srgb() {
+        return Err(planet_error(path, "the map is a colour image; its values must be linear"));
+    }
+    let values = image.decode_bc5_to_float_rg(0).map_err(|error| planet_error(path, error))?
+        .ok_or_else(|| planet_error(path, "the map is not BC5 with two unsigned channels"))?;
+    let rgb: Vec<f32> = values.as_chunks::<2>().0.iter().flat_map(|[x, y]| [*x, *y, 0.0]).collect();
+    let (width, height) = image.dimensions(0);
+    exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
+}
+
+/// The tint gradient at the P4k path `path` as linear RGB, with all its rows.
+pub(super) fn tint_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
+    let image = read_dds(p4k, path)?;
+    let texels = image.decode_rgba(0).map_err(|error| planet_error(path, error))?;
+    let (width, height) = image.dimensions(0);
+    exr(width, height, &colors(texels.as_chunks::<4>().0, image.is_srgb()))
+        .ok_or_else(|| planet_error(path, "the tint gradient could not be written as EXR"))
+}
+
+fn read_dds(p4k: &MappedP4k, path: &str) -> Result<DdsFile, Error> {
     let entry = p4k.entry_case_insensitive(path).ok_or_else(|| planet_error(path, "not in the game data"))?;
     let bytes = p4k.read(entry).map_err(|error| planet_error(path, error))?;
     let siblings = P4kSiblingReader { p4k, base_path: path.to_owned() };
-    let image = DdsFile::from_split(&bytes, &siblings).map_err(|error| planet_error(path, error))?;
-    if image.is_srgb() {
-        return Err(planet_error(path, "the climate map is a colour image; its values must be linear"));
-    }
-    let values = image.decode_bc5_to_float_rg(0).map_err(|error| planet_error(path, error))?
-        .ok_or_else(|| planet_error(path, "the climate map is not BC5 with two unsigned channels"))?;
-    let rgb: Vec<f32> = values.as_chunks::<2>().0.iter().flat_map(|[x, y]| [*x, *y, 0.0]).collect();
-    let (width, height) = image.dimensions(0);
-    exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the climate map could not be written as EXR"))
+    DdsFile::from_split(&bytes, &siblings).map_err(|error| planet_error(path, error))
 }
 
 /// The colours of `level` as linear RGB, row by row as in the game. The gloss is not in the image:
 /// the far pass does not read it.
 pub(super) fn table_exr(level: &ColorMip) -> Option<Vec<u8>> {
-    exr(level.size as u32, level.size as u32, &linear_colors(level))
+    exr(level.size as u32, level.size as u32, &colors(&level.texels, true))
 }
 
-fn linear_colors(level: &ColorMip) -> Vec<f32> {
-    level.texels.iter().flat_map(|[red, green, blue, _]| [red, green, blue].map(|byte| srgb_to_linear(f32::from(*byte) / 255.0))).collect()
+/// The linear RGB of 8-bit texels.
+fn colors(texels: &[[u8; 4]], srgb: bool) -> Vec<f32> {
+    let linear = |byte: u8| if srgb { srgb_to_linear(f32::from(byte) / 255.0) } else { f32::from(byte) / 255.0 };
+    texels.iter().flat_map(|[red, green, blue, _]| [*red, *green, *blue].map(linear)).collect()
 }
 
 fn exr(width: u32, height: u32, rgb: &[f32]) -> Option<Vec<u8>> {
@@ -66,10 +83,11 @@ mod tests {
         let level = ColorMip { size: 2, texels: vec![[0, 10, 255, 9], [128, 0, 0, 9], [0, 188, 0, 9], [255, 255, 255, 0]] };
         // sRGB to linear by hand: 10 is on the straight part (10 / 255 / 12.92).
         let wanted = [0.0, 0.003_035_27, 1.0, 0.215_860_5, 0.0, 0.0, 0.0, 0.502_886_5, 0.0, 1.0, 1.0, 1.0];
-        assert!(linear_colors(&level).iter().zip(wanted).all(|(got, wanted): (&f32, f32)| (got - wanted).abs() < 1e-6));
+        assert!(colors(&level.texels, true).iter().zip(wanted).all(|(got, wanted): (&f32, f32)| (got - wanted).abs() < 1e-6));
 
         // The file has the same rows from its top, not rounded.
         let image = read(table_exr(&level).unwrap());
-        assert_eq!(image, linear_colors(&level));
+        assert_eq!(image, colors(&level.texels, true));
+        assert_eq!(colors(&[[0, 51, 255, 9]], false), [0.0, 0.2, 1.0], "an image that is linear stays as it is");
     }
 }

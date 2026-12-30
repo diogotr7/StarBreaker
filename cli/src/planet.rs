@@ -2,7 +2,7 @@
 //!
 //! `planet list` prints the star systems as a tree: the star, its planets, their moons. `planet info <body>`
 //! prints what the reader (`starbreaker_3d::planet`) keeps of one body as JSON.
-//! `planet export <body>` writes a Blender package of one rock body.
+//! `planet export <body>` writes a Blender package of one body.
 
 use std::path::PathBuf;
 
@@ -30,7 +30,7 @@ pub enum PlanetCommand {
         #[arg(long, env = "SC_DATA_P4K")]
         p4k: Option<PathBuf>,
     },
-    /// Write a Blender package of one rock body: its surface from space, its sun and its sky
+    /// Write a Blender package of one body: its surface from space, its sun and its sky
     Export {
         /// Body id from `planet list`, such as stanton2b (case-insensitive)
         body: String,

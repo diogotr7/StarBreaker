@@ -359,11 +359,21 @@ fn the_list_is_sorted_and_keeps_a_broken_body_as_an_error() {
 }
 
 #[test]
-fn an_export_reads_two_levels_and_refuses_a_gas_giant() {
+fn an_export_reads_the_climate_of_a_rock_body_and_the_clouds_of_a_gas_giant() {
+    use export::GroundSources::{self, Gas, Rock};
     let mut json = body_json();
     let planet = read(&json).unwrap();
-    assert_eq!(export::rock_colors(&planet).unwrap().map(|level| level.size), [2, 1]);
+    let Rock { climate, levels } = GroundSources::of(&planet).unwrap() else { panic!("not a rock body") };
+    assert_eq!((climate, levels.map(|level| level.size)), (planet.surface.climate_map.as_str(), [2, 1]));
+
     json["data"]["General"]["tSphere"]["bGasGiant"] = true.into();
-    let error = export::rock_colors(&read(&json).unwrap()).unwrap_err().to_string();
-    assert!(error.contains(r"Data\System\Test\moon1.socpak") && error.contains("gas giant"), "{error}");
+    let refused = |json: &Value| GroundSources::of(&read(json).unwrap()).unwrap_err().to_string();
+    let error = refused(&json);
+    assert!(error.contains(r"Data\System\Test\moon1.socpak") && error.contains("volCloudParams"), "{error}");
+    json["data"]["volCloudParams"]["General"]["Enabled"] = true.into();
+    json["data"]["volCloudParams"]["Textures"]["GlobalPropertyMap"] = "textures/moon/clouds.tif".into();
+    assert!(refused(&json).contains("TintGradientMap"));
+    json["data"]["volCloudParams"]["Textures"]["TintGradientMap"] = "textures/moon/tint.tif".into();
+    let planet = read(&json).unwrap();
+    assert_eq!(GroundSources::of(&planet).unwrap(), Gas { clouds: r"Data\Textures\Moon\clouds.dds", tint: r"Data\Textures\Moon\tint.dds" });
 }

@@ -76,9 +76,21 @@ fn a_package_has_its_files_and_finds_its_images() {
 }
 
 #[test]
-fn a_gas_giant_is_refused() {
+fn each_gas_giant_has_its_clouds_and_its_tint() {
     let Some((p4k, dcb)) = game_data() else { return };
     let db = Database::from_bytes(&dcb).unwrap();
-    let error = export_planet(&p4k, &db, &find_planet(&p4k, "stanton2").unwrap()).err().unwrap();
-    assert!(error.to_string().contains("gas giant"), "{error}");
+    let giants: Vec<_> = all_planets(&p4k).into_iter().map(|entry| entry.planet.unwrap()).filter(|planet| planet.gas_giant).collect();
+    assert!(!giants.is_empty());
+    for planet in giants {
+        let export = export_planet(&p4k, &db, &planet).unwrap();
+        let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+        let scene: serde_json::Value = serde_json::from_slice(file(&format!("Packages/{}/scene.json", planet.id))).unwrap();
+        let surface = &scene["planet"]["surface"];
+        assert!(surface.get("climate_map").is_none() && surface.get("near_colors").is_none(), "{surface}");
+        for image in ["cloud_map", "tint_gradient"] {
+            assert!(!file(surface[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
+        }
+        let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
+        assert_eq!(blend.ids(b"IM").count(), 3, "{}", planet.id);
+    }
 }
