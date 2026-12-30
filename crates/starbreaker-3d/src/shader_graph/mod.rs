@@ -119,7 +119,7 @@ use record::{GraphClass, GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX
 use hair_lobes::hair_cut;
 use passes::{Pixel, Selected};
 use values::with_parameter;
-use textures::{DdsInfo, NoFormat, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, layer_slot_source, material_textures, uniform_texel, volume_atlas};
+use textures::{DdsInfo, NoFormat, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, layer_slot_source, material_textures, uniform_cube_texel, uniform_texel, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
@@ -862,9 +862,10 @@ impl Shared {
             let bytes = p4k.read(entry).map_err(|e| refused(e.to_string()))?;
             let dds = DdsFile::from_split(&bytes, &P4kSiblingReader { p4k, base_path: p4k_path.clone() })
                 .map_err(|e| refused(e.to_string()))?;
-            let cube = dds.is_cubemap();
-            // A cube map that is not one value has no 2-D image to bind.
-            let image = |why: String| if cube { NotOneValue::CubeMap } else { NotOneValue::Image(why) };
+            if dds.is_cubemap() {
+                let channels = uniform_cube_texel(&dds).map_err(|e| refused(e.to_string()))?.ok_or(NotOneValue::CubeMap)?;
+                return Ok(DefaultTexel { file: file.to_owned(), channels, size: dds.dimensions(0) });
+            }
             let pf = &dds.header.pixel_format;
             let uncompressed = { pf.four_cc } == [0; 4] && dds.dxt10_header.is_none();
             // The channels that the format has; a channel with no mask in an
@@ -883,11 +884,11 @@ impl Shared {
                     DxgiFormat::BC5Snorm => (2, true),
                     DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb | DxgiFormat::BC3Unorm
                     | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb => (4, false),
-                    other => return Err(image(format!("the format {other:?} has no constant read"))),
+                    other => return Err(NotOneValue::Image(format!("the format {other:?} has no constant read"))),
                 }
             };
             let rgba = dds.decode_rgba(0).map_err(|e| refused(e.to_string()))?;
-            let channels = uniform_texel(&rgba, channels, dds.is_srgb(), signed).map_err(image)?;
+            let channels = uniform_texel(&rgba, channels, dds.is_srgb(), signed).map_err(NotOneValue::Image)?;
             Ok(DefaultTexel { file: file.to_owned(), channels, size: dds.dimensions(0) })
         };
         let texel = read();
@@ -927,7 +928,7 @@ impl Shared {
                 Ok(texel) => EmptySlot::Default(texel),
                 Err(NotOneValue::Image(_)) => EmptySlot::Image(default.file.to_owned()),
                 Err(NotOneValue::CubeMap) => EmptySlot::Unknown(format!(
-                    "the engine default {} of ${slot} is a cube map, and the graph samples 2-D images",
+                    "the engine default {} of ${slot} is a cube map with more than one value, and the graph samples 2-D images",
                     default.file
                 )),
                 Err(NotOneValue::Refused(why)) => {

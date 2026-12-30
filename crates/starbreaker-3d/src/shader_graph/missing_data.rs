@@ -55,7 +55,7 @@ pub enum MissingCause {
     /// `view_constants` rule of the table: `g_RenderOffsetAndScale`,
     /// WOR-3875), and a
     /// texture that the engine binds from the scene at run time (the
-    /// planet's environment probe, `runtime_textures` of the table; a slot
+    /// picture behind a lens, `runtime_textures` of the table; a slot
     /// whose source is a virtual input, `$OceanNormalMap`), and a value of the
     /// world that the engine sets at run time (`runtime_values` of the
     /// table: the season of Vegetation, WOR-1130).

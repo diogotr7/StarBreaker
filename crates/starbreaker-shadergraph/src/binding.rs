@@ -739,7 +739,7 @@ pub struct Table {
     #[serde(default)]
     pub engine_textures: BTreeMap<String, String>,
     /// Texture name to why it has no file: the engine binds it at run time
-    /// from the state of the scene (the planet's environment probe). A graph
+    /// from the state of the scene (the picture behind a lens). A graph
     /// that reads one gets the shared missing-data graph (cause
     /// `runtime_value`).
     #[serde(default)]

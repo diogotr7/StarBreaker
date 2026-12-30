@@ -394,6 +394,17 @@ fn the_glass_fog_volume_is_no_fog() {
 }
 
 #[test]
+fn the_planet_probe_of_an_interior_window_is_no_planet() {
+    // GetInteriorEmissive (shader include Interior) lights the room behind the
+    // window with roomTint * (emissive + ambient), ambient = envMapCUBE *
+    // LightAmbientMultiplier. An export has no planet, so its probe adds 0
+    // (WOR-2577).
+    let all = tables().unwrap();
+    let hard = all.iter().find(|t| t.family == "HardSurface").unwrap();
+    assert_eq!(hard.view_textures["envMapCUBE"].channels, [0.0, 0.0, 0.0, 1.0]);
+}
+
+#[test]
 fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
     // GlassPBR's emissive map (renderToTextureLib): RTT_GetUVOffsetScale is
     // RenderToTextureSizeParams[0], the shader reads at uv * zw + xy. The

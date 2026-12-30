@@ -1082,7 +1082,10 @@ has no other writer. `source.translator_version` is `tidy-31` (WOR-4306: a loop 
     (`view_textures`). For `GlassPBR`, the fog volume of the scene
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is
     (0, 0, 0, 1): `VolFog_Apply` then gives the inscatter 0 and the
-    outscatter 1, the values of the shader with no fog.
+    outscatter 1, the values of the shader with no fog. For
+    `HardSurface`, the environment probe of the planet (`envMapCUBE`, read
+    only by `%INTERIOR_MAPPING`) is black: an export has no planet, so the
+    room behind the window has its own lights only (WOR-2577).
 - **Texture matrix (WOR-987).** The binding table's `texture_matrices`
   maps each material uniform prefix to its texture slot. Parsing expands
   the mapping into 16 ordinary `material_attributes` rules. The engine's
@@ -1440,9 +1443,11 @@ has no other writer. `source.translator_version` is `tidy-31` (WOR-4306: a loop 
   every other use (`Albedo`, `Specular`, `Gloss`, `Mask`, `Other`, or a name
   the engine does not know) `White`. A default that is a 2-D image, not one
   value (`EdgeWear_mask`, `thinfilm`), is bound as that engine texture. A
-  cube map (`gray_cm`) has no 2-D image to bind: the slot keeps the table's
-  `absent` value, or refuses with "the engine default … of `$…` is a cube
-  map". A default file that does not read refuses the same way. `$BlendDetail`
+  cube map with one value on all its faces and mips (`gray_cm`) is that
+  constant, because no direction changes the read (WOR-2577). Another cube map
+  has no 2-D image to bind: the slot keeps the table's `absent` value, or
+  refuses with "the engine default … of `$…` is a cube map with more than one
+  value". A default file that does not read refuses the same way. `$BlendDetail`
   (Illum, declared `TexUsage = Detail`) takes `GreyAlpha` by the same switch
   (WOR-1290, WOR-1295; it took the `$Detail` default `Grey` under WOR-1191). A declaration with no `TexUsage`
   keeps use 0, the switch's default case, and takes `White`

@@ -16,8 +16,8 @@
   },
   {
    "family": "HardSurface",
-   "reason": "texture without a file: RoomMap1 (the slot is empty, and the engine default Engine/EngineAssets/Textures/gray_cm.dds of $TexSlot7 is a cube map, and the graph samples 2-D images)",
-   "count": 2
+   "reason": "not supported: texture with 3 coordinates: RoomMap1",
+   "count": 10
   },
   {
    "family": "Illum",

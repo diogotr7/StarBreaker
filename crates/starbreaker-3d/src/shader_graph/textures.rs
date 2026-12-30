@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use starbreaker_dds::{DdsError, DdsFile};
 use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
@@ -108,8 +109,9 @@ pub(crate) enum NotOneValue {
     /// A 2-D image whose texels differ, or whose format has no constant
     /// read: the slot binds the image ([`EmptySlot::Image`]). Why.
     Image(String),
-    /// A cube map: the graph samples 2-D images only, so face 0 would stand
-    /// for every direction (the `Env` default `gray_cm`, WOR-1287 review).
+    /// A cube map whose texels differ: the graph samples 2-D images only, so
+    /// face 0 would stand for every direction (WOR-1287 review). A cube with
+    /// one value on all faces is a constant ([`uniform_cube_texel`]).
     CubeMap,
     /// The file is not in the game data or does not read: why.
     Refused(String),
@@ -506,6 +508,23 @@ pub(crate) fn uniform_texel(rgba: &[u8], channels: usize, srgb: bool, signed: bo
         texel[c] = if srgb && c < 3 { linear(value) } else { value };
     }
     Ok(texel)
+}
+
+/// What the shader reads from a BC6H cube map whose texels all have one value,
+/// on every face of every mip: no direction and no level changes the read
+/// (the `Env` default `gray_cm`, WOR-2577). The format has no alpha, which reads
+/// as 1. `None` when the texels differ or the file is not such a cube.
+pub(crate) fn uniform_cube_texel(dds: &DdsFile) -> Result<Option<[f32; 4]>, DdsError> {
+    let mut value: Option<[f32; 3]> = None;
+    for mip in 0..dds.mip_count() {
+        let Some((_, rgb)) = dds.decode_bc6h_cube_faces(mip)? else { return Ok(None) };
+        for texel in rgb.as_chunks::<3>().0 {
+            if value.get_or_insert(*texel) != texel {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(value.map(|[r, g, b]| [r, g, b, 1.0]))
 }
 
 /// The slices of a volume texture side by side: `width * depth` by `height`
