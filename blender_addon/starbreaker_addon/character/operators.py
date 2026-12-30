@@ -164,7 +164,7 @@ def start_build(
         return "A character export is running already."
     prefs = _prefs()
     try:
-        program = find_program(_abspath(getattr(prefs, "starbreaker_program", "")))
+        program = find_program(getattr(prefs, "starbreaker_program", ""))
         data_p4k = _abspath(getattr(prefs, "data_p4k", ""))
         args = build_arguments(
             program,

@@ -20,7 +20,7 @@ class STARBREAKER_AP_preferences(bpy.types.AddonPreferences):
         name="StarBreaker program",
         description=(
             "The starbreaker program (starbreaker.exe on Windows) that exports "
-            "characters. Empty: search the system PATH."
+            "characters, as a full path. Empty: search the system PATH."
         ),
         subtype="FILE_PATH",
         default="",

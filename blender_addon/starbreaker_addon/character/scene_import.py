@@ -7,12 +7,18 @@ passes that this scene needs (`package_passes.complete_package`) and then remove
 character that it replaces. Each mesh's decal offset gets the same limit as an
 item swapped in later (`link_item`, WOR-2310 / WOR-2317). If a step fails, it removes what it appended and the
 scene stays as it was (WOR-1482).
+`before_replace` runs between the two, with the new root: it takes over what the user
+did to the old character (`export_again.py`), or raises to keep the old one.
 The caller makes the undo step (plan WOR-1431, section 4.2).
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
+import shutil
 from pathlib import Path
+from typing import Callable, Iterator
 
 import bpy
 
@@ -28,9 +34,35 @@ def _is_package_root(obj: bpy.types.Object) -> bool:
     return bool(obj.get(PROP_PACKAGE_ROOT))
 
 
+def second_name(blend: Path, name: str) -> Path:
+    """`blend` also under `name` in its folder, so that its relative paths stay right: a second link, or a copy on a
+    file system with no links. The caller handles `OSError`."""
+    other = blend.with_name(name)
+    other.unlink(missing_ok=True)
+    try:
+        os.link(blend, other)
+    except OSError:
+        shutil.copy2(blend, other)
+    return other
+
+
+@contextlib.contextmanager
+def _loadable(blend: Path) -> Iterator[Path]:
+    """A path from which Blender loads `blend`: it refuses the path of the open file (WOR-4574), and the user can have
+    the `scene.blend` of the package open."""
+    if not bpy.data.filepath or Path(bpy.data.filepath).resolve() != blend.resolve():
+        yield blend
+        return
+    other = second_name(blend, f".{blend.stem}.{os.getpid()}.blend")
+    try:
+        yield other
+    finally:
+        other.unlink(missing_ok=True)
+
+
 def _append_package_collection(blend: Path) -> tuple[bpy.types.Collection, bpy.types.Object]:
     """Append the collections of `blend`; keep the one that holds the package root."""
-    with bpy.data.libraries.load(str(blend), link=False) as (src, dst):
+    with _loadable(blend) as path, bpy.data.libraries.load(str(path), link=False) as (src, dst):
         dst.collections = list(src.collections)
     loaded = [c for c in dst.collections if c is not None]
     nested = {child.as_pointer() for c in loaded for child in c.children_recursive}
@@ -85,6 +117,7 @@ def import_character(
     export_root: str,
     scene_rel: str,
     replace: bpy.types.Object | None = None,
+    before_replace: Callable[[bpy.types.Object], None] | None = None,
 ) -> bpy.types.Object:
     """Append the package of `scene_rel` to `scene`; return its package root."""
     from ..runtime.package_passes import complete_package
@@ -100,6 +133,8 @@ def import_character(
         for obj in collection.all_objects:
             limit_template_decal_offset(obj)
         complete_package(context, root, appended=True)
+        if before_replace is not None:
+            before_replace(root)
     except BaseException:
         # Leave the scene as it was: the old character stays (WOR-1482).
         remove_collection_tree(collection)

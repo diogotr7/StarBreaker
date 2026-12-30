@@ -116,3 +116,14 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   a stale list is rebuilt from a one-shot timer. `clip_tree.trim` shows a name start every row shares once ("All
   start …"); the chosen box wraps the full name at `_`. Screens probe: `tests/character_clips_screens.py` (args in its
   doc). For a tall UI shot pass `--window-geometry 0 0 1600 1200` to Blender; a taller Xvfb screen alone does not help.
+- Old export (WOR-4574, `character/export_again.py`): `old_export_ui.announce` exports an old character again, from the build
+  record in its `scene.json`, and puts the new one in its place as one undo step. New state that the user can change on a
+  character must go into `_Changes`, or it is lost there. The objects, constraints and drivers of the user, and each pointer to
+  a part, go over in `character/hand_over.py`; what cannot go over (modifiers and materials of the user on a part, NLA tracks)
+  is named in a pop-up. The old `scene.blend` stays as `scene.before_export.blend`, then `scene.before_export.2.blend`: a copy
+  is never written over. Look for the parts of a character with `own_objects(root)`, not `children_recursive`: another package
+  can hang on it. A program
+  that is older than the add-on writes the old materials again: the old character stays, with a message. Nothing starts in
+  `blender -b`. The export only starts for a `Packages/<name>/scene.json`, with a program that has a
+  full path (`cli_command.find_program`; give it the stored preference, not `bpy.path.abspath` of it). Test:
+  `tests/test_character_export_again_blender.py` (synthetic).

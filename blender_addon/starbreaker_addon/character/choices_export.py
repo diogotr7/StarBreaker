@@ -114,7 +114,7 @@ def request_estimate(context: bpy.types.Context) -> None:
         return
     prefs = operators._prefs()
     try:
-        program = find_program(operators._abspath(getattr(prefs, "starbreaker_program", "")))
+        program = find_program(getattr(prefs, "starbreaker_program", ""))
         p4k = operators._abspath(getattr(prefs, "data_p4k", ""))
         for title, source in sources:
             _queue.append((title, choices_arguments(program, data_p4k=p4k, choices=choice_set, styles=styles, **source)))

@@ -44,6 +44,7 @@ from ..runtime.constants import (
     PROP_SCENE_PATH,
     PROP_TRANSLATION_REPORT,
 )
+from ..runtime.container_scope import own_objects
 from ..runtime.material_handoff import PACKAGE_PASSES, POM_FOREIGN_HOSTS, RAISED_SHEETS, is_finished_material
 from ..runtime.old_export import is_old_export, old_export_message
 from ..runtime.package_settings import package_wear, set_wear
@@ -248,7 +249,7 @@ def _reliefs(root: Any, plan: Plan, meshes: dict[str, list[Any]],
     found = {obj: _entry(obj, plan.parts[name]["relief_meshes"]) for name in plan.parts for obj in meshes.get(name, ())}
     reliefs = {obj: relief for obj, relief in found.items() if relief is not None}
     stays = {obj for name in plan.parts.keys() - set(changed) for obj in meshes.get(name, ())}
-    objects = [obj for obj in root.children_recursive if obj.type == "MESH"]
+    objects = [obj for obj in own_objects(root) if obj.type == "MESH"]
     swap, edited = relief_meshes.plan_swap(objects, reliefs, stays)
     return {obj: relief for obj, relief in reliefs.items() if obj not in edited}, swap
 

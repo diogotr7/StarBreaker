@@ -21,6 +21,8 @@ and its size). Face shape (WOR-1672): `face_shape` (bpy-free maths),
 `face_shape_scene` (on the objects), `face_shape_ops` (rows, buttons), `face_hotspots`.
 Poses and animations (WOR-2076, section 6): `clips` (bpy-free: catalogue, clip
 assets, sampling, pose space), `clips_scene` (on the armature), `clips_ops`.
+A character of an old export (WOR-4574): `export_again` exports it again and puts it in the place of the old one.
+`hand_over` moves what the user hung on it.
 `register()` imports the bpy part only inside Blender.
 """
 
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import armour_ops, body_shape_ops, choices_export, choices_ops, clips_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, progress, slot_map, state
+    from . import armour_ops, body_shape_ops, choices_export, choices_ops, clips_ops, export_again, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, progress, slot_map, state
 
     state.register()
     progress.register()
@@ -45,11 +47,13 @@ def register() -> None:
     hotspots.register()
     face_hotspots.register()
     panel.register()
+    export_again.register()
 
 
 def unregister() -> None:
-    from . import armour_ops, body_shape_ops, choices_export, choices_ops, clips_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, progress, slot_map, state
+    from . import armour_ops, body_shape_ops, choices_export, choices_ops, clips_ops, export_again, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, progress, slot_map, state
 
+    export_again.unregister()
     panel.unregister()
     face_hotspots.unregister()
     hotspots.unregister()

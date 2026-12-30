@@ -1,7 +1,7 @@
 """The `starbreaker character build` request: find the program, build the argument list.
 
 bpy-free. `find_program` resolves the program from the add-on preference (or
-`PATH`) and raises `ProgramNotFound` with a plain message. `build_arguments`
+`PATH`) to a full path, or raises `ProgramNotFound` with a plain message. `build_arguments`
 returns the argument list for `subprocess` (never a shell string); its form is
 `docs/decomposed-export-contract.md`, section "Character build".
 `choices_arguments` is the `character choices` request (the count and size of
@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
+import sys
+from pathlib import PurePosixPath, PureWindowsPath
 
 PROGRAM_NAME = "starbreaker"
 GENDERS = ("male", "female")
@@ -32,28 +33,57 @@ class InvalidRequest(ValueError):
     """The add-on would send a request that the CLI refuses (a plain message)."""
 
 
-def find_program(configured: str, which=shutil.which) -> str:
-    """Return the path of the `starbreaker` program.
+def _is_program(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
 
-    `configured` is the add-on preference: when set it must name an existing
-    file (the user chose it, so no search replaces it). When empty, `PATH` is
-    searched.
+
+def find_program(
+    configured: str, search_path: str | None = None, *, windows: bool = sys.platform == "win32", is_program=_is_program
+) -> str:
+    """Return the full path of the `starbreaker` program.
+
+    `configured` is the add-on preference as it is stored (not through
+    `bpy.path.abspath`): when set it must be the full path of an existing file
+    (the user chose it, so no search replaces it). When empty, the folders of
+    `search_path` (default: `PATH`) are searched, but only the full paths.
     """
+    path_type = PureWindowsPath if windows else PurePosixPath
     configured = (configured or "").strip()
     if configured:
+        # "//": a relative path of Blender.
+        if configured.startswith("//") or not path_type(configured).is_absolute():
+            raise ProgramNotFound(
+                f"The path of the StarBreaker program is not a full path: {configured}. "
+                "Set the full path in Preferences > Add-ons > StarBreaker."
+            )
         if not os.path.isfile(configured):
             raise ProgramNotFound(
                 f"The StarBreaker program was not found at {configured}. "
                 "Set its path in Preferences > Add-ons > StarBreaker."
             )
         return configured
-    found = which(PROGRAM_NAME)
-    if not found:
-        raise ProgramNotFound(
-            "The StarBreaker program was not found. "
-            "Set its path in Preferences > Add-ons > StarBreaker."
-        )
-    return found
+    if search_path is None:
+        search_path = os.environ.get("PATH", "")
+    for folder in search_path.split(";" if windows else ":"):
+        program = path_type(folder) / (f"{PROGRAM_NAME}.exe" if windows else PROGRAM_NAME)
+        if program.is_absolute() and is_program(str(program)):
+            return str(program)
+    raise ProgramNotFound(
+        "The StarBreaker program was not found. "
+        "Set its path in Preferences > Add-ons > StarBreaker."
+    )
+
+
+def _checked(args: list[str]) -> list[str]:
+    """`args`, or `InvalidRequest` for a text that the system cannot give to a program."""
+    for arg in args:
+        try:
+            valid = b"\0" not in os.fsencode(arg)
+        except UnicodeEncodeError:
+            valid = False
+        if not valid:
+            raise InvalidRequest(f"The request has a character that is not allowed: {arg!r}.")
+    return args
 
 
 def build_arguments(
@@ -105,8 +135,7 @@ def build_arguments(
     args += _choice_arguments(choices, styles)
     if outfit:
         args.append("--outfit")
-    args += ["--json", "--", export_root]
-    return args
+    return _checked(args + ["--json", "--", export_root])
 
 
 def _choice_arguments(choices: str, styles: list[str] | None) -> list[str]:

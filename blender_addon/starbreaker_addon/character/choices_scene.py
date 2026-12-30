@@ -41,6 +41,7 @@ from ..runtime.constants import (
     PROP_SUBMATERIAL_JSON,
     STORED_VALUES_IMAGE_SUFFIX,
 )
+from ..runtime.container_scope import own_objects
 from . import armour, armour_scene, choice_table, choices, face_nodes
 from .choices import ITEM, PROP_TEXTURE_SLOT, Choices, Slot
 
@@ -97,7 +98,7 @@ def _linked(root: bpy.types.Object, scene: dict, slot: Slot, option_id: str) -> 
         sidecar = _sidecar_of(scene, source)
         if not sidecar:
             raise ChoiceError(f"The package has no object {source} to take the material of {name} from.")
-        objects = [o for o in root.children_recursive if o.get(PROP_ENTITY_NAME) == name]
+        objects = [o for o in own_objects(root) if o.get(PROP_ENTITY_NAME) == name]
         if not objects:
             raise ChoiceError(f"The character in the scene has no object {name}.")
         found.update((obj, sidecar) for obj in objects if obj.get(PROP_MATERIAL_SIDECAR) != sidecar)

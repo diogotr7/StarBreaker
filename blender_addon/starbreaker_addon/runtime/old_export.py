@@ -1,4 +1,5 @@
-"""A package of an old export: the add-on warns and leaves its materials alone (WOR-3922).
+"""A package of an old export: the add-on leaves its materials alone (WOR-3922). It exports a character again by
+itself (``character/export_again.py``, WOR-4574) and warns for each other package.
 
 The exporter writes the version of its materials on the package root: ``material_version`` in
 ``starbreaker_ready`` (``material_handoff.py``). A package is old when it has no such number, or a
@@ -22,12 +23,12 @@ def is_old_export(package_root: Any) -> bool:
     return version is None or version < MATERIAL_WRITER_VERSION
 
 
-def _name(package_root: Any) -> str:
+def package_name(package_root: Any) -> str:
     return str(package_root.get(PROP_PACKAGE_NAME) or package_root.name)
 
 
 def old_export_message(package_root: Any) -> str:
-    return f"This file is from an old export. Export {_name(package_root)} again to fix the materials."
+    return f"This file is from an old export. Export {package_name(package_root)} again to fix the materials."
 
 
 def fault_message(package_root: Any) -> str | None:
@@ -35,7 +36,7 @@ def fault_message(package_root: Any) -> str | None:
     steps = open_exporter_steps(package_root)
     if not steps:
         return None
-    return (f"The exporter did not finish the materials of {_name(package_root)} ({', '.join(steps)}). "
+    return (f"The exporter did not finish the materials of {package_name(package_root)} ({', '.join(steps)}). "
             "This is a fault of the exporter: please report it.")
 
 

@@ -18,6 +18,7 @@ from typing import Any
 import bpy
 
 from ..runtime.constants import PROP_CHOICE_MATERIALS, PROP_CHOICE_REGISTRY, PROP_CHOICE_SLOTS_PREFIX, PROP_ENTITY_NAME
+from ..runtime.container_scope import own_objects
 
 CHOICE_TABLE_SCHEMA = 1
 
@@ -46,7 +47,7 @@ def read(root: Any, slot_id: str, option_id: str) -> dict[Any, list[Any]]:
     if not hasattr(registry, "get"):
         raise ChoiceTableError("its list of materials is missing")
     found = {}
-    for obj in root.children_recursive:
+    for obj in own_objects(root)[1:]:
         row = rows.get(obj.get(PROP_ENTITY_NAME))
         if row is not None and obj.type == "MESH":
             found[obj] = _materials(obj, f"{PROP_CHOICE_SLOTS_PREFIX}{row}", registry)

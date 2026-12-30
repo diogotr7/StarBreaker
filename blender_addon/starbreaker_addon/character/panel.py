@@ -14,12 +14,13 @@ game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
 export folder, the face choice set with its size line (`choices_export.py`,
 WOR-1671), the source line and the progress line (`operators.draw_job_status`).
 `apply_result` puts a finished build into the scene that started it and makes
-one undo step.
+one undo step; `put_in_scene` is its part that `export_again.py` uses too.
 """
 
 from __future__ import annotations
 
 import json
+from typing import Callable
 
 import bpy
 from bpy.props import EnumProperty, StringProperty
@@ -58,35 +59,50 @@ def window_override(context: bpy.types.Context, scene: bpy.types.Scene) -> dict:
     return override
 
 
+def put_in_scene(
+    scene: bpy.types.Scene, result: BuildResult, replace: bpy.types.Object | None,
+    before_replace: Callable[[bpy.types.Object], None] | None = None,
+) -> bpy.types.Object:
+    """The character of `result` in place of `replace`, with its outfit; its package root. The builder takes it,
+    except when it holds another character of the scene."""
+    data = result.data
+    if not data.get("export_root") or not result.scene:
+        raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
+    character = state.get(scene)
+    in_builder = character.package_root in (None, replace)
+    root = scene_import.import_character(
+        bpy.context, scene, data["export_root"], result.scene, replace=replace, before_replace=before_replace
+    )
+    if in_builder:
+        character.package_root = root
+    # Hide the covered zones and objects; a package made before in another
+    # outfit takes the result's outfit (WOR-1444).
+    armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
+    if not in_builder:
+        return root
+    character.build_json = json.dumps(data.get("build"))
+    # The slot rows of section 4 (WOR-1444) and the port rows of section 5
+    # (WOR-1447): the result's wear and carry ports and the export root's
+    # catalogue. A new character never keeps the old rows.
+    catalogue = armour.load_catalogue(data["export_root"])
+    anchors = armour_scene.slot_anchors(root, data.get("outfit"))
+    character.outfit_json = json.dumps(armour_ops.outfit_block(data, catalogue, anchors))
+    picture.render_later(scene.name)
+    return root
+
+
 def apply_result(scene_name: str, result: BuildResult) -> str:
     """Put the character of `result` into its scene, as one undo step."""
     context = bpy.context
     scene = bpy.data.scenes.get(scene_name)
     if scene is None:
         raise scene_import.CharacterImportError(f"The scene {scene_name} no longer exists.")
-    data = result.data
-    if not data.get("export_root") or not result.scene:
-        raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
     character = state.get(scene)
     with context.temp_override(**window_override(context, scene)):
-        root = scene_import.import_character(
-            bpy.context, scene, data["export_root"], result.scene, replace=character.package_root
-        )
-        character.package_root = root
-        # Hide the covered zones and objects; a package made before in another
-        # outfit takes the result's outfit (WOR-1444).
-        armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
-        character.build_json = json.dumps(data.get("build"))
-        # The slot rows of section 4 (WOR-1444) and the port rows of section 5
-        # (WOR-1447): the result's wear and carry ports and the export root's
-        # catalogue. A new character never keeps the old rows.
-        catalogue = armour.load_catalogue(data["export_root"])
-        anchors = armour_scene.slot_anchors(root, data.get("outfit"))
-        character.outfit_json = json.dumps(armour_ops.outfit_block(data, catalogue, anchors))
-        picture.render_later(scene.name)
+        put_in_scene(scene, result, character.package_root)
         # A timer makes no undo step of its own (plan 4.2).
         bpy.ops.ed.undo_push(message="StarBreaker: add character")
-    return f"Added {data.get('package', '')} to the scene."
+    return f"Added {result.data.get('package', '')} to the scene."
 
 
 def _start(context: bpy.types.Context, *, chf: str = "", gender: str = "") -> str:

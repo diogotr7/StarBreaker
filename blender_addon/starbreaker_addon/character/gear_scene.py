@@ -30,6 +30,7 @@ import bpy
 from mathutils import Matrix
 
 from ..runtime.constants import PROP_ENTITY_NAME, PROP_MESH_ASSET
+from ..runtime.container_scope import own_objects
 from .body_shape_scene import unscale
 
 # Blender's suffix for a second object of one name ("node.001").
@@ -63,7 +64,7 @@ def entity_tops(root: bpy.types.Object) -> dict[str, list[bpy.types.Object]]:
     unstamped asset wrapper, a second anchor below a node of the first) is not a top.
     """
     found: dict[str, list[bpy.types.Object]] = {}
-    for obj in root.children_recursive:
+    for obj in own_objects(root)[1:]:
         name = obj.get(PROP_ENTITY_NAME)
         if name and _owner_above(obj) != name:
             found.setdefault(str(name), []).append(obj)

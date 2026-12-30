@@ -712,7 +712,7 @@ material has the node groups, images and custom properties that the add-on reads
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
 `starbreaker_translation_report` with the count of these materials. `material_version` in `starbreaker_ready` is the
 same `<n>`. It is there also when a step is not finished. A file with no such number, or a lower one than the add-on
-needs, is from an old export: the add-on asks for a new export and does not change its materials (WOR-3922). A slot with no finished material has its placeholder, and the file then has no `materials` mark: the user gets the message that the exporter did not finish.
+needs, is from an old export: the add-on does not change its materials (WOR-3922). It calls `character build` again for a character (WOR-4574) and asks the user for a new export of any other package. A slot with no finished material has its placeholder, and the file then has no `materials` mark: the user gets the message that the exporter did not finish.
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
 has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`).
 

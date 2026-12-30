@@ -55,6 +55,7 @@ from ..runtime.constants import (
     PROP_PALETTE_ID,
     PROP_SCENE_PATH,
 )
+from ..runtime.container_scope import own_objects
 from ..runtime.decal_offset import limit_template_decal_offset
 from . import armour, body_shape_scene, choices, finished_items, gear_scene, picture
 
@@ -92,7 +93,7 @@ def _previous_outfit(root: bpy.types.Object, scene: dict) -> dict:
 def _anchors(root: bpy.types.Object) -> dict[str, bpy.types.Object]:
     """The top object of each mesh asset below `root` (the anchor the writer made)."""
     found: dict[str, bpy.types.Object] = {}
-    for obj in root.children_recursive:
+    for obj in own_objects(root)[1:]:
         asset = obj.get(PROP_MESH_ASSET)
         if asset and (obj.parent is None or obj.parent.get(PROP_MESH_ASSET) != asset):
             found.setdefault(str(asset), obj)

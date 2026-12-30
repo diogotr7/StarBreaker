@@ -19,6 +19,7 @@ import bpy
 import bpy.utils.previews
 from mathutils import Matrix, Vector
 
+from ..runtime.container_scope import own_objects
 from . import state
 
 _previews = None
@@ -41,7 +42,7 @@ def _objects(root: bpy.types.Object) -> list[bpy.types.Object]:
 def armature_of(root: bpy.types.Object | None) -> bpy.types.Object | None:
     if root is None:
         return None
-    return next((o for o in root.children_recursive if o.type == "ARMATURE"), None)
+    return next((o for o in own_objects(root) if o.type == "ARMATURE"), None)
 
 
 def anchor_heights(root: bpy.types.Object | None) -> dict[str, float]:

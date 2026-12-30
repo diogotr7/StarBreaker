@@ -100,7 +100,7 @@ def _start(character, clip_ids: list[str], label: str, on_success: Callable[[Bui
         return "StarBreaker is writing poses and animations already."
     prefs = operators._prefs()
     try:
-        program = find_program(operators._abspath(getattr(prefs, "starbreaker_program", "")))
+        program = find_program(getattr(prefs, "starbreaker_program", ""))
         args = clips_arguments(program, _export_root(character), _gender(character),
                                data_p4k=operators._abspath(getattr(prefs, "data_p4k", "")), clips=clip_ids)
         _job = (CliJob.start(args, clips.parse_clips_result), on_success)
