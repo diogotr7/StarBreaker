@@ -174,16 +174,19 @@ fn visit_changed(xml: &CryXml, changes: &InlineChanges, visit: impl FnOnce(&CryX
     if changes.is_empty() {
         return visit(xml);
     }
-    let bytes = xml.with_attributes(|node| {
+    let changed = xml.with_attributes(|node| {
         xml.node_attributes(node)
             .find(|(key, _)| *key == "id")
             .and_then(|(_, id)| changes.get(id))
             .map(|set| set.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect())
             .unwrap_or_default()
     });
-    match starbreaker_cryxml::from_bytes(&bytes) {
-        Ok(changed) => visit(&changed),
-        Err(error) => log::warn!("Vehicle XML: inline modification: {error}"),
+    let visited = changed.and_then(|bytes| {
+        visit(&starbreaker_cryxml::from_bytes(&bytes)?);
+        Ok(())
+    });
+    if let Err(error) = visited {
+        log::warn!("Vehicle XML: inline modification: {error}");
     }
 }
 
