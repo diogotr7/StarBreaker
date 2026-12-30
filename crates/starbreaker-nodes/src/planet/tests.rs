@@ -4,12 +4,13 @@
 use starbreaker_blend::node_tree::SocketValue;
 
 use super::*;
+use crate::AirLayout;
 use crate::has_setting;
 
 /// An image with its rows from the top, as in a file. The values are what the node gives.
 pub(crate) struct Picture {
-    size: [usize; 2],
-    texels: Vec<[f64; 3]>,
+    pub(crate) size: [usize; 2],
+    pub(crate) texels: Vec<[f64; 3]>,
 }
 
 impl Picture {
@@ -34,14 +35,22 @@ impl Picture {
 }
 
 pub(crate) struct Reader<'a> {
-    pub tree: &'a NodeTree,
-    /// The point on the body, in the space of its object.
-    pub point: [f64; 3],
+    pub(crate) tree: &'a NodeTree,
+    /// The point on the mesh, in the space of its object.
+    pub(crate) point: [f64; 3],
+    /// The same point in the space of the shell of the air.
+    pub(crate) in_shell: [f64; 3],
+    /// The direction to the viewer. The object is not turned.
+    pub(crate) incoming: [f64; 3],
     /// By the label of the node.
-    pub pictures: &'a [(&'a str, &'a Picture)],
+    pub(crate) pictures: &'a [(&'a str, &'a Picture)],
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
+        Self { tree, point, in_shell: [f64::NAN; 3], incoming: [f64::NAN; 3], pictures }
+    }
+
     pub(crate) fn node(&self, label: &str) -> usize {
         self.tree.nodes().iter().position(|node| node.label == label).unwrap_or_else(|| panic!("no node {label}"))
     }
@@ -55,22 +64,42 @@ impl Reader<'_> {
         }
     }
 
-    fn output(&self, (node, output): SocketRef) -> [f64; 3] {
+    pub(crate) fn output(&self, (node, output): SocketRef) -> [f64; 3] {
         let data = self.tree.node_ref(node);
         let is = |operation: &str| has_setting(data, "operation", operation);
         let [a, b, c] = [0, 1, 2].map(|index| move || self.input(node, index));
         match data.idname() {
             "ShaderNodeTexCoord" => {
                 assert_eq!(data.outputs().nth(output).unwrap().name, "Object");
-                self.point
+                if data.id_ptr == SHELL { self.in_shell } else { self.point }
+            }
+            "ShaderNodeNewGeometry" => {
+                assert_eq!(data.outputs().nth(output).unwrap().name, "Incoming");
+                self.incoming
+            }
+            "ShaderNodeVectorTransform" => {
+                assert!(has_setting(data, "vector_type", "VECTOR") && has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
+                a()
             }
             "ShaderNodeVectorMath" if is("NORMALIZE") => {
-                let length = a().iter().map(|v| v * v).sum::<f64>().sqrt();
-                a().map(|v| v / length)
+                let a = a();
+                let length = a.iter().map(|v| v * v).sum::<f64>().sqrt();
+                a.map(|v| v / length)
             }
-            "ShaderNodeVectorMath" if is("ADD") => std::array::from_fn(|axis| a()[axis] + b()[axis]),
-            "ShaderNodeVectorMath" if is("MULTIPLY") => std::array::from_fn(|axis| a()[axis] * b()[axis]),
-            "ShaderNodeVectorMath" if is("SCALE") => a().map(|v| v * self.input(node, 3)[0]),
+            "ShaderNodeVectorMath" if is("ADD") => each(a(), b(), |a, b| a + b),
+            "ShaderNodeVectorMath" if is("SUBTRACT") => each(a(), b(), |a, b| a - b),
+            "ShaderNodeVectorMath" if is("MULTIPLY") => each(a(), b(), |a, b| a * b),
+            "ShaderNodeVectorMath" if is("DOT_PRODUCT") || is("LENGTH") => {
+                assert_eq!(output, 1);
+                let a = a();
+                let b = if is("LENGTH") { a } else { b() };
+                let dot = a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+                [if is("LENGTH") { dot.sqrt() } else { dot }; 3]
+            }
+            "ShaderNodeVectorMath" if is("SCALE") => {
+                let factor = self.input(node, 3)[0];
+                a().map(|v| v * factor)
+            }
             "ShaderNodeMath" => {
                 let (a, b) = (a()[0], b()[0]);
                 [match () {
@@ -79,6 +108,17 @@ impl Reader<'_> {
                     () if is("MULTIPLY_ADD") => a * b + c()[0],
                     () if is("ARCTAN2") => a.atan2(b),
                     () if is("ARCSINE") => a.asin(),
+                    () if is("ADD") => a + b,
+                    () if is("DIVIDE") => if b == 0.0 { 0.0 } else { a / b },
+                    () if is("SQRT") => a.max(0.0).sqrt(),
+                    () if is("POWER") => a.powf(b),
+                    () if is("FLOOR") => a.floor(),
+                    () if is("ROUND") => (a + 0.5).floor(),
+                    () if is("ABSOLUTE") => a.abs(),
+                    () if is("SIGN") => if a == 0.0 { 0.0 } else { a.signum() },
+                    () if is("MINIMUM") => a.min(b),
+                    () if is("MAXIMUM") => a.max(b),
+                    () if is("GREATER_THAN") => f64::from(a > b),
                     () => panic!("node {}", data.name()),
                 }; 3]
             }
@@ -97,24 +137,32 @@ impl Reader<'_> {
     }
 }
 
+fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
+    std::array::from_fn(|axis| value(a[axis], b[axis]))
+}
+
+/// The address of the shell of the air.
+const SHELL: u64 = 0xA1;
+const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI] };
+
 fn body() -> (Library, NodeTree) {
     let mut library = Library::default();
     let ground = Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] };
-    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05] });
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05], air: AIR });
     (library, tree)
 }
 
 fn gas_giant() -> (Library, NodeTree) {
     let mut library = Library::default();
     let ground = Ground::Gas { clouds: "//clouds.exr", tint: "//tint.exr" };
-    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05] });
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05], air: AIR });
     (library, tree)
 }
 
 /// The place on the climate map in the game's own numbers: `v` goes down from the north pole.
 fn game_uv(point: [f64; 3]) -> [f64; 2] {
     let (_, tree) = body();
-    let reader = Reader { tree: &tree, point, pictures: &[] };
+    let reader = Reader::of_body(&tree, point, &[]);
     let [u, v, _] = reader.input(reader.node("Climate Map"), 0);
     [u, 1.0 - v]
 }
@@ -124,7 +172,7 @@ fn color(climate: [f64; 2], first: &Picture, second: &Picture) -> [f64; 3] {
     let (_, tree) = body();
     let climate = Picture::one([climate[0], climate[1], 0.0]);
     let pictures = [("Climate Map", &climate), ("Colour Table Mip 0", first), ("Colour Table Mip 1", second)];
-    let reader = Reader { tree: &tree, point: [0.0, -1.0, 0.0], pictures: &pictures };
+    let reader = Reader::of_body(&tree, [0.0, -1.0, 0.0], &pictures);
     reader.output((reader.node("Mip 0.5"), 0))
 }
 
@@ -158,7 +206,8 @@ fn the_map_has_no_step_at_the_seam() {
     let climate = Picture { size: [4, 1], texels: vec![[0.2, 0.0, 0.0], [0.5; 3], [0.5; 3], [0.8, 0.0, 0.0]] };
     let (_, tree) = body();
     for y in [1e-6, -1e-6] {
-        let reader = Reader { tree: &tree, point: [1.0, y, 0.0], pictures: &[("Climate Map", &climate)] };
+        let pictures = [("Climate Map", &climate)];
+        let reader = Reader::of_body(&tree, [1.0, y, 0.0], &pictures);
         assert!((reader.output((reader.node("Climate Map"), 0))[0] - 0.5).abs() < 1e-5);
     }
 }
@@ -193,8 +242,8 @@ fn the_edges_of_the_table_are_held() {
 fn the_images_have_linear_values() {
     let images = |library: Library| library.images().map(|image| (image.path.to_string(), image.color_space)).collect::<Vec<_>>();
     let wanted = |images: &[(&str, &'static str)]| images.iter().map(|(path, space)| (path.to_string(), *space)).collect::<Vec<_>>();
-    assert_eq!(images(body().0), wanted(&[("//c.exr", "Non-Color"), ("//m0.exr", LINEAR), ("//m1.exr", LINEAR)]));
-    assert_eq!(images(gas_giant().0), wanted(&[("//clouds.exr", "Non-Color"), ("//tint.exr", LINEAR)]));
+    assert_eq!(images(body().0), wanted(&[("//c.exr", "Non-Color"), ("//m0.exr", LINEAR), ("//m1.exr", LINEAR), ("//light.exr", LINEAR)]));
+    assert_eq!(images(gas_giant().0), wanted(&[("//clouds.exr", "Non-Color"), ("//tint.exr", LINEAR), ("//light.exr", LINEAR)]));
 }
 
 #[test]
@@ -206,10 +255,8 @@ fn a_gas_giant_has_the_tint_at_the_green_of_its_clouds() {
         // The west half of the map has the value, the east half has 0.
         let clouds = Picture { size: [4, 1], texels: vec![[0.9, green, 0.7], [0.9, green, 0.7], [0.0; 3], [0.0; 3]] };
         let pictures = [("Cloud Map", &clouds), ("Tint Gradient", &tint)];
-        let reader = Reader { tree: &tree, point, pictures: &pictures };
-        let lighting = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeGroup").unwrap();
-        let albedo = tree.node_ref(lighting).inputs().position(|socket| socket.name == "Albedo").unwrap();
-        reader.output(tree.source((lighting, albedo)).unwrap())
+        let reader = Reader::of_body(&tree, point, &pictures);
+        reader.input(reader.node("Sunlit Albedo"), 0)
     };
     let west = [0.0, 1.0, 0.0];
     // Column 1.5 and column 0.5 of the texel centres; both ends are held.
@@ -235,4 +282,35 @@ fn no_smoothness_is_full_roughness() {
     assert_eq!(group.node_ref(subtract).inputs().next().unwrap().value, SocketValue::Float(1.0));
     let (node, output) = group.source((subtract, 1)).unwrap();
     assert_eq!(group.node_ref(node).outputs().nth(output).unwrap().name, "Smoothness");
+}
+
+/// The light on the ground comes from the bands 1 (sun) and 2 (sky) of the light image, by the height
+/// of the sun: the third coordinate in the space of the shell, on a body of any size.
+#[test]
+fn the_ground_has_the_sun_through_the_air_and_the_sky() {
+    let (_, tree) = body();
+    let [width, lines] = AirLayout::LIGHT_SIZE;
+    let light = |column: usize| 0.25 + 0.5 * AirLayout::sun_height(column);
+    let texels = (0..width * lines).map(|texel| match texel / width / AirLayout::LIGHT_BAND {
+        0 => [9.0; 3],
+        1 => [light(texel % width), 0.5, 0.25],
+        _ => [0.0, 0.1, light(texel % width)],
+    });
+    let light = Picture { size: [width, lines], texels: texels.collect() };
+    let (climate, table) = (Picture::one([0.5, 0.5, 0.0]), Picture::one([0.2, 0.4, 0.8]));
+    let pictures = [("Climate Map", &climate), ("Colour Table Mip 0", &table), ("Colour Table Mip 1", &table), ("Sun Through Air", &light), ("Sky Light", &light)];
+    for column in [0, 40, 64, 100, width - 1] {
+        let height = AirLayout::sun_height(column);
+        let in_shell = [0.0, -(1.0 - height * height).sqrt(), height].map(|axis| 295.0 * axis);
+        let reader = Reader { in_shell, ..Reader::of_body(&tree, [0.0, -295.0, 0.0], &pictures) };
+        let value = 0.25 + 0.5 * height;
+        assert_near(reader.output((reader.node("Sunlit Albedo"), 0)), [0.2 * value, 0.2, 0.2]);
+        // Times the sun and over pi: 1, 2 and 3.
+        assert_near(reader.output((reader.node("Sky On Ground"), 0)), [0.0, 0.08, 2.4 * value]);
+    }
+    let lighting = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeGroup").unwrap();
+    for (name, label) in [("Albedo", "Sunlit Albedo"), ("Emission", "Sky On Ground")] {
+        let input = tree.node_ref(lighting).inputs().position(|socket| socket.name == name).unwrap();
+        assert_eq!(tree.node_ref(tree.source((lighting, input)).unwrap().0).label, label);
+    }
 }

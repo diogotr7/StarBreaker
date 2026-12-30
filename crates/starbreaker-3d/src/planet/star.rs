@@ -193,7 +193,6 @@ pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Err
         radius: star.radius,
         body_rotation: [x, y, z],
         surface: BodySurface::Star(StarSurface { color: star.color(), strength: star.strength(), image: node_image }),
-        sun: None,
         camera: Place { position: shot.position.to_array(), rotation: facing(shot.position.normalize()) },
         lens_mm: LENS_MM,
         sensor_width_mm: SENSOR_WIDTH_MM,

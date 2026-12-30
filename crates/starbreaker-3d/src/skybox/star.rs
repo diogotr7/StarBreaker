@@ -103,7 +103,7 @@ fn index_entry(p4k: &MappedP4k, db: &Database, container: &str, star: &StarLight
 /// between them. Its distance starts at the surface of the star, `radius` from the centre. Three
 /// captures agree with that to 1e-3 (WOR-4650). Outside the curve the end point holds, which no
 /// capture shows; [`curve_covers`] tells if that is so.
-pub(crate) fn brightness_at(params: &Json, distance: f64) -> Result<f64, Error> {
+pub fn brightness_at(params: &Json, distance: f64) -> Result<f64, Error> {
     let (points, from_surface) = (curve(params)?, distance - number(params, "radius")?);
     let next = points.iter().position(|(start, _)| *start > from_surface);
     Ok(match next {

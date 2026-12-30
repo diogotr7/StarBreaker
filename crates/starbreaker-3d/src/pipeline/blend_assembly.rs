@@ -5782,7 +5782,7 @@ mod custom_normals;
 mod mesh_steps;
 mod part_tree;
 mod planet_scene;
-pub(crate) use planet_scene::{BodySurface, Place, PlanetScene, SunLamp, METERS_PER_UNIT};
+pub(crate) use planet_scene::{BodySurface, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, METERS_PER_UNIT};
 mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;

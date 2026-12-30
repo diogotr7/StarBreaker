@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use starbreaker_blend::constraint::CopyRotation;
 use starbreaker_blend::dna::{layout, Record};
 use starbreaker_blend::{
     allocate_idprop_blocks, build_attribute, build_attribute_array, write_block, write_idprop_blocks, IdPropValue, PtrAlloc,
@@ -137,6 +138,7 @@ impl MeshObject<'_> {
             location: self.location,
             rotation: self.rotation,
             scale: self.scale,
+            turns_with: 0,
             hidden_from: self.hidden_from,
             wire: self.wire,
             properties: self.properties,
@@ -173,6 +175,8 @@ pub struct SceneObject<'a> {
     /// XYZ Euler angles, in radians.
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
+    /// The address of an object whose rotation in the world this one takes, 0 for none.
+    pub turns_with: u64,
     /// `HIDE_*` bits.
     pub hidden_from: i16,
     /// Blender draws only the edges in the viewport.
@@ -202,6 +206,10 @@ impl SceneObject<'_> {
         if self.wire {
             object.number("dt", DRAW_WIRE);
         }
+        let constraint = (self.turns_with != 0).then(|| CopyRotation::new(self.turns_with, ptrs));
+        if let Some(constraint) = &constraint {
+            object.list("constraints", &[constraint.ptr]);
+        }
         let mut slots = None;
         match self.shows {
             Shows::Mesh { ptr, slots: own } => {
@@ -219,6 +227,9 @@ impl SceneObject<'_> {
         object.write(out, b"OB\0\0", object_ptr);
         if let Some(properties) = &properties {
             write_idprop_blocks(out, properties);
+        }
+        if let Some(constraint) = constraint {
+            constraint.write(out);
         }
         if let Some((materials, links, own)) = slots {
             let mut is_linked: Vec<u8> = own.iter().map(|material| (*material != 0).into()).collect();
@@ -396,7 +407,7 @@ mod tests {
     fn an_empty_shows_a_box_and_an_object_shows_a_mesh_from_elsewhere() {
         let write = |shows: Shows| {
             let object = SceneObject {
-                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], hidden_from: 0,
+                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], turns_with: 0, hidden_from: 0,
                 wire: false, properties: Vec::new(),
             };
             let mut out = BLEND_MAGIC.to_vec();

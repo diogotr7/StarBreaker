@@ -66,9 +66,14 @@ fn a_package_has_its_files_and_finds_its_images() {
     assert_eq!((&planet["radius"], &planet["blender_meters_per_unit"]), (&295_000.0.into(), &1000.0.into()));
 
     let blend = BlendFile::parse(package("scene.blend")).unwrap();
-    assert_eq!(blend.ids(b"OB").map(|object| object.id_name().to_owned()).collect::<Vec<_>>(), ["stanton2b", "Sun", "Camera"]);
-    let surface = &planet["surface"];
-    let images = [&scene["world"]["environment"], &surface["climate_map"]["image"], &surface["near_colors"][0], &surface["near_colors"][1]];
+    assert_eq!(blend.ids(b"OB").map(|object| object.id_name().to_owned()).collect::<Vec<_>>(), ["stanton2b", "Sun", "stanton2b Air", "Camera"]);
+    let (surface, air) = (&planet["surface"], &planet["air"]);
+    // The air of this body is 5 km high.
+    assert_eq!(air["top_radius"].as_f64().unwrap().round(), 300_000.0);
+    let images = [
+        &scene["world"]["environment"], &surface["climate_map"]["image"], &surface["near_colors"][0], &surface["near_colors"][1], &air["rayleigh"], &air["mie"],
+        &air["light"],
+    ];
     assert_eq!(blend.ids(b"IM").count(), images.len());
     for image in images {
         assert!(!file(image.as_str().unwrap()).is_empty());
@@ -91,7 +96,8 @@ fn each_gas_giant_has_its_clouds_and_its_tint() {
             assert!(!file(surface[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        assert_eq!(blend.ids(b"IM").count(), 3, "{}", planet.id);
+        // The sky, the two above and the three of the air.
+        assert_eq!(blend.ids(b"IM").count(), 6, "{}", planet.id);
     }
 }
 

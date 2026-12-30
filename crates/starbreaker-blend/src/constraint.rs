@@ -1,12 +1,14 @@
 //! Object constraints as Blender 5.1 `.blend` blocks: a Copy Transforms
 //! constraint (`bConstraint` + `bTransLikeConstraint`) that makes an object
-//! follow one bone of an armature ([`CopyTransforms`]), and
-//! [`set_object_constraints`] to hang it on `Object.constraints`.
+//! follow one bone of an armature ([`CopyTransforms`]), with
+//! [`set_object_constraints`] to hang it on `Object.constraints`, and a Copy
+//! Rotation constraint that makes it turn with another object ([`CopyRotation`]).
 //!
 //! Layouts from the bundled DNA1 (`dna1_blender501.bin`): `bConstraint` #118
 //! (184 bytes), `bTransLikeConstraint` #128 (80 bytes), `Object.constraints`
 //! at 1088. Enum values from Blender's `DNA_constraint_types.h`.
 
+use crate::dna::Record;
 use crate::{PtrAlloc, write_block, write_cstr_fixed, write_f32, write_i16, write_ptr};
 
 pub const SDNA_IDX_CONSTRAINT: u32 = 118;
@@ -56,6 +58,43 @@ impl CopyTransforms {
     pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_block(out, b"DATA", SDNA_IDX_CONSTRAINT, self.ptr, 1, &self.constraint);
         write_block(out, b"DATA", SDNA_IDX_TRANS_LIKE_CONSTRAINT, self.data_ptr, 1, &self.data);
+    }
+}
+
+/// `CONSTRAINT_TYPE_ROTLIKE` (Copy Rotation).
+const CONSTRAINT_TYPE_ROTLIKE: f64 = 8.0;
+/// `ROTLIKE_X | ROTLIKE_Y | ROTLIKE_Z`.
+const ROTLIKE_ALL_AXES: f64 = 7.0;
+
+/// A Copy Rotation constraint from world space to world space: the object has the
+/// rotation of the target in place of its own, and keeps its place and scale.
+pub struct CopyRotation {
+    pub ptr: u64,
+    data_ptr: u64,
+    constraint: Record,
+    data: Record,
+}
+
+impl CopyRotation {
+    pub fn new(target_ptr: u64, ptrs: &mut PtrAlloc) -> Self {
+        let (ptr, data_ptr) = (ptrs.alloc(), ptrs.alloc());
+        // The spaces (world), the mix mode (replace) and the euler order (that of the object) are 0.
+        let mut constraint = Record::new("bConstraint");
+        constraint
+            .ptr("data", data_ptr)
+            .number("type", CONSTRAINT_TYPE_ROTLIKE)
+            .number("ui_expand_flag", 1.0)
+            .text("name", "Copy Rotation")
+            .f32("enforce", 1.0);
+        let mut data = Record::new("bRotateLikeConstraint");
+        data.ptr("tar", target_ptr).number("flag", ROTLIKE_ALL_AXES);
+        Self { ptr, data_ptr, constraint, data }
+    }
+
+    /// Write the constraint and its data (in the owner object's DATA chain).
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
+        self.constraint.write(out, b"DATA", self.ptr);
+        self.data.write(out, b"DATA", self.data_ptr);
     }
 }
 

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use starbreaker_chunks::{ChunkFile, known_types::crch};
 
-use super::{Absorption, Mie, PlanetTech, Rayleigh};
+use super::{Absorption, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading};
 
 /// One level of a colour table: rows of RGB and gloss.
 pub(super) type Level = Vec<Vec<[u8; 4]>>;
@@ -99,12 +99,18 @@ pub(super) struct Atmosphere {
     pub mie: Mie,
     #[serde(rename = "Absorption")]
     pub absorption: Absorption,
+    #[serde(rename = "Shading")]
+    pub shading: Shading,
+    #[serde(rename = "NightSky")]
+    pub night_sky: NightSky,
 }
 
 #[derive(Deserialize)]
 pub(super) struct AtmosphereGeneral {
     #[serde(rename = "AtmoHeight")]
     pub height: f32,
+    #[serde(flatten)]
+    pub ground: GroundBounce,
 }
 
 #[derive(Deserialize)]

@@ -95,7 +95,7 @@ mod tests {
     /// The place on the image in the game's own numbers: `v` goes down from the top row.
     fn game_uv(point: [f64; 3], matrix: [[f64; 2]; 3]) -> [f64; 2] {
         let tree = star(Some(StarImage { path: "//noise.exr", matrix }));
-        let reader = Reader { tree: &tree, point, pictures: &[] };
+        let reader = Reader::of_body(&tree, point, &[]);
         let [u, v, _] = reader.input(reader.node("Star Image"), 0);
         [u, 1.0 - v]
     }
@@ -131,7 +131,8 @@ mod tests {
     fn the_light_is_the_image_times_the_colour() {
         let tree = star(Some(StarImage { path: "//noise.exr", matrix: PLAIN }));
         let noise = Picture::one([0.8, 0.6, 0.4]);
-        let reader = Reader { tree: &tree, point: [1.0, 0.0, 0.0], pictures: &[("Star Image", &noise)] };
+        let pictures = [("Star Image", &noise)];
+        let reader = Reader::of_body(&tree, [1.0, 0.0, 0.0], &pictures);
         let emission = |tree: &NodeTree| tree.nodes().iter().position(|node| node.idname() == "ShaderNodeEmission").unwrap();
         assert_near(reader.input(emission(&tree), 0), [0.8, 0.3, 0.1]);
         assert_near(reader.input(emission(&tree), 1), [18.0; 3]);
