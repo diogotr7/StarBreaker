@@ -66,9 +66,24 @@ impl Prism {
     /// `None` for a triangle without area.
     fn new(corners: [[f32; 3]; 3]) -> Option<Self> {
         let c = corners.map(|p| p.map(f64::from));
-        let normal = unit(cross(sub(c[1], c[0]), sub(c[2], c[0])))?;
-        let edge = |i: usize| unit(cross(sub(c[(i + 1) % 3], c[i]), normal));
-        Some(Self { corners: c, normal, outward: [edge(0)?, edge(1)?, edge(2)?] })
+        Self::in_plane(c, unit(cross(sub(c[1], c[0]), sub(c[2], c[0])))?)
+    }
+
+    /// `None` for a triangle with two corners in one place.
+    fn in_plane(corners: [V3; 3], normal: V3) -> Option<Self> {
+        let edge = |i: usize| unit(cross(sub(corners[(i + 1) % 3], corners[i]), normal));
+        Some(Self { corners, normal, outward: [edge(0)?, edge(1)?, edge(2)?] })
+    }
+
+    /// `other`, which this plane carries, moved straight into this plane. The
+    /// plane of a small triangle can be tilted by rounding, and distances from
+    /// its edges are then too short.
+    fn flatten(&self, other: &Prism) -> Option<Prism> {
+        let onto = |p: V3| {
+            let above = self.above_plane(p);
+            [0, 1, 2].map(|k| p[k] - above * self.normal[k])
+        };
+        Self::in_plane(other.corners.map(onto), self.normal)
     }
 
     fn above_plane(&self, p: V3) -> f64 {
@@ -291,11 +306,21 @@ pub fn covered_triangles(triangles: &[Option<Triangle>]) -> Vec<Cover> {
             if o <= t
                 || later.motion != triangle.motion
                 || !bounds[o].touches(min, max)
-                || !other.carries(prism, tolerance)
                 || prism.only_touches(&other.corners, tolerance)
             {
                 return false;
             }
+            // Either plane will do: that of a small triangle is less exact.
+            let flat;
+            let other = if other.carries(prism, tolerance) {
+                other
+            } else if prism.carries(other, tolerance) {
+                flat = prism.flatten(other);
+                let Some(flat) = &flat else { return false };
+                flat
+            } else {
+                return false;
+            };
             if !cut {
                 pieces = vec![prism.corners.to_vec()];
             }
@@ -448,6 +473,33 @@ mod tests {
             let again: Vec<_> = left.iter().map(|t| t.map(|p| p.map(|x| x as f32))).collect();
             assert_eq!(covers(&again), vec![Cover::Nothing; again.len()]);
         }
+    }
+
+    /// WOR-4398: a small later face on a big one. Its own plane is less exact
+    /// far away, so only its corners lie in the plane of the big one.
+    #[test]
+    fn a_small_later_face_cuts_a_big_one() {
+        let big = [[0.0, 0.0, 1.0], [100.0, 0.0, 1.0], [0.0, 100.0, 1.0]];
+        let small = [[10.0, 10.0, 1.0], [10.1, 10.0, 1.00001], [10.0, 10.1, 1.0]];
+        let [b, s] = [big, small].map(|t| Prism::new(t).unwrap());
+        let tolerance = rounding(&[big, small].map(|corners| Some(Triangle { corners, motion: 0 })));
+        assert!(b.carries(&s, tolerance) && !s.carries(&b, tolerance));
+        assert!((area(&left(&[big, small])) - 5000.0).abs() < 1e-3);
+        assert!(matches!(covers(&[big, small])[..], [Cover::Part(_), Cover::Nothing]));
+    }
+
+    /// WOR-4398: rounding can tilt the plane of a sliver far away from that of
+    /// the face it lies on. The cut is no wider than the sliver there and the tolerance.
+    #[test]
+    fn a_tilted_sliver_does_not_cut_a_wide_slit() {
+        let big = [[0.0, 0.0, 1.0], [100.0, 0.0, 1.0], [0.0, 100.0, 1.0]];
+        // 14 m long, less than 1e-6 wide seen from above, 4e-5 high.
+        let sliver = [[0.0, 0.0, 1.0], [10.0, 10.0, 1.0], [5.0, 5.000001, 1.00004]];
+        let tolerance = rounding(&[big, sliver].map(|corners| Some(Triangle { corners, motion: 0 })));
+        let gone = 5000.0 - area(&left(&[big, sliver]));
+        // The tolerance on both sides runs on past the sharp tips, so the
+        // length is that of the big face (71 m) at most.
+        assert!(gone < 71.0 * (1e-6 + 2.0 * tolerance), "{gone}");
     }
 
     /// Faces of one flat surface share edges and corners, also where a corner
