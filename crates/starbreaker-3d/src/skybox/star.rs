@@ -10,6 +10,7 @@
 //! - [`system_star`] finds the star of a sky's system and returns its index JSON.
 //! - [`parse_star`] reads the star entity of one ALE entity document.
 //! - [`StarLight::to_json`] resolves the delta and places the star in system space.
+//! - [`brightness_at`] evaluates the authored brightness curve at a distance.
 //!
 //! The light is a point at the star position: the direction toward the star
 //! from a viewer at `p` (system space) is `normalize(position - p)`.
@@ -21,6 +22,7 @@ use starbreaker_cryxml::CryXml;
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
+use super::systems::{socpaks_in, system_directory};
 use super::{inner_name, read_archive_file, system_placement, world_error};
 use crate::Error;
 use crate::decomposed::normalize_source_path;
@@ -43,20 +45,16 @@ pub struct StarLight {
     pub authored: Map<String, Json>,
 }
 
-/// The star of the system that holds `sky_path`, as its `star` index entry.
-pub fn system_star(p4k: &MappedP4k, db: &Database, sky_path: &str) -> Result<Json, Error> {
-    let directory = sky_path.rsplit_once(['/', '\\']).map(|(dir, _)| dir)
-        .ok_or_else(|| world_error(format!("{sky_path} is not inside a system directory")))?;
+/// The star of the system that holds the container `path` (its sky or a body), as its `star`
+/// index entry.
+pub fn system_star(p4k: &MappedP4k, db: &Database, path: &str) -> Result<Json, Error> {
+    let directory = system_directory(path)?;
     let mut stars = Vec::new();
-    for entry in p4k.entries() {
-        let Some((parent, name)) = entry.name.rsplit_once('\\') else { continue };
-        if !parent.eq_ignore_ascii_case(directory) || !name.to_ascii_lowercase().ends_with(".socpak") {
-            continue;
-        }
-        let data = read_archive_file(p4k, &normalize_socpak_path(&entry.name))?;
+    for name in socpaks_in(p4k, directory) {
+        let data = read_archive_file(p4k, &normalize_socpak_path(name))?;
         let archive = P4kArchive::from_bytes(&data).map_err(Error::P4k)?;
-        for star in read_stars(&archive, &entry.name)? {
-            stars.push((entry.name.clone(), star));
+        for star in read_stars(&archive, name)? {
+            stars.push((name.to_owned(), star));
         }
     }
     let [(container, star)] = stars.as_slice() else {
@@ -70,6 +68,48 @@ pub fn system_star(p4k: &MappedP4k, db: &Database, sky_path: &str) -> Result<Jso
     json["container"] = Json::from(normalize_source_path(p4k, container));
     json["class"] = Json::from(record);
     Ok(json)
+}
+
+/// The brightness of the star light (the factor on its colour, `SunColor` of the shaders) at
+/// `distance` metres from the centre of the star. `params` is the `params` of its index entry.
+///
+/// The curve has the points (`dist1`, `intensity1`) to (`dist4`, `intensity4`), with straight lines
+/// between them. Its distance starts at the surface of the star, `radius` from the centre. Three
+/// captures agree with that to 1e-3 (WOR-4650). Outside the curve the end point holds, which no
+/// capture shows; [`curve_covers`] tells if that is so.
+pub(crate) fn brightness_at(params: &Json, distance: f64) -> Result<f64, Error> {
+    let (points, from_surface) = (curve(params)?, distance - number(params, "radius")?);
+    let next = points.iter().position(|(start, _)| *start > from_surface);
+    Ok(match next {
+        Some(0) => points[0].1,
+        None => points[points.len() - 1].1,
+        Some(next) => {
+            let ((start, low), (end, high)) = (points[next - 1], points[next]);
+            low + (high - low) * (from_surface - start) / (end - start)
+        }
+    })
+}
+
+/// Whether the authored curve has points on both sides of `distance`.
+pub(crate) fn curve_covers(params: &Json, distance: f64) -> Result<bool, Error> {
+    let (points, from_surface) = (curve(params)?, distance - number(params, "radius")?);
+    Ok((points[0].0..=points[points.len() - 1].0).contains(&from_surface))
+}
+
+fn curve(params: &Json) -> Result<[(f64, f64); 4], Error> {
+    let mut points = [(0.0, 0.0); 4];
+    for (index, point) in points.iter_mut().enumerate() {
+        *point = (number(params, &format!("dist{}", index + 1))?, number(params, &format!("intensity{}", index + 1))?);
+    }
+    if points.is_sorted_by(|a, b| a.0 < b.0) {
+        Ok(points)
+    } else {
+        Err(world_error(format!("the brightness curve of the star does not go outward: {points:?}")))
+    }
+}
+
+fn number(params: &Json, key: &str) -> Result<f64, Error> {
+    params[key].as_f64().ok_or_else(|| world_error(format!("the star has no number {key}")))
 }
 
 fn read_stars(archive: &P4kArchive<'_>, path: &str) -> Result<Vec<StarLight>, Error> {
@@ -204,5 +244,25 @@ mod tests {
         for (got, want) in color.iter().zip([1.0, 0.708_38, 0.545_73]) {
             assert!((got - want).abs() < 1e-4, "{color:?}");
         }
+    }
+
+    #[test]
+    fn the_brightness_curve_starts_at_the_surface_of_the_star() {
+        let params = serde_json::json!({
+            "radius": 100.0, "dist1": 1000.0, "intensity1": 2.0, "dist2": 2000.0, "intensity2": 1.5,
+            "dist3": 3000.0, "intensity3": 1.0, "dist4": 5000.0, "intensity4": 0.5,
+        });
+        for (distance, brightness, covered) in [
+            (1100.0, 2.0, true), (1600.0, 1.75, true), (2100.0, 1.5, true), (4600.0, 0.625, true), (5100.0, 0.5, true),
+            (1000.0, 2.0, false), (9000.0, 0.5, false),
+        ] {
+            assert_eq!(brightness_at(&params, distance).unwrap(), brightness, "{distance}");
+            assert_eq!(curve_covers(&params, distance).unwrap(), covered, "{distance}");
+        }
+        let mut broken = params.clone();
+        broken["dist3"] = 1500.0.into();
+        assert!(brightness_at(&broken, 1600.0).is_err());
+        broken["dist3"] = Json::Null;
+        assert!(brightness_at(&broken, 1600.0).unwrap_err().to_string().contains("dist3"));
     }
 }

@@ -11,12 +11,14 @@
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
+//! - [`Library::planet_tree`]: a planet or moon from space ([`planet`]).
 //! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
 //! - [`zones_group`]: the modifier that takes the covered zones out of a character's body or garment.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
+//! - [`Camera`], [`Sun`], [`write_sphere`]: what the scene of a planet has beside its material.
 //! - [`SceneValue`]: the values of the scene that a material reads at render time.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
@@ -56,6 +58,7 @@ mod mip_chain;
 mod names;
 mod palette;
 pub mod plan;
+mod planet;
 mod print;
 mod probe;
 mod projector;
@@ -69,6 +72,7 @@ mod skybox;
 mod support;
 mod surface;
 mod surface_use;
+mod view;
 
 pub use builder::is_set_to as has_setting;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
@@ -82,6 +86,7 @@ pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
+pub use planet::PlanetSurface;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
 pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
@@ -94,3 +99,4 @@ pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_
 pub use support::{card_refusal, refusal};
 pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
 pub use surface_use::{SurfaceUse, SurfaceUses};
+pub use view::{write_sphere, Camera, Sun};

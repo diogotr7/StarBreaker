@@ -2444,26 +2444,7 @@ pub(crate) fn write_decomposed_export(
     );
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
 
-    let mut streamed_paths = std::collections::HashSet::new();
-    let files = files
-        .into_files()
-        .into_iter()
-        .map(|(relative_path, stored)| {
-            let bytes = match stored {
-                StoredBytes::Mem(bytes) => bytes,
-                StoredBytes::Streamed { .. } => {
-                    streamed_paths.insert(relative_path.clone());
-                    Vec::new()
-                }
-            };
-            ExportedFile {
-                kind: classify_exported_file_kind(&relative_path),
-                relative_path,
-                bytes,
-            }
-        })
-        .collect();
-    Ok(DecomposedExport { files, streamed_paths })
+    Ok(files.into_export())
 }
 
 /// A graph file of `Data/ShaderGraphs/` (not its index).
@@ -5285,6 +5266,25 @@ impl OutputFiles<'_> {
     /// Consume the wrapper, yielding path → (bytes-or-streamed marker).
     pub(crate) fn into_files(self) -> BTreeMap<String, StoredBytes> {
         self.files
+    }
+    /// The finished files, each with its kind.
+    pub(crate) fn into_export(self) -> DecomposedExport {
+        let mut streamed_paths = std::collections::HashSet::new();
+        let files = self
+            .into_files()
+            .into_iter()
+            .map(|(relative_path, stored)| {
+                let bytes = match stored {
+                    StoredBytes::Mem(bytes) => bytes,
+                    StoredBytes::Streamed { .. } => {
+                        streamed_paths.insert(relative_path.clone());
+                        Vec::new()
+                    }
+                };
+                ExportedFile { kind: classify_exported_file_kind(&relative_path), relative_path, bytes }
+            })
+            .collect();
+        DecomposedExport { files, streamed_paths }
     }
     /// Exact byte comparison against a stored entry (reads a streamed entry
     /// back from disk — collisions on the same canonical path are rare).

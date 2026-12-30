@@ -9,6 +9,9 @@
 //! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
 //! to the global maps, `color_table` checks the colour tables.
 //!
+//! [`export_planet`] writes the package of a rock body: `sun` finds the star and the place of the
+//! body, `shot` the camera, `images` makes the images and `export` puts the files together.
+//!
 //! Every value is as the game wrote it: nothing is converted, and a missing
 //! field, file or image is an [`Error::Planet`] that names the file. A layer
 //! that the game switches off (ocean, clouds) is `None`, because its other
@@ -16,12 +19,18 @@
 
 mod ale;
 mod color_table;
+mod export;
+mod images;
 mod material;
+mod shot;
+mod sun;
 #[cfg(test)]
 mod tests;
 
 pub use color_table::{ColorMip, ColorTable};
+pub use export::{export_planet, planet_scene_path};
 pub use material::SurfaceMaterial;
+pub use sun::{Sky, Sun};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};

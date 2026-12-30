@@ -5,8 +5,9 @@
 //! loads their CGFs and surface UVs. The authored material and DDS supply the
 //! linear radiance (`texture`). `bake` composites the front faces of every
 //! direction back to front as the engine blends them (`sampling`). `star` reads the system star light; `systems` finds
-//! and indexes every system sky.
+//! and indexes every system sky; `body` places a planet or moon.
 
+mod body;
 mod brush;
 mod sampling;
 mod star;
@@ -14,6 +15,9 @@ mod systems;
 mod texture;
 
 pub use star::{StarLight, parse_star, system_star};
+pub(crate) use body::body_placement;
+pub(crate) use star::{brightness_at, curve_covers};
+pub(crate) use systems::system_sky;
 pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_name, system_skyboxes};
 
 use std::collections::BTreeMap;

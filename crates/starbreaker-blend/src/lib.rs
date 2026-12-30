@@ -51,7 +51,7 @@ pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
 pub use nodes_modifier::NodesModifier;
 pub use text::write_text;
-pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
+pub use ui_prefix::{startup_ui_prefix_bytes, startup_ui_through_camera, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
 

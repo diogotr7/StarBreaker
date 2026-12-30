@@ -102,7 +102,7 @@ impl Library {
     }
 
     /// A node of the fixed group with this name.
-    fn fixed_node(&mut self, builder: &mut Builder, group: &str, label: &str) -> usize {
+    pub(crate) fn fixed_node(&mut self, builder: &mut Builder, group: &str, label: &str) -> usize {
         let group = self.fixed(builder.ptrs, group);
         let node = builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[group], [0.0; 2]);
         builder.tree.node_mut(node).label = label.into();

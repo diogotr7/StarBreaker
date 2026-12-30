@@ -1,0 +1,193 @@
+"""Check a planet package in Blender with no add-on, and render it.
+
+Move or copy the export root first: the package must find its images from its new place.
+
+    blender -b --factory-startup --python-exit-code 1 <root>/Packages/<body>/scene.blend \
+        --python blender_addon/scripts/planet_package_check.py -- <picture.png>
+
+It fails when an image is missing, when the scene is not as ``scene.json`` says, or when Cycles
+shows another ground colour than the rule of the game, which is worked out here a second time from
+the images and ``scene.json`` for each pixel of the disc.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Quaternion
+
+SAMPLES = 64
+#: The picture of the colour check, in percent of the picture of the package.
+CHECK_PERCENT = 40
+#: A colour channel is linear, 0 to 1. A graphics card filters images with steps of 1/256 texel.
+LARGEST_DIFFERENCE = 0.02
+#: The faces of the sphere are flat, so a shaded point is a little off the sphere. In pixels of the check picture.
+LARGEST_SHIFT = 0.1
+#: Pixels with a flatter view of the ground than this cosine are not compared.
+FLATTEST_VIEW = 0.25
+
+
+def _pixels(image: bpy.types.Image) -> np.ndarray:
+    """RGB with the first row at the top."""
+    width, height = image.size
+    values = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(values)
+    return values.reshape(height, width, 4)[::-1, :, :3].astype(np.float64)
+
+
+def _sample(texels: np.ndarray, u: np.ndarray, v: np.ndarray, wrap: bool) -> np.ndarray:
+    """Linear filtering between the texel centres, ``v`` from the top."""
+    height, width, _ = texels.shape
+
+    def axis(place: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        place = place * size - 0.5
+        low = np.floor(place).astype(int)
+        index = (lambda i: i % size) if wrap else (lambda i: np.clip(i, 0, size - 1))
+        return index(low), index(low + 1), (place - low)[:, None]
+
+    left, right, across = axis(u, width)
+    top, bottom, down = axis(v, height)
+    upper = texels[top, left] * (1 - across) + texels[top, right] * across
+    lower = texels[bottom, left] * (1 - across) + texels[bottom, right] * across
+    return upper * (1 - down) + lower * down
+
+
+def _file(root: Path, path: str) -> np.ndarray:
+    image = bpy.data.images.load(str(root / path))
+    image.colorspace_settings.name = "Non-Color"
+    return _pixels(image)
+
+
+def _directions(planet: dict, width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+    """For each pixel: is it on the disc, and there the direction from the centre in body axes."""
+    camera = planet["camera"]
+    position = np.array(camera["position"])
+    forward = np.array(camera["target"]) - position
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, camera["up"])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    scale = camera["sensor_width_mm"] / camera["lens_mm"] / width
+    x, y = np.meshgrid((np.arange(width) + 0.5 - width / 2) * scale, (height / 2 - np.arange(height) - 0.5) * scale)
+    rays = forward + x[..., None] * right + y[..., None] * up
+    rays /= np.linalg.norm(rays, axis=2, keepdims=True)
+    along = rays @ position
+    below = along**2 - position @ position + planet["radius"] ** 2
+    hit = below > 0
+    points = position + rays[hit] * (-along[hit] - np.sqrt(below[hit]))[:, None]
+    turn = np.array(Quaternion(planet["rotation"]).to_matrix())  # body axes to system axes
+    return hit, points @ turn / planet["radius"]
+
+
+def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
+    surface = planet["surface"]
+    u = 0.5 + np.arctan2(-up[:, 1], -up[:, 0]) / (2 * np.pi)
+    v = 0.5 - np.arcsin(np.clip(up[:, 2], -1, 1)) / np.pi
+    climate = _sample(_file(root, surface["climate_map"]["image"]), u, v, wrap=True)
+    return sum(_sample(_file(root, path), climate[:, 0], climate[:, 1], wrap=False) for path in surface["near_colors"]) / 2
+
+
+def _render(scene: bpy.types.Scene, path: Path) -> np.ndarray:
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(str(path))
+    image.colorspace_settings.name = "Non-Color"
+    return _pixels(image)
+
+
+def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path) -> None:
+    """Show the shaded point, then the albedo as light, and compare each pixel of the disc."""
+    tree = bpy.data.objects[planet["id"]].data.materials[0].node_tree
+    output = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
+    lighting = next(node for node in tree.nodes if node.type == "GROUP")
+    surface = output.inputs["Surface"].links[0].from_socket
+    emission = tree.nodes.new("ShaderNodeEmission")
+    coordinates = tree.nodes.new("ShaderNodeTexCoord")
+    # From -radius .. radius to 0 .. 1: light is not negative.
+    place = tree.nodes.new("ShaderNodeVectorMath")
+    place.operation = "MULTIPLY_ADD"
+    place.inputs[1].default_value = [scene.unit_settings.scale_length / planet["radius"] / 2] * 3
+    place.inputs[2].default_value = [0.5] * 3
+    tree.links.new(coordinates.outputs["Object"], place.inputs[0])
+    tree.links.new(emission.outputs[0], output.inputs["Surface"])
+    cycles, render = scene.cycles, scene.render
+    kept = (cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage)
+    cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width = 1, False, "GAUSSIAN", 0.01
+    render.resolution_percentage = CHECK_PERCENT
+    render.image_settings.file_format, render.image_settings.color_depth = "OPEN_EXR", "32"
+    tree.links.new(place.outputs[0], emission.inputs["Color"])
+    point = _render(scene, folder / "point.exr") * 2 - 1
+    tree.links.new(lighting.inputs["Albedo"].links[0].from_socket, emission.inputs["Color"])
+    shown = _render(scene, folder / "ground.exr")
+
+    # The outline is a polygon, so the pixels at the edge can miss the body.
+    height, width, _ = shown.shape
+    hit, up = _directions(planet, width, height)
+    eye = np.array(planet["camera"]["position"]) @ np.array(Quaternion(planet["rotation"]).to_matrix())
+    seen = up @ eye / np.linalg.norm(eye) > FLATTEST_VIEW
+    up, point, shown = up[seen], point[hit][seen], shown[hit][seen]
+    away = np.linalg.norm(eye) / planet["radius"] - 1
+    pixel = away * planet["camera"]["sensor_width_mm"] / planet["camera"]["lens_mm"] / width
+    # As the camera sees it: without the part along the view.
+    view = eye / planet["radius"] - up
+    view /= np.linalg.norm(view, axis=1, keepdims=True)
+    shift = point - up
+    shape = np.linalg.norm(shift - (shift * view).sum(axis=1, keepdims=True) * view, axis=1).max() / pixel
+    print(f"CHECK shape: {len(up)} pixels, a point is at most {shape:.3f} pixels from its place on the sphere, "
+          f"and {1 - np.linalg.norm(point, axis=1).min():.6f} radii under it")
+    assert shape < LARGEST_SHIFT, "the body, its rotation or the camera is not as scene.json says"
+    for name, direction in (("the point that Cycles shades", point / np.linalg.norm(point, axis=1)[:, None]), ("the ideal sphere", up)):
+        difference = np.abs(shown - _ground(root, planet, direction)).max(axis=1)
+        print(f"CHECK ground at {name}: mean difference {difference.mean():.6f}, 99.9 % below {np.quantile(difference, 0.999):.5f}, largest {difference.max():.5f}")
+        if direction is not up:
+            assert np.quantile(difference, 0.999) < LARGEST_DIFFERENCE, "Cycles shows another ground colour than the rule of the game"
+    tree.links.new(surface, output.inputs["Surface"])
+    for node in (emission, coordinates, place):
+        tree.nodes.remove(node)
+    cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage = kept
+
+
+def main(picture: Path) -> None:
+    package = Path(bpy.data.filepath).parent
+    root = package.parents[1]
+    manifest = json.loads((package / "scene.json").read_text())
+    planet = manifest["planet"]
+    scene = bpy.context.scene
+    assert not any("starbreaker" in name for name in bpy.context.preferences.addons.keys()), "the add-on is on"
+    for image in bpy.data.images:
+        if image.source == "FILE":
+            path = Path(bpy.path.abspath(image.filepath)).resolve()
+            assert path.is_file() and path.is_relative_to(root), f"{image.name}: {path}"
+    body = bpy.data.objects[planet["id"]]
+    assert scene.unit_settings.scale_length == planet["blender_meters_per_unit"], "units"
+    radius = max(body.dimensions) / 2 * scene.unit_settings.scale_length
+    assert abs(radius / planet["radius"] - 1) < 1e-5, f"the body has the radius {radius}"
+    assert scene.camera and scene.camera.data.clip_end > scene.camera.location.length > scene.camera.data.clip_start, "camera"
+    sun = next(item for item in scene.objects if item.type == "LIGHT")
+    toward = sun.matrix_world.to_3x3().col[2]
+    assert np.allclose(toward, planet["sun"]["direction"], atol=1e-5), f"the sun is at {toward}"
+    assert abs(sun.data.energy / planet["sun"]["lamp_strength"] - 1) < 1e-6 and sun.data.type == "SUN", "sun"
+    print(f"CHECK scene: {len(bpy.data.images)} images, camera {scene.camera.name}, world {scene.world.name}, engine {scene.render.engine}")
+
+    devices = bpy.context.preferences.addons["cycles"].preferences
+    devices.compute_device_type = "OPTIX"
+    devices.refresh_devices()
+    for device in devices.devices:
+        device.use = device.type == "OPTIX"
+    scene.cycles.device = "GPU"
+    with tempfile.TemporaryDirectory() as folder:
+        _check_colors(scene, root, planet, Path(folder))
+    scene.cycles.samples, scene.cycles.use_denoising = SAMPLES, True
+    scene.cycles.denoiser, scene.cycles.denoising_use_gpu = "OPENIMAGEDENOISE", True
+    scene.render.image_settings.file_format, scene.render.image_settings.color_depth = "PNG", "8"
+    scene.render.filepath = str(picture)
+    bpy.ops.render.render(write_still=True)
+    print(f"CHECK picture: {picture}")
+
+
+main(Path(sys.argv[sys.argv.index("--") + 1]).resolve())

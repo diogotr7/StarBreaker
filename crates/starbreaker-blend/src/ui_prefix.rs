@@ -1,6 +1,17 @@
-// Generated from a Blender 5.1.1 startup file during Phase 2 format debugging.
-// It contains the coherent WM/Workspace/bScreen DATA graph required for
-// FileGlobal.curscreen to resolve without entering Blender's library-only path.
+//! The window, workspace and screens that each written `.blend` opens with.
+//!
+//! Generated from a Blender 5.1.1 startup file during Phase 2 format debugging.
+//! It contains the coherent WM/Workspace/bScreen DATA graph required for
+//! FileGlobal.curscreen to resolve without entering Blender's library-only path.
+//! [`startup_ui_prefix_bytes`] gives it as it is, [`startup_ui_through_camera`] with 3D views that
+//! look through a camera of the file.
+
+use crate::dna::layout;
+
+/// The size of the head of a block: code, struct index, address, byte length and struct count.
+const BLOCK_HEAD: usize = 32;
+/// `RV3D_CAMOB` in `RegionView3D.persp`: the view of the camera.
+const VIEW_OF_CAMERA: u8 = 2;
 
 pub const STARTUP_UI_SCREEN_PTR: u64 = 0x1e42_868e_10d0_f740;
 
@@ -308,6 +319,29 @@ pub fn startup_ui_prefix_bytes() -> Vec<u8> {
     bytes
 }
 
+/// [`startup_ui_prefix_bytes`] with each 3D view looking through the camera object at `camera`. A
+/// view also clips at `clip_start` and `clip_end` (in units of the scene) when it leaves the camera.
+pub fn startup_ui_through_camera(camera: u64, clip_start: f32, clip_end: f32) -> Vec<u8> {
+    let mut bytes = startup_ui_prefix_bytes();
+    let (view, region) = (layout("View3D"), layout("RegionView3D"));
+    let mut head = 0;
+    while head < bytes.len() {
+        let number = |at: usize, size: usize| bytes[head + at..][..size].iter().rev().fold(0, |value, byte| value << 8 | *byte as usize);
+        let (sdna, length) = (number(4, 4), number(16, 8));
+        let data = head + BLOCK_HEAD;
+        let mut put = |field: usize, value: &[u8]| bytes[data + field..][..value.len()].copy_from_slice(value);
+        if sdna == view.sdna_index as usize {
+            put(view.offset("camera"), &camera.to_le_bytes());
+            put(view.offset("near"), &clip_start.to_le_bytes());
+            put(view.offset("far"), &clip_end.to_le_bytes());
+        } else if sdna == region.sdna_index as usize {
+            put(region.offset("persp"), &[VIEW_OF_CAMERA]);
+        }
+        head = data + length;
+    }
+    bytes
+}
+
 fn patch_startup_view3d_lens(bytes: &mut [u8]) {
     const LENS_100MM: [u8; 4] = 100.0f32.to_le_bytes();
     const LENS_50MM: [u8; 4] = 50.0f32.to_le_bytes();
@@ -323,4 +357,27 @@ fn patch_startup_view3d_lens(bytes: &mut [u8]) {
         patched, 2,
         "embedded startup UI prefix should contain two View3D 100mm lens values"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::{f32_at, ptr_at, BlendFile};
+    use crate::BLEND_MAGIC;
+
+    #[test]
+    fn each_view_looks_through_the_camera() {
+        let bytes = startup_ui_through_camera(0x1234, 2.0, 4000.0);
+        assert_eq!(bytes.len(), startup_ui_prefix_bytes().len());
+        let file = BlendFile::parse(&[BLEND_MAGIC, &bytes].concat()).unwrap();
+        let blocks = |name: &str| file.blocks().filter(|block| block.sdna == layout(name).sdna_index).collect::<Vec<_>>();
+        let (views, regions) = (blocks("View3D"), blocks("RegionView3D"));
+        assert!(!views.is_empty() && !regions.is_empty());
+        let at = |field: &str| layout("View3D").offset(field);
+        for view in views {
+            assert_eq!((ptr_at(view.data, at("camera")), f32_at(view.data, at("near")), f32_at(view.data, at("far"))), (0x1234, 2.0, 4000.0));
+            assert_eq!(f32_at(view.data, at("lens")), 50.0, "other fields stay");
+        }
+        assert!(regions.iter().all(|region| region.data[layout("RegionView3D").offset("persp")] == VIEW_OF_CAMERA));
+    }
 }

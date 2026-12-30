@@ -8,6 +8,7 @@
 //! [`export_system_skyboxes`] writes each world EXR and the index `Data/skyboxes.json`
 //! and reports each sky to a progress callback before it bakes;
 //! each index entry also holds the system's `star` light (`star::system_star`).
+//! [`system_sky`] finds the sky of the system that holds a container.
 
 use std::path::Path;
 
@@ -81,6 +82,36 @@ pub fn export_system_skyboxes(
     starbreaker_common::export_path::write(output_root, SKYBOX_INDEX, &serde_json::to_vec_pretty(&index)?)
         .map_err(|error| world_error(format!("{}: {error}", output_root.join(SKYBOX_INDEX).display())))?;
     Ok(index)
+}
+
+/// The system sky in the directory of `container`, which is a container of the same system.
+pub(crate) fn system_sky(p4k: &MappedP4k, container: &str) -> Result<String, Error> {
+    let directory = system_directory(container)?;
+    let mut skies = Vec::new();
+    for path in socpaks_in(p4k, directory) {
+        if is_system_sky(p4k, path)? {
+            skies.push(path.to_owned());
+        }
+    }
+    let [sky] = skies.as_slice() else {
+        return Err(world_error(format!("{directory} needs one system sky; found {skies:?}")));
+    };
+    Ok(sky.clone())
+}
+
+/// The directory of the P4k that holds `path`.
+pub(super) fn system_directory(path: &str) -> Result<&str, Error> {
+    path.rsplit_once(['/', '\\']).map(|(directory, _)| directory)
+        .ok_or_else(|| world_error(format!("{path} is not inside a system directory")))
+}
+
+/// Every `.socpak` directly in `directory`.
+pub(super) fn socpaks_in<'a>(p4k: &'a MappedP4k, directory: &str) -> impl Iterator<Item = &'a str> {
+    p4k.entries().iter().map(|entry| entry.name.as_str()).filter(move |path| {
+        path.rsplit_once('\\').is_some_and(|(parent, name)| {
+            parent.eq_ignore_ascii_case(directory) && name.to_ascii_lowercase().ends_with(".socpak")
+        })
+    })
 }
 
 /// The system is the directory that holds the sky and the system container
