@@ -16,7 +16,8 @@ mod texture;
 
 pub use star::{StarLight, parse_star, system_star};
 pub(crate) use body::body_placement;
-pub(crate) use star::{brightness_at, container_star, curve_covers, linear_color};
+pub use star::brightness_at;
+pub(crate) use star::{container_star, curve_covers, linear_color};
 pub(crate) use systems::system_sky;
 pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_name, system_skyboxes};
 

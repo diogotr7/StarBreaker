@@ -4,6 +4,7 @@
 //! gives a longitude and a latitude, they address the climate map, and its two values address the
 //! colour table of the ground. The game reads the table half-way between its mips 0 and 1, so the
 //! colour is the mean of the two. The surface has no smoothness, and the reflectance of its `.mtl`.
+//! The air ([`crate::planet_air`]) dims the sun on it and lights it from the sky.
 //!
 //! The rows of an image go up from the bottom in Blender and down from the top in the game, so each
 //! `v` of the game is `1 - v` here.
@@ -19,10 +20,11 @@ use starbreaker_blend::PtrAlloc;
 use crate::builder::{Builder, Constant, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
+use crate::planet_air::GroundAir;
 use crate::surface::TextureFile;
 
 const SURFACE_GROUP: &str = "SB To Principled Standard";
-/// The colour space of the colour images: the exporter has made their texels linear.
+/// The colour space of the colour images and of the air: the exporter has made their texels linear.
 pub(crate) const LINEAR: &str = "Linear Rec.709";
 
 /// What the material of a body reads.
@@ -31,6 +33,7 @@ pub struct PlanetSurface<'a> {
     pub ground: Ground<'a>,
     /// `Specular` of the terrain material.
     pub reflectance: [f64; 3],
+    pub air: GroundAir<'a>,
 }
 
 /// The images that give the colour of a body. The paths are relative to the `.blend` file (`//...`).
@@ -61,6 +64,7 @@ impl Library {
             Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
             Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
         };
+        let [albedo, sky] = self.air_on_ground(&mut builder, &surface.air, albedo);
 
         let lighting = self.fixed_node(&mut builder, SURFACE_GROUP, "");
         let geometry = builder.add("ShaderNodeNewGeometry");
@@ -69,7 +73,7 @@ impl Library {
             let index = builder.tree.node_ref(lighting).inputs().position(|socket| socket.name == name);
             (lighting, index.unwrap_or_else(|| panic!("{SURFACE_GROUP} has no input {name}")))
         };
-        for (name, from) in [("Albedo", albedo), ("Normal", normal)] {
+        for (name, from) in [("Albedo", albedo), ("Normal", normal), ("Emission", sky)] {
             let to = input(&builder, name);
             builder.link(from, to);
         }
@@ -138,7 +142,7 @@ impl Builder<'_> {
     }
 
     /// The three outputs of a node that splits `value`.
-    fn split(&mut self, idname: &str, value: SocketRef) -> [SocketRef; 3] {
+    pub(crate) fn split(&mut self, idname: &str, value: SocketRef) -> [SocketRef; 3] {
         let node = self.add(idname);
         self.link(value, (node, 0));
         [(node, 0), (node, 1), (node, 2)]

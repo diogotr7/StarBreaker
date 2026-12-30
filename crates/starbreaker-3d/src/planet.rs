@@ -12,6 +12,7 @@
 //!
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
+//! `air` works out the light of the air, and `air_images` puts it into images.
 //!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
@@ -21,6 +22,8 @@
 //! that the game switches off (ocean, clouds) is `None`, because its other
 //! fields are leftovers that can name files that do not exist.
 
+mod air;
+mod air_images;
 mod ale;
 mod color_table;
 mod export;
@@ -104,12 +107,46 @@ pub enum PlanetTech {
 
 /// Atmosphere. Lengths are in kilometres and coefficients per kilometre:
 /// `ellis3` has the Rayleigh coefficients of the Earth in that unit.
+/// `air` has the rule that the game follows with these numbers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Atmosphere {
     pub height: f32,
+    pub ground: GroundBounce,
     pub rayleigh: Rayleigh,
     pub mie: Mie,
     pub absorption: Absorption,
+    pub shading: Shading,
+    pub night_sky: NightSky,
+}
+
+/// What the ground gives back to the air. It is not the colour of the terrain, and it can be over 1.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroundBounce {
+    #[serde(rename(deserialize = "AvgGroundReflectance"))]
+    pub reflectance: f32,
+    #[serde(rename(deserialize = "AvgGroundReflectanceTint"))]
+    pub tint: [f32; 3],
+}
+
+/// Factors on the light of the air.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shading {
+    /// On the light of the sky that falls on the ground, by day and by night.
+    #[serde(rename(deserialize = "SkyIrradianceBoost"))]
+    pub sky_boost: f32,
+    #[serde(rename(deserialize = "NightSkyIrradianceBoost"))]
+    pub night_sky_boost: f32,
+    #[serde(rename(deserialize = "InscatterTint"))]
+    pub inscatter_tint: [f32; 3],
+}
+
+/// A second light in the air, from the side opposite to the sun.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NightSky {
+    #[serde(rename(deserialize = "Brightness"))]
+    pub brightness: f32,
+    #[serde(rename(deserialize = "Tint"))]
+    pub tint: [f32; 3],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -310,9 +347,12 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
         bedrock_colors: table("bedrockColorGlossLUT", bedrock_colors)?,
         atmosphere: Atmosphere {
             height: atmosphere.general.height,
+            ground: atmosphere.general.ground,
             rayleigh: atmosphere.rayleigh,
             mie: atmosphere.mie,
             absorption: atmosphere.absorption,
+            shading: atmosphere.shading,
+            night_sky: atmosphere.night_sky,
         },
         ocean,
         cloud_layer,

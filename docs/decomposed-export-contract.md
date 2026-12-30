@@ -3519,12 +3519,12 @@ It prints one JSON object on stdout and exits with 0 or 1:
 ## Planet packages
 
 `starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one body, a
-planet, a moon or a gas giant: the sphere, its surface as seen from space, the light of its star and the sky of its
-system (WOR-4650, WOR-4666).
+planet, a moon or a gas giant: the sphere, its surface as seen from space, its air, the light of its star and the sky
+of its system (WOR-4650, WOR-4664, WOR-4666).
 `<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
 and renders in Blender with no add-on. The add-on does not load these packages.
 
-It is not a model of the ground: there is no relief, and no ocean, clouds, atmosphere or city light yet.
+It is not a model of the ground: there is no relief, and no ocean, clouds or city light yet.
 
 ### Files
 
@@ -3537,6 +3537,8 @@ It is not a model of the ground: there is no relief, and no ocean, clouds, atmos
 | `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
 | `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
+| `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
+| `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
 | `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
 
 The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
@@ -3565,6 +3567,9 @@ rest. All lengths are in metres.
 | `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
 | `surface.near_colors` | Rock bodies only. The two table images, mip 0 first. |
 | `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
+| `air.top_radius` | Radius of the top of the air. |
+| `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
+| `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
 | `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
 | `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
@@ -3609,6 +3614,41 @@ The mesh is a sphere of 256 × 128 faces with smooth normals. The nodes work out
 the sphere and not from a UV map, so there is no seam and no error at the poles. The flat faces move a
 shaded point by less than 0.0002 of the radius along the view.
 
+### Air
+
+The air is a formula of the line of sight and the place of the sun, not a volume. The exporter works out the light
+and writes it to three small images; the materials only read them. So there is no noise, and the air is also right in
+EEVEE.
+
+- The object `<body> Air` is a sphere with the radius `air.top_radius`. It is a child of the body, so it moves and
+  scales with it. A Copy Rotation constraint turns its +Z to the sun lamp: turn the lamp, and the air follows.
+- Its material adds the light of the air to the picture behind it, and takes away what the air does not let through.
+  It shows only its outer side and gives no shadow.
+- The material of the body has the colour of the sun after its way through the air, and gives back the light of the
+  sky as emission.
+
+**The rule** is that of the game's `PlanetAtmospherics` shaders. `atmoParams` of the container has the heights and
+coefficients. The game makes each body a planet of 6360 km: the heights are scaled with the radius of the body, the
+coefficients per kilometre are not. So the air of a body stays the same when all its lengths change by one factor.
+Light that is scattered one time is summed along each line of sight. All further scatters are one number for each
+height and height of the sun, equal from all sides. `crates/starbreaker-3d/src/planet/air.rs` has all steps.
+
+**The images.** `rayleigh` and `mie` are 512 × 128: 64 heights of the sun, one time for each of 8 angles between the
+line of sight and the sun around the up direction. From the bottom, 64 rows are lines of sight that hit the ground and
+64 rows are those that pass it. The light of the air is `rayleigh` × the Rayleigh phase + `mie` × the phase of
+Cornette and Shanks, times colour and strength of the lamp. `light` is 128 × 48, three bands of 16 equal lines, from the top: what the air lets
+through for each line of sight, the sun on the ground and the light of the sky on the ground for each height of the
+sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact place of each texel.
+
+**Limits**
+
+- The camera must be outside the air. From the inside the shell shows nothing.
+- The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`). Change
+  them there too when you change the lamp.
+- An object between the shell and the ground gets the full air of the line of sight behind it.
+- EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
+  too bright or too dark: it reads a smaller copy of the images there.
+
 ### Sun, world and camera
 
 - The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The
@@ -3636,16 +3676,33 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
   two flat greys that are not in the near table; their source is not known. With the game's own table the
   mean colour of the disc is equal to 0.1 %.
 - The lit surface is 2 to 5 % brighter than in the game, most in blue: Blender and the game treat the reflection of a fully
-  rough surface in another way. Without the reflection the light is equal to albedo × sun × cosine within 0.1 % where the cosine is above 0.4.
+  rough surface in another way. Without the reflection the light in Blender is equal to albedo × sun × cosine within 0.1 % where the cosine is above 0.4.
+  The game itself is up to 2 % away from that product, also above 0.4: red is a little lower and blue a little higher.
 - At the edge of night the game is darker than the cosine rule in a band of about 5°: 0.66 of it at a cosine of 0.04, 0.94 at 0.15.
   The cause is not known.
 - Crusader: the mean colour of the disc is equal within 0.3 %. The pattern is up to 1.3 pixels off near the rim of a disc of 690 pixels,
   because the game's sphere has 2112 flat triangles and ours is rounder.
-- A gas giant has no clouds and no air here. The game's near view of Crusader has both, and they turn most of it from pink to blue-green.
+- A gas giant has no volumetric clouds here. The game's near view of Crusader has them and the air, and they turn most of it from pink to blue-green.
   `pyro5` has the same rule but was not compared with a capture.
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
+
+The air, compared in WOR-4664 with the game's near view of microTech, same camera and same light:
+
+- The game's frame has clouds, which shade the ground and the air; the package has none. With the sun high (cosine above 0.8)
+  the disc is 3 % too bright in red and green and 8 % in blue, with the differences of the surface above in it. With the sun
+  lower (cosine 0.2 to 0.8) it is 10 to 27 % too bright, most in blue.
+- The rim on the sun side is up to 21 % too dark in red and up to 8 % too bright in blue, of which up to 9 % comes from an
+  offset of a tenth of a pixel between the two cameras. Clouds explain most of it: with
+  three free numbers for their shade the error of the rule in blue goes from 25 % to 9 %.
+- The scale 6360 km / radius was read from the buffers of microTech and Hurston, and both have a radius of 1000 km. The rim of
+  Crusader (7450 km) in a screenshot gets dark with the height as this scale says; a fixed factor of 6.36 is refuted there. Daymar was
+  compared with a screenshot of unknown exposure, which cannot tell the scale.
+- Crusader's disc is too pale without its volumetric clouds.
+- Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
+  `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`),
+  `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`) and `SunIntensityByAltitude` (`nyx1`).
 
 Check a package with `blender_addon/scripts/planet_package_check.py`: move the export root, then open
 `scene.blend` with `--factory-startup`. It compares the camera, the lamp and the images with `scene.json`, and

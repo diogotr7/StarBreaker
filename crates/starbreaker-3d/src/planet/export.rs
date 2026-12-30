@@ -10,6 +10,8 @@ use starbreaker_datacore::database::Database;
 use starbreaker_nodes::Ground;
 use starbreaker_p4k::MappedP4k;
 
+use super::air::Air;
+use super::air_images::AirImages;
 use super::images::{color_exr, table_exr, values_exr};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
@@ -17,7 +19,7 @@ use super::{ColorMip, Planet, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::DecomposedExport;
-use crate::pipeline::blend_assembly::{BodySurface, METERS_PER_UNIT, Place, PlanetScene, SunLamp};
+use crate::pipeline::blend_assembly::{BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp};
 use crate::skybox::export_world;
 
 /// How far from the centre the sun lamp stands, in radii. A sun lamp lights the same from each
@@ -42,9 +44,15 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     let sky = Sky::of(p4k, db, planet)?;
     let mut files = OutputFiles::new();
     let images = sources.export(p4k, planet, &mut files)?;
+    let radius = f64::from(planet.radius);
+    let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
+    let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
+    let container = normalize_source_path(p4k, &planet.container);
+    let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
+        .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
+    let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
-    let radius = f64::from(planet.radius);
     let shot = Shot::of(radius, sky.sun.direction);
     let (z, y, x) = sky.rotation.to_euler(EulerRot::ZYX);
     let place = |position: DVec3| Place { position: position.to_array(), rotation: facing(position.normalize()) };
@@ -54,12 +62,16 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         body: &planet.id,
         radius,
         body_rotation: [x, y, z],
-        surface: BodySurface::Planet { ground: images.ground(), reflectance: planet.surface.specular },
-        sun: Some(SunLamp {
-            place: place(sky.sun.direction * radius * LAMP_PLACE),
-            color: sky.sun.color,
-            strength: sky.sun.lamp_strength(),
-            angle: sky.sun.angular_diameter,
+        surface: BodySurface::Planet(PlanetBody {
+            ground: images.ground(),
+            reflectance: planet.surface.specular,
+            air,
+            sun: SunLamp {
+                place: place(sky.sun.direction * radius * LAMP_PLACE),
+                color: sky.sun.color,
+                strength: sky.sun.lamp_strength(),
+                angle: sky.sun.angular_diameter,
+            },
         }),
         camera: place(shot.position),
         lens_mm: LENS_MM,
@@ -71,7 +83,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         sky_strength,
     };
     let blend = scene.write()?;
-    let record = planet_record(p4k, planet, &sky, &shot, &images);
+    let record = planet_record(p4k, planet, &sky, &shot, &images, &air);
     insert_package(&mut files, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
 }
@@ -213,7 +225,7 @@ pub(super) fn camera_record(shot: &Shot) -> Json {
 }
 
 /// The record `planet` of `scene.json`. Lengths are in metres.
-fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, images: &GroundImages) -> Json {
+fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, images: &GroundImages, air: &PlanetAir) -> Json {
     let sun = &sky.sun;
     let mut surface = json!({
         "material": normalize_source_path(p4k, &planet.surface.path),
@@ -234,6 +246,13 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, image
         "rotation": [sky.rotation.w, sky.rotation.x, sky.rotation.y, sky.rotation.z],
         "axes": { "north": [0.0, 0.0, 1.0], "map_center": [-1.0, 0.0, 0.0], "map_right": [0.0, -1.0, 0.0] },
         "surface": surface,
+        "air": {
+            "top_radius": air.top * f64::from(planet.radius),
+            "mie_g": air.mie_g,
+            "rayleigh": air.rayleigh,
+            "mie": air.mie,
+            "light": air.light,
+        },
         "sun": {
             "entity": sun.entity,
             "container": sun.container,

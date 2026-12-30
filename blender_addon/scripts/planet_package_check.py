@@ -7,8 +7,9 @@ Move or copy the export root first: the package must find its images from its ne
 
 It fails when an image is missing, when the scene is not as ``scene.json`` says, or when Cycles
 shows another colour than the rule of the game, which is worked out here a second time from
-the images and ``scene.json`` for each pixel of the disc. The colour of a planet is that of its ground, the
-colour of a star is its light.
+the images and ``scene.json`` for each pixel of the disc. The colour of a planet is that of its ground
+with the air hidden, the colour of a star is its light. It fails too when the shell of the air has
+another size or does not turn with the sun.
 """
 
 from __future__ import annotations
@@ -85,6 +86,23 @@ def _directions(planet: dict, width: int, height: int) -> tuple[np.ndarray, np.n
     return hit, points @ turn / planet["radius"]
 
 
+def _check_air(planet: dict) -> None:
+    """The shell has the size of the air, and its +Z stays at the sun when the lamp turns."""
+    shell, sun = bpy.data.objects[f"{planet['id']} Air"], bpy.data.objects["Sun"]
+    radius = max(shell.dimensions) / 2 * planet["blender_meters_per_unit"]
+    assert abs(radius / planet["air"]["top_radius"] - 1) < 1e-5, f"the air has the radius {radius}"
+    turns = shell.constraints["Copy Rotation"]
+    assert (turns.target, turns.mix_mode, turns.influence) == (sun, "REPLACE", 1.0), "the constraint of the air"
+    kept = tuple(sun.rotation_euler)
+    for turn in (0.0, 1.0):
+        sun.rotation_euler.x = kept[0] + turn
+        bpy.context.view_layer.update()
+        up, toward = (item.matrix_world.to_3x3().col[2].normalized() for item in (shell, sun))
+        assert (up - toward).length < 1e-5, f"the air has its sun at {up}, the lamp is at {toward}"
+    sun.rotation_euler = kept
+    bpy.context.view_layer.update()
+
+
 def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
     surface = planet["surface"]
     u = 0.5 + np.arctan2(-up[:, 1], -up[:, 0]) / (2 * np.pi)
@@ -142,8 +160,8 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
     if is_star:
         tree.links.new(surface, output.inputs["Surface"])
     else:
-        lighting = next(node for node in tree.nodes if node.type == "GROUP")
-        tree.links.new(lighting.inputs["Albedo"].links[0].from_socket, emission.inputs["Color"])
+        albedo = next(node for node in tree.nodes if node.label == "Sunlit Albedo").inputs[0].links[0].from_socket
+        tree.links.new(albedo, emission.inputs["Color"])
     shown = _render(scene, folder / "ground.exr")
     if is_star:
         shown = shown / max(planet["surface"]["light"])
@@ -205,8 +223,15 @@ def main(picture: Path) -> None:
     for device in devices.devices:
         device.use = device.type == "OPTIX"
     scene.cycles.device = "GPU"
+    shell = bpy.data.objects.get(f"{planet['id']} Air")
+    assert (shell is not None) == ("air" in planet), "a planet has air, a star has none"
+    if shell:
+        _check_air(planet)
+        shell.hide_render = True
     with tempfile.TemporaryDirectory() as folder:
         _check_colors(scene, root, planet, Path(folder))
+    if shell:
+        shell.hide_render = False
     scene.cycles.samples, scene.cycles.use_denoising = SAMPLES, True
     scene.cycles.denoiser, scene.cycles.denoising_use_gpu = "OPENIMAGEDENOISE", True
     scene.render.image_settings.file_format, scene.render.image_settings.color_depth = "PNG", "8"

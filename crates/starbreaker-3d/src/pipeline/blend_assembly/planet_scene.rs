@@ -1,12 +1,16 @@
 //! The `scene.blend` of a planet package or a star package: [`PlanetScene::write`].
 //!
 //! It has the body (a smooth sphere around the origin), the camera and the sky of the star system as
-//! the world. A planet has one sun lamp too; a star has no lamp, its surface gives light. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
+//! the world. A planet has its air too (a shell around it that turns with the sun) and one sun lamp;
+//! a star has neither, its surface gives light. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
 //! are those of the star system; the body object has the rotation of the body.
 
 use starbreaker_blend::dna::Record;
+use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
-use starbreaker_nodes::{write_sphere, Camera, Ground, Library, PlanetSurface, SceneObject, Shows, StarImage, StarSurface, Sun};
+use starbreaker_nodes::{
+    write_sphere, AirShell, Camera, Ground, GroundAir, Library, PlanetSurface, SceneObject, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+};
 
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
@@ -28,8 +32,17 @@ pub(crate) struct Place {
 /// What the body looks like. Image paths are relative to the export root.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BodySurface<'a> {
-    Planet { ground: Ground<'a>, reflectance: [f32; 3] },
+    Planet(PlanetBody<'a>),
     Star(StarSurface<'a>),
+}
+
+/// A body that its sun lights.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlanetBody<'a> {
+    pub ground: Ground<'a>,
+    pub reflectance: [f32; 3],
+    pub air: PlanetAir<'a>,
+    pub sun: SunLamp,
 }
 
 /// The sun lamp of a planet.
@@ -41,6 +54,18 @@ pub(crate) struct SunLamp {
     pub angle: f64,
 }
 
+/// The air of a planet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlanetAir<'a> {
+    /// The images: `starbreaker_nodes::AirLayout` says what they hold.
+    pub rayleigh: &'a str,
+    pub mie: &'a str,
+    pub light: &'a str,
+    /// The radius of its top, in radii of the body.
+    pub top: f64,
+    pub mie_g: f64,
+}
+
 /// The content of the scene. Lengths are in metres, image paths are relative to the export root.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlanetScene<'a> {
@@ -50,7 +75,6 @@ pub(crate) struct PlanetScene<'a> {
     pub radius: f64,
     pub body_rotation: [f64; 3],
     pub surface: BodySurface<'a>,
-    pub sun: Option<SunLamp>,
     pub camera: Place,
     pub lens_mm: f64,
     pub sensor_width_mm: f64,
@@ -66,59 +90,45 @@ fn units(metres: f64) -> f32 {
     (metres / METERS_PER_UNIT) as f32
 }
 
+/// An object at a place, with no parent.
+fn object<'a>(name: &'a str, shows: Shows<'a>, place: Place) -> SceneObject<'a> {
+    SceneObject {
+        name, shows, parent: 0, location: place.position.map(units), rotation: place.rotation.map(|angle| angle as f32),
+        scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false, properties: Vec::new(),
+    }
+}
+
 impl PlanetScene<'_> {
     /// The bytes of the file, packed as each `scene.blend`.
     pub(crate) fn write(&self) -> Result<Vec<u8>, Error> {
         let mut ptrs = PtrAlloc::new(0x1000);
+        // The objects first: the collection, the views and the materials need their addresses.
+        let [mesh, camera_data, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
+        let mut blocks = Vec::new();
+        let turned = Place { rotation: self.body_rotation, ..Place::default() };
+        let body = object(self.body, Shows::Mesh { ptr: mesh, slots: &[0] }, turned).write(&mut ptrs, &mut blocks);
+        let mut objects = vec![body];
         let mut library = Library::default();
-        let from_package = |path: &str| scene_library_blend_path(self.package, path);
         let tree = match self.surface {
-            BodySurface::Planet { ground: Ground::Rock { climate, colors: [first, second] }, reflectance } => {
-                let [climate, first, second] = [climate, first, second].map(from_package);
-                let ground = Ground::Rock { climate: &climate, colors: [&first, &second] };
-                library.planet_tree(&mut ptrs, &PlanetSurface { ground, reflectance: reflectance.map(f64::from) })
-            }
-            BodySurface::Planet { ground: Ground::Gas { clouds, tint }, reflectance } => {
-                let [clouds, tint] = [clouds, tint].map(from_package);
-                let ground = Ground::Gas { clouds: &clouds, tint: &tint };
-                library.planet_tree(&mut ptrs, &PlanetSurface { ground, reflectance: reflectance.map(f64::from) })
-            }
+            BodySurface::Planet(planet) => self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut blocks)?,
             BodySurface::Star(star) => {
-                let path = star.image.map(|image| from_package(image.path));
+                let path = star.image.map(|image| self.from_package(image.path));
                 let image = star.image.zip(path.as_deref()).map(|(image, path)| StarImage { path, ..image });
                 library.star_tree(&mut ptrs, &StarSurface { image, ..star })
             }
         };
+        let camera = object("Camera", Shows::Camera(camera_data), self.camera).write(&mut ptrs, &mut blocks);
+        objects.push(camera);
         let material = SceneMaterial::plain(&mut ptrs, tree);
         let sky = Skybox::new(&mut ptrs, self.package, self.sky.to_owned(), self.sky_strength);
 
-        // The objects first: the collection and the views need their addresses.
-        let [mesh, light, camera_data, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
-        let body = Place { rotation: self.body_rotation, ..Place::default() };
-        let mut objects = Vec::new();
-        let mut object = |name, shows, place: Place| {
-            let object = SceneObject {
-                name, shows, parent: 0, location: place.position.map(units), rotation: place.rotation.map(|angle| angle as f32),
-                scale: [1.0; 3], hidden_from: 0, wire: false, properties: Vec::new(),
-            };
-            object.write(&mut ptrs, &mut objects)
-        };
-        let mut object_ptrs = vec![object(self.body, Shows::Mesh { ptr: mesh, slots: &[0] }, body)];
-        object_ptrs.extend(self.sun.map(|sun| object("Sun", Shows::Light(light), sun.place)));
-        let camera = object("Camera", Shows::Camera(camera_data), self.camera);
-        object_ptrs.push(camera);
-
         let mut out = BLEND_MAGIC.to_vec();
-        self.write_scene(&mut out, &mut ptrs, &object_ptrs, camera, &sky)?;
-        out.extend(objects);
+        self.write_scene(&mut out, &mut ptrs, &objects, camera, &sky)?;
+        out.extend(blocks);
         material.write(&mut out, self.body, material_ptr)?;
         write_sphere(&mut ptrs, &mut out, mesh, self.body, units(self.radius), material_ptr);
         let written = library.write(&mut out);
         written.map_err(|error| Error::Other(format!("node groups of the planet scene: {error}")))?;
-        if let Some(sun) = self.sun {
-            Sun { name: "Sun", color: sun.color.map(|channel| channel as f32), strength: sun.strength as f32, angle: sun.angle as f32 }
-                .write(&mut out, light);
-        }
         Camera {
             name: "Camera", lens: self.lens_mm as f32, sensor_width: self.sensor_width_mm as f32, clip_start: units(self.clip_start),
             clip_end: units(self.clip_end),
@@ -127,6 +137,55 @@ impl PlanetScene<'_> {
         write_block(&mut out, b"DNA1", SDNA_IDX_DNA1, 0x01, 1, DNA1_BYTES);
         write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
         Ok(starbreaker_blend::compress_blend_bytes(&out))
+    }
+
+    /// Adds the sun lamp and the air to the `objects`, which have the body, and all their datablocks
+    /// to `blocks`. Gives the tree of the ground.
+    fn write_planet(
+        &self, planet: &PlanetBody, ptrs: &mut PtrAlloc, library: &mut Library, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
+    ) -> Result<NodeTree, Error> {
+        let (air, sun) = (planet.air, planet.sun);
+        let [light, air_mesh, air_material_ptr] = std::array::from_fn(|_| ptrs.alloc());
+        let air_name = format!("{} Air", self.body);
+        let lamp = object("Sun", Shows::Light(light), sun.place).write(ptrs, blocks);
+        // The sun on the ground has the loss in the air already: the shell must not take it again.
+        let shell = SceneObject {
+            parent: objects[0], turns_with: lamp, hidden_from: HIDE_SHADOW,
+            ..object(&air_name, Shows::Mesh { ptr: air_mesh, slots: &[0] }, Place::default())
+        }
+        .write(ptrs, blocks);
+        objects.extend([lamp, shell]);
+
+        let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
+        let sunlight = sun.color.map(|channel| channel * sun.strength);
+        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight });
+        let ground_tree = match planet.ground {
+            Ground::Rock { climate, colors: [first, second] } => {
+                let [climate, first, second] = [climate, first, second].map(|path| self.from_package(path));
+                let ground = Ground::Rock { climate: &climate, colors: [&first, &second] };
+                library.planet_tree(ptrs, &PlanetSurface { ground, reflectance, air: ground_air })
+            }
+            Ground::Gas { clouds, tint } => {
+                let [clouds, tint] = [clouds, tint].map(|path| self.from_package(path));
+                library.planet_tree(ptrs, &PlanetSurface { ground: Ground::Gas { clouds: &clouds, tint: &tint }, reflectance, air: ground_air })
+            }
+        };
+        let tree = library.air_tree(ptrs, &AirShell {
+            rayleigh: &rayleigh, mie: &mie, light: &air_light, ground_radius: units(self.radius).into(), top: air.top, mie_g: air.mie_g,
+            sun: sunlight,
+        });
+        let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
+        material.hide_from_light_samples(ptrs);
+        material.write(blocks, &air_name, air_material_ptr)?;
+        write_sphere(ptrs, blocks, air_mesh, &air_name, units(self.radius * air.top), air_material_ptr);
+        Sun { name: "Sun", color: sun.color.map(|channel| channel as f32), strength: sun.strength as f32, angle: sun.angle as f32 }
+            .write(blocks, light);
+        Ok(ground_tree)
+    }
+
+    /// The path of an image as the package has it.
+    fn from_package(&self, path: &str) -> String {
+        scene_library_blend_path(self.package, path)
     }
 
     /// The file head, the window with its 3D views, the scene and the world. The DATA blocks of the
@@ -168,32 +227,44 @@ impl PlanetScene<'_> {
 mod tests {
     use super::*;
     use starbreaker_blend::dna::layout;
-    use starbreaker_blend::reader::{f32_at, i32_at, ptr_at, BlendFile};
+    use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     #[test]
     fn the_scene_has_the_body_its_sun_and_an_active_camera_in_kilometres() {
+        let planet = PlanetBody {
+            ground: Ground::Rock { climate: "Data/x/climate.exr", colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"] }, reflectance: [0.03, 0.04, 0.05],
+            air: PlanetAir { rayleigh: "Data/x/r.exr", mie: "Data/x/m.exr", light: "Data/x/l.exr", top: 1.02, mie_g: 0.5 },
+            sun: SunLamp {
+                place: Place { position: [600_000.0, 0.0, 0.0], rotation: [0.5, 0.0, 0.25] }, color: [1.0, 0.5, 0.25], strength: 4.5, angle: 0.07,
+            },
+        };
         let scene = PlanetScene {
             package: "moon1", body: "moon1", radius: 295_000.0, body_rotation: [0.0, 0.0, 1.5],
-            surface: BodySurface::Planet {
-                ground: Ground::Rock { climate: "Data/x/climate.exr", colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"] }, reflectance: [0.03, 0.04, 0.05],
-            },
-            sun: Some(SunLamp {
-                place: Place { position: [600_000.0, 0.0, 0.0], rotation: [0.5, 0.0, 0.25] }, color: [1.0, 0.5, 0.25], strength: 4.5, angle: 0.07,
-            }),
+            surface: BodySurface::Planet(planet),
             camera: Place { position: [0.0, -1_800_000.0, 0.0], rotation: [1.5, 0.0, 0.0] }, lens_mm: 50.0, sensor_width_mm: 36.0,
             clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0,
         };
         let file = BlendFile::parse(&scene.write().unwrap()).unwrap();
         let number = |name: &str, data: &[u8], field: &str| f32_at(data, layout(name).offset(field));
         let objects: Vec<_> = file.ids(b"OB").collect();
-        assert_eq!(objects.iter().map(|object| object.id_name()).collect::<Vec<_>>(), ["moon1", "Sun", "Camera"]);
+        assert_eq!(objects.iter().map(|object| object.id_name()).collect::<Vec<_>>(), ["moon1", "Sun", "moon1 Air", "Camera"]);
         assert_eq!(number("Object", objects[0].data, "size"), 1.0, "the mesh has the size, not the object");
         assert_eq!(f32_at(objects[0].data, layout("Object").offset("rot") + 8), 1.5);
         assert_eq!(number("Object", objects[1].data, "loc"), 600.0);
 
+        // The air belongs to the body, turns with the sun and gives no shadow.
+        let air = objects[2].data;
+        assert_eq!(ptr_at(air, layout("Object").offset("parent")), objects[0].old_ptr);
+        let hidden = |data: &[u8]| i16_at(data, layout("Object").offset("restrictflag"));
+        assert_eq!(hidden(air) & !hidden(objects[0].data), HIDE_SHADOW);
+        let constraints = file.list(air, layout("Object").offset("constraints"));
+        assert_eq!(constraints.len(), 1);
+        let copy = file.block(ptr_at(constraints[0].data, layout("bConstraint").offset("data"))).unwrap();
+        assert_eq!(ptr_at(copy.data, layout("bRotateLikeConstraint").offset("tar")), objects[1].old_ptr);
+
         let data = file.ids(b"SC").next().unwrap().data;
         let at = |field: &str| layout("Scene").offset(field);
-        assert_eq!(ptr_at(data, at("camera")), objects[2].old_ptr);
+        assert_eq!(ptr_at(data, at("camera")), objects[3].old_ptr);
         assert_eq!((f32_at(data, at("unit.scale_length")), data[at("unit.length_unit")]), (1000.0, 0));
         assert_eq!([i32_at(data, at("r.xsch")), i32_at(data, at("r.ysch"))], [1920, 1080]);
         let camera = file.ids(b"CA").next().unwrap();
@@ -206,16 +277,16 @@ mod tests {
             images.sort();
             assert_eq!(images, paths.iter().map(|path| format!("//../../Data/x/{path}")).collect::<Vec<_>>());
         };
-        has_images(&file, &["climate.exr", "mip0.exr", "mip1.exr", "sky.world.exr"]);
+        has_images(&file, &["climate.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
         let ground = Ground::Gas { clouds: "Data/x/clouds.exr", tint: "Data/x/tint.exr" };
-        let gas = PlanetScene { surface: BodySurface::Planet { ground, reflectance: [0.0; 3] }, ..scene.clone() };
-        has_images(&BlendFile::parse(&gas.write().unwrap()).unwrap(), &["clouds.exr", "sky.world.exr", "tint.exr"]);
+        let gas = PlanetScene { surface: BodySurface::Planet(PlanetBody { ground, ..planet }), ..scene.clone() };
+        has_images(&BlendFile::parse(&gas.write().unwrap()).unwrap(), &["clouds.exr", "l.exr", "m.exr", "r.exr", "sky.world.exr", "tint.exr"]);
 
-        // A star gives light itself: it has no lamp.
+        // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };
         for (image, images) in [(Some(image), &["noise.exr", "sky.world.exr"][..]), (None, &["sky.world.exr"])] {
             let surface = BodySurface::Star(StarSurface { color: [1.0, 0.5, 0.25], strength: 18.0, image });
-            let star = BlendFile::parse(&PlanetScene { surface, sun: None, ..scene.clone() }.write().unwrap()).unwrap();
+            let star = BlendFile::parse(&PlanetScene { surface, ..scene.clone() }.write().unwrap()).unwrap();
             has_images(&star, images);
             let objects: Vec<_> = star.ids(b"OB").collect();
             assert_eq!(objects.iter().map(|object| object.id_name()).collect::<Vec<_>>(), ["moon1", "Camera"]);

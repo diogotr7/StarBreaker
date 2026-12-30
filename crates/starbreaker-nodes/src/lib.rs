@@ -60,6 +60,7 @@ mod names;
 mod palette;
 pub mod plan;
 mod planet;
+mod planet_air;
 mod print;
 mod probe;
 mod projector;
@@ -89,6 +90,7 @@ pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, Text
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
 pub use planet::{Ground, PlanetSurface};
+pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
 pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};

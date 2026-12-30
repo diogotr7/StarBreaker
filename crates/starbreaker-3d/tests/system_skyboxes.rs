@@ -6,7 +6,7 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips
 //! when it is absent.
 
-use starbreaker_3d::skybox::{SKYBOX_INDEX, export_system_skyboxes, system_name, system_skyboxes};
+use starbreaker_3d::skybox::{SKYBOX_INDEX, brightness_at, export_system_skyboxes, system_name, system_skyboxes};
 use starbreaker_p4k::MappedP4k;
 
 fn p4k() -> Option<MappedP4k> {
@@ -79,8 +79,10 @@ fn index_records_a_world_per_system() {
         assert!((got - want).abs() < 1e-6, "direction {toward:?}");
     }
     let color: Vec<f64> = serde_json::from_value(pyro["color"].clone()).unwrap();
+    let brightness = brightness_at(&pyro["params"], length).unwrap();
     for (got, want) in color.iter().zip([1.185346, 0.8396706, 0.6468725]) {
         assert!((got / color[0] - want / 1.185346).abs() < 1e-4, "colour {color:?}");
+        assert!((got * brightness - want).abs() < 1e-3, "colour {color:?} with the brightness {brightness}");
     }
     // Stanton places six card meshes; each is named once.
     assert_eq!(skies[2]["world"]["source"]["meshes"].as_array().unwrap().len(), 6, "{}", skies[2]);
