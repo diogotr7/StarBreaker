@@ -1,0 +1,359 @@
+//! Reads made-up bodies from a small archive that the test writes. No game data.
+
+use serde_json::{Value, json};
+use starbreaker_chunks::known_types::crch;
+use starbreaker_p4k::MappedP4k;
+
+use super::*;
+
+const FILE: &str = r"Data\System\Test\moon1.socpak::moon1.ale";
+
+/// An archive on disk that goes away with the test.
+struct Archive {
+    p4k: MappedP4k,
+    _file: tempfile::NamedTempFile,
+}
+
+fn archive(files: &[(&str, Vec<u8>)]) -> Archive {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), zip(files)).unwrap();
+    Archive { p4k: MappedP4k::open(file.path()).unwrap(), _file: file }
+}
+
+/// A ZIP with stored members.
+fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        // Version, flags, method, time, date, CRC, sizes, name length, extra length.
+        let mut fields = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        fields.extend(crc32fast::hash(data).to_le_bytes());
+        fields.extend((data.len() as u32).to_le_bytes());
+        fields.extend((data.len() as u32).to_le_bytes());
+        fields.extend((name.len() as u16).to_le_bytes());
+        fields.extend([0, 0]);
+        out.extend(b"PK\x03\x04");
+        out.extend(&fields);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        directory.extend(b"PK\x01\x02\x14\x00");
+        directory.extend(&fields);
+        // Comment length, disk, internal and external attributes.
+        directory.extend([0; 10]);
+        directory.extend(offset.to_le_bytes());
+        directory.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    out.extend(&directory);
+    out.extend(b"PK\x05\x06\x00\x00\x00\x00");
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((directory.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// A CrCh file with one version-21 chunk per payload.
+fn ale(chunks: &[(u16, &[u8])]) -> Vec<u8> {
+    let mut out = b"CrCh".to_vec();
+    out.extend(0x746u32.to_le_bytes());
+    out.extend((chunks.len() as u32).to_le_bytes());
+    out.extend(16u32.to_le_bytes());
+    let mut offset = 16 + 16 * chunks.len() as u32;
+    for (kind, data) in chunks {
+        out.extend(kind.to_le_bytes());
+        out.extend(21u16.to_le_bytes());
+        out.extend(0i32.to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(offset.to_le_bytes());
+        offset += data.len() as u32;
+    }
+    for (_, data) in chunks {
+        out.extend(*data);
+    }
+    out
+}
+
+fn body_json() -> Value {
+    let table = |value: u8| json!({
+        "mip0": [[[value, 1, 2, 3], [4, 5, 6, 7]], [[8, 9, 10, 11], [12, 13, 14, 15]]],
+        "mip1": [[[16, 17, 18, 19]]],
+    });
+    json!({
+        "version": 21,
+        "GUID": "guid-1",
+        "data": {
+            "unread": [1, 2, 3],
+            "General": {
+                "bV5Planet": "eV4",
+                "fRotationSpeed": 4.11999989,
+                "tSphere": {
+                    // The game leaves out the extension of some bodies.
+                    "sMaterialTerrainPlanet": "textures/moon/surface",
+                    "fPlanetTerrainRadius": 295000.0,
+                    "fScaleH": 4096.0,
+                    "fNegativeOffsetWorld": 0.5,
+                    "bHemisphereMapping": false,
+                    "bGasGiant": false,
+                },
+            },
+            "atmoParams": {
+                "General": { "AtmoHeight": 32.0 },
+                "Rayleigh": { "HeightScale": 3.5, "Beta": [0.1, 0.2, 0.3] },
+                "Mie": { "HeightScale": 1.0, "Beta": [0.4, 0.5, 0.6], "G": 0.7, "RampStart": 0.0, "RampDistance": 100.0 },
+                "Absorption": { "LayerHeight": 1.0, "LayerThickness": 12.0, "Beta": [0.7, 0.8, 0.9] },
+            },
+            "cloudParams": {
+                "General": { "Enabled": false, "LayerHeight": 4.0, "Tint": [1.0, 0.5, 0.25] },
+                "Animation": { "UOffset": 0.5, "USlideSpeed": 0.0001 },
+                "Textures": { "globalCloudsMap": "textures/moon/gone.tif" },
+            },
+            "volCloudParams": {
+                "General": { "Enabled": false },
+                "Animation": { "EnableDynamicGlobalPropertyMap": true },
+                "Textures": { "GlobalPropertyMap": "", "TintGradientMap": "" },
+            },
+            "oceanParams": {
+                "General": { "Enabled": false, "Frozen": true },
+                "Geometry": { "MaterialOceanPlanet": "engine/gone.mtl", "OceanRadius": -3.0 },
+            },
+            "nearColorGlossLUT": table(0),
+            "bedrockColorGlossLUT": table(200),
+        },
+    })
+}
+
+/// Slot 4 holds a name that says "splat", so a reader that goes by the name fails.
+const SURFACE: &str = r#"<Material Shader="PlanetTerrain" Specular="0.03,0.04,0.05"><Textures>
+    <Texture Map="TexSlot4" File="Textures/moon/odd_splat_name.tif"/>
+    <Texture Map="TexSlot3" File="Textures/moon/s.tif"/>
+    <Texture Map="TexSlot8" File="Textures/moon/h.dds"/>
+</Textures></Material>"#;
+
+fn body(json: &Value) -> Vec<u8> {
+    zip(&[("moon1.ale", ale(&[(0x2, &[0; 4]), (crch::PLANET, json.to_string().as_bytes())]))])
+}
+
+fn with(container: Vec<u8>, surface: &str) -> Archive {
+    archive(&[
+        (r"Data\System\Test\moon1.socpak", container),
+        (r"Data\System\Test\station.socpak", zip(&[("station.ale", ale(&[(0x2, &[0; 4])]))])),
+        (r"Data\System\Test\plain.socpak", zip(&[("plain.xml", b"<x/>".to_vec())])),
+        (r"Data\Textures\Moon\surface.mtl", crate::test_xml::encode(surface)),
+        (r"Data\Textures\Moon\sea.mtl", crate::test_xml::encode(SURFACE)),
+        (r"Data\Textures\Moon\odd_splat_name.dds", vec![0]),
+        (r"Data\Textures\Moon\s.dds", vec![0]),
+        (r"Data\Textures\Moon\h.dds", vec![0]),
+        (r"Data\Textures\Moon\clouds.dds", vec![0]),
+        (r"Data\Textures\Moon\tint.dds", vec![0]),
+    ])
+}
+
+fn read(json: &Value) -> Result<Planet, Error> {
+    find_planet(&with(body(json), SURFACE).p4k, "moon1")
+}
+
+fn message(result: Result<Planet, Error>) -> String {
+    result.unwrap_err().to_string()
+}
+
+#[test]
+fn a_body_keeps_its_values_and_source_paths() {
+    let planet = find_planet(&with(body(&body_json()), SURFACE).p4k, "MOON1").unwrap();
+    assert_eq!((planet.id.as_str(), planet.system.as_str(), planet.guid.as_str()), ("moon1", "Test", "guid-1"));
+    assert_eq!(planet.container, r"Data\System\Test\moon1.socpak");
+    assert_eq!((planet.format_version, planet.tech, planet.gas_giant), (21, PlanetTech::V4, false));
+    // Metres, as the file has them.
+    assert_eq!((planet.radius, planet.height_scale, planet.height_negative_offset), (295000.0, 4096.0, 0.5));
+    // The game writes an f32 with 9 digits.
+    assert_eq!(planet.rotation_speed, 4.12);
+    assert_eq!(planet.surface, SurfaceMaterial {
+        path: r"Data\Textures\Moon\surface.mtl".into(),
+        shader: "PlanetTerrain".into(),
+        specular: [0.03, 0.04, 0.05],
+        climate_map: r"Data\Textures\Moon\odd_splat_name.dds".into(),
+        splat_map: r"Data\Textures\Moon\s.dds".into(),
+        height_map: r"Data\Textures\Moon\h.dds".into(),
+    });
+    assert_eq!(planet.atmosphere.rayleigh.beta, [0.1, 0.2, 0.3]);
+    assert_eq!(planet.atmosphere.absorption.layer_thickness, 12.0);
+}
+
+#[test]
+fn color_tables_keep_the_row_order_and_the_mips_of_the_file() {
+    let planet = read(&body_json()).unwrap();
+    assert_eq!(planet.near_colors.mips, [
+        ColorMip { size: 2, texels: vec![[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11], [12, 13, 14, 15]] },
+        ColorMip { size: 1, texels: vec![[16, 17, 18, 19]] },
+    ]);
+    assert_eq!(planet.bedrock_colors.mips[0].texels[0], [200, 1, 2, 3]);
+}
+
+/// The leftovers of a layer that is off name files that do not exist.
+#[test]
+fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
+    let mut json = body_json();
+    let planet = read(&json).unwrap();
+    assert_eq!((planet.ocean, planet.cloud_layer, planet.volume_clouds), (None, None, None));
+
+    let data = &mut json["data"];
+    data["oceanParams"]["General"]["Enabled"] = true.into();
+    data["oceanParams"]["Geometry"]["MaterialOceanPlanet"] = "textures/moon/sea".into();
+    data["cloudParams"]["General"]["Enabled"] = true.into();
+    data["cloudParams"]["Textures"]["globalCloudsMap"] = "textures/moon/clouds.tif".into();
+    data["volCloudParams"]["General"]["Enabled"] = true.into();
+    data["volCloudParams"]["Textures"]["GlobalPropertyMap"] = "textures/moon/clouds.dds".into();
+    let planet = read(&json).unwrap();
+    let ocean = planet.ocean.unwrap();
+    assert_eq!((ocean.material.as_str(), ocean.frozen, ocean.radius_offset), (r"Data\Textures\Moon\sea.mtl", true, -3.0));
+    let layer = planet.cloud_layer.unwrap();
+    assert_eq!((layer.map.as_deref(), layer.height, layer.u_slide_speed), (Some(r"Data\Textures\Moon\clouds.dds"), 4.0, 0.0001));
+    assert_eq!(planet.volume_clouds.unwrap(), VolumeClouds {
+        property_map: r"Data\Textures\Moon\clouds.dds".into(),
+        tint_gradient: None,
+        dynamic: true,
+    });
+
+    json["data"]["volCloudParams"]["Textures"]["TintGradientMap"] = "textures/moon/tint.dds".into();
+    let clouds = read(&json).unwrap().volume_clouds.unwrap();
+    assert_eq!(clouds.tint_gradient.as_deref(), Some(r"Data\Textures\Moon\tint.dds"));
+
+    json["data"]["cloudParams"]["Textures"]["globalCloudsMap"] = "".into();
+    let layer = read(&json).unwrap().cloud_layer.unwrap();
+    assert_eq!((layer.map, layer.height), (None, 4.0));
+}
+
+#[test]
+fn a_missing_or_bad_field_names_the_file_and_the_field() {
+    let mut json = body_json();
+    json["data"]["General"]["tSphere"].as_object_mut().unwrap().remove("fPlanetTerrainRadius");
+    let error = message(read(&json));
+    assert!(error.starts_with(FILE) && error.contains("missing field `fPlanetTerrainRadius`"), "{error}");
+
+    let mut json = body_json();
+    json["data"]["General"]["tSphere"]["fPlanetTerrainRadius"] = 0.0.into();
+    assert_eq!(message(read(&json)), format!("{FILE}: fPlanetTerrainRadius is 0"));
+
+    let mut json = body_json();
+    json["data"]["General"]["bV5Planet"] = "eV6".into();
+    let error = message(read(&json));
+    assert!(error.starts_with(FILE) && error.contains("eV6"), "{error}");
+}
+
+#[test]
+fn a_missing_image_or_material_names_the_file_that_asks_for_it() {
+    let mut json = body_json();
+    json["data"]["cloudParams"]["General"]["Enabled"] = true.into();
+    assert_eq!(
+        message(read(&json)),
+        format!("{FILE}: globalCloudsMap names 'textures/moon/gone.tif', which is not in the game data"),
+    );
+    let mut json = body_json();
+    json["data"]["General"]["tSphere"]["sMaterialTerrainPlanet"] = "".into();
+    assert_eq!(message(read(&json)), format!("{FILE}: sMaterialTerrainPlanet names '', which is not in the game data"));
+}
+
+#[test]
+fn a_bad_material_names_the_mtl() {
+    let read = |surface: &str| message(find_planet(&with(body(&body_json()), surface).p4k, "moon1"));
+    let file = r"Data\Textures\Moon\surface.mtl";
+    assert_eq!(read(&SURFACE.replace("TexSlot4", "TexSlot5")), format!("{file}: no image in TexSlot4"));
+    assert_eq!(read(&SURFACE.replace("Specular", "Other")), format!("{file}: no Specular"));
+    assert_eq!(read(&SURFACE.replace(",0.05", "")), format!("{file}: Specular is '0.03,0.04'"));
+}
+
+#[test]
+fn a_color_table_with_a_bad_shape_is_refused() {
+    let cases = [
+        (json!({}), "no levels"),
+        (json!({ "mip1": [[[0, 0, 0, 0]]] }), "no mip0"),
+        (json!({ "mip0": [[[0, 0, 0, 0], [0, 0, 0, 0]]] }), "mip0 is not square"),
+        (json!({ "mip0": [[[0, 0, 0, 0]]], "mip1": [[[0, 0, 0, 0]]] }), "mip1 is 1 wide after a level of 1"),
+    ];
+    for (table, reason) in cases {
+        let mut json = body_json();
+        json["data"]["nearColorGlossLUT"] = table;
+        assert_eq!(message(read(&json)), format!("{FILE}: nearColorGlossLUT: {reason}"));
+    }
+}
+
+#[test]
+fn a_cut_off_or_doubled_chunk_is_an_error_not_a_panic() {
+    let text = body_json().to_string();
+    let read = |ale: Vec<u8>| message(find_planet(&with(zip(&[("moon1.ale", ale)]), SURFACE).p4k, "moon1"));
+
+    let mut cut = ale(&[(crch::PLANET, text.as_bytes())]);
+    cut.pop();
+    assert_eq!(read(cut.clone()), format!("{FILE}: the planet chunk ends after the file ({} bytes)", cut.len()));
+
+    let twice = ale(&[(crch::PLANET, text.as_bytes()), (crch::PLANET, text.as_bytes())]);
+    assert_eq!(read(twice), format!("{FILE}: more than one planet chunk"));
+}
+
+#[test]
+fn an_id_without_a_body_is_an_error() {
+    let archive = with(body(&body_json()), SURFACE);
+    assert_eq!(message(find_planet(&archive.p4k, "moon9")), "moon9.socpak: not in the game data");
+    // Containers with a file of that name that is not a body.
+    for id in ["station", "plain"] {
+        assert_eq!(message(find_planet(&archive.p4k, id)), format!(r"Data\System\Test\{id}.socpak: holds no planet data"));
+    }
+}
+
+#[test]
+fn an_id_of_two_bodies_is_an_error() {
+    let archive = archive(&[
+        (r"Data\System\A\moon1.socpak", body(&body_json())),
+        (r"Data\System\B\moon1.socpak", body(&body_json())),
+        (r"Data\Textures\Moon\surface.mtl", crate::test_xml::encode(SURFACE)),
+        (r"Data\Textures\Moon\odd_splat_name.dds", vec![0]),
+        (r"Data\Textures\Moon\s.dds", vec![0]),
+        (r"Data\Textures\Moon\h.dds", vec![0]),
+    ]);
+    assert_eq!(
+        message(find_planet(&archive.p4k, "moon1")),
+        r"Data\System\A\moon1.socpak: the id 'moon1' is also the body of Data\System\B\moon1.socpak",
+    );
+}
+
+/// Test copies and bodies of an older layout are in other directories.
+#[test]
+fn a_planet_outside_a_system_directory_is_not_a_body() {
+    let outside = r"Data\System\Test\old\moon2.socpak";
+    let container = zip(&[("moon2.ale", ale(&[(crch::PLANET, body_json().to_string().as_bytes())]))]);
+    let archive = archive(&[(outside, container)]);
+    assert!(all_planets(&archive.p4k).is_empty());
+    assert_eq!(message(find_planet(&archive.p4k, "moon2")), format!("{outside}: not in the directory of a star system"));
+}
+
+/// The list leaves out what is not a body and keeps the broken one beside the good one.
+#[test]
+fn the_list_is_sorted_and_keeps_a_broken_body_as_an_error() {
+    let mut broken = body_json();
+    broken["data"].as_object_mut().unwrap().remove("atmoParams");
+    let named = |name: &str, json: &Value| zip(&[(name, ale(&[(crch::PLANET, json.to_string().as_bytes())]))]);
+    let archive = archive(&[
+        (r"Data\System\B\moon1a.socpak", named("moon1a.ale", &body_json())),
+        (r"Data\System\B\moon1.socpak", named("moon1.ale", &body_json())),
+        (r"Data\System\A\zeta.socpak", named("zeta.ale", &broken)),
+        (r"Data\System\A\garbage.socpak", b"not a zip".to_vec()),
+        (r"Data\System\A\plain.socpak", zip(&[("plain.xml", b"<x/>".to_vec())])),
+        (r"Data\Textures\Moon\surface.mtl", crate::test_xml::encode(SURFACE)),
+        (r"Data\Textures\Moon\odd_splat_name.dds", vec![0]),
+        (r"Data\Textures\Moon\s.dds", vec![0]),
+        (r"Data\Textures\Moon\h.dds", vec![0]),
+    ]);
+    let list = all_planets(&archive.p4k);
+    let rows: Vec<(&str, bool)> = list.iter().map(|entry| (entry.container.as_str(), entry.planet.is_ok())).collect();
+    assert_eq!(rows, [
+        (r"Data\System\A\garbage.socpak", false),
+        (r"Data\System\A\zeta.socpak", false),
+        (r"Data\System\B\moon1.socpak", true),
+        (r"Data\System\B\moon1a.socpak", true),
+    ]);
+    for entry in list.iter().take(2) {
+        let error = entry.planet.as_ref().unwrap_err().to_string();
+        assert!(error.starts_with(&entry.container), "{error}");
+    }
+}

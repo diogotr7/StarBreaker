@@ -1,0 +1,90 @@
+//! The terrain material of a planet and the global maps its slots name.
+//!
+//! Map names are not regular, so [`SurfaceMaterial::load`] follows the texture
+//! slots of the `.mtl`. [`image_path`] and [`material_path`] turn an authored
+//! path into the P4k path of a file that exists, or into an error that names
+//! the file and the field with the bad path.
+
+use serde::Serialize;
+use starbreaker_p4k::MappedP4k;
+
+use super::planet_error;
+use crate::Error;
+use crate::mtl::SubMaterial;
+use crate::pipeline::{datacore_path_to_p4k, load_mtl_with_reason, texture_p4k_path};
+
+/// Slots of the `PlanetTerrain` and `Planetterrainv5` shaders.
+const SPLAT_SLOT: &str = "TexSlot3";
+const CLIMATE_SLOT: &str = "TexSlot4";
+const HEIGHT_SLOT: &str = "TexSlot8";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SurfaceMaterial {
+    /// P4k path of the `.mtl`.
+    pub path: String,
+    pub shader: String,
+    pub specular: [f32; 3],
+    /// P4k path of the climate map.
+    pub climate_map: String,
+    /// P4k path of the splat map.
+    pub splat_map: String,
+    /// P4k path of the height map.
+    pub height_map: String,
+}
+
+impl SurfaceMaterial {
+    /// `file` is the planet data that names the material `authored`.
+    pub(super) fn load(p4k: &MappedP4k, file: &str, authored: &str) -> Result<Self, Error> {
+        let path = material_path(p4k, file, "sMaterialTerrainPlanet", authored)?;
+        let set = load_mtl_with_reason(p4k, &path).map_err(|reason| planet_error(file, reason))?;
+        let [material] = set.materials.as_slice() else {
+            return Err(planet_error(&path, format!("expected one material, found {}", set.materials.len())));
+        };
+        let map = |slot: &str| {
+            let texture = material.texture_slots.iter()
+                .find(|texture| texture.slot.eq_ignore_ascii_case(slot) && !texture.is_virtual)
+                .ok_or_else(|| planet_error(&path, format!("no image in {slot}")))?;
+            image_path(p4k, &path, slot, &texture.path)
+        };
+        Ok(Self {
+            shader: material.shader.clone(),
+            specular: specular(material).map_err(|reason| planet_error(&path, reason))?,
+            climate_map: map(CLIMATE_SLOT)?,
+            splat_map: map(SPLAT_SLOT)?,
+            height_map: map(HEIGHT_SLOT)?,
+            path,
+        })
+    }
+}
+
+/// The authored colour. `SubMaterial::specular` has a default for a material
+/// that writes none.
+fn specular(material: &SubMaterial) -> Result<[f32; 3], String> {
+    let authored = material.authored_attributes.iter()
+        .find(|attribute| attribute.name == "Specular")
+        .ok_or("no Specular")?;
+    authored.value.split(',')
+        .map(|channel| channel.trim().parse().ok())
+        .collect::<Option<Vec<f32>>>()
+        .and_then(|channels| channels.try_into().ok())
+        .ok_or_else(|| format!("Specular is '{}'", authored.value))
+}
+
+pub(super) fn image_path(p4k: &MappedP4k, file: &str, field: &str, authored: &str) -> Result<String, Error> {
+    existing(p4k, file, field, authored, &texture_p4k_path(authored))
+}
+
+/// The game leaves the extension out in some places.
+pub(super) fn material_path(p4k: &MappedP4k, file: &str, field: &str, authored: &str) -> Result<String, Error> {
+    let mut path = datacore_path_to_p4k(authored);
+    if !path.to_ascii_lowercase().ends_with(".mtl") {
+        path.push_str(".mtl");
+    }
+    existing(p4k, file, field, authored, &path)
+}
+
+fn existing(p4k: &MappedP4k, file: &str, field: &str, authored: &str, path: &str) -> Result<String, Error> {
+    p4k.entry_case_insensitive(path)
+        .map(|entry| entry.name.clone())
+        .ok_or_else(|| planet_error(file, format!("{field} names '{authored}', which is not in the game data")))
+}

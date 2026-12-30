@@ -1,0 +1,309 @@
+//! Reads the planets and moons of the game data.
+//!
+//! A body is a `<body>.socpak` directly in the directory of a star system
+//! (`system\<system>\`) whose `<body>.ale` holds a planet chunk
+//! (`crch::PLANET`): one JSON text. Planet chunks in other directories are test
+//! copies and bodies of an older layout. [`all_planets`] finds every body by that
+//! rule, [`find_planet`] reads one by its id. [`Planet`] keeps the fields that
+//! the planet export uses, with the P4k path of every file they came from.
+//! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
+//! to the global maps, `color_table` checks the colour tables.
+//!
+//! Every value is as the game wrote it: nothing is converted, and a missing
+//! field, file or image is an [`Error::Planet`] that names the file. A layer
+//! that the game switches off (ocean, clouds) is `None`, because its other
+//! fields are leftovers that can name files that do not exist.
+
+mod ale;
+mod color_table;
+mod material;
+#[cfg(test)]
+mod tests;
+
+pub use color_table::{ColorMip, ColorTable};
+pub use material::SurfaceMaterial;
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use starbreaker_p4k::{MappedP4k, P4kArchive, P4kEntry};
+
+use crate::Error;
+use crate::skybox::system_name;
+use material::{image_path, material_path};
+
+/// One planet or moon.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Planet {
+    /// Name of the container without its extension, such as `stanton2b`.
+    pub id: String,
+    /// Star system: the directory that holds the container.
+    pub system: String,
+    /// `GUID` as written. It does not identify a body: `ellis3` and 11 bodies of
+    /// Stanton have the same one. Use `id`.
+    pub guid: String,
+    /// P4k path of the `.socpak`.
+    pub container: String,
+    /// Version of the planet JSON.
+    pub format_version: u32,
+    pub tech: PlanetTech,
+    /// The surface pass draws the cloud property map and the tint gradient
+    /// (`volume_clouds`) in place of the climate map.
+    pub gas_giant: bool,
+    pub hemisphere_mapping: bool,
+    /// Terrain radius in metres.
+    pub radius: f32,
+    /// `fScaleH`. Taken as the range of the height map in metres; not checked
+    /// against the shader.
+    pub height_scale: f32,
+    /// `fNegativeOffsetWorld`. Taken as the part of that range below `radius`;
+    /// not checked against the shader.
+    pub height_negative_offset: f32,
+    /// `fRotationSpeed`: the length of a day in real hours, measured in the game
+    /// on `stanton4`.
+    pub rotation_speed: f32,
+    pub surface: SurfaceMaterial,
+    /// `nearColorGlossLUT`.
+    pub near_colors: ColorTable,
+    /// `bedrockColorGlossLUT`.
+    pub bedrock_colors: ColorTable,
+    pub atmosphere: Atmosphere,
+    pub ocean: Option<Ocean>,
+    pub cloud_layer: Option<CloudLayer>,
+    pub volume_clouds: Option<VolumeClouds>,
+}
+
+/// Generation of the game's planet technology.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlanetTech {
+    #[serde(rename(deserialize = "eV4"))]
+    V4,
+    #[serde(rename(deserialize = "eV5"))]
+    V5,
+}
+
+/// Atmosphere. Lengths are in kilometres and coefficients per kilometre:
+/// `ellis3` has the Rayleigh coefficients of the Earth in that unit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Atmosphere {
+    pub height: f32,
+    pub rayleigh: Rayleigh,
+    pub mie: Mie,
+    pub absorption: Absorption,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rayleigh {
+    #[serde(rename(deserialize = "HeightScale"))]
+    pub height_scale: f32,
+    #[serde(rename(deserialize = "Beta"))]
+    pub beta: [f32; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Mie {
+    #[serde(rename(deserialize = "HeightScale"))]
+    pub height_scale: f32,
+    #[serde(rename(deserialize = "Beta"))]
+    pub beta: [f32; 3],
+    #[serde(rename(deserialize = "G"))]
+    pub g: f32,
+    #[serde(rename(deserialize = "RampStart"))]
+    pub ramp_start: f32,
+    #[serde(rename(deserialize = "RampDistance"))]
+    pub ramp_distance: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Absorption {
+    #[serde(rename(deserialize = "LayerHeight"))]
+    pub layer_height: f32,
+    #[serde(rename(deserialize = "LayerThickness"))]
+    pub layer_thickness: f32,
+    #[serde(rename(deserialize = "Beta"))]
+    pub beta: [f32; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ocean {
+    /// P4k path of the ocean `.mtl`.
+    pub material: String,
+    pub frozen: bool,
+    /// `OceanRadius`. It is 0 or under 1 in every ocean that is on, so it is
+    /// taken as metres from the terrain radius, not as a radius.
+    pub radius_offset: f32,
+}
+
+/// The flat cloud shell.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CloudLayer {
+    /// `LayerHeight`, 4 to 80 where it is on. Taken as kilometres, as in [`Atmosphere`].
+    pub height: f32,
+    pub tint: [f32; 3],
+    /// P4k path of the global cloud map, when the body names one. `stanton2`
+    /// has the layer on without a map; what the game then draws is not known.
+    pub map: Option<String>,
+    pub u_offset: f32,
+    pub u_slide_speed: f32,
+}
+
+/// The volumetric clouds, which also colour a gas giant.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VolumeClouds {
+    /// P4k path of the global property map.
+    pub property_map: String,
+    /// P4k path of the tint gradient, when the body names one.
+    pub tint_gradient: Option<String>,
+    /// The game changes the property map at run time.
+    pub dynamic: bool,
+}
+
+/// A container with planet data: the body, or the reason it does not read.
+#[derive(Debug)]
+pub struct PlanetEntry {
+    /// P4k path of the `.socpak`.
+    pub container: String,
+    pub planet: Result<Planet, Error>,
+}
+
+/// Every body in the archive, sorted by system and id. A container that does
+/// not read is an entry too, so one broken file does not hide the others.
+pub fn all_planets(p4k: &MappedP4k) -> Vec<PlanetEntry> {
+    let mut found: Vec<PlanetEntry> = containers(p4k)
+        .filter(|entry| in_system_directory(&entry.name))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .filter_map(|entry| {
+            let planet = read_container(p4k, entry).transpose()?;
+            Some(PlanetEntry { container: entry.name.clone(), planet })
+        })
+        .collect();
+    // The system is the directory, so the path sorts by system, then by id.
+    found.sort_by_cached_key(|entry| entry.container.to_ascii_lowercase());
+    found
+}
+
+/// The body with this id, ignoring case.
+pub fn find_planet(p4k: &MappedP4k, id: &str) -> Result<Planet, Error> {
+    let named: Vec<&P4kEntry> = containers(p4k)
+        .filter(|entry| stem(&entry.name).eq_ignore_ascii_case(id))
+        .collect();
+    let Some(first) = named.first() else {
+        return Err(planet_error(format!("{id}.socpak"), "not in the game data"));
+    };
+    if !named.iter().any(|entry| in_system_directory(&entry.name)) {
+        return Err(planet_error(&first.name, "not in the directory of a star system"));
+    }
+    let mut planets = Vec::new();
+    for entry in named.iter().filter(|entry| in_system_directory(&entry.name)) {
+        planets.extend(read_container(p4k, entry)?);
+    }
+    match planets.len() {
+        0 => Err(planet_error(&first.name, "holds no planet data")),
+        1 => Ok(planets.remove(0)),
+        _ => {
+            let others: Vec<&str> = planets[1..].iter().map(|planet| planet.container.as_str()).collect();
+            Err(planet_error(&planets[0].container, format!("the id '{id}' is also the body of {}", others.join(", "))))
+        }
+    }
+}
+
+fn containers(p4k: &MappedP4k) -> impl Iterator<Item = &P4kEntry> {
+    p4k.entries().iter().filter(|entry| entry.name.to_ascii_lowercase().ends_with(".socpak"))
+}
+
+/// Whether the path is `..\system\<system>\<file>`.
+fn in_system_directory(path: &str) -> bool {
+    path.rsplit(['/', '\\']).nth(2).is_some_and(|directory| directory.eq_ignore_ascii_case("system"))
+}
+
+/// The body in a `.socpak`, or `None` when the container is not a body.
+fn read_container(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<Planet>, Error> {
+    let container = entry.name.as_str();
+    let bytes = p4k.read(entry).map_err(|error| planet_error(container, error))?;
+    let archive = P4kArchive::from_bytes(&bytes).map_err(|error| planet_error(container, error))?;
+    let id = stem(container);
+    let Some(member) = archive.entry_case_insensitive(&format!("{id}.ale")) else {
+        return Ok(None);
+    };
+    let file = format!("{container}::{}", member.name);
+    let ale = archive.read(member).map_err(|error| planet_error(&file, error))?;
+    let Some(json) = ale::planet_json(&ale).map_err(|reason| planet_error(&file, reason))? else {
+        return Ok(None);
+    };
+    let source = ale::parse(json).map_err(|error| planet_error(&file, error))?;
+    build(p4k, container, &file, source).map(Some)
+}
+
+fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> Result<Planet, Error> {
+    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors } = source.data;
+    let sphere = general.sphere;
+    if !(sphere.radius.is_finite() && sphere.radius > 0.0) {
+        return Err(planet_error(file, format!("fPlanetTerrainRadius is {}", sphere.radius)));
+    }
+    let table = |name: &str, levels| {
+        ColorTable::from_levels(levels).map_err(|reason| planet_error(file, format!("{name}: {reason}")))
+    };
+    // An empty name is "no image"; a name without a file is an error.
+    let optional_image = |field: &str, authored: &str| {
+        (!authored.is_empty()).then(|| image_path(p4k, file, field, authored)).transpose()
+    };
+    let ocean = ocean.general.enabled.then(|| {
+        Ok::<_, Error>(Ocean {
+            material: material_path(p4k, file, "MaterialOceanPlanet", &ocean.geometry.material)?,
+            frozen: ocean.general.frozen,
+            radius_offset: ocean.geometry.radius,
+        })
+    }).transpose()?;
+    let cloud_layer = clouds.general.enabled.then(|| {
+        Ok::<_, Error>(CloudLayer {
+            height: clouds.general.height,
+            tint: clouds.general.tint,
+            map: optional_image("globalCloudsMap", &clouds.textures.map)?,
+            u_offset: clouds.animation.u_offset,
+            u_slide_speed: clouds.animation.u_slide_speed,
+        })
+    }).transpose()?;
+    let volume_clouds = volume_clouds.general.enabled.then(|| {
+        let textures = &volume_clouds.textures;
+        Ok::<_, Error>(VolumeClouds {
+            property_map: image_path(p4k, file, "GlobalPropertyMap", &textures.property_map)?,
+            tint_gradient: optional_image("TintGradientMap", &textures.tint_gradient)?,
+            dynamic: volume_clouds.animation.dynamic,
+        })
+    }).transpose()?;
+    Ok(Planet {
+        id: stem(container).to_owned(),
+        system: system_name(container)?,
+        guid: source.guid,
+        container: container.to_owned(),
+        format_version: source.version,
+        tech: general.tech,
+        gas_giant: sphere.gas_giant,
+        hemisphere_mapping: sphere.hemisphere_mapping,
+        radius: sphere.radius,
+        height_scale: sphere.height_scale,
+        height_negative_offset: sphere.negative_offset,
+        rotation_speed: general.rotation_speed,
+        surface: SurfaceMaterial::load(p4k, file, &sphere.material)?,
+        near_colors: table("nearColorGlossLUT", near_colors)?,
+        bedrock_colors: table("bedrockColorGlossLUT", bedrock_colors)?,
+        atmosphere: Atmosphere {
+            height: atmosphere.general.height,
+            rayleigh: atmosphere.rayleigh,
+            mie: atmosphere.mie,
+            absorption: atmosphere.absorption,
+        },
+        ocean,
+        cloud_layer,
+        volume_clouds,
+    })
+}
+
+fn stem(path: &str) -> &str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+fn planet_error(file: impl Into<String>, reason: impl std::fmt::Display) -> Error {
+    Error::Planet { file: file.into(), reason: reason.to_string() }
+}

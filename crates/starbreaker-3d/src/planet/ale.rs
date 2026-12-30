@@ -1,0 +1,196 @@
+//! The planet chunk of a `.ale` and the part of its JSON that we read.
+//!
+//! [`planet_json`] finds the one planet chunk, [`parse`] reads its text into
+//! [`Source`]. The structs have the game's own nesting. Each field is
+//! required: serde names the field that is missing and its place in the text.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use starbreaker_chunks::{ChunkFile, known_types::crch};
+
+use super::{Absorption, Mie, PlanetTech, Rayleigh};
+
+/// One level of a colour table: rows of RGB and gloss.
+pub(super) type Level = Vec<Vec<[u8; 4]>>;
+
+/// The JSON text of the planet chunk, or `None` when the file has none.
+pub(super) fn planet_json(ale: &[u8]) -> Result<Option<&[u8]>, String> {
+    let ChunkFile::CrCh(chunks) = ChunkFile::from_bytes(ale).map_err(|error| error.to_string())? else {
+        return Err("expected a CrCh file".into());
+    };
+    let mut planets = chunks.chunks().iter().filter(|chunk| chunk.chunk_type == crch::PLANET);
+    let Some(chunk) = planets.next() else {
+        return Ok(None);
+    };
+    if planets.next().is_some() {
+        return Err("more than one planet chunk".into());
+    }
+    // `chunk_data` panics on a chunk that runs past the end of a cut-off file.
+    let start = chunk.offset as usize;
+    ale.get(start..start.saturating_add(chunk.size as usize))
+        .map(Some)
+        .ok_or_else(|| format!("the planet chunk ends after the file ({} bytes)", ale.len()))
+}
+
+pub(super) fn parse(json: &[u8]) -> Result<Source, serde_json::Error> {
+    serde_json::from_slice(json)
+}
+
+#[derive(Deserialize)]
+pub(super) struct Source {
+    pub version: u32,
+    #[serde(rename = "GUID")]
+    pub guid: String,
+    pub data: Data,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Data {
+    #[serde(rename = "General")]
+    pub general: General,
+    #[serde(rename = "atmoParams")]
+    pub atmosphere: Atmosphere,
+    #[serde(rename = "cloudParams")]
+    pub clouds: Clouds,
+    #[serde(rename = "volCloudParams")]
+    pub volume_clouds: VolumeClouds,
+    #[serde(rename = "oceanParams")]
+    pub ocean: Ocean,
+    #[serde(rename = "nearColorGlossLUT")]
+    pub near_colors: BTreeMap<String, Level>,
+    #[serde(rename = "bedrockColorGlossLUT")]
+    pub bedrock_colors: BTreeMap<String, Level>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct General {
+    #[serde(rename = "bV5Planet")]
+    pub tech: PlanetTech,
+    #[serde(rename = "fRotationSpeed")]
+    pub rotation_speed: f32,
+    #[serde(rename = "tSphere")]
+    pub sphere: Sphere,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Sphere {
+    #[serde(rename = "sMaterialTerrainPlanet")]
+    pub material: String,
+    #[serde(rename = "fPlanetTerrainRadius")]
+    pub radius: f32,
+    #[serde(rename = "fScaleH")]
+    pub height_scale: f32,
+    #[serde(rename = "fNegativeOffsetWorld")]
+    pub negative_offset: f32,
+    #[serde(rename = "bHemisphereMapping")]
+    pub hemisphere_mapping: bool,
+    #[serde(rename = "bGasGiant")]
+    pub gas_giant: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Atmosphere {
+    #[serde(rename = "General")]
+    pub general: AtmosphereGeneral,
+    #[serde(rename = "Rayleigh")]
+    pub rayleigh: Rayleigh,
+    #[serde(rename = "Mie")]
+    pub mie: Mie,
+    #[serde(rename = "Absorption")]
+    pub absorption: Absorption,
+}
+
+#[derive(Deserialize)]
+pub(super) struct AtmosphereGeneral {
+    #[serde(rename = "AtmoHeight")]
+    pub height: f32,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Clouds {
+    #[serde(rename = "General")]
+    pub general: CloudsGeneral,
+    #[serde(rename = "Animation")]
+    pub animation: CloudsAnimation,
+    #[serde(rename = "Textures")]
+    pub textures: CloudsTextures,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CloudsGeneral {
+    #[serde(rename = "Enabled")]
+    pub enabled: bool,
+    #[serde(rename = "LayerHeight")]
+    pub height: f32,
+    #[serde(rename = "Tint")]
+    pub tint: [f32; 3],
+}
+
+#[derive(Deserialize)]
+pub(super) struct CloudsAnimation {
+    #[serde(rename = "UOffset")]
+    pub u_offset: f32,
+    #[serde(rename = "USlideSpeed")]
+    pub u_slide_speed: f32,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CloudsTextures {
+    #[serde(rename = "globalCloudsMap")]
+    pub map: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct VolumeClouds {
+    #[serde(rename = "General")]
+    pub general: Enabled,
+    #[serde(rename = "Animation")]
+    pub animation: VolumeAnimation,
+    #[serde(rename = "Textures")]
+    pub textures: VolumeTextures,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Enabled {
+    #[serde(rename = "Enabled")]
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct VolumeAnimation {
+    #[serde(rename = "EnableDynamicGlobalPropertyMap")]
+    pub dynamic: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct VolumeTextures {
+    #[serde(rename = "GlobalPropertyMap")]
+    pub property_map: String,
+    #[serde(rename = "TintGradientMap")]
+    pub tint_gradient: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Ocean {
+    #[serde(rename = "General")]
+    pub general: OceanGeneral,
+    #[serde(rename = "Geometry")]
+    pub geometry: OceanGeometry,
+}
+
+#[derive(Deserialize)]
+pub(super) struct OceanGeneral {
+    #[serde(rename = "Enabled")]
+    pub enabled: bool,
+    #[serde(rename = "Frozen")]
+    pub frozen: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct OceanGeometry {
+    #[serde(rename = "MaterialOceanPlanet")]
+    pub material: String,
+    #[serde(rename = "OceanRadius")]
+    pub radius: f32,
+}
