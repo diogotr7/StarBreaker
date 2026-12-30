@@ -30,6 +30,7 @@ fn mesh(slots: [u32; 2]) -> Mesh {
 }
 
 /// Name of each node and whether it has a mesh; every written mesh has a primitive.
+/// The last node is the axis change that `write_glb` puts above the scene.
 fn nodes(glb: &[u8]) -> Vec<(String, bool)> {
     let (doc, _, _) = gltf::import_slice(glb).expect("glb");
     assert!(doc.meshes().all(|mesh| mesh.primitives().len() > 0), "a mesh has no primitives");
@@ -44,14 +45,14 @@ fn an_nmc_node_with_nothing_to_draw_has_no_mesh() {
             material_indices: vec![0, 0],
         };
         let glb = export_with(mesh([0, hidden]), Some(materials()), Some(nmc), Vec::new(), MaterialMode::Textures);
-        assert_eq!(nodes(&glb), [("Root".into(), true), ("Panels".into(), false)], "slot {hidden}");
+        assert_eq!(nodes(&glb), [("Root".into(), true), ("Panels".into(), false), ("CryEngine_Z_up".into(), false)], "slot {hidden}");
     }
 }
 
 #[test]
 fn a_flat_node_with_nothing_to_draw_has_no_mesh() {
     let glb = export_with(mesh([1, 2]), Some(materials()), None, Vec::new(), MaterialMode::Textures);
-    assert_eq!(nodes(&glb), [(String::new(), false)]);
+    assert_eq!(nodes(&glb), [(String::new(), false), ("CryEngine_Z_up".into(), false)]);
 }
 
 #[test]
