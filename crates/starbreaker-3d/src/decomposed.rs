@@ -395,7 +395,7 @@ pub(crate) fn no_rotation_child_local_matrix(
 fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChildTransform> {
     let mut builder = GlbBuilder::new();
     let dummy_packed = PackedMeshInfo {
-        mesh_idx: 0,
+        mesh_idx: None,
         newly_added_flat_mesh: false,
         vertex: crate::gltf::VertexAccessors::default(),
         submesh_mat_indices: Vec::new(),
@@ -9901,7 +9901,7 @@ mod tests {
         };
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
-            mesh_idx: 0,
+            mesh_idx: None,
             newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
@@ -9990,7 +9990,7 @@ mod tests {
 
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
-            mesh_idx: 0,
+            mesh_idx: None,
             newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
@@ -10044,7 +10044,7 @@ mod tests {
         };
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
-            mesh_idx: 0,
+            mesh_idx: None,
             newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),

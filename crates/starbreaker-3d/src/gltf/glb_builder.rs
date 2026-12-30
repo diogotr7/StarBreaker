@@ -190,7 +190,8 @@ type TexCache = HashMap<PackedTextureKey, TextureRegion>;
 /// Result of packing a single entity's mesh into the builder.
 #[derive(Clone)]
 pub(crate) struct PackedMeshInfo {
-    pub mesh_idx: u32,
+    /// `None` when every submesh is left out: glTF wants a primitive in each mesh.
+    pub mesh_idx: Option<u32>,
     /// True only for the pack call that appended the flat mesh. Cache hits reuse
     /// an existing mesh and must not remove it when building an NMC hierarchy.
     pub newly_added_flat_mesh: bool,
@@ -996,7 +997,7 @@ impl GlbBuilder {
                 let child_node_base = self.nodes_json.len() as u32;
                 let child_root_nodes = self.build_nmc_hierarchy(
                     child_packed.as_ref().unwrap_or(&PackedMeshInfo {
-                        mesh_idx: 0,
+                        mesh_idx: None,
                         newly_added_flat_mesh: false,
                         vertex: VertexAccessors::default(),
                         submesh_mat_indices: Vec::new(),
@@ -1101,7 +1102,8 @@ impl GlbBuilder {
                     name: Some(child.entity_name.clone()),
                     mesh: child_packed
                         .as_ref()
-                        .map(|cp| json::Index::new(cp.mesh_idx)),
+                        .and_then(|cp| cp.mesh_idx)
+                        .map(json::Index::new),
                     matrix: offset_matrix,
                     ..Default::default()
                 });
@@ -1122,7 +1124,8 @@ impl GlbBuilder {
                 name: Some(child.entity_name.clone()),
                 mesh: child_packed
                     .as_ref()
-                    .map(|cp| json::Index::new(cp.mesh_idx)),
+                    .and_then(|cp| cp.mesh_idx)
+                    .map(json::Index::new),
                 matrix: offset_matrix,
                 ..Default::default()
             });
@@ -1220,7 +1223,8 @@ impl GlbBuilder {
 
         // Cache packed glTF mesh indices by (cgf_index, palette_key).
         // Same CGF + same palette = reuse. Different palette = separate mesh.
-        let mut packed_cache: HashMap<PackedInteriorMeshKey, u32> = HashMap::new();
+        // `None`: the CGF did not load, or has nothing to draw.
+        let mut packed_cache: HashMap<PackedInteriorMeshKey, Option<u32>> = HashMap::new();
 
         let mut all_lights: Vec<crate::types::LightInfo> = Vec::new();
         let mut container_scene_nodes: Vec<json::Index<json::Node>> = Vec::new();
@@ -1252,7 +1256,7 @@ impl GlbBuilder {
                     palette_hash: palette_key,
                 };
                 let gltf_mesh_idx = if let Some(&idx) = packed_cache.get(&cache_key) {
-                    Some(idx)
+                    idx
                 } else {
                     // Load mesh data (cached by CGF index).
                     if mesh_cache[mesh_array_idx].is_none() {
@@ -1261,7 +1265,7 @@ impl GlbBuilder {
                                 .map(|(mesh, mtl, _nmc)| (mesh, mtl));
                     }
                     let Some((ref mesh, ref mtl)) = mesh_cache[mesh_array_idx] else {
-                        packed_cache.insert(cache_key, u32::MAX);
+                        packed_cache.insert(cache_key, None);
                         continue;
                     };
                     let textures = load_textures(mtl.as_ref(), effective_palette);
@@ -1275,10 +1279,10 @@ impl GlbBuilder {
                         false,
                     );
                     packed_cache.insert(cache_key, packed.mesh_idx);
-                    Some(packed.mesh_idx)
+                    packed.mesh_idx
                 };
 
-                let Some(gltf_mesh_idx) = gltf_mesh_idx.filter(|&i| i != u32::MAX) else {
+                let Some(gltf_mesh_idx) = gltf_mesh_idx else {
                     continue;
                 };
                 let node_idx = self.nodes_json.len() as u32;
@@ -1566,16 +1570,19 @@ impl GlbBuilder {
             });
         }
 
-        let mesh_idx = self.meshes_json.len() as u32;
-        if !geometry.vertex.morph_target_names.is_empty() {
-            self.morph_names.insert(self.meshes_json.len() as u32, geometry.vertex.morph_target_names.clone());
-        }
-        self.meshes_json.push(json::Mesh {
-            primitives,
-            weights: geometry.vertex.mesh_weights(),
-            name: mesh_name.map(String::from),
-            extensions: None,
-            extras: geometry.vertex.mesh_extras(),
+        let mesh_idx = (!primitives.is_empty()).then(|| {
+            let mesh_idx = self.meshes_json.len() as u32;
+            if !geometry.vertex.morph_target_names.is_empty() {
+                self.morph_names.insert(mesh_idx, geometry.vertex.morph_target_names.clone());
+            }
+            self.meshes_json.push(json::Mesh {
+                primitives,
+                weights: geometry.vertex.mesh_weights(),
+                name: mesh_name.map(String::from),
+                extensions: None,
+                extras: geometry.vertex.mesh_extras(),
+            });
+            mesh_idx
         });
 
         let packed = PackedMeshInfo {
@@ -1589,7 +1596,7 @@ impl GlbBuilder {
 
         self.scene_mesh_cache.insert(reuse_key, packed.clone());
         PackedMeshInfo {
-            newly_added_flat_mesh: true,
+            newly_added_flat_mesh: mesh_idx.is_some(),
             ..packed
         }
     }
@@ -1607,10 +1614,10 @@ impl GlbBuilder {
     ) -> Vec<u32> {
         // A cache hit did not append a flat mesh. Its existing index may be in
         // use by an earlier node, so only remove the mesh from this pack call.
-        if has_mesh && packed.newly_added_flat_mesh {
-            assert_eq!(packed.mesh_idx as usize + 1, self.meshes_json.len());
+        if let Some(flat_mesh_idx) = packed.mesh_idx.filter(|_| has_mesh && packed.newly_added_flat_mesh) {
+            assert_eq!(flat_mesh_idx as usize + 1, self.meshes_json.len());
             self.meshes_json.pop();
-            self.morph_names.remove(&packed.mesh_idx);
+            self.morph_names.remove(&flat_mesh_idx);
             // The cached mesh index is no longer valid after the pop. Geometry
             // and material dedup caches remain available for the next pack.
             self.scene_mesh_cache
@@ -1637,9 +1644,6 @@ impl GlbBuilder {
         let mut node_mesh_idx: Vec<Option<u32>> = vec![None; nmc.nodes.len()];
         if has_mesh {
             for (nmc_idx, submesh_indices) in node_submeshes.iter().enumerate() {
-                if submesh_indices.is_empty() {
-                    continue;
-                }
                 let mut primitives = Vec::new();
                 for &si in submesh_indices {
                     // Skip submeshes that were excluded during packing (e.g. NoDraw).
@@ -1654,6 +1658,9 @@ impl GlbBuilder {
                         extensions: None,
                         extras: Default::default(),
                     });
+                }
+                if primitives.is_empty() {
+                    continue;
                 }
                 node_mesh_idx[nmc_idx] = Some(self.meshes_json.len() as u32);
                 if !packed.vertex.morph_target_names.is_empty() {

@@ -7,7 +7,7 @@ use crate::mesh_rig::{MorphTarget, Skin, MAX_INFLUENCES};
 use crate::nmc::{NmcNode, NodeMeshCombo};
 use crate::types::{Mesh, SubMesh};
 
-fn submesh(first_index: u32, node: u16) -> SubMesh {
+pub(super) fn submesh(first_index: u32, node: u16) -> SubMesh {
     SubMesh { zone: None,
         material_name: Some("m".into()),
         material_id: 0,
@@ -20,7 +20,7 @@ fn submesh(first_index: u32, node: u16) -> SubMesh {
     }
 }
 
-fn quad_mesh() -> Mesh {
+pub(super) fn quad_mesh() -> Mesh {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0]];
     mesh.indices = vec![0, 1, 2, 3, 4, 5];
@@ -96,10 +96,20 @@ fn opts(material_mode: crate::pipeline::MaterialMode) -> GlbOptions {
 }
 
 fn export(mesh: Mesh, nmc: Option<NodeMeshCombo>, bones: Vec<crate::skeleton::Bone>, mode: crate::pipeline::MaterialMode) -> Vec<u8> {
+    export_with(mesh, None, nmc, bones, mode)
+}
+
+pub(super) fn export_with(
+    mesh: Mesh,
+    materials: Option<crate::mtl::MtlFile>,
+    nmc: Option<NodeMeshCombo>,
+    bones: Vec<crate::skeleton::Bone>,
+    mode: crate::pipeline::MaterialMode,
+) -> Vec<u8> {
     write_glb(
         GlbInput {
             root_mesh: Some(mesh),
-            root_materials: None,
+            root_materials: materials,
             root_textures: None,
             root_nmc: nmc,
             root_palette: None,
@@ -114,7 +124,7 @@ fn export(mesh: Mesh, nmc: Option<NodeMeshCombo>, bones: Vec<crate::skeleton::Bo
     .expect("write_glb")
 }
 
-fn nmc_node(name: &str, parent: Option<u16>, tx: f32) -> NmcNode {
+pub(super) fn nmc_node(name: &str, parent: Option<u16>, tx: f32) -> NmcNode {
     NmcNode {
         name: name.into(),
         parent_index: parent,

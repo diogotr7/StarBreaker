@@ -217,7 +217,7 @@ pub fn write_glb_with_progress(
             // Flat path — single node with root mesh, named after the entity
             builder.nodes_json.push(json::Node {
                 name: root_name.clone(),
-                mesh: Some(json::Index::new(root_packed.mesh_idx)),
+                mesh: root_packed.mesh_idx.map(json::Index::new),
                 ..Default::default()
             });
             vec![json::Index::new(0)]
@@ -336,6 +336,8 @@ pub fn write_glb_with_progress(
 
 #[cfg(test)]
 mod tests_anim;
+#[cfg(test)]
+mod tests_empty_mesh;
 #[cfg(test)]
 mod tests_interiors;
 #[cfg(test)]
