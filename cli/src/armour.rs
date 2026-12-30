@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use starbreaker_3d::character::Gender;
 
-use crate::chf::{CharacterArgs, character_animation, character_package_options, load_animation, load_loadout};
+use crate::chf::{CharacterArgs, character_animation, character_package_options, load_animation, load_loadout, write_package_files};
 use crate::common::load_dcb_bytes;
 use crate::error::{CliError, Result};
 
@@ -94,13 +94,7 @@ impl ArmourCommand {
         let opts = character_package_options(texture_mip);
         let export = starbreaker_3d::character::package::export_character_package(&p4k, &db, &chf_bytes, &name, &opts, &clips, &entries)
             .map_err(|e| CliError::InvalidInput(format!("armour package failed: {e}")))?;
-        for file in &export.files {
-            let path = output.join(&file.relative_path);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| CliError::IoPath { source: e, path: parent.display().to_string() })?;
-            }
-            std::fs::write(&path, &file.bytes).map_err(|e| CliError::IoPath { source: e, path: path.display().to_string() })?;
-        }
+        write_package_files(&output, &export.files)?;
         eprintln!("Wrote {} files under {}", export.files.len(), output.display());
         Ok(())
     }
