@@ -1,4 +1,4 @@
-//! Writes the package of a rock body: [`export_planet`].
+//! Writes the package of a body: [`export_planet`].
 //!
 //! `scene.blend` opens and renders in Blender with no add-on. `scene.json` has the numbers behind
 //! it, in metres. The contract is the chapter "Planet packages" in
@@ -7,9 +7,10 @@
 use glam::{DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
+use starbreaker_nodes::Ground;
 use starbreaker_p4k::MappedP4k;
 
-use super::images::{climate_exr, table_exr};
+use super::images::{table_exr, tint_exr, values_exr};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
 use super::{ColorMip, Planet, planet_error};
@@ -32,23 +33,15 @@ fn package_file(planet: &Planet, file: &str) -> String {
     format!("Packages/{}/{file}", planet.id)
 }
 
-/// The files of the package of a rock body.
+/// The files of the package of a body.
 ///
-/// It fails for a gas giant, whose surface is another rule, and for a body whose system folder has
-/// no sky, no star or no placement of the body: the package has no made-up light.
+/// It fails for a body whose system folder has no sky, no star or no placement of the body: the
+/// package has no made-up light.
 pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<DecomposedExport, Error> {
-    let levels = rock_colors(planet)?;
+    let sources = GroundSources::of(planet)?;
     let sky = Sky::of(p4k, db, planet)?;
     let mut files = OutputFiles::new();
-
-    let climate = replace_extension(&normalize_source_path(p4k, &planet.surface.climate_map), ".exr");
-    let climate = insert_binary_file(&mut files, climate, climate_exr(p4k, &planet.surface.climate_map)?);
-    let container = normalize_source_path(p4k, &planet.container);
-    let mut tables = Vec::new();
-    for (mip, level) in levels.into_iter().enumerate() {
-        let image = table_exr(level).ok_or_else(|| planet_error(&planet.container, format!("mip {mip} of nearColorGlossLUT could not be written as EXR")))?;
-        tables.push(insert_binary_file(&mut files, replace_extension(&container, &format!(".near_colors_mip{mip}.exr")), image));
-    }
+    let images = sources.export(p4k, planet, &mut files)?;
     let world = export_world(p4k, &sky.container, &mut files)?;
 
     let radius = f64::from(planet.radius);
@@ -61,8 +54,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         body: &planet.id,
         radius,
         body_rotation: [x, y, z],
-        climate: &climate,
-        colors: [&tables[0], &tables[1]],
+        ground: images.ground(),
         reflectance: planet.surface.specular,
         sun: place(sky.sun.direction * radius * LAMP_PLACE),
         sun_color: sky.sun.color,
@@ -78,21 +70,87 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         sky_strength: world["strength"].as_f64().ok_or_else(|| world_field("strength"))?,
     };
     insert_binary_file(&mut files, package_file(planet, "scene.blend"), scene.write()?);
-    let record = planet_record(p4k, planet, &sky, &shot, &climate, &tables);
+    let record = planet_record(p4k, planet, &sky, &shot, &images);
     insert_json_file(&mut files, planet_scene_path(planet), manifest(planet, world, record));
     insert_json_file(&mut files, package_file(planet, "palettes.json"), json!({ "version": 1, "palettes": [] }));
     insert_json_file(&mut files, package_file(planet, "liveries.json"), json!({ "version": 1, "liveries": [] }));
     Ok(files.into_export())
 }
 
-/// The two levels of the colour table that the far pass reads.
-pub(super) fn rock_colors(planet: &Planet) -> Result<[&ColorMip; 2], Error> {
-    if planet.gas_giant {
-        return Err(planet_error(&planet.container, format!("{} is a gas giant; planet export writes rock bodies only", planet.id)));
+/// What the far pass of the game reads for the colour of a body.
+#[derive(Debug, PartialEq)]
+pub(super) enum GroundSources<'a> {
+    /// The P4k path of the climate map, and two levels of the colour table.
+    Rock { climate: &'a str, levels: [&'a ColorMip; 2] },
+    /// The P4k paths of the cloud map and of the tint gradient.
+    Gas { clouds: &'a str, tint: &'a str },
+}
+
+impl<'a> GroundSources<'a> {
+    pub(super) fn of(planet: &'a Planet) -> Result<Self, Error> {
+        let lacks = |reason| planet_error(&planet.container, reason);
+        if planet.gas_giant {
+            let clouds = planet.volume_clouds.as_ref().ok_or_else(|| lacks("a gas giant with no volCloudParams"))?;
+            let tint = clouds.tint_gradient.as_deref().ok_or_else(|| lacks("a gas giant with no TintGradientMap"))?;
+            return Ok(Self::Gas { clouds: &clouds.property_map, tint });
+        }
+        match planet.near_colors.mips.as_slice() {
+            [first, second, ..] => Ok(Self::Rock { climate: &planet.surface.climate_map, levels: [first, second] }),
+            _ => Err(lacks("nearColorGlossLUT has no mip1")),
+        }
     }
-    match planet.near_colors.mips.as_slice() {
-        [first, second, ..] => Ok([first, second]),
-        _ => Err(planet_error(&planet.container, "nearColorGlossLUT has no mip1")),
+
+    /// Writes the images below `Data/`.
+    fn export(&self, p4k: &MappedP4k, planet: &Planet, files: &mut OutputFiles) -> Result<GroundImages, Error> {
+        let source = |path: &str| normalize_source_path(p4k, path);
+        let image = |path: &str| replace_extension(&source(path), ".exr");
+        match *self {
+            Self::Rock { climate, levels } => {
+                let map = insert_binary_file(files, image(climate), values_exr(p4k, climate)?);
+                let mut write_level = |mip: usize| {
+                    let name = replace_extension(&source(&planet.container), &format!(".near_colors_mip{mip}.exr"));
+                    let texels = table_exr(levels[mip])
+                        .ok_or_else(|| planet_error(&planet.container, format!("mip {mip} of nearColorGlossLUT could not be written as EXR")))?;
+                    Ok::<_, Error>(insert_binary_file(files, name, texels))
+                };
+                let tables = [write_level(0)?, write_level(1)?];
+                Ok(GroundImages::Rock { source: source(climate), climate: map, tables })
+            }
+            Self::Gas { clouds, tint } => Ok(GroundImages::Gas {
+                sources: [source(clouds), source(tint)],
+                clouds: insert_binary_file(files, image(clouds), values_exr(p4k, clouds)?),
+                tint: insert_binary_file(files, image(tint), tint_exr(p4k, tint)?),
+            }),
+        }
+    }
+}
+
+/// The exported images of [`GroundSources`] and the game files they came from, as export paths.
+enum GroundImages {
+    Rock { source: String, climate: String, tables: [String; 2] },
+    Gas { sources: [String; 2], clouds: String, tint: String },
+}
+
+impl GroundImages {
+    fn ground(&self) -> Ground<'_> {
+        match self {
+            Self::Rock { climate, tables: [first, second], .. } => Ground::Rock { climate, colors: [first, second] },
+            Self::Gas { clouds, tint, .. } => Ground::Gas { clouds, tint },
+        }
+    }
+
+    /// Adds the images to the record `surface`.
+    fn record(&self, surface: &mut Json) {
+        match self {
+            Self::Rock { source, climate, tables } => {
+                surface["climate_map"] = json!({ "source": source, "image": climate });
+                surface["near_colors"] = json!(tables);
+            }
+            Self::Gas { sources: [cloud_source, tint_source], clouds, tint } => {
+                surface["cloud_map"] = json!({ "source": cloud_source, "image": clouds });
+                surface["tint_gradient"] = json!({ "source": tint_source, "image": tint });
+            }
+        }
     }
 }
 
@@ -125,8 +183,15 @@ fn manifest(planet: &Planet, world: Json, record: Json) -> Json {
 }
 
 /// The record `planet` of `scene.json`. Lengths are in metres.
-fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, climate: &str, tables: &[String]) -> Json {
+fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, images: &GroundImages) -> Json {
     let sun = &sky.sun;
+    let mut surface = json!({
+        "material": normalize_source_path(p4k, &planet.surface.path),
+        "shader": planet.surface.shader,
+        "specular": planet.surface.specular,
+        "smoothness": 0.0,
+    });
+    images.record(&mut surface);
     json!({
         "id": planet.id,
         "system": planet.system,
@@ -138,14 +203,7 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, clima
         // The quaternion is w, x, y, z.
         "rotation": [sky.rotation.w, sky.rotation.x, sky.rotation.y, sky.rotation.z],
         "axes": { "north": [0.0, 0.0, 1.0], "map_center": [-1.0, 0.0, 0.0], "map_right": [0.0, -1.0, 0.0] },
-        "surface": {
-            "material": normalize_source_path(p4k, &planet.surface.path),
-            "shader": planet.surface.shader,
-            "specular": planet.surface.specular,
-            "smoothness": 0.0,
-            "climate_map": { "source": normalize_source_path(p4k, &planet.surface.climate_map), "image": climate },
-            "near_colors": tables,
-        },
+        "surface": surface,
         "sun": {
             "entity": sun.entity,
             "container": sun.container,

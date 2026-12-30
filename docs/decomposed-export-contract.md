@@ -3516,8 +3516,9 @@ It prints one JSON object on stdout and exits with 0 or 1:
 
 ## Planet packages
 
-`starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one rock body: the
-sphere, its surface as seen from space, the light of its star and the sky of its system (WOR-4650).
+`starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one body, a
+planet, a moon or a gas giant: the sphere, its surface as seen from space, the light of its star and the sky of its
+system (WOR-4650, WOR-4666).
 `<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
 and renders in Blender with no add-on. The add-on does not load these packages.
 
@@ -3530,8 +3531,10 @@ It is not a model of the ground: there is no relief, and no ocean, clouds, atmos
 | `Packages/<body>/scene.blend` | The scene. It refers to its images with paths relative to itself, so the export root can move. |
 | `Packages/<body>/scene.json` | The numbers behind the scene, in metres. |
 | `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
-| `Data/<climate map>.exr` | The climate map, 32-bit float, linear. Red and green are its two values. |
-| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
+| `Data/<climate map>.exr` | Rock bodies. The climate map, 32-bit float, linear. Red and green are its two values. |
+| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
+| `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
+| `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
 | `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
 
 The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
@@ -3557,8 +3560,9 @@ rest. All lengths are in metres.
 | `axes` | Unit vectors in the body's own axes: `north`, `map_center` (centre of the climate map) and `map_right` (three quarters of the way to its right edge). |
 | `surface.material`, `surface.shader` | The terrain material and its shader. |
 | `surface.specular`, `surface.smoothness` | Reflectance of that material (linear), and the smoothness of the far view, always 0. |
-| `surface.climate_map` | `source`, the game file, and `image`, the exported one. |
-| `surface.near_colors` | The two table images, mip 0 first. |
+| `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
+| `surface.near_colors` | Rock bodies only. The two table images, mip 0 first. |
+| `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
 | `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
 | `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
@@ -3591,6 +3595,14 @@ The rule is that of the game's far view (shader `PlanetTerrain`), the same for t
    the two, in linear colour, is the albedo.
 4. The reflectance is `surface.specular`, the smoothness 0.
 
+A gas giant (`stanton2`, `pyro5`) has another rule in the same shader. In place of the steps 1 to 3:
+
+1. Read the cloud map at (`u`, `v`), with linear filtering. The map repeats at its edges.
+2. Its green value is the place on the tint gradient, from left to right.
+3. Read the first row of the gradient there, with linear filtering, clamped at the ends. That is the albedo.
+
+The gradient of both bodies is stored linear, not sRGB, and the game reads it that way (checked in a GPU frame).
+
 The mesh is a sphere of 256 × 128 faces with smooth normals. The nodes work out `u` and `v` from the place on
 the sphere and not from a UV map, so there is no seam and no error at the poles. The flat faces move a
 shaded point by less than 0.0002 of the radius along the view.
@@ -3610,13 +3622,13 @@ shaded point by less than 0.0002 of the radius along the view.
 
 The command writes nothing and says why when:
 
-- the body is a gas giant (its surface is another rule);
+- the body is a gas giant that names no cloud map or no tint gradient;
 - the folder of its star system has no sky, or not exactly one star, or does not place the body one time
   (`ellis3` in LIVE 4.x: its folder has the body only). The exporter makes up no light.
 
 ### Known differences from the game
 
-Compared in WOR-4651 with the game's far view, same camera and same light.
+Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's far view, same camera and same light.
 
 - microTech: the snow has no grey pattern and is about 6 % too bright (linear). The game's table at run time has
   two flat greys that are not in the near table; their source is not known. With the game's own table the
@@ -3625,6 +3637,10 @@ Compared in WOR-4651 with the game's far view, same camera and same light.
   rough surface in another way. Without the reflection the light is equal to albedo × sun × cosine within 0.1 % where the cosine is above 0.4.
 - At the edge of night the game is darker than the cosine rule in a band of about 5°: 0.66 of it at a cosine of 0.04, 0.94 at 0.15.
   The cause is not known.
+- Crusader: the mean colour of the disc is equal within 0.3 %. The pattern is up to 1.3 pixels off near the rim of a disc of 690 pixels,
+  because the game's sphere has 2112 flat triangles and ours is rounder.
+- A gas giant has no clouds and no air here. The game's near view of Crusader has both, and they turn most of it from pink to blue-green.
+  `pyro5` has the same rule but was not compared with a capture.
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.

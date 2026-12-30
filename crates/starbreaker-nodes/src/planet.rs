@@ -7,6 +7,9 @@
 //!
 //! The rows of an image go up from the bottom in Blender and down from the top in the game, so each
 //! `v` of the game is `1 - v` here.
+//!
+//! A gas giant ([`Ground::Gas`]) has no climate: the green value of its cloud map is a place on the
+//! first row of its tint gradient, and the colour there is the colour of the body.
 
 use std::f64::consts::{PI, TAU};
 
@@ -19,19 +22,32 @@ use crate::library::{ImageKind, Library};
 use crate::surface::TextureFile;
 
 const SURFACE_GROUP: &str = "SB To Principled Standard";
-/// The colour space of the tables: the exporter has made their texels linear.
+/// The colour space of the colour images: the exporter has made their texels linear.
 const LINEAR: &str = "Linear Rec.709";
 
 /// What the material of a body reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlanetSurface<'a> {
-    /// The climate map: red and green are the column and the row of the table. Relative to the
-    /// `.blend` file (`//...`), as all paths here.
-    pub climate: &'a str,
-    /// The mips 0 and 1 of the colour table, with linear texels.
-    pub colors: [&'a str; 2],
+    pub ground: Ground<'a>,
     /// `Specular` of the terrain material.
     pub reflectance: [f64; 3],
+}
+
+/// The images that give the colour of a body. The paths are relative to the `.blend` file (`//...`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ground<'a> {
+    Rock {
+        /// The climate map: red and green are the column and the row of the table.
+        climate: &'a str,
+        /// The mips 0 and 1 of the colour table, with linear texels.
+        colors: [&'a str; 2],
+    },
+    Gas {
+        /// The cloud map: green is the place on the gradient.
+        clouds: &'a str,
+        /// The gradient from left to right, with linear texels. Only its first row counts.
+        tint: &'a str,
+    },
 }
 
 impl Library {
@@ -41,17 +57,10 @@ impl Library {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let uv = builder.map_uv();
-        let climate = TextureFile::data(surface.climate.to_string());
-        let climate = self.planet_image(&mut builder, &climate, uv, "Climate Map", "REPEAT");
-        let climate = builder.split("ShaderNodeSeparateColor", climate);
-        let row = builder.number("SUBTRACT", &[1.0.into(), climate[1].into()], "1 - Climate Y");
-        let address = builder.combine(climate[0], row, "Colour Table UV");
-        let [first, second] = [(0, "Colour Table Mip 0"), (1, "Colour Table Mip 1")].map(|(mip, label)| {
-            let table = TextureFile { path: surface.colors[mip].to_string(), color_space: LINEAR };
-            self.planet_image(&mut builder, &table, address, label, "EXTEND")
-        });
-        let sum = builder.vector("ADD", &[first.into(), second.into()], "");
-        let albedo = builder.scaled(sum.into(), 0.5.into(), "Mip 0.5");
+        let albedo = match surface.ground {
+            Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
+            Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
+        };
 
         let lighting = self.fixed_node(&mut builder, SURFACE_GROUP, "");
         let geometry = builder.add("ShaderNodeNewGeometry");
@@ -74,6 +83,27 @@ impl Library {
         arrange(&mut tree);
         self.mark_used(&tree);
         tree
+    }
+
+    fn rock_color(&mut self, builder: &mut Builder, uv: SocketRef, climate: &str, colors: [&str; 2]) -> SocketRef {
+        let climate = self.planet_image(builder, &TextureFile::data(climate.to_string()), uv, "Climate Map", "REPEAT");
+        let climate = builder.split("ShaderNodeSeparateColor", climate);
+        let row = builder.number("SUBTRACT", &[1.0.into(), climate[1].into()], "1 - Climate Y");
+        let address = builder.combine(climate[0], row, "Colour Table UV");
+        let [first, second] = [(0, "Colour Table Mip 0"), (1, "Colour Table Mip 1")].map(|(mip, label)| {
+            let table = TextureFile { path: colors[mip].to_string(), color_space: LINEAR };
+            self.planet_image(builder, &table, address, label, "EXTEND")
+        });
+        let sum = builder.vector("ADD", &[first.into(), second.into()], "");
+        builder.scaled(sum.into(), 0.5.into(), "Mip 0.5")
+    }
+
+    fn gas_color(&mut self, builder: &mut Builder, uv: SocketRef, clouds: &str, tint: &str) -> SocketRef {
+        let clouds = self.planet_image(builder, &TextureFile::data(clouds.to_string()), uv, "Cloud Map", "REPEAT");
+        let [_, place, _] = builder.split("ShaderNodeSeparateColor", clouds);
+        let address = builder.combine_at(place, 1.0, "Tint Gradient UV");
+        let tint = TextureFile { path: tint.to_string(), color_space: LINEAR };
+        self.planet_image(builder, &tint, address, "Tint Gradient", "EXTEND")
     }
 
     /// The colour of `file` at `uv`, with linear filtering.
@@ -113,6 +143,14 @@ impl Builder<'_> {
         let node = self.labelled("ShaderNodeCombineXYZ", label);
         self.link(x, (node, 0));
         self.link(y, (node, 1));
+        (node, 0)
+    }
+
+    /// `x` on the line `y`.
+    fn combine_at(&mut self, x: SocketRef, y: f64, label: &str) -> SocketRef {
+        let node = self.labelled("ShaderNodeCombineXYZ", label);
+        self.link(x, (node, 0));
+        self.set_input((node, 1), Constant::Float(y));
         (node, 0)
     }
 }

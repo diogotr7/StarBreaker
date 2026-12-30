@@ -10,7 +10,7 @@
 //! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
 //! to the global maps, `color_table` checks the colour tables.
 //!
-//! [`export_planet`] writes the package of a rock body: `sun` finds the star and the place of the
+//! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
 //!
 //! Every value is as the game wrote it: nothing is converted, and a missing

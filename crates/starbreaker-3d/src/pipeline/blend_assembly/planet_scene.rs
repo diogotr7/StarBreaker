@@ -6,7 +6,7 @@
 
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
-use starbreaker_nodes::{write_sphere, Camera, Library, PlanetSurface, SceneObject, Shows, Sun};
+use starbreaker_nodes::{write_sphere, Camera, Ground, Library, PlanetSurface, SceneObject, Shows, Sun};
 
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
@@ -33,8 +33,7 @@ pub(crate) struct PlanetScene<'a> {
     pub body: &'a str,
     pub radius: f64,
     pub body_rotation: [f64; 3],
-    pub climate: &'a str,
-    pub colors: [&'a str; 2],
+    pub ground: Ground<'a>,
     pub reflectance: [f32; 3],
     pub sun: Place,
     pub sun_color: [f64; 3],
@@ -60,9 +59,19 @@ impl PlanetScene<'_> {
     pub(crate) fn write(&self) -> Result<Vec<u8>, Error> {
         let mut ptrs = PtrAlloc::new(0x1000);
         let mut library = Library::default();
-        let [climate, first, second] = [self.climate, self.colors[0], self.colors[1]].map(|path| scene_library_blend_path(self.package, path));
-        let surface = PlanetSurface { climate: &climate, colors: [&first, &second], reflectance: self.reflectance.map(f64::from) };
-        let tree = library.planet_tree(&mut ptrs, &surface);
+        let from_package = |path: &str| scene_library_blend_path(self.package, path);
+        let reflectance = self.reflectance.map(f64::from);
+        let tree = match self.ground {
+            Ground::Rock { climate, colors: [first, second] } => {
+                let [climate, first, second] = [climate, first, second].map(from_package);
+                let ground = Ground::Rock { climate: &climate, colors: [&first, &second] };
+                library.planet_tree(&mut ptrs, &PlanetSurface { ground, reflectance })
+            }
+            Ground::Gas { clouds, tint } => {
+                let [clouds, tint] = [clouds, tint].map(from_package);
+                library.planet_tree(&mut ptrs, &PlanetSurface { ground: Ground::Gas { clouds: &clouds, tint: &tint }, reflectance })
+            }
+        };
         let material = SceneMaterial::plain(&mut ptrs, tree);
         let sky = Skybox::new(&mut ptrs, self.package, self.sky.to_owned(), self.sky_strength);
 
@@ -149,8 +158,8 @@ mod tests {
     #[test]
     fn the_scene_has_the_body_its_sun_and_an_active_camera_in_kilometres() {
         let scene = PlanetScene {
-            package: "moon1", body: "moon1", radius: 295_000.0, body_rotation: [0.0, 0.0, 1.5], climate: "Data/x/climate.exr",
-            colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"], reflectance: [0.03, 0.04, 0.05],
+            package: "moon1", body: "moon1", radius: 295_000.0, body_rotation: [0.0, 0.0, 1.5],
+            ground: Ground::Rock { climate: "Data/x/climate.exr", colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"] }, reflectance: [0.03, 0.04, 0.05],
             sun: Place { position: [600_000.0, 0.0, 0.0], rotation: [0.5, 0.0, 0.25] }, sun_color: [1.0, 0.5, 0.25], sun_strength: 4.5, sun_angle: 0.07,
             camera: Place { position: [0.0, -1_800_000.0, 0.0], rotation: [1.5, 0.0, 0.0] }, lens_mm: 50.0, sensor_width_mm: 36.0,
             clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0,
@@ -173,9 +182,13 @@ mod tests {
         assert_eq!(number("Lamp", file.ids(b"LA").next().unwrap().data, "energy_new"), 4.5);
 
         // Each image is found from the folder of the package, so the export can move.
-        let images: Vec<_> = file.ids(b"IM").map(|image| starbreaker_blend::reader::cstr(image.data, layout("Image").offset("name"), 1024).to_owned()).collect();
-        for path in ["sky.world.exr", "climate.exr", "mip0.exr", "mip1.exr"] {
-            assert!(images.contains(&format!("//../../Data/x/{path}")), "{path}: {images:?}");
-        }
+        let has_images = |file: &BlendFile, paths: &[&str]| {
+            let mut images: Vec<_> = file.ids(b"IM").map(|image| starbreaker_blend::reader::cstr(image.data, layout("Image").offset("name"), 1024).to_owned()).collect();
+            images.sort();
+            assert_eq!(images, paths.iter().map(|path| format!("//../../Data/x/{path}")).collect::<Vec<_>>());
+        };
+        has_images(&file, &["climate.exr", "mip0.exr", "mip1.exr", "sky.world.exr"]);
+        let gas = PlanetScene { ground: Ground::Gas { clouds: "Data/x/clouds.exr", tint: "Data/x/tint.exr" }, ..scene };
+        has_images(&BlendFile::parse(&gas.write().unwrap()).unwrap(), &["clouds.exr", "sky.world.exr", "tint.exr"]);
     }
 }
