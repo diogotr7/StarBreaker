@@ -38,6 +38,8 @@ pub struct Planet {
     pub id: String,
     /// Star system: the directory that holds the container.
     pub system: String,
+    /// `GUID` as written. It does not identify a body: `ellis3` and 11 bodies of
+    /// Stanton have the same one. Use `id`.
     pub guid: String,
     /// P4k path of the `.socpak`.
     pub container: String,
@@ -56,7 +58,8 @@ pub struct Planet {
     /// `fNegativeOffsetWorld`. Taken as the part of that range below `radius`;
     /// not checked against the shader.
     pub height_negative_offset: f32,
-    /// `fRotationSpeed`. Its unit is not known.
+    /// `fRotationSpeed`: the length of a day in real hours, measured in the game
+    /// on `stanton4`.
     pub rotation_speed: f32,
     pub surface: SurfaceMaterial,
     /// `nearColorGlossLUT`.
