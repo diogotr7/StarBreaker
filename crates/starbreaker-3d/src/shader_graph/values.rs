@@ -84,10 +84,9 @@ fn tiling(texture: &AuthoredTexture) -> Option<[f32; 2]> {
 /// `GetPerInstanceGlowFactor`). The game sets it on the CPU (LIVE
 /// `StarCitizen.exe`, `SRenderShaderResources::MT_UpdateConstants`, WOR-1466):
 /// 0 without the linked-glow flag `MtlFlags` 0x8000, else 1, or 2 when
-/// `TexSlot1` names a texture. Confidence: medium on the `TexSlot1` part —
-/// WOR-1466 did not confirm that the engine's slot 0 is `TexSlot1`, nor that it
-/// leaves an empty slot empty (a default texture there would make it always 2).
-fn glow_factor(sub: &SubMaterial) -> f32 {
+/// `TexSlot1` names a texture. GPU frames of two stars agree (WOR-4670): the
+/// one with no texture has 1, the one with a `TexSlot1` image has 2.
+pub(crate) fn glow_factor(sub: &SubMaterial) -> f32 {
     if sub.material_flags() & 0x8000 == 0 {
         0.0
     } else if sub.texture_slots.iter().any(|t| t.slot == "TexSlot1" && !t.path.is_empty()) {

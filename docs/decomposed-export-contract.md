@@ -167,9 +167,10 @@ sub-directory, so they are not system skies.
   system container's placement of the star container times the entity `Pos`.
   This is the same frame as the sky `world`.
 - The star is a point light. The direction toward the star from a viewer at
-  `p` (system space) is `normalize(position - p)`. The star of each current
-  system is at the system origin, so a fixed "star to origin" direction does
-  not exist; the consumer computes the direction from the viewer position.
+  `p` (system space) is `normalize(position - p)`. The stars of Pyro and Nyx
+  are at the system origin, that of Stanton is 3.2e9 m away from it
+  (WOR-4670). There is no fixed direction to the star; the consumer computes
+  it from the viewer position.
 - `color` is the linear RGB of `lightColor` (sRGB8 / 255, then sRGB to linear).
 - `params` is the full `SunLightComponentParams`: the entity's delta on top of
   the DataCore class record, so fields the entity omits keep the record value.
@@ -558,8 +559,9 @@ The change that raises the number also adds it to `SCENE_VERSIONS` and to `valid
 - `interiors[]`: interior containers (below)
 - `assembly_kind` and `weapon_assembly`, only for FPS weapon packages
   (`assembly_kind = "fps_weapon"`). Character packages have
-  `assembly_kind = "character"`, planet packages `"planet"`
+  `assembly_kind = "character"`, planet packages `"planet"`, star packages `"star"`
 - `planet`, only in planet packages, see [Planet packages](#planet-packages)
+- `star`, only in star packages, see [Star packages](#star-packages)
 - `controls.engine_glow`, only when at least one engine-glow target exists
   (below)
 
@@ -3648,6 +3650,69 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 Check a package with `blender_addon/scripts/planet_package_check.py`: move the export root, then open
 `scene.blend` with `--factory-startup`. It compares the camera, the lamp and the images with `scene.json`, and
 the ground colour of each pixel with the rule above.
+
+## Star packages
+
+`starbreaker planet export <star> <output> [--p4k <Data.p4k>]` writes the package of the star of a system
+(WOR-4670). `<star>` is the id of the star in `starbreaker planet list`, for example `stantonstar`. The files,
+the units, the frame of `scene.json`, the world and the lens and clip range of the camera are as in
+[Planet packages](#planet-packages), with these differences:
+
+- `assembly_kind` is `"star"`, and the record is `star`, not `planet`.
+- `scene.blend` has the star and a camera. There is no lamp: the surface of the star gives the light.
+- The camera looks at the star from the −Y side of the system. That is a choice: a star has no day side.
+- The only image beside the sky is that of the material, when it names one: `Data/<image>.exr`, linear.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `system`, `container` | Name of the star, name of its system, path of its container. |
+| `entity` | Name of the entity with the `SunLightComponentParams`. |
+| `radius`, `blender_meters_per_unit` | Radius in metres; metres in one unit of `scene.blend` (1000). |
+| `position`, `rotation` | Centre and rotation (quaternion `w, x, y, z`) in the star system. |
+| `surface.material`, `surface.shader` | The material of the disc and its shader. |
+| `surface.diffuse` | `Diffuse` of the material, linear as written. |
+| `surface.surface_color`, `surface.surface_intensity` | `surfaceColor` as linear RGB, and `surfaceIntensity`. |
+| `surface.glow_factor` | 1, or 2 when the material has an image: the engine's rule for each `Illum` material. |
+| `surface.light` | The product of the four values above: the light of the disc without the image. |
+| `surface.image` | `null`, or `source`, `image` (the exported file), `matrix` and `moves_in_game`. |
+| `camera` | As for a planet. |
+
+### Light of the disc
+
+The game draws the disc as one sphere that only gives light, the same in each direction, so the edge is not darker:
+
+`light = diffuse × image × surface_color × surface_intensity × glow_factor`
+
+A direction `n` from the centre, in the axes of the star, reads the image at `u = 0.5 + atan2(n.y, n.x) / π` and
+`v = 0.5 - asin(n.z) / π`, with `v` from the top row: the image goes round the star two times. The place on the image is
+then `u × matrix[0] + v × matrix[1] + matrix[2]`. The image repeats and has linear filtering.
+
+- Stanton (GPU frame): 18 × (1, 0.905, 0.807), equal to the frame to the precision of its render target. No image.
+- Nyx (GPU frame): 36 × the noise image. Rendered from the camera of the frame, the mean colour is equal within 1.1 %,
+  and the pattern has the same place, size and direction (correlation 0.99 when both are blurred by 4 pixels; the
+  render target of the game has steps of 0.5 to 1 there).
+- The discs of both have the same outline as in the game to one pixel of a radius of 325.
+- Pyro has no image and follows the same rule. It was not compared with a capture.
+- `surfaceColor` is white on all three stars, so no frame shows its effect.
+
+This light is what a camera sees on the disc. It is not the light that a planet gets: that is the curve
+`intensity1` … `intensity4` of the star, which a planet package has in its lamp.
+
+### Known differences from the game
+
+- There is no glow around the disc. No pass of the game draws one: next to the disc its picture has only the sky. What
+  a player sees there is the bloom and the lens flare that the game's camera adds at the end. Use the Glare node of the
+  compositor for such a look.
+- The containers of the stars also place `large_solar_haze` particles. The frames, taken 2.2e9 m and 1.2e10 m from
+  Stanton and 1.16e9 m from Nyx, do not draw them, so they are not exported.
+- The game moves the image of Nyx slowly with time. The package has it as at the game time 0; `moves_in_game` is `true`.
+- The default display of Blender shows the disc white or almost white, because its light is 6 to 36 times white. The
+  game darkens its picture by its automatic exposure; lower the exposure of the scene to see the colour.
+
+The command writes nothing and says why when the material of the star is not such a material (another shader, a flag, a
+`Glow` value, another texture slot, or no linked glow): no capture shows how the game draws it.
+
+Check a package with `blender_addon/scripts/planet_package_check.py`, as for a planet.
 
 ## Character build
 

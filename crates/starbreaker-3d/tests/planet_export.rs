@@ -1,9 +1,9 @@
-//! LIVE test of the planet package (`starbreaker_3d::planet::export_planet`). The ids are test
+//! LIVE test of the planet and star packages (`starbreaker_3d::planet::{export_planet, export_star}`). The ids are test
 //! subjects, never production selectors.
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
-use starbreaker_3d::planet::{Sky, all_planets, export_planet, find_planet};
+use starbreaker_3d::planet::{Sky, all_planets, export_planet, export_star, find_planet, find_star};
 use starbreaker_blend::reader::BlendFile;
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
@@ -93,4 +93,40 @@ fn each_gas_giant_has_its_clouds_and_its_tint() {
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
         assert_eq!(blend.ids(b"IM").count(), 3, "{}", planet.id);
     }
+}
+
+#[test]
+fn each_star_gives_the_light_of_its_disc_in_the_game() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    // The light of Stanton and the factor and the image of Nyx are those of GPU frames (WOR-4670). Pyro has the same rule.
+    for (id, radius, light, has_image) in [
+        ("stantonstar", 6.96e8, [18.0, 16.284, 14.525], false),
+        ("PyroStar", 5.7072e8, [30.0, 14.908, 5.942], false),
+        ("nyxstar", 3.656e8, [36.0, 36.0, 36.0], true),
+    ] {
+        let star = find_star(&p4k, &db, id).unwrap().unwrap();
+        assert!(star.id.eq_ignore_ascii_case(id));
+        let export = export_star(&p4k, &star).unwrap();
+        let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+        let scene: serde_json::Value = serde_json::from_slice(file(&format!("Packages/{}/scene.json", star.id))).unwrap();
+        assert!(scene["assembly_kind"] == "star" && scene.get("planet").is_none(), "{id}");
+        let record = &scene["star"];
+        assert_eq!(record["radius"], radius, "{id}");
+        let shown: [f64; 3] = serde_json::from_value(record["surface"]["light"].clone()).unwrap();
+        assert!(shown.iter().zip(light).all(|(got, wanted)| (got - wanted).abs() < 1e-3), "{id}: {shown:?}");
+
+        let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", star.id))).unwrap();
+        assert_eq!(blend.ids(b"OB").map(|object| object.id_name().to_owned()).collect::<Vec<_>>(), [star.id.as_str(), "Camera"]);
+        assert_eq!(blend.ids(b"IM").count(), 1 + usize::from(has_image), "{id}");
+        assert!(!file(scene["world"]["environment"].as_str().unwrap()).is_empty());
+        let image = &record["surface"]["image"];
+        assert_eq!(!image.is_null(), has_image, "{id}");
+        if has_image {
+            assert!(!file(image["image"].as_str().unwrap()).is_empty());
+            assert_eq!(image["matrix"], serde_json::json!([[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]]));
+            assert_eq!(image["moves_in_game"], true);
+        }
+    }
+    assert!(find_star(&p4k, &db, "stanton2b").unwrap().is_none(), "a moon is no star");
 }

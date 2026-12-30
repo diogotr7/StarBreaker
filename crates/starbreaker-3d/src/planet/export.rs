@@ -1,4 +1,4 @@
-//! Writes the package of a body: [`export_planet`].
+//! Writes the package of a body: [`export_planet`]. [`insert_package`] is also for the package of a star.
 //!
 //! `scene.blend` opens and renders in Blender with no add-on. `scene.json` has the numbers behind
 //! it, in metres. The contract is the chapter "Planet packages" in
@@ -10,14 +10,14 @@ use starbreaker_datacore::database::Database;
 use starbreaker_nodes::Ground;
 use starbreaker_p4k::MappedP4k;
 
-use super::images::{table_exr, tint_exr, values_exr};
+use super::images::{color_exr, table_exr, values_exr};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
 use super::{ColorMip, Planet, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::DecomposedExport;
-use crate::pipeline::blend_assembly::{METERS_PER_UNIT, Place, PlanetScene};
+use crate::pipeline::blend_assembly::{BodySurface, METERS_PER_UNIT, Place, PlanetScene, SunLamp};
 use crate::skybox::export_world;
 
 /// How far from the centre the sun lamp stands, in radii. A sun lamp lights the same from each
@@ -26,11 +26,11 @@ const LAMP_PLACE: f64 = 1.5;
 
 /// Export-root-relative path of the `scene.json` of a body.
 pub fn planet_scene_path(planet: &Planet) -> String {
-    package_file(planet, "scene.json")
+    package_file(&planet.id, "scene.json")
 }
 
-fn package_file(planet: &Planet, file: &str) -> String {
-    format!("Packages/{}/{file}", planet.id)
+pub(super) fn package_file(id: &str, file: &str) -> String {
+    format!("Packages/{id}/{file}")
 }
 
 /// The files of the package of a body.
@@ -48,33 +48,48 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     let shot = Shot::of(radius, sky.sun.direction);
     let (z, y, x) = sky.rotation.to_euler(EulerRot::ZYX);
     let place = |position: DVec3| Place { position: position.to_array(), rotation: facing(position.normalize()) };
-    let world_field = |key: &str| planet_error(&planet.container, format!("the sky record has no {key}"));
+    let (sky_image, sky_strength) = world_sky(&planet.container, &world)?;
     let scene = PlanetScene {
         package: &planet.id,
         body: &planet.id,
         radius,
         body_rotation: [x, y, z],
-        ground: images.ground(),
-        reflectance: planet.surface.specular,
-        sun: place(sky.sun.direction * radius * LAMP_PLACE),
-        sun_color: sky.sun.color,
-        sun_strength: sky.sun.lamp_strength(),
-        sun_angle: sky.sun.angular_diameter,
+        surface: BodySurface::Planet { ground: images.ground(), reflectance: planet.surface.specular },
+        sun: Some(SunLamp {
+            place: place(sky.sun.direction * radius * LAMP_PLACE),
+            color: sky.sun.color,
+            strength: sky.sun.lamp_strength(),
+            angle: sky.sun.angular_diameter,
+        }),
         camera: place(shot.position),
         lens_mm: LENS_MM,
         sensor_width_mm: SENSOR_WIDTH_MM,
         clip_start: shot.clip_start,
         clip_end: shot.clip_end,
         picture: PICTURE,
-        sky: world["environment"].as_str().ok_or_else(|| world_field("environment"))?,
-        sky_strength: world["strength"].as_f64().ok_or_else(|| world_field("strength"))?,
+        sky: sky_image,
+        sky_strength,
     };
-    insert_binary_file(&mut files, package_file(planet, "scene.blend"), scene.write()?);
+    let blend = scene.write()?;
     let record = planet_record(p4k, planet, &sky, &shot, &images);
-    insert_json_file(&mut files, planet_scene_path(planet), manifest(planet, world, record));
-    insert_json_file(&mut files, package_file(planet, "palettes.json"), json!({ "version": 1, "palettes": [] }));
-    insert_json_file(&mut files, package_file(planet, "liveries.json"), json!({ "version": 1, "liveries": [] }));
+    insert_package(&mut files, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
+}
+
+/// The image and the strength of a sky record. `container` is the body, for the error.
+pub(super) fn world_sky<'a>(container: &str, world: &'a Json) -> Result<(&'a str, f64), Error> {
+    let lacks = |key: &str| planet_error(container, format!("the sky record has no {key}"));
+    let image = world["environment"].as_str().ok_or_else(|| lacks("environment"))?;
+    Ok((image, world["strength"].as_f64().ok_or_else(|| lacks("strength"))?))
+}
+
+/// Adds the files of the folder `Packages/<id>/`. `kind` is the `assembly_kind` and the key of the
+/// `record` in `scene.json`.
+pub(super) fn insert_package(files: &mut OutputFiles, id: &str, kind: &str, blend: Vec<u8>, world: Json, record: Json) {
+    insert_binary_file(files, package_file(id, "scene.blend"), blend);
+    insert_json_file(files, package_file(id, "scene.json"), manifest(id, kind, world, record));
+    insert_json_file(files, package_file(id, "palettes.json"), json!({ "version": 1, "palettes": [] }));
+    insert_json_file(files, package_file(id, "liveries.json"), json!({ "version": 1, "liveries": [] }));
 }
 
 /// What the far pass of the game reads for the colour of a body.
@@ -119,7 +134,7 @@ impl<'a> GroundSources<'a> {
             Self::Gas { clouds, tint } => Ok(GroundImages::Gas {
                 sources: [source(clouds), source(tint)],
                 clouds: insert_binary_file(files, image(clouds), values_exr(p4k, clouds)?),
-                tint: insert_binary_file(files, image(tint), tint_exr(p4k, tint)?),
+                tint: insert_binary_file(files, image(tint), color_exr(p4k, tint)?),
             }),
         }
     }
@@ -154,21 +169,21 @@ impl GroundImages {
     }
 }
 
-/// `scene.json`: the frame of each package, with no ship parts, and the record `planet`.
-fn manifest(planet: &Planet, world: Json, record: Json) -> Json {
-    json!({
+/// `scene.json`: the frame of each package, with no ship parts, and the `record` of the body.
+fn manifest(id: &str, kind: &str, world: Json, record: Json) -> Json {
+    let mut manifest = json!({
         "version": 2,
         "export_kind": "Decomposed",
-        "assembly_kind": "planet",
+        "assembly_kind": kind,
         "package_rule": {
             "root": "caller_selected_export_root",
-            "package_dir": format!("Packages/{}", planet.id),
+            "package_dir": format!("Packages/{id}"),
             "paths_are_relative_to_export_root": true,
             "shared_asset_root": "Data",
             "normalized_p4k_relative_paths": true,
         },
         "root_entity": {
-            "entity_name": planet.id,
+            "entity_name": id,
             "geometry_path": null,
             "material_path": null,
             "mesh_asset": null,
@@ -178,7 +193,22 @@ fn manifest(planet: &Planet, world: Json, record: Json) -> Json {
         "children": [],
         "interiors": [],
         "world": world,
-        "planet": record,
+    });
+    manifest[kind] = record;
+    manifest
+}
+
+/// The record `camera` of a body: metres from its centre.
+pub(super) fn camera_record(shot: &Shot) -> Json {
+    json!({
+        "position": shot.position.to_array(),
+        "target": [0.0, 0.0, 0.0],
+        "up": [0.0, 0.0, 1.0],
+        "lens_mm": LENS_MM,
+        "sensor_width_mm": SENSOR_WIDTH_MM,
+        "resolution": PICTURE,
+        "clip_start": shot.clip_start,
+        "clip_end": shot.clip_end,
     })
 }
 
@@ -215,15 +245,6 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, image
             "curve_covers_distance": sun.curve_covers,
             "lamp_strength": sun.lamp_strength(),
         },
-        "camera": {
-            "position": shot.position.to_array(),
-            "target": [0.0, 0.0, 0.0],
-            "up": [0.0, 0.0, 1.0],
-            "lens_mm": LENS_MM,
-            "sensor_width_mm": SENSOR_WIDTH_MM,
-            "resolution": PICTURE,
-            "clip_start": shot.clip_start,
-            "clip_end": shot.clip_end,
-        },
+        "camera": camera_record(shot),
     })
 }

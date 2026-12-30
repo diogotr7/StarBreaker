@@ -12,6 +12,7 @@
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
 //! - [`Library::planet_tree`]: a planet or moon from space ([`planet`]).
+//! - [`Library::star_tree`]: the disc of a star ([`star`]).
 //! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
@@ -69,6 +70,7 @@ mod scene_value;
 mod shared_receiver;
 mod skin_medium;
 mod skybox;
+mod star;
 mod support;
 mod surface;
 mod surface_use;
@@ -95,6 +97,7 @@ pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PRO
 pub use python_json::{to_compact_python_json, to_python_json};
 pub use shared_receiver::PROP_DECAL_RECEIVER;
 pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
+pub use star::{StarImage, StarSurface};
 pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
 pub use support::{card_refusal, refusal};
 pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};

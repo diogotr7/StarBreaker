@@ -23,7 +23,7 @@ use crate::surface::TextureFile;
 
 const SURFACE_GROUP: &str = "SB To Principled Standard";
 /// The colour space of the colour images: the exporter has made their texels linear.
-const LINEAR: &str = "Linear Rec.709";
+pub(crate) const LINEAR: &str = "Linear Rec.709";
 
 /// What the material of a body reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,7 +107,7 @@ impl Library {
     }
 
     /// The colour of `file` at `uv`, with linear filtering.
-    fn planet_image(&mut self, builder: &mut Builder, file: &TextureFile, uv: SocketRef, label: &str, extension: &str) -> SocketRef {
+    pub(crate) fn planet_image(&mut self, builder: &mut Builder, file: &TextureFile, uv: SocketRef, label: &str, extension: &str) -> SocketRef {
         let node = self.texture_node(builder, file, ImageKind::Stored);
         builder.tree.node_mut(node).label = label.to_string().into();
         builder.set(node, "extension", Setting::Text(extension));
@@ -120,16 +120,21 @@ impl Library {
 impl Builder<'_> {
     /// The place on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.
     fn map_uv(&mut self) -> SocketRef {
+        let [x, y, latitude] = self.sphere_place();
+        let [minus_x, minus_y] = [(x, "-X"), (y, "-Y")].map(|(axis, label)| self.number("MULTIPLY", &[axis.into(), (-1.0).into()], label));
+        let longitude = self.number("ARCTAN2", &[minus_y.into(), minus_x.into()], "Longitude");
+        let u = self.number("MULTIPLY_ADD", &[longitude.into(), (1.0 / TAU).into(), 0.5.into()], "U");
+        let v = self.number("MULTIPLY_ADD", &[latitude.into(), (1.0 / PI).into(), 0.5.into()], "V");
+        self.combine(u, v, "Map UV")
+    }
+
+    /// Where a point of a body is, seen from the centre: the x and y of its direction, and its latitude in radians.
+    pub(crate) fn sphere_place(&mut self) -> [SocketRef; 3] {
         let coordinates = self.add("ShaderNodeTexCoord");
         let position = self.output(coordinates, "Object");
         let up = self.vector("NORMALIZE", &[position.into()], "Up");
         let [x, y, z] = self.split("ShaderNodeSeparateXYZ", up);
-        let [minus_x, minus_y] = [(x, "-X"), (y, "-Y")].map(|(axis, label)| self.number("MULTIPLY", &[axis.into(), (-1.0).into()], label));
-        let longitude = self.number("ARCTAN2", &[minus_y.into(), minus_x.into()], "Longitude");
-        let latitude = self.number("ARCSINE", &[z.into()], "Latitude");
-        let u = self.number("MULTIPLY_ADD", &[longitude.into(), (1.0 / TAU).into(), 0.5.into()], "U");
-        let v = self.number("MULTIPLY_ADD", &[latitude.into(), (1.0 / PI).into(), 0.5.into()], "V");
-        self.combine(u, v, "Map UV")
+        [x, y, self.number("ARCSINE", &[z.into()], "Latitude")]
     }
 
     /// The three outputs of a node that splits `value`.
@@ -139,7 +144,7 @@ impl Builder<'_> {
         [(node, 0), (node, 1), (node, 2)]
     }
 
-    fn combine(&mut self, x: SocketRef, y: SocketRef, label: &str) -> SocketRef {
+    pub(crate) fn combine(&mut self, x: SocketRef, y: SocketRef, label: &str) -> SocketRef {
         let node = self.labelled("ShaderNodeCombineXYZ", label);
         self.link(x, (node, 0));
         self.link(y, (node, 1));
@@ -156,4 +161,4 @@ impl Builder<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
