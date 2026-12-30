@@ -307,7 +307,8 @@ fn a_cube_map_is_one_read_of_the_face_that_the_direction_points_at() {
 
 /// A packed number (the room layout of an interior window) must arrive as it
 /// is stored, also near the edge of its texel and with a filter that is a
-/// rounding error off.
+/// rounding error off. A GPU divides and multiplies with an error of a few
+/// steps of a float, so `x * 255` must be clear of the number below.
 #[test]
 fn a_point_sampler_gives_the_stored_number_of_one_texel() {
     const SIZE: [i64; 2] = [16, 8];
@@ -339,14 +340,17 @@ fn a_point_sampler_gives_the_stored_number_of_one_texel() {
     let x = g.op(ScalarOp::Mul, &[x, steps]);
     let number = g.op(ScalarOp::Floor, &[x]);
     let input = TextureInput { unorm: true, points: Some(SIZE.map(|n| n as u32)), ..texture("Layout") };
-    let (g, roots) = plain_reads(&g, &[number], &BTreeMap::from([("Layout".to_owned(), input)]), &[], &[]).unwrap();
+    let (g, roots) = plain_reads(&g, &[number, x], &BTreeMap::from([("Layout".to_owned(), input)]), &[], &[]).unwrap();
     for x in -SIZE[0]..2 * SIZE[0] {
         for y in 0..SIZE[1] {
             for (dx, dy) in [(0.02, 0.02), (0.5, 0.5), (0.98, 0.3), (0.4, 0.98)] {
                 for error in [0.0, -1e-4, 1e-4] {
                     let uv = [(x as f32 + dx) / SIZE[0] as f32, (y as f32 + dy) / SIZE[1] as f32];
-                    let got = f32::from_bits(g.evaluate(&roots, &mut Layout { uv, error })[0]);
+                    let got = g.evaluate(&roots, &mut Layout { uv, error });
+                    let [got, scaled] = [f32::from_bits(got[0]), f32::from_bits(got[1])];
                     assert_eq!(got, stored(x, y), "texel {x}, {y} at {dx}, {dy}, error {error}");
+                    let above = scaled - stored(x, y);
+                    assert!((0.01..0.02).contains(&above), "texel {x}, {y}: {above} above the number");
                 }
             }
         }

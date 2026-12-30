@@ -170,12 +170,15 @@ fn texel_centre(g: &mut Graph, x: NodeId, size: u32) -> NodeId {
 
 /// The stored number of an 8-bit linear channel: a filter at the centre of a
 /// texel can be a rounding error away from it, and `floor(x * 255)` of the
-/// shader would then give the number below.
+/// shader would then give the number below. The result is 1/64 of a step above
+/// the number, because `n / 255 * 255` on a GPU can be a rounding error below `n`
+/// (the error at 255 is about 1/30000 of a step).
 fn stored(g: &mut Graph, x: NodeId) -> NodeId {
-    let (steps, half) = (g.float(255.0), g.float(0.5));
+    let (steps, half, clear) = (g.float(255.0), g.float(0.5), g.float(1.0 / 64.0));
     let x = g.op(ScalarOp::Mul, &[x, steps]);
     let x = g.op(ScalarOp::Add, &[x, half]);
     let x = g.op(ScalarOp::Floor, &[x]);
+    let x = g.op(ScalarOp::Add, &[x, clear]);
     g.op(ScalarOp::Div, &[x, steps])
 }
 

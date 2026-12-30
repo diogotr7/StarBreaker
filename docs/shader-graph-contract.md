@@ -1517,7 +1517,9 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   only the samplers in `point_samplers` of the binding table read (`RoomLayoutMap`
   of `HardSurface`: two bits for each size of a room, one texel for each cell of
   the window), the graph reads the centre of the texel. An 8-bit linear channel
-  is rounded back to the stored number. The image is exported at full size
+  is rounded back to the stored number, plus 1/64 of a step: `n / 255 * 255`
+  can be just below `n` on a GPU, and the shader takes the floor of it. The
+  image is exported at full size
   whatever mip the export asks for, and its size is in the graph.
 - **Image arrays.** The `LayerBlend_V2` shader reads the images of its layers
   from three image arrays (diffuse, normal, gloss) that the game makes at
