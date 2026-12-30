@@ -9,7 +9,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirShell, Camera, Ground, GroundAir, Library, PlanetSurface, SceneObject, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirShell, Camera, Ground, GroundAir, Library, PlanetSurface, SceneObject, Sea, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::scene_materials::SceneMaterial;
@@ -40,6 +40,7 @@ pub(crate) enum BodySurface<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlanetBody<'a> {
     pub ground: Ground<'a>,
+    pub sea: Option<Sea<'a>>,
     pub reflectance: [f32; 3],
     pub air: PlanetAir<'a>,
     pub sun: SunLamp,
@@ -159,15 +160,17 @@ impl PlanetScene<'_> {
         let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
         let sunlight = sun.color.map(|channel| channel * sun.strength);
         let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight });
+        let sea_images = planet.sea.map(|sea| [sea.height, sea.snow_share].map(|path| self.from_package(path)));
+        let sea = planet.sea.zip(sea_images.as_ref()).map(|(sea, [height, snow_share])| Sea { height, snow_share, ..sea });
         let ground_tree = match planet.ground {
             Ground::Rock { climate, colors: [first, second] } => {
                 let [climate, first, second] = [climate, first, second].map(|path| self.from_package(path));
                 let ground = Ground::Rock { climate: &climate, colors: [&first, &second] };
-                library.planet_tree(ptrs, &PlanetSurface { ground, reflectance, air: ground_air })
+                library.planet_tree(ptrs, &PlanetSurface { ground, sea, reflectance, air: ground_air })
             }
             Ground::Gas { clouds, tint } => {
                 let [clouds, tint] = [clouds, tint].map(|path| self.from_package(path));
-                library.planet_tree(ptrs, &PlanetSurface { ground: Ground::Gas { clouds: &clouds, tint: &tint }, reflectance, air: ground_air })
+                library.planet_tree(ptrs, &PlanetSurface { ground: Ground::Gas { clouds: &clouds, tint: &tint }, sea, reflectance, air: ground_air })
             }
         };
         let tree = library.air_tree(ptrs, &AirShell {
@@ -227,12 +230,13 @@ impl PlanetScene<'_> {
 mod tests {
     use super::*;
     use starbreaker_blend::dna::layout;
+    use starbreaker_nodes::SeaPart;
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     #[test]
     fn the_scene_has_the_body_its_sun_and_an_active_camera_in_kilometres() {
         let planet = PlanetBody {
-            ground: Ground::Rock { climate: "Data/x/climate.exr", colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"] }, reflectance: [0.03, 0.04, 0.05],
+            ground: Ground::Rock { climate: "Data/x/climate.exr", colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"] }, sea: None, reflectance: [0.03, 0.04, 0.05],
             air: PlanetAir { rayleigh: "Data/x/r.exr", mie: "Data/x/m.exr", light: "Data/x/l.exr", top: 1.02, mie_g: 0.5 },
             sun: SunLamp {
                 place: Place { position: [600_000.0, 0.0, 0.0], rotation: [0.5, 0.0, 0.25] }, color: [1.0, 0.5, 0.25], strength: 4.5, angle: 0.07,
@@ -281,6 +285,15 @@ mod tests {
         let ground = Ground::Gas { clouds: "Data/x/clouds.exr", tint: "Data/x/tint.exr" };
         let gas = PlanetScene { surface: BodySurface::Planet(PlanetBody { ground, ..planet }), ..scene.clone() };
         has_images(&BlendFile::parse(&gas.write().unwrap()).unwrap(), &["clouds.exr", "l.exr", "m.exr", "r.exr", "sky.world.exr", "tint.exr"]);
+
+        let part = SeaPart { albedo: [0.1; 3], reflectance: [0.04; 3], smoothness: 0.5 };
+        let sea = Sea {
+            height: "Data/x/height.exr", height_size: [4, 2], level: 0.25, snow_share: "Data/x/snow.png", ice: part, ice_under_snow: [0.2; 3], snow: part,
+        };
+        let frozen = PlanetScene { surface: BodySurface::Planet(PlanetBody { sea: Some(sea), ..planet }), ..scene.clone() };
+        has_images(&BlendFile::parse(&frozen.write().unwrap()).unwrap(), &[
+            "climate.exr", "height.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "snow.png",
+        ]);
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

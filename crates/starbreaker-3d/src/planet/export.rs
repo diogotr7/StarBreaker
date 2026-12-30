@@ -7,12 +7,13 @@
 use glam::{DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
-use starbreaker_nodes::Ground;
+use starbreaker_nodes::{Ground, Sea, SeaPart as SeaLook};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::Air;
 use super::air_images::AirImages;
-use super::images::{color_exr, table_exr, values_exr};
+use super::images::{color_exr, height_exr, table_exr, values_exr};
+use super::sea::{FrozenSea, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
 use super::{ColorMip, Planet, planet_error};
@@ -44,6 +45,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     let sky = Sky::of(p4k, db, planet)?;
     let mut files = OutputFiles::new();
     let images = sources.export(p4k, planet, &mut files)?;
+    let sea = SeaImages::export(p4k, planet, &mut files)?;
     let radius = f64::from(planet.radius);
     let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
     let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
@@ -64,6 +66,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         body_rotation: [x, y, z],
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),
+            sea: sea.as_ref().map(SeaImages::look),
             reflectance: planet.surface.specular,
             air,
             sun: SunLamp {
@@ -83,7 +86,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         sky_strength,
     };
     let blend = scene.write()?;
-    let record = planet_record(p4k, planet, &sky, &shot, &images, &air);
+    let record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
     insert_package(&mut files, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
 }
@@ -181,6 +184,52 @@ impl GroundImages {
     }
 }
 
+/// A frozen sea and its exported images, as export paths.
+struct SeaImages {
+    sea: FrozenSea,
+    height: String,
+    height_size: [u32; 2],
+    snow_share: String,
+}
+
+impl SeaImages {
+    /// Writes the images below `Data/`. `None` for a body with no frozen sea.
+    fn export(p4k: &MappedP4k, planet: &Planet, files: &mut OutputFiles) -> Result<Option<Self>, Error> {
+        let Some(sea) = FrozenSea::load(p4k, planet)? else { return Ok(None) };
+        let source = &planet.surface.height_map;
+        let (height, height_size) = height_exr(p4k, source)?;
+        let height = insert_binary_file(files, replace_extension(&normalize_source_path(p4k, source), ".exr"), height);
+        let snow = sea.snow_rule.png().ok_or_else(|| planet_error(&planet.container, "the snow of the sea could not be written as PNG"))?;
+        let snow_share = insert_binary_file(files, replace_extension(&normalize_source_path(p4k, &planet.container), ".sea_snow.png"), snow);
+        Ok(Some(Self { sea, height, height_size, snow_share }))
+    }
+
+    fn look(&self) -> Sea<'_> {
+        let part = |part: SeaPart| SeaLook {
+            albedo: part.albedo.map(f64::from), reflectance: part.reflectance.map(f64::from), smoothness: part.smoothness.into(),
+        };
+        Sea {
+            height: &self.height, height_size: self.height_size, level: self.sea.level, snow_share: &self.snow_share, ice: part(self.sea.ice),
+            ice_under_snow: self.sea.ice_under_snow.map(f64::from), snow: part(self.sea.snow),
+        }
+    }
+
+    /// The record `surface.sea`.
+    fn record(&self, p4k: &MappedP4k, planet: &Planet) -> Json {
+        let part = |part: SeaPart| json!({ "albedo": part.albedo, "specular": part.reflectance, "smoothness": part.smoothness });
+        let mut ice = part(self.sea.ice);
+        ice["albedo_under_snow"] = json!(self.sea.ice_under_snow);
+        json!({
+            "material": planet.ocean.as_ref().map(|ocean| normalize_source_path(p4k, &ocean.material)),
+            "level": self.sea.level,
+            "height_map": { "source": normalize_source_path(p4k, &planet.surface.height_map), "image": self.height },
+            "snow_share": { "source": normalize_source_path(p4k, &self.sea.snow_mask), "image": self.snow_share },
+            "ice": ice,
+            "snow": part(self.sea.snow),
+        })
+    }
+}
+
 /// `scene.json`: the frame of each package, with no ship parts, and the `record` of the body.
 fn manifest(id: &str, kind: &str, world: Json, record: Json) -> Json {
     let mut manifest = json!({
@@ -225,7 +274,7 @@ pub(super) fn camera_record(shot: &Shot) -> Json {
 }
 
 /// The record `planet` of `scene.json`. Lengths are in metres.
-fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, images: &GroundImages, air: &PlanetAir) -> Json {
+fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, images: &GroundImages, sea: Option<&SeaImages>, air: &PlanetAir) -> Json {
     let sun = &sky.sun;
     let mut surface = json!({
         "material": normalize_source_path(p4k, &planet.surface.path),
@@ -234,6 +283,9 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, image
         "smoothness": 0.0,
     });
     images.record(&mut surface);
+    if let Some(sea) = sea {
+        surface["sea"] = sea.record(p4k, planet);
+    }
     json!({
         "id": planet.id,
         "system": planet.system,

@@ -148,14 +148,14 @@ const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI,
 fn body() -> (Library, NodeTree) {
     let mut library = Library::default();
     let ground = Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] };
-    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05], air: AIR });
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, sea: None, reflectance: [0.03, 0.04, 0.05], air: AIR });
     (library, tree)
 }
 
 fn gas_giant() -> (Library, NodeTree) {
     let mut library = Library::default();
     let ground = Ground::Gas { clouds: "//clouds.exr", tint: "//tint.exr" };
-    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, reflectance: [0.03, 0.04, 0.05], air: AIR });
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &PlanetSurface { ground, sea: None, reflectance: [0.03, 0.04, 0.05], air: AIR });
     (library, tree)
 }
 

@@ -111,7 +111,16 @@ def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
         clouds = _sample(_file(root, surface["cloud_map"]["image"]), u, v, wrap=True)
         return _sample(_file(root, surface["tint_gradient"]["image"]), clouds[:, 1], np.zeros(len(up)), wrap=False)
     climate = _sample(_file(root, surface["climate_map"]["image"]), u, v, wrap=True)
-    return sum(_sample(_file(root, path), climate[:, 0], climate[:, 1], wrap=False) for path in surface["near_colors"]) / 2
+    ground = sum(_sample(_file(root, path), climate[:, 0], climate[:, 1], wrap=False) for path in surface["near_colors"]) / 2
+    if "sea" not in surface:
+        return ground
+    sea = surface["sea"]
+    heights = _file(root, sea["height_map"]["image"])
+    # The game reads the first texel at 0, not at its centre.
+    height = _sample(heights, u + 0.5 / heights.shape[1], v + 0.5 / heights.shape[0], wrap=True)[:, :1]
+    snow = _sample(_file(root, sea["snow_share"]["image"]), u, v, wrap=True)[:, :1]
+    ice = np.array(sea["ice"]["albedo"]) * (1 - snow) + np.array(sea["ice"]["albedo_under_snow"]) * snow
+    return np.where(height < sea["level"], ice * (1 - snow) + np.array(sea["snow"]["albedo"]) * snow, ground)
 
 
 def _star_light(root: Path, star: dict, up: np.ndarray) -> np.ndarray:

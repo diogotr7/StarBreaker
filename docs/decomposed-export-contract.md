@@ -3520,11 +3520,11 @@ It prints one JSON object on stdout and exits with 0 or 1:
 
 `starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one body, a
 planet, a moon or a gas giant: the sphere, its surface as seen from space, its air, the light of its star and the sky
-of its system (WOR-4650, WOR-4664, WOR-4666).
+of its system (WOR-4650, WOR-4664, WOR-4665, WOR-4666).
 `<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
 and renders in Blender with no add-on. The add-on does not load these packages.
 
-It is not a model of the ground: there is no relief, and no ocean, clouds or city light yet.
+It is not a model of the ground: there is no relief, and no sea of water, clouds or city light yet. A sea of ice is there.
 
 ### Files
 
@@ -3535,6 +3535,8 @@ It is not a model of the ground: there is no relief, and no ocean, clouds or cit
 | `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
 | `Data/<climate map>.exr` | Rock bodies. The climate map, 32-bit float, linear. Red and green are its two values. |
 | `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
+| `Data/<height map>.exr` | Bodies with a frozen sea. The global height map, 32-bit float, linear, 0 to 1 in red. |
+| `Data/<container>.sea_snow.png` | Bodies with a frozen sea. How much of the ice is under snow, 8-bit grey, linear, 4096 × 2048, see [Sea](#sea). |
 | `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
 | `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
@@ -3567,6 +3569,10 @@ rest. All lengths are in metres.
 | `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
 | `surface.near_colors` | Rock bodies only. The two table images, mip 0 first. |
 | `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
+| `surface.sea` | Bodies with a frozen sea only, see [Sea](#sea). |
+| `surface.sea.material`, `surface.sea.level` | The ocean material. The sea is where the height map is under `level`. |
+| `surface.sea.height_map`, `surface.sea.snow_share` | Each has `source`, the game file, and `image`, the exported one. For `snow_share` the source is the mask that the rule starts from. |
+| `surface.sea.ice`, `surface.sea.snow` | `albedo`, `specular` (reflectance) and `smoothness` of the two, linear. `ice.albedo_under_snow` is the albedo that the ice goes to where some snow lies on it. |
 | `air.top_radius` | Radius of the top of the air. |
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
@@ -3610,9 +3616,38 @@ A gas giant (`stanton2`, `pyro5`) has another rule in the same shader. In place 
 
 The gradient of both bodies is stored linear, not sRGB, and the game reads it that way (checked in a GPU frame).
 
+A body with a frozen sea has the sea on this ground, see [Sea](#sea).
+
 The mesh is a sphere of 256 × 128 faces with smooth normals. The nodes work out `u` and `v` from the place on
 the sphere and not from a UV map, so there is no seam and no error at the poles. The flat faces move a
 shaded point by less than 0.0002 of the radius along the view.
+
+### Sea
+
+A sea is in the package when the game data say that it is frozen: `stanton2c`, `stanton4`, `stanton4c` and `pyro6`. The game draws
+a sea of water with another shader (`PlanetOcean`). The package of such a body has no `surface.sea` and shows the ground of the sea.
+
+**Where it is.** The game (shader `PlanetTerrain`, `QueryTerrainHeight`) puts the ground at (height map − negative offset) × height scale
+over the radius, and the sea at the radius plus its own offset. So the sea is where the height map is under
+
+`level` = negative offset + sea offset / height scale
+
+which is 0.25 on microTech. The game reads the height at texel `u` × width with no shift of half a texel. An image
+in Blender has that shift, so the nodes move the address by half a texel.
+
+**What it looks like.** The rule is that of the shader `FrozenOcean` from far. The dark parts are bare ice, not open water. The light parts are snow on the ice.
+
+1. *m* is the snow mask at (`u`, `v`), *noise* a noise of random values with `SnowMaskNoiseIteration` octaves, and *small* the mean of the image in `TexSlot12`.
+2. The share of snow *S* is a smooth step of *m* × (*noise* + 0.05 × *small* + *m*), from `SnowMaskThreshold` − `SnowMaskFalloff` to `SnowMaskThreshold` + `SnowMaskFalloff`.
+   The exporter works this out and writes it as `snow_share`.
+3. The ice is `ice.albedo` × (1 − *S*) + `ice.albedo_under_snow` × *S*. The albedo of the sea is ice × (1 − *S*) + `snow.albedo` × *S*.
+4. Reflectance and smoothness go from the ice to the snow with *S*.
+
+All colours and numbers come from the ocean material and its images. The cracks, the small waves and the gloss map are gone in the shader
+at more than a kilometre, so the package has none.
+
+From orbit the game does not stream the mask in: it has only the levels of the `.dds` file and of its first numbered part. In a GPU frame of
+microTech the mask of 2048 × 2048 is bound with 32 × 32. The exporter reads that level. With the full mask about half of the sea would be dark.
 
 ### Air
 
@@ -3687,6 +3722,15 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
+
+The sea, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
+
+- 97.0 % of the pixels of the disc are sea or land as in the game. The others are at the shores: the game adds the height of its local ground tiles,
+  and the package does not have them.
+- On the sea the mean difference to the game is 0.028 for each colour channel, and 0.160 without the sea. The bare ice covers 4.1 % of the sea, in the game 4.7 %.
+- The land in that frame has more colours than the far view that the package shows. The sea does not change it.
+- The other three frozen seas have the same rule and were not compared with a capture.
+- It is not known at which distance the game streams a larger level of the mask in. With it the sea has more bare ice than the package shows.
 
 The air, compared in WOR-4664 with the game's near view of microTech, same camera and same light:
 

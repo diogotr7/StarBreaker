@@ -102,6 +102,49 @@ fn each_gas_giant_has_its_clouds_and_its_tint() {
 }
 
 #[test]
+fn each_frozen_sea_has_its_level_and_its_ice() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let mut seas = Vec::new();
+    for planet in all_planets(&p4k).into_iter().map(|entry| entry.planet.unwrap()) {
+        if !planet.ocean.as_ref().is_some_and(|ocean| ocean.frozen) {
+            continue;
+        }
+        let export = export_planet(&p4k, &db, &planet).unwrap();
+        let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+        let scene: serde_json::Value = serde_json::from_slice(file(&format!("Packages/{}/scene.json", planet.id))).unwrap();
+        let sea = &scene["planet"]["surface"]["sea"];
+        for image in ["height_map", "snow_share"] {
+            assert!(!file(sea[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
+        }
+        let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
+        // The sky, the climate, two tables, three of the air and the two above.
+        assert_eq!(blend.ids(b"IM").count(), 9, "{}", planet.id);
+        let snow = image::load_from_memory(file(sea["snow_share"]["image"].as_str().unwrap())).unwrap().into_luma8();
+        let share = snow.iter().map(|texel| f64::from(*texel) / 255.0).sum::<f64>() / f64::from(snow.width() * snow.height());
+        if planet.id == "stanton4" {
+            // From a second copy of the rule in numpy. That copy gives the dark ice of the GPU frame.
+            assert!((share - 0.983).abs() < 2e-3, "snow on {share} of the ice");
+        }
+        seas.push((planet.id, sea.clone()));
+    }
+    let number = |value: &serde_json::Value| value.as_f64().unwrap();
+    let mut levels: Vec<_> = seas.iter().map(|(id, sea)| (id.as_str(), (number(&sea["level"]) * 1e6).round() / 1e6)).collect();
+    levels.sort_by_key(|(id, _)| *id);
+    // `stanton4c`: 0.5 and 0.390625 m under it, of 1000 m.
+    assert_eq!(levels, [("pyro6", 0.295), ("stanton2c", 0.5), ("stanton4", 0.25), ("stanton4c", 0.499609)]);
+
+    // A GPU frame of the game (WOR-4665): the snow has 0.821 on microTech, the ice the colour of the material.
+    let (_, sea) = seas.iter().find(|(id, _)| id == "stanton4").unwrap();
+    for (value, wanted) in [
+        (&sea["snow"]["albedo"][0], 0.821), (&sea["ice"]["albedo"][2], 0.024_16), (&sea["ice"]["smoothness"], 0.8), (&sea["snow"]["smoothness"], 0.4),
+        (&sea["ice"]["specular"][0], 0.045_19), (&sea["snow"]["specular"][0], 0.031_90),
+    ] {
+        assert!((number(value) - wanted).abs() < 2e-3, "{value}, not {wanted}");
+    }
+}
+
+#[test]
 fn each_star_gives_the_light_of_its_disc_in_the_game() {
     let Some((p4k, dcb)) = game_data() else { return };
     let db = Database::from_bytes(&dcb).unwrap();

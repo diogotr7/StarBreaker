@@ -13,6 +13,7 @@
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
 //! `air` works out the light of the air, and `air_images` puts it into images.
+//! `sea` reads a frozen sea, and `sea_snow` works out the snow on its ice.
 //!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
@@ -29,6 +30,8 @@ mod color_table;
 mod export;
 mod images;
 mod material;
+mod sea;
+mod sea_snow;
 mod shot;
 mod star;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! The images that the surface of a body reads, as linear float EXR files.
 //!
-//! [`values_exr`] keeps the two channels of a global map with no rounding to 8 bits.
+//! [`values_exr`] keeps the two channels of a global map with no rounding to 8 bits, [`height_exr`] the 16 bits of a height map.
 //! [`table_exr`] and [`color_exr`] make the colours of a table level, of the tint gradient of a gas
 //! giant and of the image of a star linear: the game does that before it filters a texture, and Cycles filters an 8-bit
 //! sRGB image first (WOR-4650).
@@ -28,6 +28,24 @@ pub(super) fn values_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> 
     exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
 }
 
+/// The height map at the P4k path `path`, 0 to 1 in red, and its width and height.
+pub(super) fn height_exr(p4k: &MappedP4k, path: &str) -> Result<(Vec<u8>, [u32; 2]), Error> {
+    let image = read_dds(p4k, path)?;
+    let values = heights(&image).ok_or_else(|| planet_error(path, "the height map is not one channel of 16 bits"))?;
+    let rgb: Vec<f32> = values.into_iter().flat_map(|height| [height, 0.0, 0.0]).collect();
+    let (width, height) = image.dimensions(0);
+    let file = exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the height map could not be written as EXR"))?;
+    Ok((file, [width, height]))
+}
+
+/// The heights of an image with one channel of 16 bits, 0 to 1.
+fn heights(image: &DdsFile) -> Option<Vec<f32>> {
+    let format = image.header.pixel_format;
+    let has_one_channel = format.four_cc == [0; 4] && (format.rgb_bit_count, format.r_bit_mask) == (16, 0xffff);
+    let values = image.mip_data.first().filter(|_| has_one_channel)?.as_chunks::<2>().0;
+    Some(values.iter().map(|value| f32::from(u16::from_le_bytes(*value)) / f32::from(u16::MAX)).collect())
+}
+
 /// The image at the P4k path `path` as linear RGB, with all its rows. A gradient or a pattern that the game stores
 /// linear stays as it is.
 pub(super) fn color_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
@@ -38,7 +56,7 @@ pub(super) fn color_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
         .ok_or_else(|| planet_error(path, "the image could not be written as EXR"))
 }
 
-fn read_dds(p4k: &MappedP4k, path: &str) -> Result<DdsFile, Error> {
+pub(super) fn read_dds(p4k: &MappedP4k, path: &str) -> Result<DdsFile, Error> {
     let entry = p4k.entry_case_insensitive(path).ok_or_else(|| planet_error(path, "not in the game data"))?;
     let bytes = p4k.read(entry).map_err(|error| planet_error(path, error))?;
     let siblings = P4kSiblingReader { p4k, base_path: path.to_owned() };
@@ -52,7 +70,7 @@ pub(super) fn table_exr(level: &ColorMip) -> Option<Vec<u8>> {
 }
 
 /// The linear RGB of 8-bit texels.
-fn colors(texels: &[[u8; 4]], srgb: bool) -> Vec<f32> {
+pub(super) fn colors(texels: &[[u8; 4]], srgb: bool) -> Vec<f32> {
     let linear = |byte: u8| if srgb { srgb_to_linear(f32::from(byte) / 255.0) } else { f32::from(byte) / 255.0 };
     texels.iter().flat_map(|[red, green, blue, _]| [*red, *green, *blue].map(linear)).collect()
 }
@@ -77,6 +95,19 @@ mod tests {
         };
         let [red, green, blue] = ["R", "G", "B"].map(channel);
         (0..red.len()).flat_map(|pixel| [red[pixel], green[pixel], blue[pixel]]).collect()
+    }
+
+    #[test]
+    fn a_height_map_has_16_bits() {
+        // The header of `stanton4_elev.dds`, 3 x 1 here.
+        let mut file = vec![0u8; 128];
+        for (place, value) in [(0, 0x2053_4444), (4, 124), (12, 1), (16, 3), (28, 1), (76, 32), (80, 0x40), (88, 16), (92, 0xffff)] {
+            file[place..place + 4].copy_from_slice(&u32::to_le_bytes(value));
+        }
+        file.extend([0x00, 0x40, 0xff, 0xff, 0x01, 0x00]);
+        assert_eq!(heights(&DdsFile::from_bytes(&file).unwrap()).unwrap(), [16384.0 / 65535.0, 1.0, 1.0 / 65535.0]);
+        file[88] = 8;
+        assert_eq!(heights(&DdsFile::from_bytes(&file).unwrap()), None);
     }
 
     #[test]
