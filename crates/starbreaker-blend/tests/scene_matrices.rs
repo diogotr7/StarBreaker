@@ -15,6 +15,27 @@ use starbreaker_blend::reader::{i16_at, ptr_at, Block, BlendFile};
 use starbreaker_blend::scene_matrices::world_matrices;
 use starbreaker_blend::{write_i16, write_ptr};
 
+/// The bones of the fixture get their rotations from `f32::sin_cos`, which calls the C library
+/// of the system. Blender read the file that glibc made, so only glibc gives all the bits.
+const REFERENCE_SINE: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
+
+/// The limit for another C library, such as the one of Windows, as a part of the largest number
+/// of the matrix. With each sine and cosine of the bones one last bit off, in any direction, no
+/// matrix of the fixture moves more than 3.73e-5 (WOR-4677).
+const SINE_ROUNDING: f32 = 4e-5;
+
+/// The numbers and the name of a line of the reference.
+fn matrix(line: &str) -> ([f32; 16], &str) {
+    let (bits, name) = line.split_once(' ').unwrap();
+    (std::array::from_fn(|i| f32::from_bits(u32::from_str_radix(&bits[8 * i..8 * i + 8], 16).unwrap())), name)
+}
+
+fn is_near(got: &str, want: &str) -> bool {
+    let ((got, got_name), (want, want_name)) = (matrix(got), matrix(want));
+    let largest = want.iter().fold(0.0f32, |largest, v| largest.max(v.abs()));
+    got_name == want_name && got.iter().zip(&want).all(|(got, want)| (got - want).abs() <= SINE_ROUNDING * largest)
+}
+
 /// Compares each object, and gives the number of objects.
 fn compare(blend: &[u8], reference: &str) -> usize {
     let file = BlendFile::parse(blend).unwrap();
@@ -30,7 +51,8 @@ fn compare(blend: &[u8], reference: &str) -> usize {
     let mut want: Vec<&str> = reference.lines().collect();
     got.sort();
     want.sort();
-    let different: Vec<_> = got.iter().filter(|line| want.binary_search(&line.as_str()).is_err()).collect();
+    let is_same = |line: &str| want.binary_search(&line).is_ok() || !REFERENCE_SINE && want.iter().any(|want| is_near(line, want));
+    let different: Vec<_> = got.iter().filter(|line| !is_same(line)).collect();
     assert!(different.is_empty(), "{} of {} objects differ, first: {:?}", different.len(), got.len(), &different[..different.len().min(3)]);
     assert_eq!(got.len(), want.len());
     got.len()
