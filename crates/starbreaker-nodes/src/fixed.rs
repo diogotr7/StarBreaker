@@ -67,4 +67,14 @@ mod tests {
             group.write(&mut Vec::new()).unwrap_or_else(|error| panic!("{name}: {error}"));
         }
     }
+
+    /// A discarded pixel is not drawn, so a surface group that does not read `Discard` shows what the game cuts away.
+    #[test]
+    fn every_surface_group_reads_the_discard_value() {
+        for (name, stored) in fixed_groups().groups.iter().filter(|(name, _)| name.starts_with("SB To Principled ")) {
+            let discard = stored.interface.iter().find(|item| item.name == "Discard").expect("each has the input");
+            let read = stored.links.iter().any(|[from, output, ..]| from == "Group Input" && *output == discard.identifier);
+            assert!(read, "{name}");
+        }
+    }
 }

@@ -383,7 +383,8 @@ targets.
 
 Lighting type `glass`: a lit forward pass whose surface Blender lights itself.
 Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
-`specular_weight`, `transmission`, `refraction` (optional) and `emission`.
+`specular_weight`, `transmission`, `refraction` (optional), `discard`
+(optional) and `emission`.
 The picture behind reaches the colour in two ways: the blend share
 (`transmission`, straight through) and the reads of the shader
 (`refraction`).
@@ -541,6 +542,7 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   A shadow or a bounce sees a clear Transparent BSDF. A view through the
   blend share stays a camera ray and sees the next pane: blend shares
   compound, as the engine's blends do. Emission is on every ray.
+  A discarded pixel adds and hides nothing, on every ray (WOR-4307).
   `hair_lobes` needs `albedo`, `normal`, `transmission` and the six hair
   outputs. It is a compatibility graph, not a compiled translation: the
   material has the property `starbreaker_translated_class` ("compatibility:

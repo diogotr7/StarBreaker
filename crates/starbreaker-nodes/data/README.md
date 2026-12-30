@@ -18,9 +18,11 @@ To record the files again, use a worktree of the tag. The script writes into the
 
     git worktree add <folder> last-material-builder
     cd <folder>
+    git apply <this folder>/last-material-builder.patch
     <blender 5.1> -b --factory-startup --python-exit-code 1 --python blender_addon/scripts/dump_node_data.py -- <out folder>
 
-To change a group, change the code in that worktree and record again.
+`last-material-builder.patch` holds each change to that code since the tag. To change a group, apply it, change the code
+in that worktree, record again and write the patch again (`git diff > <this folder>/last-material-builder.patch`).
 
 One field is edited by hand: `emitter_version` in `node_catalogue.json`. Give it a new number when the Rust code makes
 other nodes for the same graph, and keep that number when you record again. It is 6 since WOR-4109.
