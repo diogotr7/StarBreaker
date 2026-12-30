@@ -182,7 +182,7 @@ sub-directory, so they are not system skies.
   `color` to 1e-4.
 - The brightness at a viewer is the authored curve with straight lines between
   its points. Its distance starts at the surface of the star, so it is
-  `length(position - p) - radius`. Three captures agree with this to 1e-3
+  `length(position - p) - radius`. Two captures agree with this to 1e-3
   (WOR-4650); one is Pyro above, 1.1853 at 3.419e10 m from the centre. The index
   gives the authored curve, not an evaluated intensity.
 - Progress (WOR-2494): the command writes `skybox: finding the system skies`,
@@ -3574,6 +3574,9 @@ rest. All lengths are in metres.
 - The centre of the body is the origin. The axes of the scene are those of the star system, so the sky needs
   no rotation. The body object has the rotation that the system file gives it. A moon is placed in the
   container of its planet; its place and rotation are the product of both.
+- To put a ship in the scene, scale it by 0.001 and keep the **ship** near the origin: move the body and the camera, not the ship.
+  At 3000 units from the origin single precision breaks the ship into pieces (WOR-4651, M50). Its own lamps need their power
+  × 10⁻⁶ and their radius × 10⁻³: Blender does not scale these with the object.
 - In its own axes the body has its north at +Z. A direction `n` from its centre reads the climate map at
   `u = 0.5 + atan2(-n.y, -n.x) / 2π` and `v = 0.5 - asin(n.z) / π`, with `v` from the top row. The left and
   right edges of the map meet at +X.
@@ -3613,8 +3616,15 @@ The command writes nothing and says why when:
 
 ### Known differences from the game
 
-- microTech: two grey tones of the game's picture are missing, and its snow is about 5 % too bright
-  (measured in WOR-4645). The cause is not known.
+Compared in WOR-4651 with the game's far view, same camera and same light.
+
+- microTech: the snow has no grey pattern and is about 6 % too bright (linear). The game's table at run time has
+  two flat greys that are not in the near table; their source is not known. With the game's own table the
+  mean colour of the disc is equal to 0.1 %.
+- The lit surface is 2 to 5 % brighter than in the game, most in blue: Blender and the game treat the reflection of a fully
+  rough surface in another way. Without the reflection the light is equal to albedo × sun × cosine within 0.1 % where the cosine is above 0.4.
+- At the edge of night the game is darker than the cosine rule in a band of about 5°: 0.66 of it at a cosine of 0.04, 0.94 at 0.15.
+  The cause is not known.
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
