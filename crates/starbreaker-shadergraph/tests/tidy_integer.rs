@@ -1,7 +1,7 @@
 //! Regression tests for integer exactness in the float-only tidy output.
 //! All inputs and limits are synthetic; limits exercise numeric boundaries.
 
-use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, ScalarOp as S};
+use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op, ScalarOp as S};
 use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Surface, vector::vectorize};
 use starbreaker_shadergraph::tidy::{Meta, tidy, eval::{GraphInputs, Val, evaluate}};
 use starbreaker_shadergraph::graph::{Inputs, TexRead};
@@ -434,4 +434,44 @@ fn a_right_shift_with_no_bounds_or_by_a_value_is_refused() {
     let sixteen = g.int(16);
     let shifted = g.op(S::Sar, &[sixteen, by]);
     refused(&g, shifted, "integer_range");
+}
+
+/// The room choice of an interior window: `rooms |= c ? bit : 0` for eight
+/// conditions, then `rooms & mask` tests one or two of them. No bit operation
+/// is left: each test is the conditions of its flags.
+#[test]
+fn a_test_of_a_flag_word_is_the_conditions_of_its_flags() {
+    struct Conditions(u32);
+    impl Inputs for Conditions {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            let bit: u32 = name[1..].parse().unwrap();
+            ((self.0 >> bit & 1) as f32).to_bits()
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            unreachable!("the graph has no texture")
+        }
+    }
+    for mask in [3u32, 12, 48, 192, 2, 8, 128, 0b1010_0101] {
+        let mut g = Graph::new();
+        let (zero, half) = (g.int(0), g.float(0.5));
+        let mut rooms = zero;
+        for bit in 0..8 {
+            let x = g.leaf(Kind::F, &format!("c{bit}"));
+            let on = g.op(S::FGt, &[x, half]);
+            let flag = g.int(1 << bit);
+            let flag = g.select(on, flag, zero);
+            rooms = g.op(S::BOr, &[rooms, flag]);
+        }
+        let constant = g.int(mask);
+        let tested = g.op(S::BAnd, &[rooms, constant]);
+        let (any, none) = (g.op(S::INe, &[tested, zero]), g.op(S::IEq, &[tested, zero]));
+        for n in g.live(&[any, none]) {
+            assert!(!matches!(g.node(n).op, Op::Scalar(S::BOr | S::BAnd)), "mask {mask}: {:?}", g.node(n));
+        }
+        for flags in 0..256 {
+            let got = g.evaluate(&[any, none], &mut Conditions(flags));
+            let expected = (flags & mask != 0) as u32;
+            assert_eq!(got, [expected, 1 - expected], "flags {flags:08b}, mask {mask:08b}");
+        }
+    }
 }

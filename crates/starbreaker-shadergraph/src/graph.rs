@@ -282,6 +282,15 @@ impl Graph {
         }
     }
 
+    /// True if `n` is an "or" of choices between constants ([`Self::constant_choice`]).
+    fn flag_word(&self, n: NodeId) -> bool {
+        let node = self.node(n);
+        match node.op {
+            Op::Scalar(ScalarOp::BOr) => node.args.iter().all(|&a| self.flag_word(a)),
+            _ => self.constant_choice(n, false),
+        }
+    }
+
     /// `n` ([`Self::constant_choice`]) with each constant `k` replaced by
     /// the constant `result(k)` of kind `kind`.
     fn for_each_choice(&mut self, n: NodeId, result: &mut dyn FnMut(u32) -> u32, kind: Kind) -> NodeId {
@@ -318,6 +327,23 @@ impl Graph {
                 v[i] = bits;
                 op.fold(&v)
             }, kind);
+        }
+        // A word of flags (`c ? 4 : 0` or-ed together) that the shader tests
+        // with a mask: each flag is its condition again. `(x | y) & m` is
+        // `(x & m) | (y & m)`, and `(x | y) != 0` is `x != 0 || y != 0`.
+        let join = match op {
+            BAnd => Some(BOr),
+            INe if cv.contains(&Some(0)) => Some(LOr),
+            IEq if cv.contains(&Some(0)) => Some(LAnd),
+            _ => None,
+        };
+        if let (Some(join), Some(at)) = (join, cv.iter().position(Option::is_some)) {
+            let (constant, word) = (a[at], a[1 - at]);
+            if self.node(word).op == Op::Scalar(BOr) && self.flag_word(word) {
+                let parts = self.node(word).args.clone();
+                let (x, y) = (self.op(op, &[parts[0], constant]), self.op(op, &[parts[1], constant]));
+                return self.op(join, &[x, y]);
+            }
         }
         // The identities below take an operand as a finite number (`x * 0` is
         // 0). That is not proven for this one, so it stays in the graph: only
@@ -380,6 +406,8 @@ impl Graph {
                     }
                 }
             }
+            BOr if c0 == Some(0) => return a[1],
+            BOr if c1 == Some(0) => return a[0],
             LNot if self.node(a[0]).op == Op::Scalar(LNot) => return self.node(a[0]).args[0],
             // `fract(x)` is 0 or more, or not a number: it is never below a
             // limit of 0 or less (an ordered comparison is false for "not a number").
