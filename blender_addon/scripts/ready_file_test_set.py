@@ -51,8 +51,9 @@ TEST_SET = (
           ("pom", "probes", "fog", "instance_glow", "linked_lamps")),
     Scene("orig125a", "ORIG 125a_LOD0_TEX4", _ship("ORIG_125a"), ("holo", "pom", "transparent", "raised_sheets")),
     Scene("valkyrie", "ANVL Valkyrie_LOD0_TEX4", _ship("ANVL_Valkyrie"), ("rooms", "projected_decals")),
+    # Not "rooms": that feature counts the rooms of lamps, and this game room has no lamp.
     Scene("room", "rmsurftnssurf base tns 001socpak_LOD0_TEX4",
-          _export("socpak", "rm\\surf\\tns\\surf_base_tns_001.socpak"), ("rooms", "projected_decals")),
+          _export("socpak", "rm\\surf\\tns\\surf_base_tns_001.socpak"), ("projected_decals",)),
     # <folder>/Me.chf: any saved character file from the game.
     Scene("character", "Me_LOD0_TEX4",
           ("chf", "to-package", "{folder}/Me.chf", "{folder}/export", "--texture-mip", "4"), ("skin",)),
