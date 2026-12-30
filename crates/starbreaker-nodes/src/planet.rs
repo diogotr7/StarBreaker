@@ -4,7 +4,8 @@
 //! gives a longitude and a latitude, they address the climate map, and its two values address the
 //! colour table of the ground. The game reads the table half-way between its mips 0 and 1, so the
 //! colour is the mean of the two. The surface has no smoothness, and the reflectance of its `.mtl`.
-//! The air ([`crate::planet_air`]) dims the sun on it and lights it from the sky.
+//! The air ([`crate::planet_air`]) dims the sun on it and lights it from the sky. A frozen sea
+//! ([`crate::planet_sea`]) covers the low ground.
 //!
 //! The rows of an image go up from the bottom in Blender and down from the top in the game, so each
 //! `v` of the game is `1 - v` here.
@@ -17,10 +18,11 @@ use std::f64::consts::{PI, TAU};
 use starbreaker_blend::node_tree::{NodeTree, SocketRef};
 use starbreaker_blend::PtrAlloc;
 
-use crate::builder::{Builder, Constant, Setting};
+use crate::builder::{Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet_air::GroundAir;
+use crate::planet_sea::Sea;
 use crate::surface::TextureFile;
 
 const SURFACE_GROUP: &str = "SB To Principled Standard";
@@ -31,6 +33,7 @@ pub(crate) const LINEAR: &str = "Linear Rec.709";
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlanetSurface<'a> {
     pub ground: Ground<'a>,
+    pub sea: Option<Sea<'a>>,
     /// `Specular` of the terrain material.
     pub reflectance: [f64; 3],
     pub air: GroundAir<'a>,
@@ -64,6 +67,8 @@ impl Library {
             Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
             Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
         };
+        let sea = surface.sea.map(|sea| self.sea_on_ground(&mut builder, uv, &sea, albedo, surface.reflectance));
+        let albedo = sea.as_ref().map_or(albedo, |sea| sea.albedo);
         let [albedo, sky] = self.air_on_ground(&mut builder, &surface.air, albedo);
 
         let lighting = self.fixed_node(&mut builder, SURFACE_GROUP, "");
@@ -77,11 +82,13 @@ impl Library {
             let to = input(&builder, name);
             builder.link(from, to);
         }
-        for (name, value) in
-            [("Smoothness", Constant::Float(0.0)), ("Reflectance", Constant::Vector(surface.reflectance)), ("Alpha", Constant::Float(1.0))]
-        {
+        let (smoothness, reflectance) = match sea {
+            Some(sea) => (Operand::from(sea.smoothness), Operand::from(sea.reflectance)),
+            None => (0.0.into(), surface.reflectance.into()),
+        };
+        for (name, value) in [("Smoothness", smoothness), ("Reflectance", reflectance), ("Alpha", 1.0.into())] {
             let to = input(&builder, name);
-            builder.set_input(to, value);
+            builder.connect(value, to);
         }
         self.surface_output(ptrs, &mut tree, (lighting, 0), false, false);
         arrange(&mut tree);
