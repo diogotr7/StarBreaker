@@ -1510,9 +1510,15 @@ mod tests {
         })
     }
 
-    /// The surface factors of a layered material: paint over bare metal.
-    fn painted_layer_pbr(palette: Option<crate::mtl::TintPalette>, textured: bool) -> serde_json::Value {
+    /// The document of a layered material: paint, with the given shading model, over bare metal.
+    fn painted_layer_doc(
+        palette: Option<crate::mtl::TintPalette>,
+        textured: bool,
+        shading_model: &str,
+    ) -> serde_json::Value {
         let mut materials = layered_material_file();
+        let paint = materials.materials[0].layers[0].resolved_material.as_mut().unwrap();
+        paint.public_params.push(crate::mtl::PublicParam { name: "ShadingModel".into(), value: shading_model.into() });
         materials.materials[0].layers[0].tint_color = [0.5, 0.5, 0.5];
         materials.materials[0].layers[0].snapshot = layer_snapshot(1.0, 0.04, 0.0);
         materials.materials[0].layers[1].snapshot = layer_snapshot(1.0, 1.0, 1.0);
@@ -1540,7 +1546,12 @@ mod tests {
             &if textured { textured_opts() } else { default_opts() },
         )
         .expect("write_glb failed");
-        glb_json(&glb)["materials"][0]["pbrMetallicRoughness"].clone()
+        glb_json(&glb)
+    }
+
+    /// The surface factors of [`painted_layer_doc`].
+    fn painted_layer_pbr(palette: Option<crate::mtl::TintPalette>, textured: bool) -> serde_json::Value {
+        painted_layer_doc(palette, textured, "0")["materials"][0]["pbrMetallicRoughness"].clone()
     }
 
     /// Base colour factor and metallic factor of [`painted_layer_pbr`].
@@ -1568,6 +1579,24 @@ mod tests {
         // Without the texture the material keeps its own roughness.
         let own = layered_material_file().materials[0].roughness();
         assert_eq!(roughness(Some(named_palette()), false) as f32, own);
+    }
+
+    /// `ShadingModel` 1 is ClearCoat, 2 is Paint and 3 is ClearCoat Paint.
+    #[test]
+    fn a_layered_texture_takes_its_clear_coat_from_the_first_layer() {
+        let coat = |textured, model| {
+            let doc = painted_layer_doc(None, textured, model);
+            let coat = doc["materials"][0]["extensions"]["KHR_materials_clearcoat"].clone();
+            let used = doc["extensionsUsed"].as_array().is_some_and(|used| used.contains(&"KHR_materials_clearcoat".into()));
+            assert_eq!(used, coat.is_object());
+            coat
+        };
+        for model in ["1", "3"] {
+            assert_eq!(coat(true, model), serde_json::json!({ "clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.0 }));
+        }
+        assert!(coat(true, "2").is_null());
+        // Flat colours have no layered texture and no coat.
+        assert!(coat(false, "1").is_null());
     }
 
     /// Without a texture the factor is the only place for the colour.

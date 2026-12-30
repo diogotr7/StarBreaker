@@ -7,7 +7,7 @@
 //! and "Diffuse tint of a layer"). The surface colour is the layer's texture
 //! times two linear factors: [`own_colour`], which the base colour texture
 //! holds, and [`palette_colour`], which the base colour factor holds. The
-//! roughness factor is [`roughness`].
+//! roughness factor is [`roughness`], and [`has_clear_coat`] gives the coat.
 
 use crate::mtl::{MatLayer, TintPalette, TintPaletteFinishEntry};
 
@@ -59,6 +59,12 @@ pub(crate) fn roughness(layer: &MatLayer, palette: Option<&TintPalette>, texture
     // The packer holds the gloss of a layer in 8 bits, 0 to 1.
     let smoothness = texture_gloss * layer_gloss.clamp(0.0, 1.0) * palette_gloss;
     Some((1.0 - smoothness).sqrt())
+}
+
+/// `layerLib` gives a full clear coat to the shading models 1 (ClearCoat) and
+/// 3 (ClearCoat Paint), and none to the others.
+pub(crate) fn has_clear_coat(layer: &MatLayer) -> bool {
+    matches!(param(layer, "ShadingModel"), Some(1.0 | 3.0))
 }
 
 fn palette_entry<'a>(

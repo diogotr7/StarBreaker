@@ -1317,6 +1317,7 @@ impl GlbBuilder {
                                 light: json::Index::new(light_idx as u32),
                             },
                         ),
+                        others: Default::default(),
                     }),
                     ..Default::default()
                 });
@@ -1786,6 +1787,14 @@ impl GlbBuilder {
         }) {
             extensions_used.push("KHR_materials_emissive_strength".to_string());
         }
+        if self.materials_json.iter().any(|material| {
+            material
+                .extensions
+                .as_ref()
+                .is_some_and(|extensions| extensions.others.contains_key(CLEAR_COAT_EXTENSION))
+        }) {
+            extensions_used.push(CLEAR_COAT_EXTENSION.to_string());
+        }
         if self
             .materials_json
             .iter()
@@ -1851,6 +1860,7 @@ impl GlbBuilder {
                 khr_lights_punctual: Some(json::extensions::root::KhrLightsPunctual {
                     lights: gltf_lights,
                 }),
+                others: Default::default(),
             })
         } else {
             None
@@ -2804,6 +2814,9 @@ fn material_metallic_factor(material: &crate::mtl::SubMaterial) -> f32 {
         })
 }
 
+/// `gltf-json` has no type for this extension.
+const CLEAR_COAT_EXTENSION: &str = "KHR_materials_clearcoat";
+
 /// Build a single glTF material from a submesh's material properties.
 fn build_material(
     sub: &SubMesh,
@@ -3073,10 +3086,19 @@ fn build_material(
         });
     }
     mat_extensions.emissive_strength = emissive_strength_ext;
+    if layered_base.is_some_and(crate::layer_paint::has_clear_coat) {
+        // The game's coat is a mirror. Its F0 is 0.02; glTF fixes 0.04, and the
+        // factor stays the game's coat amount.
+        mat_extensions.others.insert(
+            CLEAR_COAT_EXTENSION.to_string(),
+            serde_json::json!({ "clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.0 }),
+        );
+    }
     let mat_extensions = if mat_extensions.transmission.is_some()
         || mat_extensions.ior.is_some()
         || mat_extensions.volume.is_some()
         || mat_extensions.emissive_strength.is_some()
+        || !mat_extensions.others.is_empty()
     {
         Some(mat_extensions)
     } else {
