@@ -1,5 +1,5 @@
-"""A package of an old export: the add-on leaves its materials alone (WOR-3922). It exports a character again by
-itself (``character/export_again.py``, WOR-4574) and warns for each other package.
+"""A package of an old export: the add-on leaves its materials alone (WOR-3922). It exports a character
+or a ship again by itself (``character/export_again.py``, WOR-4574, WOR-4575) and warns for each other package.
 
 The exporter writes the version of its materials on the package root: ``material_version`` in
 ``starbreaker_ready`` (``material_handoff.py``). A package is old when it has no such number, or a

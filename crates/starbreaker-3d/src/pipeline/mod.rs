@@ -110,7 +110,7 @@ pub(crate) struct PreloadedTextureKey {
 }
 
 /// How materials are represented in the export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MaterialMode {
     /// No material data. Plain white surfaces.
     None,
@@ -127,7 +127,7 @@ pub enum MaterialMode {
 }
 
 /// Top-level export kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExportKind {
     /// Bundled scene export using a single-file artifact such as GLB.
     Bundled,
@@ -136,7 +136,7 @@ pub enum ExportKind {
 }
 
 /// Output format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExportFormat {
     /// Standard render export (GLB with materials).
     Glb,
@@ -147,7 +147,7 @@ pub enum ExportFormat {
 }
 
 /// Storage container for decomposed source textures. Bundled exports remain PNG.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TextureContainer {
     #[default]
     Png,
@@ -157,8 +157,10 @@ impl TextureContainer {
     fn is_png(&self) -> bool { *self == Self::Png }
 }
 
-/// Options for controlling the export pipeline.
-#[derive(Debug, Clone, serde::Serialize)]
+/// Options for controlling the export pipeline. An export stamp holds them, and `export_stamp::request_of` reads
+/// them back: a field that an older stamp does not have takes its default, an unknown one is an error.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ExportOptions {
     /// Top-level export kind.
     pub kind: ExportKind,

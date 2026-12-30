@@ -8,7 +8,8 @@ returns the argument list for `subprocess` (never a shell string); its form is
 the face choices of a set, WOR-1671); `style_list` reads the comma-separated
 option ids of the "Selected styles" field. `clips_arguments` is the
 `character clips` request (the pose and animation catalogue of a gender and
-the clip assets of `--clip` ids, WOR-2076).
+the clip assets of `--clip` ids, WOR-2076). `ship_again_arguments` is the
+`entity export-again` request (a ship of an old export, WOR-4575).
 """
 
 from __future__ import annotations
@@ -183,6 +184,14 @@ def clips_arguments(
         args.append(f"--p4k={data_p4k}")
     args += [f"--clip={clip}" for clip in clips or []]
     return args + ["--json"]
+
+
+def ship_again_arguments(program: str, export_root: str, scene: str, *, data_p4k: str = "") -> list[str]:
+    """Argument list of one `entity export-again` call. `scene`: the package's `scene.json`, relative to the root."""
+    args = [program, "entity", "export-again"]
+    if data_p4k:
+        args.append(f"--p4k={data_p4k}")
+    return _checked(args + ["--", export_root, scene])
 
 
 def style_list(text: str) -> list[str]:

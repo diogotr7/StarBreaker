@@ -190,9 +190,9 @@ def apply_outfit(scene_name: str, result) -> str:
     if not data.get("outfit"):
         raise RuntimeError("StarBreaker gave a result with no outfit.")
     found = catalogue(character)
-    from .panel import window_override
+    from .panel import work_in
 
-    with bpy.context.temp_override(**window_override(bpy.context, scene)):
+    with work_in(bpy.context, scene):
         root = character.package_root
         armour_scene.apply_outfit(bpy.context, root, data["outfit"])
         anchors = armour_scene.slot_anchors(root, data["outfit"])

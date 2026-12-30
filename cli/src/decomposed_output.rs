@@ -1,4 +1,5 @@
 //! Stages streamed and buffered CLI export bytes, then publishes them with rollback.
+//! `with_decomposed_export` returns the paths that it wrote, relative to the export root.
 
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::fs::{self, OpenOptions};
@@ -22,7 +23,7 @@ pub(crate) fn with_decomposed_export(
     opts: &ExportOpts,
     p4k: &MappedP4k,
     assemble: impl FnOnce(&Path, &Path) -> Result<DecomposedExport>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     export_path::validate(scene_path)?;
     fs::create_dir_all(output_dir)?;
     let root = output_dir.canonicalize()?;
@@ -37,6 +38,13 @@ pub(crate) fn with_decomposed_export(
     let export = assemble(&root, &payload)?;
     let files = prepare_files(&root, &payload, &export, scene_path, opts, p4k)?;
 
+    let written = files
+        .iter()
+        .map(|(_, target)| {
+            let path = target.strip_prefix(&root).expect("a target is in the export root");
+            path.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
     let mut directories = HashMap::new();
     let publication = prepare_publication(files, &mut directories)?;
     if let Err(failure) = publish(&publication) {
@@ -51,7 +59,7 @@ pub(crate) fn with_decomposed_export(
             }
         });
     }
-    Ok(())
+    Ok(written)
 }
 
 /// Collect each mesh reference with its JSON pointer so moving a reference

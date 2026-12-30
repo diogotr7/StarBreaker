@@ -204,6 +204,29 @@ class FindProgramTests(unittest.TestCase):
         self.assertEqual([line for line in calls if "abspath" in line], [])
 
 
+class ShipAgainTests(unittest.TestCase):
+    """`entity export-again` (WOR-4575)."""
+
+    def test_arguments(self) -> None:
+        args = cli_command.ship_again_arguments("sb", "/out", "Packages/A B/scene.json", data_p4k="/g/Data.p4k")
+        self.assertEqual(args, ["sb", "entity", "export-again", "--p4k=/g/Data.p4k", "--", "/out", "Packages/A B/scene.json"])
+        with self.assertRaises(cli_command.InvalidRequest):
+            cli_command.ship_again_arguments("sb", "/out", "Packages/a\0b/scene.json")
+
+    def test_result(self) -> None:
+        data = {"schema": cli_result.SHIP_SCHEMA, "version": cli_result.SHIP_VERSION, "ok": True,
+                "scene": "Packages/A/scene.json", "files": {"written": ["a", "b"]}, "errors": []}
+        result = cli_result.parse_ship_result(json.dumps(data), 0)
+        self.assertEqual((result.ok, result.scene), (True, "Packages/A/scene.json"))
+        self.assertIn("2 files", result.message)
+        self.assertFalse(cli_result.parse_ship_result(json.dumps(_result()), 0).ok, "the result of a character")
+
+    def test_version_and_schema_are_the_programs(self) -> None:
+        source = (ADDON_ROOT.parent / "cli" / "src" / "entity_export_again.rs").read_text(encoding="utf-8")
+        self.assertIn(f"const RESULT_VERSION: u32 = {cli_result.SHIP_VERSION};", source)
+        self.assertIn(f'"schema": "{cli_result.SHIP_SCHEMA}"', source)
+
+
 class PopenOptionTests(unittest.TestCase):
     def test_no_shell_and_no_console_window_on_windows(self) -> None:
         windows = cli_job.popen_options("win32")
@@ -213,6 +236,16 @@ class PopenOptionTests(unittest.TestCase):
         linux = cli_job.popen_options("linux")
         self.assertFalse(linux["shell"])
         self.assertNotIn("creationflags", linux)
+
+    def test_the_program_runs_in_its_own_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder).resolve() / "starbreaker"
+            program.write_text(f"#!{sys.executable}\nimport os, sys\nprint(os.getcwd(), file=sys.stderr)\n")
+            program.chmod(0o755)
+            job = cli_job.CliJob.start([str(program)])
+            while job.poll() is None:
+                time.sleep(0.02)
+            self.assertEqual(job.last_log_line, str(program.parent))
 
     def test_start_refuses_a_string(self) -> None:
         with self.assertRaises(TypeError):

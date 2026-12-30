@@ -127,3 +127,14 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   `blender -b`. The export only starts for a `Packages/<name>/scene.json`, with a program that has a
   full path (`cli_command.find_program`; give it the stored preference, not `bpy.path.abspath` of it). Test:
   `tests/test_character_export_again_blender.py` (synthetic).
+- Old export of a ship (WOR-4575): the same queue, with `entity export-again` (it reads `.export_stamp.json`; a ship with no
+  stamp keeps the message). `character/ship_again.py` has what stays: place, paint, wear, light state, changed lamps,
+  animations, glow, decal offsets, hidden parts and collections. New state that the user can change on a ship must go into
+  `ShipSwap`. Not kept, and in the message: materials, ray visibility and custom properties that the user gave to a part, and
+  parts moved, showed or deleted by hand (a newer exporter hides parts that an old one showed). In the ship's own
+  `scene.blend` the new file opens and takes the work of the user (`character/ship_reopen.py`): no undo back, the old
+  session is in `scene.before_export.blend`.
+  A new character or ship goes beside the old one in each scene and each collection that has it (`scene_import.link_in_place_of`).
+  A save does not write the changed pixels of a picture, so with one that is not saved the swap waits for the button.
+  In another file an append longer than `SHORT_SECONDS` waits for the button Export Again. Test:
+  `tests/test_ship_export_again_blender.py` (synthetic).

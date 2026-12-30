@@ -10,6 +10,7 @@ mod dcb;
 mod dds;
 mod decomposed_output;
 mod entity;
+mod entity_export_again;
 mod error;
 mod glb;
 mod nmc;

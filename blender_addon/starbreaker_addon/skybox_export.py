@@ -40,7 +40,7 @@ class STARBREAKER_OT_export_system_skies(Operator):
         prefs = operators._prefs()  # with the app's link paths in the empty ones, as the character builder
         try:
             program = find_program(prefs.starbreaker_program)
-            args = skybox_export_arguments(program, str(package.export_root), operators._abspath(prefs.data_p4k))
+            args = skybox_export_arguments(program, operators._abspath(str(package.export_root)), operators._abspath(prefs.data_p4k))
             self._job = CliJob.start(args, parse_skybox_export)
         except (ProgramNotFound, InvalidRequest) as error:
             self.report({"ERROR"}, str(error))

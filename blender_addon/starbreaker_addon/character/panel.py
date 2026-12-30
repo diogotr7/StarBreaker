@@ -19,8 +19,9 @@ one undo step; `put_in_scene` is its part that `export_again.py` uses too.
 
 from __future__ import annotations
 
+import contextlib
 import json
-from typing import Callable
+from typing import Callable, Iterator
 
 import bpy
 from bpy.props import EnumProperty, StringProperty
@@ -46,17 +47,18 @@ from .cli_result import BuildResult
 NEED_CHARACTER = "Make or load a character first"
 
 
-def window_override(context: bpy.types.Context, scene: bpy.types.Scene) -> dict:
-    """Context for work done in a timer: a window that shows `scene`, if any."""
+@contextlib.contextmanager
+def work_in(context: bpy.types.Context, scene: bpy.types.Scene) -> Iterator[None]:
+    """Context for work on `scene` in a timer: with a window that shows it, else with any window, which keeps its scene.
+
+    Two overrides: Blender ignores the `scene` of one that also has a `window`. The context would have the scene of the
+    window with the view layer of `scene`, and an update of that pair crashes (Blender 5.3.1, WOR-4575)."""
     windows = list(getattr(context.window_manager, "windows", []))
     window = next((w for w in windows if w.scene == scene), windows[0] if windows else None)
-    override = {"scene": scene}
-    if window is not None:
-        override["window"] = window
-        override["view_layer"] = window.view_layer if window.scene == scene else scene.view_layers[0]
-    else:
-        override["view_layer"] = scene.view_layers[0]
-    return override
+    layer = window.view_layer if window is not None and window.scene == scene else scene.view_layers[0]
+    with context.temp_override(window=window) if window is not None else contextlib.nullcontext():
+        with context.temp_override(scene=scene, view_layer=layer):
+            yield
 
 
 def put_in_scene(
@@ -70,11 +72,16 @@ def put_in_scene(
         raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
     character = state.get(scene)
     in_builder = character.package_root in (None, replace)
+    # A linked copy of the scene has the same character in its builder.
+    copies = [state.get(other) for other in bpy.data.scenes
+              if replace is not None and other != scene and state.get(other).package_root == replace]
     root = scene_import.import_character(
         bpy.context, scene, data["export_root"], result.scene, replace=replace, before_replace=before_replace
     )
     if in_builder:
         character.package_root = root
+    for other in copies:
+        other.package_root = root
     # Hide the covered zones and objects; a package made before in another
     # outfit takes the result's outfit (WOR-1444).
     armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
@@ -98,7 +105,7 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
     if scene is None:
         raise scene_import.CharacterImportError(f"The scene {scene_name} no longer exists.")
     character = state.get(scene)
-    with context.temp_override(**window_override(context, scene)):
+    with work_in(context, scene):
         put_in_scene(scene, result, character.package_root)
         # A timer makes no undo step of its own (plan 4.2).
         bpy.ops.ed.undo_push(message="StarBreaker: add character")

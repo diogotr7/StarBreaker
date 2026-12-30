@@ -1,7 +1,7 @@
 """What happens with an old export (WOR-3922): one message on open and import, and a box that stays.
 
-A character of the Character Builder is exported again at once (``character/export_again.py``, WOR-4574): then there is
-no message, and the box says that the export runs. A Blender with no window starts nothing: no timer runs there.
+A character of the Character Builder, or a ship with an export stamp, is exported again at once
+(``character/export_again.py``, WOR-4574, WOR-4575): then there is no message, and the box says that the export runs. A Blender with no window starts nothing: no timer runs there.
 ``announce`` gives the lines of ``runtime/old_export.py`` to ``show_lines``: one pop-up, or a print when
 Blender has no window. ``ui.py`` also uses ``show_lines`` for a package that it could not finish.
 ``draw_old_exports`` is the box in the StarBreaker panel: one text for each old package of the file, also
@@ -54,7 +54,7 @@ def show_lines(lines: list[str]) -> None:
 
 
 def announce(package_roots) -> list[str]:
-    """Export the old characters again, and show one message for the other packages. Returns its lines, also none."""
+    """Export the old characters and ships again, and show one message for the other packages. Returns its lines, also none."""
     from .character import export_again
 
     lines, others = [], []

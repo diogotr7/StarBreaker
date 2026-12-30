@@ -50,7 +50,7 @@ pub fn load_dcb(
 }
 
 /// Shared glTF export options.
-#[derive(clap::Args, Debug)]
+#[derive(clap::Args, Debug, Default)]
 pub struct ExportOpts {
     #[arg(long)]
     pub geometry_tag: Option<String>,
@@ -99,8 +99,8 @@ pub struct ExportOpts {
     pub dds: bool,
 }
 
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecomposedFormat { Glb, Blend }
+#[derive(clap::ValueEnum, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DecomposedFormat { Glb, #[default] Blend }
 
 impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
     fn from(opts: &ExportOpts) -> Self {

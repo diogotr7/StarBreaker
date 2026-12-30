@@ -436,6 +436,17 @@ pub enum EntityCommand {
         #[command(flatten)]
         opts: ExportOpts,
     },
+    /// Export the entity of a package again, with the options in its export stamp, over the old package.
+    /// Prints one JSON result (docs/decomposed-export-contract.md, "Entity export again").
+    ExportAgain {
+        /// Decomposed export root directory
+        root: PathBuf,
+        /// The package's `scene.json`, relative to the root: `Packages/<package>/scene.json`
+        scene: String,
+        /// Path to Data.p4k
+        #[arg(long, env = "SC_DATA_P4K")]
+        p4k: Option<PathBuf>,
+    },
     /// Print entity loadout tree
     Loadout {
         /// Entity name (substring, case-insensitive)
@@ -463,6 +474,7 @@ impl EntityCommand {
                 loadout_aliases,
                 opts,
             } => export(name, output, p4k, dump_hierarchy, opts, world, loadout_aliases.as_deref()),
+            Self::ExportAgain { root, scene, p4k } => crate::entity_export_again::run(&root, &scene, p4k.as_deref()),
             Self::Loadout { name, p4k } => loadout(name, p4k),
             Self::Validate { output } => validate(output),
         }
@@ -731,16 +743,34 @@ fn export_decomposed(
     }
 
     let idx = export_entity_index(&db, &p4k, record, loadout_aliases)?;
-    let tree = starbreaker_3d::resolve_archive_loadout(&db, &p4k, &idx, record);
     let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
     export_opts.kind = starbreaker_3d::ExportKind::Decomposed;
     export_opts.world_socpak = world;
 
     let output_dir = output.unwrap_or_else(|| PathBuf::from(&name));
+    write_decomposed(&db, &p4k, record, &idx, &output_dir, &opts, export_opts, None)?;
+    eprintln!("Written to {}", output_dir.display());
+    Ok(())
+}
+
+/// Export `record` with `export_opts` into `output_dir`; the paths written, relative to it. Of `opts` it reads only
+/// how to write: `skip_existing_assets` and `ui_only_files`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_decomposed(
+    db: &Database,
+    p4k: &MappedP4k,
+    record: &Record,
+    idx: &EntityIndex,
+    output_dir: &Path,
+    opts: &ExportOpts,
+    mut export_opts: starbreaker_3d::ExportOptions,
+    progress: Option<&starbreaker_common::progress::Progress>,
+) -> Result<Vec<String>> {
+    let tree = starbreaker_3d::resolve_archive_loadout(db, p4k, idx, record);
     let scene_path = starbreaker_3d::package_scene_path(&tree.root.entity_name, &export_opts);
-    with_decomposed_export(&output_dir, &scene_path, &opts, &p4k, |root, stream_root| {
+    let written = with_decomposed_export(output_dir, &scene_path, opts, p4k, |root, stream_root| {
         let existing_asset_paths = if opts.skip_existing_assets {
-            Some(collect_existing_decomposed_assets(root, &p4k)?)
+            Some(collect_existing_decomposed_assets(root, p4k)?)
         } else {
             None
         };
@@ -755,14 +785,14 @@ fn export_decomposed(
             })
         };
         export_opts.stream_output_root = Some(stream_root.to_path_buf());
-        export_opts.decomposed_output_root = Some(output_dir.clone());
+        export_opts.decomposed_output_root = Some(output_dir.to_path_buf());
         let result = starbreaker_3d::assemble_glb_with_loadout_with_progress(
-            &db,
-            &p4k,
+            db,
+            p4k,
             record,
             &tree,
             &export_opts,
-            None,
+            progress,
             existing_asset_paths.as_ref(),
             existing_interior_assets.as_ref(),
             Some(&existing_asset_loader),
@@ -777,9 +807,7 @@ fn export_decomposed(
         Ok(export)
     })?;
     crate::log_mem_stats("after write");
-
-    eprintln!("Written to {}", output_dir.display());
-    Ok(())
+    Ok(written)
 }
 
 #[allow(dead_code)]

@@ -95,14 +95,15 @@ friend = write_packages("friend", {"build": FILE})
 stale = write_packages("stale program", {"build": DEFAULT})
 shutil.rmtree(folder / "new" / stale.name)  # the program writes the old package again
 ship = write_packages("ship", None)
-twin, shared, rigged = (write_packages(name, {"build": DEFAULT}) for name in ("twin", "shared", "rigged"))
+twin, shared, rigged, away, both = (
+    write_packages(name, {"build": DEFAULT}) for name in ("twin", "shared", "rigged", "away", "both"))
 (export / "character_catalogue.json").write_text(json.dumps(
     {"schema": "starbreaker.character_catalogue", "version": 4, "slot_words": {}, "pieces": [
         {"class": name, "display_name": name, "type": "t", "category": "Armour"} for name in ("syn_suit", "syn_helmet")]}))
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon import old_export_ui  # noqa: E402
-from starbreaker_addon.character import export_again, operators, picture, state  # noqa: E402
+from starbreaker_addon.character import export_again, operators, picture, scene_import, state  # noqa: E402
 
 bpy.context.preferences.addons["starbreaker_addon"].preferences.starbreaker_program = program
 shown = []
@@ -317,6 +318,30 @@ out["rigged"] = {
     "ik": [bone.constraints["IK"].target == goal, goal.parent == root, bone.constraints["IK"].influence],
     "drivers": [curve.data_path for curve in armature.animation_data.drivers],
 }
+
+# The window shows another scene than the one of the character, or a linked copy of it.
+for package in (away, both):
+    append(package)
+    if package == both:
+        state.get(bpy.context.scene).package_root = roots()[0]
+        bpy.ops.scene.new(type="LINK_COPY")
+    else:
+        bpy.context.window.scene = bpy.data.scenes.new("Other")
+    bpy.context.window.scene.name = "Other"
+    shown.clear()
+    announce()
+    finish()
+    out[package.name] = {"shown": shown[:], "window": bpy.context.window.scene.name, "packages": look(), "scenes": {
+        scene.name: [[root.name for root in roots() if root.name in scene.objects],
+                     getattr(state.get(scene).package_root, "name", None)] for scene in bpy.data.scenes}}
+calls()
+
+# The builder still points at a character that the user deleted: the next one goes in the scene.
+new_file()
+scene = bpy.context.scene
+gone = state.get(scene).package_root = bpy.data.objects.new("gone", None)
+root = scene_import.import_character(bpy.context, scene, str(export), f"Packages/{away.name}/scene.json", replace=gone)
+out["deleted"] = [root.name in scene.objects, "gone" in bpy.data.objects]
 
 # Two characters and a ship in a file of the user.
 append(friend, stale, ship)

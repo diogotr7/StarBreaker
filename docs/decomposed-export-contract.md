@@ -712,7 +712,7 @@ material has the node groups, images and custom properties that the add-on reads
 `starbreaker_material_writer` = `exporter:<n>`; the package root then has `starbreaker_ready`, and
 `starbreaker_translation_report` with the count of these materials. `material_version` in `starbreaker_ready` is the
 same `<n>`. It is there also when a step is not finished. A file with no such number, or a lower one than the add-on
-needs, is from an old export: the add-on does not change its materials (WOR-3922). It calls `character build` again for a character (WOR-4574) and asks the user for a new export of any other package. A slot with no finished material has its placeholder, and the file then has no `materials` mark: the user gets the message that the exporter did not finish.
+needs, is from an old export: the add-on does not change its materials (WOR-3922). It calls `character build` again for a character (WOR-4574) and `entity export-again` for a ship (WOR-4575), and asks the user for a new export of any other package. A slot with no finished material has its placeholder, and the file then has no `materials` mark: the user gets the message that the exporter did not finish.
 A finished material has the `blender_material_name` of its record (`<material file>:<submaterial>`); a placeholder
 has the slot name of the mesh (`<material file>_mtl_<submaterial>_<index>`).
 
@@ -3469,10 +3469,34 @@ Git working-directory state, wall clock or executable timestamp. Identical input
 produce identical stamp bytes across independent exports and executable consumers.
 
 The Blender `PackageBundle` reader loads scene/palette/livery/paint manifests and
-does not consume this auxiliary file. UI visual regression accepts v2 by checking
+does not consume this auxiliary file; *Entity export again* does. UI visual regression accepts v2 by checking
 exporter source identity and compared PNG content hashes; it retains the legacy
 timestamp guard for v1 exports. No timestamp exceptions are needed in package
 byte comparisons. This provenance file is not a signature for untrusted input.
+
+## Entity export again
+
+`starbreaker entity export-again <export root> <scene> [--p4k <path>]` makes the package of an entity (a ship) again,
+over the old one, with the entity and every option of its export stamp. `<scene>` is the package's
+`Packages/<package>/scene.json`, relative to the root. Three options do not come from the stamp: `shader_graphs` is
+always on, `stream_output_root` is the root of the call, and no file of the old export is reused. A loadout alias file
+(`--loadout-aliases`) is not in the stamp, so its entries are lost.
+
+It refuses a package with no stamp of version 2, a stamp of a UI-only export (it does not say all that the full export
+had), one that is not of a `blend` package, one with an option that the program does not know, and a package whose
+folder was renamed. A failed or stopped call leaves the old package as it was. A package that this very program made
+from this archive (`exporter.source_sha256` and `archive_build_id` of the stamp) is not made again: `files.written` is
+empty. The stage is on stderr, one line for each: `43 % Writing manifests`.
+
+It prints one JSON object on stdout and exits with 0 or 1:
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `version` | `starbreaker.entity_export_again`, `1` |
+| `ok` | The package on disk is one of this program |
+| `export_root`, `scene` | As in the call |
+| `files.written` | The paths that were written, relative to the root |
+| `errors` | `[{code, message}]`, empty when `ok` |
 
 ## Character build
 

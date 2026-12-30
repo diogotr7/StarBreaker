@@ -4,6 +4,7 @@ bpy-free. `parse_result` turns the program's stdout and exit code into a
 `BuildResult`; a fault is one plain sentence (`BuildResult.message`), never a
 stack trace. The result form is `docs/decomposed-export-contract.md`, section
 "Character build" (`schema` `starbreaker.character_build`, `version` 5).
+`parse_ship_result` reads the one of `entity export-again` (section "Entity export again").
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from typing import Any
 
 RESULT_SCHEMA = "starbreaker.character_build"
 RESULT_VERSION = 5
+SHIP_SCHEMA = "starbreaker.entity_export_again"
+SHIP_VERSION = 1
 # clap's exit code for a usage error (its output is text, not JSON).
 USAGE_EXIT_CODE = 2
 # What failed, for each error code of the contract; the program's message gives the cause.
@@ -52,13 +55,19 @@ def _first_error_line(stderr: str) -> str:
     return ""
 
 
-def parse_result(stdout: str, returncode: int, stderr: str = "") -> BuildResult:
+def parse_ship_result(stdout: str, returncode: int, stderr: str = "") -> BuildResult:
+    """The `BuildResult` of a finished `entity export-again` call."""
+    return parse_result(stdout, returncode, stderr, SHIP_SCHEMA, SHIP_VERSION)
+
+
+def parse_result(stdout: str, returncode: int, stderr: str = "", schema: str = RESULT_SCHEMA,
+                 expected_version: int = RESULT_VERSION) -> BuildResult:
     """The `BuildResult` of a finished call."""
     try:
         data = json.loads(stdout) if stdout.strip() else None
     except ValueError:
         data = None
-    if not isinstance(data, dict) or data.get("schema") != RESULT_SCHEMA:
+    if not isinstance(data, dict) or data.get("schema") != schema:
         if returncode == USAGE_EXIT_CODE:
             detail = _first_error_line(stderr)
             return BuildResult(
@@ -73,11 +82,11 @@ def parse_result(stdout: str, returncode: int, stderr: str = "") -> BuildResult:
             "Its log is in the system console.",
         )
     version = data.get("version")
-    if version != RESULT_VERSION:
+    if version != expected_version:
         return BuildResult(
             ok=False,
             message=f"StarBreaker gave a result of version {version}; this add-on reads "
-            f"version {RESULT_VERSION}. Use an add-on and a program of the same release.",
+            f"version {expected_version}. Use an add-on and a program of the same release.",
         )
     if data.get("ok") is True and returncode == 0:
         return BuildResult(ok=True, message=_success_message(data), data=data)
@@ -99,6 +108,8 @@ def error_sentence(error: dict[str, Any]) -> str:
 
 def _success_message(data: dict[str, Any]) -> str:
     written = len((data.get("files") or {}).get("written") or [])
+    if data.get("schema") == SHIP_SCHEMA:
+        return f"The ship is exported again ({written} files written)."
     name = data.get("package", "")
     if data.get("created"):
         return f"Made the character {name} ({written} files written)."

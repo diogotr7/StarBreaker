@@ -23,6 +23,7 @@ from __future__ import annotations
 import collections
 import itertools
 import json
+import os
 import subprocess
 import threading
 import time
@@ -40,7 +41,7 @@ class Server:
     def __init__(self, program: str, data_p4k: str = "", popen: Callable[..., Any] = subprocess.Popen) -> None:
         self.key = (program, data_p4k)
         args = [program, "character", "serve"] + ([f"--p4k={data_p4k}"] if data_p4k else [])
-        options = dict(popen_options(), stdin=subprocess.PIPE)
+        options = dict(popen_options(), stdin=subprocess.PIPE, cwd=os.path.dirname(program) or None)
         self._process = popen(args, **options)
         self._ids = itertools.count(1)
         self._answers: dict[int, dict] = {}

@@ -8,7 +8,8 @@ What the add-on does with finished materials, and what each kind of material doe
 
 - **Old export** (`runtime/old_export.py`, `old_export_ui.py`, WOR-3922): a package root with no `material_version` in
   `starbreaker_ready`, or a lower one than `MATERIAL_WRITER_VERSION`. A character of the
-  Character Builder is then exported again with no question (`character/export_again.py`, WOR-4574: `character-builder.md`).
+  Character Builder, or a ship with an export stamp, is then exported again with no question (`character/export_again.py`,
+  WOR-4574, WOR-4575: `character-builder.md`).
   For each other package the user gets one message on open and import and a box in the panel. The paint, item and glow controls are off for that package. A new file with an
   open step is a fault of the exporter and gets another text. A synthetic root in a test needs the version too.
 - **The marks** (`runtime/material_handoff.py`, WOR-3217; format in its module doc). A finished material has

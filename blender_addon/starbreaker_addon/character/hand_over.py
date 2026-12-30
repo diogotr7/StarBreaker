@@ -29,18 +29,18 @@ _OURS = "starbreaker"
 _HOLDERS = (bpy.types.Scene, bpy.types.Collection, bpy.types.Screen, bpy.types.WindowManager, bpy.types.WorkSpace)
 
 
-def _base_name(obj: bpy.types.Object) -> str:
+def base_name(obj: bpy.types.Object) -> str:
     return _COPY_NUMBER.sub("", obj.name)
 
 
-def _is_ours(item) -> bool:
+def is_ours(item) -> bool:
     return any(key.startswith(f"{_OURS}_") for key in item.keys())
 
 
 def _by_name(objects: Iterable[bpy.types.Object]) -> dict[str, list[bpy.types.Object]]:
     found = defaultdict(list)
     for obj in sorted(objects, key=lambda o: o.name):
-        found[_base_name(obj)].append(obj)
+        found[base_name(obj)].append(obj)
     return found
 
 
@@ -49,7 +49,7 @@ def _parts(old: bpy.types.Object, new: bpy.types.Object) -> dict[bpy.types.Objec
     below = own_objects(old)[1:]
     new_parts = _by_name(own_objects(new)[1:])
     partner: dict[bpy.types.Object, bpy.types.Object | None] = {}
-    for name, objects in _by_name(obj for obj in below if _base_name(obj) in new_parts or _is_ours(obj)).items():
+    for name, objects in _by_name(obj for obj in below if base_name(obj) in new_parts or is_ours(obj)).items():
         if name in new_parts:
             partner.update(zip(objects, new_parts[name]))  # one more than the new one has: a copy of the user
         else:
@@ -107,12 +107,23 @@ def _move_pointers(owner: bpy.types.bpy_struct, partner: dict) -> None:
             _move_pointers(value, partner)
 
 
+def users_of(parts: Iterable[bpy.types.Object]) -> dict[bpy.types.Object, set[bpy.types.ID]]:
+    """What points at each of `parts`, without these parts and what holds or shows them."""
+    parts = set(parts)
+    return {part: {user for user in users if user not in parts and not isinstance(user, _HOLDERS)}
+            for part, users in bpy.data.user_map(subset=list(parts)).items()}
+
+
 class HandOver:
-    def __init__(self, old: bpy.types.Object, new: bpy.types.Object) -> None:
+    def __init__(self, old: bpy.types.Object, new: bpy.types.Object,
+                 partner: dict[bpy.types.Object, bpy.types.Object | None] | None = None) -> None:
+        """`partner`: the pairs of a ship, where names alone do not tell them; as the result of `_parts`. The materials
+        of an old ship have no mark, so `lost` cannot tell the ones of the user."""
+        self._materials_are_marked = partner is None
         self._lost: list[str] = []
         #: (the new part, its name, the names of the modifiers of the old part). The new part can get some later.
         self._modifiers: list[tuple[bpy.types.Object, str, list[str]]] = []
-        self._partner = _parts(old, new)
+        self._partner = _parts(old, new) if partner is None else partner
         new.parent, new.parent_type, new.parent_bone = old.parent, old.parent_type, old.parent_bone
         new.matrix_parent_inverse = old.matrix_parent_inverse
         new.matrix_basis = old.matrix_basis
@@ -124,7 +135,7 @@ class HandOver:
                 continue
             if isinstance(user, bpy.types.Object) and user.parent in self._partner:
                 inverse = user.matrix_parent_inverse.copy()
-                user.parent = self._partner[user.parent] or new
+                user.parent = self._nearest(user.parent)
                 user.matrix_parent_inverse = inverse
             for owner in _pointer_owners(user):
                 _move_pointers(owner, self._partner)
@@ -132,12 +143,16 @@ class HandOver:
         self._left = {user.session_uid: user.name for user in self._users()}
 
     def _users(self) -> set[bpy.types.ID]:
-        """All that points at a part of the old character, without the character itself."""
-        users = set().union(*bpy.data.user_map(subset=list(self._partner)).values())
-        return {user for user in users if user not in self._partner and not isinstance(user, _HOLDERS)}
+        return set().union(*users_of(self._partner).values())
+
+    def _nearest(self, part: bpy.types.Object) -> bpy.types.Object:
+        """The partner of `part`, or of its nearest parent that has one."""
+        while self._partner.get(part) is None:
+            part = part.parent
+        return self._partner[part]
 
     def _copy_additions(self, part: bpy.types.Object, other: bpy.types.Object) -> None:
-        name = _base_name(part)
+        name = base_name(part)
         self._copy_constraints(part, other, name)
         for bone in part.pose.bones if part.pose is not None else ():
             self._copy_constraints(bone, other.pose.bones.get(bone.name) if other.pose is not None else None, bone.name)
@@ -156,9 +171,9 @@ class HandOver:
         if data is not None:
             known = {track.name for track in new_data.nla_tracks} if new_data is not None else set()
             self._lost += [f"the NLA track {track.name} of {name}" for track in data.nla_tracks if track.name not in known]
-        for slot in part.material_slots:
+        for slot in part.material_slots if self._materials_are_marked else ():
             material = slot.material
-            if material is not None and material.library is None and not _is_ours(material):
+            if material is not None and material.library is None and not is_ours(material):
                 self._lost.append(f"the material {material.name} of {name}")
 
     def _copy_constraints(self, source, target, name: str) -> None:

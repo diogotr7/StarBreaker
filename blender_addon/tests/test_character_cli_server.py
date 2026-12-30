@@ -88,6 +88,7 @@ class ServerTests(unittest.TestCase):
         self.script = Path(self._dir.name) / "fake_serve.py"
         self.script.write_text(FAKE_SERVER, encoding="utf-8")
         self.started: list[list[str]] = []
+        self.folders: list[str | None] = []
         self.cli: list[FakeCli] = []
 
     def tearDown(self) -> None:
@@ -96,6 +97,7 @@ class ServerTests(unittest.TestCase):
 
     def popen(self, args, **options):
         self.started.append(list(args))
+        self.folders.append(options.pop("cwd"))
         return subprocess.Popen([sys.executable, str(self.script), *args[1:]], **options)
 
     def start_cli(self, args):
@@ -115,6 +117,10 @@ class ServerTests(unittest.TestCase):
         # The request is the `character build` argument list from `build` on.
         self.assertEqual(result.data["args"], _args("a")[2:])
         self.assertEqual(self.started, [["starbreaker", "character", "serve", "--p4k=D.p4k"]])
+
+    def test_the_server_runs_in_the_folder_of_the_program(self) -> None:
+        cli_server.server_for("/some/folder/starbreaker", "", self.popen)
+        self.assertEqual(self.folders, ["/some/folder"])
 
     def test_one_server_answers_many_calls(self) -> None:
         jobs = [cli_server.ServedJob(_args(w), self.server(), self.start_cli) for w in ("slow", "a", "b")]

@@ -47,7 +47,7 @@ def second_name(blend: Path, name: str) -> Path:
 
 
 @contextlib.contextmanager
-def _loadable(blend: Path) -> Iterator[Path]:
+def loadable(blend: Path) -> Iterator[Path]:
     """A path from which Blender loads `blend`: it refuses the path of the open file (WOR-4574), and the user can have
     the `scene.blend` of the package open."""
     if not bpy.data.filepath or Path(bpy.data.filepath).resolve() != blend.resolve():
@@ -61,9 +61,11 @@ def _loadable(blend: Path) -> Iterator[Path]:
 
 
 def _append_package_collection(blend: Path) -> tuple[bpy.types.Collection, bpy.types.Object]:
-    """Append the collections of `blend`; keep the one that holds the package root."""
-    with _loadable(blend) as path, bpy.data.libraries.load(str(path), link=False) as (src, dst):
-        dst.collections = list(src.collections)
+    """Append the collections of `blend`; keep the one that holds the package root. The exporter names it after the
+    package: then only that one is asked for, and the light link collections of a ship come with its lamps."""
+    with loadable(blend) as path, bpy.data.libraries.load(str(path), link=False) as (src, dst):
+        name = f"StarBreaker {blend.parent.name}"
+        dst.collections = [name] if name in src.collections else list(src.collections)
     loaded = [c for c in dst.collections if c is not None]
     nested = {child.as_pointer() for c in loaded for child in c.children_recursive}
     top = [c for c in loaded if c.as_pointer() not in nested]
@@ -111,6 +113,17 @@ def remove_character(root: bpy.types.Object) -> None:
             bpy.data.collections.remove(collection)
 
 
+def link_in_place_of(collection: bpy.types.Collection, old: bpy.types.Object) -> None:
+    """Link `collection` beside each collection that holds the package root `old`: in all its scenes, and in the
+    collections of the user."""
+    owners = set(old.users_collection)
+    top = [scene.collection for scene in bpy.data.scenes if scene.library is None]
+    parents = [c for c in top if c in owners] + [
+        c for c in [*top, *bpy.data.collections] if c not in owners and c.library is None and owners & set(c.children)]
+    for parent in parents:
+        parent.children.link(collection)
+
+
 def import_character(
     context: bpy.types.Context,
     scene: bpy.types.Scene,
@@ -118,17 +131,22 @@ def import_character(
     scene_rel: str,
     replace: bpy.types.Object | None = None,
     before_replace: Callable[[bpy.types.Object], None] | None = None,
+    remove: Callable[[bpy.types.Object], None] | None = None,
 ) -> bpy.types.Object:
-    """Append the package of `scene_rel` to `scene`; return its package root."""
+    """Append the package of `scene_rel` to `scene`, or in the place of `replace`; return its package root. `remove`
+    deletes `replace` (default: `remove_character`)."""
     from ..runtime.package_passes import complete_package
 
     root_dir = Path(export_root).resolve()
     blend = (root_dir / scene_rel).with_name("scene.blend")
     if not blend.is_file():
-        raise CharacterImportError(f"The character package has no scene.blend: {blend}")
+        raise CharacterImportError(f"The package has no scene.blend: {blend}")
     collection, root = _append_package_collection(blend)
     try:
-        scene.collection.children.link(collection)
+        if replace is not None:
+            link_in_place_of(collection, replace)
+        if scene not in root.users_scene:  # also when the user deleted the old one: the builder still points at it
+            scene.collection.children.link(collection)
         root[PROP_EXPORT_ROOT] = str(root_dir)
         for obj in collection.all_objects:
             limit_template_decal_offset(obj)
@@ -140,5 +158,5 @@ def import_character(
         remove_collection_tree(collection)
         raise
     if replace is not None and replace != root:
-        remove_character(replace)
+        (remove or remove_character)(replace)
     return root

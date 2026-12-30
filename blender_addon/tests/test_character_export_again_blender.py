@@ -119,6 +119,17 @@ class ExportAgainBlenderTests(unittest.TestCase):
         self.assertEqual(found["shown"], [
             "rigged_LOD0_TEX2 is exported again.", lost, "Undo brings the old character back."])
 
+    def test_the_window_can_show_another_scene(self) -> None:
+        for name, others in (("away_LOD0_TEX2", [[], None]), ("both_LOD0_TEX2", None)):
+            with self.subTest(name):
+                found, new = self.result[name], f"StarBreaker {name}.001"  # the old one had the name
+                here = [[new], new]
+                self.assertEqual((found["shown"], found["window"], found["packages"]), ([], "Other", {name: [False, 4]}))
+                self.assertEqual(found["scenes"], {"Scene": here, "Other": others or here})
+
+    def test_a_character_that_the_user_deleted_is_replaced_in_the_scene(self) -> None:
+        self.assertEqual(self.result["deleted"], [True, False])
+
     def test_two_characters_and_a_ship(self) -> None:
         found = self.result["mixed"]
         # One after the other, from the build record of each. The ship has none: the message stays.

@@ -11,6 +11,7 @@ No process runs here.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -72,12 +73,12 @@ class NewCharacterServedTests(unittest.TestCase):
         args, p4k = self.served[0]
         self.assertEqual(args[1:3], ["character", "build"])
         self.assertIn("--gender=male", args)
-        self.assertEqual(p4k, "syn.p4k")
+        self.assertEqual(p4k, os.path.abspath("syn.p4k"))
 
     def test_chf_character_asks_the_server_first(self):
         self.assertEqual(self.ops.start_build("syn_root", "syn_face", chf="syn_face.chf"), "")
         self.assertEqual(self.processes, [])
-        self.assertIn("--chf=syn_face.chf", self.served[0][0])
+        self.assertIn(f"--chf={os.path.abspath('syn_face.chf')}", self.served[0][0])
 
 
 if __name__ == "__main__":

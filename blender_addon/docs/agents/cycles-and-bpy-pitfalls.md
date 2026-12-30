@@ -81,6 +81,13 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   scene for each block: 5 to 15 ms each with about 500 node groups. For many blocks, link the file, `ID.copy()`
   what you need (about 1 ms), set the pointers in the copies and remove the links with one `batch_remove`. A copy
   gets a `.001` name: rename it after the remove (`importer/shared_groups.py`, `load_shared`, WOR-4002).
+  For a whole ship none of this is fast (WOR-4575, Blender 5.3.1, ARGO MPUV with 2,829 blocks, texture step 4): append 56 s,
+  `object.make_local(type="ALL")` 54 s, link 2.8 s, copy of all blocks 1 s, but then 22,500 image pointers at 2.3 ms and
+  12,900 `node_tree` pointers at 1.5 ms. The Avenger Titan takes 200 s to append. `user_remap` does not change linked users.
+  Opening the file takes seconds: `character/ship_reopen.py` opens the new file and appends the few things of the user
+  (MPUV 4.8 s, Titan 8.2 s). Blender replaces the names in the lists of `libraries.load` by the blocks: give it a copy
+  of your list. An append takes the fake user of a block away. After `wm.open_mainfile` in a timer, Blender marks the file
+  as not changed when the timer ends: push an undo step from a later timer, or it closes with no question.
 - `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
   that uses it (WOR-2168: a version bump left a saved ship black).
 - Cycles random-walk subsurface scatters only inside the object a walk starts in: where two
@@ -109,5 +116,9 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - A list of numbers in a custom property reads back as an `IDPropertyArray`: it has `__len__` and `to_list`,
   but `hasattr(value, "__iter__")` is False. Test for `to_list` (WOR-3618: the ready-file check missed them all).
 - `libraries.load` refuses the path of the open file ("Cannot load from the current blend file"), also when another program wrote
-  a new file there. `scene_import._loadable` gives a second name for it (WOR-4574).
+  a new file there. `scene_import.loadable` gives a second name for it (WOR-4574).
 - An appended armature has `pose` `None` until `view_layer.update()`.
+- `temp_override(window=w, scene=s, view_layer=s.view_layers[0])` ignores `scene` when `w` shows another one: the context has the
+  scene of `w` with the view layer of `s`, and the next `view_layer.update()` or `evaluated_depsgraph_get()` ends Blender
+  (signal 11, 5.3.1). Use two overrides, the window outside and the scene inside: `with work_in(context, scene)` in
+  `character/panel.py` (WOR-4575).
