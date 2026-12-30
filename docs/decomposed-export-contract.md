@@ -3518,7 +3518,7 @@ It prints one JSON object on stdout and exits with 0 or 1:
 
 `starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one rock body: the
 sphere, its surface as seen from space, the light of its star and the sky of its system (WOR-4650).
-`<body>` is the name that `starbreaker planet list` gives, for example `stanton2b`. `scene.blend` opens
+`<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
 and renders in Blender with no add-on. The add-on does not load these packages.
 
 It is not a model of the ground: there is no relief, and no ocean, clouds, atmosphere or city light yet.

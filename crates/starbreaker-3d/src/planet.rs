@@ -4,8 +4,9 @@
 //! (`system\<system>\`) whose `<body>.ale` holds a planet chunk
 //! (`crch::PLANET`): one JSON text. Planet chunks in other directories are test
 //! copies and bodies of an older layout. [`all_planets`] finds every body by that
-//! rule, [`find_planet`] reads one by its id. [`Planet`] keeps the fields that
-//! the planet export uses, with the P4k path of every file they came from.
+//! rule, [`find_planet`] reads one by its id, `tree` puts them under their star
+//! ([`planet_tree`]). [`Planet`] keeps the fields that the planet export uses,
+//! with the P4k path of every file they came from.
 //! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
 //! to the global maps, `color_table` checks the colour tables.
 //!
@@ -26,11 +27,15 @@ mod shot;
 mod sun;
 #[cfg(test)]
 mod tests;
+mod tree;
+#[cfg(test)]
+mod tree_tests;
 
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{export_planet, planet_scene_path};
 pub use material::SurfaceMaterial;
 pub use sun::{Sky, Sun};
+pub use tree::{Body, BodyKind, StarSystem, planet_tree};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
