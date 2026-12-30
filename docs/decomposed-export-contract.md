@@ -3656,7 +3656,8 @@ microTech the mask of 2048 × 2048 is bound with 32 × 32. The exporter reads th
 
 1. The depth is (`level` − height) × `height_map.scale`. The colour goes in a straight line from `shore_albedo` at the depth 0 to `albedo` at `full_depth`.
 2. *c* is the cosine between the line of sight and the way to the sun. The phase is 0.64 / (4π × (1 − 0.6 *c*)²): the water is
-   16 times brighter against the sun than with the sun behind the viewer.
+   16 times brighter against the sun than with the sun behind the viewer. This is the formula of the shader source; the frame proves it only with
+   the sun behind the camera, see [Known differences from the game](#known-differences-from-the-game).
 3. *F* = 0.027 + 0.973 × (1 − cosine between up and the way to the viewer)⁵.
 4. The light from the water is sun × cosine of the sun × colour × phase / 0.3 × (1 − *F*).
 5. The glint of the sun on the water is a GGX lobe with the smoothness 0.84 and the reflectance 0.027, times *F*. The lobe has its own Fresnel, that of the
@@ -3757,22 +3758,35 @@ All values are linear. Each number has its method:
 
 - The rule. Method: the rule in numpy, with the sun and the air of the frame, against the colour buffer of the game before and after its sea.
   The mean error is at most 0.000022 for each channel; the water itself gives 0.0001 to 0.0007 there after the air, the air about 0.1.
+  The sun is behind the camera there: phase / 0.3 is only 0.07 to 0.11.
+- The colour of the water. Method: the colour fitted to the frame against the rule, by depth. With the depth of the game's own tiles it is right within 0.001
+  for each channel from 10 m down. The package has the height map only, which is 25 m deeper (median). So its red is up to 0.004 too high in water 10 to 300 m
+  deep: at 150 to 200 m it is 0.0468, in the game 0.0430.
 - The place. Method: the exported height map at each sea pixel of the frame. 97.6 % of them are sea in the package. The others are at the shores, as for the ice.
 - The light of the water. Method: Blender render (Cycles, 64 samples) of the package with no air and no sky, against the rule in numpy with the sun of the frame.
-  The mean is 0.1 to 0.3 % too bright for each channel, on the 26,988 pixels in clear sun that are more than two pixels from the shore. Without the
+  The mean is 0.1 to 0.3 % too bright for each channel, on the 26,988 pixels in clear sun that are more than two pixels from the shore. Both sides use the
+  exported height map, so this shows that the nodes follow the rule. It does not show the error of the colour from the depth, above. Without the
   water the ground of the sea was there, 30 times too bright in red and 80 times in blue. At the shore a pixel mixes water and bright land, so there the package depends on the exact shore.
 - The picture with air. Method: Blender render of the package against the colour buffer, same pixels. The mean difference is 0.035, 0.027 and 0.018 in red, green and blue, and
   0.051, 0.033 and 0.022 without the water. The clouds of the game are in it: they shade 41 % of the lit sea in that frame, and the package has none.
 - The glint. **Not** compared with the game: the mirror point is not in the frame, and the glint is under 0.00001 there. Method: Blender render of a body that is all
   water, with no air, against the rule in numpy. The light of the whole glint is right within 3 % with the sun 0 to 100 degrees from the viewer, and 15 % too bright at 130 degrees. Its
   middle is up to 1.8 times brighter and its edge smaller: the game makes the lobe wider for the size of the sun, and in Blender the lamp has that size.
+- The water seen nearer to the sun. **Not** compared with the game. Method: the same renders against the rule in numpy, where the glint is under 2 % of the water. The
+  package is 0.2 to 0.4 % too dark with the sun 0, 60 and 100 degrees from the viewer (phase / 0.3 from 0.07 to 0.31). At 130 degrees (0.53 to 0.67), where the
+  glint is under 10 %, it is 0.8 to 2.3 % too dark. At 150 degrees the glint covers all the water, so there is no number.
 - EEVEE. Method: both engines, same package and camera. The dark parts, most of them water, are 3 % darker than in Cycles without the air and 2 % brighter with it.
 
 Not proven for a sea of water:
 
+- The water seen against the sun. The frame proves the phase / 0.3 from 0.07 to 0.11, with the sun behind the camera. The rest, up to 1.06, comes from the shader
+  source only (`WaterOptics`, `INSCATTERING_K` = 0.6). The renders above prove that the nodes follow the rule there, not that the game does.
 - The second colour. The shader can mix in `WaterSecondaryColor` and `WaterSecondaryShorelineTintColor` with a weight from the ocean tiles. The weight was 0 on
   Hurston. Only `nyx1` sets these colours; the package does not use them.
 - Water under about 10 m, where the ground shows through. The package shows the colour of the shore there. On Hurston 1 % of the sea is less than 5 m deep.
+- The density of the water, which sets that limit of 10 m. The package leaves it out. The shader takes the larger of `WaterFogDensityOverride` of the material and the
+  density of the ocean tile. Hurston has the override 25. It is 0 on `stanton4b`, `pyro2`, `pyro3`, `pyro4`, `pyro5d`, `pyro5e` and `ellis3`: there the density of the
+  tile decides, and nobody has read it. So the 10 m are an assumption for these seven, and the ground can show through deeper water.
 - The other bodies have the same rule and were not compared with a capture.
 
 The air, compared in WOR-4664 with the game's near view of microTech, same camera and same light:
