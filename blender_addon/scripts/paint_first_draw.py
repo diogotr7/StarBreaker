@@ -1,10 +1,11 @@
 """How long from a paint change to the first drawn picture, and to the finished one, in a window (WOR-3919, point 7 of the paint proof).
 
-    <Xvfb or a display> blender --factory-startup --gpu-backend vulkan --window-geometry 0 0 1600 1000 \
+    python3 blender_addon/tests/window_probe.py -- --factory-startup --gpu-backend vulkan --window-geometry 0 0 1600 1000 \
         --python paint_first_draw.py -- <scene.blend> <out.json> [<addon>]
 
 The viewport shows Material Preview. Each paint of the table is shown two times: the first time Blender compiles the shaders of that paint.
 ``change``: the paint change alone, with no closing pass. ``first``: change + the first draw. ``ready``: until no shader compiles.
+The CPU draws (``window_probe.py``): compare the times only with other runs of this kind, never with a GPU.
 """
 
 from __future__ import annotations
@@ -18,8 +19,11 @@ import traceback
 import bpy
 
 SCRIPTS = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPTS))
+sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parent / "tests")]
 from fleet_compare_table import no_builder  # noqa: E402
+import window_probe  # noqa: E402
+
+window_probe.require_no_gpu()
 
 LIMIT = 300  # seconds that the shaders of one paint may take
 

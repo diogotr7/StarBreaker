@@ -1,7 +1,7 @@
 """Screenshots of section 5 (Weapons and gear, WOR-1447). Needs a display.
 
-Run (a private Xvfb, see blender_addon/AGENTS.md):
-  blender --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <scene.json rel> <result json> <shot dir>
+Run:
+  python3 blender_addon/tests/window_probe.py -- --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <scene.json rel> <result json> <shot dir>
 Imports the package of a `character build` result into the open scene, puts its
 outfit on (`armour_scene`) and its rows in the panel (`armour_ops.outfit_block`),
 then takes the shots from timers: section 5 with the gear hotspots, and the
@@ -17,8 +17,10 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_user_config  # noqa: E402
+import window_probe  # noqa: E402
 
 blender_user_config.require_own()  # it sets the export folder (WOR-2049)
+window_probe.require_no_gpu()
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, scene_rel, result_path, shot_dir = argv[0], argv[1], Path(argv[2]), Path(argv[3])
 shot_dir.mkdir(parents=True, exist_ok=True)

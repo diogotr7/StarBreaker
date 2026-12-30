@@ -17,7 +17,7 @@ on every add-on task and stays in context for the whole run.
 
 - [docs/agents/testing-and-probes.md](docs/agents/testing-and-probes.md) — read when
   writing or running a headless Blender probe or a `*_blender.py` test, fixture
-  exports (`STARBREAKER_TEST_WORKSPACE`), UI screenshots under a private Xvfb.
+  exports (`STARBREAKER_TEST_WORKSPACE`), UI screenshots with `tests/window_probe.py` (no GPU).
 - [docs/agents/cycles-and-bpy-pitfalls.md](docs/agents/cycles-and-bpy-pitfalls.md) — read when
   a render is black or wrong for no clear reason (SVM stack, transparent bounces, light-link
   limits), or when saving/linking `.blend` files and meshes.

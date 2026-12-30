@@ -1,18 +1,19 @@
 """Press Export System Skies from a cold start, choose a system, render the star lamp (WOR-2494).
 
-Run a windowed Blender (a private Xvfb is fine) on a package ``scene.blend`` whose
+Run it with the window launcher on a package ``scene.blend`` whose
 export root has no ``Data/skyboxes.json``:
 
     SB_ADDON_DIR=<repo>/blender_addon SB_PROGRAM=<starbreaker> SB_P4K=<Data.p4k> \\
     SB_SYSTEM=stanton SB_PROBE_OUT=<dir> \\
-        blender --factory-startup --enable-event-simulate <package>/scene.blend --python <this file>
+        python3 blender_addon/tests/window_probe.py --timeout 900 -- \\
+        --factory-startup --enable-event-simulate <package>/scene.blend --python <this file>
 
 The probe enables the add-on, loads the materials, checks that the export root has
 no index, then invokes ``starbreaker.export_system_skies`` as the button does. A
 20 ms timer records every progress text the bar shows and the longest gap between
 ticks (the longest UI freeze). When the export ends it chooses ``SB_SYSTEM``, turns
-the Star Lamp on and renders, then turns it off and renders again (render rule:
-GPU denoise, 64 samples). ``<dir>/result.json`` holds the record;
+the Star Lamp on and renders, then turns it off and renders again (64 samples,
+denoise on; on the CPU, because the launcher hides the GPU). ``<dir>/result.json`` holds the record;
 ``<dir>/lamp_on.png`` and ``<dir>/lamp_off.png`` are the renders. The star
 direction is the user's setting, so the probe sets ``SB_DIRECTION`` (default
 ``-0.5,0.6,-0.6``) to light the ship from the side.
@@ -28,6 +29,10 @@ import time
 import bpy
 from mathutils import Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+import window_probe  # noqa: E402
+
+window_probe.require_no_gpu()
 sys.path.insert(0, os.environ["SB_ADDON_DIR"])
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 

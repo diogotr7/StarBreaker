@@ -1,7 +1,7 @@
 """Screenshots of section 6 "Pose and animation" of the character panel (WOR-2076, browser WOR-2275). Needs a display.
 
-Run (a private Xvfb, see blender_addon/AGENTS.md):
-  blender --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- \
+Run:
+  python3 blender_addon/tests/window_probe.py -- --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- \
       <export root> <scene.json rel> <build record json> <pose clip id> <long-name clip id> \
       <starbreaker program> <Data.p4k> <shot dir> <prefix> <search text>
 Imports the package into the open scene, gives it the build record's `build` (its gender picks the
@@ -22,8 +22,10 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_user_config  # noqa: E402
+import window_probe  # noqa: E402
 
 blender_user_config.require_own()  # it sets the export folder (WOR-2049)
+window_probe.require_no_gpu()
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, scene_rel, build_file, pose_id, long_id, program, p4k, shot_dir, prefix, search_text = argv[:10]
 shot_dir = Path(shot_dir)

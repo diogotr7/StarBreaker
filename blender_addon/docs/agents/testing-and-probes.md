@@ -45,19 +45,15 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
 
 - `bpy.app.timers` never fire in `blender -b`: a probe of a timer-driven operator calls the
   timer function itself (`tests/character_cli_blender_probe.py`, `character.operators._tick`).
-- Xvfb is not on PATH here: it is extracted at `~/.cache/xvfb/root/usr/bin/Xvfb`. Start it with
-  `LD_LIBRARY_PATH=~/.cache/xvfb/root/usr/lib/x86_64-linux-gnu Xvfb :97 -screen 0 1600x900x24 -xkbdir /usr/share/X11/xkb &`,
-  then run Blender with `DISPLAY=:97 XDG_RUNTIME_DIR= WAYLAND_DISPLAY=` (else the snap picks Wayland and exits).
-  Stop it with `pkill -f "Xvfb :97"` as its own command (never in the chain that needs the result).
-- A Blender window in Xvfb still draws on the real GPU, the one of the user's desktop. Never run two at a time, also not in
-  two `aqua-slot` places, and check the free VRAM first: two Marauders at once ended with `VK_ERROR_DEVICE_LOST` in
-  both, a thread that hangs in the driver, and a dead desktop (WOR-4563).
-- If Xvfb crashes in `libEGL_nvidia.so` during startup, give the Xvfb process
-  `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`
-  and `LIBGL_ALWAYS_SOFTWARE=1` (WOR-2633).
-- UI screenshots on a machine with no free display: a private Xvfb from the `xvfb` .deb
-  (`apt-get download xvfb && dpkg-deb -x`, no root) on its own display number; never another
-  user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` can be set
+- Start every Blender window of a probe with `tests/window_probe.py`, inside `aqua-slot`:
+  `aqua-slot run blender -- python3 blender_addon/tests/window_probe.py -- --factory-startup --enable-event-simulate --python <probe> -- <arguments>`.
+  It starts a private Xvfb, runs Blender in `bwrap` with no graphics card in `/dev`, draws with software Vulkan (llvmpipe), and ends
+  both. Without it a window in Xvfb draws on the real GPU, the one of the user's desktop: two Marauders at once ended with
+  `VK_ERROR_DEVICE_LOST` in both, a thread that hangs in the driver, and a dead desktop (WOR-4563, WOR-4565).
+  A new window probe calls `window_probe.require_no_gpu()` first; `test_window_probe.py` checks that.
+- Xvfb is not on PATH here: the launcher takes the one at `~/.cache/xvfb` (`apt-get download xvfb && dpkg-deb -x`, no root).
+- The saved window layout of an exported `scene.blend` has every 3D view in Solid, so opening one starts no Cycles viewport (WOR-4565).
+- UI screenshots: open a saved `.blend` (no splash). `Region.active_panel_category` can be set
   from a timer once the sidebar has drawn (see the note above). The snap Blender writes `/tmp` paths into its own `/tmp`: save shots under your home.
   A fresh `HOME` shows the first-run "Quick Setup" splash even with a `.blend`: start with
   `--enable-event-simulate` and send ESC (`window.event_simulate`); `MOUSEMOVE` gives real hover
@@ -70,7 +66,7 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
 - `scripts/skybox_export_button_probe.py` runs a modal CLI operator in a window and records the progress texts and the
-  longest UI gap. With no shell `&`, start Xvfb from a small Python `subprocess.Popen` wrapper and terminate it by PID.
+  longest UI gap.
 - Ready-file check (WOR-3212): `scripts/ready_file_check.py <a.blend> <b.blend>` says if two saved
   files hold the same materials and package passes (exit 0 same, 1 not, 2 not checked).
   Numbering of faces and edges, and the random palette scopes, are not a difference.

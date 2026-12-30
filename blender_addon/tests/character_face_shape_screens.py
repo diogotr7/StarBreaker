@@ -1,7 +1,7 @@
 """Screenshots of the face shape: section 2 "Shape" and the face hotspots (WOR-1672). Needs a display.
 
-Run (a private Xvfb, see blender_addon/AGENTS.md):
-  blender --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <scene.json rel> <shot dir>
+Run:
+  python3 blender_addon/tests/window_probe.py -- --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <scene.json rel> <shot dir>
 Imports the package into the open scene, opens section 2 (its "Shape" fold-out
 open), turns the face hotspots on, frames the head and takes a shot; then
 "Random" and a second shot. Prints `SHOT <path>` and quits.
@@ -15,8 +15,10 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_user_config  # noqa: E402
+import window_probe  # noqa: E402
 
 blender_user_config.require_own()  # it sets the export folder (WOR-2049)
+window_probe.require_no_gpu()
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, scene_rel, shot_dir = argv[0], argv[1], Path(argv[2])
 shot_dir.mkdir(parents=True, exist_ok=True)

@@ -1,10 +1,9 @@
 """The StarBreaker panel of a ship draws after a load and after each paint change, in a real window (WOR-4563).
 
-``blender --factory-startup --enable-event-simulate --python panel_draw_screens.py -- <scene.blend> <out folder>``
+``python3 window_probe.py -- --factory-startup --enable-event-simulate --python panel_draw_screens.py -- <scene.blend> <out folder>``
 
 ``blender -b`` draws nothing and lets a panel write to the file, so no headless probe finds a write in a draw.
-Needs a display (a private Xvfb, see ``docs/agents/testing-and-probes.md``) and ``BLENDER_USER_CONFIG``. It draws on the
-real GPU: never run two at a time. Prints one
+Prints one
 ``DRAW`` line for each state and ends with ``PASS`` or ``FAIL``; the last picture goes to the folder. An error that Blender
 prints for a timer is in the output of Blender: look for ``Error:`` there too.
 """
@@ -19,8 +18,10 @@ import bpy
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS), str(TESTS.parent)]
 import blender_user_config  # noqa: E402
+import window_probe  # noqa: E402
 
 blender_user_config.require_own()
+window_probe.require_no_gpu()
 import starbreaker_addon  # noqa: E402
 from starbreaker_addon import ui  # noqa: E402
 from starbreaker_addon.runtime import paint_table  # noqa: E402
