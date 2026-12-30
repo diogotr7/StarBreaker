@@ -3,14 +3,14 @@
 ``blender --factory-startup --enable-event-simulate --python panel_draw_screens.py -- <scene.blend> <out folder>``
 
 ``blender -b`` draws nothing and lets a panel write to the file, so no headless probe finds a write in a draw.
-Needs a display (a private Xvfb, see ``docs/agents/testing-and-probes.md``) and ``BLENDER_USER_CONFIG``. Prints one
+Needs a display (a private Xvfb, see ``docs/agents/testing-and-probes.md``) and ``BLENDER_USER_CONFIG``. It draws on the
+real GPU: never run two at a time. Prints one
 ``DRAW`` line for each state and ends with ``PASS`` or ``FAIL``; the last picture goes to the folder. An error that Blender
 prints for a timer is in the output of Blender: look for ``Error:`` there too.
 """
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -62,7 +62,7 @@ def steps():
     for paint in paint_table.paint_list(root):
         print("PAINT", bpy.ops.starbreaker.apply_paint(paint_id=paint.id), flush=True)
         yield paint.id
-    del root[LIST]  # a file that was saved after the fault has none
+    root.pop(LIST, None)  # a file that was saved after the fault has none
     yield "no list"
 
 
@@ -73,8 +73,8 @@ def run() -> float | None:
         with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
             bpy.ops.screen.screenshot(filepath=str(OUT / "panel.png"))
         print("FAIL" if failed else "PASS", failed, flush=True)
-        sys.stdout.flush()
-        os._exit(bool(failed))
+        bpy.ops.wm.quit_blender()  # not ``os._exit``: it loses what Blender itself printed
+        return None
     check(state)
     return 0.3
 

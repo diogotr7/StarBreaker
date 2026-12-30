@@ -49,6 +49,9 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   `LD_LIBRARY_PATH=~/.cache/xvfb/root/usr/lib/x86_64-linux-gnu Xvfb :97 -screen 0 1600x900x24 -xkbdir /usr/share/X11/xkb &`,
   then run Blender with `DISPLAY=:97 XDG_RUNTIME_DIR= WAYLAND_DISPLAY=` (else the snap picks Wayland and exits).
   Stop it with `pkill -f "Xvfb :97"` as its own command (never in the chain that needs the result).
+- A Blender window in Xvfb still draws on the real GPU, the one of the user's desktop. Never run two at a time, also not in
+  two `aqua-slot` places, and check the free VRAM first: two Marauders at once ended with `VK_ERROR_DEVICE_LOST` in
+  both, a thread that hangs in the driver, and a dead desktop (WOR-4563).
 - If Xvfb crashes in `libEGL_nvidia.so` during startup, give the Xvfb process
   `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`
   and `LIBGL_ALWAYS_SOFTWARE=1` (WOR-2633).
