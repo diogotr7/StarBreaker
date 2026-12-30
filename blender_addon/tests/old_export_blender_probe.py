@@ -169,6 +169,19 @@ def look(path: Path) -> dict:
     return report
 
 
+def look_at_version(folder: Path, version: int) -> list[str]:
+    """What the user reads after the open of a finished ship, all passes done, whose ``scene.json`` has ``version``."""
+    package = folder / f"version{version}" / "Packages" / "Ship"
+    package.mkdir(parents=True)
+    for name, data in (("scene", {"version": version}), ("palettes", {}), ("liveries", {})):
+        (package / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    bpy.ops.wm.read_homefile(app_template="", use_empty=True)
+    add_package("Ship", probe_package.ready_mark())["starbreaker_scene_path"] = "Packages/Ship/scene.json"
+    bpy.ops.wm.save_as_mainfile(filepath=str(package / "scene.blend"))
+    bpy.ops.wm.open_mainfile(filepath=str(package / "scene.blend"))
+    return printed(ui._loaded_file_timer)
+
+
 def main(folder: Path) -> None:
     starbreaker_addon.register()
     other_scenes = look_from_other_scenes(folder / "scenes.blend")
@@ -179,7 +192,7 @@ def main(folder: Path) -> None:
         "new_ship": (("Ship", mark()),), "new_character": (("Person", mark(), True),),
         "not_finished": (("Ship", mark(("world",))),), "open_pass": (("Ship", mark(("transparent_depth",))),), "two": (("New", mark()), ("Old", None)),
     }
-    result = {"other_scenes": other_scenes}
+    result = {"other_scenes": other_scenes, "versions": {n: look_at_version(folder, n) for n in (1, 2, 3)}}
     for name, packages in files.items():
         save(folder / f"{name}.blend", *packages)
         result[name] = look(folder / f"{name}.blend")

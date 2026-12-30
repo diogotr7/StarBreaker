@@ -111,6 +111,16 @@ def run_passes(context: Any, package_root: Any, names: Iterable[str], loaded_pac
     set_steps_finished(package_root, names, True)
 
 
+def _refuse_unknown_version(package_root: Any) -> None:
+    """Raise for a ``scene.json`` of an unknown version, also when no pass of this scene reads the file."""
+    from .package_ops import _load_package_from_root
+
+    try:
+        _load_package_from_root(package_root)
+    except (OSError, RuntimeError):
+        pass  # The .blend is without its export: only a pass that reads the files needs them, and it raises itself.
+
+
 def complete_package(context: Any, package_root: Any, *, appended: bool = False) -> set[str]:
     """Run what this scene still needs of the package; the names of the passes that ran.
 
@@ -119,6 +129,7 @@ def complete_package(context: Any, package_root: Any, *, appended: bool = False)
     limit of Cycles, and a scene with no world takes the one of the package."""
     if is_old_export(package_root):
         return set()
+    _refuse_unknown_version(package_root)
     # Not the world: with no mark the exporter could not make it, and a user can have taken it off.
     names = steps_to_run(finished_steps(package_root, lighting_mode(context)), _CALLS.keys() - {"world"})
     if appended:

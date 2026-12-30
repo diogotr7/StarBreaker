@@ -233,11 +233,23 @@ assets (`decomposed_physics.rs`):
   reused whether or not it was written with `include_physics`. Do not mix exports with and without physics in one
   output root (the CLI and app always export without; the asset path carries no physics flag).
 
+### Version of scene.json
+
+`version` is an integer. The exporter raises it by one for each change of `scene.json` that is not a pure
+addition: a key that is removed or renamed, or a value that gets another type, unit or meaning. A new key that
+a reader can ignore is a pure addition and keeps the number.
+
+The Blender add-on reads the versions in `SCENE_VERSIONS` (`blender_addon/starbreaker_addon/manifest.py`),
+now `1` and `2`. It reads a file with no version as version 1, because old exports load that way. It refuses
+each other value: it runs no pass on the package and tells the user to update the add-on or to export again.
+The change that raises the number also adds it to `SCENE_VERSIONS` and to `validate_schema_version`
+(`crates/starbreaker-3d/src/validation.rs`).
+
 ### Manifest fields
 
 `scene.json` (`build_scene_manifest_value`) carries these top-level keys:
 
-- `version` (`2`) and `export_kind` (`"Decomposed"`)
+- `version` (`2`, see [Version of scene.json](#version-of-scenejson)) and `export_kind` (`"Decomposed"`)
 - Optional `world`, described in [Skybox world](#skybox-world).
 - `package_rule`: `root`, `package_dir` (`Packages/<package name>`),
   `paths_are_relative_to_export_root` (always `true`), `shared_asset_root`

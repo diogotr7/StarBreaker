@@ -79,6 +79,14 @@ class OldExportBlenderTests(unittest.TestCase):
         found = self.result["open_pass"]
         self.assertEqual((found["ran"], found["changed"]), ({"Ship": ["transparent_depth"]}, False))
 
+    def test_an_unknown_version_of_scene_json_tells_the_user_what_to_do(self) -> None:
+        # WOR-3950: also when no pass is left to run, so that nothing else reads the file.
+        versions = self.result["versions"]
+        self.assertEqual((versions["1"], versions["2"]), ([], []))
+        (line,) = versions["3"]
+        self.assertIn("StarBreaker Ship: the add-on could not finish this package", line)
+        self.assertIn("scene.json has version 3; this add-on reads versions 1 and 2. Update the add-on, or export again", line)
+
     def test_two_packages_of_which_one_is_old(self) -> None:
         found = self.result["two"]
         self.assertEqual(found["printed"], [f"StarBreaker: {text('Old')}"])

@@ -13,7 +13,15 @@ Vec3 = tuple[float, float, float]
 Vec4 = tuple[float, float, float, float]
 Matrix4 = tuple[tuple[float, float, float, float], ...]
 
+#: The ``version`` numbers of ``scene.json`` that this add-on reads ("Version of scene.json" in
+#: ``docs/decomposed-export-contract.md``).
+SCENE_VERSIONS = (1, 2)
+
 _PACKAGE_BUNDLE_CACHE: dict[str, tuple[tuple[int, int, int], "PackageBundle"]] = {}
+
+
+class UnknownSceneVersionError(ValueError):
+    """A ``scene.json`` of a format that this add-on does not know (a plain message)."""
 
 
 def _load_json(path: Path) -> JsonDict:
@@ -942,7 +950,14 @@ class SceneManifest:
 
     @classmethod
     def from_file(cls, path: Path) -> SceneManifest:
-        return cls.from_value(_load_json(path))
+        data = _load_json(path)
+        version = data.get("version", 1)  # a file with no number is from before the check
+        if type(version) is not int or version not in SCENE_VERSIONS:
+            raise UnknownSceneVersionError(
+                f"{path} has version {version!r}; this add-on reads versions {' and '.join(map(str, SCENE_VERSIONS))}. "
+                "Update the add-on, or export again with the StarBreaker program of the same release as the add-on"
+            )
+        return cls.from_value(data)
 
     @classmethod
     def from_value(cls, value: Any) -> SceneManifest:
