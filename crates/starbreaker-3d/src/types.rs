@@ -710,6 +710,9 @@ pub struct MaterialTextures {
     /// Per-submaterial: the diffuse texture is made from the material's layers
     /// and holds their own colours, but not the palette's (`layer_paint`).
     pub layered_base: Vec<bool>,
+    /// Per-submaterial: the mean smoothness (0 to 1) in the gloss texture of the
+    /// first layer, when `layered_base` is true and the layer has that texture.
+    pub layer_gloss: Vec<Option<f32>>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
     /// Per-submaterial alpha mode that replaces the material's own

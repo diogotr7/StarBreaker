@@ -2455,6 +2455,10 @@ fn hash_textures_for_reuse(textures: Option<&MaterialTextures>) -> u64 {
             }
 
             textures.layered_base.hash(&mut hasher);
+            textures.layer_gloss.len().hash(&mut hasher);
+            for gloss in &textures.layer_gloss {
+                hash_optional_f32(&mut hasher, *gloss);
+            }
             textures.bundled_fallbacks.len().hash(&mut hasher);
             for fallbacks in &textures.bundled_fallbacks {
                 fallbacks.hash(&mut hasher);
@@ -2952,8 +2956,12 @@ fn build_material(
         None
     };
 
+    let layer_gloss = texture_set.and_then(|t| t.layer_gloss.get(sub.material_id as usize).copied().flatten());
+    let layer_roughness = layered_base
+        .zip(layer_gloss)
+        .and_then(|(layer, gloss)| crate::layer_paint::roughness(layer, palette, gloss));
     let (roughness, metallic) = mtl_sub
-        .map(|m| (m.roughness(), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
+        .map(|m| (layer_roughness.unwrap_or_else(|| m.roughness()), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
     let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
 

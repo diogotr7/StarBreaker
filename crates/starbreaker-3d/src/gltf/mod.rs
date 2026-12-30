@@ -933,6 +933,7 @@ mod tests {
             occlusion_transform: vec![None],
             alpha: vec![None],
             layered_base: vec![false],
+            layer_gloss: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -966,6 +967,7 @@ mod tests {
             })],
             alpha: vec![None],
             layered_base: vec![false],
+            layer_gloss: vec![None],
             bundled_fallbacks: vec![vec![
                 "stencil_fallback".into(),
                 "screen_emissive_placeholder".into(),
@@ -991,6 +993,7 @@ mod tests {
             occlusion_transform: vec![None],
             alpha: vec![None],
             layered_base: vec![false],
+            layer_gloss: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -1015,6 +1018,7 @@ mod tests {
             occlusion_transform: vec![None],
             alpha: vec![None],
             layered_base: vec![false],
+            layer_gloss: vec![None],
             bundled_fallbacks: vec![vec![
                 "rtt_placeholder".into(),
                 "screen_emissive_placeholder".into(),
@@ -1506,13 +1510,17 @@ mod tests {
         })
     }
 
-    /// Base colour factor and metallic factor of a layered material: paint over bare metal.
-    fn painted_layer_factors(palette: Option<crate::mtl::TintPalette>, textured: bool) -> ([f32; 3], f64) {
+    /// The surface factors of a layered material: paint over bare metal.
+    fn painted_layer_pbr(palette: Option<crate::mtl::TintPalette>, textured: bool) -> serde_json::Value {
         let mut materials = layered_material_file();
         materials.materials[0].layers[0].tint_color = [0.5, 0.5, 0.5];
         materials.materials[0].layers[0].snapshot = layer_snapshot(1.0, 0.04, 0.0);
         materials.materials[0].layers[1].snapshot = layer_snapshot(1.0, 1.0, 1.0);
-        let textures = crate::types::MaterialTextures { layered_base: vec![true], ..shared_textures() };
+        let textures = crate::types::MaterialTextures {
+            layered_base: vec![true],
+            layer_gloss: vec![Some(0.8)],
+            ..shared_textures()
+        };
         let glb = write_glb(
             GlbInput {
                 root_mesh: Some(triangle_mesh()),
@@ -1532,7 +1540,12 @@ mod tests {
             &if textured { textured_opts() } else { default_opts() },
         )
         .expect("write_glb failed");
-        let pbr = &glb_json(&glb)["materials"][0]["pbrMetallicRoughness"];
+        glb_json(&glb)["materials"][0]["pbrMetallicRoughness"].clone()
+    }
+
+    /// Base colour factor and metallic factor of [`painted_layer_pbr`].
+    fn painted_layer_factors(palette: Option<crate::mtl::TintPalette>, textured: bool) -> ([f32; 3], f64) {
+        let pbr = painted_layer_pbr(palette, textured);
         // glTF leaves out a factor that has its default of 1.
         let factor = std::array::from_fn(|i| pbr["baseColorFactor"][i].as_f64().unwrap_or(1.0) as f32);
         (factor, pbr["metallicFactor"].as_f64().unwrap_or(1.0))
@@ -1544,6 +1557,17 @@ mod tests {
     fn a_layered_texture_takes_each_tint_once_and_no_metal_from_wear() {
         assert_eq!(painted_layer_factors(Some(named_palette()), true), ([0.1, 0.2, 0.3], 0.0));
         assert_eq!(painted_layer_factors(None, true), ([1.0, 1.0, 1.0], 0.0));
+    }
+
+    /// The gloss of the layer's texture, times the gloss of the palette entry: 0.8 each.
+    #[test]
+    fn a_layered_texture_takes_its_roughness_from_the_first_layer_and_the_palette() {
+        let roughness = |palette, textured| painted_layer_pbr(palette, textured)["roughnessFactor"].as_f64().unwrap();
+        assert!((roughness(Some(named_palette()), true) - 0.6).abs() < 1e-6);
+        assert!((roughness(None, true) - 0.2f64.sqrt()).abs() < 1e-6);
+        // Without the texture the material keeps its own roughness.
+        let own = layered_material_file().materials[0].roughness();
+        assert_eq!(roughness(Some(named_palette()), false) as f32, own);
     }
 
     /// Without a texture the factor is the only place for the colour.

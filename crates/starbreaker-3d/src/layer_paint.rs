@@ -6,9 +6,10 @@
 //! (`docs/shader-graph-contract.md`, "Palette tint of a layer", `metal_tint`
 //! and "Diffuse tint of a layer"). The surface colour is the layer's texture
 //! times two linear factors: [`own_colour`], which the base colour texture
-//! holds, and [`palette_colour`], which the base colour factor holds.
+//! holds, and [`palette_colour`], which the base colour factor holds. The
+//! roughness factor is [`roughness`].
 
-use crate::mtl::{MatLayer, TintPalette};
+use crate::mtl::{MatLayer, TintPalette, TintPaletteFinishEntry};
 
 /// The packer tints a specular colour above this value by hue only.
 const METAL_SPECULAR: f32 = 0.25;
@@ -38,18 +39,38 @@ pub(crate) fn own_colour(layer: &MatLayer) -> [f32; 3] {
 
 /// The factor that the palette of the instance gives the layer.
 pub(crate) fn palette_colour(layer: &MatLayer, palette: Option<&TintPalette>) -> [f32; 3] {
-    let entry = palette.and_then(|p| match layer.palette_tint {
-        1 => Some((p.primary, &p.finish.primary)),
-        2 => Some((p.secondary, &p.finish.secondary)),
-        3 => Some((p.tertiary, &p.finish.tertiary)),
-        _ => None,
-    });
+    let entry = palette_entry(layer, palette);
     if palette_replaces_specular(layer) {
         return entry.and_then(|(_, finish)| finish.specular).unwrap_or_else(|| authored_colour(layer));
     }
     match entry {
         Some((diffuse, _)) if !shows_specular(layer) && tint_mode(layer) != 2.0 => diffuse,
         _ => [1.0; 3],
+    }
+}
+
+/// The perceptual roughness of the layer. `texture_gloss` is the smoothness in
+/// its gloss texture. The shader multiplies it by the gloss of the layer and, in
+/// every tint mode, by that of the palette entry.
+pub(crate) fn roughness(layer: &MatLayer, palette: Option<&TintPalette>, texture_gloss: f32) -> Option<f32> {
+    let layer_gloss = layer.snapshot.as_ref()?.shininess / 255.0 * layer.gloss_mult;
+    // An entry with no gloss of its own changes nothing.
+    let palette_gloss = palette_entry(layer, palette).and_then(|(_, finish)| finish.glossiness).unwrap_or(1.0);
+    // The packer holds the gloss of a layer in 8 bits, 0 to 1.
+    let smoothness = texture_gloss * layer_gloss.clamp(0.0, 1.0) * palette_gloss;
+    Some((1.0 - smoothness).sqrt())
+}
+
+fn palette_entry<'a>(
+    layer: &MatLayer,
+    palette: Option<&'a TintPalette>,
+) -> Option<([f32; 3], &'a TintPaletteFinishEntry)> {
+    let palette = palette?;
+    match layer.palette_tint {
+        1 => Some((palette.primary, &palette.finish.primary)),
+        2 => Some((palette.secondary, &palette.finish.secondary)),
+        3 => Some((palette.tertiary, &palette.finish.tertiary)),
+        _ => None,
     }
 }
 
@@ -168,6 +189,27 @@ mod tests {
         metal.palette_tint = 0;
         assert_eq!(own_colour(&metal), [0.8, 0.4, 0.4]);
         assert_eq!(palette_colour(&metal, Some(&palette())), [1.0; 3]);
+    }
+
+    /// 125a hull paint: `GlossMult` 0.98 and a palette gloss of 1.
+    #[test]
+    fn roughness_is_texture_times_layer_times_palette_gloss() {
+        let mut paint = layer([0.5; 3], [0.04; 3], 0.0, "0");
+        paint.gloss_mult = 0.98;
+        let mut palette = palette();
+        palette.finish.primary.glossiness = Some(1.0);
+        let near = |found: Option<f32>, smoothness: f32| {
+            assert!((found.unwrap() - (1.0 - smoothness).sqrt()).abs() < 1e-6, "{found:?}");
+        };
+        near(roughness(&paint, Some(&palette), 0.9), 0.9 * 0.98);
+        palette.finish.primary.glossiness = Some(0.5);
+        near(roughness(&paint, Some(&palette), 0.9), 0.9 * 0.98 * 0.5);
+        paint.palette_tint = 0;
+        near(roughness(&paint, Some(&palette), 0.9), 0.9 * 0.98);
+        paint.snapshot.as_mut().unwrap().shininess = 51.0;
+        near(roughness(&paint, None, 0.9), 0.9 * 0.98 * 0.2);
+        paint.snapshot = None;
+        assert_eq!(roughness(&paint, None, 0.9), None);
     }
 
     #[test]

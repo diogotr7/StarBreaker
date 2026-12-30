@@ -86,6 +86,7 @@ pub(super) fn empty_material_textures(len: usize) -> MaterialTextures {
         emissive_transform: Vec::with_capacity(len),
         occlusion_transform: Vec::with_capacity(len),
         layered_base: Vec::with_capacity(len),
+        layer_gloss: Vec::with_capacity(len),
         bundled_fallbacks: Vec::with_capacity(len),
         alpha: vec![None; len],
     }
@@ -335,6 +336,26 @@ pub(super) fn load_layer_colour_png(
         layer_material.diffuse_tex.as_deref()?
     };
     load_texture_png(p4k, texture_path, mip, png_cache)
+}
+
+/// The mean smoothness in the gloss texture of a layer: the alpha of its normal map.
+fn load_layer_gloss(
+    p4k: &MappedP4k,
+    layer: &mtl::MatLayer,
+    mip: u32,
+    png_cache: &mut PngCache,
+) -> Option<f32> {
+    if layer.path.is_empty() {
+        return None;
+    }
+    let layer_mtl = try_load_mtl(p4k, &datacore_path_to_p4k(&layer.path))?;
+    let layer_material = mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?;
+    let path = material_normal_gloss_path(layer_material)?;
+    let mean = cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
+        let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
+        loaded.smoothness_mean.map(|mean| vec![mean])
+    })?;
+    mean.first().map(|mean| f32::from(*mean) / 255.0)
 }
 
 /// The layer that covers a part of the first layer on a new ship.
@@ -1055,6 +1076,10 @@ pub(crate) fn load_material_textures(
                 }
             }));
         textures.layered_base.push(used_layered_base);
+        let surface_layer = material.layers.first().filter(|_| used_layered_base);
+        textures
+            .layer_gloss
+            .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, layer, mip, png_cache)));
         textures.bundled_fallbacks.push(fallback_tags);
     }
 
