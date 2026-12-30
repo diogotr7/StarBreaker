@@ -74,5 +74,4 @@ def apply(context: Any, root: Any, materials: dict[Any, list[Any]]) -> None:
     for obj, row in materials.items():
         for slot, material in zip(obj.material_slots, row):
             slot.material = material
-    put_on = {material for row in materials.values() for material in row}
-    finished_items.close(context, root, list(materials), put_on)
+    finished_items.close(context, root, list(materials))

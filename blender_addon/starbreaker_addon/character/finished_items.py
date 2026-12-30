@@ -21,7 +21,7 @@ A relief decal over another item has a slot of its own, on a changed copy of the
 mesh in the item file, for this outfit, and the add-on looks for no host (`relief_meshes.py`, WOR-4064). Such a mesh
 that the user edited stays, with the decals of the outfit before. The skin medium runs on each change.
 
-`starbreaker_translation_report` counts the materials that the last change put on.
+`starbreaker_translation_report` counts the materials of the whole character after each change (WOR-2576).
 """
 
 from __future__ import annotations
@@ -41,7 +41,10 @@ from ..runtime.constants import (
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
     PROP_MESH_ASSET,
+    PROP_PALETTE_ID,
     PROP_SCENE_PATH,
+    PROP_SUBMATERIAL_JSON,
+    PROP_TEMPLATE_KEY,
     PROP_TRANSLATION_REPORT,
 )
 from ..runtime.container_scope import own_objects
@@ -51,6 +54,10 @@ from ..runtime.package_settings import package_wear, set_wear
 from . import armour, gear_scene, relief_meshes
 
 FINISHED_SCHEMA = 1
+#: The properties that a material of the exporter and its copies have in common.
+_SOURCE_KEY = (PROP_MATERIAL_SIDECAR, PROP_SUBMATERIAL_JSON, PROP_PALETTE_ID)
+_BUILT_MISSING_DATA = "missing_data"
+_NO_GRAPH = "the package has no graph for this material"  # `NO_GRAPH_REASON` of the exporter
 #: The passes that the exporter does for the whole outfit, with the text for the user.
 _OUTFIT_PASSES = {POM_FOREIGN_HOSTS: "the decals over another item", RAISED_SHEETS: "the raised sheets"}
 
@@ -239,7 +246,7 @@ def apply(context: Any, root: Any, plan: Plan, added: list[Any]) -> None:
     for obj, row in rows.items():
         for slot, name in zip(obj.material_slots, row):
             slot.material = known[name]
-    close(context, root, list({**touched, **dict.fromkeys(rows)}), {known[name] for row in rows.values() for name in row})
+    close(context, root, list({**touched, **dict.fromkeys(rows)}))
 
 
 def _reliefs(root: Any, plan: Plan, meshes: dict[str, list[Any]],
@@ -272,11 +279,36 @@ def _put_back_meshes(objects: list[Any]) -> list[Any]:
     return changed
 
 
-def close(context: Any, root: Any, objects: list[Any], put_on: set[Any]) -> None:
-    """The passes after a change of `objects`. `put_on`: the finished materials that this change set."""
+def close(context: Any, root: Any, objects: list[Any]) -> None:
+    """The report and the passes after a change of `objects`."""
     from ..runtime.package_passes import after_a_change_of_parts
 
-    translated = sum(m.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED for m in put_on)
-    root[PROP_TRANSLATION_REPORT] = json.dumps(
-        {"translated": translated, "fallbacks": [], "missing_data": {}, "missing_data_examples": {}}, sort_keys=True)
+    used = {slot.material for obj in own_objects(root) for slot in obj.material_slots if slot.material is not None}
+    root[PROP_TRANSLATION_REPORT] = json.dumps(translation_report(used), sort_keys=True)
     after_a_change_of_parts(context, root, objects)
+
+
+def translation_report(materials: Iterable[Any]) -> dict[str, Any]:
+    """The counts of `materials`, as the exporter makes them (`SceneMaterials::counts_of`). A material and its copies
+    (a decal on its host, a raised sheet) have one source record, and count once. A material of the user does not count."""
+    sources: dict[tuple[Any, ...], Any] = {}
+    for material in sorted(materials, key=lambda m: m.name):
+        if material.get(PROP_MATERIAL_SOURCE) is not None:
+            sources.setdefault(tuple(material.get(name) for name in _SOURCE_KEY), material)
+    translated, fallbacks, missing, examples = 0, [], {}, {}
+    for material in sources.values():
+        record, built_as = json.loads(material[PROP_SUBMATERIAL_JSON]), material[PROP_MATERIAL_SOURCE]
+        name = record.get("submaterial_name") or ""
+        lost = record.get("missing_data")
+        if built_as == _BUILT_MISSING_DATA or lost:
+            # With no cause in its record, the exporter refused it.
+            lost = lost or {"cause": "refused", "reason": _NO_GRAPH}
+            missing[lost["cause"]] = missing.get(lost["cause"], 0) + 1
+            if lost.get("reason"):
+                examples.setdefault(lost["cause"], f"{name}: {lost['reason']}")
+        elif built_as == MATERIAL_BUILT_TRANSLATED:
+            translated += 1
+        elif material.get(PROP_TEMPLATE_KEY) != "nodraw" and (record.get("activation_state") or {}).get("state", "active") == "active":
+            fallbacks.append({"material": material.name, "submaterial": name, "family": record.get("shader_family") or "",
+                              "source": built_as, "reason": _NO_GRAPH})
+    return {"translated": translated, "fallbacks": fallbacks, "missing_data": missing, "missing_data_examples": examples}

@@ -40,6 +40,7 @@ def material(name: str, picture: Path | None = None):
     made[probe_package.WRITER] = probe_package.FINISHED
     made["starbreaker_material_identity"] = f"identity {name}"
     made["starbreaker_material_source"] = "translated"
+    made["starbreaker_submaterial_json"] = json.dumps({"submaterial_name": name})
     made["starbreaker_translated_wear"] = 0.0
     tree = bpy.data.node_groups.get("Probe Settings")
     if tree is None:
@@ -220,6 +221,50 @@ class FinishedItemsTests(unittest.TestCase):
         self.assertTrue(all(slot.link == "OBJECT" and slot.material.library is None for slot in self.mesh("suit").material_slots))
         self.assertEqual(self.calls, [["suit"]])
         self.assertEqual(json.loads(self.root[REPORT])["translated"], 2)
+
+    def body(self, name: str, source: str, record: dict, **properties):
+        """An object of the character that is no part of the outfit, with a material that the exporter made from ``record``."""
+        obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+        bpy.context.scene.collection.objects.link(obj)
+        obj.parent = self.root
+        made = material(name)
+        made["starbreaker_material_source"] = source
+        made["starbreaker_submaterial_json"] = json.dumps({"submaterial_name": name, **record})
+        for key, value in properties.items():
+            made[f"starbreaker_{key}"] = value
+        obj.data.materials.append(made)
+        return obj
+
+    def report(self) -> dict:
+        return json.loads(self.root[REPORT])
+
+    def test_the_report_counts_the_whole_character_after_each_change(self) -> None:
+        """WOR-2576: a change of the outfit hid the missing data of the other parts."""
+        self.body("eye", "missing_data", {"missing_data": {"cause": "texture_file", "reason": "no file"}})
+        self.body("lash", "missing_data", {})  # the exporter has no graph for it
+        self.body("lens", "translated", {"missing_data": {"cause": "runtime_value", "reason": "no glow"}})
+        self.body("mist", "hand_port", {"shader_family": "Fog"}, template_key="effects")
+        self.body("hidden", "hand_port", {"shader_family": "NoDraw"}, template_key="nodraw")
+        self.body("off", "hand_port", {"activation_state": {"state": "inactive"}}, template_key="decal_stencil")
+        missing = {"refused": 1, "runtime_value": 1, "texture_file": 1}
+        for pieces, translated in (((SUIT,), 2), ((SUIT, HELMET), 2), ((HELMET,), 1), ((), 0)):
+            with self.subTest(pieces=len(pieces), translated=translated):
+                self.wear(*pieces)
+                report = self.report()
+                self.assertEqual((report["translated"], report["missing_data"]), (translated, missing))
+                self.assertEqual([entry["material"] for entry in report["fallbacks"]], ["mist"])
+        self.assertEqual(report["missing_data_examples"], {
+            "refused": "lash: the package has no graph for this material", "runtime_value": "lens: no glow", "texture_file": "eye: no file"})
+
+    def test_the_report_counts_a_material_and_its_copies_once(self) -> None:
+        eye = self.body("eye", "missing_data", {"missing_data": {"cause": "texture_file", "reason": "no file"}})
+        copy = eye.material_slots[0].material.copy()
+        del copy["starbreaker_material_identity"]  # as the copy for a raised sheet
+        eye.data.materials.append(copy)
+        eye.data.materials.append(bpy.data.materials.new("mine"))  # of the user
+        eye.data.materials.append(None)
+        self.wear(SUIT)
+        self.assertEqual((self.report()["translated"], self.report()["missing_data"]), (2, {"texture_file": 1}))
 
     def test_two_parts_with_one_material_share_it_and_its_picture(self) -> None:
         self.wear(SUIT)
