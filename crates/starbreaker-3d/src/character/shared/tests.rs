@@ -463,7 +463,7 @@ fn rig_glb_writes_the_pipeline_streams_and_materials() {
     let prims: Vec<_> = mesh.primitives().collect();
     assert_eq!(prims.len(), 2, "one primitive per submesh");
     for prim in &prims {
-        assert!(prim.get(&gltf::Semantic::Colors(0)).is_some(), "vertex colours");
+        assert!(prim.get(&gltf::Semantic::Extras("COLOR_0".into())).is_some(), "vertex colours, not as paint");
         assert!(prim.get(&gltf::Semantic::TexCoords(1)).is_some(), "second UV set");
     }
     let names: Vec<String> = prims.iter().filter_map(|p| p.material().name().map(str::to_owned)).collect();

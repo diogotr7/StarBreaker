@@ -1,6 +1,7 @@
 //! GLB scene assembly, including stable sidecar material slots for decomposed meshes.
 mod animation;
 mod glb_builder;
+mod vertex_color;
 
 use gltf_json as json;
 use json::validation::Checked;
@@ -1216,15 +1217,57 @@ mod tests {
         }
     }
 
-    #[test]
-    fn write_glb_exports_color_0_when_vertex_colors_exist() {
-        let glb = call_write_glb(colored_triangle_mesh()).expect("write_glb failed");
+    /// The colour attributes of a coloured triangle with this material.
+    fn color_attributes(shader: &str, mask: &str, decomposed: bool, nmc: Option<NodeMeshCombo>) -> Vec<String> {
+        let mut materials = shared_material_file();
+        materials.materials[0].shader = shader.into();
+        materials.materials[0].string_gen_mask = mask.into();
+        let mut opts = default_opts();
+        opts.material_mode = crate::pipeline::MaterialMode::Colors;
+        opts.preserve_material_slots = decomposed;
+        let glb = write_glb(
+            GlbInput { root_mesh: Some(colored_triangle_mesh()), root_materials: Some(materials),
+                root_textures: None, root_nmc: nmc, root_palette: None,
+                skeleton_bones: Vec::new(), children: Vec::new(),
+                interiors: crate::pipeline::LoadedInteriors::default(), animations: Vec::new() },
+            &mut GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None },
+            &opts,
+        ).unwrap();
         let root = glb_json(&glb);
-        let attributes = &root["meshes"][0]["primitives"][0]["attributes"];
-        assert!(
-            attributes.get("COLOR_0").is_some(),
-            "vertex colors should export as COLOR_0"
-        );
+        let attributes = root["meshes"][0]["primitives"][0]["attributes"].as_object().unwrap();
+        attributes.keys().filter(|name| name.contains("COLOR")).cloned().collect()
+    }
+
+    /// A glTF viewer multiplies `COLOR_0` into the base colour. `HardSurface` keeps
+    /// damage, glow, AO and wear there, so hull paint came out in wrong colours.
+    #[test]
+    fn color_0_is_written_only_where_the_shader_multiplies_it_into_the_paint() {
+        assert_eq!(color_attributes("HardSurface", "%VERTCOLORS", false, None), ["_COLOR_0"]);
+        assert_eq!(color_attributes("Illum", "%VERTCOLORS", false, None), ["COLOR_0"]);
+        assert_eq!(color_attributes("Illum", "", false, None), ["_COLOR_0"]);
+    }
+
+    /// The meshes of a node hierarchy are built apart from the flat mesh.
+    #[test]
+    fn node_hierarchy_meshes_follow_the_same_color_rule() {
+        let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let node = NmcNode {
+            name: "part".into(),
+            parent_index: None,
+            world_to_bone: identity,
+            bone_to_world: identity,
+            scale: [1.0; 3],
+            geometry_type: 0,
+            properties: Default::default(),
+        };
+        let nmc = || Some(NodeMeshCombo { nodes: vec![node.clone()], material_indices: vec![0] });
+        assert_eq!(color_attributes("HardSurface", "%VERTCOLORS", false, nmc()), ["_COLOR_0"]);
+        assert_eq!(color_attributes("Illum", "%VERTCOLORS", false, nmc()), ["COLOR_0"]);
+    }
+
+    #[test]
+    fn decomposed_meshes_keep_color_0() {
+        assert_eq!(color_attributes("HardSurface", "%VERTCOLORS", true, None), ["COLOR_0"]);
     }
 
     /// Without a `.mtl`, each material id keeps its own (default) glTF

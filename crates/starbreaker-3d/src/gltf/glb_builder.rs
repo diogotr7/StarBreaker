@@ -93,7 +93,10 @@ pub(crate) struct VertexAccessors {
 }
 
 impl VertexAccessors {
-    fn attributes(&self) -> BTreeMap<Checked<json::mesh::Semantic>, json::Index<json::Accessor>> {
+    /// The attributes of one primitive. The vertex colour goes to `COLOR_0` only
+    /// if it is paint, because a glTF viewer multiplies that into the base colour;
+    /// else to the custom attribute `_COLOR_0`, which viewers do not draw.
+    fn attributes(&self, color_is_paint: bool) -> BTreeMap<Checked<json::mesh::Semantic>, json::Index<json::Accessor>> {
         use json::mesh::Semantic;
         let mut attributes = BTreeMap::new();
         let mut put = |semantic: Semantic, accessor: Option<u32>| {
@@ -105,7 +108,8 @@ impl VertexAccessors {
         put(Semantic::TexCoords(0), self.uv0);
         put(Semantic::TexCoords(1), self.uv1);
         put(Semantic::Normals, self.normal);
-        put(Semantic::Colors(0), self.color);
+        let color = if color_is_paint { Semantic::Colors(0) } else { Semantic::Extras("COLOR_0".into()) };
+        put(color, self.color);
         put(Semantic::Tangents, self.tangent);
         for (set, &(joints, weights)) in self.skin_sets.iter().enumerate() {
             put(Semantic::Joints(set as u32), Some(joints));
@@ -195,6 +199,8 @@ pub(crate) struct PackedMeshInfo {
     pub submesh_mat_indices: Vec<u32>,
     /// Per-submesh: the index accessor for this submesh, or None if skipped (e.g. NoDraw).
     pub submesh_idx_accessors: Vec<Option<u32>>,
+    /// Per-submesh: whether the vertex colour is written as `COLOR_0`.
+    pub submesh_color_is_paint: Vec<bool>,
 }
 
 /// Convert a 4×4 column-major matrix to a flat [f32; 16] for glTF.
@@ -995,6 +1001,7 @@ impl GlbBuilder {
                         vertex: VertexAccessors::default(),
                         submesh_mat_indices: Vec::new(),
                         submesh_idx_accessors: Vec::new(),
+                        submesh_color_is_paint: Vec::new(),
                     }),
                     child_nmc,
                     &child.mesh.submeshes,
@@ -1515,6 +1522,17 @@ impl GlbBuilder {
         // Build mesh primitives (skip NoDraw and textureless decal submeshes unless preserved)
         let mut primitives = Vec::new();
         let mut submesh_idx_accessors: Vec<Option<u32>> = Vec::with_capacity(mesh.submeshes.len());
+        let submesh_color_is_paint: Vec<bool> = mesh
+            .submeshes
+            .iter()
+            .map(|sub| {
+                // A decomposed mesh keeps `COLOR_0` (its file format): its materials are in the sidecar.
+                self.preserve_material_slots
+                    || materials
+                        .and_then(|m| m.materials.get(sub.material_id as usize))
+                        .is_some_and(super::vertex_color::is_paint)
+            })
+            .collect();
         for (i, sub) in mesh.submeshes.iter().enumerate() {
             let mtl_sub = materials.and_then(|m| m.materials.get(sub.material_id as usize));
             if mtl_sub.is_some_and(|m| m.should_hide()) {
@@ -1535,7 +1553,7 @@ impl GlbBuilder {
             let acc_idx = geometry.submesh_idx_accessors[i];
             submesh_idx_accessors.push(Some(acc_idx));
 
-            let attributes = geometry.vertex.attributes();
+            let attributes = geometry.vertex.attributes(submesh_color_is_paint[i]);
 
             primitives.push(json::mesh::Primitive {
                 attributes,
@@ -1566,6 +1584,7 @@ impl GlbBuilder {
             vertex: geometry.vertex.clone(),
             submesh_mat_indices,
             submesh_idx_accessors,
+            submesh_color_is_paint,
         };
 
         self.scene_mesh_cache.insert(reuse_key, packed.clone());
@@ -1625,7 +1644,7 @@ impl GlbBuilder {
                 for &si in submesh_indices {
                     // Skip submeshes that were excluded during packing (e.g. NoDraw).
                     let Some(idx_acc) = packed.submesh_idx_accessors[si] else { continue };
-                    let attributes = packed.vertex.attributes();
+                    let attributes = packed.vertex.attributes(packed.submesh_color_is_paint[si]);
                     primitives.push(json::mesh::Primitive {
                         attributes,
                         indices: Some(json::Index::new(idx_acc)),

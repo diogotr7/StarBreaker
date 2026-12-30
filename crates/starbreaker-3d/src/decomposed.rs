@@ -400,6 +400,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
         vertex: crate::gltf::VertexAccessors::default(),
         submesh_mat_indices: Vec::new(),
         submesh_idx_accessors: Vec::new(),
+        submesh_color_is_paint: Vec::new(),
     };
 
     let scene_nodes =
@@ -9905,6 +9906,7 @@ mod tests {
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
+            submesh_color_is_paint: Vec::new(),
         };
         builder.build_nmc_hierarchy(&dummy_packed, &root_nmc, &[], false);
         let target_idx = *builder
@@ -9993,6 +9995,7 @@ mod tests {
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
+            submesh_color_is_paint: Vec::new(),
         };
         let scene: Vec<_> = builder
             .build_nmc_hierarchy(&dummy_packed, &host, &[], false)
@@ -10046,6 +10049,7 @@ mod tests {
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
+            submesh_color_is_paint: Vec::new(),
         };
         let scene_nodes: Vec<json::Index<json::Node>> = builder
             .build_nmc_hierarchy(&dummy_packed, &root_nmc, &[], false)
