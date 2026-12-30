@@ -15,11 +15,13 @@ every window, then its result. A finished call leaves its JSON result in
 `PROP_RESULT` (empty on a fault) and a plain message in `PROP_STATUS`; a
 successful call then runs its `on_success` function (the panel's import into
 the scene), a failed or cancelled one its `on_failure`.
+`start_ship_again` runs `entity export-again` for a ship the same way (WOR-4575).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import traceback
 from dataclasses import dataclass
 from typing import Callable
@@ -28,10 +30,10 @@ import bpy
 from bpy.props import IntProperty, StringProperty
 
 from . import app_link, progress
-from .cli_command import InvalidRequest, ProgramNotFound, build_arguments, find_program
+from .cli_command import InvalidRequest, ProgramNotFound, build_arguments, find_program, ship_again_arguments
 from .cli_job import CliJob
 from .cli_server import ServedJob, close_server
-from .cli_result import BuildResult
+from .cli_result import BuildResult, parse_ship_result
 
 PROP_RUNNING = "starbreaker_character_job_running"
 PROP_STATUS = "starbreaker_character_job_status"
@@ -48,6 +50,7 @@ class _Call:
     label: str
     on_success: Callable[[BuildResult], str] | None = None
     on_failure: Callable[[BuildResult], None] | None = None
+    noun: str = "character"
 
 
 _calls: dict[str, _Call] = {}  # running calls by progress key
@@ -62,7 +65,8 @@ def _prefs():
 
 
 def _abspath(path: str) -> str:
-    return bpy.path.abspath(path) if path else ""
+    """The full path: the program runs in its own folder, not in the one of Blender."""
+    return os.path.abspath(bpy.path.abspath(path)) if path else ""
 
 
 def _redraw() -> None:
@@ -88,10 +92,21 @@ def job_running(key: str | None = None) -> bool:
     return key in _calls
 
 
+def is_current_export(cls: type[bpy.types.Operator], context: bpy.types.Context) -> bool:
+    """For the `poll` of a button that changes an item: False, with the reason, for a character of an old export."""
+    from ..runtime.old_export import refusal
+    from . import state
+
+    message = refusal(state.get(context.scene).package_root)
+    if message:
+        cls.poll_message_set(message)
+    return message is None
+
+
 def _end(key: str, call: _Call, result: BuildResult) -> None:
     if not result.ok and not result.cancelled:
         # The program's log, for the user who opens the system console.
-        print(f"StarBreaker character build failed: {result.message}\n{call.job.log}")
+        print(f"StarBreaker {call.label!r} failed: {result.message}\n{call.job.log}")
     message, level = result.message, "INFO" if result.ok else "WARNING" if result.cancelled else "ERROR"
     try:
         if result.ok and call.on_success is not None:
@@ -100,7 +115,7 @@ def _end(key: str, call: _Call, result: BuildResult) -> None:
             call.on_failure(result)
     except Exception as exc:  # noqa: BLE001 - shown as one plain line, logged in full
         traceback.print_exc()
-        message = f"The character was exported but could not be added to the scene: {exc}"
+        message = f"The {call.noun} was exported but could not be added to the scene: {exc}"
         _set_state(job_running(), message, "")
         progress.end(key, message, "ERROR")
         return
@@ -149,12 +164,7 @@ def start_build(
     `label` names the call in the progress line ("Changing the outfit").
     Calls under other keys keep running.
     """
-    if job_running(key):
-        return "A character export is running already."
-    prefs = _prefs()
-    try:
-        program = find_program(_abspath(getattr(prefs, "starbreaker_program", "")))
-        data_p4k = _abspath(getattr(prefs, "data_p4k", ""))
+    def job(program: str, data_p4k: str) -> CliJob:
         args = build_arguments(
             program,
             _abspath(export_root),
@@ -173,8 +183,38 @@ def start_build(
         # answers a call that needs no export (an outfit change, or a new
         # character whose package the root holds: WOR-2045) with no new process;
         # one that needs an export runs `character build`.
-        job = ServedJob.start(args, data_p4k)
-        _calls[key] = _Call(job, label, on_success, on_failure)
+        return ServedJob.start(args, data_p4k)
+
+    return _start(key, label, job, on_success, on_failure)
+
+
+def start_ship_again(
+    export_root: str,
+    scene: str,
+    *,
+    on_success: Callable[[BuildResult], str],
+    on_failure: Callable[[BuildResult], None],
+    label: str,
+    key: str,
+) -> str:
+    """Start `entity export-again` for the package of `scene`; as `start_build`."""
+    return _start(
+        key, label,
+        lambda program, data_p4k: CliJob.start(
+            ship_again_arguments(program, export_root, scene, data_p4k=data_p4k), parse_ship_result),
+        on_success, on_failure, noun="ship",
+    )
+
+
+def _start(key: str, label: str, job: Callable[[str, str], CliJob], on_success, on_failure, noun: str = "character") -> str:
+    """Start `job(program, Data.p4k)` with the paths of the preferences, and its line and timer."""
+    if job_running(key):
+        return f"A {noun} export is running already."
+    prefs = _prefs()
+    try:
+        program = find_program(getattr(prefs, "starbreaker_program", ""))
+        data_p4k = _abspath(getattr(prefs, "data_p4k", ""))
+        _calls[key] = _Call(job(program, data_p4k), label, on_success, on_failure, noun)
     except (ProgramNotFound, InvalidRequest) as exc:
         _set_state(job_running(), str(exc), "")
         return str(exc)
@@ -185,7 +225,8 @@ def start_build(
     _set_state(True, "Starting StarBreaker ...", "")
     progress.begin(key, label, STARBREAKER_OT_character_build_cancel.bl_idname, {"key": key})
     if not bpy.app.timers.is_registered(_tick):
-        bpy.app.timers.register(_tick, first_interval=POLL_SECONDS)
+        # Persistent: a call goes on when another file opens, and then its result must still be read.
+        bpy.app.timers.register(_tick, first_interval=POLL_SECONDS, persistent=True)
     return ""
 
 

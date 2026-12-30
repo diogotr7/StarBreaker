@@ -27,6 +27,7 @@ import bpy
 import numpy as np
 
 from ..runtime.constants import PROP_ENTITY_NAME, PROP_EXPORT_ROOT, PROP_SCENE_PATH
+from ..runtime.container_scope import own_objects
 from . import face_shape as fs
 from .picture import armature_of
 
@@ -82,7 +83,7 @@ def _coef(shape: fs.FaceShape, weights) -> np.ndarray:
 
 def mesh_objects(root: bpy.types.Object, mesh: fs.Mesh) -> list[bpy.types.Object]:
     """The objects of the package that draw `mesh` (its entity, its vertex count)."""
-    return [o for o in root.children_recursive
+    return [o for o in own_objects(root)
             if o.type == "MESH" and o.get(PROP_ENTITY_NAME) == mesh.entity and len(o.data.vertices) == mesh.vertices]
 
 

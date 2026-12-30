@@ -2,16 +2,14 @@
 //! really does not have ([`MissingCause::of`]).
 //!
 //! A material whose graph needs such data gets the sidecar field
-//! [`SIDECAR_FIELD`] (`{"cause": <id>, "reason": <refusal>}`) in place of a
-//! graph, and the add-on gives it the one shared group `SB_MissingData`
-//! with visibly synthetic values. The export report and the census count
-//! these materials apart from refusals. Every other refusal stays a
-//! refusal. The causes are registered in `docs/retirement/missing-data-register.md`;
-//! a cause is listed only after the material, its layers, the DataCore
-//! record and the engine default (shader cache, Data.p4k) have no value.
-//! [`runtime_loop`] names a loop over a value that the engine sets at run
-//! time. [`with_undefined_math`] names a failed proof whose math is undefined with
-//! the material's values ([`undefined_math`]).
+//! [`SIDECAR_FIELD`] (`{"cause": <id>, "reason": <refusal>}`) in place of a graph, and its material
+//! has the one shared group `SB_MissingData` with visibly synthetic values. The export report and
+//! the census count these materials apart from refusals. Every other refusal stays a refusal. The
+//! causes are registered in `docs/retirement/missing-data-register.md`; a cause is listed only
+//! after the material, its layers, the DataCore record and the engine default (shader cache,
+//! Data.p4k) have no value. [`runtime_loop`] names a loop over a value that the engine sets at run
+//! time. [`with_undefined_math`] names a failed proof whose math is undefined with the material's
+//! values ([`undefined_math`]).
 
 use std::collections::BTreeMap;
 
@@ -19,6 +17,11 @@ use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op, ScalarOp};
 
 /// The field of a submaterial record for a material with missing data.
 pub const SIDECAR_FIELD: &str = "missing_data";
+
+/// The field of a `shader_graph` record whose graph is right only for an
+/// object that no UI draws into. An object with a UI binding has missing
+/// data, with this record in place of the graph (WOR-2761).
+pub const UI_SIDECAR_FIELD: &str = "ui_image_missing_data";
 
 /// Why a material uses the shared missing-data graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,14 +46,16 @@ pub enum MissingCause {
     /// jitter: a new `cry_random` offset each period). No game data and no
     /// expression of the time gives it.
     RandomValue,
-    /// A family that must emit (a screen, `Table::needs_emission`) has no
+    /// A screen with an emissive image (see `Table::screen_emission`) has no
     /// emission with the values of the material: the engine sets the value
     /// that would light it at run time from the state of the entity (the
     /// glow of the instance), and the game data has none. Also the fourth
-    /// component of a view value (`g_RenderOffsetAndScale.w`), which the
-    /// engine sets for each frame and the graph has no input for, and a
+    /// component of a view value, which the engine sets for each frame and
+    /// the graph has no input for (a value that a whole picture fixes is a
+    /// `view_constants` rule of the table: `g_RenderOffsetAndScale`,
+    /// WOR-3875), and a
     /// texture that the engine binds from the scene at run time (the
-    /// planet's environment probe, `runtime_textures` of the table; a slot
+    /// picture behind a lens, `runtime_textures` of the table; a slot
     /// whose source is a virtual input, `$OceanNormalMap`), and a value of the
     /// world that the engine sets at run time (`runtime_values` of the
     /// table: the season of Vegetation, WOR-1130).
@@ -206,7 +211,11 @@ impl MissingCause {
         if runtime_texture {
             return Some(Self::RuntimeValue);
         }
-        let texture = reason.starts_with("texture without a file: ") || reason.contains("input without a value: size(");
+        // `values::layer_reason`: a layer word reads the average of a texture
+        // of the layer material that the game data does not have (WOR-2703).
+        let texture = reason.starts_with("texture without a file: ")
+            || reason.contains("input without a value: size(")
+            || reason.contains("(the layer texture ");
         if (texture && reason.ends_with(" is not in the game data)"))
             || reason.contains("engine texture that is not in the game data: ")
         {
@@ -232,9 +241,11 @@ impl MissingCause {
             return Some(Self::RandomValue);
         }
         // The vertex stage derives the value from mesh and view inputs for
-        // each vertex. That includes wind (WOR-1111): the vertex is bent with
-        // the time and the world's wind (`g_WindParams`, run-time state), so
-        // a live time input alone does not give it.
+        // each vertex. Not wind: the table keeps its parameters at rest
+        // (`still_uniforms`, WOR-4054). Not the water: its surface reads 0
+        // (`still_textures`, WOR-4424). Not a function of the view angle
+        // alone, as the alpha cut-off with `OpacityViewFalloff`: the graph
+        // computes it (`Component::Facing`, WOR-4065).
         if reason.starts_with("the vertex stage binds the pixel input ") && reason.ends_with("which has no binding") {
             return Some(Self::PerVertexValue);
         }

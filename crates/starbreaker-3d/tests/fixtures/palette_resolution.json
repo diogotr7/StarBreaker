@@ -1,0 +1,60 @@
+{
+  "about": "Which palette a request gets. Read by scene_palettes.rs. The answers were checked against the add-on's palette.py at the tag last-material-builder; a package with add_on_only is not read. A case is [request, paint, palette].",
+  "packages": {
+    "a ship with a palette": {
+      "equipped": "palette/hull_default",
+      "palettes": [
+        {"id": "palette/hull_default", "source_name": "hull_default"},
+        {"id": "palette/hull_bronze_black", "source_name": "hull_bronze_black"},
+        {"id": "palette/hull_bronze_black_brown", "source_name": "hull_bronze_black_brown"},
+        {"id": "palette/ninetails", "source_name": "ship_delta_ninetails"},
+        {"id": "palette/lamp_red_default", "source_name": "lamp_red_default", "role": "material_default"},
+        {"id": "palette/default", "source_name": "default", "role": "no_palette_default"}
+      ],
+      "cases": [
+        [null, "palette/hull_default", "palette/hull_default"],
+        ["", "palette/hull_default", "palette/hull_default"],
+        ["palette/hull_bronze_black", "palette/hull_default", "palette/hull_bronze_black"],
+        [null, "palette/hull_bronze_black", "palette/hull_bronze_black"],
+        ["paint/hull_bronze_black", "palette/hull_default", "palette/hull_bronze_black"],
+        ["paint/paint_hull_bronze_black", "palette/hull_default", "palette/hull_bronze_black"],
+        ["palette/hull_black", "palette/hull_default", "palette/hull_bronze_black"],
+        ["palette/hull_bronze_brown", "palette/hull_default", "palette/hull_bronze_black_brown"],
+        ["palette/Hull_Bronze_Black", "palette/hull_default", "palette/hull_bronze_black"],
+        ["palette/new_ship_delta_ninetails", "palette/hull_default", "palette/ninetails"],
+        ["palette/lamp_red_default", "palette/hull_default", "palette/lamp_red_default"],
+        ["palette/lamp_red", "palette/hull_default", "palette/hull_default"],
+        ["paint/lamp_red_default", "palette/hull_default", "palette/hull_default"],
+        ["palette/default", "palette/hull_default", "palette/default"],
+        ["palette/other_wing", "palette/hull_bronze_black", "palette/hull_bronze_black"],
+        ["palette/other_wing", "palette/another_wing", "palette/hull_default"],
+        ["palette/unknown", null, "palette/hull_default"]
+      ]
+    },
+    "a ship with no palette": {
+      "equipped": null,
+      "palettes": [
+        {"id": "palette/storm", "source_name": "storm"},
+        {"id": "palette/default", "source_name": "default", "role": "no_palette_default"}
+      ],
+      "cases": [
+        [null, null, "palette/default"],
+        ["paint/nova_ember", null, "palette/default"],
+        ["palette/storm", null, "palette/storm"]
+      ]
+    },
+    "an older export with no record for no palette": {
+      "add_on_only": "The exporter gives palette/default its role, and reads only its own palettes.json.",
+      "equipped": null,
+      "palettes": [
+        {"id": "palette/storm_red", "source_name": "storm_red"},
+        {"id": "palette/default", "source_name": "default"}
+      ],
+      "cases": [
+        [null, null, null],
+        ["palette/other_default", null, null],
+        ["palette/default", null, "palette/default"]
+      ]
+    }
+  }
+}

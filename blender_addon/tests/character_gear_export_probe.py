@@ -67,9 +67,9 @@ for key in "bc":
 bpy.ops.wm.open_mainfile(filepath=str(package("w2a")))
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import armour_scene, gear, gear_scene  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
+from starbreaker_addon.runtime import package_passes  # noqa: E402
 
-package_ops.refresh_materials_for_package_root = lambda context, root, target_objects=None: None
+package_passes.after_a_change_of_parts = lambda context, root, objects: None  # only the places are under test
 root = next(o for o in bpy.data.objects if o.get("starbreaker_package_root"))
 root["starbreaker_export_root"] = str(export_root)  # the load-post timer sets it; timers do not run in -b
 faults, compared = [], 0

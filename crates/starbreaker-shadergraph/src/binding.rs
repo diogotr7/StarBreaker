@@ -34,7 +34,7 @@
 mod engine_slots;
 mod values;
 
-pub use engine_slots::{SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
+pub use engine_slots::{NO_TEXTURE, SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
 
 use values::{Source, pack, source};
 
@@ -102,6 +102,40 @@ pub struct FieldRule {
     /// field that a mode of the layer turns off.
     #[serde(default)]
     pub zero_when: BTreeMap<String, f32>,
+    /// The tint of a diffuse colour of a layer, `layer.<attribute>.<index>`:
+    /// one more factor, which is 1 if the layer's `TintMode` is not 0 or 1
+    /// (WOR-2877; LIVE 5.0 `StarCitizen.exe`, `0x14066bd09` in the packer
+    /// `0x14066bc90`).
+    #[serde(default)]
+    pub diffuse_tint: Option<String>,
+    /// The tint that the engine puts on a specular colour of a layer.
+    #[serde(default)]
+    pub metal_tint: Option<MetalTint>,
+}
+
+/// The tint of a specular colour of a layer, on top of the factors of the
+/// field (WOR-2860; LIVE 5.0 `StarCitizen.exe`, `0x14066be24` in the packer
+/// `0x14066bc90`). The layer's `TintMode` must be 0 or 2 (1 tints the albedo
+/// only). With `ShadingModel` 4 the factor is the tint. With each other model
+/// it is the tint over its largest channel, and only for a metal: the largest
+/// channel of `specular` is above 0.25 and the tint is not black.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetalTint {
+    /// The specular colour that the metal test reads, before the average of
+    /// the spec map.
+    pub specular: String,
+    /// The tint colour of the layer.
+    pub tint: String,
+}
+
+impl FieldRule {
+    /// The names of all sources that the field can read.
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        let tint = self.metal_tint.iter().flat_map(|t| [&*t.specular, &*t.tint, values::TINT_MODE, values::SHADING_MODEL]);
+        let diffuse = self.diffuse_tint.iter().flat_map(|t| [&**t, values::TINT_MODE]);
+        self.factors.iter().chain(self.zero_when.keys()).map(String::as_str).chain(tint).chain(diffuse)
+    }
 }
 
 /// One bit field of a palette word.
@@ -258,7 +292,7 @@ pub struct InstanceField {
     pub component: Option<u8>,
     pub shift: u32,
     pub width: u32,
-    /// False: the add-on controls this value, so it stays an input at 0.
+    /// False: the material controls this value, so it stays an input at 0.
     #[serde(default = "yes")]
     pub fold: bool,
 }
@@ -427,6 +461,21 @@ pub struct DefaultLayer {
     pub engine: String,
 }
 
+/// What the engine draws for a layer that the material has and whose file is
+/// not in the archive: the layer keeps its own attributes over the engine's
+/// default block. Not the [`DefaultLayer`]: that layer is not there at all.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissingLayerFile {
+    /// The `material.` and `param.` sources of the default block.
+    pub sources: BTreeMap<String, Vec<f32>>,
+    /// Each name of `layer_textures` to the engine's default texture of the
+    /// slot, from the root of the game data.
+    pub textures: BTreeMap<String, String>,
+    /// Where the engine gives these values. The note starts with "engine".
+    pub engine: String,
+}
+
 /// One channel of a texture, at a value, for a missing layer.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -454,7 +503,7 @@ pub struct ViewField {
     pub width: u32,
     /// The name of the float `view` input ([`crate::bind::NAMED_VIEW_INPUTS`]).
     pub input: String,
-    /// What the field is in the engine, and why the add-on gives it.
+    /// What the field is in the engine, and why the material gives it.
     pub why: String,
 }
 
@@ -465,7 +514,7 @@ pub struct ViewField {
 pub struct ViewInput {
     /// The name of the float `view` input ([`crate::bind::NAMED_VIEW_INPUTS`]).
     pub input: String,
-    /// What the value is in the engine, and why the add-on gives it.
+    /// What the value is in the engine, and why the material gives it.
     pub why: String,
 }
 
@@ -477,7 +526,8 @@ pub struct ViewInput {
 pub struct Absent {
     pub channels: [f32; 4],
     /// Why this value. It starts with the word "assumed" and names the place
-    /// in the hand-made shader of the add-on that does the same thing.
+    /// in the hand-made shader that does the same thing. A path of `blender_addon/` in it is that
+    /// of the tag `last-material-builder`.
     pub assumed: String,
 }
 
@@ -679,6 +729,9 @@ pub struct Table {
     /// The words of a missing layer whose rule copies nothing.
     #[serde(default)]
     pub default_layer: Option<DefaultLayer>,
+    /// What a layer has whose file is not in the archive.
+    #[serde(default)]
+    pub missing_layer_file: Option<MissingLayerFile>,
     /// Texture name to the slot of the material.
     #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
@@ -686,7 +739,7 @@ pub struct Table {
     #[serde(default)]
     pub engine_textures: BTreeMap<String, String>,
     /// Texture name to why it has no file: the engine binds it at run time
-    /// from the state of the scene (the planet's environment probe). A graph
+    /// from the state of the scene (the picture behind a lens). A graph
     /// that reads one gets the shared missing-data graph (cause
     /// `runtime_value`).
     #[serde(default)]
@@ -721,22 +774,46 @@ pub struct Table {
     /// Names of the samplers that do not repeat the image.
     #[serde(default)]
     pub clamp_samplers: Vec<String>,
+    /// Names of the samplers that give one texel, with no filter.
+    #[serde(default)]
+    pub point_samplers: Vec<String>,
     /// Texture name to why its texel fetch is the `view` input
     /// `view_dither`: a texture of noise that the game gives for each pixel
     /// and frame ([`crate::reads::plain_reads`]). The note starts with
     /// "assumed".
     #[serde(default)]
     pub dither_textures: BTreeMap<String, String>,
+    /// Prefix of material leaves that only bend the mesh in the vertex stage
+    /// (wind), to why the vertex stage has them at the probe's rest value: the
+    /// export writes the mesh unbent, so the inputs of the pixel shader are
+    /// those of the unbent mesh ([`TableBinding::vertex_value`]). The note
+    /// starts with "assumed".
+    #[serde(default)]
+    pub still_uniforms: BTreeMap<String, String>,
+    /// Name of a texture that only moves the mesh in the vertex stage (the
+    /// water surface), to why it reads 0 there: the export writes the mesh at
+    /// rest ([`crate::vertex::Probed::at_rest`]). The note starts with
+    /// "assumed".
+    #[serde(default)]
+    pub still_textures: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
-    /// Why the surface of the family must emit (a screen: the add-on's
-    /// hand-made shader always shows the screen image). A material of a
-    /// G-buffer family whose emission is 0 with its own values then has no
-    /// graph: the export gives it the shared missing-data graph (cause
-    /// `runtime_value`).
+    /// The image branch that supplies screen emission and the diagnostic
+    /// for a representative powered draw with unavailable glow.
     #[serde(default)]
-    pub needs_emission: Option<String>,
+    pub screen_emission: Option<ScreenEmission>,
+}
+
+/// How a screen pass obtains its emissive image.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ScreenEmission {
+    /// Texture name in `material_textures`.
+    pub texture: String,
+    /// Generation flag that enables this image branch in the shader.
+    pub generation_flag: String,
+    /// Missing runtime glow diagnostic.
+    pub missing_glow: String,
 }
 
 impl Table {
@@ -779,6 +856,12 @@ impl Table {
                 if let Some(bad) = f.factors.iter().find(|n| average(n) == Some(false)) {
                     return Err(format!("{word}: the factor {bad} of {} is texture_average.TexSlot<N> in a layer word", f.name));
                 }
+                if f.metal_tint.is_some() && !(layer_word && f.component.is_some_and(|c| c < 3)) {
+                    return Err(format!("{word}: the metal_tint of {} is for a colour component 0 to 2 of a layer word", f.name));
+                }
+                if f.diffuse_tint.as_ref().is_some_and(|t| !(layer_word && t.starts_with("layer."))) {
+                    return Err(format!("{word}: the diffuse_tint of {} is a layer.<attribute> in a layer word", f.name));
+                }
                 if f.encode == Encode::Half && f.width != 16 {
                     return Err(format!("{word}: a half float field has 16 bits"));
                 }
@@ -800,8 +883,10 @@ impl Table {
                 }
             }
         }
-        if table.needs_emission.is_some() && table.gbuffer_entry.is_none() {
-            return Err(format!("{}: only a G-buffer pass has an emission target that must emit", table.family));
+        if let Some(rule) = &table.screen_emission
+            && (table.gbuffer_entry.is_none() || !table.material_textures.contains_key(&rule.texture))
+        {
+            return Err(format!("{}: screen emission requires a G-buffer pass and a material texture", table.family));
         }
         if let Some(pass) = &table.transparent {
             if table.gbuffer_entry.is_none() || !pass.material_state || pass.flag.is_some() {
@@ -877,6 +962,15 @@ impl Table {
                 return Err("default_layer: finite sources with a note that starts with \"engine\"".to_owned());
             }
         }
+        if let Some(rule) = &table.missing_layer_file {
+            let own = |name: &String| name.starts_with("material.") || name.starts_with("param.");
+            if !rule.engine.starts_with("engine")
+                || !rule.sources.iter().all(|(name, v)| own(name) && v.iter().all(|v| v.is_finite()))
+                || !rule.textures.keys().eq(table.layer_textures.keys())
+            {
+                return Err("missing_layer_file: finite material and param sources, a texture for each of layer_textures, and a note that starts with \"engine\"".to_owned());
+            }
+        }
         for (image, rule) in &table.view_textures {
             if !rule.assumed.starts_with("assumed") || rule.channels.iter().any(|c| !c.is_finite()) {
                 return Err(format!("{image}: a view texture is four finite numbers with a note that starts with \"assumed\""));
@@ -941,6 +1035,16 @@ impl Table {
         for (texture, note) in &table.dither_textures {
             if !note.starts_with("assumed") {
                 return Err(format!("{texture}: the note of a dither texture starts with \"assumed\""));
+            }
+        }
+        for (prefix, note) in &table.still_uniforms {
+            if !note.starts_with("assumed") || !prefix.starts_with(table.material_block.as_str()) || *prefix == table.material_block {
+                return Err(format!("{prefix}: a still uniform is a named part of the material block with a note that starts with \"assumed\""));
+            }
+        }
+        for (texture, note) in &table.still_textures {
+            if !note.starts_with("assumed") {
+                return Err(format!("{texture}: the note of a still texture starts with \"assumed\""));
             }
         }
         for (member, name) in &table.vertex_instance {
@@ -1084,6 +1188,7 @@ impl Table {
             Component::Constant(v) => Some(MeshSource::Constant(*v)),
             Component::UvAffine(coefficients) => Some(MeshSource::UvAffine(*coefficients)),
             Component::UvAffineCells(a) => Some(MeshSource::UvAffineCells(a.clone())),
+            Component::Facing(expr) => Some(MeshSource::Facing(expr.clone())),
             Component::ViewDistance => Some(MeshSource::ViewDistance),
             Component::ViewDepth => Some(MeshSource::ViewDepth),
             Component::ViewTangent(axis) => Some(MeshSource::ViewTangent(*axis)),
@@ -1193,29 +1298,33 @@ pub enum MeshSource {
     /// The vertex shader makes it from data of the instance. The name is a
     /// key of [`Table::instance_floats`] and the name of the input.
     Instance(String),
-    /// The distance from the camera to the point. The add-on gives it: the
-    /// `view` input `view_distance` of the graph.
+    /// The distance from the camera to the point. The material gives it: the `view` input
+    /// `view_distance` of the graph.
     ViewDistance,
     /// The depth of the point along the camera axis: the clip-space `w`
-    /// ([`Component::ViewDepth`]). The add-on gives it: the `view` input
-    /// `view_depth` of the graph.
+    /// ([`Component::ViewDepth`]). The material gives it: the `view` input `view_depth` of the
+    /// graph.
     ViewDepth,
     /// One axis of the vector from the point to the camera in the tangent
-    /// frame ([`Component::ViewTangent`]). The add-on gives it: the `view`
-    /// input `view_tangent` of the graph.
+    /// frame ([`Component::ViewTangent`]). The material gives it: the `view` input `view_tangent`
+    /// of the graph.
     ViewTangent(u8),
     /// One axis of the position of the point on the screen
-    /// ([`Component::Screen`]). The add-on gives it: the `view` input
-    /// `screen_position` of the graph.
+    /// ([`Component::Screen`]). The material gives it: the `view` input `screen_position` of the
+    /// graph.
     Screen(u8),
     /// One axis of the camera's right direction in the world, length 1
-    /// (a uniform of the view, [`Table::uniform_sources`]). The add-on gives
-    /// it: the `view` input `camera_right` of the graph.
+    /// (a uniform of the view, [`Table::uniform_sources`]). The material gives it: the `view` input
+    /// `camera_right` of the graph.
     CameraRight(u8),
     /// Affine UV coefficients whose texture matrix cells the material moves
     /// with time ([`crate::vertex::AffineCells`]): the variant writes each
     /// cell as its [`MaterialValues::moving`] expression of the `time` input.
     UvAffineCells(crate::vertex::AffineCells),
+    /// A function of the view angle ([`Component::Facing`]): the variant
+    /// computes it from the `view` inputs `view_tangent` and `view_distance`.
+    /// Its JSON form is for a survey to print; a table cannot name one.
+    Facing(crate::vertex::FacingExpr),
     /// The vertex shader writes `factor` times the product of these uniform
     /// leaves of the vertex shader ([`Component::Uniforms`]). It is one
     /// number for each material: the binding gives each leaf the value that
@@ -1240,6 +1349,7 @@ impl MeshSource {
             MeshSource::Screen(axis) => json!({"screen": axis}),
             MeshSource::CameraRight(axis) => json!({"camera_right": axis}),
             MeshSource::UvAffineCells(a) => json!({"uv_affine": a.base, "cells": a.cells}),
+            MeshSource::Facing(expr) => json!({"facing": format!("{expr:?}")}),
             MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
         }
     }
@@ -1396,8 +1506,7 @@ enum Leaf<'a> {
     Other,
 }
 
-/// The graph input of a palette field. It is never folded: the add-on
-/// connects it.
+/// The graph input of a palette field. It is never folded: the material connects it.
 fn palette_live(entry: u32, f: &PaletteField) -> Live {
     let part = match f.part {
         PalettePart::Diffuse => "Diffuse",
@@ -1572,6 +1681,14 @@ impl<'a> TableBinding<'a> {
         self.table.instance_floats.get(key).copied()
     }
 
+    /// The value of a uniform in the vertex stage: [`Binding::value`], but
+    /// nothing (the probe's value) for a leaf that bends a mesh which the
+    /// export writes unbent (`still_uniforms`).
+    pub fn vertex_value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        let still = self.table.still_uniforms.keys().any(|prefix| leaf.starts_with(prefix.as_str()));
+        if still { None } else { self.value(kind, leaf) }
+    }
+
     /// The pixel inputs whose binding does not hold for this material, each
     /// with the reason (WOR-975). `assumed`: for each pixel input scalar, the
     /// uniforms whose probe value its name assumes ([`crate::vertex::assumed`]).
@@ -1589,7 +1706,7 @@ impl<'a> TableBinding<'a> {
                 Kind::I | Kind::B => (bits as i32).to_string(),
             };
             let failure = assumptions.iter().find_map(|a| {
-                let material = match self.value(a.kind, &a.leaf) {
+                let material = match self.vertex_value(a.kind, &a.leaf) {
                     Some(bits) if a.kind == Kind::F && f32::from_bits(bits) == f32::from_bits(a.bits) => return None,
                     Some(bits) if a.kind != Kind::F && bits == a.bits => return None,
                     Some(bits) => show(a.kind, bits),
@@ -1648,6 +1765,13 @@ impl Binding for TableBinding<'_> {
         }
     }
 
+    fn facing(&self, leaf: &str) -> Option<crate::vertex::FacingExpr> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Facing(expr)) => Some(expr.clone()),
+            _ => None,
+        }
+    }
+
     fn moving(&self, leaf: &str) -> Option<crate::time::TimeExpr> {
         let rule = self.table.material_attributes.get(leaf)?;
         self.material.moving.get(&rule.attribute).cloned()
@@ -1687,7 +1811,7 @@ impl Binding for TableBinding<'_> {
             ) => true,
             Some(_) => false,
             None => {
-                leaf == crate::time::TIME
+                [crate::time::TIME, crate::bind::VIEW_DISTANCE, crate::bind::VIEW_NORMAL].contains(&leaf)
                     || self.table.view_fields.values().flatten().any(|f| f.input == leaf)
                     || self.table.view_inputs.values().any(|rule| rule.input == leaf)
                     || leaf.starts_with(self.table.stage_input_prefix.as_str())
@@ -1891,11 +2015,10 @@ impl Binding for TableBinding<'_> {
 
     /// With [`Table::mesh_steps`]: the derivative of the position or of a
     /// UV set is the mesh step of it (exact up to the handedness of the
-    /// screen, which the add-on sets). Else, with
-    /// [`Table::screen_derivative`]: the screen x axis follows the tangent of
-    /// the surface, the y axis the bitangent: the derivatives of the
-    /// position are the tangent frame (one axis for each texture
-    /// coordinate), so they are not parallel.
+    /// screen, which the material sets). Else, with [`Table::screen_derivative`]: the screen x axis
+    /// follows the tangent of the surface, the y axis the bitangent: the derivatives of the
+    /// position are the tangent frame (one axis for each texture coordinate), so they are not
+    /// parallel.
     fn derivative_input(&self, which: Deriv, leaf: &str) -> Option<String> {
         let &MeshSource::Attribute { attribute, component } = self.material.mesh.get(leaf)? else {
             return None;

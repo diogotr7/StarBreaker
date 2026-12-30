@@ -1,5 +1,8 @@
+//! File-backed P4K access with indexed lookup, pooled reads, and host record bounds.
+
 use hashbrown::HashTable;
 use parking_lot::Mutex;
+use std::cmp::Ordering;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +21,8 @@ use crate::error::P4kError;
 /// pop/push around each read; the read itself runs without the lock.
 pub struct MappedP4k {
     path: PathBuf,
+    source: File,
+    host_data_end: Option<u64>,
     file_pool: Mutex<Vec<File>>,
     entries: Vec<P4kEntry>,
     path_index: HashTable<u32>,
@@ -40,12 +45,14 @@ impl MappedP4k {
         let path_buf = path.as_ref().to_path_buf();
         let mut file = File::open(&path_buf)?;
 
-        let (entries, path_index, sorted_index, lowercase_names, sorted_lower_index) =
-            parse_central_directory_from_file(&mut file, progress)?;
+        let (index, host_data_end) = parse_central_directory_from_file(&mut file, progress)?;
+        let (entries, path_index, sorted_index, lowercase_names, sorted_lower_index) = index;
 
         Ok(MappedP4k {
+            file_pool: Mutex::new(vec![file.try_clone()?]),
+            source: file,
+            host_data_end,
             path: path_buf,
-            file_pool: Mutex::new(vec![file]),
             entries,
             path_index,
             sorted_index,
@@ -57,6 +64,46 @@ impl MappedP4k {
     /// Get the filesystem path to the underlying P4k file.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Open a stored ZIP on a handle to the same file that supplied this index.
+    pub fn open_embedded_zip(&self, entry: &P4kEntry) -> Result<crate::EmbeddedZip, P4kError> {
+        let limit = self.host_record_end(entry)?;
+        crate::EmbeddedZip::from_stored_entry(self.source.try_clone()?, entry, limit)
+    }
+
+    /// Decode a compressed or encrypted ZIP member into memory and open it.
+    ///
+    /// Applies both byte limits before allocating. The decoded ZIP then gets
+    /// the same directory and record checks as [`Self::open_embedded_zip`].
+    pub fn decode_embedded_zip(
+        &self,
+        entry: &P4kEntry,
+        compressed_limit: usize,
+        output_limit: usize,
+    ) -> Result<crate::EmbeddedZip, P4kError> {
+        crate::EmbeddedZip::from_bytes(self.read_bounded(entry, compressed_limit, output_limit)?)
+    }
+
+    fn host_record_end(&self, entry: &P4kEntry) -> Result<u64, P4kError> {
+        let mut limit = self.host_data_end.ok_or(P4kError::ArchiveBounds(
+            "bounded reads require a complete host directory",
+        ))?;
+        let mut matched = false;
+        for indexed in &self.entries {
+            match indexed.offset.cmp(&entry.offset) {
+                Ordering::Greater => limit = limit.min(indexed.offset),
+                Ordering::Equal if indexed == entry => matched = true,
+                Ordering::Equal if indexed.compressed_size != 0 || indexed.has_local_header => {
+                    return Err(P4kError::ArchiveBounds("ambiguous host member offset"));
+                }
+                _ => {}
+            }
+        }
+        if !matched {
+            return Err(P4kError::ArchiveBounds("member is absent from host index"));
+        }
+        Ok(limit.min(self.source.metadata()?.len()))
     }
 
     /// Read and decompress an entry's data.
@@ -123,16 +170,32 @@ impl MappedP4k {
     ///
     /// Allocates nothing per call.
     pub fn entry_case_insensitive(&self, path: &str) -> Option<&P4kEntry> {
+        let idx = self.matching_entry_indices(path).next()?;
+        Some(&self.entries[idx])
+    }
+
+    /// Return the first entry in archive order that matches any path,
+    /// ignoring ASCII case. Candidate order does not affect the result.
+    pub fn first_entry_case_insensitive<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&P4kEntry> {
+        let idx = paths
+            .into_iter()
+            .flat_map(|path| self.matching_entry_indices(path))
+            .min()?;
+        Some(&self.entries[idx])
+    }
+
+    fn matching_entry_indices<'a>(&'a self, path: &'a str) -> impl Iterator<Item = usize> + 'a {
         use std::cmp::Ordering;
         let pos = self.sorted_lower_index.partition_point(|&i| {
             cmp_lower_against(&self.lowercase_names[i as usize], path) == Ordering::Less
         });
-        let idx = *self.sorted_lower_index.get(pos)? as usize;
-        if self.lowercase_names[idx].eq_ignore_ascii_case(path) {
-            Some(&self.entries[idx])
-        } else {
-            None
-        }
+        self.sorted_lower_index[pos..]
+            .iter()
+            .map(|&idx| idx as usize)
+            .take_while(move |&idx| self.lowercase_names[idx].eq_ignore_ascii_case(path))
     }
 
     /// Look up and read a file by path (case-insensitive). Returns the decompressed data.
@@ -141,6 +204,33 @@ impl MappedP4k {
             .entry_case_insensitive(path)
             .ok_or_else(|| P4kError::EntryNotFound(path.to_string()))?;
         self.read(entry)
+    }
+
+    /// Look up a file by path and read it with compressed and decoded byte limits.
+    ///
+    /// Checks the declared sizes before allocating and requires the decoder to
+    /// produce exactly the declared output. Supports ZIP and v2 host indexes.
+    pub fn read_file_bounded(
+        &self,
+        path: &str,
+        compressed_limit: usize,
+        output_limit: usize,
+    ) -> Result<Vec<u8>, P4kError> {
+        let entry = self
+            .entry_case_insensitive(path)
+            .ok_or_else(|| P4kError::EntryNotFound(path.to_string()))?;
+        self.read_bounded(entry, compressed_limit, output_limit)
+    }
+
+    fn read_bounded(
+        &self,
+        entry: &P4kEntry,
+        compressed_limit: usize,
+        output_limit: usize,
+    ) -> Result<Vec<u8>, P4kError> {
+        let end = self.host_record_end(entry)?;
+        let offset = crate::embedded::payload_offset(&self.source, entry, end, false)?;
+        crate::bounded::read_payload(&self.source, entry, offset, compressed_limit, output_limit)
     }
 
     /// List immediate children (files and subdirectories) under a directory path.

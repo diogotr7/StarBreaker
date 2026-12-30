@@ -4,7 +4,7 @@
 //! loadout, exports the root entity and landing gear, flattens child attachments,
 //! discovers interiors, preloads meshes and textures, then calls the GLB writer
 //! (or decomposed writer) with all assembled inputs. Also contains
-//! `assemble_glb_with_loadout` (thin wrapper) and `path_is_shield_related`.
+//! `assemble_glb_with_loadout` (thin wrapper).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -65,7 +65,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     tree: &starbreaker_datacore::loadout::LoadoutTree,
     opts: &ExportOptions,
     progress: Option<&Progress>,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
     existing_interior_assets: Option<&crate::decomposed::ExistingInteriorAssetMap>,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<ExportResult, Error> {
@@ -94,12 +94,24 @@ pub fn assemble_glb_with_loadout_with_progress(
     };
 
     log::info!("[mem-pipeline] resolving loadout meshes...");
-    let resolved = resolve_loadout_meshes(db, p4k, record, tree, &payload_opts)?;
+    let mut resolved = resolve_loadout_meshes(db, p4k, record, tree, &payload_opts)?;
+    let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
+    // Animation discovery uses only the ship's own interiors, before child interiors merge in.
+    let root_interiors = (opts.include_animations && !opts.format.is_stl())
+        .then(|| load_interiors(db, p4k, record, opts, &mut light_resolver));
     let animation_sources = if opts.include_animations {
         super::animation_sources::discover_animation_sources(
-            db, p4k, record, resolved.geometry_path.as_deref(), &resolved.children, opts,
+            db,
+            p4k,
+            record,
+            resolved.geometry_path.as_deref(),
+            &resolved.children,
+            opts,
+            root_interiors.as_ref(),
         )
-    } else { Vec::new() };
+    } else {
+        Vec::new()
+    };
     log::info!(
         "[mem-pipeline] resolved: {} children",
         resolved.children.len()
@@ -123,10 +135,19 @@ pub fn assemble_glb_with_loadout_with_progress(
         mut root_palette,
         geometry_path,
         material_path,
-        root_bones,
+        mut root_bones,
         root_skeleton_source_path,
     ) = export_entity_payload(db, p4k, record, &payload_opts)?;
-    let root_nmc = select_root_nmc(resolved.nmc, exported_root_nmc);
+    let mut root_nmc = select_root_nmc(resolved.nmc, exported_root_nmc);
+    if let Some(nmc) = root_nmc.as_mut() {
+        super::port_nodes::add_missing_port_nodes(p4k, &geometry_path, &resolved.children, &root_bones, nmc);
+        super::hull_parts::add_missing_hull_parts(p4k, &geometry_path, root_mtl.as_ref(), &mut root_mesh, nmc);
+    }
+    if let Some(skeleton) = root_skeleton_source_path.as_deref() {
+        super::deploy_pose::deploy_gun_ports(
+            db, p4k, record, skeleton, &tree.root.children, root_nmc.as_mut(), &mut root_bones,
+        );
+    }
     log::info!(
         "[timing] export_entity_payload: {:.2}s",
         phase_start.elapsed().as_secs_f32()
@@ -142,18 +163,32 @@ pub fn assemble_glb_with_loadout_with_progress(
         root_mesh.positions.len()
     );
 
-    // Check for equipped paint item and resolve its SubGeometry palette/material override.
+    // Paint the ship and its parts in the equipped paint.
     let phase_start = Instant::now();
-    let (mut root_palette, mut root_mtl) =
-        resolve_paint_override(db, p4k, record, &tree.root, root_palette, root_mtl);
-    // The paint's material set serves the mesh's slots the engine's way too.
+    let unpainted = super::ship_paints::without_paint(&resolved.children);
+    let painter = super::ship_paints::ShipPainter::new(db, p4k, record, &geometry_path, root_palette, root_mtl);
+    let equipped = super::ship_paints::equipped_paint_tag(db, &tree.root.children);
+    let hull = painter.wear(
+        equipped.as_ref().map(|(item, tag)| (tag.as_str(), item.as_str())),
+        &mut resolved.children,
+    )?;
+    if let (Some((item, tag)), None) = (&equipped, &hull.entry) {
+        log::warn!("  paint '{item}': tag '{tag}' not found in SubGeometry or materialVariants");
+    }
+    let hull_file_is_paint = hull.entry.as_ref().is_some_and(|entry| entry.material_path.is_some());
+    let (mut root_palette, mut root_mtl) = (hull.palette, hull.materials);
+    if let (Some(mtl), Some(entry)) = (root_mtl.as_mut(), hull.entry) {
+        mtl.paint_override = Some(entry);
+    }
+    // The equipped paint covers the mesh's slots as each paint of the list does. The mesh
+    // keeps its slots: another paint on this scene needs them (WOR-4309).
     if let Some(mtl) = root_mtl.as_mut() {
-        crate::material_slots::resolve_material_slots(&mut root_mesh, mtl, || {
+        crate::material_slots::cover_slots(mtl, &root_mesh, painter.materials.as_ref(), || {
             crate::material_slots::load_default_material(p4k)
         })?;
     }
     log::info!(
-        "[timing] resolve_paint_override: {:.2}s",
+        "[timing] equipped paint: {:.2}s",
         phase_start.elapsed().as_secs_f32()
     );
 
@@ -170,18 +205,34 @@ pub fn assemble_glb_with_loadout_with_progress(
         material_mode: child_material_mode,
         ..payload_opts.clone()
     };
-    let gear_parts = query_landing_gear(db, record);
+    let mut landing = crate::landing::query_landing(db, record);
+    let mut gear_parts = Vec::new();
+    if let Some(landing) = landing.as_mut() {
+        landing["hull_skeleton_path"] = serde_json::json!(root_skeleton_source_path);
+        if let Some(gears) = landing["gears"].as_array_mut() {
+            for (index, gear) in gears.iter_mut().enumerate() {
+                let Some(path) = gear["authored_geometry_path"].as_str() else { continue };
+                if is_hull_gear(p4k, path) {
+                    gear["attachment_kind"] = serde_json::json!("hull");
+                } else if let Some(bone) = gear["bone"].as_str() {
+                    gear_parts.push((index, path.to_owned(), bone.to_owned()));
+                }
+            }
+        }
+    }
     let mut child_payloads: Vec<EntityPayload> = Vec::new();
+    let mut gears = 0;
+    let mut part_payloads = HashMap::new();
     report_progress(progress, FLATTEN_STAGE_START, "Flattening attachments")?;
     let phase_start = Instant::now();
     if opts.include_attachments {
         let mut gear_cache: HashMap<String, LandingGearAsset> = HashMap::new();
-        for (gear_path, bone_name) in &gear_parts {
+        for (gear_index, gear_path, bone_name) in &gear_parts {
             let asset = if let Some(cached) = gear_cache.get(gear_path.as_str()) {
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
             } else {
-                match export_entity_from_paths(p4k, gear_path, "", &child_opts) {
+                match export_entity_from_paths(p4k, gear_path, "", &Default::default(), &child_opts) {
                     Ok((
                         gear_mesh,
                         gear_mtl,
@@ -247,6 +298,9 @@ pub fn assemble_glb_with_loadout_with_progress(
                         .to_string(),
                     entity_category: None,
                     attach_def_type: None,
+                    thruster_anim_driver: None,
+                    landing_gear_index: Some(*gear_index),
+                    docking_collar_port: None,
                     parent_node_name: bone_name.clone(),
                     parent_entity_name: resolved.entity_name.clone(),
                     no_rotation: false,
@@ -265,7 +319,8 @@ pub fn assemble_glb_with_loadout_with_progress(
             gear_parts.len(),
             gear_cache.len(),
         );
-        flatten_resolved_tree(
+        gears = child_payloads.len();
+        part_payloads = flatten_resolved_tree(
             &resolved.children,
             &resolved.entity_name,
             None,
@@ -309,13 +364,13 @@ pub fn assemble_glb_with_loadout_with_progress(
 
     // Interior discovery (no mesh loading — JIT during GLB packing).
     let phase_start = Instant::now();
-    let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
-    let mut loaded_interiors = if opts.include_interior && !opts.format.is_stl() {
-        load_interiors(db, p4k, record, opts, &mut light_resolver)
+    let mut loaded_interiors = if !opts.format.is_stl() {
+        root_interiors
+            .unwrap_or_else(|| load_interiors(db, p4k, record, opts, &mut light_resolver))
     } else {
         LoadedInteriors::default()
     };
-    if opts.include_interior && !opts.format.is_stl() {
+    if !opts.format.is_stl() {
         let root_container_names: std::collections::HashSet<String> = loaded_interiors
             .containers
             .iter()
@@ -389,13 +444,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             "Packing GLB"
         },
     )?;
-    let preloaded_interior_mesh_indices: std::collections::HashMap<String, usize> =
-        loaded_interiors
-            .unique_cgfs
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| (entry.cgf_path.clone(), index))
-            .collect();
+    let preloaded_interior_mesh_indices = preloaded_mesh_indices(&loaded_interiors.unique_cgfs);
 
     // Texture loading callback: root/child entities fall back to the normal JIT
     // path, while bundled interior meshes can consume preloaded texture sets.
@@ -448,7 +497,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         Option<mtl::MtlFile>,
         Option<crate::nmc::NodeMeshCombo>,
     )> {
-        if let Some(&index) = preloaded_interior_mesh_indices.get(&entry.cgf_path) {
+        if let Some(&index) = preloaded_interior_mesh_indices.get(&preloaded_mesh_key(entry)) {
             if let Some(asset) = preloaded_interior_meshes
                 .get_mut(index)
                 .and_then(Option::take)
@@ -466,8 +515,18 @@ pub fn assemble_glb_with_loadout_with_progress(
         for palette in &mut available_palettes {
             populate_palette_display_name(palette, &paint_display_names);
         }
-        let paint_variants =
-            enumerate_paint_variants_for_entity(db, p4k, record, &paint_display_names);
+        let phase_start = Instant::now();
+        let scene = super::ship_paints::PaintedScene {
+            parts: &resolved.children,
+            unpainted: &unpainted,
+            payloads: part_payloads,
+            gears,
+            equipped: equipped.as_ref().map(|(_, tag)| tag.as_str()),
+            hull_file_is_paint,
+        };
+        let mut paint_variants = painter.paint_list(&scene, &child_opts, &paint_display_names)?;
+        super::ship_paints::cover_mesh_slots(&mut paint_variants, &root_mesh, painter.materials.as_ref(), &child_payloads, p4k)?;
+        log::info!("[timing] paint list: {:.2}s", phase_start.elapsed().as_secs_f32());
         let decomposed_progress =
             progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
 
@@ -477,6 +536,14 @@ pub fn assemble_glb_with_loadout_with_progress(
         } else {
             None
         };
+        if let Some(gears) = landing.as_mut().and_then(|value| value["gears"].as_array_mut()) {
+            for child in &child_payloads {
+                if let Some(index) = child.landing_gear_index {
+                    gears[index]["geometry_path"] = serde_json::json!(child.geometry_path);
+                    gears[index]["skeleton_path"] = serde_json::json!(child.skeleton_source_path);
+                }
+            }
+        }
         let decomposed_input = crate::decomposed::DecomposedInput {
             entity_name: resolved.entity_name.clone(),
             geometry_path: geometry_path.clone(),
@@ -501,7 +568,9 @@ pub fn assemble_glb_with_loadout_with_progress(
             paint_variants,
             animations: Vec::new(),
             physics_grid,
-            landing: crate::landing::query_landing(db, record),
+            landing,
+            vehicle_length: crate::pipeline::vehicle::query_vehicle_length(db, record),
+            character: None,
         };
 
         let phase_start = Instant::now();
@@ -595,12 +664,18 @@ pub fn assemble_glb_with_loadout_with_progress(
     })
 }
 
-///
-/// When `override_attachment` is Some, the first level of children uses that
-/// attachment name instead of their own (reparenting through a no-geometry parent).
-pub(crate) fn path_is_shield_related(path: Option<&str>) -> bool {
-    path.is_some_and(|value| value.to_ascii_lowercase().contains("/shields/"))
-        || path.is_some_and(|value| value.to_ascii_lowercase().contains("\\shields\\"))
+/// A preloaded mesh carries its material, so its key names both: one geometry can
+/// have an entry per material.
+fn preloaded_mesh_key(entry: &InteriorCgfEntry) -> String {
+    crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref())
+}
+
+fn preloaded_mesh_indices(entries: &[InteriorCgfEntry]) -> HashMap<String, usize> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (preloaded_mesh_key(entry), index))
+        .collect()
 }
 
 fn select_root_nmc(
@@ -675,6 +750,20 @@ mod tests {
             .expect("expected an NMC");
 
         assert_eq!(selected.nodes[0].name, "exported_root");
+    }
+
+    #[test]
+    fn preloaded_meshes_of_one_geometry_stay_apart_by_material() {
+        let entries = [None, Some("idris"), Some("javelin")].map(|material| InteriorCgfEntry {
+            animation_controller: None,
+            cgf_path: "objects/test/wall.cgf".to_string(),
+            material_path: material.map(Into::into),
+            name: "wall".to_string(),
+        });
+        let indices = preloaded_mesh_indices(&entries);
+        for (index, entry) in entries.iter().enumerate() {
+            assert_eq!(indices.get(&preloaded_mesh_key(entry)), Some(&index));
+        }
     }
 
     fn nmc(root_name: &str) -> NodeMeshCombo {

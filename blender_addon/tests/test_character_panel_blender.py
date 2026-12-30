@@ -103,9 +103,9 @@ class CharacterPanelBlenderTests(unittest.TestCase):
 
         self.assertEqual(out["outfit_after_replace"], [])
 
-        # A failure after the append (here: the material refresh) changes nothing.
+        # A failure after the append (here: a pass of the package) changes nothing.
         failed = out["after_failure"]
-        self.assertIn("could not be added to the scene: probe: refresh failed", out["failed_status"])
+        self.assertIn("could not be added to the scene: probe: a pass failed", out["failed_status"])
         for key in ("roots", "state_root", "armatures", "collections", "scene_collections", "body_meshes", "build"):
             self.assertEqual(failed[key], female[key], key)
         self.assertEqual(

@@ -883,3 +883,64 @@ fn a_texture_gather_in_the_last_probe_is_a_value_read_from_that_texture() {
     assert_eq!(layout.outputs[&0], all(Uv, 2));
     assert_eq!(layout.outputs[&1], vec![Component::VertexTexture(vec!["Ground".into()]); 4]);
 }
+
+/// A vertex shader that moves the position by the texel of `Water` at the UV
+/// (Illum `%FLOAT_OCEAN_SURFACE`): location 0 is the moved position. With
+/// `ground`, location 1 is a texel of `Ground`.
+fn water_shader(ground: bool) -> Module {
+    let mut s = Frag::new();
+    let water = s.texture("Water");
+    let ground = ground.then(|| s.texture("Ground"));
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let uv = s.located("in.var.TEXCOORD0", s.vec2, StorageClass::Input, 1);
+    let out = s.located("out.var.POS", s.vec3, StorageClass::Output, 0);
+    let out_ground = ground.is_some().then(|| s.located("out.var.GROUND", s.vec4, StorageClass::Output, 1));
+    let zero = s.f(0.0);
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let t = s.load(s.vec2, uv);
+    let read = |s: &mut Frag, texture| {
+        let si = s.sampled(texture);
+        s.b.image_sample_explicit_lod(s.vec4, None, si, t, rspirv::spirv::ImageOperands::LOD, [Operand::IdRef(zero)]).unwrap()
+    };
+    let texel = read(&mut s, &water);
+    let moved: Vec<u32> = (0..3)
+        .map(|i| {
+            let (a, b) = (
+                s.b.composite_extract(s.float, None, p, [i]).unwrap(),
+                s.b.composite_extract(s.float, None, texel, [i]).unwrap(),
+            );
+            s.b.f_add(s.float, None, a, b).unwrap()
+        })
+        .collect();
+    let moved = s.b.composite_construct(s.vec3, None, moved).unwrap();
+    s.store(out, moved);
+    if let (Some(ground), Some(out_ground)) = (&ground, out_ground) {
+        let texel = read(&mut s, ground);
+        s.store(out_ground, texel);
+    }
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+/// WOR-4424: a texture that the table names as one that only moves the mesh
+/// reads 0, so the moved position is that of the exported mesh. Without the
+/// name, or with a texture that is not named, the shader is not that of a
+/// static mesh, as before.
+#[test]
+fn a_texture_that_only_moves_the_mesh_leaves_it_at_rest() {
+    let still = BTreeMap::from([("Water".to_owned(), "assumed: at rest".to_owned())]);
+    let shader = water_shader(false);
+    assert_eq!(classify(&shader).unwrap(), None);
+    for absent in [false, true] {
+        let layout = Probed::at_rest(&shader, absent, &still).unwrap().expect("a static mesh").layout();
+        assert_eq!(layout.outputs[&0], all(Position, 3));
+    }
+    assert!(Probed::at_rest(&water_shader(true), false, &still).unwrap().is_none());
+    // A sampler alone still stops the probe: no named texture explains it.
+    let sampler = vertex_shader_with(false, false, |s| {
+        let sampler = s.b.type_sampler();
+        s.variable("Any", sampler, StorageClass::UniformConstant);
+    });
+    assert!(Probed::at_rest(&sampler, false, &still).unwrap().is_none());
+}

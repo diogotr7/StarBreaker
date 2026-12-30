@@ -1,6 +1,6 @@
 //! Per-ship UI binding values derived from DataCore (power-screen data).
 //!
-//! [`UiShipData`] is per-export shared state (like `UiLocData`): built once
+//! [`UiShipData`] is per-export shared state (like `UiExportData`): built once
 //! from the root vehicle's records and passed to every UI binding render as
 //! `PipelineInputs::derived_values`. It derives the power-management screen's
 //! at-rest model from game data instead of the static registry pins:

@@ -534,6 +534,15 @@ pub fn build_mesh_with_rig(
     use_model_bbox: bool,
     joint_names: Option<&[String]>,
 ) -> Mesh {
+    build_mesh_and_rigid_splits(skin, materials, use_model_bbox, joint_names).0
+}
+
+pub(crate) fn build_mesh_and_rigid_splits(
+    skin: &SkinMesh,
+    materials: &[MaterialName],
+    use_model_bbox: bool,
+    joint_names: Option<&[String]>,
+) -> (Mesh, Vec<bool>) {
     let (dequant_min, dequant_max) = if use_model_bbox {
         (&skin.info.model_min, &skin.info.model_max)
     } else {
@@ -653,7 +662,7 @@ pub fn build_mesh_with_rig(
         tangent_decode.map(|td| td.iter().map(|nt| nt.tangent).collect());
     let rig = soft_skin(&skin.streams, positions.len(), &submeshes, &indices, &rigid, joint_names);
 
-    Mesh {
+    (Mesh {
         positions,
         indices,
         uvs,
@@ -668,7 +677,7 @@ pub fn build_mesh_with_rig(
         scaling_max: skin.info.max_bound,
         skin: rig,
         morph_targets: Vec::new(),
-    }
+    }, rigid)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -727,6 +736,13 @@ pub struct ResolvedNode {
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").
     pub port_flags: String,
+    /// SubGeometry tag selected by the parent entity (see `LoadoutNode::geometry_tag`).
+    pub geometry_tag: Option<String>,
+    /// The palette that goes before the one of `record`: the ship's, on a part that wears
+    /// it, or the material's, on a wheel or tread (`pipeline::root_paint`).
+    pub root_palette: Option<crate::mtl::TintPalette>,
+    /// See `LoadoutNode::unpainted`.
+    pub unpainted: Option<starbreaker_datacore::loadout::PartLook>,
     /// NMC scene graph (loaded from .cga even if mesh is missing).
     pub nmc: Option<crate::nmc::NodeMeshCombo>,
     /// Skeleton bones from .chr (only for CDF entities).
@@ -763,6 +779,9 @@ impl ResolvedNode {
             offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
+            geometry_tag: self.geometry_tag.clone(),
+            root_palette: self.root_palette.clone(),
+            unpainted: self.unpainted.clone(),
             nmc: None, // NMC not needed for reparented nodes
             bones: Vec::new(),
             has_geometry: self.has_geometry,
@@ -785,6 +804,9 @@ impl ResolvedNode {
             offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
+            geometry_tag: self.geometry_tag.clone(),
+            root_palette: self.root_palette.clone(),
+            unpainted: self.unpainted.clone(),
             nmc: self.nmc.clone(),
             bones: self.bones.clone(),
             has_geometry: self.has_geometry,
@@ -969,6 +991,13 @@ pub struct EntityPayload {
     pub entity_category: Option<String>,
     /// DataCore SAttachableComponentParams.AttachDef.Type for this payload, if present.
     pub attach_def_type: Option<String>,
+    /// DataCore SCItemThrusterParams.thrusterAnimDriver for this payload, if present.
+    pub thruster_anim_driver: Option<String>,
+    /// Ordinal of the authored root landing gear row that created this payload.
+    pub landing_gear_index: Option<usize>,
+    /// Port of this entity that holds its `DockingCollar` item, for an entity on a
+    /// docking port: the two collars meet when it is docked.
+    pub docking_collar_port: Option<String>,
     /// NMC node name in the parent to attach under.
     pub parent_node_name: String,
     /// Fallback: parent entity name to attach to if parent_node_name isn't found.
@@ -1004,7 +1033,8 @@ pub struct LightAttachment {
     #[serde(skip)]
     pub group_position: Option<[f64; 3]>,
     /// The named port's `interactionOffset`: the group origin in the frame of
-    /// the entity that owns the container (see `socpak::light_anchor`).
+    /// the entity that owns the container, when the port table fits that entity
+    /// (see `socpak::light_anchor`).
     #[serde(skip)]
     pub port_position: Option<[f64; 3]>,
 }
@@ -1134,9 +1164,9 @@ pub struct LightInfo {
     /// drives, as the [`InteriorMesh::brush_key`] of that brush.
     #[serde(default)]
     pub geom_link_brush_key: Option<String>,
-    /// Raw `GeomLink BrushID`, resolved to the key once the `.soc` is known.
+    /// The authored `GeomLink`, resolved to the key once the `.soc` is known.
     #[serde(skip)]
-    pub(crate) geom_link_brush_id: Option<u32>,
+    pub(crate) geom_link: Option<crate::socpak::geom_link::GeomLink>,
     /// The engine's light clip box (`clipBoxParams.useClipBox`): the light is 0
     /// outside it and fades in at its faces. None when the light has no active box.
     #[serde(default)]
@@ -1215,8 +1245,11 @@ pub(crate) fn light_proxy_model() -> String {
 pub struct InteriorMesh {
     /// Path to .cgf file in P4k (e.g., "objects/spaceships/ships/rsi/zeus/interior/...cgf").
     pub cgf_path: String,
-    /// Material path override (if any, from IncludedObjects material list).
+    /// Material path override authored on the entity, if any.
     pub material_path: Option<String>,
+    /// Material that a baked `.soc` placement names (`IncludedObject::material_index`).
+    /// It wins over the geometry's own material when the archive has it.
+    pub placed_material_path: Option<String>,
     /// 4×4 column-major transform matrix (f32, for glTF).
     pub transform: [[f32; 4]; 4],
     /// EntityClassGUID from CryXMLB — used to resolve geometry via DataCore
@@ -1341,6 +1374,8 @@ pub struct InteriorPayload {
     pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// 4×4 column-major transform for this container relative to hull.
     pub container_transform: [[f32; 4]; 4],
+    /// Whether the container sits on the hull (see `socpak::exterior`).
+    pub exterior_evidence: crate::socpak::exterior::ExteriorEvidence,
     /// Tint palette record names from IncludedObjects (e.g. "rsi_interior_zeus_base").
     pub tint_palette_names: Vec<String>,
 }
@@ -1889,4 +1924,47 @@ mod tests {
         );
         assert_eq!(mesh.submeshes[0].num_indices, 3);
     }
+}
+
+/// Bind a rigid split's skin joint to the destination skeleton's node table.
+pub(crate) fn rigid_skin_target(
+    joint: u16,
+    source: Option<&[String]>,
+    target: &[&str],
+) -> Result<u16, crate::Error> {
+    let name = source
+        .and_then(|names| names.get(usize::from(joint)))
+        .ok_or_else(|| crate::Error::Other(format!("rigid skin joint {joint} has no source name")))?;
+    let mut matches = target.iter().enumerate().filter(|(_, candidate)| candidate.eq_ignore_ascii_case(name));
+    let node = matches.next().and_then(|(index, _)| u16::try_from(index).ok());
+    node.filter(|_| matches.next().is_none())
+        .ok_or_else(|| crate::Error::Other(format!("rigid skin joint {name:?} has no unique destination node")))
+}
+
+
+#[cfg(test)]
+#[test]
+fn rigid_skin_joints_bind_by_name_without_remapping_soft_nodes() {
+    let mut nodes = [2, 4, 0];
+    let names = ["unused", "unused2", "AXLE", "unused3", "foot"].map(String::from);
+    let target = ["root", "Foot", "axle"];
+    let mut remapped = nodes
+        .into_iter()
+        .zip([false, true, true])
+        .map(|(node, rigid)| {
+            if rigid {
+                rigid_skin_target(node, Some(&names), &target)
+            } else {
+                Ok(node)
+            }
+        });
+    for node in &mut nodes {
+        match remapped.next().unwrap() {
+            Ok(mapped) => *node = mapped,
+            Err(_) => break,
+        }
+    }
+    assert_eq!(nodes, [2, 1, 0]);
+    assert!(rigid_skin_target(0, Some(&names), &target).is_err());
+    assert_eq!(rigid_skin_target(2, Some(&names), &["axle", "root"]).unwrap(), 0);
 }

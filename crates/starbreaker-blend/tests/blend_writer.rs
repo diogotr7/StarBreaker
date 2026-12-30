@@ -195,6 +195,21 @@ fn idproperty_int_array_points_at_its_values() {
 }
 
 #[test]
+fn idproperty_double_array_points_at_its_values() {
+    let glow = IdPropValue::DoubleArray(vec![0.5, -2.0, 0.1]);
+    assert!(glow.has_data_block());
+    let (_, children, data) = build_idprop_tree(0x1000, &[0x2000], &[0x3000], &[("glow".to_string(), glow)]);
+
+    let array = &children[0].1;
+    assert_eq!((array[16], array[17]), (5, 8), "IDP_ARRAY of IDP_DOUBLE");
+    assert_eq!(u64::from_le_bytes(array[88..96].try_into().unwrap()), 0x3000);
+    assert_eq!(i32::from_le_bytes(array[128..132].try_into().unwrap()), 3);
+    assert_eq!(i32::from_le_bytes(array[132..136].try_into().unwrap()), 3);
+    let expected: Vec<u8> = [0.5f64, -2.0, 0.1].iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(data, vec![(0x3000, expected)]);
+}
+
+#[test]
 fn view_layer_sets_active_collection_pointer() {
     let view_layer = build_view_layer("ViewLayer", 0x2000, 0x3000);
 
@@ -278,9 +293,9 @@ fn scene_initializes_cycles_safe_motion_blur_curve() {
 
 #[test]
 fn cycles_render_settings_idprops_match_requested_defaults() {
-    let child_ptrs = [0x3000, 0x3010, 0x3020, 0x3030, 0x3040, 0x3050, 0x3060, 0x3070];
+    let child_ptrs = [0x3000, 0x3010, 0x3020, 0x3030, 0x3040, 0x3050, 0x3060, 0x3070, 0x3080];
     let (root, cycles_group, children) =
-        build_cycles_render_settings_system_properties(0x1000, 0x2000, &child_ptrs);
+        build_cycles_render_settings_system_properties(0x1000, 0x2000, &child_ptrs, &CYCLES_RENDER_SETTINGS);
     let scene = build_scene_with_motion_blur_curve_and_properties(
         "Scene",
         0,
@@ -298,7 +313,7 @@ fn cycles_render_settings_idprops_match_requested_defaults() {
     assert_eq!(root[16], IDP_GROUP);
     assert_eq!(u64::from_le_bytes(root[96..104].try_into().unwrap()), 0x2000);
     assert_eq!(&cycles_group[20..26], b"cycles");
-    assert_eq!(i32::from_le_bytes(cycles_group[128..132].try_into().unwrap()), 8);
+    assert_eq!(i32::from_le_bytes(cycles_group[128..132].try_into().unwrap()), 9);
 
     let values = children
         .iter()
@@ -320,8 +335,9 @@ fn cycles_render_settings_idprops_match_requested_defaults() {
             ("use_preview_denoising".to_string(), 1),
             ("samples".to_string(), 512),
             ("use_denoising".to_string(), 1),
-            ("denoiser".to_string(), 2),         // OPTIX
-            ("preview_denoiser".to_string(), 2), // OPTIX
+            ("denoiser".to_string(), 4),         // OPENIMAGEDENOISE (F12)
+            ("denoising_use_gpu".to_string(), 1),
+            ("preview_denoiser".to_string(), 2), // OPTIX (viewport)
         ]
     );
 }

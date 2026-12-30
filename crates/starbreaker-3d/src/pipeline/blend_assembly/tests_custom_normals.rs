@@ -113,7 +113,7 @@ fn flat_mesh_without_normals_keeps_weld_and_weighted_normal() {
 
 #[test]
 fn decal_mesh_with_normals_keeps_only_the_displace_modifier() {
-    let groups = vec![VertexGroup { name: DECAL_OFFSET_GROUP_NAME.to_string(), vertex_indices: vec![0, 1, 2, 3] }];
+    let groups = vec![VertexGroup { name: DECAL_OFFSET_GROUP_NAME.to_string(), vertex_indices: vec![0, 1, 2, 3], weights: Default::default() }];
     let mesh = bent_quad(Some(tilted_normals()));
     let bytes = mesh_to_blend("decal", &mesh, &None, None, Some(&groups), &[], &[]).unwrap();
     let file = BlendFile::parse(&bytes).unwrap();
@@ -157,9 +157,10 @@ fn link_data_reports_meshes_with_custom_normals() {
     assert!(!blend_link_data_from_bytes(&without).0[0].has_custom_normals);
 }
 
-fn scene_instance() -> LinkedMeshInstance {
+pub(super) fn scene_instance() -> LinkedMeshInstance {
     LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         ui_bindings: Vec::new(),
         entity_name: "Hull".to_string(),
         parent_entity_name: None,
@@ -173,7 +174,7 @@ fn scene_instance() -> LinkedMeshInstance {
         source_object_name: "HullMesh".to_string(),
         name: "HullMesh".to_string(),
         mesh_name: "HullMesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         source_ancestors: Vec::new(),
@@ -189,6 +190,7 @@ fn scene_instance() -> LinkedMeshInstance {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     }
 }
@@ -202,6 +204,8 @@ fn scene_wrapper_stack(custom_normal_refs: &HashSet<(String, String)>) -> Vec<u3
         &HashMap::new(),
         &HashSet::new(),
         custom_normal_refs,
+        LARGE_HULL_DECAL_LIFT,
+        None,
         None,
     )
     .unwrap();

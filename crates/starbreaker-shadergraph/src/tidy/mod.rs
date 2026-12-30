@@ -1,7 +1,7 @@
 //! Tidy pass: the scalar graph of one variant to a contract [`ShaderGraph`].
 //!
 //! The scalar graph has one node for each float. This pass makes what a
-//! person can read, and what the add-on can make from single Blender nodes:
+//! person can read, and what `starbreaker-nodes` can make from single Blender nodes:
 //!
 //! - `surface`: the surface values before the G-buffer encode ([`Surface`]).
 //! - `lit`: the surface values of a forward pass with lighting, from its lit
@@ -49,7 +49,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-26";
+pub const TRANSLATOR_VERSION: &str = "tidy-32";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]

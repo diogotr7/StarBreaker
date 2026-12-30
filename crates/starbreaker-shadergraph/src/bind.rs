@@ -114,6 +114,10 @@ pub const VIEW_DEPTH: &str = "view_depth";
 /// tangent frame, not normalised (a vector): the dot products with the
 /// tangent, the bitangent and the normal.
 pub const VIEW_TANGENT: &str = "view_tangent";
+/// The leaf of the component of [`VIEW_TANGENT`] along the normal. The variant
+/// reads it and [`VIEW_DISTANCE`] by these names for a function of the view
+/// angle ([`crate::vertex::FacingExpr`]); no pixel input carries them.
+pub const VIEW_NORMAL: &str = "view_tangent.z";
 /// The `view` input of the camera's right direction in the world, length 1
 /// (a vector), in the frame of the mesh attribute `position`.
 pub const CAMERA_RIGHT: &str = "camera_right";
@@ -213,6 +217,8 @@ impl Binder<'_> {
             Some(MeshSource::CameraRight(axis)) => {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
+            None if name == VIEW_DISTANCE => return self.value(blank(VIEW_DISTANCE, InputClass::View), None),
+            None if name == VIEW_NORMAL => return self.value(blank(VIEW_TANGENT, InputClass::View), Some(2)),
             None if name == TIME => return self.value(blank(TIME, InputClass::View), None),
             None if NAMED_VIEW_INPUTS.contains(&name) => return self.value(blank(name, InputClass::View), None),
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),

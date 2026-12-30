@@ -6,10 +6,9 @@
         [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]]
         [--layer <clip>[:snap_first|snap_last]]
 
-Steps: build the ship's materials with the add-on (Refresh Materials, the way a user
-opens a package: every object keeps its authored palette), apply ``--paint`` the way the
-add-on's paint switch does (the exterior only, with the paint's own material sidecar from
-``paints.json``; WOR-1337), apply ``--pose`` (one animation's first or last frame, by
+Steps: run what the add-on does when a user opens the package (the exporter made the
+materials; an old or unfinished export is an error), apply ``--paint`` with the
+add-on's paint switch (the exterior only; WOR-1337), apply ``--pose`` (one animation's first or last frame, by
 default the last, with the add-on's animation tools; WOR-1369), append the rig of ``build_hangar_rig.py``, give
 the ship its landed attitude (``--pitch-deg``/``--roll-deg``, Euler XYZ in the ship's
 frame) and turn it by ``--yaw-deg`` about +Z, move it by ``--offset-m`` on the floor, stand its
@@ -130,25 +129,23 @@ def apply_layer(context, root_name: str, layer: tuple[str, str], animation_tools
 
 
 def apply_materials(context, root, package_ops, paints: dict, paint_id: str | None) -> int:
-    """Authored palettes on every object, then the paint on the exterior only.
-
-    A palette id given to the refresh would override every object's palette, the interior
-    too, and would not use the paint's exterior material sidecar (WOR-1337)."""
-    if paint_id is not None and paint_id not in paints:
+    """Put the paint on; the number of slots that changed. The exporter made the materials of every paint."""
+    if paint_id is None:
+        return 0
+    if paint_id not in paints:
         raise SystemExit(f"the package has no paint {paint_id!r}; its paints: {sorted(paints)}")
-    applied = package_ops.refresh_materials_for_package_root(context, root, None)
-    if paint_id is not None:
-        applied += package_ops.apply_paint_to_package_root(context, root, paint_id)
-    return applied
+    return package_ops.apply_paint_to_package_root(context, root, paint_id)
 
 
-def build_materials(paint_id: str | None):
+def finish_materials(paint_id: str | None):
     sys.path.insert(0, str(ADDON_PARENT))
     import starbreaker_addon
 
     starbreaker_addon.register()
     from starbreaker_addon.manifest import PackageBundle
     from starbreaker_addon.runtime import package_ops
+    from starbreaker_addon.runtime.old_export import messages
+    from starbreaker_addon.runtime.package_passes import complete_package
     from starbreaker_addon.runtime.constants import LIGHTING_MODE_GAME_MATCH, PROP_PACKAGE_ROOT, SCENE_LIGHTING_MODE_PROP
 
     # Compares use the engine's limits; the add-on default is Realistic (WOR-1897).
@@ -157,6 +154,9 @@ def build_materials(paint_id: str | None):
     roots = [o for o in bpy.data.objects if o.get(PROP_PACKAGE_ROOT)]
     if len(roots) != 1:
         raise SystemExit(f"expected one package root in the ship file, found {len(roots)}")
+    if faults := messages(roots):
+        raise SystemExit(" ".join(faults))
+    complete_package(bpy.context, roots[0])
     paints = PackageBundle.load(package_ops.resolve_package_scene_path(roots[0])).paints
     applied = apply_materials(bpy.context, roots[0], package_ops, paints, paint_id)
     return roots[0], applied
@@ -236,7 +236,7 @@ def no_world_light(scene: bpy.types.Scene) -> None:
 
 def main() -> None:
     opts = parse_args()
-    root, applied = build_materials(opts["paint"])
+    root, applied = finish_materials(opts["paint"])
     if opts["pose"] is not None or opts["layer"] is not None:
         from starbreaker_addon.runtime import animation_tools
 

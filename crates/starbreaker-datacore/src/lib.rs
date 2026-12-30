@@ -1,3 +1,5 @@
+//! DataCore database parsing, queries, and export.
+
 pub use starbreaker_common;
 
 pub mod database;
@@ -11,7 +13,9 @@ pub mod types;
 pub mod walker;
 
 pub use database::{Database, OwnedDatabase};
+mod load_index;
 pub mod loadout;
+pub mod loadout_repairs;
 pub mod material_variants;
 pub mod query;
 

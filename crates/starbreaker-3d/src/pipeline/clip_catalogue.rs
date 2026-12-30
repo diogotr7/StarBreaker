@@ -65,6 +65,7 @@ pub fn entity_clip_catalogue(
                 root.children.as_slice()
             }),
         &opts,
+        None,
     );
     catalogue_from_sources(
         p4k,
@@ -86,6 +87,11 @@ fn catalogue_from_sources(
 ) -> Result<Catalogue, Error> {
     let mut seen = HashSet::new();
     let mut collection = ClipCollection::default();
+    let scene_tracks = crate::animation::extraction::SceneTracks::load(
+        p4k,
+        sources.iter().map(|source| source.skeleton_path.as_str()),
+        true,
+    );
     for source in sources {
         if !seen.insert((
             source.owner_entity.clone(),
@@ -99,7 +105,7 @@ fn catalogue_from_sources(
             .ok()
             .and_then(|data| crate::skeleton::parse_rig_node_names(&data))
             .unwrap_or_default();
-        let values = read_source_clips(p4k, &source, true);
+        let values = read_source_clips(p4k, &source, true, &scene_tracks);
         if names.is_empty() && values.is_none() {
             continue;
         }

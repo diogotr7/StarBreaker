@@ -1,8 +1,11 @@
+//! Extracts DataCore records to files below the output folder only, and queries them by property path.
+
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
+use starbreaker_common::export_path;
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
 
@@ -165,13 +168,6 @@ fn extract(
                 .collect();
             format!("{stem}.{rec_name}.{}.{ext}", record.id)
         };
-        let out_path = output.join(&out_name);
-
-        if let Some(parent) = out_path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                eprintln!("[ERR] create dir {}: {e}", parent.display());
-            }
-        }
 
         let result = match format {
             DcbFormat::Json => starbreaker_datacore::export::to_json(&db, record),
@@ -181,7 +177,7 @@ fn extract(
 
         match result {
             Ok(data) => {
-                if let Err(e) = std::fs::write(&out_path, &data) {
+                if let Err(e) = export_path::write(&output, &out_name, &data) {
                     eprintln!("Error writing {out_name}: {e}");
                 }
             }
@@ -199,7 +195,7 @@ fn extract(
             .iter()
             .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), filter.as_deref(), None))
             .collect();
-        let path = output.join(format!("{dcb_stem}.xml"));
+        let path = export_path::file(&output, &format!("{dcb_stem}.xml"), false)?;
         eprintln!("Writing {} records to {}...", all_records.len(), path.display());
         let file = std::fs::File::create(&path)
             .map_err(|e| CliError::IoPath { source: e, path: path.display().to_string() })?;
@@ -320,5 +316,75 @@ fn value_to_json(value: &Value) -> serde_json::Value {
             }
             serde_json::Value::Object(map)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use starbreaker_datacore::dcb_builder::DcbBuilder;
+    use starbreaker_datacore::types::{CigGuid, DataMapping, Record, StringId2, StructDefinition};
+    use std::fs;
+    use std::path::Path;
+
+    /// Extract a DataCore with one empty record per file name to `dir/out`.
+    fn run(dir: &Path, file_names: &[&str], combined: bool) -> Result<()> {
+        let mut dcb = DcbBuilder::new();
+        let name_offset = dcb.add_string2("Empty");
+        dcb.struct_defs.push(StructDefinition {
+            name_offset,
+            parent_type_index: -1,
+            attribute_count: 0,
+            first_attribute_index: 0,
+            struct_size: 0,
+        });
+        dcb.data_mappings.push(DataMapping { struct_count: 1, struct_index: 0 });
+        for (index, file_name) in file_names.iter().enumerate() {
+            let file_name_offset = dcb.add_string1(file_name);
+            dcb.records.push(Record {
+                name_offset,
+                file_name_offset,
+                tag_offset: StringId2(-1),
+                struct_index: 0,
+                id: CigGuid::from_bytes([index as u8 + 1; 16]),
+                instance_index: 0,
+                struct_size: 0,
+            });
+        }
+        let path = dir.join("Game2.dcb");
+        fs::write(&path, dcb.build()).unwrap();
+        // No archive at this path: the .dcb is enough, and the test must not find an installed game.
+        extract(Some(dir.join("none.p4k")), Some(path), dir.join("out"), DcbFormat::Unp4k, None, false, combined)
+    }
+
+    #[test]
+    fn extract_refuses_a_parent_folder_in_a_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        run(dir, &["libs/../../outside.xml", "../new/outside.xml", "libs/inside.xml"], false).unwrap();
+        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["Game2.dcb", "out"]);
+        assert!(dir.join("out/libs/inside.xml").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_does_not_write_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let (out, target) = (dir.join("out"), dir.join("target"));
+        fs::create_dir(&out).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("a.xml"), b"old").unwrap();
+        symlink(target.join("a.xml"), out.join("a.xml")).unwrap();
+        symlink(target.join("a.xml"), out.join("Game2.xml")).unwrap();
+        symlink(&target, out.join("folder")).unwrap();
+        let names = ["a.xml", "folder/a.xml", "folder/new/b.xml"];
+        run(dir, &names, false).unwrap();
+        assert!(run(dir, &names, true).is_err());
+        assert_eq!(fs::read(target.join("a.xml")).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
     }
 }

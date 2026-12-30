@@ -1,7 +1,6 @@
 """Environment probe pass in the Realistic lighting mode (WOR-1897): no fill, the last run undone.
 
-The Game match fill itself (boxes, weights, hidden rooms, lamp MIS) renders in Cycles in
-``test_environment_probe_blender.py``, which also switches the mode both ways.
+The exporter makes the material of the Game match fill.
 """
 
 import importlib.util
@@ -25,7 +24,7 @@ def _load_environment_probes():
     constants = ModuleType(package.__name__ + ".constants")
     for name in ("ENV_PROBE_CUBE_CONVENTION", "ENV_PROBE_EQUIRECT_SIZE", "PROP_ENV_PROBE_HID_DIFFUSE",
                  "PROP_ENV_PROBE_HID_GLOSSY", "PROP_ENV_PROBE_ID", "PROP_ENV_PROBE_MIS_OFF", "PROP_ENV_PROBE_REPORT",
-                 "PROP_ENV_PROBE_SOURCE", "PROP_ENV_PROBE_STATES", "SCENE_AXIS_CONVERSION"):
+                 "PROP_ENV_PROBE_SOURCE", "PROP_ENV_PROBE_STATES", "PROP_PACKAGE_ROOT", "SCENE_AXIS_CONVERSION"):
         setattr(constants, name, name)
     constants.LIGHTING_MODE_GAME_MATCH, constants.SCENE_LIGHTING_MODE_DEFAULT = GAME_MATCH, REALISTIC
     constants.SCENE_LIGHTING_MODE_PROP = MODE_PROP
@@ -34,9 +33,9 @@ def _load_environment_probes():
     constants.PROP_UI_PILOT_VIEW_HIDDEN = "PROP_UI_PILOT_VIEW_HIDDEN"
     stubs = {
         package.__name__ + ".env_probe_utils": ModuleType("epu"),
+        package.__name__ + ".game_match_table": SimpleNamespace(PROBES=None, stored_materials=None, way_home=None),
         package.__name__ + ".instance_glow": SimpleNamespace(state_glow=None),
         importer.__name__ + ".light_power": SimpleNamespace(affects_surfaces=None, is_ambient=None),
-        importer.__name__ + ".environment_probe_nodes": SimpleNamespace(build_fill_material=None),
     }
     removed = []
     bpy = SimpleNamespace(data=SimpleNamespace(objects=SimpleNamespace(remove=removed.append)))
@@ -84,7 +83,8 @@ class RealisticProbeTests(unittest.TestCase):
         importer = Importer()
         importer.package = SimpleNamespace(scene=SimpleNamespace(interiors=[SimpleNamespace(environment_probes=["probe"])]))
         importer.context = SimpleNamespace(scene=SimpleNamespace(**{MODE_PROP: REALISTIC}))
-        self.assertEqual(importer.apply_environment_probes(root), [])
+        importer.package_root = root
+        self.assertEqual(importer.apply_environment_probes(), [])
         self.assertEqual(removed, [box])
         self.assertTrue(room.visible_diffuse and room.visible_glossy)
         self.assertNotIn(module.PROP_ENV_PROBE_HID_DIFFUSE, room)
@@ -106,9 +106,9 @@ class RealisticProbeTests(unittest.TestCase):
             obj.visible_diffuse = obj.visible_glossy = True
         anchor.children_recursive = [wall]
         objects = [_Object("package", "EMPTY"), anchor, wall, seat, hull, far]
-        module._world_aabb = lambda obj: (obj.name, obj.name)
+        module._aabb_at_home = lambda _home, obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda low, high, box_low, box_high: low != "far"
-        hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)])
+        hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)], None)
         self.assertEqual(hidden, 3)
         self.assertFalse(wall.visible_diffuse or wall.visible_glossy)
         self.assertTrue(wall[module.PROP_ENV_PROBE_HID_DIFFUSE] and wall[module.PROP_ENV_PROBE_HID_GLOSSY])
@@ -129,9 +129,9 @@ class RealisticProbeTests(unittest.TestCase):
         wall = _Object("wall")
         wall.visible_diffuse = wall.visible_glossy = True
         anchor.children_recursive = [wall]
-        module._world_aabb = lambda obj: (obj.name, obj.name)
+        module._aabb_at_home = lambda _home, obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda *args: True
-        self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)]), 1)
+        self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)], None), 1)
 
     def test_realistic_is_the_default(self):
         module, _ = _load_environment_probes()

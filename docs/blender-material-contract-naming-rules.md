@@ -124,22 +124,16 @@ Control-only POM note:
 - when a `MeshDecal` material has POM enabled but has no decal, stencil, or
   tint-mask signals, `TexSlot1_DecalSource` is used as coverage alpha rather
   than owned decal colour.
-- for `assembly_kind = "fps_weapon"`, runtime reconstruction should keep the
-  matched host material as the colour/specular owner and inject only `TexSlot1`
-  alpha, `TexSlot3_NormalGloss`, and `TexSlot4_Height` into the host-material
-  clone.
-- for non-FPS packages, keep the legacy `SB_MeshDecal_v1` material path and
-  rebind `Host Tint` for each connected POM decal island from the host face
-  nearest it: the host's palette channel, else its authored tint. A MeshDecal
+- a MeshDecal POM with a surface of its own keeps its material on each host. A MeshDecal
   blends over the G-buffer of the surface under each pixel (`MeshDecalZPassPS`,
-  `SetGBufferBlending`), so one channel for the whole object is wrong (WOR-1334).
-  `decal_host_channel` / `decal_host_rgb` only tint islands with no such host
-  (for example `dec_*` children with no host faces of their own).
-- a translated (shader-graph) relief-only POM takes none of these host routes: each
+  `SetGBufferBlending`), and so does the translated material. A file of an older add-on
+  can have a `Host Tint` clone (`__host_<channel>`, `__host_rgb_<key>`, `__host_<key>`): export the ship again (WOR-3904, WOR-3911).
+- a translated (shader-graph) relief-only MeshDecal POM, or Illum relief decal
+  (`pipeline/blend_assembly/decal_rules.rs`, WOR-3529), on ships and FPS weapons: each
   face draws `<decal>__host_relief_<host key>`, a clone of the host face's material
-  with the decal's diffuse and normal in it (`relief_pom_host_binding.py`, WOR-1388);
+  with the decal's diffuse and normal in it (`crates/starbreaker-nodes/src/relief.rs`, WOR-1388);
   with no translated host it is a multiply over the surface below
-  (`relief_pom_overlay.py`, WOR-1378).
+  (WOR-1378).
 
 ## UIPlane
 

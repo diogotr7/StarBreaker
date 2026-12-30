@@ -48,6 +48,13 @@ FOG_PROBE_FALLOFF_MAX = 1.0 / 1.25
 #: ``sat(5 · (1 − d/r))`` in the fog's Ambient-light weight (``InjectInscatteringCS`` literal).
 FOG_AMBIENT_EDGE_SCALE = 5.0
 
+#: How much farther out the faces of each volume are than those of the volume before it, in metres
+#: (WOR-4181). Cycles goes on from a face at the next larger distance (``intersection_t_offset``), so of
+#: two faces at the same distance it sees one: with two boxes that touch, it then loses a fog or keeps
+#: it too long. So no two volumes can have a face in one plane. The step is only more than the rounding
+#: of a ray, and the exporter has the same one (``FOG_FACE_STEP`` in ``blend_assembly/fog_volumes.rs``).
+FOG_FACE_STEP_M = 1e-4
+
 VOLUME_TYPE_SHAPES = {0: "ellipsoid", 1: "box"}
 
 # Host upload factors (``FogVolumeInjectInfo``, WOR-1957 capture; see the module doc).
@@ -89,6 +96,16 @@ def fog_size(params: dict) -> tuple[float, float, float] | None:
     return _vec(params.get("size"), ("x", "y", "z"))
 
 
+def fog_half_apart(half: Sequence[float], scale: Sequence[float], number: int) -> tuple[float, ...]:
+    """Half of the size, with the faces of built volume ``number`` out by its steps (``FOG_FACE_STEP_M``)."""
+    return tuple(edge + FOG_FACE_STEP_M * number / abs(axis) for edge, axis in zip(half, scale))
+
+
+def fog_authored_box(half: Sequence[float], scale: Sequence[float], number: int) -> tuple[float, ...]:
+    """The edges of the authored box in the object space of built volume ``number``, whose drawn box has the edge 2."""
+    return tuple(2.0 * edge / drawn for edge, drawn in zip(half, fog_half_apart(half, scale, number)))
+
+
 def fog_color(params: dict) -> tuple[float, float, float] | None:
     return _vec(params.get("color"), ("r", "g", "b"))
 
@@ -115,21 +132,6 @@ def fog_medium(params: dict) -> dict[str, Any]:
         "inv_soft_edge": 1.0 / soft if soft is not None and soft > 0.0 else None,
         "noise_offset": min(max(noise_offset, 0.0), 1.0) if noise_offset is not None else 1.0,
     }
-
-
-def soft_edge_weight(p: tuple[float, float, float], shape: str, inv_soft_edge: float | None) -> float:
-    """The engine's soft-edge factor at object-space point ``p`` (reference for the node graph)."""
-    if inv_soft_edge is None:
-        return 1.0
-    x2, y2, z2 = (value * value for value in p)
-    if shape == "box":
-        sq = (x2 * (1 - y2 / 2 - z2 / 2 + y2 * z2 / 3),
-              y2 * (1 - z2 / 2 - x2 / 2 + z2 * x2 / 3),
-              z2 * (1 - x2 / 2 - y2 / 2 + x2 * y2 / 3))
-    else:
-        sq = (x2, y2, z2)
-    t = min(max(min(max(1.0 - sum(sq), 0.0), 1.0) * inv_soft_edge, 0.0), 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 def fog_probe_weight(cube: Any) -> np.ndarray:

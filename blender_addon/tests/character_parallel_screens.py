@@ -1,7 +1,7 @@
 """Three slot changes in quick succession while calls run (WOR-1918). Needs a display.
 
-Run (a private Xvfb, see blender_addon/AGENTS.md):
-  blender --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <result json> <starbreaker program> <Data.p4k> <shot dir> <class>...
+Run:
+  python3 blender_addon/tests/window_probe.py -- --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <result json> <starbreaker program> <Data.p4k> <shot dir> <class>...
 Imports the package of a `character build` result, then picks each `<class>`
 on its slot (`slot_map._apply`, as the slot button does; the real program),
 0.5 s apart, so the calls run at the same time. Shoots the window while they
@@ -21,8 +21,10 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_user_config  # noqa: E402
+import window_probe  # noqa: E402
 
 blender_user_config.require_own()  # it sets the export folder (WOR-2049)
+window_probe.require_no_gpu()
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, result_path, program, p4k, shot_dir = argv[0], Path(argv[1]), argv[2], argv[3], Path(argv[4])
 picks = argv[5:]

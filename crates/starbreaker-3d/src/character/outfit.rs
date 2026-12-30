@@ -312,6 +312,7 @@ impl Outfit {
                     p4k,
                     &r.garment.geometry,
                     &r.garment.material,
+                    &Default::default(),
                     opts,
                 );
                 let (mesh, materials, textures, nmc, palette, geometry_path, material_path, bones, skeleton_source_path) =
@@ -337,6 +338,9 @@ impl Outfit {
                     entity_name: object.clone(),
                     entity_category: None,
                     attach_def_type: Some(r.garment.item_type.clone()),
+                    thruster_anim_driver: None,
+                    landing_gear_index: None,
+                    docking_collar_port: None,
                     parent_node_name: r.mount.bone.clone(),
                     parent_entity_name: if r.owner_rigid { r.owner_object.clone() } else { root.to_owned() },
                     no_rotation: false,

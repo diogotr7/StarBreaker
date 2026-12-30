@@ -1,0 +1,750 @@
+[
+ {
+  "record": {
+   "id": "palette/full",
+   "source_name": "full",
+   "display_name": null,
+   "primary": [
+    0.125,
+    0.25,
+    0.5
+   ],
+   "secondary": [
+    0.0625,
+    1e-05,
+    1.0
+   ],
+   "tertiary": [
+    1,
+    0,
+    0
+   ],
+   "glass": [
+    0.5,
+    0.75,
+    1.0
+   ],
+   "finish": {
+    "primary": {
+     "specular": [
+      0.25,
+      0.5,
+      0.75
+     ],
+     "glossiness": 0.5
+    },
+    "secondary": {
+     "specular": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "glossiness": 0.0
+    },
+    "tertiary": {
+     "specular": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "glossiness": 1.0
+    },
+    "glass": {
+     "specular": null,
+     "glossiness": null
+    }
+   },
+   "decal": {
+    "red": [
+     0.75,
+     0.25,
+     0.5
+    ],
+    "green": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "blue": [
+     0.125,
+     0.25,
+     1.0
+    ],
+    "source_path": "caf\u00e9.tif",
+    "export_path": "Data/decal.png"
+   }
+  },
+  "group": {
+   "name": "StarBreaker Palette Test Ship 0a1b2c",
+   "signature": "palette_group_v8:deabf13fa32ef6ba1d0e3f71534620979f733200e8f50d7f1cf62e8e0026a37c",
+   "sockets": [
+    [
+     "Decal Color",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Decal Alpha",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Decal Red",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Decal Green",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Decal Blue",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Primary",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Primary SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Primary Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Secondary",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Secondary SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Secondary Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Tertiary",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Tertiary SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Tertiary Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Glass Color",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Glass SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Glass Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Decal UV",
+     "INPUT",
+     "NodeSocketVector"
+    ]
+   ],
+   "nodes": [
+    [
+     "NodeGroupInput",
+     "",
+     null
+    ],
+    [
+     "NodeGroupOutput",
+     "",
+     null
+    ],
+    [
+     "ShaderNodeTexImage",
+     "",
+     null
+    ],
+    [
+     "ShaderNodeGroup",
+     "",
+     null
+    ],
+    [
+     "ShaderNodeRGB",
+     "Primary",
+     [
+      0.125,
+      0.25,
+      0.5,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Primary SpecColor",
+     [
+      0.25,
+      0.5,
+      0.75,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeValue",
+     "Primary Glossiness",
+     0.5
+    ],
+    [
+     "ShaderNodeRGB",
+     "Secondary",
+     [
+      0.0625,
+      1e-05,
+      1.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Secondary SpecColor",
+     [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeValue",
+     "Secondary Glossiness",
+     0.0
+    ],
+    [
+     "ShaderNodeRGB",
+     "Tertiary",
+     [
+      1.0,
+      0.0,
+      0.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Tertiary SpecColor",
+     [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeValue",
+     "Tertiary Glossiness",
+     1.0
+    ],
+    [
+     "ShaderNodeRGB",
+     "Glass Color",
+     [
+      0.5,
+      0.75,
+      1.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Decal Red",
+     [
+      0.75,
+      0.25,
+      0.5,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Decal Green",
+     [
+      0.5,
+      0.5,
+      0.5,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Decal Blue",
+     [
+      0.125,
+      0.25,
+      1.0,
+      1.0
+     ]
+    ]
+   ],
+   "tints": [
+    [
+     0.75,
+     0.25,
+     0.5,
+     1.0
+    ],
+    [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    [
+     0.125,
+     0.25,
+     1.0,
+     1.0
+    ]
+   ],
+   "links": [
+    [
+     0,
+     "Decal UV",
+     2,
+     "Vector"
+    ],
+    [
+     2,
+     "Color",
+     3,
+     "Image"
+    ],
+    [
+     3,
+     "Alpha",
+     1,
+     "Decal Alpha"
+    ],
+    [
+     3,
+     "Color",
+     1,
+     "Decal Color"
+    ],
+    [
+     4,
+     "Color",
+     1,
+     "Primary"
+    ],
+    [
+     5,
+     "Color",
+     1,
+     "Primary SpecColor"
+    ],
+    [
+     6,
+     "Value",
+     1,
+     "Primary Glossiness"
+    ],
+    [
+     7,
+     "Color",
+     1,
+     "Secondary"
+    ],
+    [
+     8,
+     "Color",
+     1,
+     "Secondary SpecColor"
+    ],
+    [
+     9,
+     "Value",
+     1,
+     "Secondary Glossiness"
+    ],
+    [
+     10,
+     "Color",
+     1,
+     "Tertiary"
+    ],
+    [
+     11,
+     "Color",
+     1,
+     "Tertiary SpecColor"
+    ],
+    [
+     12,
+     "Value",
+     1,
+     "Tertiary Glossiness"
+    ],
+    [
+     13,
+     "Color",
+     1,
+     "Glass Color"
+    ],
+    [
+     14,
+     "Color",
+     1,
+     "Decal Red"
+    ],
+    [
+     15,
+     "Color",
+     1,
+     "Decal Green"
+    ],
+    [
+     16,
+     "Color",
+     1,
+     "Decal Blue"
+    ]
+   ]
+  }
+ },
+ {
+  "record": {
+   "id": "palette/old",
+   "source_name": "old",
+   "display_name": null,
+   "role": "no_palette_default",
+   "primary": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "secondary": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "tertiary": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "glass": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "finish": {
+    "primary": {
+     "specular": [
+      0.25,
+      0.5,
+      0.75
+     ],
+     "glossiness": 171.0
+    },
+    "secondary": {
+     "specular": null,
+     "glossiness": null
+    },
+    "tertiary": {
+     "specular": [
+      0.25,
+      0.5,
+      0.75
+     ],
+     "glossiness": 0.25
+    }
+   },
+   "decal": {
+    "red": [
+     0.75,
+     0.25,
+     0.5
+    ],
+    "green": null,
+    "blue": [
+     0.125,
+     0.25,
+     1.0
+    ],
+    "source_path": "",
+    "export_path": null
+   }
+  },
+  "group": {
+   "name": "StarBreaker Palette Test Ship 0a1b2c",
+   "signature": "palette_group_v8:8d37da084b1b7f32faae53b3f485eb0a098f732b416a6bc70f03b34f846144ce",
+   "sockets": [
+    [
+     "Decal Color",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Decal Alpha",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Decal Red",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Decal Green",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Decal Blue",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Primary",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Primary SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Primary Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Secondary",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Secondary SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Secondary Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Tertiary",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Tertiary SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Tertiary Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Glass Color",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Glass SpecColor",
+     "OUTPUT",
+     "NodeSocketColor"
+    ],
+    [
+     "Glass Glossiness",
+     "OUTPUT",
+     "NodeSocketFloat"
+    ],
+    [
+     "Decal UV",
+     "INPUT",
+     "NodeSocketVector"
+    ]
+   ],
+   "nodes": [
+    [
+     "NodeGroupInput",
+     "",
+     null
+    ],
+    [
+     "NodeGroupOutput",
+     "",
+     null
+    ],
+    [
+     "ShaderNodeRGB",
+     "Primary",
+     [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Primary SpecColor",
+     [
+      0.25,
+      0.5,
+      0.75,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Secondary",
+     [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Tertiary",
+     [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Tertiary SpecColor",
+     [
+      0.25,
+      0.5,
+      0.75,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeValue",
+     "Tertiary Glossiness",
+     0.25
+    ],
+    [
+     "ShaderNodeRGB",
+     "Glass Color",
+     [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Decal Red",
+     [
+      0.75,
+      0.25,
+      0.5,
+      1.0
+     ]
+    ],
+    [
+     "ShaderNodeRGB",
+     "Decal Blue",
+     [
+      0.125,
+      0.25,
+      1.0,
+      1.0
+     ]
+    ]
+   ],
+   "tints": [],
+   "links": [
+    [
+     2,
+     "Color",
+     1,
+     "Primary"
+    ],
+    [
+     3,
+     "Color",
+     1,
+     "Primary SpecColor"
+    ],
+    [
+     4,
+     "Color",
+     1,
+     "Secondary"
+    ],
+    [
+     5,
+     "Color",
+     1,
+     "Tertiary"
+    ],
+    [
+     6,
+     "Color",
+     1,
+     "Tertiary SpecColor"
+    ],
+    [
+     7,
+     "Value",
+     1,
+     "Tertiary Glossiness"
+    ],
+    [
+     8,
+     "Color",
+     1,
+     "Glass Color"
+    ],
+    [
+     9,
+     "Color",
+     1,
+     "Decal Red"
+    ],
+    [
+     10,
+     "Color",
+     1,
+     "Decal Blue"
+    ]
+   ]
+  }
+ }
+]

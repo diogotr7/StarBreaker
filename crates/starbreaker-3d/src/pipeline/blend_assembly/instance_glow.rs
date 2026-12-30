@@ -14,10 +14,15 @@
 //! [`linked_instance_glows`] reads every light list of scene.json and returns,
 //! for each (interior index, brush key), the JSON text of the object property
 //! `starbreaker_instance_glow`: `{"active": [r, g, b], "states": {name: [r, g, b]}}`.
+//! [`active_glow`] is the value for [`RGB_PROPERTY`], which the materials read: an Attribute
+//! node cannot read inside a JSON text.
 
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
+use starbreaker_blend::IdPropValue;
+
+use super::light_power::ENGINE_MAX_HALF_ANGLE_DEG;
 
 type Rgb = [f64; 3];
 
@@ -73,11 +78,27 @@ pub(super) fn linked_instance_glows(scene: &Value) -> HashMap<(usize, String), S
         .collect()
 }
 
+/// The object property with the glow of the active light state, for the materials.
+pub(super) const RGB_PROPERTY: &str = "starbreaker_instance_glow_rgb";
+
+/// The object properties of an instance with this glow (`starbreaker_instance_glow` JSON text).
+pub(super) fn object_properties(glow: Option<&str>) -> Vec<(String, IdPropValue)> {
+    let Some(glow) = glow else { return Vec::new() };
+    let rgb = active_glow(glow).map(|rgb| (RGB_PROPERTY.to_string(), IdPropValue::DoubleArray(rgb.to_vec())));
+    std::iter::once(("starbreaker_instance_glow".to_string(), IdPropValue::String(glow.to_string()))).chain(rgb).collect()
+}
+
+/// The `active` glow of a `starbreaker_instance_glow` JSON text (`instance_glow_rgb` in the
+/// add-on's `runtime/instance_glow.py`).
+pub(super) fn active_glow(text: &str) -> Option<Rgb> {
+    let glow: Value = serde_json::from_str(text).ok()?;
+    let channels: Option<Vec<f64>> = glow.get("active")?.as_array()?.iter().map(Value::as_f64).collect();
+    channels?.try_into().ok()
+}
+
 /// Smallest bulb radius and plane side the engine's light setters accept (m).
 const MIN_LINK_BULB_RADIUS: f64 = 0.002;
 const MIN_LINK_PLANE_SIDE: f64 = 0.004;
-/// Largest projector half FOV the glow amount uses (degrees).
-const MAX_LINK_HALF_FOV_DEG: f64 = 87.5;
 /// Rec. 709 luminance weights, as `common.GetLuminance`.
 const REC709: Rgb = [0.2126, 0.7152, 0.0722];
 
@@ -93,7 +114,7 @@ fn link_geometry(light: &Value) -> Option<f64> {
     match light.get("light_type")?.as_str()? {
         "Omni" | "SoftOmni" => Some(4.0 * std::f64::consts::PI * (1.0 + bulb()?).powi(2)),
         "Projector" => {
-            let half_fov = number("outer_angle")?.min(MAX_LINK_HALF_FOV_DEG).to_radians();
+            let half_fov = number("outer_angle")?.min(f64::from(ENGINE_MAX_HALF_ANGLE_DEG)).to_radians();
             let omega = 4.0 * half_fov.sin().powi(2).asin();
             let textured = light.get("projector_texture").and_then(Value::as_str).is_some_and(|t| !t.is_empty());
             Some(omega * (1.0 + bulb()?).powi(2) * if textured { 0.5 } else { 1.0 })
@@ -121,7 +142,7 @@ fn link_colour(colour: Rgb, grey: bool) -> Rgb {
 /// Colour x `intensity_raw` of one light state, or `None` if the state lacks
 /// either. A state with `use_temperature` has the colour of its temperature,
 /// as the light itself (`socpak::temperature_rgb`).
-fn state_glow(state: &Value) -> Option<Rgb> {
+pub(super) fn state_glow(state: &Value) -> Option<Rgb> {
     let intensity = state.get("intensity_raw")?.as_f64()?;
     let temperature = state.get("temperature").and_then(Value::as_f64);
     let colour = match (state.get("use_temperature").and_then(Value::as_bool), temperature) {

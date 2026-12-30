@@ -7,7 +7,8 @@
 //! `docs/engine-light-ambient-exposure-rule.md`, "Light clip box".
 
 use super::*;
-use crate::light_tree::{Graph, MATH_MULTIPLY, MATH_MULTIPLY_ADD};
+use crate::light_tree::{MATH_MULTIPLY, MATH_MULTIPLY_ADD};
+use crate::node_tree::NodeTree;
 use crate::light_tree_point::{vector_math, VECTOR_MATH_DOT_PRODUCT, VECTOR_MATH_SUBTRACT};
 
 /// A light clip box in the lamp object's frame (Blender axes, metres).
@@ -46,11 +47,13 @@ fn high_face(u: f32, fade_max: f32) -> f32 {
     if fade_max < 1.0 { ((1.0 - u) / (1.0 - fade_max)).clamp(0.0, 1.0) } else { f32::from(u < 1.0) }
 }
 
+/// The node that gives the factor of the box.
+pub(crate) const CLIP_BOX_NODE: &str = "box squared";
 const MATH_LESS_THAN: i16 = 15;
 const MATH_GREATER_THAN: i16 = 16;
 
 /// Add the clip-box nodes of `point` (the shaded point) to `g`; returns the (node, socket) of the factor.
-pub(crate) fn clip_box_factor(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize), b: &LampClipBox) -> (usize, usize) {
+pub(crate) fn clip_box_factor(g: &mut NodeTree, ptrs: &mut PtrAlloc, point: (usize, usize), b: &LampClipBox) -> (usize, usize) {
     let from_corner = vector_math(g, ptrs, "p - box corner", VECTOR_MATH_SUBTRACT, b.origin);
     g.link(ptrs, point, (from_corner, 0));
 
@@ -84,7 +87,7 @@ pub(crate) fn clip_box_factor(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize,
             (m, 0)
         })
         .expect("three axes give six faces");
-    let squared = g.math(ptrs, "box squared", MATH_MULTIPLY, false, -900.0, [0.0; 3]);
+    let squared = g.math(ptrs, CLIP_BOX_NODE, MATH_MULTIPLY, false, -900.0, [0.0; 3]);
     g.link(ptrs, product, (squared, 0));
     g.link(ptrs, product, (squared, 1));
     (squared, 0)

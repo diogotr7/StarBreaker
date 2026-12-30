@@ -109,7 +109,10 @@ pub fn vec_roll_to_mat3(vec: [f32; 3], roll: f32) -> Mat3 {
 pub fn mat3_vec_to_roll(mat: &Mat3, vec: [f32; 3]) -> f32 {
     let r = mul(&transpose(&vec_roll_to_mat3(vec, 0.0)), mat);
     // Twist about Y of the rotation r: 2·atan2(q.y, q.w) = atan2(4wy, 2(w² − y²)).
-    (r[2][0] - r[0][2]).atan2(r[0][0] + r[2][2])
+    // In f64, rounded to f32: the last bit of `f32::atan2` depends on the C library of the system
+    // (glibc 2.35 and 2.43 differ), so an export would depend on the PC. The f32 `sin_cos` in
+    // `axis_angle` stays: Blender's matrices need its bits.
+    f64::from(r[2][0] - r[0][2]).atan2(f64::from(r[0][0] + r[2][2])) as f32
 }
 
 /// A bone's rest pose in armature space.
@@ -277,7 +280,7 @@ impl ArmatureData {
     }
 
     /// Write the `AR` block and its `Bone` blocks.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn crate::BlendSink) {
         write_block(out, b"AR\0\0", SDNA_IDX_ARMATURE, self.armature_ptr, 1, &self.armature);
         for (ptr, data) in &self.bones {
             write_block(out, b"DATA", SDNA_IDX_BONE, *ptr, 1, data);

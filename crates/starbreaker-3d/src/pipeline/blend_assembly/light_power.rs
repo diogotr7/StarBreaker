@@ -8,7 +8,8 @@
 //! light at a distance. A Planar light gives `C` times the solid angle of its
 //! rectangle. Blender's point light of power `P` gives `P / (4 pi^2 d^2)`
 //! (measured in Blender 5.3.1). [`power_per_intensity`] is the Blender power for
-//! intensity 1 that keeps the render in engine scene units. Not reproduced: the
+//! intensity 1 that keeps the render in engine scene units, matched at the light
+//! radius because a light with `t = 0` has no far field (WOR-4183). Not reproduced: the
 //! engine dims lamps within ~3-4 m of the camera (rule, "The lamp upload, read
 //! from the capture"). Rule and measurement:
 //! `docs/engine-light-ambient-exposure-rule.md` sections 1-2. The Blender
@@ -27,12 +28,15 @@ use starbreaker_blend::{LampClipBox, LightDistance, LightWindow, PlanarCone, Pla
 use crate::types::LightClipBox;
 
 /// Blender power per unit of authored intensity, or `None` where the rule does
-/// not apply: a sun, or a Planar light without a plane size. Punctual:
-/// `4 pi^2 / t^2`; Planar: `pi^2 w h / rb_gpu^2`.
+/// not apply: a sun, a Planar light without a plane size, or a punctual light with
+/// neither a window nor a falloff (`t = 0`). Punctual: `4 pi^2 n^2`, `n` =
+/// [`LightWindow::reach_gain`] of its `window`, or the far field `4 pi^2 / t^2` for a
+/// light without one; Planar: `pi^2 w h / rb_gpu^2`.
 pub(super) fn power_per_intensity(
     lamp_type: i16,
     attenuation_tweak: f32,
     plane_size_m: Option<(f32, f32)>,
+    window: Option<&LightDistance>,
 ) -> Option<f32> {
     match lamp_type {
         1 => None,
@@ -40,7 +44,11 @@ pub(super) fn power_per_intensity(
             let rb_gpu = (width + height) / 4.0;
             if rb_gpu > 0.0 { PI * PI * width * height / (rb_gpu * rb_gpu) } else { 0.0 }
         }),
-        _ => Some(4.0 * PI * PI / (attenuation_tweak * attenuation_tweak)),
+        _ => match window {
+            Some(LightDistance::Punctual(window)) => Some(4.0 * PI * PI * window.reach_gain().powi(2)),
+            _ if attenuation_tweak > 0.0 => Some(4.0 * PI * PI / (attenuation_tweak * attenuation_tweak)),
+            _ => None,
+        },
     }
 }
 
@@ -49,14 +57,25 @@ pub(super) fn power_per_intensity(
 /// 0.35 mm). Engine constant, not in the data; the add-on has the same constant.
 pub(super) const ENGINE_MIN_BULB_RADIUS_M: f32 = 0.002;
 
+/// Largest half-angle (degrees) a light has in the engine: its light node stores
+/// `min(FOV / 2, 87.5)` and uses that angle everywhere (rule section
+/// 1, "The largest angle", WOR-4185). Engine constant, not in the data.
+pub(super) const ENGINE_MAX_HALF_ANGLE_DEG: f32 = 87.5;
+
+/// The half-angle (degrees) the engine uses for a light authored with `outer_angle_deg`
+/// (`projectorParams.FOV / 2`), or `None` without an angle above 0.
+pub(super) fn engine_half_angle(outer_angle_deg: Option<f32>) -> Option<f32> {
+    outer_angle_deg.filter(|a| *a > 0.0).map(|a| a.min(ENGINE_MAX_HALF_ANGLE_DEG))
+}
+
 /// The bulb radius the engine's shader uses (`1 / attenuationParams.y`, WOR-1733):
-/// Omni / SoftOmni `max(rb, 0.002)`; Projector that over `tan(outer half-angle)`
-/// (`None` without a usable angle). Other lamp types have none here.
+/// Omni / SoftOmni `max(rb, 0.002)`; Projector that over `tan` of its [`engine_half_angle`]
+/// (`None` without an angle). Other lamp types have none here.
 pub(super) fn engine_bulb_radius(lamp_type: i16, bulb_radius_m: f32, outer_angle_deg: Option<f32>) -> Option<f32> {
     let rb = bulb_radius_m.max(ENGINE_MIN_BULB_RADIUS_M);
     match lamp_type {
         0 => Some(rb),
-        2 => outer_angle_deg.filter(|a| *a > 0.0 && *a < 90.0).map(|a| rb / a.to_radians().tan()),
+        2 => engine_half_angle(outer_angle_deg).map(|a| rb / a.to_radians().tan()),
         _ => None,
     }
 }
@@ -73,7 +92,7 @@ pub(super) const FORCED_FADE_FRACTION: f32 = 0.2;
 /// Omni / SoftOmni / Projector lamp on the engine's bulb radius
 /// ([`engine_bulb_radius`]), the forced fade alone for an area (Planar) lamp (rule
 /// section 1, "Planar lights"), or `None` for a sun and for a light whose window
-/// is undefined: light radius or tweak not positive, a projector without an angle.
+/// is undefined: light radius not positive, tweak negative, a projector without an angle.
 pub(super) fn cycles_window(
     lamp_type: i16,
     bulb_radius_m: f32,
@@ -86,7 +105,7 @@ pub(super) fn cycles_window(
         return None;
     }
     match lamp_type {
-        0 | 2 if attenuation_tweak > 0.0 => engine_bulb_radius(lamp_type, bulb_radius_m, outer_angle_deg).map(|bulb_radius_m| LightDistance::Punctual(LightWindow {
+        0 | 2 if attenuation_tweak >= 0.0 => engine_bulb_radius(lamp_type, bulb_radius_m, outer_angle_deg).map(|bulb_radius_m| LightDistance::Punctual(LightWindow {
             bulb_radius_m,
             attenuation_tweak,
             radius_m,
@@ -101,11 +120,11 @@ pub(super) fn cycles_window(
     }
 }
 
-/// The spot cone of a Planar light (WOR-2108): `outer_angle` is half its
-/// `projectorParams.FOV`; the rectangle is `planeWidth` (lamp +X) by `planeHeight`.
-/// `None` without an angle in `(0, 90)` degrees or without the plane size.
+/// The spot cone of a Planar light (WOR-2108) from its [`engine_half_angle`]; the
+/// rectangle is `planeWidth` (lamp +X) by `planeHeight`. `None` without an angle or
+/// without the plane size.
 fn planar_cone(outer_angle_deg: Option<f32>, plane_size: Option<(f32, f32)>) -> Option<PlanarCone> {
-    let outer = outer_angle_deg.filter(|a| *a > 0.0 && *a < 90.0)?;
+    let outer = engine_half_angle(outer_angle_deg)?;
     let (width, height) = plane_size?;
     Some(PlanarCone { cos_outer: outer.to_radians().cos(), half_size: [width * 0.5, height * 0.5] })
 }

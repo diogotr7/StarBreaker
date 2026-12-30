@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 
 ADDON_ROOT = Path(__file__).resolve().parent.parent / "starbreaker_addon"
@@ -178,7 +178,8 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         bpy = types.ModuleType("bpy")
         sys.modules["bpy"] = bpy
     bpy.types = types.SimpleNamespace(Context=object, Object=object, ID=object, Light=object)
-    bpy.data = types.SimpleNamespace(objects=FakeObjects(), lights=[], filepath="")
+    bpy.data = types.SimpleNamespace(objects=FakeObjects(), lights=[], images=[], node_groups=[], filepath="")
+    bpy.path = types.SimpleNamespace(abspath=lambda path: path)
 
     mathutils = sys.modules.get("mathutils")
     if mathutils is None:
@@ -207,7 +208,7 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         spec.loader.exec_module(module)
         return module
 
-    constants = _load("sb_pkg_test_runtime.constants", ADDON_ROOT / "runtime" / "constants.py")
+    _load("sb_pkg_test_runtime.constants", ADDON_ROOT / "runtime" / "constants.py")
     runtime_pkg = types.ModuleType("sb_pkg_test_runtime")
     runtime_pkg.__path__ = [str(ADDON_ROOT / "runtime")]
     sys.modules["sb_pkg_test_runtime"] = runtime_pkg
@@ -239,93 +240,9 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
     manifest_stub.SceneInstanceRecord = SceneInstanceRecord
     sys.modules["sb_pkg_test_addon.manifest"] = manifest_stub
 
-    palette_stub = types.ModuleType("sb_pkg_test_addon.palette")
-    palette_stub.palette_id_for_livery_instance = lambda *args, **kwargs: None
-    palette_stub.resolved_palette_id = lambda package, requested, inherited: requested or inherited
-    sys.modules["sb_pkg_test_addon.palette"] = palette_stub
-
-    validators_stub = types.ModuleType("sb_pkg_test_runtime.validators")
-    validators_stub._purge_orphaned_file_backed_images = lambda: 0
-    validators_stub._purge_orphaned_managed_materials = lambda: 0
-    validators_stub._purge_orphaned_runtime_actions = lambda: 0
-    validators_stub._purge_orphaned_runtime_groups = lambda: 0
-    sys.modules["sb_pkg_test_runtime.validators"] = validators_stub
-
-    world_stub = types.ModuleType("sb_pkg_test_runtime.skybox_world")
-    world_stub.apply_package_world = lambda *_args: None
-    sys.modules[world_stub.__name__] = world_stub
-
-    depth_stub = types.ModuleType("sb_pkg_test_runtime.transparent_depth")
-    depth_stub.apply_to_context = lambda *_args: False
-    sys.modules[depth_stub.__name__] = depth_stub
-
-    importer_stub = types.ModuleType("sb_pkg_test_runtime.importer")
-    importer_stub.events = []
-
-    class PackageImporter:
-        def __init__(self, context, package, progress_callback=None, package_root=None, create_template_collection=True):
-            self.context = context
-            self.package = package
-            self.progress_callback = progress_callback
-            self.package_root = package_root
-
-        def import_scene(self, prefer_cycles=True, palette_id=None):
-            importer_stub.events.append(("import", str(self.package.scene_path), prefer_cycles, palette_id))
-            return "imported-root"
-
-        def publish_translation_report(self):
-            return {}
-
-        def rebuild_object_materials(self, obj, palette_id):
-            importer_stub.events.append(("rebuild", obj.name, palette_id))
-            return 1
-
-        # Counters (not events) so exact-event-list assertions stay stable.
-        def _flush_pending_orphan_materials(self):
-            importer_stub.flush_calls += 1
-
-        def _apply_deferred_pom_background_bias(self):
-            importer_stub.pom_bias_calls += 1
-
-        def apply_projected_decals(self, package_root):
-            importer_stub.projector_calls.append(package_root.name)
-            return []
-
-        def apply_relief_pom_foreign_hosts(self, package_root):
-            return 0
-
-        def apply_environment_probes(self, package_root):
-            importer_stub.env_probe_calls.append(package_root.name)
-            return []
-
-        def apply_holo_volumes(self, package_root):
-            return []
-
-        def apply_fog_volumes(self, package_root):
-            return []
-
-        def apply_area_lights(self, package_root):
-            importer_stub.area_light_calls.append(package_root.name)
-            return {}
-
-        def apply_skin_media(self, package_root):
-            importer_stub.skin_media_calls.append(package_root.name)
-
-    importer_stub.PackageImporter = PackageImporter
-    importer_stub.flush_calls = 0
-    importer_stub.pom_bias_calls = 0
-    importer_stub.projector_calls = []
-    importer_stub.env_probe_calls = []
-    importer_stub.area_light_calls = []
-    importer_stub.skin_media_calls = []
-    sys.modules["sb_pkg_test_runtime.importer"] = importer_stub
-
     source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text()
     source = source.replace("from ..manifest import", "from sb_pkg_test_addon.manifest import")
-    source = source.replace("from ..palette import", "from sb_pkg_test_addon.palette import")
     source = source.replace("from .constants import", "from sb_pkg_test_runtime.constants import")
-    source = source.replace("from .validators import", "from sb_pkg_test_runtime.validators import")
-    source = source.replace("from .importer import PackageImporter", "from sb_pkg_test_runtime.importer import PackageImporter")
     module = types.ModuleType("sb_pkg_test_runtime.package_ops")
     module.__file__ = str(ADDON_ROOT / "runtime" / "package_ops.py")
     module.__package__ = "sb_pkg_test_runtime"
@@ -343,7 +260,7 @@ class PackageOpsTests(unittest.TestCase):
         light[self.package_ops.PROP_LIGHT_STATES_JSON] = json.dumps({"defaultState": {
             "temperature": None, "use_temperature": True,
             "color": [0.25, 0.5, 0.75], "intensity_cd": 0.0}})
-        utils = types.ModuleType("sb_pkg_test_runtime.importer.utils")
+        utils = types.ModuleType("sb_pkg_test_runtime.importer.light_power")
         utils._light_energy_to_blender = lambda *args, **kwargs: 0.0
         with patch.dict(sys.modules, {utils.__name__: utils}):
             self.assertTrue(self.package_ops._apply_state_to_light(light, "defaultState"))
@@ -359,7 +276,7 @@ class PackageOpsTests(unittest.TestCase):
         light[self.package_ops.PROP_LIGHT_STATES_JSON] = json.dumps({"auxiliaryState": {
             "intensity_raw": 0.4, "intensity_cd": 600.0, "color": [1.0, 1.0, 1.0]}})
         calls = []
-        utils = types.ModuleType("sb_pkg_test_runtime.importer.utils")
+        utils = types.ModuleType("sb_pkg_test_runtime.importer.light_power")
         utils._light_energy_to_blender = lambda *args, **kwargs: calls.append(kwargs) or 7.0
         with patch.dict(sys.modules, {utils.__name__: utils}):
             self.assertTrue(self.package_ops._apply_state_to_light(light, "auxiliaryState"))
@@ -386,216 +303,9 @@ class PackageOpsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.package_ops, cls.bpy = _load_package_ops()
-        cls._original_remove_existing_package_instances = cls.package_ops._remove_existing_package_instances
-        cls._original_suspend_heavy_viewports = cls.package_ops._suspend_heavy_viewports
 
     def setUp(self) -> None:
         self.bpy.data.objects = FakeObjects()
-        self.package_ops._remove_existing_package_instances = type(self)._original_remove_existing_package_instances
-        self.package_ops._suspend_heavy_viewports = type(self)._original_suspend_heavy_viewports
-
-    def test_remove_existing_package_instances_replaces_matching_scene_path(self) -> None:
-        scene_path = (FAKE_ROOT / "vulture/scene.json")
-        other_scene_path = (FAKE_ROOT / "aurora/scene.json")
-        package_root = FakeObject(
-            "StarBreaker DRAK Vulture",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(scene_path),
-        )
-        child = FakeObject("Vulture Child")
-        child.parent = package_root
-        package_root.children.append(child)
-        other_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(other_scene_path),
-        )
-        self.bpy.data.objects.extend([package_root, child, other_root])
-
-        from unittest.mock import patch
-        area_lights = types.ModuleType("sb_pkg_test_runtime.importer.area_lights")
-        cleaned_roots = []
-
-        def remove_area_lights(root):
-            self.assertIn(root, self.bpy.data.objects)
-            cleaned_roots.append(root)
-
-        area_lights.remove_area_lights = remove_area_lights
-        with patch.dict(sys.modules, {area_lights.__name__: area_lights}):
-            removed = self.package_ops._remove_existing_package_instances(scene_path)
-
-        self.assertEqual(removed, 2)
-        self.assertEqual(cleaned_roots, [package_root])
-        self.assertEqual(self.bpy.data.objects.removed, [("Vulture Child", True), ("StarBreaker DRAK Vulture", True)])
-        self.assertEqual(list(self.bpy.data.objects), [other_root])
-
-    def test_import_package_removes_existing_package_before_import(self) -> None:
-        events: list[tuple[str, str]] = []
-
-        def _cleanup(scene_path):
-            events.append(("cleanup", str(scene_path)))
-            return 1
-
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        self.package_ops._remove_existing_package_instances = _cleanup
-        self.package_ops._suspend_heavy_viewports = _no_suspend
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-
-        context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace(engine="BLENDER_EEVEE")))
-        root = self.package_ops.import_package(context, str(FAKE_ROOT / "vulture/scene.json"), prefer_cycles=False, palette_id="palette/test")
-
-        self.assertEqual(root, "imported-root")
-        self.assertEqual(events, [("cleanup", str((FAKE_ROOT / "vulture/scene.json")))])
-        self.assertEqual(
-            importer_stub.events,
-            [("import", str((FAKE_ROOT / "vulture/scene.json")), False, "palette/test")],
-        )
-
-    def test_import_package_removes_unmodified_blender_startup_cube(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        cube = FakeObject("Cube")
-        cube.type = "MESH"
-        cube.data = FakeMeshData(name="Cube", vertex_count=8, polygon_count=6)
-        cube.location = (0.0, 0.0, 0.0)
-        cube.rotation_euler = (0.0, 0.0, 0.0)
-        cube.scale = (1.0, 1.0, 1.0)
-        self.bpy.data.objects.append(cube)
-        self.package_ops._suspend_heavy_viewports = _no_suspend
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-
-        context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace(engine="BLENDER_EEVEE")))
-        self.package_ops.import_package(context, str(FAKE_ROOT / "vulture/scene.json"), prefer_cycles=False)
-
-        self.assertEqual(self.bpy.data.objects.removed, [("Cube", True)])
-        self.assertNotIn(cube, self.bpy.data.objects)
-
-    def test_startup_cube_cleanup_preserves_user_modified_cube(self) -> None:
-        cube = FakeObject("Cube", user_modified=True)
-        cube.type = "MESH"
-        cube.data = FakeMeshData(name="Cube", vertex_count=8, polygon_count=6)
-        cube.location = (0.0, 0.0, 0.0)
-        cube.rotation_euler = (0.0, 0.0, 0.0)
-        cube.scale = (1.0, 1.0, 1.0)
-        self.bpy.data.objects.append(cube)
-
-        removed = self.package_ops._remove_default_startup_cube()
-
-        self.assertEqual(removed, 0)
-        self.assertEqual(list(self.bpy.data.objects), [cube])
-        self.assertEqual(self.bpy.data.objects.removed, [])
-
-    def test_refresh_materials_rebuilds_only_meshes_with_sidecars(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-        mesh = FakeObject("hull", starbreaker_material_sidecar="hull.materials.json")
-        mesh.type = "MESH"
-        empty = FakeObject("helper", starbreaker_material_sidecar="helper.materials.json")
-        empty.type = "EMPTY"
-        mesh.parent = package_root
-        empty.parent = package_root
-        package_root.children.extend([mesh, empty])
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            applied = self.package_ops.refresh_materials_for_package_root(
-                types.SimpleNamespace(),
-                package_root,
-                "palette/test",
-            )
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(importer_stub.events, [("rebuild", "hull", "palette/test")])
-        self.assertEqual(package_root["starbreaker_palette_id"], "palette/test")
-        self.assertEqual(mesh["starbreaker_palette_id"], "palette/test")
-
-    def test_material_refresh_session_processes_meshes_incrementally(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-        mesh_a = FakeObject("hull", starbreaker_material_sidecar="hull.materials.json")
-        mesh_b = FakeObject("wing", starbreaker_material_sidecar="wing.materials.json")
-        for mesh in (mesh_a, mesh_b):
-            mesh.type = "MESH"
-            mesh.data = FakeMeshData(FakeUVLayers(["UVMap"], active_index=-1))
-            mesh.parent = package_root
-            package_root.children.append(mesh)
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        original_perf_counter = self.package_ops.time.perf_counter
-        perf_values = iter([0.0, 1.0, 2.0, 3.0])
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            self.package_ops.time.perf_counter = lambda: next(perf_values)
-            context = types.SimpleNamespace(view_layer=FakeViewLayer())
-            session = self.package_ops.MaterialRefreshSession(
-                context,
-                package_root,
-                "palette/test",
-                purge_orphans=False,
-            )
-
-            self.assertFalse(session.step(budget_seconds=0.001, min_objects=1))
-            self.assertEqual(session.applied, 1)
-            self.assertEqual(session.progress, 0.5)
-
-            self.assertTrue(session.step(budget_seconds=0.001, min_objects=1))
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-            self.package_ops.time.perf_counter = original_perf_counter
-
-        self.assertEqual(session.applied, 2)
-        self.assertEqual(session.progress, 1.0)
-        self.assertTrue(session.done)
-        self.assertEqual(package_root["starbreaker_palette_id"], "palette/test")
-        self.assertEqual(mesh_a["starbreaker_palette_id"], "palette/test")
-        self.assertEqual(mesh_b["starbreaker_palette_id"], "palette/test")
-        self.assertEqual(context.view_layer.update_count, 1)
-        self.assertEqual(
-            importer_stub.events,
-            [("rebuild", "wing", "palette/test"), ("rebuild", "hull", "palette/test")],
-        )
 
     def test_decal_offset_control_enabled_detects_modifier_in_root_tree(self) -> None:
         package_root = FakeObject("StarBreaker RSI Aurora", starbreaker_package_root=True)
@@ -609,7 +319,7 @@ class PackageOpsTests(unittest.TestCase):
 
         self.assertTrue(self.package_ops.decal_offset_control_enabled(package_root))
 
-    def test_apply_decal_offsets_to_package_root_updates_only_selected_root(self) -> None:
+    def test_decal_offset_sliders_update_only_the_selected_root(self) -> None:
         package_root = FakeObject("StarBreaker RSI Aurora", starbreaker_package_root=True)
         exterior = FakeObject(
             "hull",
@@ -633,14 +343,15 @@ class PackageOpsTests(unittest.TestCase):
         package_root.children.extend([exterior, interior])
         other_root.children.append(other)
 
-        updated = self.package_ops.apply_decal_offsets_to_package_root(package_root, 0.0075, 0.0025)
+        ops = self.package_ops
+        self.assertEqual(ops.set_decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_EXTERNAL, 0.0075), 1)
+        self.assertEqual(ops.set_decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_INTERNAL, 0.0025), 1)
 
-        self.assertEqual(updated, 2)
         self.assertAlmostEqual(exterior.modifiers[0].strength, 0.0075)
         self.assertAlmostEqual(interior.modifiers[0].strength, 0.0025)
         self.assertAlmostEqual(other.modifiers[0].strength, 0.005)
 
-    def test_apply_decal_offsets_uses_instance_sidecar_when_object_prop_missing(self) -> None:
+    def test_decal_offset_slider_uses_instance_sidecar_when_object_prop_missing(self) -> None:
         package_root = FakeObject("StarBreaker RSI Aurora", starbreaker_package_root=True)
         child = FakeObject(
             "weapon",
@@ -654,542 +365,63 @@ class PackageOpsTests(unittest.TestCase):
         child.parent = package_root
         package_root.children.append(child)
 
-        updated = self.package_ops.apply_decal_offsets_to_package_root(package_root, 0.009, 0.003)
+        updated = self.package_ops.set_decal_offset_strength(
+            package_root, self.package_ops.PROP_DECAL_OFFSET_INTERNAL, 0.003
+        )
 
         self.assertEqual(updated, 1)
         self.assertAlmostEqual(child.modifiers[0].strength, 0.003)
 
-    def test_material_refresh_session_splits_orphan_cleanup_across_steps(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
+    def _small_ship(self) -> tuple[FakeObject, FakeObject, FakeObject]:
+        """A package root with a hull and a cooler, both exported at 1 mm (a hull under 16 m)."""
+        package_root = FakeObject("StarBreaker small", starbreaker_package_root=True)
+        hull = FakeObject("hull", starbreaker_material_sidecar="Data/Objects/Spaceships/Ships/X/ext_TEX0.materials.json")
+        cooler = FakeObject("cooler", starbreaker_material_sidecar="Data/Objects/Spaceships/Coolers/c_TEX0.materials.json")
+        for child in (hull, cooler):
+            child.modifiers = [FakeModifier("StarBreaker Decal Offset", "DISPLACE", 0.001)]
+            child.parent = package_root
+            package_root.children.append(child)
+        return package_root, hull, cooler
 
-        @contextmanager
-        def _no_mode(_context):
-            yield
+    def test_interior_decal_slider_leaves_a_small_hull_at_its_exported_lift(self) -> None:
+        package_root, hull, cooler = self._small_ship()
+        ops = self.package_ops
 
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-        mesh = FakeObject("hull", starbreaker_material_sidecar="hull.materials.json")
-        mesh.type = "MESH"
-        mesh.data = FakeMeshData(FakeUVLayers(["UVMap"], active_index=-1))
-        mesh.parent = package_root
-        package_root.children.append(mesh)
+        self.assertAlmostEqual(ops.decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_EXTERNAL), 0.001)
+        ops.set_decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_INTERNAL, 0.002)
 
-        cleanup_events: list[str] = []
-        clock = {"value": 0.0}
+        self.assertAlmostEqual(hull.modifiers[0].strength, 0.001)
+        self.assertAlmostEqual(cooler.modifiers[0].strength, 0.002)
+        self.assertAlmostEqual(ops.decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_EXTERNAL), 0.001)
+        self.assertAlmostEqual(ops.decal_offset_strength(package_root, ops.PROP_DECAL_OFFSET_INTERNAL), 0.002)
 
-        def _cleanup_step(name: str):
-            def _run() -> int:
-                cleanup_events.append(name)
-                clock["value"] += 1.0
-                return 1
+    def test_exterior_decal_slider_leaves_container_objects_alone(self) -> None:
+        # The exporter gives an object-container brush the interior lift, also with a hull material file.
+        package_root, hull, brush = self._small_ship()
+        anchor = FakeObject("interior_cabin_000")
+        anchor.parent = package_root
+        package_root.children.append(anchor)
+        package_root.children.remove(brush)
+        brush["starbreaker_material_sidecar"] = hull["starbreaker_material_sidecar"]
+        brush.parent = anchor
+        anchor.children.append(brush)
 
-            return _run
-
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        original_perf_counter = self.package_ops.time.perf_counter
-        original_purges = (
-            self.package_ops._purge_orphaned_managed_materials,
-            self.package_ops._purge_orphaned_runtime_groups,
-            self.package_ops._purge_orphaned_runtime_actions,
-            self.package_ops._purge_orphaned_file_backed_images,
-        )
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            self.package_ops.time.perf_counter = lambda: clock["value"]
-            self.package_ops._purge_orphaned_managed_materials = _cleanup_step("materials")
-            self.package_ops._purge_orphaned_runtime_groups = _cleanup_step("groups")
-            self.package_ops._purge_orphaned_runtime_actions = _cleanup_step("actions")
-            self.package_ops._purge_orphaned_file_backed_images = _cleanup_step("images")
-
-            context = types.SimpleNamespace(view_layer=FakeViewLayer())
-            session = self.package_ops.MaterialRefreshSession(context, package_root)
-
-            self.assertFalse(session.step(budget_seconds=0.1, min_objects=1))
-            self.assertEqual(cleanup_events, ["materials"])
-            self.assertFalse(session.done)
-            self.assertLess(session.progress, 1.0)
-
-            self.assertFalse(session.step(budget_seconds=0.1, min_objects=1))
-            self.assertEqual(cleanup_events, ["materials", "groups"])
-
-            self.assertFalse(session.step(budget_seconds=0.1, min_objects=1))
-            self.assertEqual(cleanup_events, ["materials", "groups", "actions"])
-
-            self.assertTrue(session.step(budget_seconds=0.1, min_objects=1))
-            self.assertEqual(cleanup_events, ["materials", "groups", "actions", "images"])
-            self.assertEqual(session.progress, 1.0)
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-            self.package_ops.time.perf_counter = original_perf_counter
-            (
-                self.package_ops._purge_orphaned_managed_materials,
-                self.package_ops._purge_orphaned_runtime_groups,
-                self.package_ops._purge_orphaned_runtime_actions,
-                self.package_ops._purge_orphaned_file_backed_images,
-            ) = original_purges
-
-    def test_material_refresh_session_flushes_importer_orphan_queue(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            context = types.SimpleNamespace(view_layer=FakeViewLayer())
-            session = self.package_ops.MaterialRefreshSession(
-                context,
-                package_root,
-                purge_orphans=False,
+        interior = types.SimpleNamespace(parent_entity_name="", name="cabin")
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(interiors=[interior]))
+        with mock.patch.object(self.package_ops, "_load_package_from_root", return_value=package):
+            self.package_ops.set_decal_offset_strength(
+                package_root, self.package_ops.PROP_DECAL_OFFSET_EXTERNAL, 0.004
             )
-            flushed = []
-            session.importer._flush_pending_orphan_materials = lambda: flushed.append(True)
 
-            self.assertTrue(session.step())
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
+        self.assertAlmostEqual(hull.modifiers[0].strength, 0.004)
+        self.assertAlmostEqual(brush.modifiers[0].strength, 0.001)
 
-        self.assertEqual(flushed, [True])
+    def test_decal_offset_strength_is_none_for_a_group_with_no_decals(self) -> None:
+        package_root, hull, _cooler = self._small_ship()
+        package_root.children.remove(hull)
 
-    def test_refresh_materials_uses_object_palette_without_explicit_override(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-            starbreaker_palette_id="palette/root",
-        )
-        mesh = FakeObject(
-            "interior_panel",
-            starbreaker_material_sidecar="interior.materials.json",
-            starbreaker_palette_id="palette/interior",
-        )
-        mesh.type = "MESH"
-        mesh.parent = package_root
-        package_root.children.append(mesh)
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            applied = self.package_ops.refresh_materials_for_package_root(types.SimpleNamespace(), package_root)
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(importer_stub.events, [("rebuild", "interior_panel", "palette/interior")])
-        self.assertEqual(package_root["starbreaker_palette_id"], "palette/root")
-        self.assertEqual(mesh["starbreaker_palette_id"], "palette/interior")
-
-    def test_refresh_materials_reapplies_pom_bias_and_flushes_orphans(self) -> None:
-        # The blocking refresh path must run the deferred POM background-bias
-        # pass (B3a: otherwise Bias stays at the 0.5 fallback on file-open) and
-        # flush the importer's pending-orphan-material queue (A7: previously
-        # only MaterialRefreshSession._finish_objects did).
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-        mesh = FakeObject(
-            "interior_panel",
-            starbreaker_material_sidecar="interior.materials.json",
-        )
-        mesh.type = "MESH"
-        mesh.parent = package_root
-        package_root.children.append(mesh)
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        importer_stub.flush_calls = 0
-        importer_stub.pom_bias_calls = 0
-        importer_stub.projector_calls = []
-        importer_stub.env_probe_calls = []
-        importer_stub.area_light_calls = []
-        importer_stub.skin_media_calls = []
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            self.package_ops.refresh_materials_for_package_root(
-                types.SimpleNamespace(), package_root
-            )
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(importer_stub.pom_bias_calls, 1)
-        self.assertEqual(importer_stub.flush_calls, 1)
-        # A rebuilt material lost its projector composition: the refresh puts it back.
-        self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
-        self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
-        self.assertEqual(importer_stub.area_light_calls, ["StarBreaker RSI Aurora"])
-        # The skin meshes of a skeleton scatter as one medium after every refresh (WOR-2292).
-        self.assertEqual(importer_stub.skin_media_calls, ["StarBreaker RSI Aurora"])
-
-    def test_session_finish_reapplies_pom_bias(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.pom_bias_calls = 0
-        importer_stub.projector_calls = []
-        importer_stub.env_probe_calls = []
-        importer_stub.area_light_calls = []
-        importer_stub.skin_media_calls = []
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            context = types.SimpleNamespace(view_layer=FakeViewLayer())
-            session = self.package_ops.MaterialRefreshSession(
-                context,
-                package_root,
-                purge_orphans=False,
-            )
-            self.assertTrue(session.step())
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(importer_stub.pom_bias_calls, 1)
-        self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
-        self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
-        self.assertEqual(importer_stub.area_light_calls, ["StarBreaker RSI Aurora"])
-        # The skin meshes of a skeleton scatter as one medium after every refresh (WOR-2292).
-        self.assertEqual(importer_stub.skin_media_calls, ["StarBreaker RSI Aurora"])
-
-    def test_refresh_materials_uses_sidecar_default_palette_when_object_palette_missing(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-        mesh = FakeObject(
-            "interior_panel",
-            starbreaker_material_sidecar="interior.materials.json",
-        )
-        mesh.type = "MESH"
-        mesh.parent = package_root
-        package_root.children.append(mesh)
-        sidecar = types.SimpleNamespace(
-            raw={
-                "authored_material_set": {
-                    "attributes": [
-                        {
-                            "name": "DefaultPalette",
-                            "value": "Libs/Foundry/Records/TintPalettes/Brand/RSI/rsi_interior/rsi_interior_default",
-                        }
-                    ]
-                }
-            }
-        )
-        fake_package = types.SimpleNamespace(
-            scene_path=(FAKE_ROOT / "aurora/scene.json"),
-            package_name="Test Package",
-            load_material_sidecar=lambda _path: sidecar,
-        )
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        original_loader = self.package_ops._load_package_from_root
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._load_package_from_root = lambda _root: fake_package
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            applied = self.package_ops.refresh_materials_for_package_root(types.SimpleNamespace(), package_root)
-        finally:
-            self.package_ops._load_package_from_root = original_loader
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(importer_stub.events, [("rebuild", "interior_panel", "palette/rsi_interior_default")])
-
-    def test_refresh_materials_sets_active_uv_without_localizing_mesh(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Aurora",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
-        )
-        mesh = FakeObject("wing", starbreaker_material_sidecar="wing.materials.json")
-        mesh.type = "MESH"
-        mesh.data = FakeMeshData(FakeUVLayers(["UVMap.001", "UVMap"]))
-        mesh.update_tags: list[object] = []
-        mesh.update_tag = lambda refresh=None: mesh.update_tags.append(refresh)
-        mesh.parent = package_root
-        package_root.children.append(mesh)
-        view_layer = FakeViewLayer()
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            applied = self.package_ops.refresh_materials_for_package_root(
-                types.SimpleNamespace(view_layer=view_layer),
-                package_root,
-            )
-        finally:
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(mesh.data.uv_layers.active.name, "UVMap")
-        self.assertTrue(mesh.data.uv_layers.active.active_render)
-        self.assertEqual(mesh.data.update_tags, [{"DATA"}])
-        self.assertEqual(mesh.update_tags, [{"DATA"}])
-        self.assertEqual(view_layer.update_count, 1)
-
-    def test_package_root_needs_material_refresh_for_empty_or_linked_slots(self) -> None:
-        package_root = FakeObject("Root", starbreaker_package_root=True)
-        mesh = FakeObject("mesh", starbreaker_material_sidecar="mesh.materials.json")
-        mesh.type = "MESH"
-        mesh.parent = package_root
-        package_root.children.append(mesh)
-        sidecar = types.SimpleNamespace(
-            submaterials=[types.SimpleNamespace(index=0, submaterial_name="local")]
-        )
-        package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
-        original_load = self.package_ops._load_package_from_root
-        try:
-            self.package_ops._load_package_from_root = lambda _root: package
-
-            self.assertTrue(self.package_ops.package_root_needs_material_refresh(package_root))
-
-            mesh.material_slots = [
-                FakeSlot(FakeMaterial("mesh_mtl_local_00", library=object(), starbreaker_material_identity="id"))
-            ]
-            self.assertTrue(self.package_ops.package_root_needs_material_refresh(package_root))
-
-            mesh.material_slots = [FakeSlot(FakeMaterial("mesh_mtl_local_00"))]
-            self.assertTrue(self.package_ops.package_root_needs_material_refresh(package_root))
-
-            local_built = FakeMaterial("local_built")
-            local_built.node_tree = FakeNodeTree(1.0)
-            mesh.material_slots = [FakeSlot(local_built)]
-            self.assertFalse(self.package_ops.package_root_needs_material_refresh(package_root))
-
-            local_managed = FakeMaterial("local_managed", starbreaker_material_identity="id")
-            local_managed.node_tree = FakeNodeTree(1.0)
-            mesh.material_slots = [FakeSlot(local_managed)]
-            self.assertFalse(self.package_ops.package_root_needs_material_refresh(package_root))
-        finally:
-            self.package_ops._load_package_from_root = original_load
-
-    def test_package_root_needs_material_refresh_ignores_unmappable_placeholder(self) -> None:
-        package_root = FakeObject("Root", starbreaker_package_root=True)
-        mesh = FakeObject("mesh", starbreaker_material_sidecar="mesh.materials.json")
-        mesh.type = "MESH"
-        mesh.parent = package_root
-        package_root.children.append(mesh)
-        mesh.material_slots = [FakeSlot(FakeMaterial("mesh_mtl_material_0_00"))]
-        sidecar = types.SimpleNamespace(
-            submaterials=[types.SimpleNamespace(index=0, submaterial_name="ActualMaterial")]
-        )
-        package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
-        original_load = self.package_ops._load_package_from_root
-        try:
-            self.package_ops._load_package_from_root = lambda _root: package
-            self.assertFalse(self.package_ops.package_root_needs_material_refresh(package_root))
-        finally:
-            self.package_ops._load_package_from_root = original_load
-
-    def test_refresh_materials_for_package_root_only_unloaded_skips_built_meshes(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker Test",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "test/scene.json"),
-        )
-        dirty_mesh = FakeObject("dirty", starbreaker_material_sidecar="mesh.materials.json")
-        dirty_mesh.type = "MESH"
-        dirty_mesh.data = FakeMeshData(FakeUVLayers(["UVMap"]))
-        dirty_mesh.parent = package_root
-        dirty_mesh.material_slots = [FakeSlot(FakeMaterial("mesh_mtl_Mat_A_00"))]
-        package_root.children.append(dirty_mesh)
-
-        built_mesh = FakeObject("built", starbreaker_material_sidecar="mesh.materials.json")
-        built_mesh.type = "MESH"
-        built_mesh.data = FakeMeshData(FakeUVLayers(["UVMap"]))
-        built_mesh.parent = package_root
-        built_material = FakeMaterial("mesh_mtl_Mat_A_00")
-        built_material.node_tree = FakeNodeTree(1.0)
-        built_mesh.material_slots = [FakeSlot(built_material)]
-        package_root.children.append(built_mesh)
-
-        sidecar = types.SimpleNamespace(
-            submaterials=[types.SimpleNamespace(index=0, submaterial_name="Mat_A")]
-        )
-        package = types.SimpleNamespace(
-            scene_path=(FAKE_ROOT / "test/scene.json"),
-            package_name="Test Package",
-            load_material_sidecar=lambda _path: sidecar,
-        )
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        original_load = self.package_ops._load_package_from_root
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            self.package_ops._load_package_from_root = lambda _root: package
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            applied = self.package_ops.refresh_materials_for_package_root(
-                types.SimpleNamespace(view_layer=FakeViewLayer()),
-                package_root,
-                only_unloaded=True,
-            )
-        finally:
-            self.package_ops._load_package_from_root = original_load
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(importer_stub.events, [("rebuild", "dirty", None)])
-
-    def test_refresh_materials_for_package_root_reports_coarse_progress(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker Test",
-            starbreaker_package_root=True,
-            starbreaker_scene_path=str(FAKE_ROOT / "test/scene.json"),
-        )
-        meshes = []
-        for name in ("mesh_a", "mesh_b", "mesh_c"):
-            mesh = FakeObject(name, starbreaker_material_sidecar=f"{name}.materials.json")
-            mesh.type = "MESH"
-            mesh.data = FakeMeshData(FakeUVLayers(["UVMap"]))
-            mesh.parent = package_root
-            package_root.children.append(mesh)
-            meshes.append(mesh)
-
-        package = types.SimpleNamespace(
-            scene_path=(FAKE_ROOT / "test/scene.json"),
-            package_name="Test Package",
-            load_material_sidecar=lambda path: types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0, submaterial_name=path)]),
-        )
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        progress_updates: list[tuple[float, str]] = []
-        clock_values = iter([0.0, 1.0, 2.0, 6.0, 7.0, 8.0, 9.0, 10.0])
-        original_load = self.package_ops._load_package_from_root
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        original_monotonic = self.package_ops.time.monotonic
-        try:
-            self.package_ops._load_package_from_root = lambda _root: package
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            self.package_ops.time.monotonic = lambda: next(clock_values)
-            applied = self.package_ops.refresh_materials_for_package_root(
-                types.SimpleNamespace(view_layer=FakeViewLayer()),
-                package_root,
-                progress_callback=lambda fraction, description: progress_updates.append((fraction, description)),
-                progress_interval_seconds=5.0,
-            )
-        finally:
-            self.package_ops._load_package_from_root = original_load
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-            self.package_ops.time.monotonic = original_monotonic
-
-        self.assertEqual(applied, 3)
-        self.assertEqual(
-            [description for _, description in progress_updates],
-            [
-                "Refreshing 0/3 objects",
-                "Refreshing 3/3 objects",
-                "Cleaning up...",
-                "Done",
-            ],
+        self.assertIsNone(
+            self.package_ops.decal_offset_strength(package_root, self.package_ops.PROP_DECAL_OFFSET_EXTERNAL)
         )
 
     def test_apply_engine_glow_to_package_root_updates_targeted_materials(self) -> None:
@@ -1343,14 +575,14 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(float(package_root.get("starbreaker_engine_glow_strength")), 10.0)
         self.assertEqual(material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 0.0)
 
-    def test_an_engine_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
+    def test_an_engine_glow_copy_of_another_material_is_made_again(self) -> None:
         ops = self.package_ops
-        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")
+        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_material_identity="abc")
         stale = FakeMaterial("ship:Glow__engine_glow", starbreaker_material_source="hand_port")
         stale[ops._ENGINE_GLOW_OVERRIDE_PROP] = True
         original = ops._find_engine_glow_override_material
         self.addCleanup(setattr, ops, "_find_engine_glow_override_material", original)
-        # The copy is of the hand-made build. The material is now the translated build.
+        # The copy is of another material of the same name (another paint, or a new export).
         ops._find_engine_glow_override_material = lambda key, base_name: stale
         cache: dict = {}
         copy = ops._material_for_engine_glow_slot(base, "side", 4, cache)
@@ -1360,26 +592,42 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(copy.name, "ship:Glow__engine_glow")
         self.assertNotEqual(stale.name, copy.name)
         self.assertIs(cache[("side", 4)], copy)
-        # A copy of the same build is used again.
+        # A copy of the same material is used again.
         ops._find_engine_glow_override_material = lambda key, base_name: copy
         self.assertIs(ops._material_for_engine_glow_slot(base, "side", 4, {}), copy)
-        # The other graph of the material (with or without parallax) is another build.
-        base["starbreaker_translated_variant"] = "def"
+        base["starbreaker_material_identity"] = "def"
         self.assertIsNot(ops._material_for_engine_glow_slot(base, "side", 4, {}), copy)
 
-    def test_a_shared_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
+    def test_a_glow_copy_does_not_take_the_mark_of_the_exporter(self) -> None:
+        # The add-on made the copy: with the mark, a later load would keep it as finished (WOR-3709).
         ops = self.package_ops
-        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")
+        makers = {
+            "engine": lambda base: ops._material_for_engine_glow_slot(base, "side", 4, {}),
+            "shared": lambda base: ops._material_for_shared_glow_slot(base, {}),
+        }
+        for name, make in makers.items():
+            with self.subTest(glow=name):
+                base = FakeMaterial("ship:Glow", starbreaker_material_writer="exporter:1")
+                copy = make(base)
+                self.assertIsNot(copy, base)
+                self.assertNotIn("starbreaker_material_writer", copy)
+                self.assertEqual(base["starbreaker_material_writer"], "exporter:1")
+
+    def test_a_shared_glow_copy_of_another_material_is_made_again(self) -> None:
+        ops = self.package_ops
+        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_material_identity="abc")
         stale = FakeMaterial("ship:Glow__shared_glow")
         stale[ops._SHARED_GLOW_OVERRIDE_PROP] = True
         original = ops._find_shared_glow_override_material
         self.addCleanup(setattr, ops, "_find_shared_glow_override_material", original)
-        ops._find_shared_glow_override_material = lambda key, base_name: stale
-        copy = ops._material_for_shared_glow_slot(base, "side", 4, {})
+        ops._find_shared_glow_override_material = lambda material: stale
+        copy = ops._material_for_shared_glow_slot(base, {})
         self.assertIsNot(copy, stale)
         self.assertEqual(copy.name, "ship:Glow__shared_glow")
-        ops._find_shared_glow_override_material = lambda key, base_name: copy
-        self.assertIs(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
+        ops._find_shared_glow_override_material = lambda material: copy
+        self.assertIs(ops._material_for_shared_glow_slot(base, {}), copy)
+        base["starbreaker_material_identity"] = "def"
+        self.assertIsNot(ops._material_for_shared_glow_slot(base, {}), copy)
 
     def test_shared_glow_control_enabled_discovers_mesh_decal_glow_targets(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)
@@ -1421,19 +669,36 @@ class PackageOpsTests(unittest.TestCase):
                 ),
             ]
         )
+        # The exporter writes the same list, in the order of the index (``shared_glow_root.rs``).
+        first = types.SimpleNamespace(**{**vars(sidecar.submaterials[0]), "index": 7, "submaterial_name": "Decal_Glow_First"})
+        sidecar.submaterials.append(first)
         package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
 
         original_load = self.package_ops._load_package_from_root
+        original_resolve = self.package_ops.resolve_package_scene_path
         try:
             self.package_ops._load_package_from_root = lambda _root: package
-            enabled = self.package_ops.shared_glow_control_enabled(package_root)
+            # Blender lets the draw of a panel write nothing (WOR-4563).
+            self.assertTrue(self.package_ops.shared_glow_control_enabled(package_root))
+            self.assertEqual(self.package_ops.shared_glow_strength(package_root), 0.0)
+            self.assertEqual(package_root, {"starbreaker_package_root": True})
+            self.package_ops.refresh_shared_glow_targets(package_root)
+            self.assertEqual(package_root, {"starbreaker_package_root": True})  # no files, so the root stays as it is
+            self.package_ops.resolve_package_scene_path = lambda _root: Path(__file__)
+            self.package_ops.refresh_shared_glow_targets(package_root)
         finally:
+            self.package_ops.resolve_package_scene_path = original_resolve
             self.package_ops._load_package_from_root = original_load
 
-        self.assertTrue(enabled)
         payload = json.loads(package_root["starbreaker_shared_glow_control"])
         self.assertEqual(payload["default_strength"], 0.0)
         self.assertEqual(payload["targets"], [
+            {
+                "blender_material_name": "test:Decal_Glow_Linked",
+                "material_sidecar": "Data/Objects/Ships/Test/root.materials.json",
+                "source_material_index": 7,
+                "submaterial_name": "Decal_Glow_First",
+            },
             {
                 "blender_material_name": "test:Decal_Glow_Linked",
                 "material_sidecar": "Data/Objects/Ships/Test/root.materials.json",
@@ -1441,6 +706,26 @@ class PackageOpsTests(unittest.TestCase):
                 "submaterial_name": "Decal_Glow_Linked",
             }
         ])
+
+    def test_the_questions_of_the_panel_write_nothing(self) -> None:
+        raw = {"default_strength": 5.0, "targets": [
+            {"mesh_asset": "engine.blend", "material_sidecar": "Data/a.materials.json", "source_material_index": 4}]}
+        control = types.SimpleNamespace(raw=raw, default_strength=5.0)
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(engine_glow_control=control))
+
+        def missing(_root):
+            raise RuntimeError("the export is gone")
+
+        original_load = self.package_ops._load_package_from_root
+        self.addCleanup(setattr, self.package_ops, "_load_package_from_root", original_load)
+        for name, load, expected in (("export", lambda _root: package, (True, 5.0)), ("no export", missing, (False, 3.0))):
+            with self.subTest(name):
+                self.package_ops._load_package_from_root = load
+                root = FakeObject("Root", starbreaker_package_root=True)
+                engine = self.package_ops.engine_glow_control_enabled(root), self.package_ops.engine_glow_strength(root)
+                self.assertEqual(engine, expected)
+                self.assertFalse(self.package_ops.shared_glow_control_enabled(root))
+                self.assertEqual(root, {"starbreaker_package_root": True})
 
     def test_apply_shared_glow_to_package_root_updates_only_shared_glow_decals(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)
@@ -1532,6 +817,60 @@ class PackageOpsTests(unittest.TestCase):
         )
         self.assertAlmostEqual(float(package_root.get("starbreaker_shared_glow_strength")), 2.0)
 
+    def _shared_glow_package(self, *materials: FakeMaterial) -> tuple[FakeObject, list[FakeSlot], object]:
+        """One object for each material, all of one glow decal that has an authored Glow of 0.16."""
+        sidecar_path = "Data/Objects/Ships/Test/root.materials.json"
+        package_root = FakeObject("Root", starbreaker_package_root=True)
+        package_root["starbreaker_shared_glow_control"] = json.dumps(
+            {"targets": [{"material_sidecar": sidecar_path, "source_material_index": 5}]})
+        slots = []
+        for number, material in enumerate(materials):
+            mesh = FakeObject(f"mesh {number}", starbreaker_material_sidecar=sidecar_path)
+            mesh.type, mesh.parent, mesh.material_slots = "MESH", package_root, [FakeSlot(material)]
+            package_root.children.append(mesh)
+            slots += mesh.material_slots
+        submaterial = types.SimpleNamespace(
+            index=5, submaterial_name="Glow", raw={"authored_attributes": [{"name": "Glow", "value": "0.16"}]})
+        package = types.SimpleNamespace(
+            load_material_sidecar=lambda _path: types.SimpleNamespace(submaterials=[submaterial]))
+        for name, value in (("_load_package_from_root", lambda _root: package),
+                            ("_source_submaterial_for_slot", lambda *_args: submaterial)):
+            self.addCleanup(setattr, self.package_ops, name, getattr(self.package_ops, name))
+            setattr(self.package_ops, name, value)
+        return package_root, slots, submaterial
+
+    def test_shared_glow_makes_no_copy_until_the_slider_leaves_zero(self) -> None:
+        material = FakeMaterial("ship:Glow")
+        material.node_tree = FakeNodeTree(0.16)
+        package_root, (slot,), _submaterial = self._shared_glow_package(material)
+
+        def glow() -> float:
+            return slot.material.node_tree.nodes[0].inputs["Emission Strength"].default_value
+
+        self.assertEqual(self.package_ops.apply_shared_glow_to_package_root(package_root, 0.0), 0)
+        self.assertIs(slot.material, material)
+        self.package_ops.apply_shared_glow_to_package_root(package_root, 2.0)
+        copy = slot.material
+        self.assertEqual(copy.name, "ship:Glow__shared_glow")
+        self.assertAlmostEqual(glow(), 2.16)
+        self.package_ops.apply_shared_glow_to_package_root(package_root, 0.0)
+        self.assertIs(slot.material, copy)
+        self.assertAlmostEqual(glow(), 0.16)
+        self.assertAlmostEqual(material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 0.16)
+
+    def test_each_material_of_a_shared_glow_target_keeps_its_own_look(self) -> None:
+        # Two paints of one glow decal, and the copy that a later pass made of a glow copy.
+        materials = [FakeMaterial("ship:Glow#blue"), FakeMaterial("ship:Glow#red"),
+                     FakeMaterial("ship:Glow#blue__shared_glow + Projector", starbreaker_shared_glow_override_material=True)]
+        for material in materials:
+            material.node_tree = FakeNodeTree(0.16)
+        package_root, slots, _submaterial = self._shared_glow_package(*materials)
+        self.package_ops.apply_shared_glow_to_package_root(package_root, 2.0)
+        self.assertEqual([slot.material.name for slot in slots], [
+            "ship:Glow#blue__shared_glow", "ship:Glow#red__shared_glow", "ship:Glow#blue__shared_glow + Projector"])
+        for slot in slots:
+            self.assertAlmostEqual(slot.material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 2.16)
+
     def test_shared_glow_writes_the_linear_glow_into_a_translated_decal(self) -> None:
         # A translated graph's `Emission Strength` is the shader's linear glow, 400 * Glow * Glow
         # (docs/decomposed-export-contract.md); the hand port's input is the Glow attribute.
@@ -1574,69 +913,6 @@ class PackageOpsTests(unittest.TestCase):
             400.0 * 2.16 * 2.16,
             places=3,
         )
-
-    def test_refresh_materials_for_package_root_reapplies_shared_glow(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "Root",
-            starbreaker_package_root=True,
-            starbreaker_material_sidecar="Data/Objects/Ships/Test/root.materials.json",
-        )
-        mesh = FakeObject(
-            "mesh",
-            starbreaker_material_sidecar="Data/Objects/Ships/Test/root.materials.json",
-        )
-        mesh.type = "MESH"
-        mesh.parent = package_root
-        mesh.material_slots = [FakeSlot(FakeMaterial("mat"))]
-        package_root.children.append(mesh)
-        package = types.SimpleNamespace(
-            scene_path=(FAKE_ROOT / "test_scene.json"),
-            package_name="Test Package",
-            load_material_sidecar=lambda path: types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0, submaterial_name=path)]),
-        )
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        importer_stub.events = []
-        shared_glow_calls: list[tuple[object, float]] = []
-
-        original_load = self.package_ops._load_package_from_root
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        original_engine_enabled = self.package_ops.engine_glow_control_enabled
-        original_shared_enabled = self.package_ops.shared_glow_control_enabled
-        original_shared_strength = self.package_ops.shared_glow_strength
-        original_apply_shared = self.package_ops.apply_shared_glow_to_package_root
-        try:
-            self.package_ops._load_package_from_root = lambda _root: package
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-            self.package_ops.engine_glow_control_enabled = lambda _root: False
-            self.package_ops.shared_glow_control_enabled = lambda _root: True
-            self.package_ops.shared_glow_strength = lambda _root: 2.5
-            self.package_ops.apply_shared_glow_to_package_root = (
-                lambda root, value: shared_glow_calls.append((root, value)) or 1
-            )
-            self.package_ops.refresh_materials_for_package_root(
-                types.SimpleNamespace(view_layer=FakeViewLayer()),
-                package_root,
-            )
-        finally:
-            self.package_ops._load_package_from_root = original_load
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-            self.package_ops.engine_glow_control_enabled = original_engine_enabled
-            self.package_ops.shared_glow_control_enabled = original_shared_enabled
-            self.package_ops.shared_glow_strength = original_shared_strength
-            self.package_ops.apply_shared_glow_to_package_root = original_apply_shared
-
-        self.assertEqual(shared_glow_calls, [(package_root, 2.5)])
 
     def test_resolve_package_relative_scene_path_from_opened_blend_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1746,431 +1022,52 @@ class PackageOpsTests(unittest.TestCase):
             finally:
                 self.bpy.data.filepath = ""
 
-    def test_apply_paint_to_package_root_restores_base_sidecar_when_leaving_variant(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
+    def _appended(self, blend_file: Path, relative: str, **props: object) -> tuple[FakeObject, types.SimpleNamespace]:
+        """A package root and the item that Blender's import event gives for it."""
         package_root = FakeObject(
-            "StarBreaker RSI Scorpius",
-            starbreaker_paint_variant_sidecar="variant.materials.json",
-            starbreaker_palette_id="palette/skull",
+            "StarBreaker DRAK Clipper",
+            **{"starbreaker_package_root": True, "starbreaker_scene_path": relative, "starbreaker_export_root": "", **props},
         )
-        package_root.type = "EMPTY"
-        child = FakeObject(
-            "livery_decal_body",
-            starbreaker_material_sidecar="variant.materials.json",
-            starbreaker_instance_json=json.dumps({"material_sidecar": "base.materials.json"}),
-        )
-        child.type = "MESH"
-        child.parent = package_root
-        package_root.children.append(child)
+        package_root.library = None
+        item = types.SimpleNamespace(
+            id_type="OBJECT", id=package_root, source_library=types.SimpleNamespace(filepath=str(blend_file)))
+        return package_root, item
 
-        fake_package = types.SimpleNamespace(
-            paints={},
-            liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
-            scene=types.SimpleNamespace(interiors=[], root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id=None)),
-        )
+    def test_append_records_the_export_of_each_ship(self) -> None:
+        # WOR-4080: the exporter leaves the export root empty; after an append only the event knows the file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
+            old_scene, own_scene, relative = self._two_exports_with_same_package(root)
+            first, first_item = self._appended(old_scene.with_suffix(".blend"), relative)
+            second, second_item = self._appended(own_scene.with_suffix(".blend"), relative)
+            mesh = types.SimpleNamespace(id_type="MESH", id=object(), source_library=first_item.source_library)
+            failed = types.SimpleNamespace(id_type="OBJECT", id=None, source_library=None)
+            recorded = self.package_ops.record_export_roots_of_import([mesh, failed, first_item, second_item])
+            self.assertEqual(recorded, 2)
+            # In a new file, and in the scene.blend of the first export: the second ship keeps its own export.
+            for opened in ("", str(old_scene.with_suffix(".blend"))):
+                self.bpy.data.filepath = opened
+                try:
+                    self.assertEqual(self.package_ops.resolve_package_scene_path(first), old_scene)
+                    self.assertEqual(self.package_ops.resolve_package_scene_path(second), own_scene)
+                finally:
+                    self.bpy.data.filepath = ""
 
-        rebuild_calls: list[tuple[str, str | None, str | None]] = []
-
-        class FakeImporter:
-            def __init__(self, context, package, package_root=None, create_template_collection=True):
-                self.context = context
-                self.package = package
-                self.package_root = package_root
-
-            def rebuild_object_materials(self, obj, palette_id):
-                rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar"), palette_id))
-                return 1
-
-            def publish_translation_report(self):
-                return {}
-
-            def apply_projected_decals(self, package_root):
-                return []
-
-            def apply_relief_pom_foreign_hosts(self, package_root):
-                return 0
-
-            def apply_environment_probes(self, package_root):
-                return []
-
-            def apply_holo_volumes(self, package_root):
-                return []
-
-            def apply_fog_volumes(self, package_root):
-                return []
-
-            def apply_area_lights(self, package_root):
-                return {}
-
-            def apply_skin_media(self, package_root):
-                return None
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        original_importer = importer_stub.PackageImporter
-        original_loader = self.package_ops._load_package_from_root
-        original_scene_instance = self.package_ops._scene_instance_from_object
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            importer_stub.PackageImporter = FakeImporter
-            self.package_ops._load_package_from_root = lambda _root: fake_package
-            self.package_ops._scene_instance_from_object = lambda obj: types.SimpleNamespace(material_sidecar="base.materials.json")
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-
-            applied = self.package_ops.apply_paint_to_package_root(
-                types.SimpleNamespace(),
-                package_root,
-                "palette/rsi_scorpius",
-            )
-        finally:
-            importer_stub.PackageImporter = original_importer
-            self.package_ops._load_package_from_root = original_loader
-            self.package_ops._scene_instance_from_object = original_scene_instance
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(child.get("starbreaker_material_sidecar"), "base.materials.json")
-        self.assertNotIn("starbreaker_paint_variant_sidecar", package_root)
-        self.assertEqual(rebuild_calls, [("livery_decal_body", "base.materials.json", "palette/rsi_scorpius")])
-
-    def test_iter_apply_paint_steps_per_object_and_stops_with_paint_recorded(self) -> None:
-        """WOR-2490: the paint switch runs one object per step; a stop leaves the
-        objects not rebuilt pointing at the new paint, so applying it again ends it."""
-
-        @contextmanager
-        def _no_cm(_context):
-            yield
-
-        package_root = FakeObject("StarBreaker RSI Scorpius", starbreaker_palette_id="palette/rsi_scorpius")
-        package_root.type = "EMPTY"
-        children = []
-        for name in ("hull_a", "hull_b", "hull_c"):
-            child = FakeObject(name, starbreaker_material_sidecar="base.materials.json")
-            child.type = "MESH"
-            child.parent = package_root
-            package_root.children.append(child)
-            children.append(child)
-
-        fake_package = types.SimpleNamespace(
-            paints={"palette/skull": types.SimpleNamespace(exterior_material_sidecar="variant.materials.json")},
-            liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
-            scene=types.SimpleNamespace(
-                interiors=[],
-                root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id="palette/rsi_scorpius"),
-            ),
-        )
-        rebuilt: list[str] = []
-
-        class FakeImporter:
-            def __init__(self, context, package, package_root=None, create_template_collection=True):
-                pass
-
-            def rebuild_object_materials(self, obj, palette_id):
-                rebuilt.append(obj.name)
-                return 1
-
-            def publish_translation_report(self):
-                return {}
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        saved = (
-            importer_stub.PackageImporter,
-            self.package_ops._load_package_from_root,
-            self.package_ops._scene_instance_from_object,
-            self.package_ops._suspend_heavy_viewports,
-            self.package_ops._temporary_object_mode,
-        )
-        stop = {"value": False}
-        try:
-            importer_stub.PackageImporter = FakeImporter
-            self.package_ops._load_package_from_root = lambda _root: fake_package
-            self.package_ops._scene_instance_from_object = lambda obj: types.SimpleNamespace(material_sidecar="base.materials.json")
-            self.package_ops._suspend_heavy_viewports = _no_cm
-            self.package_ops._temporary_object_mode = _no_cm
-            steps = self.package_ops.iter_apply_paint_to_package_root(
-                types.SimpleNamespace(), package_root, "palette/skull", should_stop=lambda: stop["value"]
-            )
-            self.assertEqual(next(steps)[1], "Painting 0/3 objects")
-            self.assertEqual(next(steps)[1], "Painting 1/3 objects")
-            self.assertEqual(len(rebuilt), 1)
-            stop["value"] = True
-            remaining = list(steps)
-        finally:
-            (
-                importer_stub.PackageImporter,
-                self.package_ops._load_package_from_root,
-                self.package_ops._scene_instance_from_object,
-                self.package_ops._suspend_heavy_viewports,
-                self.package_ops._temporary_object_mode,
-            ) = saved
-
-        self.assertEqual(len(rebuilt), 1)
-        self.assertEqual(remaining[-1][1], "Cleaning up...")
-        self.assertEqual(
-            [child.get("starbreaker_material_sidecar") for child in children], ["variant.materials.json"] * 3
-        )
-        self.assertEqual(package_root.get("starbreaker_paint_variant_sidecar"), "variant.materials.json")
-        self.assertEqual(package_root.get("starbreaker_palette_id"), "palette/skull")
-
-    def test_stopped_switch_from_variant_to_palette_paint_is_rebuilt_on_reapply(self) -> None:
-        """WOR-2490 review: a stop while leaving a variant paint for a palette-only
-        paint must not take the palette-only fast path on reapply, which would
-        leave the objects not rebuilt on the old variant's materials."""
-
-        @contextmanager
-        def _no_cm(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker RSI Scorpius",
-            starbreaker_palette_id="palette/skull",
-            starbreaker_paint_variant_sidecar="variant.materials.json",
-        )
-        package_root.type = "EMPTY"
-        for name in ("hull_a", "hull_b", "hull_c"):
-            child = FakeObject(name, starbreaker_material_sidecar="variant.materials.json")
-            child.type = "MESH"
-            child.parent = package_root
-            package_root.children.append(child)
-
-        fake_package = types.SimpleNamespace(
-            paints={"palette/skull": types.SimpleNamespace(exterior_material_sidecar="variant.materials.json")},
-            liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
-            scene=types.SimpleNamespace(
-                interiors=[],
-                root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id="palette/rsi_scorpius"),
-            ),
-        )
-        rebuilt: list[str] = []
-        fast_path: list[str] = []
-
-        class FakeImporter:
-            def __init__(self, context, package, package_root=None, create_template_collection=True):
-                pass
-
-            def rebuild_object_materials(self, obj, palette_id):
-                rebuilt.append(obj.name)
-                return 1
-
-            def publish_translation_report(self):
-                return {}
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        saved = (
-            importer_stub.PackageImporter,
-            self.package_ops._load_package_from_root,
-            self.package_ops._scene_instance_from_object,
-            self.package_ops._suspend_heavy_viewports,
-            self.package_ops._temporary_object_mode,
-            self.package_ops.apply_palette_to_package_root,
-        )
-        stop = {"value": False}
-        try:
-            importer_stub.PackageImporter = FakeImporter
-            self.package_ops._load_package_from_root = lambda _root: fake_package
-            self.package_ops._scene_instance_from_object = lambda obj: types.SimpleNamespace(
-                material_sidecar="base.materials.json", palette_id=None
-            )
-            self.package_ops._suspend_heavy_viewports = _no_cm
-            self.package_ops._temporary_object_mode = _no_cm
-            self.package_ops.apply_palette_to_package_root = lambda _c, _r, pid: fast_path.append(pid) or 0
-            steps = self.package_ops.iter_apply_paint_to_package_root(
-                types.SimpleNamespace(), package_root, "palette/plain", should_stop=lambda: stop["value"]
-            )
-            next(steps)
-            next(steps)
-            stop["value"] = True
-            list(steps)
-            self.assertEqual(len(rebuilt), 1)
-            rebuilt.clear()
-            self.package_ops.apply_paint_to_package_root(types.SimpleNamespace(), package_root, "palette/plain")
-        finally:
-            (
-                importer_stub.PackageImporter,
-                self.package_ops._load_package_from_root,
-                self.package_ops._scene_instance_from_object,
-                self.package_ops._suspend_heavy_viewports,
-                self.package_ops._temporary_object_mode,
-                self.package_ops.apply_palette_to_package_root,
-            ) = saved
-
-        self.assertEqual(fast_path, [])
-        self.assertEqual(sorted(rebuilt), ["hull_a", "hull_b", "hull_c"])
-        self.assertIsNone(package_root.get("starbreaker_paint_variant_sidecar"))
-
-    def test_apply_livery_to_package_root_exits_active_paint_variant(self) -> None:
-        @contextmanager
-        def _no_suspend(_context):
-            yield
-
-        @contextmanager
-        def _no_mode(_context):
-            yield
-
-        package_root = FakeObject(
-            "StarBreaker Behr P6LR",
-            starbreaker_paint_variant_sidecar="variant.materials.json",
-            starbreaker_palette_id="palette/store01",
-        )
-        package_root.type = "EMPTY"
-        child = FakeObject(
-            "p6lr_body",
-            starbreaker_material_sidecar="variant.materials.json",
-            starbreaker_instance_json=json.dumps({"material_sidecar": "base.materials.json"}),
-        )
-        child.type = "MESH"
-        child.parent = package_root
-        package_root.children.append(child)
-
-        fake_package = types.SimpleNamespace(
-            scene=types.SimpleNamespace(
-                root_entity=types.SimpleNamespace(
-                    material_sidecar="base.materials.json",
-                    palette_id="palette/base",
-                )
-            )
-        )
-
-        resolver_calls: list[tuple[str, str | None]] = []
-        rebuild_calls: list[tuple[str, str | None, str | None]] = []
-
-        def _resolver(_package, livery_id, _instance, sidecar):
-            resolver_calls.append((livery_id, sidecar))
-            return "palette/base"
-
-        class FakeImporter:
-            def __init__(self, context, package, package_root=None, create_template_collection=True):
-                self.context = context
-                self.package = package
-                self.package_root = package_root
-
-            def rebuild_object_materials(self, obj, palette_id):
-                rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar"), palette_id))
-                return 1
-
-            def publish_translation_report(self):
-                return {}
-
-            def apply_projected_decals(self, package_root):
-                return []
-
-            def apply_relief_pom_foreign_hosts(self, package_root):
-                return 0
-
-            def apply_environment_probes(self, package_root):
-                return []
-
-            def apply_holo_volumes(self, package_root):
-                return []
-
-            def apply_fog_volumes(self, package_root):
-                return []
-
-            def apply_area_lights(self, package_root):
-                return {}
-
-            def apply_skin_media(self, package_root):
-                return None
-
-        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
-        original_importer = importer_stub.PackageImporter
-        original_loader = self.package_ops._load_package_from_root
-        original_resolver = self.package_ops.palette_id_for_livery_instance
-        original_scene_instance = self.package_ops._scene_instance_from_object
-        original_suspend = self.package_ops._suspend_heavy_viewports
-        original_mode = self.package_ops._temporary_object_mode
-        try:
-            importer_stub.PackageImporter = FakeImporter
-            self.package_ops._load_package_from_root = lambda _root: fake_package
-            self.package_ops.palette_id_for_livery_instance = _resolver
-            self.package_ops._scene_instance_from_object = (
-                lambda obj: types.SimpleNamespace(material_sidecar="base.materials.json")
-                if obj is child
-                else None
-            )
-            self.package_ops._suspend_heavy_viewports = _no_suspend
-            self.package_ops._temporary_object_mode = _no_mode
-
-            applied = self.package_ops.apply_livery_to_package_root(
-                types.SimpleNamespace(),
-                package_root,
-                "palette/behr_sniper_ballistic_01",
-            )
-        finally:
-            importer_stub.PackageImporter = original_importer
-            self.package_ops._load_package_from_root = original_loader
-            self.package_ops.palette_id_for_livery_instance = original_resolver
-            self.package_ops._scene_instance_from_object = original_scene_instance
-            self.package_ops._suspend_heavy_viewports = original_suspend
-            self.package_ops._temporary_object_mode = original_mode
-
-        self.assertEqual(applied, 1)
-        self.assertEqual(child.get("starbreaker_material_sidecar"), "base.materials.json")
-        self.assertNotIn("starbreaker_paint_variant_sidecar", package_root)
-        self.assertEqual(
-            resolver_calls,
-            [
-                ("palette/behr_sniper_ballistic_01", "base.materials.json"),
-                ("palette/behr_sniper_ballistic_01", "base.materials.json"),
-            ],
-        )
-        self.assertEqual(rebuild_calls, [("p6lr_body", "base.materials.json", "palette/base")])
-
-    def test_unnamed_submaterial_is_refreshable_by_index(self) -> None:
-        """A UIPlane-style submaterial with no name (e.g. screen_16x9_a) must
-        still be matched to its sidecar entry by slot index so the load-post
-        refresh rebuilds it instead of skipping it."""
-        po = self.package_ops
-        sidecar = types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0)])
-        material = FakeMaterial("rtt_comms_opaque_hightech_mtl__00")  # node_tree=None
-        obj = FakeObject("screen_16x9_a")
-        obj.type = "MESH"
-        obj.material_slots = [FakeSlot(material)]
-
-        # Precondition: the exported name canonicalises to empty.
-        self.assertEqual(
-            po._canonical_source_name("rtt_comms_opaque_hightech_mtl__00"), ""
-        )
-        self.assertTrue(po._material_slot_can_refresh(obj, 0, material, sidecar))
-        self.assertTrue(po._object_needs_material_refresh(obj, sidecar))
-
-    def test_unnamed_submaterial_without_matching_index_is_not_refreshable(self) -> None:
-        """The index fallback must not green-light a slot whose index has no
-        submaterial in the sidecar."""
-        po = self.package_ops
-        sidecar = types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0)])
-        material = FakeMaterial("rtt_comms_opaque_hightech_mtl__00")
-        obj = FakeObject("screen_16x9_a")
-        obj.type = "MESH"
-        obj.material_slots = [FakeSlot(material)]
-
-        # Slot index 1 has no submaterial in the sidecar -> not refreshable.
-        self.assertFalse(po._material_slot_can_refresh(obj, 1, material, sidecar))
-
-    def test_unnamed_submaterial_index_fallback_gated_on_slot_map_none(self) -> None:
-        """When a slot map sends this slot to None (a deliberate "no match"),
-        the raw-slot_index fallback for an unnamed submaterial must not widen
-        it back to refreshable."""
-        po = self.package_ops
-        sidecar = types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0)])
-        material = FakeMaterial("rtt_comms_opaque_hightech_mtl__00")  # node_tree=None
-        obj = FakeObject("screen_16x9_a")
-        obj.type = "MESH"
-        obj.material_slots = [FakeSlot(material)]
-        # The mesh data carries a slot map that maps slot 0 to None.
-        obj.data = {self.package_ops.PROP_IMPORTED_SLOT_MAP: "[null]"}
-
-        self.assertFalse(po._material_slot_can_refresh(obj, 0, material, sidecar))
-
+    def test_append_keeps_a_recorded_export_and_guesses_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
+            old_scene, own_scene, relative = self._two_exports_with_same_package(root)
+            kept, kept_item = self._appended(
+                old_scene.with_suffix(".blend"), relative, starbreaker_export_root=str(root / "own_export"))
+            stray, stray_item = self._appended(root / "compare" / "clipper_compare.blend", relative)
+            linked, linked_item = self._appended(own_scene.with_suffix(".blend"), relative)
+            linked.library = linked_item.source_library  # a link: Blender does not save a change to it
+            self.assertEqual(
+                self.package_ops.record_export_roots_of_import([kept_item, stray_item, linked_item]), 0)
+            self.assertEqual(self.package_ops.resolve_package_scene_path(kept), own_scene)
+            self.assertEqual(linked["starbreaker_export_root"], "")
+            with self.assertRaisesRegex(RuntimeError, "export"):  # no search in parent folders (WOR-1338)
+                self.package_ops.resolve_package_scene_path(stray)
 
 class AnimationDisplayNameTests(unittest.TestCase):
     """Tests for _animation_display_name and _entity_name_prefix."""

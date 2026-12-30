@@ -2,9 +2,9 @@
 //! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
 //! (`scope_defs`: context, layer, tags), read by `read_controller_def`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::matching::{clip_name_lookup_keys, parse_f32_attr, split_tag_list};
+use super::matching::{caf_path_key, clip_name_lookup_keys, parse_f32_attr, split_tag_list};
 use super::{AnimationControllerSource};
 use crate::error::Error;
 
@@ -16,12 +16,34 @@ pub fn annotate_animation_fragments_json(
     let controller = read_controller_def(p4k, &source.animation_controller);
     let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, &source.animation_database, &controller)?;
 
+    attach_fragments(clips, &fragments_by_clip);
+    Ok(())
+}
+
+/// Give each clip the fragments that play it, by its name or by its CAF file name.
+///
+/// The file name does not count when the clip's rigs already have a clip of exactly that name:
+/// their `.chrparams` gives the event to another CAF, and this one is a leftover the game does
+/// not play. An event of that name on other rigs only (a gear rig, say) takes nothing from it.
+fn attach_fragments(
+    clips: &mut [serde_json::Value],
+    fragments_by_clip: &HashMap<String, Vec<serde_json::Value>>,
+) {
+    let rigs_by_name: HashMap<String, HashSet<String>> = clips
+        .iter()
+        .filter_map(|clip| Some((caf_path_key(clip.get("name")?.as_str()?), clip_rigs(clip))))
+        .collect();
     for clip in clips.iter_mut() {
         if clip.get("owner_entity").is_some() { continue; } // already annotated in the child controller namespace
         let Some(name) = clip.get("name").and_then(|value| value.as_str()) else {
             continue;
         };
-        let keys = clip_name_lookup_keys(name);
+        let mut keys = clip_name_lookup_keys(name);
+        let rigs = clip_rigs(clip);
+        // The first key is the clip's own full name.
+        if keys.get(1).and_then(|stem| rigs_by_name.get(stem)).is_some_and(|named| rigs.is_subset(named)) {
+            keys.truncate(1);
+        }
         let mut fragments: Vec<serde_json::Value> = Vec::new();
         for key in keys {
             if let Some(values) = fragments_by_clip.get(&key) {
@@ -36,15 +58,55 @@ pub fn annotate_animation_fragments_json(
             clip["fragments"] = serde_json::Value::Array(fragments);
         }
     }
-
-    Ok(())
 }
 
-fn read_mannequin_fragments_by_clip(
+/// The rigs a clip animates, from its `sources`. A single rig's clip list carries no `sources`:
+/// all its clips then compare as the same rig.
+fn clip_rigs(clip: &serde_json::Value) -> HashSet<String> {
+    clip.get("sources")
+        .and_then(|sources| sources.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|source| source.get("skeleton_path")?.as_str())
+        .map(|path| caf_path_key(&crate::pipeline::datacore_path_to_p4k(path)))
+        .collect()
+}
+
+/// Name and speed of each animation in the fragment `fragment` whose FragTags hold `frag_tag`, in
+/// play order. The first such option is taken, as the database lists them.
+pub(super) fn fragment_animations(
+    p4k: &starbreaker_p4k::MappedP4k,
+    source: &AnimationControllerSource,
+    fragment: &str,
+    frag_tag: &str,
+) -> Result<Vec<(String, f64)>, Error> {
+    let fragments = read_mannequin_fragments(p4k, &source.animation_database, &ControllerDef::default())?;
+    Ok(option_animations(&fragments, fragment, frag_tag))
+}
+
+fn option_animations(fragments: &[serde_json::Value], fragment: &str, frag_tag: &str) -> Vec<(String, f64)> {
+    fragments
+        .iter()
+        .find(|option| {
+            option["fragment"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(fragment))
+                && option["frag_tags"].as_array().into_iter().flatten()
+                    .any(|tag| tag.as_str().is_some_and(|tag| tag.eq_ignore_ascii_case(frag_tag)))
+        })
+        .and_then(|option| option["animations"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|animation| {
+            // An animation without a `speed` plays at the engine's normal rate.
+            Some((animation["name"].as_str()?.to_owned(), animation["speed"].as_f64().unwrap_or(1.0)))
+        })
+        .collect()
+}
+
+fn read_mannequin_fragments(
     p4k: &starbreaker_p4k::MappedP4k,
     animation_database: &str,
     controller: &ControllerDef,
-) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
+) -> Result<Vec<serde_json::Value>, Error> {
     let path = mannequin_adb_p4k_path(animation_database);
     let data = p4k
         .entry_case_insensitive(&path)
@@ -53,9 +115,17 @@ fn read_mannequin_fragments_by_clip(
         .to_vec();
     let xml = starbreaker_cryxml::from_bytes(&data)
         .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
-
     let mut fragments = Vec::new();
     collect_mannequin_fragments(&xml, xml.root(), None, false, controller, &mut fragments);
+    Ok(fragments)
+}
+
+fn read_mannequin_fragments_by_clip(
+    p4k: &starbreaker_p4k::MappedP4k,
+    animation_database: &str,
+    controller: &ControllerDef,
+) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
+    let fragments = read_mannequin_fragments(p4k, animation_database, controller)?;
 
     let mut by_clip: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
     for fragment in fragments {
@@ -77,8 +147,9 @@ fn read_mannequin_fragments_by_clip(
 
 /// What a ControllerDef says about fragments and scopes: the `scopes` of each
 /// `FragmentDefs` entry, and each scope's `ScopeDefs` entry (the `context`, the
-/// `layer` the scope stacks on, and the `Tags` Mannequin adds when it picks the
-/// fragment option for that scope).
+/// `layer` the scope stacks on, and the `tags` Mannequin adds when it picks the
+/// fragment option for that scope). Fragment, scope and attribute names match in
+/// any case, as in the engine: both maps are keyed by lower-cased name.
 #[derive(Debug, Default)]
 struct ControllerDef {
     fragment_scopes: HashMap<String, Vec<String>>,
@@ -86,16 +157,19 @@ struct ControllerDef {
 }
 
 impl ControllerDef {
-    /// One `scope_defs` record per name in the fragment's `scopes`, same order.
-    /// A scope the ControllerDef does not define carries only its name.
+    /// One `scope_defs` record per name in the fragment's `scopes`, same order and
+    /// spelling (a ScopeDefs entry can differ in case, WOR-3055). A scope the ControllerDef does not define carries only its name.
     fn scope_defs_for(&self, scopes: &[String]) -> Vec<serde_json::Value> {
         scopes
             .iter()
             .map(|name| {
-                self.scope_defs
-                    .get(name)
+                let mut record = self
+                    .scope_defs
+                    .get(&name.to_ascii_lowercase())
                     .cloned()
-                    .unwrap_or_else(|| serde_json::json!({ "name": name, "tags": [] }))
+                    .unwrap_or_else(|| serde_json::json!({ "tags": [] }));
+                record["name"] = serde_json::json!(name);
+                record
             })
             .collect()
     }
@@ -128,10 +202,14 @@ fn controller_def_from_xml(xml: &starbreaker_cryxml::CryXml) -> ControllerDef {
         }
         for scope in xml.node_children(section) {
             let name = xml.node_tag(scope);
-            let attrs = xml.node_attributes(scope).collect::<HashMap<_, _>>();
+            // The engine reads XML attributes case-insensitively; game ScopeDefs
+            // write `tags`, `context` and `layer` in lower case.
+            let attrs = xml
+                .node_attributes(scope)
+                .map(|(key, value)| (key.to_ascii_lowercase(), value))
+                .collect::<HashMap<_, _>>();
             let mut record = serde_json::json!({
-                "name": name,
-                "tags": split_tag_list(attrs.get("Tags").copied().unwrap_or_default()),
+                "tags": split_tag_list(attrs.get("tags").copied().unwrap_or_default()),
             });
             if let Some(context) = attrs.get("context") {
                 record["context"] = serde_json::json!(context);
@@ -139,7 +217,7 @@ fn controller_def_from_xml(xml: &starbreaker_cryxml::CryXml) -> ControllerDef {
             if let Some(layer) = attrs.get("layer").and_then(|raw| raw.parse::<i64>().ok()) {
                 record["layer"] = serde_json::json!(layer);
             }
-            def.scope_defs.insert(name.to_string(), record);
+            def.scope_defs.insert(name.to_ascii_lowercase(), record);
         }
     }
     def
@@ -154,7 +232,7 @@ fn collect_controller_fragment_scopes(
     if tag != "ControllerDef" && tag != "Tags" && tag != "Fragments" && tag != "FragmentDefs" {
         let attrs = xml.node_attributes(node).collect::<HashMap<_, _>>();
         if let Some(raw_scopes) = attrs.get("scopes") {
-            scopes.insert(tag.to_string(), split_tag_list(raw_scopes));
+            scopes.insert(tag.to_ascii_lowercase(), split_tag_list(raw_scopes));
         }
     }
     for child in xml.node_children(node) {
@@ -215,7 +293,7 @@ fn mannequin_fragment_json(
     if let Some(weight) = parse_f32_attr(attrs.get("OptionWeight").copied()) {
         fragment["option_weight"] = serde_json::json!(weight);
     }
-    if let Some(scope_list) = controller.fragment_scopes.get(group) {
+    if let Some(scope_list) = controller.fragment_scopes.get(&group.to_ascii_lowercase()) {
         fragment["scopes"] = serde_json::json!(scope_list);
         fragment["scope_defs"] = serde_json::json!(controller.scope_defs_for(scope_list));
     }

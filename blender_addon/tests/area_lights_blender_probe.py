@@ -14,11 +14,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from starbreaker_addon.manifest import InteriorPlacementRecord, SceneManifest
 from starbreaker_addon.runtime.constants import (
     LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, LIGHTING_MODE_REALISTIC, PROP_AREA_EMPTY_RECEIVER,
-    PROP_AREA_RECEIVERS, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_SOURCE, PROP_PACKAGE_ROOT, PROP_SCENE_PATH, PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
+    PROP_AREA_RECEIVERS, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_SOURCE, PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
     SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP,
 )
+from starbreaker_addon.runtime.container_scope import writer_anchor_name
 from starbreaker_addon.runtime.importer.area_lights import AreaLightsMixin, remove_area_lights
-from starbreaker_addon.runtime.package_ops import _remove_existing_package_instances
+
+
+def anchor_name(index, interior="Interior"):
+    return writer_anchor_name(SimpleNamespace(name=interior, parent_entity_name=None), index)
 
 
 def main(directory, scenario):
@@ -48,7 +52,7 @@ def main(directory, scenario):
         return obj
 
     root = new_object("Package")
-    anchor = new_object("Interior", parent=root)
+    anchor = new_object(anchor_name(0), parent=root)
     anchor.matrix_basis = SCENE_AXIS_CONVERSION.inverted()
     bpy.ops.mesh.primitive_plane_add(size=4)
     plane = bpy.context.object
@@ -66,7 +70,7 @@ def main(directory, scenario):
 
     manifest = SceneManifest.from_value({
         "interiors": [{
-            "name": anchor.name,
+            "name": "Interior",
             "lights": [{"name": lamp.name, "shadow_casting": False, "affects_this_area_only": True}],
             "room_volumes": [{
                 "kind": "box",
@@ -79,12 +83,7 @@ def main(directory, scenario):
         }],
     })
 
-    class Importer(AreaLightsMixin):
-        def _interior_anchor(self, objects, index, interior):
-            return anchors[index]
-
-    anchors = [anchor]
-    importer = Importer()
+    importer = AreaLightsMixin()
     importer.context = bpy.context
     importer.package_root = root
     importer.package = SimpleNamespace(scene=manifest)
@@ -129,6 +128,24 @@ def main(directory, scenario):
         assert all(entry.light_linking.link_state == "EXCLUDE" for entry in blockers.collection_objects)
         assert render("buried_after") > 0.1
 
+        # WOR-4174: a decal mesh throws no shadow. In front of the panel, or at the same place, it hides the panel
+        # from no ray. The mesh behind the panel is no blocker: the panel throws a shadow and stops the rays.
+        bpy.ops.mesh.primitive_plane_add(size=4, location=(0, 0, 1.985))
+        behind = bpy.context.object
+        behind.visible_camera = False
+        bpy.ops.mesh.primitive_plane_add(size=4)
+        decal = bpy.context.object
+        decal.visible_camera = decal.visible_shadow = False
+        # The ray and its length are in the space of the panel.
+        panel.rotation_euler.z, panel.scale = 0.5, (3, 3, 0.25)
+        for height in (1.995, 1.99):
+            decal.location.z = height
+            importer.apply_area_lights()
+            assert set(lamp.light_linking.blocker_collection.objects) == {panel, brush_mesh}, height
+        bpy.data.objects.remove(behind)
+        importer.apply_area_lights()
+        assert render("behind_decal") > 0.1
+
         panel.location.z = 1
         del record["geom_link_brush_key"]
         importer.apply_area_lights()
@@ -162,13 +179,12 @@ def main(directory, scenario):
 
         volume["box_min"][0], volume["box_max"][0] = 9, 11
         volume["box_min"][2] = -1
-        second_anchor = new_object("Other interior", parent=root)
+        second_anchor = new_object(anchor_name(1, "Other interior"), parent=root)
         second_anchor.matrix_basis = anchor.matrix_basis
-        anchors.append(second_anchor)
         known_room_mesh = new_object("Known room mesh", plane.data, root)
         known_room_mesh.location.x = 10
         importer.package.scene = SceneManifest.from_value({"interiors": [
-            manifest.interiors[0].raw, {"name": second_anchor.name, "room_volumes": [volume]},
+            manifest.interiors[0].raw, {"name": "Other interior", "room_volumes": [volume]},
         ]})
         report = importer.apply_area_lights()
         assert report["lamps_per_room"] == {"unresolved": 1}, report
@@ -178,7 +194,7 @@ def main(directory, scenario):
         # Its record and the other placed volume establish that it is outside.
         importer.package.scene = SceneManifest.from_value({
             "root_entity": {"lights": manifest.interiors[0].raw["lights"]},
-            "interiors": [{"name": anchor.name}, {"name": second_anchor.name, "room_volumes": [volume]}],
+            "interiors": [{"name": "Interior"}, {"name": "Other interior", "room_volumes": [volume]}],
         })
         plane.parent = root
         report = importer.apply_area_lights()
@@ -195,9 +211,8 @@ def main(directory, scenario):
         first_interior["room_volumes"].append(second_segment)
         second_interior = copy.deepcopy(first_interior)
         importer.package.scene = SceneManifest.from_value({"interiors": [first_interior, second_interior]})
-        second_anchor = new_object("Interior", parent=root)
+        second_anchor = new_object(anchor_name(1), parent=root)
         second_anchor.matrix_basis = Matrix.Translation((30, 0, 0)) @ anchor.matrix_basis
-        anchors.append(second_anchor)
         second_lamp = new_object("Lamp", lamp_data.copy(), second_anchor)
         second_lamp.location = lamp.location
         second_lamp[PROP_SOURCE_NODE_NAME] = lamp.name
@@ -304,27 +319,18 @@ def main(directory, scenario):
         assert box.light_linking.receiver_collection is None
         return
 
-    if scenario == "replace":
-        scene_path = directory / "scene.json"
+    if scenario == "remove":
         for _ in range(2):
-            root[PROP_PACKAGE_ROOT] = True
-            root[PROP_SCENE_PATH] = str(scene_path)
             importer.apply_area_lights()
             collection = lamp.light_linking.receiver_collection
             marker = collection.get(PROP_AREA_EMPTY_RECEIVER)
             assert marker is not None
             collection_name, marker_name = collection.name, marker.name
-            assert _remove_existing_package_instances(scene_path) > 0
-            assert collection_name not in bpy.data.collections, "Replacement left a receiver collection"
-            assert marker_name not in bpy.data.objects, "Replacement left an Empty marker"
+            remove_area_lights(root)
+            assert lamp.light_linking.receiver_collection is None
+            assert collection_name not in bpy.data.collections, "The removal left a receiver collection"
+            assert marker_name not in bpy.data.objects, "The removal left an Empty marker"
             assert not any(c.get(PROP_AREA_RECEIVERS) for c in bpy.data.collections)
-            root = new_object("Package")
-            anchor = new_object("Interior", parent=root)
-            anchor.matrix_basis = SCENE_AXIS_CONVERSION.inverted()
-            anchors[0] = anchor
-            lamp = new_object("Lamp", lamp_data, anchor)
-            lamp.location = SCENE_AXIS_CONVERSION @ Vector((0, 0, 2))
-            importer.package_root = root
         return
 
     report = importer.apply_area_lights()
@@ -336,7 +342,7 @@ def main(directory, scenario):
     bpy.ops.wm.save_as_mainfile(filepath=str(saved))
     bpy.ops.wm.open_mainfile(filepath=str(saved))
     scene = bpy.context.scene
-    root, anchors[0], lamp = (bpy.data.objects[name] for name in ("Package", "Interior", "Lamp"))
+    root, lamp = (bpy.data.objects[name] for name in ("Package", "Lamp"))
     importer.context = bpy.context
     importer.package_root = root
     assert render("reopened") < 1e-5, "The empty room leaked after reopening"

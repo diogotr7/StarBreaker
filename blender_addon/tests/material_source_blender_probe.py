@@ -1,13 +1,12 @@
-"""Count, for each shader family, how an exported package's materials are built.
+"""Count, for each shader family, how the exporter made the materials of a package.
 
 Run in headless Blender (``scripts/shader_import_probe.sh`` does it):
 
     blender -b --factory-startup --python-exit-code 1 \
         --python material_source_blender_probe.py -- <scene.blend> [family ...]
 
-Opens the package, refreshes its materials like the load-post handler, and
-prints one ``PROBE`` JSON line: for each family the number of used materials
-built as ``translated``, ``missing_data`` or ``hand_port``, the names of the
+Opens the package and prints one ``PROBE`` JSON line: for each family the number
+of used materials that the exporter made as ``translated``, ``missing_data`` or ``hand_port``, the names of the
 hand-port ones, and the package's translation report (missing-data causes,
 hand-port reasons). With family names, only those families are counted.
 This is the "one ship import" proof of a retirement task.
@@ -34,13 +33,11 @@ bpy.ops.wm.open_mainfile(filepath=blend)
 import starbreaker_addon  # noqa: E402
 
 starbreaker_addon.register()
-from starbreaker_addon.runtime import package_ops  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_MATERIAL_SOURCE, PROP_PACKAGE_ROOT, PROP_SHADER_FAMILY, PROP_TRANSLATION_REPORT,
 )
 
 roots = [o for o in bpy.data.objects if o.get(PROP_PACKAGE_ROOT)]
-refreshed = sum(package_ops.refresh_materials_for_package_root(bpy.context, r) for r in roots)
 
 families: dict[str, Counter] = defaultdict(Counter)
 hand_port: dict[str, list[str]] = defaultdict(list)
@@ -67,7 +64,6 @@ for root in roots:
 
 print("PROBE " + json.dumps({
     "roots": len(roots),
-    "refreshed": refreshed,
     "families": {f: dict(c) for f, c in sorted(families.items())},
     "hand_port": {f: sorted(n)[:20] for f, n in sorted(hand_port.items())},
     "reports": reports,

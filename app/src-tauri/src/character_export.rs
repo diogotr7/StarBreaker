@@ -24,6 +24,7 @@ use starbreaker_3d::character::package::character_dir;
 use starbreaker_3d::character::catalogue::{self, Category};
 use starbreaker_3d::character::choices::{ChoiceSet, ChoiceSetKind};
 use starbreaker_3d::character::choices_estimate::{self, ChoiceEstimate};
+use starbreaker_common::export_path;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::character_commands::DnaInput;
@@ -74,10 +75,10 @@ pub struct ExportSource {
     pub kind: &'static str,
     pub file: String,
     pub bytes: Vec<u8>,
-    /// An edited face: `file` is this `.chf`, which [`run_export`] writes with
+    /// An edited face: `file` is this `.chf` (its path in the export root), which [`run_export`] writes with
     /// `bytes`, so `character build --chf <file>` (an outfit swap from
     /// Blender) builds the same character (WOR-1717).
-    pub save_to: Option<PathBuf>,
+    pub save_to: Option<String>,
 }
 
 /// File name of an edited face's `.chf` in the character folder.
@@ -98,19 +99,20 @@ pub fn export_source(
     // An edited face is a character of its own, neither the game's file nor
     // the user's: it goes in the package's character folder (whose packages
     // must all be this character, `build::build_package`).
-    let path = output_dir.join("Data").join(character_dir(package)).join(EDITED_CHF);
+    let relative = format!("Data/{}/{EDITED_CHF}", character_dir(package));
+    let path = output_dir.join(&relative);
     let path = std::path::absolute(&path).map_err(|e| AppError::Internal(format!("{}: {e}", path.display())))?;
-    Ok(ExportSource { kind: "chf", file: path.display().to_string(), bytes, save_to: Some(path) })
+    Ok(ExportSource { kind: "chf", file: path.display().to_string(), bytes, save_to: Some(relative) })
 }
 
-/// Write the `.chf` of an edited face ([`ExportSource::save_to`]).
-pub fn save_source(source: &ExportSource) -> std::io::Result<()> {
-    let Some(path) = &source.save_to else { return Ok(()) };
+/// Write the `.chf` of an edited face ([`ExportSource::save_to`]) in the export root `output_dir`.
+pub fn save_source(output_dir: &Path, source: &ExportSource) -> std::io::Result<()> {
+    let Some(relative) = &source.save_to else { return Ok(()) };
+    let path = export_path::file(output_dir, relative, false)?;
     if std::fs::read(path).is_ok_and(|on_disk| on_disk == source.bytes) {
         return Ok(());
     }
-    std::fs::create_dir_all(path.parent().expect("the character folder"))?;
-    std::fs::write(path, &source.bytes)
+    export_path::write(output_dir, relative, &source.bytes)
 }
 
 /// One export: `build_character` (the code of `starbreaker character build`)
@@ -125,7 +127,7 @@ pub fn run_export(
     source: &ExportSource,
 ) -> Result<build::BuildOutcome, BuildError> {
     let outcome = build_with(p4k, db, request, source)?;
-    save_source(source).map_err(|e| BuildError::new("io", format!("{}: {e}", source.file)))?;
+    save_source(Path::new(&request.output_dir), source).map_err(|e| BuildError::new("io", format!("{}: {e}", source.file)))?;
     Ok(outcome)
 }
 
@@ -363,7 +365,7 @@ mod tests {
         ];
         for base_chf in bases {
             let source = export_source(base_chf, &dna, &root, "Edited").unwrap();
-            save_source(&source).unwrap();
+            save_source(&root, &source).unwrap();
             assert_eq!(source.kind, "chf", "an edited face is a character file of its own");
             assert_ne!(source.file, user_file.display().to_string(), "not the unedited file");
             let on_disk = std::fs::read(&source.file).expect("source.file is a file");
@@ -383,12 +385,12 @@ mod tests {
 /// names the `starbreaker` program; it uses the first saved character beside
 /// `Data.p4k` (`<install>/user/client/*/customcharacters/*.chf`).
 #[cfg(test)]
-mod compare_with_cli {
+pub(crate) mod compare_with_cli {
     use super::*;
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    pub(crate) fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
         let mut out = BTreeMap::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {

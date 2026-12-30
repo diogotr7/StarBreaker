@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import os
 import subprocess
@@ -13,7 +14,7 @@ REPO_ROOT = Path(os.environ.get("STARBREAKER_TEST_WORKSPACE", STARBREAKER_ROOT.p
 
 sys.path.insert(0, str(ADDON_ROOT))
 
-from starbreaker_addon.manifest import InteriorContainerRecord, LightRecord, LightState, MaterialSidecar, PackageBundle, SceneInstanceRecord, SceneManifest, TextureReference, infer_export_root
+from starbreaker_addon.manifest import InteriorContainerRecord, LightRecord, LightState, MaterialSidecar, PackageBundle, SceneInstanceRecord, SceneManifest, TextureReference, UnknownSceneVersionError, infer_export_root
 
 
 _STARBREAKER_BIN = STARBREAKER_ROOT / "target/debug/starbreaker"
@@ -132,6 +133,16 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(sidecar.submaterials[0].screen_effects["apply_crt"])
         self.assertEqual(sidecar.submaterials[0].screen_effects["pixel_layout_slot"], "TexSlot17")
         self.assertEqual(sidecar.submaterials[0].screen_effects["pixel_grid_tiling"]["x"], 300.0)
+
+    def test_material_sidecar_loads_with_and_without_a_record_key(self) -> None:
+        old = {"index": 3, "submaterial_name": "paint", "shader_family": "Illum", "public_params": {"Glow": 0.5}}
+        new = {**old, "record_key": "00112233445566778899aabbccddeeff"}
+        without, with_key = (
+            MaterialSidecar.from_value({"version": 2, "submaterials": [record]}).submaterials[0]
+            for record in (old, new)
+        )
+
+        self.assertEqual(replace(with_key, raw=old), without)
 
     def test_light_record_preserves_type_for_decomposed_runtime(self) -> None:
         light = LightRecord.from_value(
@@ -582,6 +593,35 @@ class SidecarFileCheckTests(unittest.TestCase):
         os.utime(self.sidecar, ns=(os_stat.st_atime_ns, os_stat.st_mtime_ns + 1_000_000))
         self.assertIs(PackageBundle.load(self.scene_path), package)  # a refresh loads the package
         self.assertEqual(package.load_material_sidecar("Data/test.materials.json").submaterials[0].submaterial_name, "second")
+
+
+class SceneVersionTests(unittest.TestCase):
+    """The add-on refuses a ``scene.json`` of a format that it does not know (WOR-3950)."""
+
+    def load(self, scene: str) -> PackageBundle:
+        import tempfile
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        package = Path(directory.name) / "Packages" / "Test"
+        package.mkdir(parents=True)
+        for name, text in (("scene.json", scene), ("palettes.json", "{}"), ("liveries.json", "{}")):
+            (package / name).write_text(text, encoding="utf-8")
+        return PackageBundle.load(package / "scene.json")
+
+    def test_a_known_version_loads_and_none_is_version_1(self) -> None:
+        for scene, version in (('{"version": 1}', 1), ('{"version": 2}', 2), ("{}", 1)):
+            with self.subTest(scene):
+                self.assertEqual(self.load(scene).scene.version, version)
+
+    def test_an_unknown_version_says_what_to_do(self) -> None:
+        for version in ("3", "0", '"2"', "null"):
+            with self.subTest(version), self.assertRaises(UnknownSceneVersionError) as caught:
+                self.load('{"version": %s}' % version)
+            message = str(caught.exception)
+            self.assertIn("this add-on reads versions 1 and 2", message)
+            self.assertIn("Update the add-on", message)
+            self.assertIn("export again", message)
 
 
 class EntityLightsTests(unittest.TestCase):

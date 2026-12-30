@@ -1,17 +1,22 @@
 # Shader Graph Contract
 
-A shader graph file carries one translated shader variant from the exporter to
-the Blender add-on. The exporter translates a compiled pixel shader to a graph
-of simple operations. The add-on makes shared node groups from each graph: all
+A shader graph file carries one translated shader variant from the translator to
+the writer of the Blender materials. The exporter translates a compiled pixel shader to a graph
+of simple operations, and makes shared node groups from each graph: all
 materials of the variant use them.
+
+**Who makes the nodes.** Until WOR-3924 the Blender add-on made them. Now the exporter
+does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no graph. In the notes and
+counts below, "the add-on" as the maker of a node or a material is that old code (tag
+`last-material-builder`); the rules are the same in the exporter.
 
 This document is the format. Version: **13**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
-| Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
+| Writer of the Blender nodes | `crates/starbreaker-nodes` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -35,26 +40,24 @@ Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
 reader of version 13 refuses an earlier version (`unknown_version`). So an
 export made with version 12 or earlier needs
 a new export:
-until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
+until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
-are in `docs/decomposed-export-contract.md`, section "Shader Graphs". The
-add-on makes nodes from a graph: see
-[The add-on's emitter](#the-add-ons-emitter).
+are in `docs/decomposed-export-contract.md`, section "Shader Graphs". How
+nodes are made from a graph: see [The emitter](#the-emitter).
 
 ## Version rule
 
 `contract_version` is an integer. A reader reads it before all other fields.
 
 - A reader refuses a version that it does not know (`unknown_version`). It
-  does not try to read the other fields. The add-on then uses its hand-made
-  shader for that material.
+  does not try to read the other fields. The material then has no graph.
 - Each change to what a valid file is gets a new version. This includes a new
   field, a new operation, a new input class and a new enum word. So a reader
   also refuses a field or a word that it does not know (`malformed`).
 - A meaning for a name that is already valid (the `view` input
   `view_distance`) is not a change to what a valid file is, and keeps the
-  version. A reader that does not know the meaning reads the file; the add-on
-  then has no source for the input and uses its hand-made shader.
+  version. A reader that does not know the meaning reads the file; the
+  emitter then has no source for the input and refuses the graph.
 
 ## File
 
@@ -164,10 +167,11 @@ by the active scene's camera and render size), moved along the view ray onto
 the surface (`w = e - D (N . e) / (N . D)`, `N` the true normal), and turned
 into a UV change with the deformed UV tangent frame and the mesh's UV metric
 (`starbreaker_uv_metric`, `docs/decomposed-export-contract.md`, "UV metric";
-add-on `runtime/importer/graph_emit_pixel.py`). The metric does not change
+`crates/starbreaker-nodes`). The metric does not change
 when an armature turns the mesh. A Blender test renders these inputs and the
 UV of a tilted, scaled plane, and compares them with the UV change from one
-rendered pixel to the next (`tests/test_translated_uv_pixel.py`).
+rendered pixel to the next (`tests/test_translated_uv_pixel.py` at the tag
+`last-material-builder`).
 
 ### Texture encodings
 
@@ -262,7 +266,7 @@ is the result of that node. `f` is a float and `v` is a vector.
 | `scale` | `v, f` | `v` | Vector Math: Scale |
 | `dot` | `v, v` | `f` | Vector Math: Dot Product |
 | `combine` | `f, f, f` | `v` | Combine XYZ |
-| `separate` | `v` | `x`, `y`, `z` (each `f`) | Separate XYZ |
+| `separate` | `v` | `x`, `y`, `z` (each `f`) | Separate XYZ; if not all three are read, Vector Math: Dot Product for each one that is |
 | `sample` | `uv` (`v`) | `color` (`v`), `alpha` (`f`) | Image Texture |
 | `sample_level` | `uv` (`v`), `level` (`f`) | `color` (`v`), `alpha` (`f`) | Group of Image Texture nodes, one for each mip (v13) |
 | `call` | one for each input of the region, in the region's order | the outputs of the region, by name | Group |
@@ -341,7 +345,7 @@ Blender semantics, where the shader's result is not a finite number:
 - The add-on makes the mip chain of the image with a 2 by 2 box filter, as the
   game's DDS mips. It samples trilinear: `L = clamp(level + log2(W), 0, K)`,
   `K` the last mip, and mixes the two nearest levels by `fract(L)`
-  (`runtime/importer/graph_emit_mip.py`, group `SB Mip <image>`).
+  (`crates/starbreaker-nodes/src/mip.rs`, group `SB Mip <image>`).
 - A `sample_level` node has no texture-slot property and no pattern binding.
   A later texture-slot swap does not rebuild its mips; the mips stay those of
   the image at import.
@@ -379,10 +383,11 @@ targets.
 
 Lighting type `glass`: a lit forward pass whose surface Blender lights itself.
 Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
-`specular_weight`, `transmission`, `refraction` (optional) and `emission`.
+`specular_weight`, `transmission`, `refraction` (optional), `discard`
+(optional) and `emission`.
 The picture behind reaches the colour in two ways: the blend share
 (`transmission`, straight through) and the reads of the shader
-(`refraction`, bent).
+(`refraction`).
 
 Lighting type `hair`: the G-buffer values of the game's hair lighting model
 (`LIGHTINGMODEL_HAIR`, `HairPBR` `ZPassPS`), not those of a standard surface.
@@ -402,8 +407,8 @@ hair reflection lobes. Its outputs are `albedo`, `normal`, `emission`,
 hair_reflection(hair_tangent_secondary, hair_exponent_secondary,
 hair_colour_secondary) + emission + transmission * behind`. A writer writes the
 six hair outputs only with this lighting type, and all six together. The
-add-on's emitter for this type is described under
-[The add-on's emitter](#the-add-ons-emitter).
+emitter for this type is described under
+[The emitter](#the-emitter).
 
 Lighting type `unlit`: the game does not light the surface. Its picture is
 `emission + (1 - alpha) * behind`, where `behind` is what the surface covers.
@@ -437,32 +442,31 @@ An optional field that is `null` is the same as an absent field.
 
 ## Tests
 
-- `valid/*.json`: both readers must read each file. `all_ops.json` uses each
-  operation. Each side checks that the operations in that file are equal to
-  its own operation table.
+- `valid/*.json`: the reader must read each file. `all_ops.json` uses each
+  operation. A test checks that the operations in that file are equal to
+  the operation table.
 - `invalid_cases.json`: each case is `valid/full.json` with one change, and
-  names the code. Both readers must refuse it with that code.
+  names the code. The reader must refuse it with that code.
 - The fixtures are synthetic. They contain no game data.
 
-When you change the contract: change this document, the two readers and the
+When you change the contract: change this document, the reader, the emitter and the
 fixtures in the same change, and give the contract a new version where the
 [version rule](#version-rule) asks for one.
 
-## The add-on's emitter
+## The emitter
 
-This section is not part of the format. It says what the add-on makes from a
-valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py`
-(no `bpy`), and `graph_emit.py`, `to_principled.py` and `translated.py` in
-`runtime/importer/`.
+This section is not part of the format. It says what the exporter makes from a
+valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emit.rs` (the operations) and
+`material.rs` (the material).
 
 - **Source.** Each material with a usable graph is translated; there is no
   scene setting for it (WOR-2431). A material with no usable graph gets the shared
   `SB_MissingData` group (cause `refused`); only a family that the owner
   excluded from the retirement (`EXCLUDED_FAMILIES` in
-  `runtime/importer/missing_data.py`) gets the hand-made principled shader.
-  The import report gives the reason.
+  `pipeline/blend_assembly/hand_made.rs`) gets the hand-made principled shader.
+  `starbreaker_translation_report` gives the reason.
 - **Stages.** The Image Texture node of a `texture` input is in the tree of
-  the material. So the add-on cuts the top-level operations at each such
+  the material. So the emitter cuts the top-level operations at each such
   `sample` into stages. Each stage is one shared node group. A graph with no
   `sample` whose `uv` needs another `sample` has one stage.
 - **Names.** `SB <Family> <short key>` for a stage (`[1/3]`, `[2/3]` ... after
@@ -472,7 +476,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   first 12 hex characters of a SHA-256 of the family, the region (operations,
   outputs, sockets) and the definition of each graph input that the region
   reads (its `sample` textures and `input` references). Blender keeps 63
-  bytes of a name, so the add-on cuts a longer region name to 63 bytes; the
+  bytes of a name, so the emitter cuts a longer region name to 63 bytes; the
   content key comes before the region name, so only the region name is cut.
   The inputs of a stage have the names of the graph inputs.
 - **Shared.** A group is made one time. A stage is used by all materials of
@@ -510,8 +514,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   random-walk subsurface. Its scale is the hand-made skin shader's: the
   constant scale times `1 + 4 * transmittance` (`transmittance` 0 if the
   graph has none), so thin regions such as ears scatter further. `cloth` adds sheen: its weight is the `cloth`
-  output (0 if the graph has none), its tint and roughness are Blender's
-  defaults. The game's cloth model has its own specular term for the fibres
+  output (0 if the graph has none), its tint is `reflectance`, and its
+  roughness is Blender's default. The game's cloth model has its own specular term for the fibres
   (`SpecularCloth` in the shader include `clothLib`); sheen is the nearest
   Blender closure, a choice of the add-on.
   `unlit` needs `emission`: an Emission shader (strength 1) added to a
@@ -523,7 +527,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
   a Transparent BSDF (colour `transmission`: the blend share goes straight
   through), a Refraction BSDF (colour `refraction`, 0 if the graph has none,
-  index of refraction 1.05, the value of the hand-made glass shader, roughness 0)
+  index of refraction 1.0, roughness 0: the engine's pane is a slab, so the view
+  leaves it in the direction it came; WOR-3473)
   and an Emission shader (strength 1).
   The refraction does not read `smoothness`: the engine's picture behind is a
   read of the back buffer at a small offset (`GlassPBR` blurs it by its
@@ -537,6 +542,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   A shadow or a bounce sees a clear Transparent BSDF. A view through the
   blend share stays a camera ray and sees the next pane: blend shares
   compound, as the engine's blends do. Emission is on every ray.
+  A discarded pixel adds and hides nothing, on every ray (WOR-4307).
   `hair_lobes` needs `albedo`, `normal`, `transmission` and the six hair
   outputs. It is a compatibility graph, not a compiled translation: the
   material has the property `starbreaker_translated_class` ("compatibility:
@@ -559,11 +565,9 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   the vertex normal. Blender's world light replaces the game's environment
   probes and sky irradiance.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
-  the group node, except `Instance Wear`: it gets the value of the scene's
-  wear slider when the material is built (import, or a paint that builds the
-  materials again), as for the hand-made shader. "Refresh Materials" keeps a
-  material that is built, so it does not read the slider again. A `palette_entry` is a link from the palette group of the
-  package (`StarBreaker Palette ...`), so a palette change needs no rebuild.
+  the group node, except `Instance Wear`: it is 0 in the file, and the wear
+  slider of the add-on writes it in the materials of the package. A `palette_entry` is a link from the palette group of the
+  package (`StarBreaker Palette ...`), which has the colours of that palette.
 - **Palette outputs.** Entry `1`, `2`, `3` of the part `diffuse`,
   `specular` or `gloss` links from the output `<Channel>`,
   `<Channel> SpecColor` or `<Channel> Glossiness` of the palette group.
@@ -573,59 +577,77 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   palette (`decal_red`, `decal_green`, `decal_blue` of the palette record).
   The part `glass` (entry 1) links from the output `Glass Color`, the glass
   colour of the palette (`glass` of the palette record).
-  Code: `palette_output` in `shader_graph_plan.py`.
+  Code: `crates/starbreaker-nodes/src/palette.rs`.
 - **Material settings.** The blend mode, the shadow mode, the backface
-  setting and the shadowless wrapper come from the same template plan and the
-  same code as in the hand-made builders.
-- **A relief-only POM decal draws on its host (add-on rule, WOR-1378, WOR-1388).**
+  setting and the shadowless wrapper follow the same rules as for the hand-made
+  materials (`material.rs`).
+- **A relief-only POM decal draws on its host (WOR-1378, WOR-1388).**
   A `MeshDecal` with parallax and no colour signal (`relief_only` in
   `material_semantics.rs`) has a light-grey relief map as its diffuse. The
-  decoded `MeshDecalZPassPS` writes its normal and diffuse over the host's
-  G-buffer with `SetGBufferBlending` (an alpha-over on each target, WOR-1400);
-  the host keeps its own texture, reflectance and gloss, and the light runs on
+  decoded `MeshDecalZPassPS` writes its normal, diffuse and reflectance over the
+  host's G-buffer with `SetGBufferBlending` (an alpha-over on each target, WOR-1400);
+  the host keeps its own texture and gloss, and the light runs on
   the decal's normal, so the walls of a recess turn dark (Clipper shot 4: the
   vent slats). Cycles has no G-buffer, so each decal face draws a clone of the
   material of the host face under it with the decal graph in it: albedo =
-  host albedo * `lerp(1, decal albedo, c)`, normal =
+  host albedo * `lerp(1, decal albedo, c)`, reflectance = host reflectance * the
+  same factor (a dark seam on a hull that is nearly all reflection must stay
+  dark, WOR-3690), normal =
   `normalize(lerp(host normal, decal normal, c))`, every other value the host's,
   `c = alpha * (1 - discard)`; camera rays only, clear elsewhere. The exporter
   puts the decal faces over each host in their own slot and writes the host's
   corner values on them in `starbreaker_decal_host_uv` / `_uv2` / `_color`
   (WOR-2500); the host part of the clone reads those, the decal part the
-  graph's own layers (WOR-2511). Code: `relief_pom_host_material.py`,
-  `relief_pom_host_binding.py`. A face whose host material has no translated
-  surface keeps the WOR-1378 overlay (`relief_pom_overlay.py`): a camera-ray
+  graph's own layers (WOR-2511). Code:
+  `crates/starbreaker-nodes/src/relief.rs`. A face whose host material has no translated
+  surface keeps the WOR-1378 overlay: a camera-ray
   Transparent BSDF of colour `lerp(1, albedo, c)`, so the host renders through
   it; it keeps the decal's own surface on an inactive output for the clones.
   Both replace the host tint of WOR-854 (`SB_ReliefPOMHostTint`), which
   multiplied the decal's diffuse by one flat host colour and took a black
   channel as white.
-  An `Illum` `%DECAL` + POM decal with no opacity map, stencil, blend layer or
-  tint signal (`relief_pom_kind.py`, WOR-2435) is drawn as a multiply too. The
-  decoded `IllumDecalPS` selects the pass by the runtime flag
-  `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it the pass writes
-  `MaterialAttribs_ForwardMultiplyBlend`, `rgb = lerp(1, albedo, opacity)`,
-  albedo only; with no flag it is an alpha-over. So the host clone multiplies
-  the albedo and keeps the host's normal (`blend_normal=False`).
-  **Open:** no material value selects the flag. In the shader cache every
-  `IllumDecalPS` gen mask with multiply permutations also has plain ones, and
-  no `MtlFlags` bit separates the materials (0x8000 is the linked-glow bit in
-  Star Citizen, not CryEngine's forward-rendering bit). The multiply is proven
-  only for the Vulture `ext_decal_pom`, by elimination: a white sheet with a
-  binary opacity would paint white patches as an alpha-over, but in game the
-  patches keep the paint and its metal. Carrack `decal_pom_opaque` has the
-  same flags and gen mask as `decal_pom_blended` and the Vulture decal; which
-  pass draws it is not known. A GPU frame capture of the draw would close it.
-  An `Illum` POM decal with an opacity map keeps its own surface.
-- **Fallback.** The add-on's hand-made shader builds the material when the
+  An `Illum` `%DECAL` decal whose `MtlFlags` has bit 0x20000000, with no
+  stencil, blend layer or tint signal (`pipeline/blend_assembly/decal_rules.rs`, WOR-2435), is
+  drawn as a multiply too. The decoded `IllumDecalPS` selects the pass by the
+  runtime flag `%_RT_MULTIPLYBLEND` (`RunTime.ext`, bit 0x80000000): with it
+  the pass writes `MaterialAttribs_ForwardMultiplyBlend`,
+  `rgb = lerp(1, albedo, opacity)`, albedo only, on the lit frame; with no flag
+  it is an alpha-over. In-game shots of the Valkyrie also show the relief of
+  these decals in the paint, so a decal with a host draws a host clone with its
+  normal in it, and its diffuse multiplies the host's albedo and reflectance
+  (WOR-3529). A clone is opaque and hides a painted marking between the decal
+  and its host, so the exporter gives such a decal no host (WOR-3323,
+  WOR-3528); without a host it keeps the camera-ray multiply overlay. An opaque `Illum` surface is a host for a relief
+  decal (WOR-3172, WOR-3174).
+  The graph also multiplies its albedo by the RGB of the vertex colour. The
+  overlay takes that RGB as white and keeps the vertex alpha (WOR-3260): the
+  Storm's studded pad has (1, 0, 1) and is neutral grey in the game, and other
+  decals of this kind hold blue, cyan or black there, so it is a mask.
+  The `MtlFlags` bit was found by comparing materials (WOR-3166). The decals
+  that in-game shots show in the paint below them have it: the Vulture
+  `ext_decal_pom` and the Constellation `decals_pom` (opacity map, white
+  sheet, WOR-3126). In the fleet exports of 22 Dec 2026, 1 of the 2617 `Illum`
+  parallax materials that are no decal has it, and no printed text, logo,
+  livery or dirt decal has it. POM decals with a coloured sheet (the Herald's
+  `Buttons`) and stitches with a thread colour in `Diffuse` do not have it,
+  with two exceptions: `pom_thread` of `ORIG_85x_Int` and `thread_pom` of
+  `orig_100i_interior` (a coloured sheet, a grey `Diffuse`), which multiply
+  too. A decal without the bit keeps its own surface.
+  Parallax is not needed (WOR-3320): the bolts and strips of the Javelin's
+  manned turrets (`ext_pom_b`) have the bit and no parallax. Without parallax,
+  a decal with an `Emissive` colour keeps its own surface: it is a glow
+  (`GlowLink_INT` of the Cutlasses). With parallax `Emissive` changes nothing.
+  **Open:** the name of the bit is not known, and no frame capture shows which
+  pass draws these decals (WOR-2438).
+- **No graph.** The material gets the shared `SB_MissingData` group when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
-  `decal` part when the palette has no decal colour for that channel). The import report
+  `decal` part when the palette has no decal colour for that channel). The report
   (on the package root, `starbreaker_translation_report`, and in the panel)
   lists each such material with the reason.
 
-**The material record.** The add-on reads, in a submaterial record of
+**The material record.** The emitter reads, in a submaterial record of
 `*.materials.json`:
 
 ```json
@@ -645,8 +667,11 @@ A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
 slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
-decal textures are one-channel masks). A palette with no decal texture is a
-fallback to the hand-made shader.
+decal textures are one-channel masks). A palette that authors no decal (an
+empty `decal.source_path`) gives an active material a stencil with all
+channels 0, so only the material's own textures draw. An inactive material
+(`activation_state`) with such a palette draws nothing. A decal texture that
+the palette names and the export does not have is missing data.
 
 The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
 root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary
@@ -662,7 +687,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -679,6 +704,20 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   `dot(tangent, camera - position)`, or with the bitangent or the normal, is
   the `view` input `view_tangent`, component 0, 1 or 2
   (`Component::ViewTangent`).
+- **Function of the view angle.** A pixel input that the vertex shader makes
+  only from the cosine between the mesh normal and the direction to the
+  camera, from constants and from uniforms with a material value, is that
+  function (`Component::Facing`, `vertex_facing.rs`, WOR-4065). The graph
+  computes the cosine as `view_tangent`, component 2, divided by
+  `view_distance`. Illum and Vegetation raise the alpha cut-off so
+  (`ComputeParallelAlphaClipValue` of the include `ShadeLib`):
+  `a = 1 - abs(cosine)`, and the cut-off is the alpha reference plus
+  `a * OpacityViewFalloff` where `a >= OpacityMaxAngle`. With
+  `OpacityMaxAngle` 1, the shader's default, there is no fade and the input
+  stays a constant. The game computes the function at each vertex and
+  interpolates it; the graph computes it at each shaded point, so the two are
+  equal at the vertices and can differ a little between them. The vertex
+  shaders that link to the pixel shader must all give the same function.
 - **Products of uniforms.** A pixel input that the vertex shader makes only
   by multiplying float constants and uniforms (no vertex stream) is one
   number for each material (`Component::Uniforms`): the constants times the
@@ -782,7 +821,9 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   a plain alpha blend and no read of the picture behind: its `transmission`
   is `1 - alpha` and it has no `refraction` (WOR-2047).
   A terminal `max(colour, 0)` is an outgoing-radiance range conversion,
-  as in `DisplayScreenPS` after `Reflectance_SingleColourBlend`. The cut
+  as in `DisplayScreenPS` after `Reflectance_SingleColourBlend`, also when
+  the half-float limit is outside it: `min(max(colour, 0), 64512)`, as in
+  `IlluminationPS` with `%HOLOGRAPHIC_PROJECTION` (WOR-3875). The cut
   extracts material weights before it: Blender evaluates nonnegative
   radiance itself. Internal clamps and other floors stay in the light model.
   This has the same renderer-domain limit as the half-float upper clamp;
@@ -986,7 +1027,13 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     the camera to the point, the same direction). For `GlassPBR`, the
     camera's right direction `g_CameraRight` is the `view` input
     `camera_right` (`{"camera_right": axis}`): the shader measures the
-    refraction offset on the screen with it;
+    refraction offset on the screen with it. HardSurface's
+    `CB_PER_VIEW_COMMON.g_CameraFront` is the camera's backward direction
+    in world axes. In the Clipper exterior panel capture (draw 5280),
+    `g_CameraRight × g_CameraUp` gives `g_CameraFront`, which is the
+    negated direction of clip-space W. Blender's shader camera space
+    uses positive depth, so the add-on transforms its negative Z axis
+    into world space (WOR-2734);
   - a half-float field of a view word that the shader reads by its bits,
     that is a float `view` input (`view_fields`: the word's leaf to
     `shift`, `width`, `input` and `why`; `bind::FIELD_VIEW_INPUTS`). The
@@ -1027,11 +1074,31 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   - a texture that the shader reads with a texel fetch as a noise value for
     each pixel (`dither_textures`): the read is the `view` input
     `view_dither`, a random number from 0 to 1;
+  - a material parameter that only bends the mesh in the vertex stage
+    (`still_uniforms`, by prefix; Illum and Vegetation `Wind_`): the vertex stage has it at
+    rest, as the export writes the mesh unbent. The pixel stage still reads
+    the material's value. Also the water parameters of `%OCEAN_SWAY` (Illum)
+    and `%FLOAT_OCEAN_SURFACE` (Illum, Vegetation);
+  - a texture that only moves the mesh in the vertex stage
+    (`still_textures`; Illum and Vegetation `WaterBuffer` and
+    `WaterBufferLUT`, the water surface of the planet, and the same two of the
+    frame before, `...Prev`): it reads 0 there, as
+    the export writes the mesh at rest. The engine's own displacement is 0
+    for a point with no water region;
   - a texture of the view that is one colour in each graph
     (`view_textures`). For `GlassPBR`, the fog volume of the scene
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is
     (0, 0, 0, 1): `VolFog_Apply` then gives the inscatter 0 and the
-    outscatter 1, the values of the shader with no fog.
+    outscatter 1, the values of the shader with no fog. For
+    `HardSurface`, the environment probe of the planet (`envMapCUBE`, read
+    only by `%INTERIOR_MAPPING`) is black: an export has no planet, so the
+    room behind the window has its own lights only (WOR-2577).
+    The lights of a room can depend on the hour (`%INTERIOR_USE_TIME_OF_DAY`),
+    which the shader computes from `g_PlanetTransform` and `g_SunLightDir`.
+    These are `view_constants` that give midnight on the equator: that agrees
+    with the black probe, and at noon the shader turns every room off. A
+    material with `TODUseDebugTime` uses its own hour, `TODDebugTime`
+    (WOR-4623).
 - **Texture matrix (WOR-987).** The binding table's `texture_matrices`
   maps each material uniform prefix to its texture slot. Parsing expands
   the mapping into 16 ordinary `material_attributes` rules. The engine's
@@ -1364,6 +1431,12 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   channels. As above, `absent` gives channels, not dimensions, so a size
   query on that slot is still refused. This replaces the earlier rule
   that a named missing file is missing data.
+- **Failed HardSurface layer texture loads (WOR-2840, WOR-2753).** A loaded
+  layer with an authored 2-D texture absent from the archive keeps a texture
+  average of 1.0 in the packed layer words. A shader read of that slot uses
+  the archive's `ReplaceMeRelease.dds` with the sRGB encoding from its own
+  header. Gloss reads the replacement's alpha. A slot with no texture name
+  follows the empty-slot rule.
 - **Empty slots read the engine default (WOR-1109).** The texture
   declaration names its engine slot (`Texture = $Opacity`). For an empty
   slot the exporter reads the slot's default texture, by the public
@@ -1383,9 +1456,11 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   every other use (`Albedo`, `Specular`, `Gloss`, `Mask`, `Other`, or a name
   the engine does not know) `White`. A default that is a 2-D image, not one
   value (`EdgeWear_mask`, `thinfilm`), is bound as that engine texture. A
-  cube map (`gray_cm`) has no 2-D image to bind: the slot keeps the table's
-  `absent` value, or refuses with "the engine default … of `$…` is a cube
-  map". A default file that does not read refuses the same way. `$BlendDetail`
+  cube map with one value on all its faces and mips (`gray_cm`) is that
+  constant, because no direction changes the read (WOR-2577). Another cube map
+  has no 2-D image to bind: the slot keeps the table's `absent` value, or
+  refuses with "the engine default … of `$…` is a cube map with more than one
+  value". A default file that does not read refuses the same way. `$BlendDetail`
   (Illum, declared `TexUsage = Detail`) takes `GreyAlpha` by the same switch
   (WOR-1290, WOR-1295; it took the `$Detail` default `Grey` under WOR-1191). A declaration with no `TexUsage`
   keeps use 0, the switch's default case, and takes `White`
@@ -1403,7 +1478,11 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     `DecalDiffuseOpacity`). Blender draws the decal as one surface with one
     alpha. The game blends the normal and the reflectance with the opacity,
     so where `DecalDiffuseOpacity` is below 1 they show less in Blender than
-    in the game. The hand-made shader does the same. If the reflectance has
+    in the game. The hand-made shader does the same. A relief decal that the
+    add-on multiplies over the surface below (`decal_rules.rs`; the
+    exporter's `relief_decal.rs` has the same rules) has the opacity of its
+    normal instead, without `DecalDiffuseOpacity`: many hull decals with
+    vents and panel lines have 0 there and showed nothing (WOR-3465). If the reflectance has
     another opacity than the normal, the material has no graph.
   - `reflectance`: the value before the encode, proven on the luma and the
     blue chroma. The engine keeps the red chroma of the surface below; the
@@ -1426,6 +1505,22 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   differ in size). This is for each read, not for each texture.
 - **3-D textures.** The image is an atlas of the slices. The graph reads the
   two nearest slices and mixes them.
+- **Cube maps (WOR-4623).** A cube map in the material's own slot that the
+  shader reads by a direction (the room pictures `RoomMap1` to `RoomMap4` of
+  `HardSurface` `%INTERIOR_MAPPING`) is an EXR image of its six faces, one
+  below the other: +X, -X, +Y, -Y, +Z, -Z. The graph finds the face and the
+  point in it from the direction, and makes one 2-D read, half a pixel inside
+  the face. The game filters across the edge of a face; the graph does not.
+  Only BC6H cube maps, which is every room picture in the game. Another format
+  keeps the refusal "texture with 3 coordinates".
+- **Point samplers (WOR-4623).** Blender filters each image. For an image that
+  only the samplers in `point_samplers` of the binding table read (`RoomLayoutMap`
+  of `HardSurface`: two bits for each size of a room, one texel for each cell of
+  the window), the graph reads the centre of the texel. An 8-bit linear channel
+  is rounded back to the stored number, plus 1/64 of a step: `n / 255 * 255`
+  can be just below `n` on a GPU, and the shader takes the floor of it. The
+  image is exported at full size
+  whatever mip the export asks for, and its size is in the graph.
 - **Image arrays.** The `LayerBlend_V2` shader reads the images of its layers
   from three image arrays (diffuse, normal, gloss) that the game makes at
   run time, at an index from a packed word of the material
@@ -1462,7 +1557,8 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     a copy of the packed base layer of its index, words and image indices
     (`copy` of `WearLayerN` is `BaseLayerN`).
   - The report names a missing layer only when its rule is assumed (note
-    `assumed`); the `LayerBlend_V2` rules are the engine's (note `engine`).
+    `assumed`); the `LayerBlend_V2` and `HardSurface` rules are the
+    engine's (note `engine`).
   - Not modelled: a base entry with `Path=""` but authored attributes (the
     engine applies its `TintColor`, `GlossMult` and so on over the default
     parameters; the export drops the entry, so the graph uses the empty
@@ -1470,8 +1566,28 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     packer takes the default parameters whenever the entry has no loaded
     material, so this is probably the same; not checked: the graph keeps
     the cause `layer_file`).
-  `HardSurface` and `Organic` have no such rule: the hand-made shader gives
-  no value for a missing layer, and the decision is with the owner
+  `HardSurface` has its own engine rule, read statically from the LIVE
+  `StarCitizen.exe` 5.0.205.33738 of 2026-12-18 (WOR-2705):
+  `SRenderShaderResources::MT_UpdateConstants` zeroes each layer slot of
+  the material block (`Primary`, `Wear`, `Secondary`), packs it only when
+  the material has a layer of that name (by CRC), and stores it either
+  way. A missing layer therefore has 8 zero words: not the `LayerBlend_V2`
+  default layer, not a copy. The table holds this as a `default_layer`
+  whose sources are all 0, with a `missing_layers` rule (no `copy`) for
+  each slot. Its images are the `absent` values of `layer_textures`, as
+  for any default layer; the image rule of this family was not read.
+  A `HardSurface` layer that names a file absent from the archive is not a
+  missing layer (WOR-2759, same build, read statically, no captured draw).
+  The engine keeps the layer: its own attributes (`TintColor`, `GlossMult`,
+  `UVTiling` and so on) apply over a constant default block (diffuse 1,
+  specular 0, gloss 0, falloff 1, detail 0.5, tilings 1), and each texture
+  slot takes the renderer's default image. The table holds this as
+  `missing_layer_file`. Where such a layer shows, it is matte in its tint.
+  The report names the authored file (`missing_layer_files`). A layer file
+  that is there and does not read stays a refusal. No other family has the
+  rule: their packers were not read for this case.
+  `Organic` has no such rule: the hand-made shader gives no value for a
+  missing layer, and the decision is with the owner
   ([WOR-924](/WOR/issues/WOR-924)).
 - **Spec map average (WOR-2136).** When a layer material has a `TexSlot6`
   spec map, the engine bakes the average brightness in that file's
@@ -1486,6 +1602,32 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   not proven by a capture. A slot that names a file whose average is not
   known (virtual input, file not in the game data, no `CRYF` header) refuses
   the word; it does not fall back to 1.
+- **Metal tint of a layer (WOR-2860).** The CPU packer (`0x14066bc90`, LIVE
+  5.0.205.33738, read statically) multiplies `Spec` by the layer's
+  `TintColor`, and `WearSpec` by its `WearTint`, when the `TintMode` of the
+  layer material is 0 or 2. With `ShadingModel` 4 the factor is the full
+  tint. With each other model it is the tint over its largest channel, and
+  only if the largest channel of the specular constant (before the spec map
+  average) is above 0.25 and the tint is not black. The table field is
+  `metal_tint` (`specular`, `tint`). `HardSurface` and `Organic` layers reach
+  the packer from the `PER_MATERIAL` layer slots (`0x140c3b68f`), and
+  `LayerBlend_V2` base and wear layers from `0x140c4377c` and `0x140c438a5`.
+  A scan of the executable for direct calls found only these call sites, so
+  these three tables have the rule. The scan does not see indirect calls.
+  A layer with no tint value refuses the word only if the tint can change it.
+- **Diffuse tint of a layer (WOR-2877).** The same packer (`0x14066bd09`)
+  multiplies `Diff` by the layer's `TintColor`, and `WearDiff` by its
+  `WearTint`, only when the `TintMode` of the layer material is 0 or 1. With
+  each other mode the factor is 1. Mode 2 is "Specular only", so this agrees
+  with bit 2 of the palette word. The table field is `diffuse_tint`, in the
+  same three tables. A layer with a tint that is not 1 and no `TintMode`
+  refuses the word.
+- **Detail tiling of a layer (WOR-2861).** The same packer (`0x14066c04c`,
+  `0x14066c051`) packs `DetailTiling` as `LayerTiling × UVTiling ×
+  DetailTiling`, so the same three tables have the rule. The shaders do not
+  multiply it again: `HardSurface` and `Organic` give
+  `LayerAttribs_ReadDetail` the UV before the layer tiling. `LayerBlend_V2`
+  packs the word too, but its shader does not read the detail half.
 - **Linked glow (WOR-1397).** `LayerBlend_V2` adds the instance glow
   (`Instance Glow`, the live vector input of WOR-1381) only when bit 0
   (`MISC_FLAG_LINKED_GLOW`) of `pomDispl_miscFlags` / `iridStrength_miscFlags`
@@ -1631,7 +1773,7 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   `LayerDetailSampler`) has the neutral value of each channel: 0.5 for red
   (colour) and blue (gloss), 128/255 for green and alpha (normal x and y),
   so the detail changes nothing (`UnpackDetailMap`; assumed, see
-  `blender_addon/starbreaker_addon/runtime/detail_utils.py`). An empty blend
+  `runtime/detail_utils.py` of the add-on at the tag `last-material-builder`). An empty blend
   slot (`TexSlot8`, `LayerBlendSampler`) is 1, so the layer has no wear
   (assumed, as for `HardSurface`). Before these rules 1194 submaterials with
   an empty detail slot and 375 with an empty blend slot had no graph.
@@ -1671,9 +1813,16 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
     blurs by `layer.Scattering`). The owner's decision, [WOR-924](/WOR/issues/WOR-924).
   - No compiled shader for the flags of the material ("the shader cache has
     no GlassPBR_PS with the flags of the material"). No pass of `GlassPBR`
-    in the cache has these flags. The nearest compiled shader differs by a
-    flag that changes the code (most often `MONITOREFFECTS_VIDEO`, tested in
-    the shader include `MonitorEffects`), so the export does not use it.
+    in the cache has the exact flags. On an exact miss for `GlassPBR_PS`,
+    the selector can clear `MONITOREFFECTS_VIDEO` when it can prove the
+    flag unreachable and the cache has the exact reduced key. The proof
+    searches every decoded branch, including runtime branches. It skips
+    includes only under the exact positive `#if %EMISSIVE_MAP` gate, when
+    the flag is off and the material has no emissive texture. Any reachable
+    use of the video flag or unsupported directive preserves the refusal.
+    The export report lists the removed flag and compiled key in
+    `reduced_generation_keys`. Runtime selection and reporting still apply
+    within the compiled key.
   - A texture whose file is not in the game data, or an empty slot that the
     shader reads and the table has no `absent` value for (`frostTexture`,
     `decalTexture`, `blendTexture`, `frostMaskTexture`): the engine's
@@ -1706,18 +1855,20 @@ has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contrac
   reflectance roles as `GlassPBR`, no background image, and forced layer
   opacity 1. The graph keeps the diffuse weights and screen emission; it
   does not manufacture a glow. Counts above predate this change.
-  - No emission with the values of the material (346; 93 of them name
-    `$RenderToTexture`). The shader multiplies the screen image by
-    `MatEmissiveColor.a` (from `Glow`) plus the glow of the instance. The
-    game sets the glow of the instance at run time from the state of the
-    entity, and the game data has no value for it, so the record has 0. A
-    material with `Glow` 0, or with no `EMISSIVE_MAP`, would show no screen
-    image, but the hand-made screen shader always shows it (Emission
-    Strength 3). The table field `needs_emission` names the family: the
-    export evaluates the emission of the G-buffer variant with each live
-    input at the value of the material (16 pseudo-random seeds for the
-    other inputs and the textures), and refuses the graph if it is 0 for
-    each seed. The add-on then keeps its hand-made shader.
+  - The shader multiplies the screen image by the sum of
+    `MatEmissiveColor.a` (from `Glow`) and instance glow. The engine sets
+    instance glow from entity state at run time. The `screen_emission`
+    table rule identifies the image binding and its generation flag. If
+    the slot is empty, the effective flags omit the image branch, and
+    the emission output is absent or folds to zero, the exporter keeps
+    the surface and its authored inputs (WOR-2761). Otherwise it checks
+    for nonzero emission with the material's values and representative
+    samples. A screen that fails that check gets the `runtime_value`
+    diagnostic. When the slot is `$RenderToTexture`, the image belongs to
+    the object and not to the material: every object keeps the graph
+    (dark glass), and the diagnostic is only reported, for an object with a
+    UI (`ui_image_missing_data` in `docs/decomposed-export-contract.md`). An object with no UI reads a
+    target with all channels 0, which no glow can light.
   - Historical `TexMod` matrix refusals (55): WOR-987 replaces the global
     matrix with per-slot static matrices; animated matrices remain unavailable.
   - No compiled shader for the flags of the material (24).
@@ -2049,10 +2200,12 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - **Surface values.** They are the values before the G-buffer encode where
   the translator finds a known encode and proves it on numbers. If not, the
   graph holds the encode and the decode: it is larger, not wrong.
-- **Refused.** A graph with a bit operation or an unsigned compare on a
+- **Refused.** A graph with a bit operation (other than a mask of low bits or
+  a signed right shift by a constant) or an unsigned compare on a
   value that is not a constant, a screen derivative that is not
   the detail level of a texture read, a logarithm, a constant that is not
-  finite, or a texture that is read with three coordinates.
+  finite, or a texture that is read with three coordinates and is no volume
+  texture and no BC6H cube map.
 - **Check.** `tidy::check` compares the file with the scalar graph on
   pseudo-random inputs. The exporter runs it for each graph file that it
   writes, and the report of the export (`shader_graphs.json`, field `graphs`)

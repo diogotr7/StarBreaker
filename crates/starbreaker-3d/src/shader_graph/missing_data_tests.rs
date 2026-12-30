@@ -34,6 +34,11 @@ fn refusals_for_data_that_the_game_does_not_have_name_their_cause() {
             MissingCause::Layer,
         ),
         ("not supported: input without a value: PER_MATERIAL.Primary.X (the layer Primary has no file)", MissingCause::Layer),
+        // WOR-2703: a layer word reads the average of a texture that the game data does not have.
+        (
+            "not supported: input without a value: PER_MATERIAL.Secondary.SpecRGB_DetailBump (the layer texture textures/x_spec.tif of the layer material layers/x.mtl is not in the game data)",
+            MissingCause::TextureFile,
+        ),
         // WOR-1114: the layer file has another shader, which has no layer parameters.
         (
             "not supported: input without a value: PER_MATERIAL.Primary.Padding_TintIdx (the shader Illum of the layer material layers/x.mtl has no parameter TintMode)",
@@ -67,7 +72,8 @@ fn refusals_for_data_that_the_game_does_not_have_name_their_cause() {
             "no emission with the values of the material: the surface is a screen. The game sets the glow of the instance at run time (nonMassInstData.glowRG and glowB, from the state of the entity); the game data has no value for it, so the record has 0.",
             MissingCause::RuntimeValue,
         ),
-        // WOR-1112: a view value that the engine sets for each frame.
+        // WOR-1112: a view value that the engine sets for each frame. Illum
+        // has a rule for this one since WOR-3875; a table without one refuses.
         (
             "not supported: fourth component of a view value: CB_PER_VIEW_COMMON.g_RenderOffsetAndScale.w",
             MissingCause::RuntimeValue,

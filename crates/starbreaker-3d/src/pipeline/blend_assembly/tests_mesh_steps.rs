@@ -116,7 +116,7 @@ fn the_exported_steps_give_the_frame_of_any_screen_pair_of_the_same_handedness()
     for (o, s) in ours.iter().zip(&screen) {
         assert!((o - s).abs() < 1e-3, "{ours:?} vs {screen:?}");
     }
-    // The other handedness flips the frame rows: the add-on's job.
+    // The other handedness flips the frame rows: the material does that.
     let flipped = game_frame(n, sy, sx, along(sy, 2), along(sx, 2), along(sy, 4), along(sx, 4));
     assert!((flipped[0] + ours[0]).abs() < 1e-3);
 }

@@ -1,3 +1,5 @@
+//! MCP tool routing and shared game data loading, including P4K and DataCore.
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use rmcp::{
@@ -11,14 +13,22 @@ use starbreaker_datacore::types::StructId;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 use starbreaker_ui::CanvasFetcher;
 
+use crate::datacore::OwnedDatabase;
+
 /// Lazily-loaded game data. Initialized on first tool call.
 pub(crate) struct GameData {
     p4k_path: PathBuf,
     p4k: Arc<MappedP4k>,
-    dcb_bytes: &'static [u8],
-    db: Arc<Database<'static>>,
+    /// The DataCore and the bytes it borrows, freed with the last `Arc`.
+    datacore: Arc<OwnedDatabase>,
     /// The game's shader cache, opened on the first `shader_*` call.
     shaders: std::sync::OnceLock<Result<Arc<crate::shaders::Shaders>, String>>,
+}
+
+impl GameData {
+    fn db(&self) -> &Database<'_> {
+        self.datacore.db()
+    }
 }
 
 const MAX_DATACORE_QUERY_RESULTS: usize = 32;
@@ -417,58 +427,64 @@ impl StarBreakerMcp {
         let p4k = Arc::new(p4k);
         log::info!("P4k loaded from {} in {:.1}s", p4k_path.display(), start.elapsed().as_secs_f32());
 
-        let dcb_bytes = p4k
-            .read_file("Data\\Game2.dcb")
-            .or_else(|_| p4k.read_file("Data\\Game.dcb"))
+        // LIVE uses about 31 MiB compressed and 340 MiB decoded.
+        const COMPRESSED_LIMIT: usize = 64 * 1024 * 1024;
+        const DECODED_LIMIT: usize = 512 * 1024 * 1024;
+        let read = |path| p4k.read_file_bounded(path, COMPRESSED_LIMIT, DECODED_LIMIT);
+        let dcb_bytes = read("Data\\Game2.dcb")
+            .or_else(|error| match error {
+                starbreaker_p4k::P4kError::EntryNotFound(_) => read("Data\\Game.dcb"),
+                error => Err(error),
+            })
             .map_err(|e| anyhow::anyhow!("Failed to read DataCore from {}: {e}", p4k_path.display()))?;
-        let dcb_bytes: &'static [u8] = Box::leak(dcb_bytes.into_boxed_slice());
-        let db = Database::from_bytes(dcb_bytes)
+        let datacore = OwnedDatabase::parse(dcb_bytes)
             .map_err(|e| anyhow::anyhow!("Failed to parse DataCore from {}: {e}", p4k_path.display()))?;
         log::info!(
             "DataCore: {} bytes, loaded in {:.1}s",
-            dcb_bytes.len(),
+            datacore.bytes().len(),
             start.elapsed().as_secs_f32()
         );
 
         Ok(GameData {
             p4k_path,
             p4k,
-            dcb_bytes,
-            db: Arc::new(db),
+            datacore,
             shaders: std::sync::OnceLock::new(),
         })
     }
 
     /// Lazily load P4k and DataCore on first access.
     fn data(&self) -> Arc<GameData> {
+        self.try_data().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn try_data(&self) -> anyhow::Result<Arc<GameData>> {
         if let Some(data) = self.data.read().expect("data lock poisoned").as_ref().cloned() {
-            return data;
+            return Ok(data);
         }
 
         let mut data_guard = self.data.write().expect("data lock poisoned");
         if let Some(data) = data_guard.as_ref().cloned() {
-            return data;
+            return Ok(data);
         }
 
         let p4k_path = self.p4k_path.read().expect("p4k path lock poisoned").clone();
-        let data = Arc::new(
-            Self::load_game_data(p4k_path)
-                .unwrap_or_else(|e| panic!("{e}")),
-        );
+        let data = Arc::new(Self::load_game_data(p4k_path)?);
         *data_guard = Some(data.clone());
-        data
+        Ok(data)
     }
 
     /// The shader cache of the current `Data.p4k` (opened once per data load).
     fn shaders(&self) -> Result<Arc<crate::shaders::Shaders>, String> {
-        let data = self.data();
-        data.shaders.get_or_init(|| crate::shaders::Shaders::open(&data.p4k_path).map(Arc::new)).clone()
+        let data = self.try_data().map_err(|e| e.to_string())?;
+        data.shaders.get_or_init(|| crate::shaders::Shaders::open(&data.p4k).map(Arc::new)).clone()
     }
 
     fn switch_p4k_path(&self, path: PathBuf) -> anyhow::Result<Arc<GameData>> {
         let data = Arc::new(Self::load_game_data(Some(path.clone()))?);
+        let mut data_guard = self.data.write().expect("data lock poisoned");
         *self.p4k_path.write().expect("p4k path lock poisoned") = Some(path);
-        *self.data.write().expect("data lock poisoned") = Some(data.clone());
+        *data_guard = Some(data.clone());
         Ok(data)
     }
 
@@ -724,7 +740,7 @@ impl starbreaker_ui::SwfFetcher for P4kSwfFetcher {
 /// `BuildingBlocks_Canvas` DataCore records loaded from P4K.
 /// Replaces `LocalUiRecordIndex` which scanned local JSON files.
 pub(crate) struct P4kCanvasFetcher {
-    db: Arc<Database<'static>>,
+    datacore: Arc<OwnedDatabase>,
     /// Record families resolved by GUID/name. `BuildingBlocks_Canvas` plus the
     /// UI-support families the canvas pipeline fetches by name — currently
     /// `BuildingBlocks_AspectRatioLibrary` so the MFD aspect-tag content-scaling
@@ -741,15 +757,15 @@ impl P4kCanvasFetcher {
     /// are best-effort (skipped if absent).
     pub(crate) fn new(data: &Arc<GameData>) -> Result<Self, String> {
         let canvas_struct_id = data
-            .db
+            .db()
             .struct_id("BuildingBlocks_Canvas")
             .ok_or("DataCore has no BuildingBlocks_Canvas struct")?;
         let mut lookup_struct_ids = vec![canvas_struct_id];
-        if let Some(aspect) = data.db.struct_id("BuildingBlocks_AspectRatioLibrary") {
+        if let Some(aspect) = data.db().struct_id("BuildingBlocks_AspectRatioLibrary") {
             lookup_struct_ids.push(aspect);
         }
         Ok(Self {
-            db: Arc::clone(&data.db),
+            datacore: Arc::clone(&data.datacore),
             lookup_struct_ids,
         })
     }
@@ -758,7 +774,7 @@ impl P4kCanvasFetcher {
     fn find_by_guid(&self, guid: &str) -> Option<&starbreaker_datacore::types::Record> {
         let parsed = guid.parse::<starbreaker_common::CigGuid>().ok();
         self.lookup_struct_ids.iter().find_map(|sid| {
-            self.db.records_of_type(*sid).find(|r| {
+            self.datacore.db().records_of_type(*sid).find(|r| {
                 parsed.is_some_and(|p| r.id == p) || format!("{}", r.id) == guid
             })
         })
@@ -770,15 +786,15 @@ impl P4kCanvasFetcher {
         let mut candidates: Vec<_> = self
             .lookup_struct_ids
             .iter()
-            .flat_map(|sid| self.db.records_of_type(*sid))
+            .flat_map(|sid| self.datacore.db().records_of_type(*sid))
             .filter(|r| {
-                self.db
+                self.datacore.db()
                     .resolve_string2(r.name_offset)
                     .to_lowercase()
                     .contains(&search)
             })
             .collect();
-        candidates.sort_by_key(|r| self.db.resolve_string2(r.name_offset).len());
+        candidates.sort_by_key(|r| self.datacore.db().resolve_string2(r.name_offset).len());
         candidates.first().copied()
     }
 }
@@ -789,7 +805,7 @@ impl P4kCanvasFetcher {
 /// `BuildingBlocks_Style` DataCore records loaded from P4K.
 /// Replaces `LocalUiStyleFetcher` which scanned local JSON files.
 pub(crate) struct P4kStyleFetcher {
-    db: Arc<Database<'static>>,
+    datacore: Arc<OwnedDatabase>,
     style_struct_id: StructId,
 }
 
@@ -800,18 +816,18 @@ impl P4kStyleFetcher {
     /// construction time so runtime lookups stay fast.
     pub(crate) fn new(data: &Arc<GameData>) -> Result<Self, String> {
         let style_struct_id = data
-            .db
+            .db()
             .struct_id("BuildingBlocks_Style")
             .ok_or("DataCore has no BuildingBlocks_Style struct")?;
         Ok(Self {
-            db: Arc::clone(&data.db),
+            datacore: Arc::clone(&data.datacore),
             style_struct_id,
         })
     }
 
     /// Parse a `ManufacturerStyle` from a DataCore style record.
     fn parse_style(&self, record: &starbreaker_datacore::types::Record) -> Result<starbreaker_ui::ManufacturerStyle, starbreaker_ui::UiError> {
-        let bytes = starbreaker_datacore::export::to_json(&self.db, record)
+        let bytes = starbreaker_datacore::export::to_json(self.datacore.db(), record)
             .map_err(|e| starbreaker_ui::UiError::FetchFailed {
                 guid: "style".to_string(),
                 source: format!("DataCore JSON export failed: {e}").into(),
@@ -830,7 +846,7 @@ impl P4kStyleFetcher {
             })?;
 
         // Extract the manufacturer ID from the record name (e.g. "BuildingBlocks_Style.DRAK" → "DRAK")
-        let record_name = self.db.resolve_string2(record.name_offset);
+        let record_name = self.datacore.db().resolve_string2(record.name_offset);
         let manufacturer_id = record_name
             .rsplit('.')
             .next()
@@ -847,10 +863,10 @@ impl starbreaker_ui::StyleFetcher for P4kStyleFetcher {
         let id = manufacturer_id.to_ascii_lowercase();
         // Try exact manufacturer name first, then search by substring
         let candidates: Vec<_> = self
-            .db
+            .datacore.db()
             .records_of_type(self.style_struct_id)
             .filter(|r| {
-                let name = self.db.resolve_string2(r.name_offset);
+                let name = self.datacore.db().resolve_string2(r.name_offset);
                 let bare = name.rsplit('.').next().unwrap_or(&name).to_ascii_lowercase();
                 bare == id || bare.contains(&id)
             })
@@ -865,7 +881,7 @@ impl starbreaker_ui::StyleFetcher for P4kStyleFetcher {
 
         // Sort by name length (shortest match wins)
         let mut sorted = candidates;
-        sorted.sort_by_key(|r| self.db.resolve_string2(r.name_offset).len());
+        sorted.sort_by_key(|r| self.datacore.db().resolve_string2(r.name_offset).len());
 
         self.parse_style(sorted.first().unwrap())
     }
@@ -880,7 +896,7 @@ impl starbreaker_ui::CanvasFetcher for P4kCanvasFetcher {
                 source: format!("No BuildingBlocks_Canvas record with GUID {guid}").into(),
             })?;
 
-        let bytes = starbreaker_datacore::export::to_json(&self.db, record)
+        let bytes = starbreaker_datacore::export::to_json(self.datacore.db(), record)
             .map_err(|e| starbreaker_ui::UiError::FetchFailed {
                 guid: guid.to_string(),
                 source: format!("DataCore JSON export failed: {e}").into(),
@@ -906,7 +922,7 @@ impl starbreaker_ui::CanvasFetcher for P4kCanvasFetcher {
                 source: format!("No BuildingBlocks_Canvas record matching name '{record_name}'").into(),
             })?;
 
-        let bytes = starbreaker_datacore::export::to_json(&self.db, record)
+        let bytes = starbreaker_datacore::export::to_json(self.datacore.db(), record)
             .map_err(|e| starbreaker_ui::UiError::FetchFailed {
                 guid: record_name.to_string(),
                 source: format!("DataCore JSON export failed: {e}").into(),
@@ -1100,7 +1116,7 @@ fn modifier_field_name(modifier: &serde_json::Value) -> Option<String> {
 /// `(uuid, tagName)` pairs. The database is one `TagDatabase` record with the
 /// full tag tree nested inside (the identity layer behind node `styleTags`
 /// and kit-sheet entry conditions).
-fn load_tag_names(db: &Database<'static>) -> Result<Vec<(String, String)>, String> {
+fn load_tag_names(db: &Database<'_>) -> Result<Vec<(String, String)>, String> {
     let struct_id = db
         .struct_id("TagDatabase")
         .ok_or_else(|| "DataCore has no TagDatabase struct".to_string())?;
@@ -1226,7 +1242,7 @@ impl StarBreakerMcp {
         serde_json::to_string_pretty(&serde_json::json!({
             "p4k_path": data.p4k_path,
             "entries": data.p4k.entries().len(),
-            "datacore_bytes": data.dcb_bytes.len(),
+            "datacore_bytes": data.datacore.bytes().len(),
         }))
         .unwrap_or_else(|e| format!("JSON error: {e}"))
     }
@@ -1723,7 +1739,7 @@ impl StarBreakerMcp {
 
     #[tool(description = "Resolve UI style-tag identity against the live tag database: a UUID (or prefix) returns its tag name; a name substring returns matching tags. Tags are the identity layer behind node styleTags and kit-sheet entry conditions.")]
     fn ui_tag_lookup(&self, Parameters(req): Parameters<UiTagLookupRequest>) -> String {
-        let tags = match load_tag_names(&self.data().db) {
+        let tags = match load_tag_names(self.data().db()) {
             Ok(t) => t,
             Err(e) => return mcp_error_json("tag_database_unavailable", e),
         };
@@ -1755,7 +1771,7 @@ impl StarBreakerMcp {
     #[tool(description = "Dump a BuildingBlocks_Style record's entries (modular-kit component sheets like sk_uilo_a_buttonprimarystyles included) with tag-NAME-resolved conditions and compact modifier values (ColorStyle roles / ColorSolid RGBA). MCP-native form of scripts/ui_canvas_query.py entries.")]
     fn ui_kit_sheet_entries(&self, Parameters(req): Parameters<UiKitSheetEntriesRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
         let Some(style_struct_id) = db.struct_id("BuildingBlocks_Style") else {
             return mcp_error_json(
                 "style_struct_missing",
@@ -1983,7 +1999,7 @@ impl StarBreakerMcp {
             Ok(data) => serde_json::to_string_pretty(&serde_json::json!({
                 "p4k_path": data.p4k_path,
                 "entries": data.p4k.entries().len(),
-                "datacore_bytes": data.dcb_bytes.len(),
+                "datacore_bytes": data.datacore.bytes().len(),
             }))
             .unwrap_or_else(|e| format!("JSON error: {e}")),
             Err(e) => format!("Failed to switch Data.p4k: {e}"),
@@ -1993,7 +2009,7 @@ impl StarBreakerMcp {
     #[tool(description = "Search DataCore for entity records by name substring. Returns JSON array of matches sorted by name length (best match first).")]
     fn search_entities(&self, Parameters(req): Parameters<SearchEntitiesRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
         let limit = req.limit.unwrap_or(20) as usize;
         let search = req.query.to_lowercase();
 
@@ -2034,14 +2050,14 @@ impl StarBreakerMcp {
     #[tool(description = "Dump the resolved loadout tree for an entity. This is PROCESSED output from StarBreaker's loadout resolver — it resolves entityClassName references and queries geometry paths. For raw DataCore data, use datacore_query with path 'Components[SEntityComponentDefaultLoadoutParams]' instead.")]
     fn entity_loadout(&self, Parameters(req): Parameters<EntityLoadoutRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
         let record = match self.find_entity(&db, &req.name) {
             Some(r) => r,
             None => return format!("No entity found matching '{}'", req.name),
         };
 
-        let idx = starbreaker_datacore::loadout::EntityIndex::new(&db);
-        let tree = starbreaker_datacore::loadout::resolve_loadout_indexed(&idx, record);
+        let idx = starbreaker_3d::archive_entity_index(db, &data.p4k);
+        let tree = starbreaker_3d::resolve_archive_loadout(db, &data.p4k, &idx, record);
 
         let mut out = String::new();
         format_loadout_node(&tree.root, 0, &mut out);
@@ -2051,7 +2067,7 @@ impl StarBreakerMcp {
     #[tool(description = "Dump a full DataCore record as pretty-printed JSON. Accepts a GUID or a name substring (uses shortest match).")]
     fn datacore_record(&self, Parameters(req): Parameters<DatacoreRecordRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
 
         let record = match self.find_record(&db, &req.id) {
             Some(r) => r,
@@ -2068,7 +2084,7 @@ impl StarBreakerMcp {
     #[tool(description = "Query a specific property path on a DataCore record. Returns JSON at that path using bounded no-reference materialization, so broad object/array queries fail fast instead of expanding the whole graph. Example paths: 'Components[VehicleComponentParams].vehicleDefinition', 'Components[SGeometryResourceParams].Geometry.Geometry.Geometry.path'")]
     fn datacore_query(&self, Parameters(req): Parameters<DatacoreQueryRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
 
         let record = match self.find_record(&db, &req.id) {
             Some(r) => r,
@@ -2129,10 +2145,10 @@ impl StarBreakerMcp {
         }
     }
 
-    #[tool(description = "Search every decoded shader bin for text (case-insensitive), e.g. a function name ('void SetGBufferBlending'), a uniform ('MeshInvBounds') or a define. Returns bin:line hits; follow up with shader_source and grep for context. The first call decodes every bin (a few seconds).")]
+    #[tool(description = "Search decoded shader bins for text (case-insensitive), e.g. a function name ('void SetGBufferBlending'), a uniform ('MeshInvBounds') or a define. Returns bin:line hits; follow up with shader_source and grep for context. Reports when the search reaches a work or output limit. Pass an exact bin stem from shader_list to search one bin directly.")]
     fn shader_search(&self, Parameters(req): Parameters<crate::shaders::ShaderSearchRequest>) -> String {
         match self.shaders() {
-            Ok(s) => s.search(&req.query, req.limit),
+            Ok(s) => s.search(&req),
             Err(e) => e,
         }
     }
@@ -2205,7 +2221,7 @@ impl StarBreakerMcp {
     #[tool(description = "Search all DataCore records by name substring. Unlike search_entities which only searches EntityClassDefinition records, this searches ALL record types. Optionally filter by struct type.")]
     fn search_records(&self, Parameters(req): Parameters<SearchRecordsRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
         let limit = req.limit.unwrap_or(20) as usize;
         let search = req.query.to_lowercase();
 
@@ -2871,7 +2887,7 @@ impl StarBreakerMcp {
     #[tool(description = "Dump the Mannequin Animation Database (ADB) plus its companion ControllerDef for an entity. Returns structured JSON listing every Mannequin Fragment with group name, GUID, tags, FragTags, BlendOutDuration, OptionWeight, animations, scopes (resolved from the ControllerDef), and procedurals. Use to inspect fragment-scope metadata for animation troubleshooting (Phase 37). Note: the ADB has no per-bone blend-mode flag; use dba_dump's `rot_format_flags`/`pos_format_flags` for per-bone CAF metadata.")]
     fn mannequin_dump(&self, Parameters(req): Parameters<MannequinDumpRequest>) -> String {
         let data = self.data();
-        let db = &data.db;
+        let db = data.db();
         let record = match self.find_entity(&db, &req.entity) {
             Some(r) => r,
             None => return format!("No entity matching '{}'", req.entity),
@@ -3415,8 +3431,7 @@ impl StarBreakerMcp {
     #[tool(description = "Return the DataCore struct definition for a type name. Lists each attribute with its data_type (e.g. 'Class', 'EnumChoice', 'Single'), conversion_type (Attribute/SimpleArray/ComplexArray/ClassArray), and referenced type name (resolved for Class/Pointer/Reference/Enum properties). Also returns parent struct name, instance size, and whether attributes are inherited. Use this to enumerate the schema of any struct family (e.g. BuildingBlocks_*Widget*, BuildingBlocks_*RendererPolicy) without scraping record samples.")]
     fn datacore_struct_def(&self, Parameters(req): Parameters<DatacoreStructDefRequest>) -> String {
         let data = self.data();
-        let db = starbreaker_datacore::database::Database::from_bytes(&data.dcb_bytes)
-            .expect("DataCore bytes validated at load");
+        let db = data.db();
 
         let Some(idx) = db.struct_index_by_name(&req.name) else {
             // Suggest near matches
@@ -3527,8 +3542,7 @@ impl StarBreakerMcp {
     #[tool(description = "Return the DataCore enum definition for a type name: the enum name and its list of value strings in declaration order. Use this to resolve the legal values of any EnumChoice property (e.g. the renderer-type enum referenced by BuildingBlocks widget records).")]
     fn datacore_enum_def(&self, Parameters(req): Parameters<DatacoreEnumDefRequest>) -> String {
         let data = self.data();
-        let db = starbreaker_datacore::database::Database::from_bytes(&data.dcb_bytes)
-            .expect("DataCore bytes validated at load");
+        let db = data.db();
 
         let q = req.name.to_lowercase();
         let mut match_idx: Option<i32> = None;
@@ -3578,8 +3592,7 @@ impl StarBreakerMcp {
     #[tool(description = "Substring-search DataCore struct AND enum type names. Returns kind ('struct' or 'enum'), name, and size/value_count, sorted shortest-name-first. Use kind='struct' or kind='enum' to restrict. Empty query returns the first `limit` types (useful to skim the registry).")]
     fn datacore_type_search(&self, Parameters(req): Parameters<DatacoreTypeSearchRequest>) -> String {
         let data = self.data();
-        let db = starbreaker_datacore::database::Database::from_bytes(&data.dcb_bytes)
-            .expect("DataCore bytes validated at load");
+        let db = data.db();
         let limit = req.limit.unwrap_or(50) as usize;
         let kind = req.kind.as_deref().unwrap_or("both").to_ascii_lowercase();
         let q = req.query.to_lowercase();
@@ -3851,6 +3864,133 @@ mod ui_regression_registry_tests {
                 .unwrap_or(false),
             "expected stderr to mention missing freeze file"
         );
+    }
+
+    fn with_datacore_archive(preferred: Option<&[u8]>, test: impl FnOnce(PathBuf, &[u8]) + std::panic::UnwindSafe) {
+        // An empty version 8 DataCore database is enough to verify which member loaded.
+        let mut legacy = [0; 120];
+        legacy[4..8].copy_from_slice(&8u32.to_le_bytes());
+
+        let mut payload = Vec::new();
+        let mut directory = Vec::new();
+        let mut names = Vec::new();
+        for (name, method, data) in [
+            ("Data/Game.dcb", 0, Some(legacy.as_slice())),
+            ("Data/Game2.dcb", u16::MAX, preferred),
+        ] {
+            let Some(data) = data else { continue };
+            let mut record = [0; 204];
+            let size = (data.len() as u64).to_le_bytes();
+            record[10..18].copy_from_slice(&size);
+            record[18..26].copy_from_slice(&size);
+            record[26..34].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+            record[34..42].copy_from_slice(&(names.len() as u64).to_le_bytes());
+            record[..2].copy_from_slice(&method.to_le_bytes());
+            payload.extend_from_slice(data);
+            directory.extend_from_slice(&record);
+            names.extend(name.bytes().chain([0]));
+        }
+        let mut footer = [0; 175];
+        for (field, value) in [
+            (0, directory.len() / 204),
+            (16, payload.len()),
+            (24, directory.len()),
+            (40, payload.len() + directory.len()),
+            (48, names.len()),
+        ] {
+            footer[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes());
+        }
+        footer[169..].copy_from_slice(&[2, 0, 0x4a, 0x69, 0x6a, 0x69]);
+        payload.extend(directory);
+        payload.extend(names);
+        payload.extend(footer);
+
+        static NEXT_ARCHIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "starbreaker-mcp-datacore-{}-{}.p4k",
+            std::process::id(),
+            NEXT_ARCHIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::write(&path, payload).unwrap();
+        let result = std::panic::catch_unwind(|| test(path.clone(), &legacy));
+        std::fs::remove_file(&path).unwrap();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    fn bounded_datacore_load_falls_back_when_preferred_member_is_missing() {
+        with_datacore_archive(None, |path, legacy| {
+            let server = StarBreakerMcp::new(None);
+            let data = server.switch_p4k_path(path).unwrap();
+            assert_eq!(data.datacore.bytes(), legacy);
+        });
+    }
+
+    #[test]
+    fn bounded_datacore_load_returns_rejected_preferred_member_error() {
+        with_datacore_archive(Some(b"synthetic"), |path, _| {
+            let server = StarBreakerMcp::new(None);
+            let error = server.switch_p4k_path(path).err().expect("preferred read must fail");
+            assert!(error.to_string().contains(
+                &starbreaker_p4k::P4kError::UnsupportedCompression(u16::MAX).to_string()
+            ), "{error:#}");
+        });
+    }
+
+    #[test]
+    fn repeated_switches_free_the_previous_datacore() {
+        with_datacore_archive(None, |path, legacy| {
+            let server = StarBreakerMcp::new(None);
+            let mut previous = Arc::downgrade(&server.switch_p4k_path(path.clone()).unwrap().datacore);
+            for _ in 0..3 {
+                // A request in progress and its UI fetchers hold these.
+                let request = server.data();
+                let fetcher = Arc::clone(&request.datacore);
+                let current = Arc::downgrade(&server.switch_p4k_path(path.clone()).unwrap().datacore);
+
+                drop(request);
+                assert_eq!(fetcher.bytes(), legacy, "a request keeps its own archive");
+                assert!(fetcher.db().records().is_empty());
+                drop(fetcher);
+                assert!(previous.upgrade().is_none(), "the last request frees the old bytes");
+                assert!(current.upgrade().is_some(), "the server owns the active bytes");
+                previous = current;
+            }
+        });
+    }
+
+    #[test]
+    fn rejected_switch_keeps_the_previous_archive() {
+        with_datacore_archive(None, |good, legacy| {
+            with_datacore_archive(Some(b"synthetic"), |bad, _| {
+                let server = StarBreakerMcp::new(None);
+                let before = server.switch_p4k_path(good.clone()).unwrap();
+                assert!(server.switch_p4k_path(bad).is_err());
+
+                let after = server.data();
+                assert!(Arc::ptr_eq(&before, &after));
+                assert_eq!(after.p4k_path, good);
+                assert_eq!(after.datacore.bytes(), legacy);
+                assert_eq!(*server.p4k_path.read().unwrap(), Some(good));
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "needs Data.p4k"]
+    fn bounded_datacore_load_recovers_after_rejected_archive() {
+        let path = PathBuf::from(std::env::var_os("STARBREAKER_SHADER_TEST_P4K")
+            .expect("set STARBREAKER_SHADER_TEST_P4K to LIVE Data.p4k"));
+        // A directory cannot be opened as a P4K. Use the same server for
+        // the failed lazy load and the successful explicit switch.
+        let server = StarBreakerMcp::new(Some(path.parent().unwrap().to_path_buf()));
+        assert!(server.shaders().is_err());
+        let data = server.switch_p4k_path(path).unwrap();
+        assert!(!data.datacore.bytes().is_empty());
+        assert!(data.db().struct_id("EntityClassDefinition").is_some());
+        assert!(server.shaders().is_ok());
     }
 
     /// Helper: run a test with a live P4K/DataCore connection. Passes the server

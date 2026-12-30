@@ -147,7 +147,12 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     let arms_geometry = pieces.iter().find(|p| p["class"] == ARMS).unwrap()["geometry"].as_str().unwrap().to_owned();
     let stem = Path::new(&arms_geometry).file_stem().unwrap().to_string_lossy().into_owned();
     assert!(new.iter().any(|p| p.contains(&stem)), "{stem} not in {new:?}");
-    assert!(new.iter().all(|p| p.starts_with("Data/")), "{new:?}");
+    // Only the finished materials of the worn items are in the package, and the outfit names each (WOR-3856).
+    let items = pieces.iter().chain(outfit["rigid"].as_array().unwrap());
+    let materials: std::collections::BTreeSet<&str> = items.filter_map(|p| p["finished"]["materials_file"].as_str()).collect();
+    assert!(!materials.is_empty());
+    let in_package: std::collections::BTreeSet<&str> = new.iter().map(String::as_str).filter(|p| !p.starts_with("Data/")).collect();
+    assert_eq!(in_package, materials);
     assert_eq!(swap.files.written.len(), new.len() + 1, "the new files and palettes.json");
     // A swap writes no scene.blend: the outfit names each piece's mesh and
     // material files, and the bones the pieces add to the skeleton.
@@ -290,7 +295,7 @@ fn a_take_off_from_existing_assets_matches_the_full_export() {
     )
     .unwrap();
     let fast = fast_export(&root, &scene, &[], |existing| {
-        export_character_outfit(&p4k, &db, &chf, "Fast", &opts, &loadout, &Default::default(), existing)
+        export_character_outfit(&p4k, &db, &chf, "Fast", &opts, &loadout, &Default::default(), &root, existing)
             .map_err(|e| starbreaker_3d::character::build::BuildError::new("export_failed", e.to_string()))
     })
     .unwrap()

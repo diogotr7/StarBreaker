@@ -53,7 +53,7 @@ fn dds_paths_cover_generic_normal_and_smoothness() {
 }
 
 #[path = "decomposed_texture_fixture.rs"]
-mod fixture;
+pub(crate) mod fixture;
 use fixture::archive;
 
 #[test]
@@ -80,7 +80,7 @@ fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
         assert!(path.ends_with("_TEX0.dds"));
         assert!(files.get(&path).unwrap().starts_with(b"DDS "));
         assert!(png.is_empty());
-        let existing = HashSet::from([path.to_ascii_lowercase()]);
+        let existing = ExistingAssetPaths::from([(path.to_ascii_lowercase(), path.clone())]);
         files = OutputFiles::new();
         cache.clear();
         assert_eq!(
@@ -121,7 +121,7 @@ fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
         .unwrap();
         assert!(path.ends_with(".png"));
         assert_eq!(files.get(&path).unwrap(), expected);
-        let existing = HashSet::from([path.to_ascii_lowercase()]);
+        let existing = ExistingAssetPaths::from([(path.to_ascii_lowercase(), path.clone())]);
         files = OutputFiles::new();
         cache.clear();
         assert_eq!(
@@ -172,6 +172,7 @@ fn smoothness_ref_and_prewarm_do_not_decode_or_encode_png() {
     let material = MtlFile {
         materials: vec![sub],
         source_path: None,
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     };
@@ -227,7 +228,7 @@ fn smoothness_ref_and_prewarm_do_not_decode_or_encode_png() {
         files.get(&reference.export_path),
         Some(package_bytes)
     );
-    let existing = HashSet::from([reference.export_path.to_ascii_lowercase()]);
+    let existing = ExistingAssetPaths::from([(reference.export_path.to_ascii_lowercase(), reference.export_path.clone())]);
     files = OutputFiles::new();
     tc.clear();
     sc.clear();
@@ -375,7 +376,7 @@ fn smoothness_size_mismatch_preserves_png_roughness_fallback() {
         Some(&expected.package_bytes)
     );
     assert!(status.smoothness_mean.is_some());
-    let existing = HashSet::from([reference.export_path.to_ascii_lowercase()]);
+    let existing = ExistingAssetPaths::from([(reference.export_path.to_ascii_lowercase(), reference.export_path.clone())]);
     files = OutputFiles::new();
     tc.clear();
     sc.clear();
@@ -432,3 +433,88 @@ fn unaligned_compressed_tops_use_identical_png_fallback() {
 
 #[path = "decomposed_export_texture_tests.rs"]
 mod export_tests;
+
+#[path = "decomposed_normal_slot_tests.rs"]
+mod normal_slot_tests;
+
+#[path = "decomposed_reused_texture_tests.rs"]
+mod reused_texture_tests;
+
+/// A stencil is cut at a threshold, so it exports at full size whatever mip
+/// the export asks for; another role of the same source keeps the asked mip,
+/// in either order (WOR-3490).
+#[test]
+fn stencil_slot_exports_full_size_and_other_roles_keep_the_requested_mip() {
+    let fixture = archive();
+    let source = "Data/Test/synthetic_ddna.tif";
+    let stencil = (TextureSemanticRole::Stencil, "_TEX0.png");
+    let breakup = (TextureSemanticRole::Breakup, "_TEX1.png");
+    for slots in [[stencil, breakup], [breakup, stencil]] {
+        let mut files = OutputFiles::new();
+        let mut png = PngCache::new();
+        let mut cache = HashMap::new();
+        for (role, suffix) in slots {
+            let binding = SemanticTextureBinding {
+                slot: "TexSlot7".into(),
+                path: source.into(),
+                is_virtual: false,
+                role,
+                authored_attributes: Vec::new(),
+                authored_child_blocks: Vec::new(),
+            };
+            let slot = build_slot_export_value(
+                &mut files,
+                &fixture.p4k,
+                &mut png,
+                &mut cache,
+                &binding,
+                &super::tests::sample_submaterial(),
+                "Data/Test/test.mtl",
+                1,
+                None,
+                &HashSet::new(),
+                TextureContainer::Png,
+            );
+            let path = slot["export_path"].as_str().unwrap();
+            assert!(path.ends_with(suffix), "{role:?}: {path}");
+            assert!(files.contains_key(path));
+        }
+    }
+}
+
+/// The game binds the file that a normal slot names, whatever its format. An
+/// sRGB BC1 specular image there exports as the image that a specular slot
+/// gets, with the same encoding tag, in either order (WOR-3984).
+#[test]
+fn a_normal_slot_exports_a_file_that_is_not_a_normal_map() {
+    const BC1_UNORM_SRGB: u32 = 72;
+    let bc1 = fixture::synthetic_dds(BC1_UNORM_SRGB, &[0x00, 0xf8, 0x1f, 0x00, 0, 0, 0, 0]);
+    let fixture = fixture::archive_with_extra(vec![("Data\\Test\\trim_spec.dds", bc1)]);
+    let source = "Data/Test/trim_spec.tif";
+    let expected = crate::pipeline::load_diffuse_texture(&fixture.p4k, source, 0).unwrap();
+    assert!(expected.windows(4).any(|kind| kind == b"sRGB"));
+    for flavors in [
+        [TextureFlavor::Normal, TextureFlavor::Generic],
+        [TextureFlavor::Generic, TextureFlavor::Normal],
+    ] {
+        let mut files = OutputFiles::new();
+        let mut png = PngCache::new();
+        let mut cache = HashMap::new();
+        for flavor in flavors {
+            let path = export_texture_asset(
+                &mut files,
+                &fixture.p4k,
+                &mut png,
+                &mut cache,
+                source,
+                flavor,
+                0,
+                None,
+                TextureContainer::Png,
+            );
+            assert_eq!(path.as_deref(), Some("Data/Test/trim_spec_TEX0.png"));
+        }
+        assert_eq!(files.len(), 1);
+        assert_eq!(files.get("Data/Test/trim_spec_TEX0.png").as_ref(), Some(&expected));
+    }
+}

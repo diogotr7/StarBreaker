@@ -97,13 +97,13 @@ fn lit_rows() {
                 modules += 1;
                 let key = format!("{table} {} {} {} {:?}",pixel.hash,pixel.gl,pixel.rt,selected.vertex_entry);
                 let old = probes.entry(key.clone()).or_insert_with(|| source.pixel_inputs(&t.family,
-                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,pixel));
+                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,&t.still_textures,pixel));
                 let values = graphs.shared.values(source, table, sub, true);
                 let binding = TableBinding::new(t, &values);
                 let new_key = format!("{key} {values:?}");
                 let new = repeats.entry(new_key).or_insert_with(|| source.pixel_inputs_with(&t.family,
-                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,pixel,
-                    &|kind, leaf| binding.value(kind, leaf), &|leaf| binding.moving(leaf).is_some()));
+                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,&t.still_textures,pixel,
+                    &|kind, leaf| binding.vertex_value(kind, leaf), &|leaf| binding.moving(leaf).is_some()));
                 let mut row = serde_json::json!({"path":path,"index":index,"family":sub.shader,"hash":pixel.hash,"pass":pass});
                 match (old, new) {
                     (Ok((old, _)), Ok(new)) => {

@@ -38,7 +38,7 @@ class SkyboxManifestTests(unittest.TestCase):
 
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class SkyboxBlenderTests(unittest.TestCase):
-    def test_import_refresh_and_axis_radiance(self):
+    def test_axis_radiance_and_a_second_set(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 [BLENDER, "-b", "--factory-startup", "-t", "2", "--python-exit-code", "1",
@@ -46,4 +46,4 @@ class SkyboxBlenderTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=90,
             )
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
-        self.assertIn("Skybox axes and refresh verified", result.stdout)
+        self.assertIn("Skybox axes and second set verified", result.stdout)

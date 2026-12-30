@@ -399,6 +399,7 @@ fn rig_glb_poses_parts_through_the_skin() {
 fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     let sub = |name: &str| crate::mtl::SubMaterial {
         editable: Default::default(),
+        decal_alpha: None,
         name: name.into(),
         shader: "Illum".into(),
         diffuse: [1.0, 1.0, 1.0],
@@ -424,6 +425,7 @@ fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     crate::mtl::MtlFile {
         materials: names.iter().map(|n| sub(n)).collect(),
         source_path: Some("Data/Objects/test.mtl".into()),
+        merged: None,
         paint_override: None,
         material_set: Default::default(),
     }

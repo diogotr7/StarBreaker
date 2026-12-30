@@ -812,6 +812,37 @@ impl GlbBuilder {
         [world[12], world[13], world[14]]
     }
 
+    /// The node of entity `owner` that `node_idx` belongs to: the nearest node of
+    /// that name at or above it. `node_name_to_idx` keeps only the first of
+    /// several equal items (twelve identical guns), so a name lookup cannot tell
+    /// them apart. A mesh root can repeat the entity name; the entity's own node
+    /// is the upper one.
+    pub(crate) fn owner_node(&self, node_idx: usize, owner: &str) -> Option<usize> {
+        let mut parent_of = vec![None; self.nodes_json.len()];
+        for (parent, node) in self.nodes_json.iter().enumerate() {
+            for child in node.children.iter().flatten() {
+                parent_of[child.value()] = Some(parent);
+            }
+        }
+        let named = |idx: &usize| {
+            self.nodes_json[*idx].name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(owner))
+        };
+        std::iter::successors(Some(node_idx), |&idx| parent_of[idx])
+            .take(self.nodes_json.len())
+            .skip_while(|idx| !named(idx))
+            .take_while(named)
+            .last()
+    }
+
+    /// World rotation that a `noRotation` child of `owner` keeps: that of the
+    /// item it is part of. The flag drops only the rotation of the port helper.
+    /// Identity for a port of the root entity.
+    pub(crate) fn owner_rotation(&self, node_idx: usize, owner: &str) -> glam::Quat {
+        self.owner_node(node_idx, owner).map_or(glam::Quat::IDENTITY, |idx| {
+            glam::Quat::from_mat4(&glam::Mat4::from_cols_array(&self.compute_node_world_matrix(idx)))
+        })
+    }
+
     /// Append `child_idx` as a child of `parent_idx` in the node list.
     pub fn append_child_to_node(&mut self, parent_idx: u32, child_idx: u32) {
         if parent_idx == child_idx {
@@ -1117,25 +1148,25 @@ impl GlbBuilder {
             .unwrap_or(0);
 
         if child.no_rotation && resolved_local_matrix.is_none() {
-            // noRotation: attach to scene root with translation-only parent position,
-            // then apply the item port offset on top (which may include its own rotation).
+            // noRotation: attach to scene root at the parent position with the owner
+            // item's rotation (not the port helper's), then apply the item port offset
+            // on top (which may include its own rotation).
             // An offset authored in the parent entity's frame starts from that
             // entity's node instead of the port helper, which it already includes.
             let frame_idx = if child.offset_in_owner_frame {
-                self.node_name_to_idx
-                    .get(&child.parent_entity_name.to_lowercase())
-                    .copied()
+                self.owner_node(target_idx as usize, &child.parent_entity_name)
+                    .map(|idx| idx as u32)
+                    .or_else(|| self.node_name_to_idx.get(&child.parent_entity_name.to_lowercase()).copied())
                     .or_else(|| scene_nodes.first().map(|n| n.value() as u32))
                     .unwrap_or(0)
             } else {
                 target_idx
             };
             let world_translation = self.compute_node_world_translation(frame_idx as usize);
-            let parent_trans = glam::Mat4::from_translation(glam::Vec3::new(
-                world_translation[0],
-                world_translation[1],
-                world_translation[2],
-            ));
+            let parent_trans = glam::Mat4::from_rotation_translation(
+                self.owner_rotation(target_idx as usize, &child.parent_entity_name),
+                world_translation.into(),
+            );
             let final_matrix = if let Some(offset_m) =
                 offset_to_gltf_matrix(child.offset_position, child.offset_rotation)
             {

@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import time
+import traceback
 
 import bpy
 import blf
@@ -13,18 +14,23 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
+from .character.panel import work_in
 from .manifest import PackageBundle
-from .material_load import BatchedStepsMixin, STARBREAKER_OT_load_materials, start_material_load
 from .preferences import STARBREAKER_AP_preferences
-from .palette import paint_list_canonical_id
-from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.constants import LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, PROP_PACKAGE_WEAR, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.landing_gear import apply_flight_pose, apply_landing_gear_pose
 from .runtime.lighting_mode import apply_lighting_mode
+from .runtime.package_passes import complete_package, link_duplicates
+from .runtime.package_settings import package_wear, sync_wear
+from .runtime.parallax import sync_parallax
+from .runtime.projected_decal_control import sync_projected_decals
 from .runtime.render_rule import match_viewport_denoise
-from . import system_sky_panel
+from .runtime.scene_values import scene_value_property
+from .runtime.old_export import is_old_export, refusal
+from . import old_export_ui, system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
-    PROP_PALETTE_FINISH_REPORT,
     PROP_PROJECTOR_REPORT,
     PROP_TRANSLATION_REPORT,
     SCENE_PROJECTED_DECALS_DEFAULT,
@@ -43,6 +49,7 @@ from .runtime import (
     PROP_PACKAGE_ROOT,
     PROP_PALETTE_ID,
     PROP_SHADER_FAMILY,
+    PROP_SHARED_GLOW_CONTROL_JSON,
     PROP_SURFACE_SHADER_MODE,
     PROP_TEMPLATE_KEY,
     SCENE_ENGINE_GLOW_PROP,
@@ -51,15 +58,14 @@ from .runtime import (
     SCENE_WEAR_STRENGTH_PROP,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
-    apply_decal_offsets_to_package_root,
     apply_engine_glow_to_package_root,
     apply_engine_glow_idle,
     apply_shared_glow_to_package_root,
     apply_light_state,
-    apply_livery_to_selected_package,
+    active_paint_id,
     apply_paint_to_selected_package,
-    iter_apply_paint_to_package_root,
-    apply_palette_to_selected_package,
+    has_paint_table,
+    paint_list,
     available_package_animation_items,
     package_animation_diagnostics,
     available_light_state_names,
@@ -69,25 +75,24 @@ from .runtime import (
     shared_glow_control_enabled,
     shared_glow_strength,
     decal_offset_control_enabled,
-    dirty_package_material_objects,
+    decal_offset_strength,
+    set_decal_offset_strength,
     dump_selected_metadata,
-    exterior_palette_ids,
     find_package_root,
     delete_animation_instance,
     set_animation_instance_muted,
     solo_animation_instance,
     package_animation_instances,
     package_animation_mode_map,
-    refresh_materials_for_package_root,
     resolve_package_scene_path,
     anchor_package_roots_for_save,
+    record_export_roots_of_import,
+    refresh_shared_glow_targets,
     update_animation_instance_start_frame,
 )
 
 
 _PAINT_ITEMS_CACHE: list[tuple[str, str, str]] = []
-_PALETTE_ITEMS_CACHE: list[tuple[str, str, str]] = []
-_LIVERY_ITEMS_CACHE: list[tuple[str, str, str]] = []
 _ANIMATION_MODE_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("none", "None", "Leave current transforms (restore bind pose if available)"),
     ("snap_first", "First", "Apply first keyframe pose"),
@@ -118,7 +123,7 @@ _IMPORT_PROGRESS_INDETERMINATE_PROP = "starbreaker_import_progress_indeterminate
 _IMPORT_PROGRESS_TEXT_ONLY_PROP = "starbreaker_import_progress_text_only"
 _IMPORT_PROGRESS_LAST_UPDATE = 0.0
 _IMPORT_PROGRESS_DRAW_HANDLER = None
-_AUTO_MATERIAL_REFRESH_TOKEN = 0
+_LOAD_TOKEN = 0
 _CONTROL_PROP_SYNCING = False
 
 
@@ -136,10 +141,10 @@ def _tag_view3d_redraws(context: bpy.types.Context) -> None:
             area.tag_redraw()
 
 
-def _set_active_object(context: bpy.types.Context, obj: bpy.types.Object | None) -> None:
-    view_layer = getattr(context, "view_layer", None)
-    if view_layer is not None and obj is not None:
-        view_layer.objects.active = obj
+def _in_view_layer(context: bpy.types.Context, obj: bpy.types.Object) -> bool:
+    """Not so when the window shows another scene, or when the collection of `obj` is excluded: `obj` can then not be
+    selected or active."""
+    return context.view_layer.objects.get(obj.name) == obj
 
 
 def _object_parent_depth(obj: object) -> int:
@@ -189,17 +194,13 @@ def _open_view3d_sidebar(context: bpy.types.Context) -> None:
 
 
 def _focus_loaded_package_root(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
-    for obj in getattr(context, "selected_objects", []):
-        try:
+    """Select the package and show the sidebar. A window that does not show the package keeps its selection."""
+    if _in_view_layer(context, package_root):
+        for obj in context.selected_objects:
             obj.select_set(False)
-        except Exception:
-            pass
-    try:
         package_root.select_set(True)
-    except Exception:
-        pass
-    _set_active_object(context, package_root)
-    _sync_scene_package_controls(context, package_root)
+        context.view_layer.objects.active = package_root
+        _sync_scene_package_controls(context, package_root)
     _open_view3d_sidebar(context)
     _tag_view3d_redraws(context)
 
@@ -279,19 +280,6 @@ def _projector_report_lines(package_root: bpy.types.Object) -> list[str]:
         return []
 
 
-def _palette_finish_report_lines(package_root: bpy.types.Object) -> list[str]:
-    """The materials that read a palette finish that the package does not have, and what to do."""
-    try:
-        report = json.loads(package_root.get(PROP_PALETTE_FINISH_REPORT) or "{}")
-        entries = [entry for name, entry in report.items() if bpy.data.materials.get(name) is not None]
-        parts = sorted({part for entry in entries for part in entry["missing"]})
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return []
-    if not entries:
-        return []
-    return [f"{len(entries)} materials: no palette {', '.join(parts)}", "Export the package again."]
-
-
 def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
     scene = getattr(context, "scene", None)
     if scene is None:
@@ -302,8 +290,7 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
         updates.append((SCENE_ENGINE_GLOW_ON_PROP, engine_glow_on(package_root)))
     if shared_glow_control_enabled(package_root):
         updates.append((SCENE_SHARED_GLOW_PROP, shared_glow_strength(package_root)))
-    if not updates:
-        return
+    updates.append((SCENE_WEAR_STRENGTH_PROP, package_wear(package_root)))
 
     pending: list[tuple[str, float | bool]] = []
     for prop_name, value in updates:
@@ -343,7 +330,7 @@ def _update_engine_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if scene is None:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not engine_glow_control_enabled(package_root):
+    if package_root is None or is_old_export(package_root) or not engine_glow_control_enabled(package_root):
         return
     if not engine_glow_on(package_root):
         return
@@ -362,7 +349,7 @@ def _update_engine_glow_on(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if scene is None:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not engine_glow_control_enabled(package_root):
+    if package_root is None or is_old_export(package_root) or not engine_glow_control_enabled(package_root):
         return
     try:
         if bool(getattr(scene, SCENE_ENGINE_GLOW_ON_PROP, False)):
@@ -381,7 +368,7 @@ def _update_shared_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     if scene is None:
         return
     package_root = _package_root_from_context(context)
-    if package_root is None or not shared_glow_control_enabled(package_root):
+    if package_root is None or is_old_export(package_root) or not shared_glow_control_enabled(package_root):
         return
     try:
         apply_shared_glow_to_package_root(package_root, float(getattr(scene, SCENE_SHARED_GLOW_PROP, 0.0)))
@@ -390,18 +377,31 @@ def _update_shared_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     _tag_view3d_redraws(context)
 
 
-def _update_decal_offset(root: bpy.types.ID, context: bpy.types.Context) -> None:
-    if not bool(getattr(root, "get", lambda _key: False)(PROP_PACKAGE_ROOT)):
+def _update_wear(_: bpy.types.ID, context: bpy.types.Context) -> None:
+    """The wear of the selected package."""
+    if _CONTROL_PROP_SYNCING:
         return
-    try:
-        apply_decal_offsets_to_package_root(
-            root,
-            float(getattr(root, PROP_DECAL_OFFSET_EXTERNAL, DECAL_OFFSET_EXTERNAL_DEFAULT)),
-            float(getattr(root, PROP_DECAL_OFFSET_INTERNAL, DECAL_OFFSET_INTERNAL_DEFAULT)),
-        )
-    except Exception:
+    package_root = _package_root_from_context(context)
+    if package_root is None or is_old_export(package_root):
         return
+    package_root[PROP_PACKAGE_WEAR] = float(getattr(context.scene, SCENE_WEAR_STRENGTH_PROP))
+    sync_wear(package_root)
     _tag_view3d_redraws(context)
+
+
+def _decal_offset_accessors(prop_name: str, default: float) -> dict[str, object]:
+    """``get`` / ``set`` of a decal offset slider: it starts at the lift in the export."""
+
+    def _get(root: bpy.types.ID) -> float:
+        value = decal_offset_strength(root, prop_name) if root.get(PROP_PACKAGE_ROOT) else None
+        return default if value is None else value
+
+    def _set(root: bpy.types.ID, value: float) -> None:
+        if root.get(PROP_PACKAGE_ROOT):
+            set_decal_offset_strength(root, prop_name, value)
+            _tag_view3d_redraws(bpy.context)
+
+    return {"get": _get, "set": _set}
 
 
 def _draw_import_progress_overlay() -> None:
@@ -707,14 +707,12 @@ def _detach_unresolved_empty_materials(package_root: bpy.types.Object) -> list[s
     """Last-resort guard: detach any remaining mesh-slot material that has no
     shader node tree, returning ``"<object> / <material>"`` descriptions.
 
-    The material refresh and :func:`_prune_empty_mesh_material_slots` resolve
-    the two known categories of node-tree-less materials. Anything that still
-    reaches FBX export with ``node_tree is None`` would crash Blender's FBX
+    The exporter and :func:`_prune_empty_mesh_material_slots` resolve the two
+    known categories of node-tree-less materials. Anything that still reaches FBX export with ``node_tree is None`` would crash Blender's FBX
     exporter (it wraps every material slot). This guard detaches such a slot so
     the export stays usable, and the caller reports a WARNING naming each one.
-    A non-empty result is NOT routine: it means a material the refresh should
-    have rebuilt did not resolve, and the named materials are the lead to that
-    root cause — this guard keeps the export working, it does not excuse the gap.
+    A non-empty result is NOT routine: the exporter did not finish these
+    materials — this guard keeps the export working, it does not excuse the gap.
     """
     detached: list[str] = []
     candidates = [package_root, *list(getattr(package_root, "children_recursive", ()))]
@@ -741,90 +739,20 @@ def _selected_package(context: bpy.types.Context) -> PackageBundle | None:
         return None
 
 
-def _humanize_identifier(value: str) -> str:
-    parts = [part for part in value.replace("-", "_").split("_") if part]
-    words: list[str] = []
-    for part in parts:
-        lowered = part.lower()
-        if lowered == "mk2":
-            words.append("Mk2")
-        elif lowered == "rsi":
-            words.append("RSI")
-        else:
-            words.append(part.capitalize())
-    return " ".join(words) if words else value
-
-
-def _palette_display_name(palette_id: str, source_name: str | None, display_name: str | None) -> str:
-    display_value = (display_name or "").strip()
-    if display_value:
-        return display_value
-    source_key = (source_name or "").strip()
-    if source_key:
-        return _humanize_identifier(source_key)
-    return _humanize_identifier(palette_id.split("/", 1)[-1])
-
-
 def _paint_items(_: bpy.types.Operator, context: bpy.types.Context) -> list[tuple[str, str, str]]:
     global _PAINT_ITEMS_CACHE
-    package = _selected_package(context)
-    if package is None:
-        _PAINT_ITEMS_CACHE = [("", "No imported package", "Import a StarBreaker package first")]
-        return _PAINT_ITEMS_CACHE
-    available_ids = exterior_palette_ids(package)
-    deduped_items: dict[str, tuple[str, str, str]] = {}
-    for palette_id in available_ids:
-        paint_variant = package.paints.get(palette_id)
-        palette_entry = package.palettes.get(palette_id)
-        if paint_variant is None and palette_entry is None:
-            continue
-        source_name = (
-            (paint_variant.display_name if paint_variant else None)
-            or (palette_entry.source_name if palette_entry else None)
-            or palette_id
-        )
-        display_name_str = (
-            (paint_variant.display_name if paint_variant else None)
-            or (palette_entry.display_name if palette_entry else None)
-        )
-        description = (
-            (paint_variant.subgeometry_tag if paint_variant else None)
-            or source_name
-        )
-        item = (
-            palette_id,
-            _palette_display_name(palette_id, source_name, display_name_str),
-            description,
-        )
-        canonical_id = paint_list_canonical_id(package, palette_id) or palette_id
-        existing = deduped_items.get(canonical_id)
-        if existing is not None and paint_variant is None:
-            continue
-        deduped_items[canonical_id] = item
-    items = sorted(deduped_items.values(), key=lambda item: item[1])
-    _PAINT_ITEMS_CACHE = items
+    package_root = _package_root_from_context(context)
+    if package_root is None:
+        rows = [("", "No imported package", "Open or append a StarBreaker package first")]
+    elif not has_paint_table(package_root):
+        rows = [("", "No other paints", "The exporter wrote no paints for this package")]
+    else:
+        try:
+            rows = [(p.id, p.name or p.id, "As exported" if p.authored else p.id) for p in paint_list(package_root)]
+        except RuntimeError as error:
+            rows = [("", "Damaged paint table", str(error))]
+    _PAINT_ITEMS_CACHE = sorted(rows, key=lambda item: item[1])
     return _PAINT_ITEMS_CACHE
-
-
-def _palette_items(_: bpy.types.Operator, context: bpy.types.Context) -> list[tuple[str, str, str]]:
-    global _PALETTE_ITEMS_CACHE
-    package = _selected_package(context)
-    if package is None:
-        _PALETTE_ITEMS_CACHE = [("", "No imported package", "Import a StarBreaker package first")]
-        return _PALETTE_ITEMS_CACHE
-    _PALETTE_ITEMS_CACHE = [
-        (
-            palette_id,
-            _palette_display_name(
-                palette_id,
-                package.palettes[palette_id].source_name,
-                package.palettes[palette_id].display_name,
-            ),
-            package.palettes[palette_id].source_name or palette_id,
-        )
-        for palette_id in sorted(package.palettes.keys())
-    ]
-    return _PALETTE_ITEMS_CACHE
 
 
 def _first_valid_item_id(items: list[tuple[str, str, str]]) -> str:
@@ -834,73 +762,15 @@ def _first_valid_item_id(items: list[tuple[str, str, str]]) -> str:
     return ""
 
 
-def _livery_items(_: bpy.types.Operator, context: bpy.types.Context) -> list[tuple[str, str, str]]:
-    global _LIVERY_ITEMS_CACHE
-    package = _selected_package(context)
-    if package is None:
-        _LIVERY_ITEMS_CACHE = [("", "No imported package", "Import a StarBreaker package first")]
-        return _LIVERY_ITEMS_CACHE
-    _LIVERY_ITEMS_CACHE = [
-        (livery_id, livery_id, package.liveries[livery_id].palette_source_name or livery_id)
-        for livery_id in sorted(package.liveries.keys())
-    ]
-    return _LIVERY_ITEMS_CACHE
+def _can_change_materials(cls: type[Operator], package_root: bpy.types.Object | None) -> bool:
+    """For ``poll``: False with no package, and with the reason for a package of an old export."""
+    message = refusal(package_root)
+    if message:
+        cls.poll_message_set(message)
+    return package_root is not None and message is None
 
 
-class STARBREAKER_OT_refresh_materials(Operator):
-    bl_idname = "starbreaker.refresh_materials"
-    bl_label = "Refresh Materials"
-    bl_options = {"REGISTER", "UNDO"}
-    bl_description = "Rebuild StarBreaker materials without reimporting meshes, empties, or lights"
-
-    package_root_name: StringProperty(options={"HIDDEN"}, default="")  # type: ignore[assignment]
-    #: ``(object count, any package root)`` — see :meth:`poll`.
-    _any_package_root_cache: tuple[int, bool] | None = None
-
-    @classmethod
-    def poll(cls, context: bpy.types.Context) -> bool:
-        if _package_root_from_context(context) is not None:
-            return True
-        # The fallback scans every object in the file and this poll runs on
-        # every sidebar redraw. Package roots only appear or disappear when
-        # objects do, so memoise against the object count.
-        count = len(bpy.data.objects)
-        cached = cls._any_package_root_cache
-        if cached is None or cached[0] != count:
-            cached = (count, any(bool(obj.get(PROP_PACKAGE_ROOT)) for obj in bpy.data.objects))
-            cls._any_package_root_cache = cached
-        return cached[1]
-
-    def _package_root(self, context: bpy.types.Context) -> bpy.types.Object | None:
-        if self.package_root_name:
-            candidate = bpy.data.objects.get(self.package_root_name)
-            if candidate is not None and bool(candidate.get(PROP_PACKAGE_ROOT)):
-                return candidate
-        return _package_root_from_context(context)
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        package_root = self._package_root(context)
-        if package_root is None:
-            self.report({"ERROR"}, "Select an imported StarBreaker object first")
-            return {"CANCELLED"}
-        palette_id = package_root.get(PROP_PALETTE_ID, "")
-        try:
-            applied = refresh_materials_for_package_root(
-                context,
-                package_root,
-                palette_id if isinstance(palette_id, str) and palette_id else None,
-            )
-        except Exception as exc:
-            self.report({"ERROR"}, str(exc))
-            return {"CANCELLED"}
-        self.report({"INFO"}, f"Refreshed {applied} material slot group(s)")
-        return {"FINISHED"}
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        return self.execute(context)
-
-
-class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
+class STARBREAKER_OT_apply_paint(Operator):
     bl_idname = "starbreaker.apply_paint"
     bl_label = "Apply Paint"
     bl_options = {"REGISTER", "UNDO"}
@@ -909,108 +779,33 @@ class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return find_package_root(context.active_object) is not None
+        return _can_change_materials(cls, find_package_root(context.active_object))
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        if not self.paint_id:
-            self.report({"ERROR"}, "No paint selected")
+        # Quick and in one call, so it is one undo step (runtime/paint_table.py).
+        warnings: list[str] = []
+        try:
+            slots = apply_paint_to_selected_package(context, self.paint_id, warnings.append)
+        except RuntimeError as error:
+            self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        if context.window is None or self.is_repeat():
-            # No event loop to drive batches (background, redo panel): one call.
-            apply_paint_to_selected_package(context, self.paint_id)
-            self.report({"INFO"}, f"Applied paint {self.paint_id}")
-            return {"FINISHED"}
-        package_root = find_package_root(context.active_object)
-        if package_root is None:
-            self.report({"ERROR"}, "Select an imported StarBreaker object first")
-            return {"CANCELLED"}
-        paint_id = self.paint_id
-        # bpy.context, not the operator context: the steps outlive this call (WOR-2490).
-        return self._start_batches(
-            context,
-            lambda should_stop: iter_apply_paint_to_package_root(
-                bpy.context, package_root, paint_id, should_stop=should_stop
-            ),
-            "Applying paint, Esc to stop",
-        )
-
-    def _finished_message(self, result) -> str:
-        if self._stop:
-            return f"Stopped: paint {self.paint_id} is on part of the ship. Apply it again to finish"
-        return f"Applied paint {self.paint_id} ({result} material slots)"
+        self.report({"INFO"}, f"Applied paint {self.paint_id} ({slots} material slots)")
+        for warning in warnings:
+            self.report({"WARNING"}, warning)
+        return {"FINISHED"}
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         if not self.paint_id:
             package_root = _package_root_from_context(context)
-            current_palette_id = package_root.get(PROP_PALETTE_ID, "") if package_root is not None else ""
-            item_ids = _paint_items(self, context)
-            valid_ids = {item_id for item_id, _, _ in item_ids if item_id}
-            selected_paint_id = ""
-            if isinstance(current_palette_id, str) and current_palette_id in valid_ids:
-                selected_paint_id = current_palette_id
-            else:
-                selected_paint_id = _first_valid_item_id(item_ids)
-            if not selected_paint_id:
+            if package_root is None or not has_paint_table(package_root):
                 self.report({"ERROR"}, "No paint options are available for this package")
                 return {"CANCELLED"}
-            self.paint_id = selected_paint_id
-        return context.window_manager.invoke_props_dialog(self)
-
-
-class STARBREAKER_OT_apply_palette(Operator):
-    bl_idname = "starbreaker.apply_palette"
-    bl_label = "Apply Palette"
-    bl_options = {"REGISTER", "UNDO"}
-
-    palette_id: EnumProperty(name="Palette", items=_palette_items)
-
-    @classmethod
-    def poll(cls, context: bpy.types.Context) -> bool:
-        return find_package_root(context.active_object) is not None
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        if not self.palette_id:
-            self.report({"ERROR"}, "No palette selected")
-            return {"CANCELLED"}
-        apply_palette_to_selected_package(context, self.palette_id)
-        self.report({"INFO"}, f"Applied palette {self.palette_id}")
-        return {"FINISHED"}
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        if not self.palette_id:
-            package_root = _package_root_from_context(context)
-            current_palette_id = package_root.get(PROP_PALETTE_ID, "") if package_root is not None else ""
-            item_ids = _palette_items(self, context)
-            valid_ids = {item_id for item_id, _, _ in item_ids if item_id}
-            if isinstance(current_palette_id, str) and current_palette_id in valid_ids:
-                self.palette_id = current_palette_id
-            else:
-                self.palette_id = _first_valid_item_id(item_ids)
-        return context.window_manager.invoke_props_dialog(self)
-
-
-class STARBREAKER_OT_apply_livery(Operator):
-    bl_idname = "starbreaker.apply_livery"
-    bl_label = "Apply Livery"
-    bl_options = {"REGISTER", "UNDO"}
-
-    livery_id: EnumProperty(name="Livery", items=_livery_items)
-
-    @classmethod
-    def poll(cls, context: bpy.types.Context) -> bool:
-        return find_package_root(context.active_object) is not None
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        if not self.livery_id:
-            self.report({"ERROR"}, "No livery selected")
-            return {"CANCELLED"}
-        applied = apply_livery_to_selected_package(context, self.livery_id)
-        self.report({"INFO"}, f"Updated {applied} material slots")
-        return {"FINISHED"}
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        if not self.livery_id:
-            self.livery_id = _first_valid_item_id(_livery_items(self, context))
+            items = _paint_items(self, context)
+            active = active_paint_id(package_root)
+            paint_id = active if active in {item_id for item_id, _, _ in items} else _first_valid_item_id(items)
+            if not paint_id:
+                return self.execute(context)  # says what is wrong with the table
+            self.paint_id = paint_id
         return context.window_manager.invoke_props_dialog(self)
 
 
@@ -1162,8 +957,8 @@ class STARBREAKER_OT_make_instances_real(Operator):
                 {"WARNING"},
                 (
                     f"Detached {len(unresolved_materials)} material(s) with no shader "
-                    f"node tree to keep FBX export working — these did not rebuild and "
-                    f"should be investigated: {preview}"
+                    f"node tree to keep FBX export working — the exporter did not "
+                    f"finish them, please report it: {preview}"
                 ),
             )
         return {"FINISHED"}
@@ -1235,6 +1030,53 @@ class STARBREAKER_OT_apply_animation_mode(Operator):
             except Exception:
                 pass
         self.report({"INFO"}, f"{name}: {self.mode} ({updated} object(s) updated)")
+        return {"FINISHED"}
+
+
+class STARBREAKER_OT_apply_flight_pose(Operator):
+    """Pose the whole ship for flight, or put it back in its bind pose"""
+
+    bl_idname = "starbreaker.apply_flight_pose"
+    bl_label = "Flight Pose"
+    bl_options = {"REGISTER", "UNDO"}
+
+    state: EnumProperty(  # type: ignore[assignment]
+        name="Pose",
+        items=(
+            ("flight", "Flight", "Gear up, VTOL off, mining or tractor arm in, wings and fins out, cargo tray in"),
+            ("bind", "Bind", "Put every part back in its bind pose"),
+        ),
+    )
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return find_package_root(context.active_object) is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        package_root = _package_root_from_context(context)
+        if package_root is None:
+            self.report({"ERROR"}, "Select an imported StarBreaker object first")
+            return {"CANCELLED"}
+        try:
+            if self.state == "bind":
+                apply_landing_gear_pose(context, package_root, "bind")
+                self.report({"INFO"}, "Bind pose restored")
+                return {"FINISHED"}
+            pose = apply_flight_pose(context, package_root)
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        cruise = pose.cruise
+        unbound = cruise.unbound_vtol_clips + pose.unbound_nozzle_clips
+        if unbound:
+            self.report({"WARNING"}, f"VTOL or nozzle clips that moved nothing: {', '.join(unbound)}")
+        else:
+            self.report({"INFO"}, (
+                f"Flight pose, objects moved: gear {cruise.gear.updated_count}, VTOL {cruise.vtol_updated_count}, "
+                f"arm {pose.arm_updated_count}, wings {pose.wing_updated_count}, "
+                f"support legs {pose.outrigger_updated_count}, ladder {pose.ladder_updated_count}, "
+                f"turret doors {pose.turret_door_updated_count}, nozzles {pose.nozzle_updated_count}"
+            ))
         return {"FINISHED"}
 
 
@@ -1462,6 +1304,7 @@ class STARBREAKER_PT_tools(Panel):
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
+        old_export_ui.draw_old_exports(layout, context)
 
         obj = context.active_object
         package_root = _package_root_from_context(context)
@@ -1482,16 +1325,14 @@ class STARBREAKER_PT_tools(Panel):
             if isinstance(material_sidecar, str) and material_sidecar:
                 info.label(text=f"Sidecar: {Path(material_sidecar).name}")
 
-        actions = layout.row(align=True)
-        actions.operator_menu_enum(STARBREAKER_OT_apply_paint.bl_idname, "paint_id", text="Apply Paint", icon="BRUSH_DATA")
-        actions.operator(STARBREAKER_OT_refresh_materials.bl_idname, text="Refresh Materials", icon="MATERIAL")
+        paints = layout.row(align=True)
+        paints.enabled = not is_old_export(package_root)  # Blender does not ask ``poll`` for a menu
+        paints.operator_menu_enum(STARBREAKER_OT_apply_paint.bl_idname, "paint_id", text="Apply Paint", icon="BRUSH_DATA")
         layout.operator(STARBREAKER_OT_dump_metadata.bl_idname, icon="TEXT")
 
         tuning = layout.box()
         for line in _translation_report_lines(package_root):
             tuning.label(text=line)
-        for line in _palette_finish_report_lines(package_root):
-            tuning.label(text=line, icon="ERROR")
         tuning.prop(context.scene, SCENE_TRANSLATED_PARALLAX_PROP, text="Parallax")
         tuning.prop(context.scene, SCENE_SEASON_PROP, text="Season")
         tuning.prop(context.scene, SCENE_ADAPTED_LUMINANCE_PROP, text="Adapted Luminance")
@@ -1503,11 +1344,14 @@ class STARBREAKER_PT_tools(Panel):
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
         tuning.label(text="Layered Wear")
-        tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
+        wear = tuning.row()
+        wear.enabled = not is_old_export(package_root)
+        wear.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         if decal_offset_control_enabled(package_root):
             tuning.label(text="Decal Offset")
-            tuning.prop(package_root, PROP_DECAL_OFFSET_EXTERNAL, text="Exterior")
-            tuning.prop(package_root, PROP_DECAL_OFFSET_INTERNAL, text="Interior")
+            for prop_name, text in ((PROP_DECAL_OFFSET_EXTERNAL, "Exterior"), (PROP_DECAL_OFFSET_INTERNAL, "Interior")):
+                if decal_offset_strength(package_root, prop_name) is not None:
+                    tuning.prop(package_root, prop_name, text=text)
 
         if obj is not None and obj.active_material is not None:
             material = obj.active_material
@@ -1559,6 +1403,8 @@ class STARBREAKER_PT_tools(Panel):
                     op.include_strobe = include_strobe
             elif engine_glow_control_enabled(package_root) or shared_glow_control_enabled(package_root):
                 light_box.label(text="Lighting Panel")
+            light_box = light_box.column()
+            light_box.enabled = not is_old_export(package_root)
             if engine_glow_control_enabled(package_root):
                 light_box.prop(context.scene, SCENE_ENGINE_GLOW_ON_PROP, text="Engines: Thrust")
                 glow_row = light_box.row()
@@ -1583,6 +1429,10 @@ class STARBREAKER_PT_tools(Panel):
             if not animation_items:
                 animation_box.label(text="No animations exported in this scene.json")
             else:
+                if "landing" in package.scene.root_entity.raw:  # vehicles only
+                    pose_row = animation_box.row(align=True)
+                    for state, label in (("flight", "Flight Pose"), ("bind", "Bind Pose")):
+                        pose_row.operator(STARBREAKER_OT_apply_flight_pose.bl_idname, text=label).state = state
                 animation_box.prop(context.scene, _SCENE_ANIMATION_FPS_POLICY_PROP, text="FPS")
                 try:
                     mode_map = package_animation_mode_map(package_root)
@@ -1670,83 +1520,79 @@ class STARBREAKER_PT_tools(Panel):
                     animation_box.label(text=f"Animation UI error: {exc}")
 
 
-def _get_prefs() -> STARBREAKER_AP_preferences | None:
-    """Return the addon preferences object, or None when not available."""
-    addon_entry = bpy.context.preferences.addons.get("starbreaker_addon")
-    if addon_entry is None:
-        return None
-    return getattr(addon_entry, "preferences", None)
+def _scene_of(context: bpy.types.Context, package_root: bpy.types.Object) -> bpy.types.Scene | None:
+    """The scene of the window when it holds the package, else the first scene that does. None: no scene of this file."""
+    scenes = [scene for scene in package_root.users_scene if scene.library is None]
+    return context.scene if context.scene in scenes else next(iter(scenes), None)
 
 
-def _should_auto_refresh_unloaded_materials_on_load(prefs: object | None) -> bool:
-    """Pure gate — return True when load-post should auto-refresh unloaded materials."""
-    if prefs is None:
-        return True
-    return bool(getattr(prefs, "auto_refresh_unloaded_materials_on_load", True))
-
-
-def _should_auto_refresh_package_root(obj: object, needs_material_refresh: object) -> bool:
-    """Return True when load-post should rebuild materials for a package root."""
-    get_prop = getattr(obj, "get", None)
-    if not callable(get_prop) or not bool(get_prop(PROP_PACKAGE_ROOT)):
-        return False
-    if not callable(needs_material_refresh):
-        return False
-    return bool(needs_material_refresh(obj))
-
-
-def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
-    if token is not None and token != _AUTO_MATERIAL_REFRESH_TOKEN:
-        return None
-    context = bpy.context
-    prefs = _get_prefs()
-    package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
-    cycles = getattr(context.scene, "cycles", None)
-    if package_roots and cycles is not None:
-        # Blender's viewport denoise defaults are weaker than F12's (WOR-2640).
-        match_viewport_denoise(cycles)
-
-    if not _should_auto_refresh_unloaded_materials_on_load(prefs):
-        return None
-
-    if package_roots:
-        _focus_loaded_package_root(context, package_roots[0])
+def _complete_packages(context: bpy.types.Context, package_roots: list[bpy.types.Object], **options: bool) -> None:
+    """``complete_package`` for each root in its own scene, and the list of the shared glow that the exporter did not
+    write. A package in no scene gets no pass: they depend on the scene. One in an excluded collection waits for an open
+    where it is included: Blender does not calculate the positions of its objects, and the passes read them.
+    One that fails does not stop the others: the user gets its name."""
+    failed: dict[str, Exception] = {}
+    for package_root in package_roots:
+        name, scene = package_root.name, _scene_of(context, package_root)
+        if scene is None:
+            continue
         try:
-            bpy.app.timers.register(
-                lambda root_name=package_roots[0].name: _deferred_focus_loaded_package_root(root_name),
-                first_interval=0.25,
-                persistent=False,
-            )
-        except Exception:
-            pass
+            with work_in(context, scene):
+                if not _in_view_layer(context, package_root):
+                    continue
+                complete_package(context, package_root, **options)
+                if PROP_SHARED_GLOW_CONTROL_JSON not in package_root:
+                    refresh_shared_glow_targets(package_root)
+        except Exception as exc:
+            traceback.print_exc()
+            failed[name] = exc
+    _show_failed(failed)
 
-    for obj in package_roots:
-        get_prop = getattr(obj, "get", None)
-        if not callable(get_prop) or not bool(get_prop(PROP_PACKAGE_ROOT)):
-            continue
-        dirty_objects = dirty_package_material_objects(obj)
-        if not dirty_objects:
-            continue
-        palette_id = obj.get(PROP_PALETTE_ID, "")
-        package_name = obj.get(PROP_PACKAGE_NAME, obj.name)
-        start_material_load(
-            context,
-            obj,
-            palette_id if isinstance(palette_id, str) and palette_id else None,
-            dirty_objects,
-            package_name,
-        )
-        return None
-    return None
+
+def _show_failed(failed: dict[str, Exception]) -> None:
+    if failed:
+        old_export_ui.show_lines([f"{name}: the add-on could not finish this package ({exc}). The system console has the details."
+                                  for name, exc in failed.items()])
+
+
+def _loaded_file_timer(token: int | None = None) -> None:
+    """After a file opened: select its package, and run the passes that this scene still needs."""
+    if token is not None and token != _LOAD_TOKEN:
+        return
+    context = bpy.context
+    package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
+    if not package_roots:
+        return
+    for scene in {_scene_of(context, root) for root in package_roots} - {None}:
+        cycles = getattr(scene, "cycles", None)
+        if cycles is not None:
+            # Blender's viewport denoise defaults are weaker than F12's (WOR-2640).
+            match_viewport_denoise(cycles)
+    shown = next((root for root in package_roots if _in_view_layer(context, root)), package_roots[0])
+    _focus_loaded_package_root(context, shown)
+    bpy.app.timers.register(
+        lambda root_name=shown.name: _deferred_focus_loaded_package_root(root_name),
+        first_interval=0.25,
+        persistent=False,
+    )
+    _complete_packages(context, package_roots)
+
+
+def _appended_timer(names: list[str]) -> None:
+    """After an append: the objects are in the scene only when the operator is done."""
+    context = bpy.context
+    package_roots = [root for root in map(context.scene.objects.get, names) if root is not None]
+    _complete_packages(context, package_roots, appended=True)
 
 
 @persistent
 def _starbreaker_load_post(_dummy: object) -> None:
-    global _AUTO_MATERIAL_REFRESH_TOKEN
-    _AUTO_MATERIAL_REFRESH_TOKEN += 1
-    token = _AUTO_MATERIAL_REFRESH_TOKEN
+    global _LOAD_TOKEN
+    _LOAD_TOKEN += 1
+    old_export_ui.announce_loaded()
+    token = _LOAD_TOKEN
     bpy.app.timers.register(
-        lambda: _material_refresh_prompt_timer(token),
+        lambda: _loaded_file_timer(token),
         first_interval=0.05,
         persistent=False,
     )
@@ -1759,18 +1605,37 @@ def _starbreaker_save_pre(filepath: object = "", *_args: object) -> None:
     anchor_package_roots_for_save(filepath if isinstance(filepath, str) else "")
 
 
+@persistent
+def _starbreaker_blend_import_post(import_context: object, *_args: object) -> None:
+    # An appended package keeps its export (WOR-4080).
+    record_export_roots_of_import(import_context.import_items)
+    names = [item.id.name for item in import_context.import_items
+             if item.id_type == "OBJECT" and item.id is not None and item.id.get(PROP_PACKAGE_ROOT)]
+    if names:
+        bpy.app.timers.register(lambda: _appended_timer(names), first_interval=0.05, persistent=False)
+
+
+def _duplicates_timer() -> None:
+    _show_failed({name: exc for name, exc in link_duplicates(bpy.context).items() if exc is not None})
+
+
+@persistent
+def _starbreaker_depsgraph_update_post(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph) -> None:
+    # Objects came into the scene: one can be a duplicate of a ship (WOR-4289). A handler must not change data.
+    if (getattr(scene, SCENE_LIGHTING_MODE_PROP) == LIGHTING_MODE_GAME_MATCH and depsgraph.id_type_updated("COLLECTION")
+            and not bpy.app.timers.is_registered(_duplicates_timer)):
+        bpy.app.timers.register(_duplicates_timer, first_interval=0.05, persistent=False)
+
+
 CLASSES = [
     STARBREAKER_AP_preferences,
-    STARBREAKER_OT_refresh_materials,
-    STARBREAKER_OT_load_materials,
     STARBREAKER_OT_apply_paint,
-    STARBREAKER_OT_apply_palette,
-    STARBREAKER_OT_apply_livery,
     STARBREAKER_OT_switch_light_state,
     STARBREAKER_OT_dump_metadata,
     STARBREAKER_OT_meter_exposure,
     STARBREAKER_OT_make_instances_real,
     STARBREAKER_OT_apply_animation_mode,
+    STARBREAKER_OT_apply_flight_pose,
     STARBREAKER_OT_edit_animation_instance,
     STARBREAKER_OT_delete_animation_instance,
     STARBREAKER_OT_mute_animation_instance,
@@ -1783,6 +1648,14 @@ CLASSES = [
 def _lighting_mode_update(_self, context) -> None:
     """Run the probe and area light passes again on every package (WOR-1897)."""
     apply_lighting_mode(context)
+
+
+def _parallax_update(scene, _context) -> None:
+    sync_parallax(scene)
+
+
+def _projected_decals_update(scene, _context) -> None:
+    sync_projected_decals(scene)
 
 
 def register() -> None:
@@ -1838,12 +1711,13 @@ def register() -> None:
         BoolProperty(
             name="Projected Decals",
             description=(
-                "Compose the authored projected decals (projector boxes) into the translated "
-                "materials they cover. A compatibility rule, not proved: instance opacity 1 "
+                "Show the authored projected decals (projector boxes) on the surfaces they "
+                "cover. A compatibility rule, not proved: instance opacity 1 "
                 "and scene order for overlapping boxes (named on each projector). "
-                "Use Refresh Materials after a change"
+                "Changes show at once"
             ),
             default=SCENE_PROJECTED_DECALS_DEFAULT,
+            update=_projected_decals_update,
         ),
     )
     setattr(
@@ -1852,22 +1726,23 @@ def register() -> None:
         BoolProperty(
             name="Parallax",
             description=(
-                "For translated materials. When off, a material with parallax uses its "
-                "graph without parallax, which renders faster. "
-                "Use Refresh Materials after a change"
+                "For translated materials. When off, a material with parallax is flat, "
+                "which renders faster"
             ),
             default=SCENE_TRANSLATED_PARALLAX_DEFAULT,
+            update=_parallax_update,
         ),
     )
     setattr(
         bpy.types.Scene,
         SCENE_SEASON_PROP,
-        FloatProperty(
+        scene_value_property(
+            SCENE_SEASON_PROP,
             name="Season",
             description=(
                 "For translated materials: the season at the camera, 0 to 1 over one year. "
                 "In the game the planet sets it; no game data has it, so set it here. "
-                "Vegetation picks its albedo colour from it. Changes show with no refresh"
+                "Vegetation picks its albedo colour from it"
             ),
             default=0.0,
             min=0.0,
@@ -1877,12 +1752,13 @@ def register() -> None:
     setattr(
         bpy.types.Scene,
         SCENE_ADAPTED_LUMINANCE_PROP,
-        FloatProperty(
+        scene_value_property(
+            SCENE_ADAPTED_LUMINANCE_PROP,
             name="Adapted Luminance",
             description=(
                 "For translated materials: the game's adapted scene luminance, 0.18 / exposure. "
                 "Game screens, holograms and glass with DBA_GLOBAL scale their glow by it / 0.18, "
-                "so they look the same at any exposure. Auto Exposure sets it. Changes show with no refresh"
+                "so they look the same at any exposure. Auto Exposure sets it"
             ),
             default=SCENE_ADAPTED_LUMINANCE_DEFAULT,
             min=0.0,
@@ -1892,11 +1768,12 @@ def register() -> None:
     setattr(
         bpy.types.Scene,
         SCENE_MEAN_LOG_LUMINANCE_PROP,
-        FloatProperty(
+        scene_value_property(
+            SCENE_MEAN_LOG_LUMINANCE_PROP,
             name="Mean Log Luminance",
             description=(
                 "For translated materials: the game's metered mean log2 scene luminance. "
-                "UI drop shadows scale by it. Auto Exposure sets it. Changes show with no refresh"
+                "UI drop shadows scale by it. Auto Exposure sets it"
             ),
             default=math.log2(SCENE_ADAPTED_LUMINANCE_DEFAULT),
         ),
@@ -1917,6 +1794,7 @@ def register() -> None:
             max=1.0,
             soft_min=0.0,
             soft_max=1.0,
+            update=_update_wear,
         ),
     )
     setattr(
@@ -1977,7 +1855,7 @@ def register() -> None:
             min=0.0,
             soft_max=0.02,
             precision=4,
-            update=_update_decal_offset,
+            **_decal_offset_accessors(PROP_DECAL_OFFSET_EXTERNAL, DECAL_OFFSET_EXTERNAL_DEFAULT),
         ),
     )
     setattr(
@@ -1993,7 +1871,7 @@ def register() -> None:
             min=0.0,
             soft_max=0.02,
             precision=4,
-            update=_update_decal_offset,
+            **_decal_offset_accessors(PROP_DECAL_OFFSET_INTERNAL, DECAL_OFFSET_INTERNAL_DEFAULT),
         ),
     )
     setattr(
@@ -2010,6 +1888,7 @@ def register() -> None:
         ),
     )
     system_sky_panel.register()
+    old_export_ui.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     for handler in list(bpy.app.handlers.load_post):
@@ -2024,13 +1903,29 @@ def register() -> None:
         if getattr(handler, "__name__", "") == _starbreaker_save_pre.__name__:
             bpy.app.handlers.save_pre.remove(handler)
     bpy.app.handlers.save_pre.append(_starbreaker_save_pre)
+    import_post = bpy.app.handlers.blend_import_post
+    for handler in list(import_post):
+        if getattr(handler, "__name__", "") == _starbreaker_blend_import_post.__name__:
+            import_post.remove(handler)
+    import_post.append(_starbreaker_blend_import_post)
+    updates = bpy.app.handlers.depsgraph_update_post
+    for handler in list(updates):
+        if getattr(handler, "__name__", "") == _starbreaker_depsgraph_update_post.__name__:
+            updates.remove(handler)
+    updates.append(_starbreaker_depsgraph_update_post)
 
 
 def unregister() -> None:
+    old_export_ui.unregister()
     if _starbreaker_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_starbreaker_load_post)
     if _starbreaker_save_pre in bpy.app.handlers.save_pre:
         bpy.app.handlers.save_pre.remove(_starbreaker_save_pre)
+    import_post = bpy.app.handlers.blend_import_post
+    if _starbreaker_blend_import_post in import_post:
+        import_post.remove(_starbreaker_blend_import_post)
+    if _starbreaker_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_starbreaker_depsgraph_update_post)
     for cls in reversed(CLASSES):
         try:
             bpy.utils.unregister_class(cls)

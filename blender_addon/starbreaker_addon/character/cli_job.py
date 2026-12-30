@@ -12,6 +12,7 @@ call leaves no half-written package (contract, "Character build").
 from __future__ import annotations
 
 import collections
+import os
 import subprocess
 import sys
 import threading
@@ -65,7 +66,7 @@ class CliJob:
         Raises `OSError` when the program cannot start."""
         if not isinstance(args, list) or not args:
             raise TypeError("args must be a non-empty list")
-        return cls(args, subprocess.Popen(args, **popen_options()), parse)
+        return cls(args, subprocess.Popen(args, cwd=os.path.dirname(args[0]) or None, **popen_options()), parse)
 
     def _read_stdout(self) -> None:
         for chunk in iter(lambda: self._process.stdout.read(65536), b""):

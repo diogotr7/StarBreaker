@@ -67,8 +67,9 @@ pub struct SlotDefault {
 const WHITE: &str = "Engine/EngineAssets/Textures/White.dds";
 const GREY: &str = "Engine/EngineAssets/Textures/Grey.dds";
 const FLAT_BUMP: &str = "Engine/EngineAssets/Textures/White_ddn.dds";
-/// `NoTexture` of a release build (`#else` of `#if !defined(_RELEASE)`).
-const NO_TEXTURE: &str = "Engine/EngineAssets/TextureMsg/ReplaceMeRelease.dds";
+/// `NoTexture` of a release build. Also the substitute for failed 2-D
+/// HardSurface layer textures (WOR-2840).
+pub const NO_TEXTURE: &str = "Engine/EngineAssets/TextureMsg/ReplaceMeRelease.dds";
 
 /// Each slot name of `mfCheckTextureSlotName`, with the `def` texture of
 /// its slot.

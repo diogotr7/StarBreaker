@@ -15,8 +15,8 @@ In Realistic ``apply_lamp_game_terms`` mutes the links out of each named node, s
 fed reads its own value, set to 1; it hides the glossy copies from render and shows every other
 lamp to glossy rays. The window's falloff curve and the light power stay in both modes: they are
 the light's calibration. Game match unmutes the links and undoes what the Realistic run marked.
-The exporter (``starbreaker-blend`` ``light_tree.rs``, ``light_tree_clip.rs``) and
-``importer/light_power.py`` give the nodes these names (``lamp_camera_fade.py`` its own). ``area_lights.apply_area_lights`` calls it.
+The exporter (``starbreaker-blend`` ``light_tree.rs``, ``light_tree_clip.rs``)
+gives the nodes these names (``lamp_camera_fade.py`` its own). ``area_lights.apply_area_lights`` calls it.
 """
 
 from __future__ import annotations
@@ -26,8 +26,7 @@ from typing import Any, Iterable
 from .lamp_camera_fade import CAMERA_FADE_NODE
 from .light_specular import PROP_LIGHT_SPECULAR_MULTIPLIER
 
-#: Names of the lamp-tree nodes whose output is a game-only factor (``importer/light_power.py`` has
-#: the same; it is loaded on its own in tests, so it cannot import them from here).
+#: Names of the lamp-tree nodes whose output is a game-only factor (the Rust names are the same).
 FADE_NODE = "fade window"
 CLIP_BOX_NODE = "box squared"
 GAME_TERM_NODES = (FADE_NODE, CLIP_BOX_NODE, CAMERA_FADE_NODE)
@@ -60,8 +59,9 @@ def apply_lamp_game_terms(lamps: Iterable[Any], game_match: bool) -> dict[str, i
                 lamp.hide_render = True
                 lamp[PROP_REALISTIC_CHANGED] = True
             counts["glossy_copies_hidden"] += lamp.hide_render
-        elif not lamp.visible_glossy:
-            lamp.visible_glossy = True
-            lamp[PROP_REALISTIC_CHANGED] = True
-            counts["lamps_glossy_shown"] += 1
+        else:
+            if not lamp.visible_glossy:
+                lamp.visible_glossy = True
+                lamp[PROP_REALISTIC_CHANGED] = True
+            counts["lamps_glossy_shown"] += bool(lamp.get(PROP_REALISTIC_CHANGED))
     return counts

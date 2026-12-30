@@ -14,7 +14,13 @@
 //! - **3-D texture.** Blender has no 3-D image. The image is an atlas: the
 //!   slices side by side along U. One read becomes two reads, one in each of
 //!   the two nearest slices, and a mix.
-//!
+//! - **Cube map.** Blender has no cube image. The image is the six faces, one
+//!   below the other in the order of the file (+X, -X, +Y, -Y, +Z, -Z). A read
+//!   by a direction becomes one read in the face that the direction points at.
+//! - **Point sampler.** Blender filters each image. A read of an image with
+//!   [`TextureInput::points`] is a read at the centre of the texel, and an
+//!   8-bit linear channel is rounded back to the stored number, so that the
+//!   shader can unpack bits from it.
 //! - **Dither.** A texel fetch of a dither texture (a texture of noise that
 //!   the game gives for each pixel and frame) is one random number from 0 to
 //!   1. It becomes the leaf [`VIEW_DITHER`], the `view` input of that name.
@@ -67,6 +73,12 @@ pub struct TextureInput {
     /// The shader's texture is 3-D with this width, height and depth. The
     /// image is an atlas: the slices side by side along U.
     pub volume: Option<[u32; 3]>,
+    /// The shader's texture is a cube map with faces of this many pixels. The
+    /// image is the six faces, one below the other (+X, -X, +Y, -Y, +Z, -Z).
+    pub cube: Option<u32>,
+    /// The width and height of the image, if every read of the texture uses a
+    /// point sampler: a read gives one texel, with no filter.
+    pub points: Option<[u32; 2]>,
     /// The material layer that the texture belongs to.
     pub layer: Option<String>,
 }
@@ -109,9 +121,17 @@ fn plain<'a>(
     let extra = extra.first().copied();
     let flat = TexRead { image: t.name.clone(), coords: 2, ..read.clone() };
     match (t.volume, coords) {
-        (None, &[u, v]) => {
+        (None, &[x, y, z]) if t.cube.is_some_and(|face| face > 0) => {
+            let [u, v] = cube_point(g, [x, y, z], 0.5 / t.cube.unwrap_or(1) as f32);
+            Ok(Plain::One(g.tex(flat, &[u, v], extra), t))
+        }
+        (None, &[u, v]) if t.cube.is_none() => {
             let clamp = clamp_samplers.contains(&read.sampler);
             let (u, v) = if clamp { (inside(g, u, t.margin[0]), inside(g, v, t.margin[1])) } else { (u, v) };
+            let (u, v) = match t.points {
+                Some([width, height]) if width > 0 && height > 0 => (texel_centre(g, u, width), texel_centre(g, v, height)),
+                _ => (u, v),
+            };
             Ok(Plain::One(g.tex(flat, &[u, v], extra), t))
         }
         (Some([width, height, depth]), &[u, v, w]) if width > 0 && height > 0 && depth > 0 => {
@@ -139,6 +159,72 @@ fn plain<'a>(
     }
 }
 
+/// The centre of the texel that has the coordinate `x`, in an image of `size` texels.
+fn texel_centre(g: &mut Graph, x: NodeId, size: u32) -> NodeId {
+    let (size, half) = (g.float(size as f32), g.float(0.5));
+    let x = g.op(ScalarOp::Mul, &[x, size]);
+    let x = g.op(ScalarOp::Floor, &[x]);
+    let x = g.op(ScalarOp::Add, &[x, half]);
+    g.op(ScalarOp::Div, &[x, size])
+}
+
+/// The stored number of an 8-bit linear channel: a filter at the centre of a
+/// texel can be a rounding error away from it, and `floor(x * 255)` of the
+/// shader would then give the number below. The result is 1/64 of a step above
+/// the number, because `n / 255 * 255` on a GPU can be a rounding error below `n`
+/// (the error at 255 is about 1/30000 of a step).
+fn stored(g: &mut Graph, x: NodeId) -> NodeId {
+    let (steps, half, clear) = (g.float(255.0), g.float(0.5), g.float(1.0 / 64.0));
+    let x = g.op(ScalarOp::Mul, &[x, steps]);
+    let x = g.op(ScalarOp::Add, &[x, half]);
+    let x = g.op(ScalarOp::Floor, &[x]);
+    let x = g.op(ScalarOp::Add, &[x, clear]);
+    g.op(ScalarOp::Div, &[x, steps])
+}
+
+/// The point of the image of a cube map ([`TextureInput::cube`]) that the
+/// direction `d` reads, by the face rule that Direct3D and Vulkan share: the
+/// axis with the largest size gives the face (Z before Y before X when equal),
+/// and the other two, divided by it, the point in the face. The point stays
+/// `margin` (half a pixel) inside the face, so the filter does not reach the
+/// next one in the image. The engine filters across the edge of a face, so the
+/// half pixel at an edge differs.
+fn cube_point(g: &mut Graph, d: [NodeId; 3], margin: f32) -> [NodeId; 2] {
+    use ScalarOp as S;
+    let zero = g.float(0.0);
+    let [ax, ay, az] = d.map(|c| g.op(S::Abs, &[c]));
+    let negative = d.map(|c| g.op(S::Neg, &[c]));
+    let (z_x, z_y, y_x) = (g.op(S::FGe, &[az, ax]), g.op(S::FGe, &[az, ay]), g.op(S::FGe, &[ay, ax]));
+    let on_z = g.op(S::LAnd, &[z_x, z_y]);
+    // One value for each axis: that of the axis of the face.
+    let pick = |g: &mut Graph, [x, y, z]: [NodeId; 3]| {
+        let xy = g.select(y_x, y, x);
+        g.select(on_z, z, xy)
+    };
+    let positive = d.map(|c| g.op(S::FGe, &[c, zero]));
+    let across = [
+        g.select(positive[0], negative[2], d[2]),
+        d[0],
+        g.select(positive[2], d[0], negative[0]),
+    ];
+    let across = pick(g, across);
+    let down_y = g.select(positive[1], d[2], negative[2]);
+    let down = pick(g, [negative[1], down_y, negative[1]]);
+    let face = [0.0, 2.0, 4.0].map(|first| (g.float(first), g.float(first + 1.0)));
+    let face = [0, 1, 2].map(|i| g.select(positive[i], face[i].0, face[i].1));
+    let face = pick(g, face);
+    let size = pick(g, [ax, ay, az]);
+    let (half, faces) = (g.float(0.5), g.float(6.0));
+    let mut inside_face = |c: NodeId| {
+        let c = g.op(S::Div, &[c, size]);
+        let c = g.op(S::Fma, &[c, half, half]);
+        inside(g, c, margin)
+    };
+    let (u, v) = (inside_face(across), inside_face(down));
+    let v = g.op(S::Add, &[face, v]);
+    [u, g.op(S::Div, &[v, faces])]
+}
+
 /// A texel fetch: one texel with no filter, at integer positions. With the
 /// size of the image known (the margin is half a pixel), it is a read at the
 /// centre of the texel, where a filter gives the texel alone: `(2x + 1) *
@@ -151,7 +237,7 @@ fn fetch<'a>(
     textures: &'a BTreeMap<String, TextureInput>,
 ) -> Result<Plain<'a>, Error> {
     let refused = || unsupported(format!("texture {} is read by a texel fetch", read.image));
-    let t = textures.get(&read.image).filter(|t| t.volume.is_none() && t.margin.iter().all(|&m| m > 0.0)).ok_or_else(refused)?;
+    let t = textures.get(&read.image).filter(|t| t.volume.is_none() && t.cube.is_none() && t.margin.iter().all(|&m| m > 0.0)).ok_or_else(refused)?;
     let (&[x, y], level) = (&args[..read.coords as usize], args.get(read.coords as usize)) else { return Err(refused()) };
     if level.is_some_and(|&l| g.const_bits(l) != Some(0)) {
         return Err(refused());
@@ -191,12 +277,17 @@ fn texel_index(g: &mut Graph, i: NodeId) -> NodeId {
 
 /// Channel `channel` of the shader's texture, from the read of the image.
 fn channel(g: &mut Graph, tex: NodeId, t: &TextureInput, channel: u8) -> NodeId {
+    let exact = t.points.is_some() && t.unorm && t.encoding == Encoding::Linear;
+    let texel = |g: &mut Graph, c: u8| {
+        let x = g.tex_channel(tex, c);
+        if exact { stored(g, x) } else { x }
+    };
     match t.channels[channel as usize % 4] {
-        Channel::Color(c) => g.tex_channel(tex, c % 3),
-        Channel::Alpha => g.tex_channel(tex, 3),
+        Channel::Color(c) => texel(g, c % 3),
+        Channel::Alpha => texel(g, 3),
         Channel::Constant(v) => g.float(v),
         Channel::Premultiplied(c) => {
-            let (colour, alpha) = (g.tex_channel(tex, c % 3), g.tex_channel(tex, 3));
+            let (colour, alpha) = (texel(g, c % 3), texel(g, 3));
             g.op(ScalarOp::Mul, &[colour, alpha])
         }
     }

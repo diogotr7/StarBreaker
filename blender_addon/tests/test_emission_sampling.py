@@ -17,22 +17,31 @@ import fake_nodes
 class EmissionSamplingTests(unittest.TestCase):
     def setUp(self) -> None:
         fake_nodes.install(self)
-        from starbreaker_addon.runtime.importer.emission_gate import emission_gate, sync_emission_sampling
-        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+        from starbreaker_addon.runtime.importer.emission_gate import sync_emission_sampling
 
-        self.gate, self.sync, self.ensure = emission_gate, sync_emission_sampling, ensure_to_principled_group
+        self.sync = sync_emission_sampling
 
     def material(self, name: str) -> fake_nodes.Material:
         material = fake_nodes.Material(name)
         material.cycles = types.SimpleNamespace(emission_sampling="AUTO")
         return material
 
+    def lighting_group(self) -> fake_nodes.Tree:
+        """A group that gates its ``Emission`` input, as the exporter's print groups do."""
+        tree = fake_nodes.Tree("SB To Principled")
+        tree.interface.new_socket("Emission", in_out="INPUT", socket_type="NodeSocketVector")
+        gated = tree.nodes.new("ShaderNodeVectorMath")
+        gated.operation, gated.label = "SCALE", "Emission Gated"
+        tree.links.new(tree.nodes.new("NodeGroupInput").outputs["Emission"], gated.inputs[0])
+        tree.links.new(fake_nodes.emission_gate(tree.nodes, tree.links), gated.inputs[3])
+        return tree
+
     def translated(self, name: str, textured: bool) -> fake_nodes.Material:
-        """A translated material: the To Principled group, its glow from a texture or a constant."""
+        """A translated material: the group of its shader type, its glow from a texture or a constant."""
         material = self.material(name)
         nodes, links = material.node_tree.nodes, material.node_tree.links
         group = nodes.new("ShaderNodeGroup")
-        group.node_tree = self.ensure("standard")
+        group.node_tree = self.lighting_group()
         emission = group.inputs["Emission"]
         if textured:
             mask = nodes.new("ShaderNodeMath")
@@ -40,18 +49,18 @@ class EmissionSamplingTests(unittest.TestCase):
             links.new(nodes.new("ShaderNodeTexImage").outputs["Alpha"], mask.inputs[0])
             links.new(mask.outputs[0], emission)  # through a node, not straight from the texture
         else:
-            emission.default_value = (0.2, 0.6, 1.0, 1.0)
+            emission.default_value = (0.2, 0.6, 1.0)
         return material
 
     def built(self, name: str, textured: bool) -> fake_nodes.Material:
-        """A builder material: its ``Emission Gated`` node in the material tree."""
+        """A hand-made material: its ``Emission Gated`` node in the material tree."""
         material = self.material(name)
         nodes, links = material.node_tree.nodes, material.node_tree.links
         gated = nodes.new("ShaderNodeVectorMath")
         gated.operation, gated.label = "SCALE", "Emission Gated"
         source = nodes.new("ShaderNodeTexImage" if textured else "ShaderNodeRGB")
         links.new(source.outputs["Color"], gated.inputs[0])
-        links.new(self.gate(nodes, links), gated.inputs[3])
+        links.new(fake_nodes.emission_gate(nodes, links), gated.inputs[3])
         links.new(gated.outputs[0], nodes.new("ShaderNodeBsdfPrincipled").inputs["Emission Color"])
         return material
 

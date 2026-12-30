@@ -8,7 +8,10 @@
 //!   empty slot is the engine's default texture of its slot ([`EmptySlot`]),
 //!   read as one constant ([`uniform_texel`]) or bound as its image; else the
 //!   table's assumed value. A slot whose file is not in the game data
-//!   ([`NoFormat::NotInGameData`]) is an empty slot, as in the engine.
+//!   ([`NoFormat::NotInGameData`]) uses the slot default except for a named
+//!   HardSurface 2-D layer texture, which binds the engine's failed-load image.
+//! - [`missing_layer_files`]: the engine's default textures of a layer whose
+//!   file is not in the archive.
 //! - [`layer_slot_averages`]: the header average brightness of the file of
 //!   each texture slot of each layer, which the engine bakes into the layer
 //!   words.
@@ -17,9 +20,12 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_shadergraph::binding::{Table, TextureSlot};
+use starbreaker_dds::{DdsError, DdsFile};
+use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
+
+use crate::mtl::SubMaterial;
 
 /// What the header of a texture file says about its values (the format and
 /// size, and the CryEngine average brightness).
@@ -34,6 +40,8 @@ pub(crate) struct DdsInfo {
     /// Width and height in texels of level 0: the size that the game binds
     /// when the texture is fully streamed.
     pub size: (u32, u32),
+    /// A cube map.
+    pub cube: bool,
     /// The average brightness in the CryEngine header, if the file has one.
     pub average: Option<f32>,
 }
@@ -77,14 +85,18 @@ pub(crate) struct MaterialTextures {
     /// their slot: the file. Each is also in `constants` and `sizes`; it is
     /// the engine's value, not an assumed one.
     pub defaults: BTreeMap<String, String>,
-    /// Textures of an empty slot whose engine default texture is not one
-    /// value ([`EmptySlot::Image`]): the file, from the root of the game
-    /// data. The exporter binds it as an engine texture.
+    /// Engine images for empty slots ([`EmptySlot::Image`]) and failed
+    /// HardSurface layer loads, from the root of the game data. Failed loads
+    /// already have a texture input with the substitute's channel mapping.
     pub images: BTreeMap<String, String>,
     /// Textures of an empty slot that have the table's assumed value because
     /// no engine default of the slot is known ([`EmptySlot::Unknown`]): why. The assumed value has
     /// no image size, so a size query refuses with this reason.
     pub no_default: BTreeMap<String, String>,
+    /// The source file in the slot of a texture of the material. A read by a
+    /// direction or by a point sampler binds an image that is made for it at
+    /// full size (`Shared::engine_texture`), not the exported image of the slot.
+    pub sources: BTreeMap<String, String>,
 }
 
 /// The engine's default texture of an empty slot, as a constant: what the
@@ -103,8 +115,9 @@ pub(crate) enum NotOneValue {
     /// A 2-D image whose texels differ, or whose format has no constant
     /// read: the slot binds the image ([`EmptySlot::Image`]). Why.
     Image(String),
-    /// A cube map: the graph samples 2-D images only, so face 0 would stand
-    /// for every direction (the `Env` default `gray_cm`, WOR-1287 review).
+    /// A cube map whose texels differ: the graph samples 2-D images only, so
+    /// face 0 would stand for every direction (WOR-1287 review). A cube with
+    /// one value on all faces is a constant ([`uniform_cube_texel`]).
     CubeMap,
     /// The file is not in the game data or does not read: why.
     Refused(String),
@@ -134,8 +147,8 @@ const PREMULTIPLIED: [Channel; 4] =
 
 /// The virtual file of a slot whose image is the decal texture of the
 /// object's tint palette. The record is for all objects that use the
-/// material file, so its path is this name, and the add-on replaces it with
-/// the palette's decal texture (`docs/shader-graph-contract.md`).
+/// material file, so its path is this name, and the material gets the palette's decal texture
+/// (`docs/shader-graph-contract.md`).
 pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
 
 /// A texture with no file: the table's assumed channels. These say nothing
@@ -169,10 +182,44 @@ fn empty(out: &mut MaterialTextures, name: String, rule: &TextureSlot, slot: Emp
     }
 }
 
+/// Bind the renderer's failed-load image in a HardSurface 2-D layer slot.
+fn failed_layer_texture(
+    out: &mut MaterialTextures,
+    name: String,
+    layer: &str,
+    rule: &TextureSlot,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
+) {
+    let replacement = match info(NO_TEXTURE) {
+        Ok(replacement) => replacement,
+        Err(why) => {
+            out.missing.insert(name, why.why(NO_TEXTURE));
+            return;
+        }
+    };
+    let zero = Channel::Constant(0.0);
+    let input = TextureInput {
+        unorm: replacement.unorm,
+        name: name.clone(),
+        class: InputClass::EngineTexture,
+        encoding: if replacement.srgb { Encoding::Srgb } else { Encoding::Linear },
+        channels: if rule.attached { [Channel::Alpha, zero, zero, zero] } else { IMAGE },
+        margin: [0.5 / replacement.size.0 as f32, 0.5 / replacement.size.1 as f32],
+        volume: None,
+        cube: None,
+        points: None,
+        layer: Some(layer.to_owned()),
+    };
+    out.inputs.insert(name.clone(), input);
+    out.sizes.insert(name.clone(), replacement.size);
+    out.images.insert(name, NO_TEXTURE.to_owned());
+}
+
 fn resolve(
     out: &mut MaterialTextures,
     name: String,
     layer: Option<&str>,
+    replace_missing: bool,
     rule: &TextureSlot,
     slots: Option<&Vec<serde_json::Value>>,
     info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
@@ -197,6 +244,8 @@ fn resolve(
             channels: PREMULTIPLIED,
             margin: [0.0, 0.0],
             volume: None,
+            cube: None,
+            points: None,
             layer: layer.map(str::to_owned),
         };
         out.inputs.insert(name.clone(), input);
@@ -220,12 +269,22 @@ fn resolve(
             channels: IMAGE,
             margin: [0.0, 0.0],
             volume: None,
+            cube: None,
+            points: None,
             layer: layer.map(str::to_owned),
         };
         out.inputs.insert(name.clone(), input);
         out.paths.insert(name, PALETTE_DECAL_TEXTURE.to_owned());
         return;
     }
+    let own_file = slots.into_iter().flatten().filter(named).find_map(|slot| {
+        let real = slot.get("is_virtual").and_then(|v| v.as_bool()) == Some(false);
+        text(slot, "source_path").filter(|source| real && !source.is_empty())
+    });
+    if let Some(source) = own_file.filter(|_| !rule.attached) {
+        out.sources.insert(name.clone(), source);
+    }
+    let substitute_layer = layer.filter(|_| replace_missing);
     let file = slots.into_iter().flatten().find_map(|slot| {
         let named = text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot));
         let real = slot.get("is_virtual").and_then(|v| v.as_bool()) == Some(false);
@@ -238,12 +297,15 @@ fn resolve(
             empty(out, name, rule, slot);
             return;
         };
-        let virtual_slot = named.and_then(|slot| slot.get("is_virtual")).and_then(|v| v.as_bool()) == Some(true);
-        // A file that is not in the game data does not load, and the engine
-        // draws the slot as an empty one (WOR-2311: the cracks mask of the
-        // GlassPBR vial glass). A file that is there but has no exported
-        // image is an export fault and keeps its refusal.
+        let is_virtual = named.and_then(|slot| slot.get("is_virtual")).and_then(|v| v.as_bool());
+        let virtual_slot = is_virtual == Some(true);
+        // An ordinary missing file can take the empty-slot default (WOR-2311).
+        // A present file with no exported image keeps its refusal.
         if !virtual_slot && info(&source) == Err(NoFormat::NotInGameData) {
+            if let Some(layer) = substitute_layer.filter(|_| is_virtual == Some(false)) {
+                failed_layer_texture(out, name, layer, rule, info);
+                return;
+            }
             let slot = slot_default(&name);
             empty(out, name, rule, slot);
             return;
@@ -259,7 +321,12 @@ fn resolve(
     let info = match info(&source) {
         Ok(info) => info,
         Err(why) => {
-            out.missing.insert(name, why.why(&source));
+            // A survey records a provisional export path for every authored slot.
+            if let Some(layer) = substitute_layer.filter(|_| why == NoFormat::NotInGameData && !source.is_empty()) {
+                failed_layer_texture(out, name, layer, rule, info);
+            } else {
+                out.missing.insert(name, why.why(&source));
+            }
             return;
         }
     };
@@ -282,8 +349,14 @@ fn resolve(
     } else if normal {
         // The exported image stores each of the two channels as
         // `value * 0.5 + 0.5`. A signed format gives the value; an unsigned
-        // format gives the stored number.
-        (if info.signed { Encoding::Signed } else { Encoding::Linear }, IMAGE)
+        // format gives the stored number, and an sRGB file (a specular image
+        // in the slot) its linear value.
+        let encoding = match (info.signed, info.srgb) {
+            (true, _) => Encoding::Signed,
+            (false, true) => Encoding::Srgb,
+            (false, false) => Encoding::Linear,
+        };
+        (encoding, IMAGE)
     } else {
         (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, IMAGE)
     };
@@ -293,7 +366,7 @@ fn resolve(
     // A repacked normal/gloss image needs channel-level proof: the main
     // file header does not establish the range of its attached alpha.
     let input =
-        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, layer };
+        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, points: None, layer };
     out.inputs.insert(name.clone(), input);
     out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);
@@ -316,7 +389,7 @@ pub(crate) fn material_textures(
         value.get("texture_slots").and_then(|v| v.as_array())
     }
     for (name, rule) in &table.material_textures {
-        resolve(&mut out, name.clone(), None, rule, slots(record), info, slot_default);
+        resolve(&mut out, name.clone(), None, false, rule, slots(record), info, slot_default);
     }
     let mut layer_slot = |_: &str| EmptySlot::Unknown("a layer texture has no engine slot".to_owned());
     let manifest: Vec<&serde_json::Value> =
@@ -325,7 +398,7 @@ pub(crate) fn material_textures(
         let Some(layer_name) = layer.get("name").and_then(|v| v.as_str()) else { continue };
         for (suffix, rule) in &table.layer_textures {
             let name = format!("{layer_name}_{suffix}");
-            resolve(&mut out, name, Some(layer_name), rule, slots(layer), info, &mut layer_slot);
+            resolve(&mut out, name, Some(layer_name), table.family == "HardSurface", rule, slots(layer), info, &mut layer_slot);
         }
     }
     // A layer that the material does not have and that takes the default
@@ -336,19 +409,53 @@ pub(crate) fn material_textures(
     for (layer_name, _) in defaults {
         for (suffix, rule) in &table.layer_textures {
             let name = format!("{layer_name}_{suffix}");
-            resolve(&mut out, name, Some(layer_name), rule, None, info, &mut layer_slot);
+            resolve(&mut out, name, Some(layer_name), false, rule, None, info, &mut layer_slot);
         }
     }
     out
+}
+
+/// Bind the engine's default textures ([`Table::missing_layer_file`]) in the
+/// slots of each layer of `sub` whose file is not in the archive.
+/// `texel(file)` reads an engine texture as one constant.
+pub(crate) fn missing_layer_files(
+    out: &mut MaterialTextures,
+    table: &Table,
+    sub: &SubMaterial,
+    texel: &mut dyn FnMut(&str) -> Result<DefaultTexel, NotOneValue>,
+) {
+    let Some(engine) = &table.missing_layer_file else { return };
+    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+        for (suffix, file) in &engine.textures {
+            let name = format!("{}_{suffix}", layer.name);
+            // The table's assumed value of the empty slot gives way.
+            out.constants.remove(&name);
+            out.no_default.remove(&name);
+            match texel(file) {
+                Ok(texel) => empty(out, name, &table.layer_textures[suffix], EmptySlot::Default(texel)),
+                Err(NotOneValue::Image(_)) => {
+                    out.images.insert(name, file.clone());
+                }
+                Err(NotOneValue::CubeMap) => {
+                    out.missing.insert(name, format!("the engine default {file} is a cube map"));
+                }
+                Err(NotOneValue::Refused(why)) => {
+                    out.missing.insert(name, format!("the engine default does not read: {why}"));
+                }
+            }
+        }
+    }
 }
 
 /// The header average brightness of the file of each texture slot of each
 /// layer of the sidecar record `record`, by `<layer>_<slot>`
 /// ([`starbreaker_shadergraph::binding::MaterialValues::texture_averages`]).
 /// `None`: the slot names a file whose average is not known (a virtual
-/// input, a file that is not in the game data, or a header with no
-/// average). A slot with no file has no entry.
+/// input, a file with no readable average, or an unsupported missing slot).
+/// A failed HardSurface 2-D load leaves the engine's average at unity
+/// (WOR-2840). A slot with no file has no entry.
 pub(crate) fn layer_slot_averages(
+    table: Option<&Table>,
     record: &serde_json::Value,
     info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
 ) -> BTreeMap<String, Option<f32>> {
@@ -361,11 +468,36 @@ pub(crate) fn layer_slot_averages(
             let text = |key: &str| slot.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
             let (Some(name), Some(source)) = (text("slot"), text("source_path")) else { continue };
             let real = slot.get("is_virtual").and_then(|v| v.as_bool()) == Some(false);
-            let average = if real { info(source).ok().and_then(|i| i.average) } else { None };
+            let average = if real {
+                match info(source) {
+                    Ok(header) => header.average,
+                    Err(NoFormat::NotInGameData)
+                        if table.is_some_and(|table| {
+                            table.family == "HardSurface"
+                                && table.layer_textures.values().any(|rule| rule.slot.eq_ignore_ascii_case(name))
+                        }) =>
+                    {
+                        Some(1.0)
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
             out.insert(format!("{layer_name}_{name}"), average);
         }
     }
     out
+}
+
+/// The source file of the texture slot `slot` of the layer `layer` of the
+/// sidecar record `record` (as in [`layer_slot_averages`]).
+pub(crate) fn layer_slot_source<'r>(record: &'r serde_json::Value, layer: &str, slot: &str) -> Option<&'r str> {
+    let layers = record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten();
+    let layer = layers.into_iter().find(|l| l.get("name").and_then(|v| v.as_str()) == Some(layer))?;
+    let slots = layer.get("texture_slots").and_then(|v| v.as_array()).into_iter().flatten();
+    let slot = slots.into_iter().find(|s| s.get("slot").and_then(|v| v.as_str()) == Some(slot))?;
+    slot.get("source_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
 }
 
 /// What the shader reads from a texture whose texels all have one value.
@@ -374,7 +506,7 @@ pub(crate) fn layer_slot_averages(
 /// missing alpha as 1 (as Direct3D samples it), not as the decoder fills it
 /// (the decoder makes the blue of a two-channel normal map). An sRGB format
 /// reads as linear colour. A `signed` format reads `k / 127`: the decoder
-/// stores it as the byte `floor((k / 127 * 0.5 + 0.5) * 255)`, and the 255
+/// stores it as the byte `round((k / 127 * 0.5 + 0.5) * 255)`, and the 255
 /// values of `k` give 255 different bytes, so the byte gives `k` back.
 pub(crate) fn uniform_texel(rgba: &[u8], channels: usize, srgb: bool, signed: bool) -> Result<[f32; 4], String> {
     let first = rgba.get(..4).ok_or("the image has no texel")?;
@@ -383,7 +515,7 @@ pub(crate) fn uniform_texel(rgba: &[u8], channels: usize, srgb: bool, signed: bo
     }
     let read = |byte: u8| {
         if signed {
-            ((((byte as f32 + 0.5) / 255.0) * 2.0 - 1.0) * 127.0).round() / 127.0
+            (((byte as f32 / 255.0) * 2.0 - 1.0) * 127.0).round() / 127.0
         } else {
             byte as f32 / 255.0
         }
@@ -395,6 +527,23 @@ pub(crate) fn uniform_texel(rgba: &[u8], channels: usize, srgb: bool, signed: bo
         texel[c] = if srgb && c < 3 { linear(value) } else { value };
     }
     Ok(texel)
+}
+
+/// What the shader reads from a BC6H cube map whose texels all have one value,
+/// on every face of every mip: no direction and no level changes the read
+/// (the `Env` default `gray_cm`, WOR-2577). The format has no alpha, which reads
+/// as 1. `None` when the texels differ or the file is not such a cube.
+pub(crate) fn uniform_cube_texel(dds: &DdsFile) -> Result<Option<[f32; 4]>, DdsError> {
+    let mut value: Option<[f32; 3]> = None;
+    for mip in 0..dds.mip_count() {
+        let Some((_, rgb)) = dds.decode_bc6h_cube_faces(mip)? else { return Ok(None) };
+        for texel in rgb.as_chunks::<3>().0 {
+            if value.get_or_insert(*texel) != texel {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(value.map(|[r, g, b]| [r, g, b, 1.0]))
 }
 
 /// The slices of a volume texture side by side: `width * depth` by `height`

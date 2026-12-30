@@ -1,8 +1,10 @@
 //! NMC (NodeMeshCombo) transform helpers and mesh-bone bridging.
 //!
-//! Computes per-node world transforms from an NMC (`compute_nmc_world_transforms`),
+//! Resolves the parent of each NMC node with no loops (`nmc_parents`), computes
+//! per-node world transforms from an NMC (`compute_nmc_world_transforms`),
 //! synthesizes an NMC from a skeleton's bones (`synthesize_nmc_from_bones`), bakes
-//! NMC transforms directly into mesh vertex positions (`bake_nmc_into_mesh`), and
+//! NMC transforms directly into mesh vertex positions (`bake_nmc_into_mesh`),
+//! flattens the node tree of an interior mesh (`flatten_interior_nodes`), and
 //! loads NMC data paired with an MTL file (`load_nmc_for_cgf`).
 //! Also contains mat4 helpers (`mat4_from_array`, `mat4_to_array`, `mat3x4_from_mat4`),
 //! `bone_world_transform`, and `compose_helper_transform`.
@@ -12,7 +14,36 @@ use starbreaker_p4k::MappedP4k;
 use super::datacore_path_to_p4k;
 
 
-/// Compute world-space transforms for each NMC node by walking the parent chain.
+/// The parent of each NMC node, `None` for a root. A walk up these parents always ends.
+///
+/// A node whose parent is itself or past the end of the table is a root. In a
+/// damaged table with a loop of parents, the walk from the first node that leads
+/// into the loop ends when it meets the loop again, and the last new node counts
+/// as the root.
+pub(crate) fn nmc_parents(nodes: &[crate::nmc::NmcNode]) -> Vec<Option<usize>> {
+    let mut parents: Vec<Option<usize>> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| node.parent_index.map(usize::from).filter(|&parent| parent < nodes.len() && parent != i))
+        .collect();
+    // The start of the walk that first met each node.
+    let mut met_by: Vec<Option<usize>> = vec![None; nodes.len()];
+    for start in 0..nodes.len() {
+        let mut next = Some(start);
+        while let Some(i) = next.filter(|&i| met_by[i].is_none()) {
+            met_by[i] = Some(start);
+            if parents[i].is_some_and(|parent| met_by[parent] == Some(start)) {
+                log::warn!("node '{}': its parents form a loop", nodes[i].name);
+                parents[i] = None;
+            }
+            next = parents[i];
+        }
+    }
+    parents
+}
+
+/// Compute world-space transforms for each NMC node by walking the parent chain
+/// ([`nmc_parents`]).
 pub(crate) fn compute_nmc_world_transforms(nmc: &crate::nmc::NodeMeshCombo) -> Vec<glam::Mat4> {
     let local: Vec<glam::Mat4> = nmc
         .nodes
@@ -28,30 +59,21 @@ pub(crate) fn compute_nmc_world_transforms(nmc: &crate::nmc::NodeMeshCombo) -> V
         })
         .collect();
 
-    let n = nmc.nodes.len();
-    let mut world = vec![None; n];
-
-    fn resolve(
-        i: usize,
-        nodes: &[crate::nmc::NmcNode],
-        local: &[glam::Mat4],
-        world: &mut [Option<glam::Mat4>],
-    ) -> glam::Mat4 {
-        if let Some(w) = world[i] {
-            return w;
+    let parents = nmc_parents(&nmc.nodes);
+    let mut world: Vec<Option<glam::Mat4>> = vec![None; nmc.nodes.len()];
+    for start in 0..nmc.nodes.len() {
+        let mut chain = Vec::new();
+        let mut next = Some(start);
+        while let Some(i) = next.filter(|&i| world[i].is_none()) {
+            chain.push(i);
+            next = parents[i];
         }
-        let w = match nodes[i].parent_index {
-            Some(pi) if (pi as usize) < nodes.len() && (pi as usize) != i => {
-                resolve(pi as usize, nodes, local, world) * local[i]
-            }
-            _ => local[i],
-        };
-        world[i] = Some(w);
-        w
-    }
-
-    for i in 0..n {
-        resolve(i, &nmc.nodes, &local, &mut world);
+        let mut parent_world = next.and_then(|i| world[i]);
+        for i in chain.into_iter().rev() {
+            let own = parent_world.map_or(local[i], |parent| parent * local[i]);
+            world[i] = Some(own);
+            parent_world = Some(own);
+        }
     }
 
     world.into_iter().flatten().collect()
@@ -159,7 +181,7 @@ pub(crate) fn synthesize_nmc_from_bones(
         referenced_node_indices.insert(index);
     }
 
-    if referenced_node_indices.len() <= 1 {
+    if referenced_node_indices.len() == 1 && referenced_node_indices.contains(&0) {
         return None;
     }
 
@@ -320,11 +342,137 @@ pub(crate) fn bake_nmc_into_mesh(
     mesh
 }
 
+/// True when the quantisation box and the model box of a mesh differ.
+fn boxes_differ(mesh: &crate::types::Mesh) -> bool {
+    mesh.scaling_min
+        .iter()
+        .zip(&mesh.model_min)
+        .chain(mesh.scaling_max.iter().zip(&mesh.model_max))
+        .any(|(s, m)| (s - m).abs() > 0.01)
+}
+
+/// Flatten the node tree of an interior mesh into its vertices.
+///
+/// A `.cgf` with one geometry node is one static object: its vertices are
+/// already in the space of the placement, and the node offset is only where the
+/// part sat in the source scene. With more geometry nodes each part is stored
+/// in its own node space, and only the offsets put the parts together. The
+/// boxes cannot tell these apart: a moved node can stay inside the box of the
+/// whole mesh. Any other file type keeps the box test.
+///
+/// Checked on LIVE against the box that each brush record stores for its placed
+/// mesh (`IncludedObject::vector1`, `vector2`): it fits the mesh without the
+/// offset for one node, and with the offsets for more.
+pub(crate) fn flatten_interior_nodes(
+    mesh: crate::types::Mesh,
+    nmc: Option<&crate::nmc::NodeMeshCombo>,
+    cgf_path: &str,
+) -> crate::types::Mesh {
+    let apply_offsets = if cgf_path.to_ascii_lowercase().ends_with(".cgf") {
+        nmc.is_some_and(|nmc| {
+            nmc.nodes.iter().filter(|node| node.geometry_type == 0).count() > 1
+        })
+    } else {
+        boxes_differ(&mesh)
+    };
+    if apply_offsets {
+        bake_nmc_into_mesh(mesh, nmc, false)
+    } else {
+        mesh
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{compute_nmc_world_transforms, load_nmc_for_cgf};
+    use super::{compute_nmc_world_transforms, flatten_interior_nodes, load_nmc_for_cgf};
+    use crate::nmc::{NmcNode, NodeMeshCombo};
+    use crate::types::{Mesh, SubMesh};
     use std::path::Path;
     use starbreaker_p4k::MappedP4k;
+
+    fn geometry_node(parent_index: Option<u16>, translation: [f32; 3]) -> NmcNode {
+        let [x, y, z] = translation;
+        NmcNode {
+            name: String::new(),
+            parent_index,
+            world_to_bone: [[1.0, 0.0, 0.0, -x], [0.0, 1.0, 0.0, -y], [0.0, 0.0, 1.0, -z]],
+            bone_to_world: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]],
+            scale: [1.0; 3],
+            geometry_type: 0,
+            properties: Default::default(),
+        }
+    }
+
+    /// One triangle per node, all with the same node-local corners.
+    fn triangle_per_node(nodes: u16, model: [[f32; 3]; 2], scaling: [[f32; 3]; 2]) -> Mesh {
+        let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        Mesh {
+            positions: (0..nodes).flat_map(|_| corners).collect(),
+            indices: (0..u32::from(nodes) * 3).collect(),
+            uvs: None,
+            secondary_uvs: None,
+            normals: None,
+            tangents: None,
+            colors: None,
+            submeshes: (0..nodes)
+                .map(|node| SubMesh {
+                    material_name: None,
+                    material_id: 0,
+                    source_material_id: None,
+                    first_index: u32::from(node) * 3,
+                    num_indices: 3,
+                    first_vertex: u32::from(node) * 3,
+                    num_vertices: 3,
+                    node_parent_index: node,
+                    zone: None,
+                })
+                .collect(),
+            model_min: model[0],
+            model_max: model[1],
+            scaling_min: scaling[0],
+            scaling_max: scaling[1],
+            skin: None,
+            morph_targets: Vec::new(),
+        }
+    }
+
+    /// WOR-3757, the headlight cards of the L-21 Wolf: the only geometry node
+    /// has an offset and the two boxes differ. The placement already holds the
+    /// lamp, so the offset must not move the mesh.
+    #[test]
+    fn flatten_interior_nodes_ignores_the_offset_of_a_single_geometry_node() {
+        let mesh = triangle_per_node(
+            1,
+            [[0.9, -7.1, -0.8], [1.9, -6.1, -0.8]],
+            [[0.0; 3], [1.0, 1.0, 0.0]],
+        );
+        let before = mesh.positions.clone();
+        let nmc = NodeMeshCombo {
+            nodes: vec![geometry_node(None, [0.9, -7.1, -0.8])],
+            material_indices: Vec::new(),
+        };
+        let flat = flatten_interior_nodes(mesh, Some(&nmc), "Data/lamps/headlights.CGF");
+        assert_eq!(flat.positions, before);
+    }
+
+    /// WOR-3757, the rear glow cards of the Salvation: the moved node stays
+    /// inside the box of the whole mesh, so the two boxes agree. Its offset
+    /// must still be applied.
+    #[test]
+    fn flatten_interior_nodes_applies_the_offsets_of_several_geometry_nodes() {
+        let boxes = [[-5.0; 3], [5.0; 3]];
+        let mesh = triangle_per_node(2, boxes, boxes);
+        let nmc = NodeMeshCombo {
+            nodes: vec![
+                geometry_node(None, [0.0; 3]),
+                geometry_node(None, [0.0, 0.0, -0.5]),
+            ],
+            material_indices: Vec::new(),
+        };
+        let flat = flatten_interior_nodes(mesh, Some(&nmc), "Data/lamps/ext_lights.cgf");
+        assert_eq!(flat.positions[..3], [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(flat.positions[3..], [[0.0, 0.0, -0.5], [1.0, 0.0, -0.5], [0.0, 1.0, -0.5]]);
+    }
 
     #[test]
     #[ignore = "diagnostic real-P4K helper dump"]

@@ -17,7 +17,8 @@ writer did for a fresh package:
   Armature modifier: its vertex groups are bone names).
 - Rigid items (a backpack, carried items and their loadout parts): by object
   name, placed on their port as the writer places them (`gear_scene.apply_rigid`).
-- The materials of each new object are built (`refresh_materials_for_package_root`).
+- The materials come from the item files that the exporter wrote (`finished_items`, WOR-3920). An
+  outfit that the exporter did not finish is an error before the first change.
 - Zones: each piece with the `starbreaker_zone` face attribute gets the Geometry
   Nodes modifier `StarBreaker Zones`, which deletes the faces of its
   `covered_zones` (step C1's measured choice); none when nothing is covered.
@@ -51,10 +52,12 @@ from ..runtime.constants import (
     PROP_MATERIAL_SIDECAR,
     PROP_MESH_ASSET,
     PROP_PACKAGE_NAME,
+    PROP_PALETTE_ID,
     PROP_SCENE_PATH,
 )
+from ..runtime.container_scope import own_objects
 from ..runtime.decal_offset import limit_template_decal_offset
-from . import armour, body_shape_scene, choices, gear_scene, picture
+from . import armour, body_shape_scene, choices, finished_items, gear_scene, picture
 
 PROP_OUTFIT = "starbreaker_character_outfit"
 PROP_CHOICES = choices.PROP_CHOICES
@@ -90,7 +93,7 @@ def _previous_outfit(root: bpy.types.Object, scene: dict) -> dict:
 def _anchors(root: bpy.types.Object) -> dict[str, bpy.types.Object]:
     """The top object of each mesh asset below `root` (the anchor the writer made)."""
     found: dict[str, bpy.types.Object] = {}
-    for obj in root.children_recursive:
+    for obj in own_objects(root)[1:]:
         asset = obj.get(PROP_MESH_ASSET)
         if asset and (obj.parent is None or obj.parent.get(PROP_MESH_ASSET) != asset):
             found.setdefault(str(asset), obj)
@@ -188,14 +191,15 @@ def _add_bones(context: bpy.types.Context, armature: bpy.types.Object, bones: li
 # --- items ---------------------------------------------------------------
 
 
-def _link_asset_objects(path: Path) -> list[bpy.types.Object]:
-    """The objects of a mesh asset `.blend` as local objects; their data stays linked."""
+def _link_asset_objects(path: Path) -> dict[bpy.types.Object, str]:
+    """The objects of a mesh asset `.blend` as local objects, each with its name in that file; their data stays linked."""
     if not path.is_file():
         raise OutfitError(f"The piece file does not exist: {path}.")
     with bpy.data.libraries.load(str(path), link=True, relative=bool(bpy.data.filepath)) as (src, dst):
         dst.objects = list(src.objects)
     linked = [o for o in dst.objects if o is not None]
     copies = {o.as_pointer(): o.copy() for o in linked}
+    names = {copies[o.as_pointer()]: o.name for o in linked}
     for obj in linked:
         copy = copies[obj.as_pointer()]
         parent = copies.get(obj.parent.as_pointer()) if obj.parent is not None else None
@@ -204,24 +208,35 @@ def _link_asset_objects(path: Path) -> list[bpy.types.Object]:
         copy.matrix_basis = obj.matrix_basis.copy()
     for obj in linked:
         bpy.data.objects.remove(obj)
-    return list(copies.values())
+    return names
 
 
-def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
+def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict, source_name: str | None = None) -> None:
+    """`source_name`: the name of the object in its mesh asset; without it a stored one stays."""
+    source_name = source_name or finished_items.source_object_name(obj)
     sidecar = str(item.get("material_sidecar") or "")
+    # The piece's tint palette in the package's palettes.json (WOR-1915). The exporter
+    # writes the property too.
+    palette_id = item.get("palette_id") or None
+    if palette_id is not None:
+        obj[PROP_PALETTE_ID] = palette_id
+    elif PROP_PALETTE_ID in obj:
+        del obj[PROP_PALETTE_ID]
     obj[PROP_SCENE_PATH] = str(root.get(PROP_SCENE_PATH) or "")
     obj[PROP_EXPORT_ROOT] = str(root.get(PROP_EXPORT_ROOT) or "")
     obj[PROP_PACKAGE_NAME] = str(root.get(PROP_PACKAGE_NAME) or "")
     obj[PROP_ENTITY_NAME] = str(item.get("object") or "")
     obj[PROP_MESH_ASSET] = str(item["mesh_asset"])
     obj[PROP_MATERIAL_SIDECAR] = sidecar
-    obj[PROP_INSTANCE_JSON] = json.dumps({
+    record = {
         "entity_name": str(item.get("object") or ""),
         "mesh_asset": str(item["mesh_asset"]),
         "material_sidecar": sidecar,
-        # The piece's tint palette in the package's palettes.json (WOR-1915).
-        "palette_id": item.get("palette_id") or None,
-    }, sort_keys=True)
+        "palette_id": palette_id,
+    }
+    if source_name:
+        record["source_object_name"] = source_name  # as the exporter writes it
+    obj[PROP_INSTANCE_JSON] = json.dumps(record, sort_keys=True)
 
 
 def link_item(
@@ -243,7 +258,7 @@ def link_item(
     for obj in meshes:
         limit_template_decal_offset(obj)  # as the ship importer does (WOR-2310)
     for obj in [anchor, *meshes]:
-        _stamp(obj, root, item)
+        _stamp(obj, root, item, objects.get(obj))
     return anchor, meshes
 
 
@@ -284,8 +299,8 @@ def _zone_group(obj: bpy.types.Object, values: list[int]) -> bpy.types.NodeTree:
         equal = nodes.new("FunctionNodeCompare")
         equal.data_type = "INT"
         equal.operation = "EQUAL"
-        links.new(zone.outputs["Attribute"], equal.inputs[0])
-        equal.inputs[1].default_value = value
+        links.new(zone.outputs["Attribute"], equal.inputs["A"])  # by name: `inputs[0]` is the float socket up to 5.1
+        equal.inputs["B"].default_value = value
         if selection is None:
             selection = equal.outputs["Result"]
             continue
@@ -375,32 +390,36 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
     present = {asset: str(a.get(PROP_MATERIAL_SIDECAR) or "") for asset, a in anchors.items()}
     change = armour.plan_change(previous, outfit, present)
     new_items = armour.garments(outfit)
+    try:
+        finished = finished_items.plan(root, _export_root(root), previous, outfit)  # before the first change
+    except finished_items.ItemFileError as exc:
+        raise OutfitError(str(exc)) from exc
 
     for asset in change.remove:
         _remove(anchors.pop(asset))
     _add_bones(context, armature, outfit.get("bones") or [])
-    refresh: list[bpy.types.Object] = []
+    fresh: list[bpy.types.Object] = []
     for asset in change.add:
-        refresh += _add_garment(root, entity_root, armature, new_items[asset])
+        fresh += _add_garment(root, entity_root, armature, new_items[asset])
     try:
-        refresh += gear_scene.apply_rigid(root, entity_root, armature, previous, outfit)
+        fresh += gear_scene.apply_rigid(root, entity_root, armature, previous, outfit)
     except ValueError as exc:
         raise OutfitError(str(exc)) from exc
     anchors = _anchors(root)
     for asset in change.restyle:
         for obj in [anchors[asset], *_meshes(anchors[asset])]:
             _stamp(obj, root, new_items[asset])
-        refresh += _meshes(anchors[asset])
+        fresh += _meshes(anchors[asset])
 
     for asset, item in new_items.items():
         for obj in _meshes(anchors[asset]):
             _set_zones(obj, list(item.get("covered_zones") or []))
     set_visibility(root, outfit, scene)
 
-    if refresh:
-        from ..runtime.package_ops import refresh_materials_for_package_root
-
-        refresh_materials_for_package_root(context, root, target_objects=refresh)
+    try:
+        finished_items.apply(context, root, finished, fresh)
+    except finished_items.ItemFileError as exc:
+        raise OutfitError(str(exc)) from exc
     root[PROP_OUTFIT] = json.dumps(outfit, sort_keys=True)
     if any(v != 1.0 for v in body_shape_scene.values(root).values()):
         body_shape_scene.apply(root)  # a new piece's bones get the body scales too

@@ -265,6 +265,11 @@ pub(super) fn clips_end_frame(clips: &[crate::clip::Clip]) -> Option<i32> {
 }
 
 impl RigObject {
+    /// No clip moves its bones: each is at its rest, which is the bind pose of the meshes.
+    pub fn is_at_rest(&self) -> bool {
+        self.anim.is_none()
+    }
+
     /// The armature object `name` for `bones` (bind pose) animated by the
     /// clips' bone tracks, parented to `parent_ptr` with a local transform
     /// (`quat` `[w, x, y, z]`). `None` when no bone is named.
@@ -301,7 +306,7 @@ impl RigObject {
 
     /// Write the `OB` block and its `AnimData`, the armature and its bones,
     /// then the actions.
-    pub fn write(&self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut dyn starbreaker_blend::BlendSink) {
         write_block(out, b"OB\0\0", SDNA_IDX_OBJECT, self.object_ptr, 1, &self.object);
         if let Some((ptr, data)) = &self.anim {
             write_block(out, b"DATA", SDNA_IDX_ANIM_DATA, *ptr, 1, data);

@@ -92,6 +92,9 @@ pub(crate) enum IndexEntry {
         /// shader does not have (for the report).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         missing_runtime: Vec<String>,
+        /// Source-proven generation reduction and the compiled cache key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reduced_generation_key: Option<String>,
     },
 }
 
@@ -216,6 +219,10 @@ struct FamilyReport {
     /// For each runtime flag: the materials with a graph whose compiled
     /// shader does not have the flag, although the material wants it.
     runtime_missing: BTreeMap<String, Vec<String>>,
+    reduced_generation_keys: BTreeMap<String, Vec<String>>,
+    /// For each authored layer file that the archive does not have: the
+    /// materials with a graph that name it.
+    missing_layer_files: BTreeMap<String, Vec<String>>,
     /// The graph files that this export wrote, by variant key.
     graphs: BTreeMap<String, GraphStats>,
 }
@@ -265,6 +272,19 @@ impl Report {
         for flag in flags {
             f.runtime_missing.entry(flag.clone()).or_default().push(material.to_owned());
         }
+    }
+
+    /// A material whose graph uses a source-proven reduced generation key.
+    pub(crate) fn reduced_generation_key(&mut self, family: &str, material: &str, key: &str) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.reduced_generation_keys.entry(key.to_owned()).or_default().push(material.to_owned());
+    }
+
+    /// A material that has a graph and names a layer file that the archive
+    /// does not have: the authored path.
+    pub(crate) fn missing_layer_file(&mut self, family: &str, material: &str, path: &str) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.missing_layer_files.entry(path.to_owned()).or_default().push(material.to_owned());
     }
 
     /// A graph file that this export translated and wrote.
@@ -317,12 +337,14 @@ impl Report {
                         "not_translated": f.flat_not_translated,
                     },
                     "runtime_flags_missing": f.runtime_missing,
+                    "reduced_generation_keys": f.reduced_generation_keys,
+                    "missing_layer_files": f.missing_layer_files,
                     "graphs": f.graphs,
                 });
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 9, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 10, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -366,6 +388,12 @@ impl Report {
             for (flag, materials) in &f.runtime_missing {
                 lines.push(format!(
                     "shader graphs: {name}: the compiled shader of {} materials does not have the runtime flag {flag}",
+                    materials.len()
+                ));
+            }
+            for (path, materials) in &f.missing_layer_files {
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials name the layer file {path}, which is not in the game data",
                     materials.len()
                 ));
             }

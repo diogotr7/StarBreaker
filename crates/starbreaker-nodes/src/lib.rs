@@ -1,0 +1,96 @@
+//! Blender material nodes for the decomposed export: a translated shader graph
+//! becomes a node tree. This crate is the only place that makes materials: the Blender add-on makes
+//! none.
+//!
+//! - [`refusal`]: why a graph cannot be written. Its slot then has no finished material.
+//! - [`Library::card_tree`]: the material of a radar hologram, which reads its [`Canvas`].
+//! - [`Library::relief_host_tree`]: a relief decal that shades as the surface under it ([`relief`]).
+//! - [`Library::projected_decal_tree`]: a material with a projected decal on it ([`projector`]).
+//! - [`Library::shared_receiver`]: the nodes that all projected decals of a material share ([`shared_receiver`]).
+//! - [`Library::raised_sheet_tree`]: a material that casts no shadow.
+//! - [`fog_tree`]: the material of a fog volume.
+//! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
+//! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
+//! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
+//! - [`Glows`]: the textures that a glow reads.
+//! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
+//! - [`zones_group`]: the modifier that takes the covered zones out of a character's body or garment.
+//! - [`skybox_tree`]: the nodes of a skybox world.
+//! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
+//! - [`SceneValue`]: the values of the scene that a material reads at render time.
+//! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
+//!   gives the tree of one material and adds the groups and images that it needs.
+//!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads.
+//!
+//! The code was ported from the add-on at the tag `last-material-builder`, folder
+//! `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py` ([`plan`]), `importer/graph_emit.py` ([`names`],
+//! [`emit`]) and `importer/translated.py` ([`material`], [`print`]), `importer/palette.py` ([`palette`]),
+//! `importer/graph_emit_mip.py` with `mip_chain.py` ([`mip`], [`mip_chain`]). The decals are in [`relief`] and
+//! [`group_copy`]. A surface with no graph is `_build_principled_material` in `importer/builders.py` ([`surface`]) or
+//! `importer/glow_surfaces.py` ([`glow_surface`]). For a character also `character/face_controls.py` and
+//! `character/face_nodes.py` ([`controls`]), and `importer/skin_medium.py` ([`skin_medium`]). "The old add-on" in a
+//! comment is that one. Its files have the reasons for many rules. The add-on still has its side of the face controls,
+//! the skin medium and [`face_modifiers`]: change these on both sides.
+//!
+//! [`data`] reads the node data that was recorded with Blender 5.1 (`data/README.md`). Do not edit
+//! those files by hand. [`builder`] makes nodes from it, [`fixed`] the groups that need no graph.
+
+mod builder;
+mod card;
+mod controls;
+mod data;
+mod emit;
+mod face_modifiers;
+mod fixed;
+mod fixed_material;
+mod fog;
+mod glow;
+mod glow_surface;
+mod group_copy;
+mod layout;
+mod library;
+mod material;
+mod mesh_object;
+mod mip;
+mod mip_chain;
+mod names;
+mod palette;
+pub mod plan;
+mod print;
+mod probe;
+mod projector;
+mod python_json;
+mod raised_sheet;
+mod relief;
+mod scene_value;
+mod shared_receiver;
+mod skin_medium;
+mod skybox;
+mod support;
+mod surface;
+mod surface_use;
+
+pub use builder::is_set_to as has_setting;
+pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
+pub use controls::{FaceControls, MaterialControls};
+pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
+pub use face_modifiers::{glass_panes_group, nodraw_faces_group, zones_group, GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, ZONES_MODIFIER};
+pub use fog::{fog_tree, FogMedium, FogShape};
+pub use glow::{GlowTexture, Glows};
+pub use glow_surface::{GlowKind, GlowSurface};
+pub use library::{Image, Library};
+pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
+pub use relief::{relief_clear_tree, DecalSurface};
+pub use palette::Palette;
+pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
+pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
+pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
+pub use scene_value::SceneValue;
+pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PROP_DECAL_PROJECTOR};
+pub use python_json::{to_compact_python_json, to_python_json};
+pub use shared_receiver::PROP_DECAL_RECEIVER;
+pub use skybox::{skybox_tree, NEW_WORLD_COLOR};
+pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_MODIFIER};
+pub use support::{card_refusal, refusal};
+pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
+pub use surface_use::{SurfaceUse, SurfaceUses};

@@ -6,6 +6,7 @@
 //! Unknown inputs have no assumed range; random proof trials are not bounds.
 //! Texture channels are bounded only with a caller-supplied source-format proof.
 //! A bitwise and with an operand of 0 or more is bounded by that operand.
+//! A signed right shift by a constant is the floor of a division.
 //! The vertex colour is bounded by the export's own vertex format (u8 per channel).
 //!
 //! A select whose condition compares one of its values bounds that value on
@@ -296,6 +297,11 @@ impl Ranges {
             return high.and_then(|high| Range::new(0.0, high));
         }
         let a = at(0)?;
+        if op == S::Sar {
+            let by = at(1).filter(|b| b.low == b.high && (0.0..32.0).contains(&b.low))?;
+            let scale = 2f64.powi(by.low as i32);
+            return Range::new((a.low / scale).floor(), (a.high / scale).floor());
+        }
         // Saturation follows the scalar graph's Rust cast rules. F2U's
         // signed transition is checked separately by `require_exact`.
         match op {

@@ -38,9 +38,8 @@
 //!    weights `1 - g` and `g` pass `1`). The blend share of the picture
 //!    behind (`colour + (1 - opacity) * behind`) is the `transmission`,
 //!    `1 - opacity`: that light passes straight through and is never bent.
-//!    The two are apart because the add-on draws them apart. The rest of the
-//!    rest is the `emission`. [`glass`] puts the other blends in the same
-//!    form.
+//!    The two are apart because the material draws them apart. The rest of the rest is the
+//!    `emission`. [`glass`] puts the other blends in the same form.
 //!
 //! A shader can light a default surface layer whose smoothness and
 //! reflectance are constants (`UIMesh`): they fold into the light code, so
@@ -48,8 +47,9 @@
 //! ([`RoleConstants`]), and the class of a term comes from its coefficient
 //! ([`Roles::diffuse`]).
 //!
-//! A terminal `max(colour, 0)` is an outgoing-radiance range conversion:
-//! the cut takes the material weights before it. Blender's light evaluation
+//! A terminal `max(colour, 0)` is an outgoing-radiance range conversion,
+//! also inside the half-float limit of the render target (`min(max(colour,
+//! 0), 64512)`): the cut takes the material weights before it. Blender's light evaluation
 //! supplies nonnegative radiance. Clamps inside the lighting remain terms.
 //!
 //! No rule here names a game value: the names are in the table.
@@ -353,17 +353,25 @@ impl LitCut {
     }
 }
 
-/// `colour` without a terminal `max(x, 0)`: the outgoing-radiance range
-/// conversion of a forward shader (see the module notes).
+/// `colour` without its range conversion: a terminal `max(x, 0)`, and the
+/// limit of the render target that [`cut::split`] goes through too, in any
+/// order (see the module notes).
 pub(crate) fn without_range_conversion(g: &Graph, colour: [NodeId; 3]) -> [NodeId; 3] {
-    colour.map(|n| match &g.node(n).op {
-        Op::Scalar(ScalarOp::Max) => {
+    colour.map(|mut n| {
+        loop {
             let args = &g.node(n).args;
-            if g.const_bits(args[0]) == Some(0.0f32.to_bits()) { args[1] }
-            else if g.const_bits(args[1]) == Some(0.0f32.to_bits()) { args[0] }
-            else { n }
+            let constant = |i: usize| g.const_bits(args[i]).map(f32::from_bits);
+            let bound = |i: usize| match &g.node(n).op {
+                Op::Scalar(ScalarOp::Max) => constant(i) == Some(0.0),
+                Op::Scalar(ScalarOp::Min) => constant(i).is_some_and(|v| v >= cut::RANGE_LIMIT),
+                _ => false,
+            };
+            n = match (bound(0), bound(1)) {
+                (true, _) => args[1],
+                (_, true) => args[0],
+                _ => return n,
+            };
         }
-        _ => n,
     })
 }
 
@@ -496,7 +504,7 @@ pub fn cut(
 /// `LightingResult lighting = 0`). The colour is the rest; it has no light
 /// terms, and the smoothness and the reflectance are 0, as nothing reads
 /// them. The normal is the pixel input of the mesh that fits the normal
-/// rule, for the refraction of the add-on. No such input: refused.
+/// rule, for the refraction of the material. No such input: refused.
 fn unlit(g: &mut Graph, mesh: &BTreeMap<String, MeshSource>, roles: &Roles, parts: &[cut::Linear]) -> Result<LitCut, String> {
     let inputs: Vec<NodeId> = mesh
         .iter()

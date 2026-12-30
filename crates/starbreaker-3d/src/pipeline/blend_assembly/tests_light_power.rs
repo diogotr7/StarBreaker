@@ -52,14 +52,14 @@ fn extract(lights: Vec<crate::types::LightInfo>) -> Vec<ExtractedLight> {
 }
 
 #[test]
-fn point_power_is_four_pi_squared_intensity_over_tweak_squared_independent_of_bulb() {
-    // The engine uploads `C = I colour / rb_gpu^2` (WOR-1733 capture), so the far field
-    // `C rb_gpu^2 / (t d)^2 = I / (t d)^2` does not depend on the bulb radius.
+fn point_power_is_four_pi_squared_intensity_independent_of_bulb() {
+    // The engine uploads `C = I colour / rb_gpu^2` (WOR-1733 capture), so with `t = 1` the
+    // light `C rb_gpu^2 / d^2 = I / d^2` does not depend on the bulb radius.
     let out = extract(vec![
-        light(serde_json::json!({"name": "small", "attenuation_tweak": 0.5})),
-        light(serde_json::json!({"name": "big", "attenuation_tweak": 0.5, "bulb_radius_m": 0.6})),
+        light(serde_json::json!({"name": "small"})),
+        light(serde_json::json!({"name": "big", "bulb_radius_m": 0.6})),
     ]);
-    let expected_factor = 4.0 * PI * PI / 0.25;
+    let expected_factor = 4.0 * PI * PI;
     for lamp in &out {
         assert!((lamp.energy_watts - 0.5 * expected_factor).abs() < 1e-3, "{} {}", lamp.name, lamp.energy_watts);
         assert_eq!(lamp.power_per_intensity, Some(expected_factor));
@@ -99,6 +99,36 @@ fn window_uses_the_engine_bulb_radius() {
     assert!((rb("spot_led") - 0.002).abs() < 1e-6);
     let spot = out.iter().find(|l| l.name == "spot").unwrap();
     assert_eq!(spot.radius, 0.2, "the soft size keeps the authored bulb radius");
+}
+
+#[test]
+fn wide_light_has_the_engines_largest_half_angle() {
+    // The engine's light node stores `min(FOV / 2, 87.5)` degrees, for each light type, and
+    // takes the bulb radius, the projector matrix and the Planar cone from it (WOR-4185).
+    let widest = 87.5_f32.to_radians();
+    for outer in [88.0, 90.0, 120.0] {
+        let out = extract(vec![
+            light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot",
+                "attenuation_tweak": 0.01, "bulb_radius_m": 0.1, "radius": 30.0, "radius_m": 30.0,
+                "inner_angle": outer * 0.8, "outer_angle": outer})),
+            light(serde_json::json!({"name": "panel", "light_type": "Planar", "semantic_light_kind": "area",
+                "plane_width_m": 1.5, "plane_height_m": 0.25, "outer_angle": outer})),
+        ]);
+        let (spot, panel) = (&out[0], &out[1]);
+        let Some(LightDistance::Punctual(window)) = spot.window else { panic!("{outer}: no window") };
+        assert!((window.bulb_radius_m - 0.1 / widest.tan()).abs() < 1e-7, "{outer}: {}", window.bulb_radius_m);
+        for d in [3.0, 20.0, 27.0, 31.0] {
+            let blender = spot.energy_watts * window.strength(d) / (4.0 * PI * PI * d * d);
+            let engine = engine_light(0.5, 0.1 / widest.tan(), 0.01, 30.0, d);
+            assert!((blender - engine).abs() <= 1e-4 * engine, "{outer} d={d}: {blender} for {engine}");
+        }
+        assert_eq!(window.strength(30.0), 0.0, "{outer}: no light from the light radius on");
+        // The gobo lookup divides by tan(spot_size / 2), so it needs the same angle.
+        assert!((spot.spot_size - 2.0 * widest).abs() < 1e-6, "{outer}: {}", spot.spot_size);
+        assert!((spot.spot_blend - 0.2).abs() < 1e-6, "{outer}: {}", spot.spot_blend);
+        let Some(LightDistance::Planar(PlanarWindow { cone: Some(cone), .. })) = panel.window else { panic!("{outer}: no cone") };
+        assert!((cone.cos_outer - widest.cos()).abs() < 1e-7, "{outer}: {}", cone.cos_outer);
+    }
 }
 
 #[test]
@@ -260,7 +290,7 @@ fn scene_blend_lamp_with_a_clip_box_multiplies_the_box_into_the_strength() {
 }
 
 #[test]
-fn window_strength_is_the_engine_distance_terms_over_the_far_field_power() {
+fn window_strength_is_the_engine_distance_terms_over_the_lamp_power() {
     let w = LightWindow { bulb_radius_m: 0.2, attenuation_tweak: 1.0, radius_m: 8.0, fade_fraction: 0.2 };
     // t = 1, rb < d < 0.8 R: phys * (d / rb)^2 = 1 and fade = 1.
     assert!((w.strength(4.0) - 1.0).abs() < 1e-5);
@@ -271,7 +301,9 @@ fn window_strength_is_the_engine_distance_terms_over_the_far_field_power() {
     let t = LightWindow { attenuation_tweak: 0.5, ..w };
     let d = 2.0_f32;
     let engine = 1.0 / (1.0 + 0.5 * (d / 0.2 - 1.0)).powi(2);
-    assert!((t.strength(d) * 0.2 * 0.2 / (0.25 * d * d) - engine).abs() < 1e-6);
+    // The lamp power matches at R = 8 = 40 rb: n = (R/rb) sqrt(phys(R)) = 40 / 20.5.
+    let n = 40.0_f32 / 20.5;
+    assert!((t.strength(d) * n * n * 0.2 * 0.2 / (d * d) - engine).abs() < 1e-6);
 }
 
 /// Node idnames, Math operations and the identifier of the Emission input the
@@ -380,7 +412,8 @@ fn windowed_lamps_have_soft_falloff_off_and_the_rest_keep_it() {
 #[test]
 fn scene_blend_big_bulb_lamp_for_the_cycles_probe() {
     // The hangar wall-fill shape of WOR-1539 (synthetic values): rb 10 m, t 0.3, R 80 m.
-    // `light_window_blender_probe.py --big-bulb` renders it (rule section 2, "Large bulbs").
+    // `light_window_blender_probe.py --big-bulb` of the add-on at the tag `last-material-builder`
+    // renders it (rule section 2, "Large bulbs").
     let lamp = extract(vec![light(serde_json::json!({
         "name": "big", "light_type": "SoftOmni", "bulb_radius_m": 10.0, "attenuation_tweak": 0.3,
         "radius": 80.0, "radius_m": 80.0}))])
@@ -390,5 +423,55 @@ fn scene_blend_big_bulb_lamp_for_the_cycles_probe() {
     assert_eq!(lamp_modes(&bytes)[0] & starbreaker_blend::LA_USE_SOFT_FALLOFF, 0);
     if let Ok(path) = std::env::var("SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND") {
         std::fs::write(path, &bytes).unwrap();
+    }
+}
+
+/// The light the engine puts on a surface at distance `d` (rule section 1):
+/// `I / rb_gpu^2 * phys(d) * fade(d)`, `phys(d) = 1 / (1 + t max(d/rb - 1, 0))^2`.
+fn engine_light(intensity: f32, rb: f32, t: f32, r: f32, d: f32) -> f32 {
+    let phys = 1.0 / (1.0 + t * (d / rb - 1.0).max(0.0)).powi(2);
+    let fade = ((1.0 - d / r) / 0.2).clamp(0.0, 1.0).powi(2);
+    intensity / (rb * rb) * phys * fade
+}
+
+#[test]
+fn lamp_gives_the_engine_light_for_every_attenuation_tweak() {
+    // Power times window is the engine's light, also at `t = 0` (WOR-4183): the engine
+    // then has no falloff (`phys = 1`), so the lamp has no far field `I / (t d)^2`.
+    for t in [0.0, 0.003, 0.3, 1.0, 2.0] {
+        let out = extract(vec![
+            light(serde_json::json!({"name": "omni", "light_type": "SoftOmni", "attenuation_tweak": t,
+                "bulb_radius_m": 0.4, "radius": 2.0, "radius_m": 2.0})),
+            light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot",
+                "attenuation_tweak": t, "bulb_radius_m": 0.05, "radius": 3.0, "radius_m": 3.0,
+                "inner_angle": 20.0, "outer_angle": 25.0})),
+            light(serde_json::json!({"name": "bulb_over_radius", "attenuation_tweak": t, "bulb_radius_m": 10.0})),
+        ]);
+        assert_eq!(out.len(), 3);
+        for lamp in &out {
+            assert!(lamp.energy_watts.is_finite(), "{} t={t}: {} W", lamp.name, lamp.energy_watts);
+            let Some(LightDistance::Punctual(w)) = lamp.window else { panic!("{} t={t}: no window", lamp.name) };
+            for part in [0.3, 0.6, 0.9, 1.1] {
+                let d = part * w.radius_m;
+                let blender = lamp.energy_watts * w.strength(d) / (4.0 * PI * PI * d * d);
+                let engine = engine_light(0.5, w.bulb_radius_m, t, w.radius_m, d);
+                assert!((blender - engine).abs() <= 1e-4 * engine, "{} t={t} d={d}: {blender} for {engine}", lamp.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn lamp_without_a_window_and_without_a_falloff_has_a_finite_power() {
+    // No light radius or no projector angle: no window, and no far field at `t = 0`.
+    let out = extract(vec![
+        light(serde_json::json!({"name": "no_radius", "attenuation_tweak": 0.0, "radius": 0.0, "radius_m": 0.0})),
+        light(serde_json::json!({"name": "no_angle", "light_type": "Projector", "semantic_light_kind": "spot",
+            "attenuation_tweak": 0.0})),
+    ]);
+    for lamp in &out {
+        assert_eq!(lamp.window, None);
+        assert_eq!(lamp.power_per_intensity, None, "{}: the engine rule has no power for it", lamp.name);
+        assert!(lamp.energy_watts.is_finite(), "{}: {} W", lamp.name, lamp.energy_watts);
     }
 }

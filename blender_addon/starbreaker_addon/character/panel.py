@@ -14,12 +14,14 @@ game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
 export folder, the face choice set with its size line (`choices_export.py`,
 WOR-1671), the source line and the progress line (`operators.draw_job_status`).
 `apply_result` puts a finished build into the scene that started it and makes
-one undo step.
+one undo step; `put_in_scene` is its part that `export_again.py` uses too.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+from typing import Callable, Iterator
 
 import bpy
 from bpy.props import EnumProperty, StringProperty
@@ -45,17 +47,55 @@ from .cli_result import BuildResult
 NEED_CHARACTER = "Make or load a character first"
 
 
-def window_override(context: bpy.types.Context, scene: bpy.types.Scene) -> dict:
-    """Context for work done in a timer: a window that shows `scene`, if any."""
+@contextlib.contextmanager
+def work_in(context: bpy.types.Context, scene: bpy.types.Scene) -> Iterator[None]:
+    """Context for work on `scene` in a timer: with a window that shows it, else with any window, which keeps its scene.
+
+    Two overrides: Blender ignores the `scene` of one that also has a `window`. The context would have the scene of the
+    window with the view layer of `scene`, and an update of that pair crashes (Blender 5.3.1, WOR-4575)."""
     windows = list(getattr(context.window_manager, "windows", []))
     window = next((w for w in windows if w.scene == scene), windows[0] if windows else None)
-    override = {"scene": scene}
-    if window is not None:
-        override["window"] = window
-        override["view_layer"] = window.view_layer if window.scene == scene else scene.view_layers[0]
-    else:
-        override["view_layer"] = scene.view_layers[0]
-    return override
+    layer = window.view_layer if window is not None and window.scene == scene else scene.view_layers[0]
+    with context.temp_override(window=window) if window is not None else contextlib.nullcontext():
+        with context.temp_override(scene=scene, view_layer=layer):
+            yield
+
+
+def put_in_scene(
+    scene: bpy.types.Scene, result: BuildResult, replace: bpy.types.Object | None,
+    before_replace: Callable[[bpy.types.Object], None] | None = None,
+) -> bpy.types.Object:
+    """The character of `result` in place of `replace`, with its outfit; its package root. The builder takes it,
+    except when it holds another character of the scene."""
+    data = result.data
+    if not data.get("export_root") or not result.scene:
+        raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
+    character = state.get(scene)
+    in_builder = character.package_root in (None, replace)
+    # A linked copy of the scene has the same character in its builder.
+    copies = [state.get(other) for other in bpy.data.scenes
+              if replace is not None and other != scene and state.get(other).package_root == replace]
+    root = scene_import.import_character(
+        bpy.context, scene, data["export_root"], result.scene, replace=replace, before_replace=before_replace
+    )
+    if in_builder:
+        character.package_root = root
+    for other in copies:
+        other.package_root = root
+    # Hide the covered zones and objects; a package made before in another
+    # outfit takes the result's outfit (WOR-1444).
+    armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
+    if not in_builder:
+        return root
+    character.build_json = json.dumps(data.get("build"))
+    # The slot rows of section 4 (WOR-1444) and the port rows of section 5
+    # (WOR-1447): the result's wear and carry ports and the export root's
+    # catalogue. A new character never keeps the old rows.
+    catalogue = armour.load_catalogue(data["export_root"])
+    anchors = armour_scene.slot_anchors(root, data.get("outfit"))
+    character.outfit_json = json.dumps(armour_ops.outfit_block(data, catalogue, anchors))
+    picture.render_later(scene.name)
+    return root
 
 
 def apply_result(scene_name: str, result: BuildResult) -> str:
@@ -64,29 +104,12 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
     scene = bpy.data.scenes.get(scene_name)
     if scene is None:
         raise scene_import.CharacterImportError(f"The scene {scene_name} no longer exists.")
-    data = result.data
-    if not data.get("export_root") or not result.scene:
-        raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
     character = state.get(scene)
-    with context.temp_override(**window_override(context, scene)):
-        root = scene_import.import_character(
-            bpy.context, scene, data["export_root"], result.scene, replace=character.package_root
-        )
-        character.package_root = root
-        # Hide the covered zones and objects; a package made before in another
-        # outfit takes the result's outfit (WOR-1444).
-        armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
-        character.build_json = json.dumps(data.get("build"))
-        # The slot rows of section 4 (WOR-1444) and the port rows of section 5
-        # (WOR-1447): the result's wear and carry ports and the export root's
-        # catalogue. A new character never keeps the old rows.
-        catalogue = armour.load_catalogue(data["export_root"])
-        anchors = armour_scene.slot_anchors(root, data.get("outfit"))
-        character.outfit_json = json.dumps(armour_ops.outfit_block(data, catalogue, anchors))
-        picture.render_later(scene.name)
+    with work_in(context, scene):
+        put_in_scene(scene, result, character.package_root)
         # A timer makes no undo step of its own (plan 4.2).
         bpy.ops.ed.undo_push(message="StarBreaker: add character")
-    return f"Added {data.get('package', '')} to the scene."
+    return f"Added {result.data.get('package', '')} to the scene."
 
 
 def _start(context: bpy.types.Context, *, chf: str = "", gender: str = "") -> str:
@@ -184,6 +207,8 @@ SECTIONS = (
     ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),
     ("show_pose", "6  Pose and animation", "POSE_HLT", clips_ops.draw_poses),
 )
+#: The sections with buttons that are off for a character of an old export.
+ITEM_SECTIONS = ("show_face", "show_armour", "show_gear")
 # Section header switches: the hotspots on the model (`hotspots.py`).
 HEADER_SWITCHES = {"show_face": "show_face_hotspots", "show_armour": "show_slot_hotspots", "show_gear": "show_port_hotspots"}
 
@@ -196,6 +221,9 @@ class STARBREAKER_PT_character_builder(bpy.types.Panel):
     bl_category = "StarBreaker"
 
     def draw(self, context: bpy.types.Context) -> None:
+        from ..old_export_ui import draw_message
+        from ..runtime.old_export import refusal
+
         character = state.get(context.scene)
         has_character = character.package_root is not None
         for index, (prop, title, icon, body_draw) in enumerate(SECTIONS):
@@ -211,6 +239,8 @@ class STARBREAKER_PT_character_builder(bpy.types.Panel):
             if prop in HEADER_SWITCHES:
                 slot_map.draw_hotspot_switch(header, character, HEADER_SWITCHES[prop])
             if body is not None:
+                if prop in ITEM_SECTIONS and (message := refusal(character.package_root)):
+                    draw_message(body, context, message)
                 body_draw(body, context, character)
 
 

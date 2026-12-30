@@ -8,7 +8,6 @@ draws cards with a discard and a depth test, so it has no such limit.
 
 from __future__ import annotations
 
-import re
 import sys
 import types
 import unittest
@@ -31,14 +30,11 @@ class TransparentDepthTests(unittest.TestCase):
         self.assertFalse(transparent_depth.apply(cycles))
         self.assertEqual(cycles.transparent_max_bounces, 1024)
 
-    def test_import_and_refresh_apply_it(self):
-        # Both ways a package reaches a scene (import, and the material refresh that a
-        # character import and a file load run) set the limit.
-        source = (ADDON / "starbreaker_addon" / "runtime" / "package_ops.py").read_text(encoding="utf-8")
-        # The refresh body runs in its generator (WOR-2436).
-        for name in ("import_package", "iter_refresh_materials_for_package_root"):
-            body = re.search(rf"^def {name}\(.*?(?=^def )", source, re.S | re.M).group(0)
-            self.assertIn("apply_transparent_depth(context", body, name)
+    def test_an_opened_and_an_appended_package_apply_it(self):
+        # ``test_package_passes.py`` runs the passes; an append does it also when the pass is finished.
+        source = (ADDON / "starbreaker_addon" / "runtime" / "package_passes.py").read_text(encoding="utf-8")
+        self.assertIn('"transparent_depth": lambda context, root, package: apply_transparent_depth(context)', source)
+        self.assertRegex(source, r"if appended:\n(        .*\n)*?        apply_transparent_depth\(context\)")
 
 
 if __name__ == "__main__":

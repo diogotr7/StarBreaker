@@ -17,6 +17,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADDON_ROOT))
@@ -96,6 +97,11 @@ class ArgumentTests(unittest.TestCase):
         with self.assertRaises(cli_command.InvalidRequest):
             cli_command.build_arguments("sb", "/root", "Me", gender="male", attach=["rifle"])
 
+    def test_a_text_that_no_program_can_take_is_refused(self) -> None:
+        for name in ("a\0b", "\ud800"):
+            with self.assertRaises(cli_command.InvalidRequest):
+                cli_command.build_arguments("sb", "/root", "Me", gender="male", wear=[name])
+
     def test_face_choices_go_with_choices_and_each_style(self) -> None:
         args = cli_command.build_arguments("sb", "/root", "Me", gender="male", choices="selected",
                                            styles=["style_a", "-style_b"])
@@ -139,18 +145,86 @@ class ArgumentTests(unittest.TestCase):
 class FindProgramTests(unittest.TestCase):
     def test_configured_path_must_exist(self) -> None:
         with self.assertRaises(cli_command.ProgramNotFound) as ctx:
-            cli_command.find_program("/no/such/starbreaker", which=lambda _n: "/usr/bin/starbreaker")
+            cli_command.find_program("/no/such/starbreaker", "/usr/bin", is_program=lambda _p: True)
         self.assertIn("/no/such/starbreaker", str(ctx.exception))
         self.assertIn("Preferences", str(ctx.exception))
 
     def test_empty_preference_searches_path(self) -> None:
-        self.assertEqual(cli_command.find_program("", which=lambda name: f"/bin/{name}"), "/bin/starbreaker")
-        with self.assertRaises(cli_command.ProgramNotFound):
-            cli_command.find_program("  ", which=lambda _n: None)
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "starbreaker"
+            program.write_text("synthetic")
+            with self.assertRaises(cli_command.ProgramNotFound):  # not a program yet
+                cli_command.find_program("  ", folder)
+            program.chmod(0o755)
+            self.assertEqual(cli_command.find_program("", f"/no/such:{folder}"), str(program))
+            with mock.patch.dict(os.environ, {"PATH": folder}):
+                self.assertEqual(cli_command.find_program(""), str(program))
 
     def test_configured_file_is_used(self) -> None:
         with tempfile.NamedTemporaryFile() as f:
-            self.assertEqual(cli_command.find_program(f.name, which=lambda _n: None), f.name)
+            self.assertEqual(cli_command.find_program(f.name, ""), f.name)
+
+    def test_the_search_uses_only_full_paths(self) -> None:
+        def search(path: str, windows: bool) -> list[str]:
+            looked = []
+            with self.assertRaises(cli_command.ProgramNotFound):
+                cli_command.find_program("", path, windows=windows, is_program=looked.append)
+            return looked
+
+        self.assertEqual(search(r";.;bin;\bin;C:bin;C:\Good;\\nas\tools", True),
+                         [r"C:\Good\starbreaker.exe", r"\\nas\tools\starbreaker.exe"])
+        self.assertEqual(search("", True), [])
+        self.assertEqual(search(":.:bin:/good", False), ["/good/starbreaker"])
+        self.assertEqual(
+            cli_command.find_program("", r".;C:\Good", windows=True, is_program=lambda _p: True), r"C:\Good\starbreaker.exe")
+
+    def test_a_relative_path_is_not_used(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "starbreaker").write_text("synthetic")
+            (Path(folder) / "starbreaker").chmod(0o755)
+            before = os.getcwd()
+            os.chdir(folder)
+            try:
+                for configured in ("", "starbreaker", "./starbreaker", "//starbreaker", " //starbreaker"):
+                    with self.assertRaises(cli_command.ProgramNotFound, msg=configured):
+                        cli_command.find_program(configured, ":.")
+            finally:
+                os.chdir(before)
+
+    def test_a_preference_must_be_a_full_path(self) -> None:
+        for configured in ("//starbreaker.exe", "starbreaker.exe", r"\starbreaker.exe", "C:starbreaker.exe"):
+            with self.assertRaises(cli_command.ProgramNotFound) as ctx:
+                cli_command.find_program(configured, r"C:\Good", windows=True, is_program=lambda _p: True)
+            self.assertIn("not a full path", str(ctx.exception))
+
+    def test_each_caller_gives_the_preference_as_it_is_stored(self) -> None:
+        calls = [line.strip() for path in (ADDON_ROOT / "starbreaker_addon").rglob("*.py")
+                 for line in path.read_text(encoding="utf-8").splitlines() if "= find_program(" in line]
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([line for line in calls if "abspath" in line], [])
+
+
+class ShipAgainTests(unittest.TestCase):
+    """`entity export-again` (WOR-4575)."""
+
+    def test_arguments(self) -> None:
+        args = cli_command.ship_again_arguments("sb", "/out", "Packages/A B/scene.json", data_p4k="/g/Data.p4k")
+        self.assertEqual(args, ["sb", "entity", "export-again", "--p4k=/g/Data.p4k", "--", "/out", "Packages/A B/scene.json"])
+        with self.assertRaises(cli_command.InvalidRequest):
+            cli_command.ship_again_arguments("sb", "/out", "Packages/a\0b/scene.json")
+
+    def test_result(self) -> None:
+        data = {"schema": cli_result.SHIP_SCHEMA, "version": cli_result.SHIP_VERSION, "ok": True,
+                "scene": "Packages/A/scene.json", "files": {"written": ["a", "b"]}, "errors": []}
+        result = cli_result.parse_ship_result(json.dumps(data), 0)
+        self.assertEqual((result.ok, result.scene), (True, "Packages/A/scene.json"))
+        self.assertIn("2 files", result.message)
+        self.assertFalse(cli_result.parse_ship_result(json.dumps(_result()), 0).ok, "the result of a character")
+
+    def test_version_and_schema_are_the_programs(self) -> None:
+        source = (ADDON_ROOT.parent / "cli" / "src" / "entity_export_again.rs").read_text(encoding="utf-8")
+        self.assertIn(f"const RESULT_VERSION: u32 = {cli_result.SHIP_VERSION};", source)
+        self.assertIn(f'"schema": "{cli_result.SHIP_SCHEMA}"', source)
 
 
 class PopenOptionTests(unittest.TestCase):
@@ -162,6 +236,16 @@ class PopenOptionTests(unittest.TestCase):
         linux = cli_job.popen_options("linux")
         self.assertFalse(linux["shell"])
         self.assertNotIn("creationflags", linux)
+
+    def test_the_program_runs_in_its_own_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder).resolve() / "starbreaker"
+            program.write_text(f"#!{sys.executable}\nimport os, sys\nprint(os.getcwd(), file=sys.stderr)\n")
+            program.chmod(0o755)
+            job = cli_job.CliJob.start([str(program)])
+            while job.poll() is None:
+                time.sleep(0.02)
+            self.assertEqual(job.last_log_line, str(program.parent))
 
     def test_start_refuses_a_string(self) -> None:
         with self.assertRaises(TypeError):

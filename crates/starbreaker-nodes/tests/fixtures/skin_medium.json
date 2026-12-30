@@ -1,0 +1,733 @@
+{
+ "name": "StarBreaker Skin Medium body",
+ "interface": [
+  [
+   "OUTPUT",
+   "Socket_1",
+   "Geometry",
+   "NodeSocketGeometry"
+  ],
+  [
+   "INPUT",
+   "Socket_0",
+   "Geometry",
+   "NodeSocketGeometry"
+  ]
+ ],
+ "nodes": [
+  {
+   "name": "Group Input",
+   "type": "NodeGroupInput",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ],
+    [
+     "",
+     "NodeSocketVirtual"
+    ]
+   ]
+  },
+  {
+   "name": "Group Output",
+   "type": "NodeGroupOutput",
+   "location": [
+    900.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "",
+     "NodeSocketVirtual",
+     null
+    ]
+   ],
+   "outputs": []
+  },
+  {
+   "name": "Join Geometry",
+   "type": "GeometryNodeJoinGeometry",
+   "location": [
+    700.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Object Info",
+   "type": "GeometryNodeObjectInfo",
+   "location": [
+    -1200.0,
+    -300.0
+   ],
+   "settings": {
+    "transform_space": "RELATIVE"
+   },
+   "inputs": [
+    [
+     "Object",
+     "NodeSocketObject",
+     "head"
+    ],
+    [
+     "As Instance",
+     "NodeSocketBool",
+     false
+    ]
+   ],
+   "outputs": [
+    [
+     "Transform",
+     "NodeSocketMatrix"
+    ],
+    [
+     "Location",
+     "NodeSocketVector"
+    ],
+    [
+     "Rotation",
+     "NodeSocketRotation"
+    ],
+    [
+     "Scale",
+     "NodeSocketVector"
+    ],
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Store Named Attribute",
+   "type": "GeometryNodeStoreNamedAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "domain": "FACE"
+   },
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Selection",
+     "NodeSocketBool",
+     null
+    ],
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_skin_medium_slot"
+    ],
+    [
+     "Value",
+     "NodeSocketInt",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Material Index",
+   "type": "GeometryNodeInputMaterialIndex",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [],
+   "outputs": [
+    [
+     "Material Index",
+     "NodeSocketInt"
+    ]
+   ]
+  },
+  {
+   "name": "Named Attribute",
+   "type": "GeometryNodeInputNamedAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT"
+   },
+   "inputs": [
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_skin_medium_slot"
+    ]
+   ],
+   "outputs": [
+    [
+     "Attribute",
+     "NodeSocketInt"
+    ],
+    [
+     "Exists",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Compare",
+   "type": "FunctionNodeCompare",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "operation": "EQUAL"
+   },
+   "inputs": [
+    [
+     "A",
+     "NodeSocketInt",
+     null
+    ],
+    [
+     "B",
+     "NodeSocketInt",
+     0
+    ]
+   ],
+   "outputs": [
+    [
+     "Result",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Set Material",
+   "type": "GeometryNodeSetMaterial",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Selection",
+     "NodeSocketBool",
+     null
+    ],
+    [
+     "Material",
+     "NodeSocketMaterial",
+     "head"
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Remove Named Attribute",
+   "type": "GeometryNodeRemoveAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Pattern Mode",
+     "NodeSocketMenu",
+     "Exact"
+    ],
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_skin_medium_slot"
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Show head",
+   "type": "GeometryNodeSwitch",
+   "location": [
+    400.0,
+    -300.0
+   ],
+   "settings": {
+    "input_type": "GEOMETRY"
+   },
+   "inputs": [
+    [
+     "Switch",
+     "NodeSocketBool",
+     true
+    ],
+    [
+     "False",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "True",
+     "NodeSocketGeometry",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Output",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Object Info.001",
+   "type": "GeometryNodeObjectInfo",
+   "location": [
+    -1200.0,
+    -600.0
+   ],
+   "settings": {
+    "transform_space": "RELATIVE"
+   },
+   "inputs": [
+    [
+     "Object",
+     "NodeSocketObject",
+     "teeth"
+    ],
+    [
+     "As Instance",
+     "NodeSocketBool",
+     false
+    ]
+   ],
+   "outputs": [
+    [
+     "Transform",
+     "NodeSocketMatrix"
+    ],
+    [
+     "Location",
+     "NodeSocketVector"
+    ],
+    [
+     "Rotation",
+     "NodeSocketRotation"
+    ],
+    [
+     "Scale",
+     "NodeSocketVector"
+    ],
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Store Named Attribute.001",
+   "type": "GeometryNodeStoreNamedAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "domain": "FACE"
+   },
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Selection",
+     "NodeSocketBool",
+     null
+    ],
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_skin_medium_slot"
+    ],
+    [
+     "Value",
+     "NodeSocketInt",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Material Index.001",
+   "type": "GeometryNodeInputMaterialIndex",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [],
+   "outputs": [
+    [
+     "Material Index",
+     "NodeSocketInt"
+    ]
+   ]
+  },
+  {
+   "name": "Named Attribute.001",
+   "type": "GeometryNodeInputNamedAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT"
+   },
+   "inputs": [
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_skin_medium_slot"
+    ]
+   ],
+   "outputs": [
+    [
+     "Attribute",
+     "NodeSocketInt"
+    ],
+    [
+     "Exists",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Compare.001",
+   "type": "FunctionNodeCompare",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "operation": "EQUAL"
+   },
+   "inputs": [
+    [
+     "A",
+     "NodeSocketInt",
+     null
+    ],
+    [
+     "B",
+     "NodeSocketInt",
+     0
+    ]
+   ],
+   "outputs": [
+    [
+     "Result",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Set Material.001",
+   "type": "GeometryNodeSetMaterial",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Selection",
+     "NodeSocketBool",
+     null
+    ],
+    [
+     "Material",
+     "NodeSocketMaterial",
+     "teeth"
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Remove Named Attribute.001",
+   "type": "GeometryNodeRemoveAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Pattern Mode",
+     "NodeSocketMenu",
+     "Exact"
+    ],
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_skin_medium_slot"
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Show teeth",
+   "type": "GeometryNodeSwitch",
+   "location": [
+    400.0,
+    -600.0
+   ],
+   "settings": {
+    "input_type": "GEOMETRY"
+   },
+   "inputs": [
+    [
+     "Switch",
+     "NodeSocketBool",
+     true
+    ],
+    [
+     "False",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "True",
+     "NodeSocketGeometry",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Output",
+     "NodeSocketGeometry"
+    ]
+   ]
+  }
+ ],
+ "links": [
+  [
+   "Object Info",
+   "Geometry",
+   "Store Named Attribute",
+   "Geometry"
+  ],
+  [
+   "Material Index",
+   "Material Index",
+   "Store Named Attribute",
+   "Value"
+  ],
+  [
+   "Named Attribute",
+   "Attribute",
+   "Compare",
+   "A"
+  ],
+  [
+   "Store Named Attribute",
+   "Geometry",
+   "Set Material",
+   "Geometry"
+  ],
+  [
+   "Compare",
+   "Result",
+   "Set Material",
+   "Selection"
+  ],
+  [
+   "Set Material",
+   "Geometry",
+   "Remove Named Attribute",
+   "Geometry"
+  ],
+  [
+   "Remove Named Attribute",
+   "Geometry",
+   "Show head",
+   "True"
+  ],
+  [
+   "Show head",
+   "Output",
+   "Join Geometry",
+   "Geometry"
+  ],
+  [
+   "Object Info.001",
+   "Geometry",
+   "Store Named Attribute.001",
+   "Geometry"
+  ],
+  [
+   "Material Index.001",
+   "Material Index",
+   "Store Named Attribute.001",
+   "Value"
+  ],
+  [
+   "Named Attribute.001",
+   "Attribute",
+   "Compare.001",
+   "A"
+  ],
+  [
+   "Store Named Attribute.001",
+   "Geometry",
+   "Set Material.001",
+   "Geometry"
+  ],
+  [
+   "Compare.001",
+   "Result",
+   "Set Material.001",
+   "Selection"
+  ],
+  [
+   "Set Material.001",
+   "Geometry",
+   "Remove Named Attribute.001",
+   "Geometry"
+  ],
+  [
+   "Remove Named Attribute.001",
+   "Geometry",
+   "Show teeth",
+   "True"
+  ],
+  [
+   "Show teeth",
+   "Output",
+   "Join Geometry",
+   "Geometry"
+  ],
+  [
+   "Group Input",
+   "Geometry",
+   "Join Geometry",
+   "Geometry"
+  ],
+  [
+   "Join Geometry",
+   "Geometry",
+   "Group Output",
+   "Geometry"
+  ]
+ ],
+ "drivers": [
+  [
+   "nodes[\"Show head\"].inputs[\"Switch\"].default_value",
+   "1 - hidden",
+   [
+    [
+     "hidden",
+     "SINGLE_PROP",
+     "head",
+     "hide_render"
+    ]
+   ]
+  ],
+  [
+   "nodes[\"Show teeth\"].inputs[\"Switch\"].default_value",
+   "1 - hidden",
+   [
+    [
+     "hidden",
+     "SINGLE_PROP",
+     "teeth",
+     "hide_render"
+    ]
+   ]
+  ]
+ ]
+}

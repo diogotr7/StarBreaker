@@ -1,4 +1,5 @@
-//! DDS header parsing, split mip reassembly, and colour/alpha decoding.
+//! DDS header parsing, split mip reassembly (full or selected), and colour/alpha decoding.
+use std::ops::Range;
 use std::path::Path;
 
 use starbreaker_common::SpanReader;
@@ -11,6 +12,7 @@ use crate::alpha::{
 };
 use crate::decode::{BlockFormat, decode_block_compressed};
 use crate::error::DdsError;
+use crate::selected::{NumberedSiblings, SelectedDds};
 use crate::sibling::ReadSibling;
 use crate::types::{DDS_MAGIC, DdsHeader, DdsHeaderDxt10, DdsPixelFormat, DxgiFormat};
 
@@ -143,6 +145,47 @@ impl DdsFile {
     /// `base_data` is the content of the `.dds` file (header + smallest mip data).
     /// `reader` provides access to sibling files (`.1`, `.2`, ..., `.7`, `.a`, `.1a`, etc.).
     pub fn from_split(base_data: &[u8], reader: &dyn ReadSibling) -> Result<Self, DdsError> {
+        Self::assemble_split(base_data, reader, None, None, None)
+    }
+
+    /// Assemble split mip chains while reading only the numbered siblings in
+    /// the selected colour and alpha ranges. The selector receives the final
+    /// chain lengths, including the tails. Levels retain their original indices.
+    ///
+    /// If a retained sibling disagrees with its metadata, retry with the full reader.
+    pub fn from_split_selected(
+        base_data: &[u8],
+        reader: &dyn ReadSibling,
+        select: impl FnOnce(usize, usize) -> (Range<usize>, Range<usize>),
+    ) -> Result<SelectedDds, DdsError> {
+        let colour = NumberedSiblings::probe(reader, "");
+        let alpha = NumberedSiblings::probe(reader, "a");
+        let alpha_tail = match reader.sibling_len(".a") {
+            Some(len) => match reader.read_sibling(".a") {
+                Some(bytes) if bytes.len() == len => Some(bytes),
+                _ => return Self::from_split(base_data, reader).map(SelectedDds::complete),
+            },
+            None => None,
+        };
+        let mut dds =
+            Self::assemble_split(base_data, reader, Some(&colour), Some(&alpha), alpha_tail)?;
+        let (colour_levels, alpha_levels) = select(dds.mip_count(), dds.alpha_mip_data.len());
+        let Some(omitted_colour) = colour.fill(reader, colour_levels, &mut dds.mip_data) else {
+            return Self::from_split(base_data, reader).map(SelectedDds::complete);
+        };
+        let Some(omitted_alpha) = alpha.fill(reader, alpha_levels, &mut dds.alpha_mip_data) else {
+            return Self::from_split(base_data, reader).map(SelectedDds::complete);
+        };
+        Ok(SelectedDds::new(dds, omitted_colour, omitted_alpha))
+    }
+
+    fn assemble_split(
+        base_data: &[u8],
+        reader: &dyn ReadSibling,
+        indexed_colour: Option<&NumberedSiblings>,
+        indexed_alpha: Option<&NumberedSiblings>,
+        alpha_tail: Option<Vec<u8>>,
+    ) -> Result<Self, DdsError> {
         let mut r = SpanReader::new(base_data);
 
         // Read and validate magic
@@ -179,22 +222,17 @@ impl DdsFile {
             })
             .collect();
 
-        // Probe for sibling split files: .8, .7, .6, ..., .1
-        // These are ordered from largest mip to smallest. The highest-numbered
-        // existing file corresponds to mip 0 (full resolution).
-        let mut sibling_data: Vec<Vec<u8>> = Vec::new();
-        for n in (1..=8).rev() {
-            let suffix = format!(".{n}");
-            if let Some(data) = reader.read_sibling(&suffix) {
-                sibling_data.push(data);
-            }
-        }
+        let mut mip_data = NumberedSiblings::initial_mips(reader, "", indexed_colour);
 
-        // Determine face count from the largest split file
-        let faces = if !sibling_data.is_empty() && !mip_sizes.is_empty() {
+        // The highest-numbered readable colour file is mip 0.
+        let largest_len = match indexed_colour {
+            Some(index) => index.largest_len(),
+            None => mip_data.first().map(Vec::len),
+        };
+        let faces = if let Some(len) = largest_len {
             let largest_mip_size = mip_sizes[0];
-            if largest_mip_size > 0 && sibling_data[0].len().is_multiple_of(largest_mip_size) {
-                sibling_data[0].len() / largest_mip_size
+            if largest_mip_size > 0 && len.is_multiple_of(largest_mip_size) {
+                len / largest_mip_size
             } else {
                 1
             }
@@ -202,21 +240,14 @@ impl DdsFile {
             face_count(&header, dxt10_header.as_ref())
         };
 
-        // Assemble mip data: sibling files first (largest to smallest), then base file mips
-        let num_sibling_mips = sibling_data.len();
-        let mut mip_data = Vec::with_capacity(mip_count);
+        // Append the base file mips after the numbered siblings.
+        let num_sibling_mips = mip_data.len();
 
-        if faces > 1 && sibling_data.is_empty() {
+        if faces > 1 && mip_data.is_empty() {
             // Not split at all: a whole merged cube, face-major like any DDS.
             mip_data = face_major_cube_mips(small_mip_bytes, &mip_sizes, faces);
         } else if faces <= 1 {
-            // Simple case: no cubemap
-            // Sibling files each contain one mip level
-            for sib in &sibling_data {
-                mip_data.push(sib.clone());
-            }
-
-            // Remaining mips from the base file
+            // Flat texture: each mip has one face.
             let mut offset = 0;
             for &size in mip_sizes.iter().skip(num_sibling_mips) {
                 if offset + size > small_mip_bytes.len() {
@@ -226,11 +257,7 @@ impl DdsFile {
                 offset += size;
             }
         } else {
-            // Cubemap case: each sibling file contains data for ALL faces at that mip level.
-            for sib in &sibling_data {
-                mip_data.push(sib.clone());
-            }
-
+            // Cubemap: each mip holds data for all faces.
             let mut offset = 0;
             for &per_face_size in mip_sizes.iter().skip(num_sibling_mips) {
                 let total_size = per_face_size * faces;
@@ -249,20 +276,16 @@ impl DdsFile {
             }
         }
 
-        // Probe for alpha sibling files: .7a, .6a, ..., .1a, then .a
-        let mut alpha_mip_data: Vec<Vec<u8>> = Vec::new();
-        let mut alpha_mip_formats: Vec<Option<AlphaMipFormat>> = Vec::new();
-        let mut alpha_mip_layouts: Vec<AlphaMipLayout> = Vec::new();
+        let mut alpha_mip_data = NumberedSiblings::initial_mips(reader, "a", indexed_alpha);
+        let mut alpha_mip_formats = vec![None; alpha_mip_data.len()];
+        let mut alpha_mip_layouts = vec![AlphaMipLayout::NumberedSibling; alpha_mip_data.len()];
         let mut alpha_mip_format = None;
-        for n in (1..=8).rev() {
-            let suffix = format!(".{n}a");
-            if let Some(data) = reader.read_sibling(&suffix) {
-                alpha_mip_data.push(data);
-                alpha_mip_formats.push(None);
-                alpha_mip_layouts.push(AlphaMipLayout::NumberedSibling);
-            }
-        }
-        if let Some(data) = reader.read_sibling(".a") {
+        let alpha_tail = if indexed_alpha.is_some() {
+            alpha_tail
+        } else {
+            reader.read_sibling(".a")
+        };
+        if let Some(data) = alpha_tail {
             let numbered_alpha_mips = alpha_mip_data.len();
             let tail_mips = parse_alpha_tail_mips(
                 &data,

@@ -1,8 +1,8 @@
 //! The `SHCB` shader-cache container.
 //!
 //! Layout (28-byte header, then the payload):
-//! `magic "SHCB"`, `u32 version`, `u64 hash`, `u32 payload_size`,
-//! `u32 stage_count`, `u32 padding`.
+//! `magic "SHCB"`, `u32 version`, `u64 hash`, `u32 block_size`,
+//! then two metadata words. The size includes the header.
 //!
 //! For Vulkan caches the payload is a SPIR-V module.
 
@@ -34,7 +34,9 @@ pub fn parse(bytes: &[u8]) -> Result<Shcb<'_>, ShaderCacheError> {
     let hash = u64::from_le_bytes([
         bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
     ]);
-    let payload = &bytes[SHCB_HEADER_LEN..];
+    let block_size = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+    let payload = bytes.get(SHCB_HEADER_LEN..block_size)
+        .ok_or(ShaderCacheError::BadShcbSize)?;
     Ok(Shcb {
         version,
         hash,

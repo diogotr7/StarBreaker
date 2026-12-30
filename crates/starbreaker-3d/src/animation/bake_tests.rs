@@ -38,13 +38,10 @@
     fn clip_to_json_position_axis_swap_matches_static_import() {
         // Pin the CryEngine Y-up → Blender Z-up axis swap for animation
         // position keyframes. This MUST match the static-import convention
-        // used by the addon's `_scene_position_to_blender` in
-        // `blender_addon/starbreaker_addon/runtime/importer/utils.py`,
-        // which maps (cry_x, cry_y, cry_z) → (cry_x, -cry_z, cry_y). If
-        // the two diverge, animation deltas land in a different basis than
-        // the bone's bind pose and the result is the inverted X-shape
-        // failure documented in `docs/StarBreaker/animation-research.md`
-        // (Scorpius wing-deploy kinematics).
+        // of `scene.blend` and the mesh assets, which maps (cry_x, cry_y, cry_z) → (cry_x, -cry_z,
+        // cry_y). If the two diverge, animation deltas land in a different basis than the bone's
+        // bind pose and the result is the inverted X-shape failure documented in
+        // `docs/StarBreaker/animation-research.md` (Scorpius wing-deploy kinematics).
         let clip = AnimationClip {
             name: "test_clip".to_string(),
             fps: 30.0,

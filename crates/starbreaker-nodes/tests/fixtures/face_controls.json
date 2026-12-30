@@ -1,0 +1,290 @@
+{
+ "character": {
+  "controls": [
+   {
+    "id": "Skin/Tone",
+    "input": "Tone",
+    "type": "colour",
+    "value": [
+     0.6172066330909729,
+     1e-05,
+     1
+    ],
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     },
+     {
+      "material": "Characters/me/body.mtl",
+      "submaterials": [
+       0,
+       1
+      ]
+     }
+    ]
+   },
+   {
+    "id": "Skin/Slot5",
+    "input": "Slot5",
+    "type": "pattern",
+    "value": true,
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "id": "Skin/Freckles",
+    "input": "Freckles",
+    "type": "float",
+    "value": 0.5092329978942871,
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ],
+    "range": [
+     0.0,
+     1.0
+    ]
+   },
+   {
+    "id": "Skin/Slot9",
+    "input": "Slot9",
+    "type": "pattern",
+    "value": false,
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "id": "Skin/Gloss",
+    "input": "Gloss",
+    "type": "float",
+    "value": 2,
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ],
+    "range": [
+     -1,
+     1e+16
+    ]
+   },
+   {
+    "id": "Other/Tone",
+    "input": "Tone",
+    "type": "colour",
+    "value": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "id": "Bad/Colour",
+    "input": "Colour",
+    "type": "colour",
+    "value": [
+     0.0,
+     0.0
+    ],
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "id": "Bad/Kind",
+    "input": "Kind",
+    "type": "switch",
+    "value": 1.0,
+    "targets": [
+     {
+      "material": "Characters/me/head.mtl",
+      "submaterials": [
+       0
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "group": {
+  "name": "SB Character Controls Me",
+  "interface": [
+   [
+    "OUTPUT",
+    "Skin/Tone",
+    "NodeSocketColor"
+   ],
+   [
+    "OUTPUT",
+    "Skin/Freckles",
+    "NodeSocketFloat"
+   ],
+   [
+    "OUTPUT",
+    "Skin/Gloss",
+    "NodeSocketFloat"
+   ],
+   [
+    "OUTPUT",
+    "Other/Tone",
+    "NodeSocketColor"
+   ]
+  ],
+  "nodes": [
+   {
+    "type": "NodeGroupOutput"
+   },
+   {
+    "type": "ShaderNodeRGB",
+    "label": "Skin/Tone",
+    "outputs": {
+     "0": [
+      0.6172066330909729,
+      9.999999747378752e-06,
+      1.0,
+      1.0
+     ]
+    }
+   },
+   {
+    "type": "ShaderNodeValue",
+    "label": "Skin/Freckles",
+    "outputs": {
+     "0": 0.5092329978942871
+    }
+   },
+   {
+    "type": "ShaderNodeValue",
+    "label": "Skin/Gloss",
+    "outputs": {
+     "0": 2.0
+    }
+   },
+   {
+    "type": "ShaderNodeRGB",
+    "label": "Other/Tone",
+    "outputs": {
+     "0": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ]
+    }
+   }
+  ],
+  "links": [
+   [
+    1,
+    0,
+    0,
+    0
+   ],
+   [
+    2,
+    0,
+    0,
+    1
+   ],
+   [
+    3,
+    0,
+    0,
+    2
+   ],
+   [
+    4,
+    0,
+    0,
+    3
+   ]
+  ],
+  "hidden": []
+ },
+ "node_names": [
+  "Skin/Tone",
+  "Skin/Freckles",
+  "Skin/Gloss",
+  "Other/Tone"
+ ],
+ "texts": [
+  "Skin/Tone:colour:(0.6172066330909729, 1e-05, 1.0):None|Skin/Slot5:pattern:True:None|Skin/Freckles:float:0.5092329978942871:(0.0, 1.0)|Skin/Slot9:pattern:False:None|Skin/Gloss:float:2.0:(-1.0, 1e+16)|Other/Tone:colour:(0.0, 0.0, 0.0):None",
+  "starbreaker_pattern:Skin/Slot5"
+ ],
+ "materials": [
+  {
+   "material": "Characters/me/head.mtl",
+   "index": 0,
+   "controls": {
+    "Tone": "Skin/Tone",
+    "Slot5": "Skin/Slot5",
+    "Freckles": "Skin/Freckles",
+    "Slot9": "Skin/Slot9",
+    "Gloss": "Skin/Gloss"
+   }
+  },
+  {
+   "material": "Data\\characters\\Me\\Head.mtl",
+   "index": 0,
+   "controls": {
+    "Tone": "Skin/Tone",
+    "Slot5": "Skin/Slot5",
+    "Freckles": "Skin/Freckles",
+    "Slot9": "Skin/Slot9",
+    "Gloss": "Skin/Gloss"
+   }
+  },
+  {
+   "material": "Characters/me/head.mtl",
+   "index": 1,
+   "controls": {}
+  },
+  {
+   "material": "Characters/me/body.mtl",
+   "index": 1,
+   "controls": {
+    "Tone": "Skin/Tone"
+   }
+  },
+  {
+   "material": "Data/other.mtl",
+   "index": 0,
+   "controls": {}
+  }
+ ]
+}

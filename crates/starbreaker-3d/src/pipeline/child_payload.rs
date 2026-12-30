@@ -96,7 +96,9 @@ pub(crate) fn load_child_mesh(
     let result = if child.geometry_path.is_some() {
         let gp = child.geometry_path.as_deref().unwrap_or("");
         let mp = child.material_path.as_deref().unwrap_or("");
-        export_entity_from_paths(p4k, gp, mp, opts)
+        let attachments =
+            super::geometry_variant::material_attachments(db, &child.record, child.geometry_tag.as_deref());
+        export_entity_from_paths(p4k, gp, mp, &attachments, opts)
             .map_err(|e| {
                 log::warn!("  {} -> load from paths failed: {e}", child.entity_name);
                 e
@@ -120,7 +122,13 @@ pub(crate) fn load_child_mesh(
                 bones,
                 skeleton_source_path,
             )| {
-                let resolved_palette = palette.or_else(|| query_tint_palette(db, &child.record));
+                // `palette` is the item's own; the ship's, then the variant its parent selects, wins.
+                let resolved_palette = child
+                    .root_palette
+                    .clone()
+                    .or_else(|| query_geometry_variant_palette(db, &child.record, child.geometry_tag.as_deref()?))
+                    .or(palette)
+                    .or_else(|| query_tint_palette(db, &child.record));
                 (
                     mesh,
                     mtl,
@@ -147,6 +155,9 @@ pub(crate) struct ChildPayloadCacheKey {
     pub(crate) record_id: starbreaker_datacore::types::CigGuid,
     pub(crate) geometry_path: Option<String>,
     pub(crate) material_path: Option<String>,
+    pub(crate) geometry_tag: Option<String>,
+    /// The part takes the ship's palette; the same item on a docked craft does not.
+    pub(crate) takes_root_palette: bool,
 }
 
 #[derive(Clone)]
@@ -196,6 +207,7 @@ pub(crate) fn collect_child_payload_specs(
             parent_node_name: attach_name,
             no_rotation,
         });
+        let first_below = out.len();
         if child_creates_nodes {
             collect_child_payload_specs(&child.children, &child.entity_name, None, out);
         } else {
@@ -206,7 +218,35 @@ pub(crate) fn collect_child_payload_specs(
                 out,
             );
         }
+        // An invisible port hides its item and everything attached to that item,
+        // but the ports below it do not repeat the flag.
+        if port_flags_mark_invisible(&child.port_flags) {
+            for below in &mut out[first_below..] {
+                let flags = &mut below.child.port_flags;
+                if !port_flags_mark_invisible(flags) {
+                    *flags = format!("{flags} invisible").trim_start().to_string();
+                }
+            }
+        }
     }
+}
+
+/// The port of the docked entity `specs[index]` that holds its docking collar.
+/// `None` for an entity that is not on a docking port or has no collar.
+/// The items of an entity follow it in `specs` (depth-first order).
+fn docking_collar_port(
+    specs: &[ChildPayloadSpec],
+    index: usize,
+    is_collar: impl Fn(&Record) -> bool,
+) -> Option<String> {
+    let docked = &specs[index].child;
+    if !port_accepts_docking(&docked.port_flags) {
+        return None;
+    }
+    specs[index + 1..]
+        .iter()
+        .find(|spec| spec.parent_entity_name == docked.entity_name && is_collar(&spec.child.record))
+        .map(|spec| spec.parent_node_name.clone())
 }
 
 pub(crate) fn empty_child_mesh() -> crate::types::Mesh {
@@ -239,6 +279,8 @@ pub(crate) fn build_child_payload_cache_key(child: &crate::types::ResolvedNode) 
         record_id: child.record.id,
         geometry_path: child.geometry_path.clone(),
         material_path: child.material_path.clone(),
+        geometry_tag: child.geometry_tag.clone(),
+        takes_root_palette: child.root_palette.is_some(),
     }
 }
 
@@ -248,13 +290,13 @@ pub(crate) fn load_child_payload_asset(
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
 ) -> Option<LoadedChildPayload> {
     if mesh_opts.kind == ExportKind::Decomposed {
         if let Some(geometry_path) = child.geometry_path.as_deref() {
             if let Some(mesh_asset_path) = decomposed_mesh_asset_path(p4k, geometry_path) {
                 if existing_asset_paths
-                    .is_some_and(|paths| paths.contains(&mesh_asset_path.to_ascii_lowercase()))
+                    .is_some_and(|paths| paths.contains_key(&mesh_asset_path.to_ascii_lowercase()))
                 {
                     let material_path = child.material_path.as_deref().unwrap_or("");
                     let (nmc, materials) = load_nmc_and_material(p4k, geometry_path, material_path);
@@ -279,7 +321,10 @@ pub(crate) fn load_child_payload_asset(
                             materials,
                             textures: None,
                             nmc,
-                            palette: None,
+                            palette: child
+                                .root_palette
+                                .clone()
+                                .or_else(|| query_item_palette(db, &child.record, child.geometry_tag.as_deref())),
                             bones: Vec::new(),
                             geometry_path: geometry_path.to_string(),
                             material_path: material_path.to_string(),
@@ -323,14 +368,16 @@ pub(crate) fn load_child_payload_asset(
     })
 }
 
+/// The payloads of `specs`, each with the index of its spec: one without a mesh or
+/// nodes makes none.
 pub(crate) fn load_child_payloads(
     specs: Vec<ChildPayloadSpec>,
     db: &Database,
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
     final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
-) -> Vec<crate::types::EntityPayload> {
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
+) -> Vec<(usize, crate::types::EntityPayload)> {
     use rayon::prelude::*;
 
     // Pre-resolve physical screen canvases for each unique parent entity, keyed
@@ -485,13 +532,24 @@ pub(crate) fn load_child_payloads(
         })
         .collect();
 
+    let docking_collar_ports: Vec<Option<String>> = (0..specs.len())
+        .map(|index| {
+            docking_collar_port(&specs, index, |record| {
+                entity_record_attach_def_type(db, record).as_deref() == Some("DockingCollar")
+            })
+        })
+        .collect();
+
     specs
         .into_iter()
+        .zip(docking_collar_ports)
         .enumerate()
-        .filter_map(|(spec_index, spec)| {
+        .filter_map(|(spec_index, (spec, docking_collar_port))| {
             let child = &spec.child;
             let entity_category = entity_record_category(db, &child.record);
             let attach_def_type = entity_record_attach_def_type(db, &child.record);
+            let thruster_anim_driver =
+                query_string_path(db, &child.record, "Components[SCItemThrusterParams].thrusterAnimDriver");
             let mut ui_bindings = ui_bindings_by_parent
                 .get(&child.entity_name)
                 .cloned()
@@ -577,7 +635,7 @@ pub(crate) fn load_child_payloads(
                         }
                     }
                 }
-                Some(crate::types::EntityPayload {
+                Some((spec_index, crate::types::EntityPayload {
                     mesh: loaded.mesh.clone(),
                     materials: loaded.materials.clone(),
                     textures: loaded.textures.clone(),
@@ -590,6 +648,9 @@ pub(crate) fn load_child_payloads(
                     entity_name: child.entity_name.clone(),
                     entity_category,
                     attach_def_type,
+                    thruster_anim_driver,
+                    landing_gear_index: None,
+                    docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
                     parent_entity_name: spec.parent_entity_name.clone(),
                     no_rotation: spec.no_rotation,
@@ -599,9 +660,9 @@ pub(crate) fn load_child_payloads(
                     detach_direction: child.detach_direction,
                     port_flags: child.port_flags.clone(),
                     ui_bindings,
-                })
+                }))
             } else if child.nmc.is_some() {
-                Some(crate::types::EntityPayload {
+                Some((spec_index, crate::types::EntityPayload {
                     mesh: empty_child_mesh(),
                     materials: None,
                     textures: None,
@@ -614,6 +675,9 @@ pub(crate) fn load_child_payloads(
                     entity_name: child.entity_name.clone(),
                     entity_category,
                     attach_def_type,
+                    thruster_anim_driver,
+                    landing_gear_index: None,
+                    docking_collar_port,
                     parent_node_name: spec.parent_node_name.clone(),
                     parent_entity_name: spec.parent_entity_name.clone(),
                     no_rotation: spec.no_rotation,
@@ -623,7 +687,7 @@ pub(crate) fn load_child_payloads(
                     detach_direction: child.detach_direction,
                     port_flags: child.port_flags.clone(),
                     ui_bindings,
-                })
+                }))
             } else {
                 None
             }
@@ -638,7 +702,7 @@ fn entity_record_category(db: &Database, record: &starbreaker_datacore::types::R
         .filter(|category| !category.is_empty())
 }
 
-fn entity_record_attach_def_type(
+pub(crate) fn entity_record_attach_def_type(
     db: &Database,
     record: &starbreaker_datacore::types::Record,
 ) -> Option<String> {

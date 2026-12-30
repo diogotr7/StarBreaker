@@ -37,29 +37,49 @@ pub struct TintPalette {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaintOverrideInfo {
     pub paint_item_name: String,
+    /// Tag and index of the entry in `SubGeometry`, or in `materialVariants` when
+    /// the ship authors the paint there.
     pub subgeometry_tag: String,
     pub subgeometry_index: usize,
     pub material_path: Option<String>,
 }
 
-/// One available paint variant for a ship entity.
-/// Populated by enumerating SubGeometry entries on the entity at export time.
+/// One available paint variant for a ship entity (`pipeline::ship_paints`).
 #[derive(Debug, Clone)]
 pub struct PaintVariant {
-    /// SubGeometry @Tag that selects this variant (e.g., "Paint_Aurora_Mk2_Pink_Green_Purple").
+    /// Tag of the paint's entry on the ship, in `SubGeometry` or `materialVariants`
+    /// (e.g., "Paint_Aurora_Mk2_Pink_Green_Purple").
     pub subgeometry_tag: String,
-    /// Palette ID used in paints.json, derived from the SubGeometry tag
+    /// Palette ID used in paints.json, derived from the tag
     /// (e.g., "palette/aurora_mk2_pink_green_purple").
     pub palette_id: Option<String>,
-    /// Resolved tint palette carried by the SubGeometry entry itself.
+    /// The palette of the hull: the entry's, else the ship's own.
     pub palette: Option<TintPalette>,
     /// Localized display name (e.g., "Shimmerscale").
     pub display_name: Option<String>,
     /// P4K-relative material file path for this variant
     /// (e.g., "Data/Objects/Ships/RSI/aurora_mk2/rsi_aurora_mk2_i.mtl").
     pub material_path: Option<String>,
-    /// Loaded material data for this variant.
+    /// Loaded material data for this variant. `None` when the hull keeps the material
+    /// file of the exported scene.
     pub materials: Option<MtlFile>,
+    /// The attached parts that look different from the exported scene.
+    pub parts: Vec<PartPaint>,
+    /// The exported scene wears this paint.
+    pub is_equipped: bool,
+}
+
+/// An attached part in one [`PaintVariant`].
+#[derive(Debug, Clone)]
+pub struct PartPaint {
+    /// Index of the part in the scene's children.
+    pub child: usize,
+    /// Authored material path; empty when the part's geometry names the file.
+    pub material_path: String,
+    /// `None` when the part keeps the material file of the exported scene.
+    pub materials: Option<MtlFile>,
+    /// `None` when the part has no palette: it draws with the default of its material.
+    pub palette: Option<TintPalette>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +114,20 @@ pub struct MaterialSetAuthoredData {
     pub child_blocks: Vec<AuthoredBlock>,
 }
 
+impl MaterialSetAuthoredData {
+    /// The authored `DefaultPalette` path, if the file names one.
+    pub(crate) fn default_palette_path(&self) -> Option<&str> {
+        let attribute = self.attributes.iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("DefaultPalette"))?;
+        Some(attribute.value.trim()).filter(|path| !default_palette_name(path).is_empty())
+    }
+}
+
+/// Lower-case record name of a `DefaultPalette` path, child and swizzle suffixes included.
+pub(crate) fn default_palette_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).trim().to_lowercase()
+}
+
 #[derive(Debug, Clone)]
 pub struct MtlFile {
     pub materials: Vec<SubMaterial>,
@@ -102,6 +136,9 @@ pub struct MtlFile {
     pub source_path: Option<String>,
     /// Resolved paint override selector metadata when this material set came from a SubGeometry match.
     pub paint_override: Option<PaintOverrideInfo>,
+    /// Set when this is the set of a mesh merged from several parts: `source_path` then names the file of
+    /// the first part only (`crate::material_slots`).
+    pub merged: Option<std::sync::Arc<crate::material_slots::MergedParts>>,
     /// Raw authored material-set metadata from the root `<Material>` node when this file contains submaterials.
     pub material_set: MaterialSetAuthoredData,
 }
@@ -151,6 +188,10 @@ pub struct SubMaterial {
     pub authored_child_blocks: Vec<AuthoredBlock>,
     /// What the add-on edits after import (not in the `.mtl` file).
     pub editable: EditableInputs,
+    /// The `TexSlot1` alpha of a decal, read from the archive for the decal
+    /// host split (not in the `.mtl` file; WOR-3323). `None`: not read, so the
+    /// decal counts as painted everywhere.
+    pub decal_alpha: Option<std::sync::Arc<crate::pipeline::DecalAlpha>>,
 }
 
 /// The inputs of a submaterial that the add-on edits after import: the
@@ -223,16 +264,19 @@ pub struct MatLayer {
     pub snapshot: Option<MatLayerSnapshot>,
     /// Resolved authored metadata from the selected layer-file submaterial.
     pub resolved_material: Option<ResolvedLayerMaterial>,
+    /// The archive has no file at `path`. False for a file that is there and
+    /// does not read, and before the layer files are loaded.
+    pub file_missing: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextureSlotBinding {
     pub slot: String,
     pub path: String,
     pub is_virtual: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PublicParam {
     pub name: String,
     pub value: String,
@@ -593,6 +637,16 @@ impl SubMaterial {
         self.is_decal() || crate::shader_graph::pass_opacity::pass_blends(self)
     }
 
+    /// Whether the surface surely fills each pixel it covers: it does not
+    /// blend and cannot cut pixels out (no alpha test, in a shader family
+    /// that cuts by nothing else;
+    /// [`crate::shader_graph::pass_opacity::cuts_only_by_alpha_test`]).
+    pub fn covers_every_pixel(&self) -> bool {
+        !self.draws_blended()
+            && self.alpha_test <= 0.0
+            && crate::shader_graph::pass_opacity::cuts_only_by_alpha_test(self)
+    }
+
     /// Whether this material uses a glass shader family.
     pub fn is_glass(&self) -> bool {
         self.shader_family() == ShaderFamily::GlassPbr
@@ -851,6 +905,7 @@ pub fn parse_mtl(data: &[u8]) -> Result<MtlFile, Error> {
     Ok(MtlFile {
         materials,
         source_path: None,
+        merged: None,
         paint_override: None,
         material_set,
     })
@@ -1048,6 +1103,7 @@ fn parse_sub_material(
                             authored_child_blocks,
                             snapshot: None,
                             resolved_material: None,
+                            file_missing: false,
                         });
                     }
                     // First layer with PaletteTint > 0 determines the palette channel
@@ -1065,6 +1121,7 @@ fn parse_sub_material(
 
     SubMaterial {
         editable: Default::default(),
+        decal_alpha: None,
         name,
         shader,
         diffuse,
@@ -1332,6 +1389,7 @@ mod tests {
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: String::new(),
             shader: shader.to_string(),
             diffuse: [1.0, 1.0, 1.0],
@@ -1449,6 +1507,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -1467,6 +1526,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -1485,6 +1545,7 @@ mod tests {
         let materials = MtlFile {
             materials: vec![first, second],
             source_path: None,
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         };
@@ -1646,6 +1707,7 @@ mod tests {
     fn submaterial_metallic_uses_authored_data_not_name() {
         let material = SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: "chrome".to_string(),
             shader: String::new(),
             diffuse: [1.0, 1.0, 1.0],

@@ -528,7 +528,8 @@ impl<'a> Pass<'a> {
     /// for the small integers of an index or a count, proven by `Ranges`
     /// before this method is reached. An unsigned integer is
     /// the float of its signed value too. No float form: an unsigned compare
-    /// and the bit operations, except a mask of low bits.
+    /// and the bit operations, except a mask of low bits and a signed right
+    /// shift by a constant.
     fn integer_op(&mut self, op: ScalarOp, a: &[TRef]) -> Result<TRef, Error> {
         use OpKind as K;
         use ScalarOp as S;
@@ -571,6 +572,16 @@ impl<'a> Pass<'a> {
                 let scaled = t.math(K::Mul, &[x, TRef::float(1.0 / m)]);
                 let quotient = t.math(K::Floor, &[scaled]);
                 t.math(K::Madd, &[quotient, TRef::float(-m), x])
+            }
+            // `x >> k` with the sign kept is `floor(x / 2^k)`, exact as above.
+            S::Sar => {
+                let TRef::F(bits) = a[1] else { return unsupported("Sar by a value that is not a constant has no node") };
+                let by = f32::from_bits(bits);
+                if !(0.0..32.0).contains(&by) {
+                    return unsupported(format!("Sar by {by} has no node"));
+                }
+                let scaled = t.math(K::Mul, &[a[0], TRef::float((-by).exp2())]);
+                t.math(K::Floor, &[scaled])
             }
             // Towards zero: `sign(x) * floor(|x|)`.
             S::F2S => {

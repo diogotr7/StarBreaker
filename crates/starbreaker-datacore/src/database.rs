@@ -1,3 +1,5 @@
+//! Parse DataCore tables and build the indexes used to query a database.
+
 use std::collections::HashSet;
 
 use rustc_hash::FxHashMap;
@@ -9,11 +11,16 @@ use starbreaker_common::ParseError as CommonParseError;
 
 use crate::enums::{ConversionType, DataType};
 use crate::error::ParseError;
+use crate::load_index::{StructNames, flatten_properties, weak_pointer_reachability};
 use crate::reader::SpanReader;
 use crate::types::{
     CigGuid, DataMapping, EnumDefinition, Pointer, PropertyDefinition, Record, RecordV6, Reference,
     StringId, StringId2, StructDefinition,
 };
+
+const MAX_STRUCT_DEFINITIONS: usize = u16::MAX as usize + 1;
+// Bound index memory independently of the decoded byte budget.
+const MAX_RECORD_DEFINITIONS: usize = 2_000_000;
 
 /// Raw DCB file header (120 bytes).
 #[derive(Clone, Copy, FromBytes, KnownLayout, Immutable)]
@@ -151,23 +158,18 @@ impl std::fmt::Debug for Database<'_> {
     }
 }
 
+fn count(value: i32) -> Result<usize, ParseError> {
+    usize::try_from(value)
+        .map_err(|_| CommonParseError::InvalidLayout("negative DataCore section count".into()).into())
+}
+
 /// Helper: reinterpret a byte range as a typed slice via zerocopy (alignment-1 types only).
 fn slice_from_bytes<T: zerocopy::FromBytes + zerocopy::Immutable + zerocopy::KnownLayout>(
     data: &[u8],
     offset: usize,
     count: usize,
 ) -> Result<(&[T], usize), ParseError> {
-    let byte_len = count * size_of::<T>();
-    let end = offset + byte_len;
-    if end > data.len() {
-        return Err(CommonParseError::Truncated {
-            offset,
-            need: end - offset,
-            have: data.len() - offset,
-        }
-        .into());
-    }
-    let slice = &data[offset..end];
+    let (slice, end) = raw_range(data, offset, count, size_of::<T>())?;
     match Ref::<_, [T]>::from_bytes(slice) {
         Ok(r) => Ok((Ref::into_ref(r), end)),
         Err(_) => {
@@ -183,8 +185,10 @@ fn raw_range(
     count: usize,
     elem_size: usize,
 ) -> Result<(&[u8], usize), ParseError> {
-    let byte_len = count * elem_size;
-    let end = offset + byte_len;
+    let end = count
+        .checked_mul(elem_size)
+        .and_then(|len| offset.checked_add(len))
+        .ok_or_else(|| CommonParseError::InvalidLayout("DataCore section size overflow".into()))?;
     if end > data.len() {
         return Err(CommonParseError::Truncated {
             offset,
@@ -219,32 +223,39 @@ impl<'a> Database<'a> {
             return Err(ParseError::UnsupportedVersion(version));
         }
 
-        let struct_definition_count = h.struct_definition_count as usize;
-        let property_definition_count = h.property_definition_count as usize;
-        let enum_definition_count = h.enum_definition_count as usize;
-        let data_mapping_count = h.data_mapping_count as usize;
-        let record_definition_count = h.record_definition_count as usize;
-        let boolean_value_count = h.boolean_value_count as usize;
-        let int8_value_count = h.int8_value_count as usize;
-        let int16_value_count = h.int16_value_count as usize;
-        let int32_value_count = h.int32_value_count as usize;
-        let int64_value_count = h.int64_value_count as usize;
-        let uint8_value_count = h.uint8_value_count as usize;
-        let uint16_value_count = h.uint16_value_count as usize;
-        let uint32_value_count = h.uint32_value_count as usize;
-        let uint64_value_count = h.uint64_value_count as usize;
-        let single_value_count = h.single_value_count as usize;
-        let double_value_count = h.double_value_count as usize;
-        let guid_value_count = h.guid_value_count as usize;
-        let string_id_value_count = h.string_id_value_count as usize;
-        let locale_value_count = h.locale_value_count as usize;
-        let enum_value_count = h.enum_value_count as usize;
-        let strong_value_count = h.strong_value_count as usize;
-        let weak_value_count = h.weak_value_count as usize;
-        let reference_value_count = h.reference_value_count as usize;
-        let enum_option_count = h.enum_option_count as usize;
+        let struct_definition_count = count(h.struct_definition_count)?;
+        let property_definition_count = count(h.property_definition_count)?;
+        let enum_definition_count = count(h.enum_definition_count)?;
+        let data_mapping_count = count(h.data_mapping_count)?;
+        let record_definition_count = count(h.record_definition_count)?;
+        let boolean_value_count = count(h.boolean_value_count)?;
+        let int8_value_count = count(h.int8_value_count)?;
+        let int16_value_count = count(h.int16_value_count)?;
+        let int32_value_count = count(h.int32_value_count)?;
+        let int64_value_count = count(h.int64_value_count)?;
+        let uint8_value_count = count(h.uint8_value_count)?;
+        let uint16_value_count = count(h.uint16_value_count)?;
+        let uint32_value_count = count(h.uint32_value_count)?;
+        let uint64_value_count = count(h.uint64_value_count)?;
+        let single_value_count = count(h.single_value_count)?;
+        let double_value_count = count(h.double_value_count)?;
+        let guid_value_count = count(h.guid_value_count)?;
+        let string_id_value_count = count(h.string_id_value_count)?;
+        let locale_value_count = count(h.locale_value_count)?;
+        let enum_value_count = count(h.enum_value_count)?;
+        let strong_value_count = count(h.strong_value_count)?;
+        let weak_value_count = count(h.weak_value_count)?;
+        let reference_value_count = count(h.reference_value_count)?;
+        let enum_option_count = count(h.enum_option_count)?;
         let text_length = h.text_length as usize;
         let text_length2 = h.text_length2 as usize;
+
+        if struct_definition_count > MAX_STRUCT_DEFINITIONS {
+            return Err(ParseError::ResourceLimit("struct definitions"));
+        }
+        if record_definition_count > MAX_RECORD_DEFINITIONS {
+            return Err(ParseError::ResourceLimit("record definitions"));
+        }
 
         // 4. Parse definition sections (all packed/alignment-1)
         let offset = HEADER_SIZE;
@@ -300,27 +311,8 @@ impl<'a> Database<'a> {
             slice_from_bytes::<StringId2>(data, offset, enum_option_count)?;
 
         // 6. String tables
-        let st1_end = offset + text_length;
-        if st1_end > data.len() {
-            return Err(CommonParseError::Truncated {
-                offset,
-                need: text_length,
-                have: data.len() - offset,
-            }
-            .into());
-        }
-        let string_table1 = &data[offset..st1_end];
-
-        let st2_end = st1_end + text_length2;
-        if st2_end > data.len() {
-            return Err(CommonParseError::Truncated {
-                offset: st1_end,
-                need: text_length2,
-                have: data.len() - st1_end,
-            }
-            .into());
-        }
-        let string_table2 = &data[st1_end..st2_end];
+        let (string_table1, offset) = raw_range(data, offset, text_length, 1)?;
+        let (string_table2, st2_end) = raw_range(data, offset, text_length2, 1)?;
 
         // 7. Instance data is everything remaining
         let instance_data = &data[st2_end..];
@@ -330,8 +322,17 @@ impl<'a> Database<'a> {
         let mut running_offset = 0usize;
         for mapping in data_mappings {
             let si = mapping.struct_index as usize;
+            let definition = struct_defs.get(si).ok_or_else(|| {
+                CommonParseError::InvalidLayout("invalid DataCore mapping struct index".into())
+            })?;
             instance_offsets[si] = running_offset;
-            running_offset += mapping.struct_count as usize * struct_defs[si].struct_size as usize;
+            let (_, end) = raw_range(
+                instance_data,
+                running_offset,
+                mapping.struct_count as usize,
+                definition.struct_size as usize,
+            )?;
+            running_offset = end;
         }
 
         // 9. Build record lookup map
@@ -345,7 +346,10 @@ impl<'a> Database<'a> {
             let n = struct_defs.len();
             let mut counts = vec![0usize; n];
             for record in records.iter() {
-                counts[record.struct_index as usize] += 1;
+                let count = counts.get_mut(record.struct_index as usize).ok_or_else(|| {
+                    CommonParseError::InvalidLayout("invalid DataCore record struct index".into())
+                })?;
+                *count += 1;
             }
             let mut buckets: Vec<Vec<usize>> =
                 counts.iter().map(|&c| Vec::with_capacity(c)).collect();
@@ -362,52 +366,16 @@ impl<'a> Database<'a> {
         let struct_name_map = {
             let mut map =
                 FxHashMap::with_capacity_and_hasher(struct_defs.len(), Default::default());
+            let mut names = StructNames::new(string_table2);
             for (i, sd) in struct_defs.iter().enumerate() {
-                let name = resolve_string_from_table(string_table2, sd.name_offset.0);
+                let name = names.read(sd.name_offset.0)?;
                 map.insert(name, i as i32);
             }
             map
         };
 
         // 11. Build cached flattened property indices per struct type
-        let cached_properties = {
-            let mut cache = Vec::with_capacity(struct_defs.len());
-            for si in 0..struct_defs.len() {
-                let this = &struct_defs[si];
-                if this.attribute_count == 0 && this.parent_type_index == -1 {
-                    cache.push(Box::new([]) as Box<[u16]>);
-                    continue;
-                }
-
-                // Walk parent chain to get total count
-                let mut total_count: usize = this.attribute_count as usize;
-                let mut walk = *this;
-                while walk.parent_type_index != -1 {
-                    walk = struct_defs[walk.parent_type_index as usize];
-                    total_count += walk.attribute_count as usize;
-                }
-
-                // Fill parent-first
-                let mut indices = vec![0u16; total_count];
-                let mut pos = total_count;
-                let mut current = *this;
-                loop {
-                    let count = current.attribute_count as usize;
-                    pos -= count;
-                    let first = current.first_attribute_index as usize;
-                    for i in 0..count {
-                        indices[pos + i] = (first + i) as u16;
-                    }
-                    if current.parent_type_index == -1 {
-                        break;
-                    }
-                    current = struct_defs[current.parent_type_index as usize];
-                }
-
-                cache.push(indices.into_boxed_slice());
-            }
-            cache
-        };
+        let cached_properties = flatten_properties(struct_defs, property_defs.len())?;
 
         // 11. Pre-compute cumulative byte offsets per property position
         let cached_offsets = {
@@ -423,13 +391,21 @@ impl<'a> Database<'a> {
                         DataType::try_from(prop.data_type),
                         ConversionType::try_from(prop.conversion_type),
                     ) {
-                        if ct != ConversionType::Attribute {
-                            running += 8; // array header: count + first_index
+                        let size = if ct != ConversionType::Attribute {
+                            8 // array header: count + first_index
                         } else if dt == DataType::Class {
-                            running += struct_defs[prop.struct_index as usize].struct_size as usize;
+                            let target = struct_defs
+                                .get(prop.struct_index as usize)
+                                .ok_or_else(|| CommonParseError::InvalidLayout(
+                                    "invalid DataCore Class struct index".into(),
+                                ))?;
+                            target.struct_size as usize
                         } else {
-                            running += dt.inline_size();
-                        }
+                            dt.inline_size()
+                        };
+                        running = running.checked_add(size).ok_or_else(|| {
+                            CommonParseError::InvalidLayout("DataCore property offset overflow".into())
+                        })?;
                     }
                 }
                 offsets_cache.push(offsets.into_boxed_slice());
@@ -438,55 +414,8 @@ impl<'a> Database<'a> {
         };
 
         // 12. Precompute which struct types transitively contain WeakPointer properties
-        let has_weak_pointers = {
-            let n = struct_defs.len();
-            // First pass: mark structs that directly have a WeakPointer property
-            let mut direct_weak = vec![false; n];
-            // Also track which struct indices are referenced by Class/StrongPointer properties
-            let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-
-            for si in 0..n {
-                for &pi in cached_properties[si].iter() {
-                    let prop = &property_defs[pi as usize];
-                    if let Ok(dt) = DataType::try_from(prop.data_type) {
-                        match dt {
-                            DataType::WeakPointer => {
-                                direct_weak[si] = true;
-                            }
-                            DataType::Class | DataType::StrongPointer => {
-                                edges[si].push(prop.struct_index as usize);
-                            }
-                            // References can point to any struct, can't statically resolve
-                            DataType::Reference => {
-                                direct_weak[si] = true; // conservative: assume references might reach weak ptrs
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-
-            // Propagate: if any reachable struct has weak pointers, mark this one too
-            // Simple iterative fixpoint
-            let mut result = direct_weak.clone();
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for si in 0..n {
-                    if result[si] {
-                        continue;
-                    }
-                    for &target in &edges[si] {
-                        if result[target] {
-                            result[si] = true;
-                            changed = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            result
-        };
+        let has_weak_pointers =
+            weak_pointer_reachability(&cached_properties, property_defs)?;
 
         // 12. Compute main records: last record per unique file_name_offset
         let mut last_by_file: FxHashMap<i32, CigGuid> = FxHashMap::default();
@@ -1029,5 +958,23 @@ mod string_table_tests {
         // Valid offsets still scan to the next null.
         assert_eq!(resolve_string_from_table(table, 1), "hello");
         assert_eq!(resolve_string_from_table(table, 7), "world");
+    }
+}
+
+#[cfg(test)]
+mod load_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_value_count_returns_parse_error() {
+        let mut header = [0; HEADER_SIZE];
+        let version = std::mem::offset_of!(RawDCBHeader, version);
+        header[version..version + 4].copy_from_slice(&8u32.to_le_bytes());
+        let count = std::mem::offset_of!(RawDCBHeader, int64_value_count);
+        header[count..count + 4].copy_from_slice(&(-1i32).to_le_bytes());
+        assert!(matches!(
+            Database::from_bytes(&header),
+            Err(ParseError::Common(CommonParseError::InvalidLayout(_)))
+        ));
     }
 }

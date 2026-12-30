@@ -317,6 +317,51 @@ mod tests {
     }
 
     #[test]
+    fn split_cube_keeps_colour_and_alpha_mips_in_order() {
+        // Synthetic 8x8 cube. Every mip stores all six faces.
+        let faces = 6;
+        let header = dx10_header(8, 8, 3);
+        let mut colour_dx10 = dx10(83); // BC5
+        colour_dx10.misc_flag = 0x4; // TEXTURECUBE
+        let mut alpha_dx10 = dx10(80); // BC4
+        alpha_dx10.misc_flag = colour_dx10.misc_flag;
+
+        let colour_mips = vec![
+            vec![0x11; 64 * faces],
+            vec![0x22; 16 * faces],
+            vec![0x33; 16 * faces],
+        ];
+        let alpha_mips = vec![
+            vec![0x44; 32 * faces],
+            vec![0x55; 8 * faces],
+            vec![0x66; 8 * faces],
+        ];
+        let base = dds_with_magic(header, colour_dx10, &colour_mips[2]);
+        let siblings = FakeSiblings {
+            files: HashMap::from([
+                (".2", colour_mips[0].clone()),
+                (".1", colour_mips[1].clone()),
+                (".2a", alpha_mips[0].clone()),
+                (".1a", alpha_mips[1].clone()),
+                (".a", dds_without_magic(header, alpha_dx10, &alpha_mips[2])),
+            ]),
+        };
+
+        let dds = DdsFile::from_split(&base, &siblings).expect("split cube should parse");
+
+        assert_eq!(dds.mip_data, colour_mips);
+        assert_eq!(dds.alpha_mip_data, alpha_mips);
+        assert_eq!(
+            dds.alpha_mip_layouts,
+            vec![
+                AlphaMipLayout::NumberedSibling,
+                AlphaMipLayout::NumberedSibling,
+                AlphaMipLayout::HeaderedTail,
+            ]
+        );
+    }
+
+    #[test]
     fn split_alpha_tail_dds_is_split_into_remaining_mips() {
         let color_header = dx10_header(8, 8, 4);
         let alpha_header = dx10_header(8, 8, 4);

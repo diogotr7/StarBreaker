@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use starbreaker_common::export_path;
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 
@@ -63,7 +64,8 @@ impl ExportRootLock {
     /// process (or another handle in this process) holds it.
     pub fn acquire(root: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(root)?;
-        let file = OpenOptions::new().create(true).truncate(false).write(true).open(root.join(LOCK_FILE))?;
+        let path = export_path::file(root, LOCK_FILE, false)?;
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         file.lock()?;
         Ok(Self { _file: file })
     }
@@ -189,12 +191,12 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
     });
     let mut report = WriteReport::default();
     for file in order {
-        let path = root.join(&file.relative_path);
+        let path = export_path::file(root, &file.relative_path, false)?;
         if path.try_exists()? && kept_file_is_current(&path, file)? {
             report.kept.push(file.relative_path.clone());
             continue;
         }
-        write_atomic(&path, &file.bytes)?;
+        write_atomic(root, &file.relative_path, &file.bytes)?;
         report.written.push(file.relative_path.clone());
     }
     Ok(report)
@@ -207,15 +209,17 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
 /// folder made the materials of each later package missing data (WOR-2100).
 /// A shader graph file is current if it is of this exporter's contract: its
 /// name holds the translator version, not the contract version (WOR-2117).
-/// A mesh is current if it has the same bytes ([`mesh_is_current`]). Other files are always current (true): their
+/// A mesh is current if it has the same bytes ([`has_same_bytes`]), and so is
+/// the materials file of an item: its name is a hash of them, so other bytes
+/// are a damaged file. Other files are always current (true): their
 /// content does not name files of the exporter's version. JSON, not bytes:
 /// the key order of a sidecar is not the same in each export.
 fn kept_file_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
     if file.kind == ExportedFileKind::ShaderGraph {
         return Ok(super::outfit_change::graph_is_current(path));
     }
-    if file.kind == ExportedFileKind::MeshAsset {
-        return mesh_is_current(path, file);
+    if matches!(file.kind, ExportedFileKind::MeshAsset | ExportedFileKind::ItemMaterials) {
+        return has_same_bytes(path, file);
     }
     if file.kind != ExportedFileKind::MaterialSidecar {
         return Ok(true);
@@ -225,12 +229,12 @@ fn kept_file_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<boo
     Ok(old.as_ref() == Some(&new))
 }
 
-/// True when the mesh at `path` has the same bytes as `file`. A mesh of an
+/// True when the file at `path` has the same bytes as `file`. A mesh of an
 /// older exporter lacked an attribute a later graph reads (WOR-2277) or had
 /// other geometry (the duplicate left hand WOR-2305 drops, WOR-2368); each
 /// such change differs in the bytes, and the `.blend` writer is deterministic,
 /// so the same exporter keeps the mesh it wrote.
-fn mesh_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
+fn has_same_bytes(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
     Ok(fs::read(path)? == file.bytes)
 }
 
@@ -266,13 +270,14 @@ fn add_new_palettes(root: &Path, scene: &str, files: &[ExportedFile]) -> Result<
         return Ok(None);
     }
     let bytes = serde_json::to_vec_pretty(&manifest).expect("serialize palettes.json");
-    write_atomic(&path, &bytes).map_err(|e| BuildError::new("io", format!("{}: {e}", path.display())))?;
+    write_atomic(root, &relative, &bytes).map_err(|e| BuildError::new("io", format!("{}: {e}", path.display())))?;
     Ok(Some(relative))
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Write the file `relative` of the export root `root` to a temporary name in its folder, then rename it.
+pub(crate) fn write_atomic(root: &Path, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let path = export_path::file(root, relative, true)?;
     let parent = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = parent.join(format!(
         ".{name}.{}.{}.tmp",
@@ -284,7 +289,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         out.write_all(bytes)?;
         out.sync_all()?;
         drop(out);
-        fs::rename(&temp, path)
+        fs::rename(&temp, &path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
@@ -426,8 +431,9 @@ fn conflict(what: &str, diff: &[&str]) -> BuildError {
 /// (else it is exported again, [`package_is_incomplete`]), unless `swap` (the
 /// request names an outfit): then `export` runs without the lock (other
 /// swaps of the root export meanwhile), the lock is taken again, the record
-/// is checked again and only the missing reusable assets are written
-/// (`Data/` meshes, materials, textures; never the package's own manifests). One with another record is a
+/// is checked again and only the missing reusable assets (`Data/` meshes,
+/// materials, textures), the materials files of the items and the new rows of
+/// `palettes.json` are written; never the package's other manifests. One with another record is a
 /// `package_conflict`, and so is a character folder that another character
 /// made or that has no record. Else `export` runs, `record` is stored in its
 /// `scene.json` and in the character folder, and the files that are missing
@@ -482,8 +488,8 @@ pub fn build_package(
             drop(lock);
             let export = checked_export(export(true)?)?;
             outcome.outfit = Some(scene_outfit(&export, scene)?);
-            let palettes = add_new_palettes(root, scene, &export.files)?;
-            let assets: Vec<ExportedFile> = export.files.into_iter().filter(|f| f.kind.is_reusable_asset()).collect();
+            let (assets, manifests): (Vec<_>, Vec<_>) =
+                export.files.into_iter().partition(|f| f.kind.is_reusable_asset() || f.kind == ExportedFileKind::ItemMaterials);
             let _lock = ExportRootLock::acquire(root).map_err(io)?;
             let now = existing_record(&root.join(scene))?
                 .ok_or_else(|| BuildError::new("package_conflict", format!("{scene} was removed during the export")))?;
@@ -492,7 +498,8 @@ pub fn build_package(
                 return Err(conflict(scene, &diff));
             }
             outcome.files = write_missing(root, &assets).map_err(io)?;
-            outcome.files.written.extend(palettes);
+            // Under the lock: two swaps at the same time both keep their rows.
+            outcome.files.written.extend(add_new_palettes(root, scene, &manifests)?);
         }
         return Ok(outcome);
     }
@@ -558,7 +565,7 @@ pub fn build_package(
         let mut manifests: Vec<&ExportedFile> = std::iter::once(&character_record).chain(&manifests).collect();
         manifests.sort_by_key(|f| f.relative_path.ends_with("/scene.json"));
         for file in manifests {
-            write_atomic(&root.join(&file.relative_path), &file.bytes).map_err(io)?;
+            write_atomic(root, &file.relative_path, &file.bytes).map_err(io)?;
             files.written.push(file.relative_path.clone());
         }
         files
@@ -641,7 +648,9 @@ pub struct CharacterRequest<'a> {
     /// Answer only from the game data loaded and the files on disk: when the
     /// request needs an export (a new package, or an outfit change whose
     /// assets are not all on disk), fail with `needs_export` and write no
-    /// package file. `character serve` sets it (WOR-2002).
+    /// package file. An outfit change that it answers writes the files of a
+    /// swap that are not in `Data/`: the materials files of the items, and new
+    /// rows of `palettes.json`. `character serve` sets it (WOR-2002).
     pub fast_only: bool,
 }
 
@@ -727,7 +736,7 @@ pub fn build_character(
         if outfit_change {
             let fast = super::outfit_change::fast_export(root, &paths.scene, &needed, |existing| {
                 super::package::export_character_outfit(
-                    p4k, db, request.chf_bytes, request.package, &opts, &loadout, &request.choices, existing,
+                    p4k, db, request.chf_bytes, request.package, &opts, &loadout, &request.choices, root, existing,
                 )
                 .map_err(failed)
             })?;

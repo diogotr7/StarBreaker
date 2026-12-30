@@ -27,11 +27,13 @@ thread_local! {
 use self::textures::*;
 pub(crate) use self::textures::cached_load;
 pub(crate) use self::textures::{
-    PngCache, RoughnessCache, encode_png_rgba, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding,
+    PngCache, RoughnessCache, encode_png_rgba, is_normal_map, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding, has_png_color_encoding,
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
     png_cache_key, take_cached_load_keyed,
 };
+mod container_frame;
 mod interiors;
+mod omitted_parts;
 pub(crate) use self::interiors::*;
 pub use crate::socpak::SocpakHierarchyNode;
 pub(crate) mod nmc_bridge;
@@ -41,10 +43,19 @@ mod rtt_stage;
 pub(crate) use self::child_payload::*;
 mod holo_volume;
 mod loadout;
+mod root_paint;
+mod ship_paints;
+pub use self::ship_paints::{paint_display_names, ship_paint_report};
+mod port_nodes;
+mod deploy_pose;
+mod hull_parts;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;
 pub(crate) mod entity_export;
+mod decal_lod_uvs;
+pub use self::decal_lod_uvs::{DecalPart, take_lod1_decal_uvs};
+pub(crate) mod bone_placement;
 mod geometry_variant;
 pub(crate) use self::entity_export::*;
 mod weapon_assembly;
@@ -57,7 +68,10 @@ mod interior_animation;
 pub(crate) mod interior_entities;
 pub(crate) use self::interior_animation::*;
 pub(crate) mod engine_glow;
+mod entity_index;
+pub use self::entity_index::{add_built_in_loadout_repairs, archive_entity_index, find_archive_mesh};
 mod vehicle_xml;
+pub use self::vehicle_xml::resolve_archive_loadout;
 mod vehicle;
 pub use self::vehicle::*;
 mod vehicle_lights;
@@ -70,10 +84,10 @@ pub(crate) mod animation_sources;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
 mod glb_assembly;
-pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
 pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
+pub(crate) use blend_assembly::decal_paint::DecalAlpha;
 pub use self::blend_assembly::write_decomposed_export_blend;
 
 pub fn inspect_socpak_hierarchy(
@@ -96,7 +110,7 @@ pub(crate) struct PreloadedTextureKey {
 }
 
 /// How materials are represented in the export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MaterialMode {
     /// No material data. Plain white surfaces.
     None,
@@ -113,7 +127,7 @@ pub enum MaterialMode {
 }
 
 /// Top-level export kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExportKind {
     /// Bundled scene export using a single-file artifact such as GLB.
     Bundled,
@@ -122,7 +136,7 @@ pub enum ExportKind {
 }
 
 /// Output format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExportFormat {
     /// Standard render export (GLB with materials).
     Glb,
@@ -133,7 +147,7 @@ pub enum ExportFormat {
 }
 
 /// Storage container for decomposed source textures. Bundled exports remain PNG.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TextureContainer {
     #[default]
     Png,
@@ -143,8 +157,10 @@ impl TextureContainer {
     fn is_png(&self) -> bool { *self == Self::Png }
 }
 
-/// Options for controlling the export pipeline.
-#[derive(Debug, Clone, serde::Serialize)]
+/// Options for controlling the export pipeline. An export stamp holds them, and `export_stamp::request_of` reads
+/// them back: a field that an older stamp does not have takes its default, an unknown one is an error.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ExportOptions {
     /// Top-level export kind.
     pub kind: ExportKind,
@@ -154,13 +170,14 @@ pub struct ExportOptions {
     pub material_mode: MaterialMode,
     /// Include attached items (weapons, thrusters, landing gear, seats, etc.)
     pub include_attachments: bool,
-    /// Include interior rooms from socpak object containers.
+    /// Include interior rooms from socpak object containers. Exterior containers
+    /// (hull glows and lamps, see `socpak::exterior`) are included either way.
     pub include_interior: bool,
     /// Include lights from interior object containers (KHR_lights_punctual).
     pub include_lights: bool,
     /// Include NoDraw submeshes and sidecar entries in decomposed exports.
     pub include_nodraw: bool,
-    /// Include shield helper meshes and shield attachments.
+    /// Include shield generators and shield controllers (by item type).
     pub include_shields: bool,
     /// LOD level (0 = highest detail, 1+ = lower).
     pub lod_level: u32,
@@ -201,10 +218,14 @@ pub struct ExportOptions {
     pub socpak_path_filter: Option<HashSet<String>>,
     pub geometry_tag: Option<String>,
     /// When set, large binary payloads (textures, UI renders, EXRs) are written
-    /// straight to `<root>/<relative path>` as they are produced instead of
-    /// accumulating in memory until the final write loop. The write loop skips
-    /// paths listed in `DecomposedExport::streamed_paths`.
+    /// to `<root>/<relative path>` as they are produced to bound memory use.
+    /// Use a private staging root if publishing an export over existing files.
+    /// Consume the staged bytes for paths in `DecomposedExport::streamed_paths`.
     pub stream_output_root: Option<std::path::PathBuf>,
+    /// Live export root when payloads stream into a private staging directory.
+    /// Shader reuse and export provenance use this path when set.
+    #[serde(skip)]
+    pub decomposed_output_root: Option<std::path::PathBuf>,
     /// Decomposed exports: translate the compiled shader of each material to
     /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
     pub shader_graphs: bool,
@@ -241,6 +262,7 @@ impl Default for ExportOptions {
             socpak_path_filter: None,
             geometry_tag: None,
             stream_output_root: None,
+            decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
         }
@@ -291,6 +313,10 @@ pub enum ExportedFileKind {
     /// Its name is a hash of what it holds, so it is shared like a mesh or a
     /// texture. The graph index (`index.json`) is a manifest.
     ShaderGraph,
+    /// The finished materials of one part of a character's outfit
+    /// (`Packages/<name>/item_<mesh>_<hash>.blend`). Its name is a hash of its
+    /// bytes. It is of its package, so it is no shared asset.
+    ItemMaterials,
 }
 
 impl ExportedFileKind {
@@ -321,6 +347,19 @@ pub struct ExportedFile {
     pub relative_path: String,
     pub bytes: Vec<u8>,
     pub kind: ExportedFileKind,
+}
+
+impl ExportedFile {
+    /// A versioned native mesh may have been rebuilt after a library content
+    /// check. A matching source timestamp alone cannot substitute the old file.
+    pub fn may_keep_existing_copy(&self) -> bool {
+        self.kind.may_keep_existing_copy()
+            && !(self.kind == ExportedFileKind::MeshAsset
+                && self.relative_path
+                    .strip_suffix(".blend")
+                    .and_then(crate::native_material_layout_source_stem)
+                    .is_some())
+    }
 }
 
 /// Result of exporting an entity record.
@@ -367,47 +406,27 @@ pub(crate) struct P4kSiblingReader<'a> {
     pub(crate) base_path: String,
 }
 
-impl ReadSibling for P4kSiblingReader<'_> {
-    fn read_sibling(&self, suffix: &str) -> Option<Vec<u8>> {
-        let path = format!("{}{suffix}", self.base_path);
-        self.p4k
-            .entry_case_insensitive(&path)
-            .and_then(|entry| self.p4k.read(entry).ok())
+impl P4kSiblingReader<'_> {
+    fn sibling_entry(&self, suffix: &str) -> Option<&starbreaker_p4k::P4kEntry> {
+        self.p4k.entry_case_insensitive(&format!("{}{suffix}", self.base_path))
     }
 }
 
-/// Load all textures (diffuse + normal) for a material file.
-/// Cache for loaded+encoded texture PNGs, keyed by resolved DDS path.
-/// Prevents redundant DDS decode + PNG encode for the same texture file.
-/// Resolve the MTL file path in P4k format from a MtlName string.
-///
-/// DataCore: `objects/ships/aegs/file.skin` (forward slashes, no prefix)
-/// P4k:      `Data\Objects\Ships\AEGS\file.skin` (backslashes, `Data\` prefix)
-///
-/// Case mismatch is handled by `entry_case_insensitive` on the P4k side.
-/// Transform a mesh's vertices by a skeleton bone's world transform (rotation + translation).
-/// Used for CA_BONE CDF attachments that are authored in bone-local space.
-pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
-    // Some DataCore paths already include a "Data/" prefix — strip it to avoid "Data\Data\".
-    let clean = path
-        .strip_prefix("Data/")
-        .or_else(|| path.strip_prefix("data/"))
-        .or_else(|| path.strip_prefix("Data\\"))
-        .or_else(|| path.strip_prefix("data\\"))
-        .unwrap_or(path);
-    let clean = clean.replace('/', "\\");
-    // A material names an engine asset from the engine folder
-    // (`engineassets/textures/...`). The game data has engine assets only
-    // under `Engine\EngineAssets\`, not under `Data\`.
-    let first = clean.split('\\').next().unwrap_or_default();
-    if first.eq_ignore_ascii_case("Engine") {
-        clean
-    } else if first.eq_ignore_ascii_case("EngineAssets") {
-        format!("Engine\\{clean}")
-    } else {
-        format!("Data\\{clean}")
+impl ReadSibling for P4kSiblingReader<'_> {
+    fn read_sibling(&self, suffix: &str) -> Option<Vec<u8>> {
+        self.p4k.read(self.sibling_entry(suffix)?).ok()
+    }
+
+    fn sibling_len(&self, suffix: &str) -> Option<usize> {
+        let entry = self.sibling_entry(suffix)?;
+        if !entry.supports_read() {
+            return None;
+        }
+        usize::try_from(entry.uncompressed_size).ok()
     }
 }
+
+pub(crate) use starbreaker_common::archive_path::datacore_path_to_p4k;
 
 /// The archive path of the texture file a material names: the game data
 /// holds a `.tif` source as the `.dds` of the same name.
@@ -494,17 +513,7 @@ pub fn socpaks_to_glb(
             false,
         ) {
             Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
-                let needs_bake = mesh
-                    .scaling_min
-                    .iter()
-                    .zip(&mesh.model_min)
-                    .chain(mesh.scaling_max.iter().zip(&mesh.model_max))
-                    .any(|(s, m)| (s - m).abs() > 0.01);
-                let mesh = if needs_bake {
-                    bake_nmc_into_mesh(mesh, nmc.as_ref(), false)
-                } else {
-                    mesh
-                };
+                let mesh = flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path);
                 Some((mesh, mtl, nmc))
             }
             Err(e) => {
@@ -594,6 +603,26 @@ pub fn socpaks_to_decomposed_blend_with_progress<F>(
     socpak_paths: &[String],
     export_name: &str,
     opts: &ExportOptions,
+    progress: &mut F,
+) -> Result<DecomposedExport, Error>
+where
+    F: FnMut(SocpakExportProgress),
+{
+    socpaks_to_decomposed_blend_reusing_assets(
+        db, p4k, socpak_paths, export_name, opts, None, None, progress,
+    )
+}
+
+/// Export a socpak package with the same native-library reuse checks as an entity export.
+#[allow(clippy::too_many_arguments)]
+pub fn socpaks_to_decomposed_blend_reusing_assets<F>(
+    db: &Database,
+    p4k: &MappedP4k,
+    socpak_paths: &[String],
+    export_name: &str,
+    opts: &ExportOptions,
+    existing_asset_paths: Option<&crate::decomposed::ExistingAssetPaths>,
+    existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
     progress: &mut F,
 ) -> Result<DecomposedExport, Error>
 where
@@ -699,9 +728,13 @@ where
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
+        character: None,
     };
 
-    write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+    write_decomposed_export_blend(
+        db, p4k, input, opts, None, existing_asset_paths, None, existing_asset_loader,
+    )
 }
 
 /// Socpak packages are decomposed exports; the mesh format is the caller's (`Blend` native assets, or `Glb` mesh
@@ -991,7 +1024,7 @@ mod tests {
         }
     }
 
-    fn resolved_node(
+    pub(super) fn resolved_node(
         entity_name: &str,
         attachment_name: &str,
         has_geometry: bool,
@@ -1007,6 +1040,9 @@ mod tests {
             offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
+            geometry_tag: None,
+            root_palette: None,
+            unpainted: None,
             nmc: with_nmc.then_some(crate::nmc::NodeMeshCombo {
                 nodes: Vec::new(),
                 material_indices: Vec::new(),
@@ -1019,6 +1055,19 @@ mod tests {
             allows_child_object_containers: true,
             children,
         }
+    }
+
+    #[test]
+    fn child_payload_cache_separates_parent_selected_variants() {
+        let door = resolved_node("door", "hardpoint_door", true, false, Vec::new());
+        let mut painted = door.clone_payload_source();
+        painted.geometry_tag = Some("ORIG_125a".into());
+        assert_ne!(build_child_payload_cache_key(&door), build_child_payload_cache_key(&painted));
+        let mut root_painted = door.clone_payload_source();
+        root_painted.root_palette = Some(Default::default());
+        assert_ne!(build_child_payload_cache_key(&door), build_child_payload_cache_key(&root_painted));
+        // The tag survives the clone that defers mesh loading.
+        assert_eq!(painted.clone_payload_source().geometry_tag.as_deref(), Some("ORIG_125a"));
     }
 
     fn sample_mesh(node_parent_indices: &[u16]) -> crate::types::Mesh {
@@ -1171,6 +1220,22 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_skin_nmc_keeps_a_single_non_root_attachment() {
+        let mesh = sample_mesh(&[1, 1]);
+        let bones = vec![
+            sample_bone("root", None, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            sample_bone("foot", Some(0), [1.5, 2.5, 0.0], [1.5, 2.5, 0.0]),
+        ];
+
+        let nmc = synthesize_nmc_from_bones(&mesh, &bones)
+            .expect("a mesh on one non-root bone needs its node");
+
+        assert_eq!(nmc.nodes.len(), 2);
+        assert_eq!(nmc.nodes[1].name, "foot");
+        assert_eq!(nmc.nodes[1].parent_index, Some(0));
+    }
+
+    #[test]
     fn bundled_bytes_are_only_available_for_bundled_results() {
         let bundled = sample_export_result(ExportKind::Bundled, vec![1, 2, 3]);
         assert_eq!(bundled.bundled_bytes(), Some(&[1, 2, 3][..]));
@@ -1230,6 +1295,45 @@ mod tests {
         assert_eq!(specs[3].child.entity_name, "missile");
         assert_eq!(specs[3].parent_entity_name, "rack");
         assert_eq!(specs[3].parent_node_name, "hardpoint_missile");
+    }
+
+    #[test]
+    fn collect_child_payload_specs_hides_everything_below_an_invisible_port() {
+        let mut slot = resolved_node(
+            "slot",
+            "$slot_01",
+            false,
+            false,
+            vec![resolved_node("fuse", "$slot_02", true, false, Vec::new())],
+        );
+        slot.port_flags = "uneditable".into();
+        let mut relay = resolved_node("relay", "hardpoint_relay", true, false, vec![slot]);
+        relay.port_flags = "invisible uneditable".into();
+        let seat = resolved_node(
+            "seat",
+            "hardpoint_seat",
+            true,
+            false,
+            vec![resolved_node("screen", "hardpoint_screen", true, false, Vec::new())],
+        );
+
+        let mut specs = Vec::new();
+        collect_child_payload_specs(&[relay, seat], "root_ship", None, &mut specs);
+
+        let flags: Vec<_> = specs
+            .iter()
+            .map(|spec| (spec.child.entity_name.as_str(), spec.child.port_flags.as_str()))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                ("relay", "invisible uneditable"),
+                ("slot", "uneditable invisible"),
+                ("fuse", "invisible"),
+                ("seat", ""),
+                ("screen", ""),
+            ]
+        );
     }
 
     #[test]

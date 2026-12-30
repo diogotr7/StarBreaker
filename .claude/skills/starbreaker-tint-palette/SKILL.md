@@ -1,6 +1,6 @@
 ---
 name: starbreaker-tint-palette
-description: Use when getting StarBreaker tint palettes / paint to look right on an exported ship or socpak scene — e.g. "the hangar walls should be microTech blue not grey", "change the scene's main palette", "this object has the wrong manufacturer colours or decal/logo". Triggers: tint palette, paint scheme, manufacturer colours, wrong/grey/default palette, per-object tint, palettes.json, apply_palette, stray logo/decal.
+description: Use when getting StarBreaker tint palettes / paint to look right on an exported ship or socpak scene — e.g. "the hangar walls should be microTech blue not grey", "change the scene's main palette", "this object has the wrong manufacturer colours or decal/logo". Triggers: tint palette, paint scheme, manufacturer colours, wrong/grey/default palette, per-object tint, palettes.json, stray logo/decal.
 ---
 
 # Tint Palette
@@ -23,8 +23,8 @@ re-imported scene.
 
 Two modes — decide which the request is FIRST (workflow §4):
 - **Mode A — scene main palette:** change the dominant palette for the whole
-  scene (Blender `Apply Palette`/`Apply Paint`/`Apply Livery`, or the export's
-  default-palette resolution).
+  scene (Blender `Apply Paint` for a paint of the ship, else the export's
+  default-palette resolution and a new export).
 - **Mode B — match specific objects:** get individual objects' palettes right
   (the per-object `tint_palette_index → palette_id` decode/resolve — an exporter
   fix, verified by parsing the indices).

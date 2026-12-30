@@ -8,16 +8,16 @@ stores the choice and changes the scene:
 - An item option (a hair, beard or brow style): the objects of the slot are
   hidden or shown again by the one path of the outfit
   (`armour_scene.refresh_visibility`), and each `linked` object (the scalp)
-  takes the material file of its `material_from` object and gets its materials
-  built again (`refresh_materials_for_package_root`).
+  takes the material file of its `material_from` object and the finished materials
+  of the table in the file (`choice_table`, WOR-3920). An option that the table does not
+  have is an error before the first change.
 - A pattern option (makeup, tattoo, blemish): each sample node of the slot's
-  texture slot (`choices.PROP_TEXTURE_SLOT`, set by `importer/translated.py`
+  texture slot (`choices.PROP_TEXTURE_SLOT`, set by the exporter
   from the record's `slot_defaults`) in the target submaterials gets the
   option's image, or the slot's engine default for the "none" option. The image
-  keeps a fake user (a refresh purge and a save drop an image with no user).
+  keeps a fake user (a purge and a save drop an image with no user).
   A node that the pattern switch of WOR-1670 also drives takes the image as its
-  "on" image. A material build puts the chosen image on again
-  (`translated.py`, `choices.stored_pattern`).
+  "on" image.
 
 The caller makes the undo step.
 """
@@ -25,6 +25,7 @@ The caller makes the undo step.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import bpy
@@ -32,12 +33,16 @@ import bpy
 from ..runtime.constants import (
     PROP_ENTITY_NAME,
     PROP_EXPORT_ROOT,
+    PROP_IMAGE_SOURCE_MTIME,
+    PROP_IMAGE_STORED_VALUES,
     PROP_INSTANCE_JSON,
     PROP_MATERIAL_SIDECAR,
     PROP_SCENE_PATH,
     PROP_SUBMATERIAL_JSON,
+    STORED_VALUES_IMAGE_SUFFIX,
 )
-from . import armour, armour_scene, choices, face_nodes
+from ..runtime.container_scope import own_objects
+from . import armour, armour_scene, choice_table, choices, face_nodes
 from .choices import ITEM, PROP_TEXTURE_SLOT, Choices, Slot
 
 _scenes: dict[str, tuple[float, dict, Choices | None]] = {}
@@ -86,27 +91,26 @@ def _sidecar_of(scene: dict, name: str) -> str:
     return ""
 
 
-def _linked(root: bpy.types.Object, scene: dict, slot: Slot, option_id: str) -> list[bpy.types.Object]:
-    """Give each linked object of the option the material file of its source; return the meshes to rebuild."""
-    rebuild: list[bpy.types.Object] = []
+def _linked(root: bpy.types.Object, scene: dict, slot: Slot, option_id: str) -> dict[bpy.types.Object, str]:
+    """The linked objects of the option that need another material file, and that file. Changes nothing."""
+    found: dict[bpy.types.Object, str] = {}
     for name, source in choices.linked_swaps(slot, option_id):
         sidecar = _sidecar_of(scene, source)
         if not sidecar:
             raise ChoiceError(f"The package has no object {source} to take the material of {name} from.")
-        objects = [o for o in root.children_recursive if o.get(PROP_ENTITY_NAME) == name]
+        objects = [o for o in own_objects(root) if o.get(PROP_ENTITY_NAME) == name]
         if not objects:
             raise ChoiceError(f"The character in the scene has no object {name}.")
-        for obj in objects:
-            if obj.get(PROP_MATERIAL_SIDECAR) == sidecar:
-                continue
-            obj[PROP_MATERIAL_SIDECAR] = sidecar
-            if obj.get(PROP_INSTANCE_JSON):
-                record = json.loads(obj[PROP_INSTANCE_JSON])
-                record["material_sidecar"] = sidecar
-                obj[PROP_INSTANCE_JSON] = json.dumps(record, sort_keys=True)
-            if obj.type == "MESH":
-                rebuild.append(obj)
-    return rebuild
+        found.update((obj, sidecar) for obj in objects if obj.get(PROP_MATERIAL_SIDECAR) != sidecar)
+    return found
+
+
+def _stamp_sidecar(obj: bpy.types.Object, sidecar: str) -> None:
+    obj[PROP_MATERIAL_SIDECAR] = sidecar
+    if obj.get(PROP_INSTANCE_JSON):
+        record = json.loads(obj[PROP_INSTANCE_JSON])
+        record["material_sidecar"] = sidecar
+        obj[PROP_INSTANCE_JSON] = json.dumps(record, sort_keys=True)
 
 
 # --- patterns --------------------------------------------------------------
@@ -128,12 +132,24 @@ def _source_material(root: bpy.types.Object, sidecar: str) -> str:
 
 
 def _image(path: str, like: bpy.types.Image | None) -> bpy.types.Image:
-    """The image of the file `path` as the translated material loads it, in the colour space of `like`."""
-    from ..runtime.importer.materials import MaterialsMixin
-
-    is_color = like is None or like.colorspace_settings.name != "Non-Color"
-    image = MaterialsMixin._load_image_for_color_space(path, is_color=is_color, stored_values=True)
-    image.use_fake_user = True
+    """The image of the file `path` in the colour space of `like`, as the exporter writes it for a translated
+    material: the stored values, with an alpha that is a channel of its own."""
+    space = "sRGB" if like is None else like.colorspace_settings.name
+    mtime = str(os.stat(path).st_mtime_ns)
+    image = next((i for i in bpy.data.images if i.get(PROP_IMAGE_STORED_VALUES) and i.colorspace_settings.name == space
+                  and os.path.normpath(bpy.path.abspath(i.filepath, library=i.library)) == os.path.normpath(path)), None)
+    if image is None:
+        image = bpy.data.images.load(path, check_existing=False)
+        image.name = f"{os.path.basename(path)}{STORED_VALUES_IMAGE_SUFFIX}"
+        image.colorspace_settings.name = space
+        image.alpha_mode = "CHANNEL_PACKED"
+        image[PROP_IMAGE_STORED_VALUES] = True
+        image[PROP_IMAGE_SOURCE_MTIME] = mtime
+    elif image.library is None and image.get(PROP_IMAGE_SOURCE_MTIME) != mtime:  # a new export wrote the file again
+        image.reload()
+        image[PROP_IMAGE_SOURCE_MTIME] = mtime
+    if image.library is None:
+        image.use_fake_user = True
     return image
 
 
@@ -194,15 +210,23 @@ def choose(context: bpy.types.Context, root: bpy.types.Object, slot_id: str, opt
     chosen = choices.chosen_options(block, root.get(armour_scene.PROP_CHOICES))
     chosen[slot.id] = option.id
     if slot.kind == ITEM:
-        rebuild = _linked(root, scene, slot, option.id)
+        try:
+            finished = choice_table.read(root, slot.id, option.id)  # before the first change
+        except choice_table.ChoiceTableError as exc:
+            raise ChoiceError(str(exc)) from exc
+        linked = _linked(root, scene, slot, option.id)
+        meshes = [obj for obj in linked if obj.type == "MESH"]
+        if any(obj not in finished for obj in meshes):
+            raise ChoiceError(f"The exporter did not finish the materials of {option.title}. Nothing was changed. "
+                              "Export the character again.")
+        for obj, sidecar in linked.items():
+            _stamp_sidecar(obj, sidecar)
         root[armour_scene.PROP_CHOICES] = choices.stored_text(chosen)
         armour_scene.refresh_visibility(root)
-        if rebuild:
-            from ..runtime.package_ops import refresh_materials_for_package_root
-
-            refresh_materials_for_package_root(context, root, target_objects=rebuild)
+        if meshes:
+            choice_table.apply(context, root, {obj: finished[obj] for obj in meshes})
     else:
         if not set_pattern(root, slot, option.id):
-            raise ChoiceError(f"No material of the character samples {slot.input}: refresh the materials.")
+            raise ChoiceError(f"No material of the character samples {slot.input}: export the character again.")
         root[armour_scene.PROP_CHOICES] = choices.stored_text(chosen)
     return f"{slot.title}: {option.title}."

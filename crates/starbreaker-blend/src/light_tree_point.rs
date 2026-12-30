@@ -18,7 +18,9 @@
 //! [`vector_math`] is the Vector Math node helper both use.
 
 use super::*;
-use crate::light_tree::{light_path, Graph, Kind};
+use crate::dna::Record;
+use crate::light_tree::light_path;
+use crate::node_tree::{NodeTree, SocketValue};
 
 const SH_NODE_NEW_GEOMETRY: i16 = 141;
 const SH_NODE_TEX_COORD: i16 = 155;
@@ -34,10 +36,10 @@ const VECTOR_MATH_SCALE: i16 = 10;
 const MATH_ADD: i16 = 0;
 const MATH_MULTIPLY: i16 = 2;
 const MATH_DIVIDE: i16 = 3;
-/// `NodeShaderVectTransform` in the writer's DNA (`dna1_blender501.bin`).
-const SDNA_IDX_NODE_VECT_TRANSFORM: u32 = 543;
 /// `SHD_VECT_TRANSFORM_TYPE_VECTOR`, `SHD_VECT_TRANSFORM_SPACE_WORLD` / `_OBJECT`.
-const VECT_TRANSFORM_VECTOR_WORLD_TO_OBJECT: [i32; 3] = [0, 0, 1];
+const VECT_TRANSFORM_TYPE_VECTOR: i32 = 0;
+const VECT_SPACE_WORLD: i32 = 0;
+const VECT_SPACE_OBJECT: i32 = 1;
 
 /// The texture coordinate [`gobo_uv`] computes for point `p` of the lamp's
 /// frame (reference for tests).
@@ -48,8 +50,8 @@ fn gobo_uv_at(p: [f32; 3], spot_size: f32) -> [f32; 2] {
 }
 
 /// Add the shaded-point nodes to `g`; returns the (node, socket) of the point.
-pub(crate) fn shaded_point_in_lamp(g: &mut Graph, out: &mut Vec<u8>, ptrs: &mut PtrAlloc) -> (usize, usize) {
-    let vec3 = |name: &'static str| (name, name, Kind::Vector([0.0; 3]));
+pub(crate) fn shaded_point_in_lamp(g: &mut NodeTree, ptrs: &mut PtrAlloc) -> (usize, usize) {
+    let vec3 = |name: &'static str| (name, name, SocketValue::Vector([0.0; 3]));
     let tex_coord = g.node(
         ptrs,
         "Texture Coordinate",
@@ -73,9 +75,9 @@ pub(crate) fn shaded_point_in_lamp(g: &mut Graph, out: &mut Vec<u8>, ptrs: &mut 
             vec3("True Normal"),
             vec3("Incoming"),
             vec3("Parametric"),
-            ("Backfacing", "Backfacing", Kind::Float(0.0)),
-            ("Pointiness", "Pointiness", Kind::Float(0.0)),
-            ("Random Per Island", "Random Per Island", Kind::Float(0.0)),
+            ("Backfacing", "Backfacing", SocketValue::Float(0.0)),
+            ("Pointiness", "Pointiness", SocketValue::Float(0.0)),
+            ("Random Per Island", "Random Per Island", SocketValue::Float(0.0)),
         ],
     );
     let transform = g.node(
@@ -87,13 +89,9 @@ pub(crate) fn shaded_point_in_lamp(g: &mut Graph, out: &mut Vec<u8>, ptrs: &mut 
         vec![vec3("Vector")],
         vec![vec3("Vector")],
     );
-    let storage_ptr = ptrs.alloc();
-    g.set_storage(transform, storage_ptr);
-    let mut storage = vec![0u8; 16];
-    for (k, v) in VECT_TRANSFORM_VECTOR_WORLD_TO_OBJECT.iter().enumerate() {
-        storage[4 * k..4 * k + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    write_block(out, b"DATA", SDNA_IDX_NODE_VECT_TRANSFORM, storage_ptr, 1, &storage);
+    let mut storage = Record::new("NodeShaderVectTransform");
+    storage.i32("type", VECT_TRANSFORM_TYPE_VECTOR).i32("convert_from", VECT_SPACE_WORLD).i32("convert_to", VECT_SPACE_OBJECT);
+    g.set_storage(ptrs, transform, storage);
     let path = light_path(g, ptrs);
 
     let to_lamp = vector_math(g, ptrs, "incoming * d", VECTOR_MATH_SCALE, [0.0; 3]);
@@ -108,7 +106,7 @@ pub(crate) fn shaded_point_in_lamp(g: &mut Graph, out: &mut Vec<u8>, ptrs: &mut 
 
 /// Add `length(point)` to `g`, the distance from the lamp's centre; returns its
 /// (node, socket).
-pub(crate) fn centre_distance(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize)) -> (usize, usize) {
+pub(crate) fn centre_distance(g: &mut NodeTree, ptrs: &mut PtrAlloc, point: (usize, usize)) -> (usize, usize) {
     let length = vector_math(g, ptrs, "centre distance", VECTOR_MATH_LENGTH, [0.0; 3]);
     g.link(ptrs, point, (length, 0));
     (length, 1)
@@ -116,15 +114,15 @@ pub(crate) fn centre_distance(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize,
 
 /// Add the gobo projection of `point` to `g`; returns the (node, socket) of the
 /// texture coordinate for the gobo's Image Texture.
-pub(crate) fn gobo_uv(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize), spot_size: f32) -> (usize, usize) {
+pub(crate) fn gobo_uv(g: &mut NodeTree, ptrs: &mut PtrAlloc, point: (usize, usize), spot_size: f32) -> (usize, usize) {
     let separate = g.node(
         ptrs,
         "Separate XYZ",
         "ShaderNodeSeparateXYZ",
         SH_NODE_SEPARATE_XYZ,
         [-1700.0, 300.0],
-        vec![("Vector", "Vector", Kind::Vector([0.0; 3]))],
-        vec![("X", "X", Kind::Float(0.0)), ("Y", "Y", Kind::Float(0.0)), ("Z", "Z", Kind::Float(0.0))],
+        vec![("Vector", "Vector", SocketValue::Vector([0.0; 3]))],
+        vec![("X", "X", SocketValue::Float(0.0)), ("Y", "Y", SocketValue::Float(0.0)), ("Z", "Z", SocketValue::Float(0.0))],
     );
     let combine = g.node(
         ptrs,
@@ -132,8 +130,8 @@ pub(crate) fn gobo_uv(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize),
         "ShaderNodeCombineXYZ",
         SH_NODE_COMBINE_XYZ,
         [-500.0, 300.0],
-        vec![("X", "X", Kind::Float(0.0)), ("Y", "Y", Kind::Float(0.0)), ("Z", "Z", Kind::Float(0.0))],
-        vec![("Vector", "Vector", Kind::Vector([0.0; 3]))],
+        vec![("X", "X", SocketValue::Float(0.0)), ("Y", "Y", SocketValue::Float(0.0)), ("Z", "Z", SocketValue::Float(0.0))],
+        vec![("Vector", "Vector", SocketValue::Vector([0.0; 3]))],
     );
     g.link(ptrs, point, (separate, 0));
     let scale = -2.0 * (spot_size * 0.5).tan();
@@ -151,7 +149,7 @@ pub(crate) fn gobo_uv(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize),
 }
 
 /// A Vector Math node `op(a, b)` with `b` a constant until linked.
-pub(crate) fn vector_math(g: &mut Graph, ptrs: &mut PtrAlloc, label: &str, op: i16, b: [f32; 3]) -> usize {
+pub(crate) fn vector_math(g: &mut NodeTree, ptrs: &mut PtrAlloc, label: &str, op: i16, b: [f32; 3]) -> usize {
     let idx = g.node(
         ptrs,
         label,
@@ -159,14 +157,14 @@ pub(crate) fn vector_math(g: &mut Graph, ptrs: &mut PtrAlloc, label: &str, op: i
         SH_NODE_VECTOR_MATH,
         [-1700.0, -600.0],
         vec![
-            ("Vector", "Vector", Kind::Vector([0.0; 3])),
-            ("Vector_001", "Vector", Kind::Vector(b)),
-            ("Vector_002", "Vector", Kind::Vector([0.0; 3])),
-            ("Scale", "Scale", Kind::Float(1.0)),
+            ("Vector", "Vector", SocketValue::Vector([0.0; 3])),
+            ("Vector_001", "Vector", SocketValue::Vector(b)),
+            ("Vector_002", "Vector", SocketValue::Vector([0.0; 3])),
+            ("Scale", "Scale", SocketValue::Float(1.0)),
         ],
-        vec![("Vector", "Vector", Kind::Vector([0.0; 3])), ("Value", "Value", Kind::Float(0.0))],
+        vec![("Vector", "Vector", SocketValue::Vector([0.0; 3])), ("Value", "Value", SocketValue::Float(0.0))],
     );
-    g.set_custom1(idx, op);
+    g.node_mut(idx).custom1 = op;
     idx
 }
 

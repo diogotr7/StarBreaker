@@ -36,10 +36,11 @@
 //! shipped archive: the path built this way names a clip of the declared
 //! tracks database wherever any reading of the entry does.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use starbreaker_cryxml::CryXml;
 
+use crate::animation::matching::caf_path_key;
 use crate::error::Error;
 
 /// Parsed `.chrparams` document.
@@ -59,13 +60,14 @@ pub struct ChrParams {
     pub wildcard_rules: Vec<String>,
     /// Animation event name → full engine `.caf` path (the declared `path`
     /// under the `#filepath` in effect at its declaration).
+    /// Keeps the first declaration unless exactly one distinct path belongs
+    /// exclusively to this alias.
     pub animations: BTreeMap<String, String>,
     /// Animation event name → all declared `.caf` paths (resolved like
     /// `animations`) in declaration order.
     ///
-    /// Some chrparams files may define the same event name multiple times for
-    /// variant clips or fallback entries. `animations` preserves the first
-    /// declaration for backwards compatibility; this map keeps the full list.
+    /// Keeps every declaration, including paths shared with other aliases,
+    /// so animation event metadata can still be matched to every variant.
     pub animation_paths: BTreeMap<String, Vec<String>>,
 }
 
@@ -101,7 +103,43 @@ impl ChrParams {
                 out.record_animation_path(name, &resolve_under(filepath, path));
             }
         }
+        out.resolve_duplicate_aliases();
         out
+    }
+
+    /// Repair duplicate aliases that also name another alias's clip.
+    fn resolve_duplicate_aliases(&mut self) {
+        if !self.animation_paths.values().any(|paths| paths.len() > 1) {
+            return;
+        }
+
+        // A path claimed by several distinct aliases has no exclusive owner.
+        let mut owners: HashMap<String, Option<&str>> = HashMap::new();
+        for (alias, paths) in &self.animation_paths {
+            for path in paths {
+                let owner = owners.entry(caf_path_key(path)).or_insert(Some(alias));
+                if *owner != Some(alias) {
+                    *owner = None;
+                }
+            }
+        }
+
+        for (alias, paths) in self.animation_paths.iter().filter(|(_, paths)| paths.len() > 1) {
+            let mut seen = HashSet::new();
+            let mut exclusive = paths.iter().filter(|path| {
+                let key = caf_path_key(path);
+                owners.get(&key) == Some(&Some(alias.as_str())) && seen.insert(key)
+            });
+            if let (Some(chosen), None) = (exclusive.next(), exclusive.next()) {
+                let selected = self.animations.get_mut(alias).expect("recorded alias");
+                if selected != chosen {
+                    log::debug!(
+                        "Duplicate animation alias {alias:?}: selected {chosen:?} instead of {selected:?}"
+                    );
+                    selected.clone_from(chosen);
+                }
+            }
+        }
     }
 
     fn collect_entries<'a>(
@@ -283,6 +321,41 @@ mod tests {
                 "synthetic/door_open_b.caf".to_string()
             ])
         );
+    }
+
+    #[test]
+    fn duplicate_alias_uses_the_only_path_unclaimed_by_other_aliases() {
+        let shared = ("compress", "gear/compress.caf");
+        let duplicates = [
+            ("deploy", "Gear\\Compress.caf"),
+            ("deploy", "gear/deploy.caf"),
+            ("deploy", "GEAR\\DEPLOY.CAF"),
+            ("*", "gear/deploy.caf"),
+        ];
+        for entries in [
+            [shared].into_iter().chain(duplicates).collect::<Vec<_>>(),
+            duplicates.into_iter().chain([shared]).collect(),
+        ] {
+            let parsed = ChrParams::from_entries(entries);
+            assert_eq!(parsed.animations["deploy"], "gear/deploy.caf");
+            assert_eq!(parsed.animations["compress"], shared.1);
+            assert_eq!(parsed.animation_paths["deploy"].len(), 3);
+        }
+    }
+
+    #[test]
+    fn duplicate_alias_preserves_first_when_already_correct_or_ambiguous() {
+        let first = ("deploy", "a.caf");
+        let second = ("deploy", "b.caf");
+        for other in [
+            [("compress", "b.caf"), ("compress", "b.caf")],
+            [("compress", "a.caf"), ("compress", "b.caf")],
+            [("compress", "c.caf"), ("compress", "d.caf")],
+        ] {
+            let parsed = ChrParams::from_entries([first, second].into_iter().chain(other));
+            assert_eq!(parsed.animations["deploy"], first.1);
+            assert_eq!(parsed.animations["compress"], other[0].1);
+        }
     }
 
     /// `#filepath` is a running directive: it applies to the entries declared

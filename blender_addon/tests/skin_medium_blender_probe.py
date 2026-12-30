@@ -16,7 +16,8 @@ from pathlib import Path
 
 import bpy
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from node_group_report import described  # noqa: E402
 from starbreaker_addon.runtime.importer import skin_medium  # noqa: E402
 
 out = Path(sys.argv[sys.argv.index("--") + 1:][0])
@@ -103,6 +104,7 @@ def state(tag: str) -> None:
 
 skin_medium.apply_skin_media(root)
 state("joined")
+report["group"] = described(body.modifiers[-1].node_group)
 skin_medium.apply_skin_media(root)  # a second material refresh
 state("again")
 head.hide_render = True  # a helmet covers the head (armour_scene._set_hidden)

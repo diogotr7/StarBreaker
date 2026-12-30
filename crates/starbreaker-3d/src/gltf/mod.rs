@@ -338,6 +338,8 @@ mod tests_anim;
 #[cfg(test)]
 mod tests_interiors;
 #[cfg(test)]
+mod tests_no_rotation;
+#[cfg(test)]
 mod tests_rig;
 
 #[cfg(test)]
@@ -442,6 +444,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "shared".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -469,6 +472,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/shared.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -478,6 +482,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "layered".into(),
                 shader: "LayerBlend_V2".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -494,6 +499,7 @@ mod tests {
                 normal_tex: None,
                 layers: vec![
                     crate::mtl::MatLayer {
+                        file_missing: false,
                         name: "Primary".into(),
                         path: "libs/materials/base_steel.mtl".into(),
                         sub_material: String::new(),
@@ -541,6 +547,7 @@ mod tests {
                         }),
                     },
                     crate::mtl::MatLayer {
+                        file_missing: false,
                         name: "Wear".into(),
                         path: "libs/materials/wear_scratches.mtl".into(),
                         sub_material: String::new(),
@@ -599,6 +606,7 @@ mod tests {
                 }],
             }],
             source_path: Some("Data/Objects/layered.mtl".into()),
+            merged: None,
             paint_override: Some(crate::mtl::PaintOverrideInfo {
                 paint_item_name: "paint_variant_gold".into(),
                 subgeometry_tag: "VariantGold".into(),
@@ -673,6 +681,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "glass_console".into(),
                 shader: "GlassPBR".into(),
                 diffuse: [0.6, 0.7, 0.8],
@@ -713,6 +722,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/phase_two_glass.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -722,6 +732,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "hidden_panel".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -745,6 +756,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/hidden_panel.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -754,6 +766,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "mfd_screen".into(),
                 shader: "DisplayScreen".into(),
                 diffuse: [0.1, 0.2, 0.3],
@@ -784,6 +797,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/mfd_screen.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -793,6 +807,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "shared".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -823,6 +838,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/shared.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -832,6 +848,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "nodraw_panel".into(),
                 shader: "NoDraw".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -855,6 +872,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/nodraw.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -864,6 +882,7 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                decal_alpha: None,
                 name: "livery_decal".into(),
                 shader: "MeshDecal".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -891,6 +910,7 @@ mod tests {
                 authored_child_blocks: Vec::new(),
             }],
             source_path: Some("Data/Objects/decal.mtl".into()),
+            merged: None,
             paint_override: None,
             material_set: Default::default(),
         }
@@ -1012,6 +1032,9 @@ mod tests {
             entity_name: entity_name.into(),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
+            landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: String::new(),
             parent_entity_name: String::new(),
             no_rotation: false,

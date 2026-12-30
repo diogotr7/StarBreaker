@@ -1,4 +1,4 @@
-"""Render an imported synthetic sky with separate RGB axes, then refresh it."""
+"""Render the synthetic sky of a package with separate RGB axes, then set the same sky again."""
 
 import json
 import math
@@ -11,9 +11,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import starbreaker_addon
+from starbreaker_addon.manifest import PackageBundle
 from starbreaker_addon.runtime.env_probe_utils import equirect_directions
-from starbreaker_addon.runtime.package_ops import import_package, refresh_materials_for_package_root
+from starbreaker_addon.runtime.skybox_world import apply_package_world
 
 root = Path(sys.argv[sys.argv.index("--") + 1])
 relative_image = "Data/fixture.world.exr"
@@ -44,8 +44,8 @@ package_path.write_text(json.dumps({
 for name in ("palettes.json", "liveries.json"):
     package_path.with_name(name).write_text("{}", encoding="utf-8")
 
-starbreaker_addon.register()
-package_root = import_package(bpy.context, package_path)
+package = PackageBundle.load(package_path)
+apply_package_world(bpy.context, package)
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
@@ -78,8 +78,8 @@ for direction in np.array([(1, 0, 0), (0, 1, 0), (0.1, 0, math.sqrt(0.99))]):
 world = scene.world
 rotation = world.node_tree.nodes["StarBreaker Skybox Rotation"].inputs["Rotation"]
 rotation.default_value.z = math.pi / 2
-refresh_materials_for_package_root(bpy.context, package_root)
+apply_package_world(bpy.context, package)  # keeps the rotation that the user set
 assert scene.world == world
 np.testing.assert_allclose(rotation.default_value.z, math.pi / 2, atol=1e-6)
 np.testing.assert_allclose(rgb_in_direction((1, 0, 0)), (0, 0.25, 0), atol=0.008)
-print("Skybox axes and refresh verified")
+print("Skybox axes and second set verified")

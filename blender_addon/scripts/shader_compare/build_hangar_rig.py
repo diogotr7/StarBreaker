@@ -79,6 +79,8 @@ def register_addon():
 
     starbreaker_addon.register()
     from starbreaker_addon.runtime import package_ops
+    from starbreaker_addon.runtime.old_export import messages
+    from starbreaker_addon.runtime.package_passes import complete_package
     from starbreaker_addon.runtime.constants import LIGHTING_MODE_GAME_MATCH, PROP_PACKAGE_ROOT, SCENE_LIGHTING_MODE_PROP
 
     # Compares use the engine's limits; the add-on default is Realistic (WOR-1897).
@@ -87,6 +89,9 @@ def register_addon():
     roots = [o for o in bpy.data.objects if o.get(PROP_PACKAGE_ROOT)]
     if len(roots) != 1:
         raise SystemExit(f"expected one package root in the hangar file, found {len(roots)}")
+    if faults := messages(roots):
+        raise SystemExit(" ".join(faults))
+    complete_package(bpy.context, roots[0])
     return package_ops, roots[0]
 
 
@@ -263,16 +268,14 @@ def wall_profiles(probe: Vector, floor_z: float, top: float) -> dict[str, list[t
     return out
 
 
-def skip_overlays(package_ops, root, profiles: dict) -> None:
-    """A band ray that hit a decal (a thin overlay on the wall) is cast again past it.
-
-    The material template is known only after the refresh, so refresh, recast the bands
-    that hit an overlay, and repeat until none does."""
+def skip_overlays(profiles: dict) -> None:
+    """A band ray that hit a decal (a thin overlay on the wall) is cast again past it,
+    until no ray hits one."""
     from starbreaker_addon.runtime.constants import PROP_TEMPLATE_KEY
 
     scene, depsgraph = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
     while True:
-        materials = build_materials(package_ops, root, [hit for bands in profiles.values() for hit, _ in bands])
+        materials = slot_materials([hit for bands in profiles.values() for hit, _ in bands])
         recast = 0
         for name, axis, side in WALLS:
             direction = Vector(_point(axis, side, 0.0, 0.0))
@@ -288,14 +291,12 @@ def skip_overlays(package_ops, root, profiles: dict) -> None:
             return
 
 
-def build_materials(package_ops, root, hits: list[Hit]) -> dict[tuple[str, int], bpy.types.Material]:
-    objects = list({h.obj.name: h.obj for h in hits}.values())
-    package_ops.refresh_materials_for_package_root(bpy.context, root, target_objects=objects)
+def slot_materials(hits: list[Hit]) -> dict[tuple[str, int], bpy.types.Material]:
     out = {}
     for h in hits:
         material = h.obj.material_slots[h.slot].material
         if material is None:
-            raise SystemExit(f"{h.obj.name} slot {h.slot} has no material after the refresh")
+            raise SystemExit(f"{h.obj.name} slot {h.slot} has no material")
         out[h.key] = material
     return out
 
@@ -367,7 +368,7 @@ def build_rig(opts: dict) -> dict:
     # The origin of the rig: the floor point under the probe.
     shift = Matrix.Translation(-Vector((probe.x, probe.y, floor_z)))
     profiles = wall_profiles(probe, floor_z, top)
-    skip_overlays(package_ops, root, profiles)
+    skip_overlays(profiles)
     # Each wall spans the deepest band of the two walls beside it, so the corners overlap.
     deepest = {}
     for name, axis, side in WALLS:
@@ -389,7 +390,7 @@ def build_rig(opts: dict) -> dict:
         for n, (kind, index, quad) in enumerate(wall_quads(axis, side, span, rows)):
             shapes[f"wall {name} {n:02d} {kind}"] = (bands[index][0], [Vector(c) for c in quad])
 
-    materials = build_materials(package_ops, root, [hit for hit, _ in shapes.values()])
+    materials = slot_materials([hit for hit, _ in shapes.values()])
     rig = bpy.data.collections.new(RIG_COLLECTION)
     bpy.context.scene.collection.children.link(rig)
     report = {"probe_hangar_space": list(opts["probe"]), "floor_z": floor_z, "ceiling_height_m": top,

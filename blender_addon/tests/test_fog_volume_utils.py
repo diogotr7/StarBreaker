@@ -87,18 +87,6 @@ class FogVolumeUtilsTests(unittest.TestCase):
     def test_noise_offset_is_clamped_like_the_engine(self):
         self.assertEqual(self.fvu.fog_medium(_params(densityNoiseOffset=3.0))["noise_offset"], 1.0)
 
-    def test_soft_edge_profile_matches_engine(self):
-        # Engine: box -> sphere map, 1 - |q|^2, x invSoftEdgeLerp, clamp, smoothstep.
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((0.0, 0.0, 0.0), "box", 1.0), 1.0)
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((1.0, 0.0, 0.0), "box", 1.0), 0.0)
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((1.0, 1.0, 1.0), "box", 1.0), 0.0)
-        # The box map pulls a diagonal point in (the corner lands on the unit sphere); an
-        # ellipsoid point does not move, so the box keeps more density off the axes.
-        self.assertGreater(self.fvu.soft_edge_weight((0.5, 0.5, 0.0), "box", 1.0),
-                           self.fvu.soft_edge_weight((0.5, 0.5, 0.0), "ellipsoid", 1.0))
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((0.5, 0.0, 0.0), "ellipsoid", 1.0), 0.84375)
-        self.assertAlmostEqual(self.fvu.soft_edge_weight((0.9, 0.0, 0.0), "box", None), 1.0)
-
     def test_unmodelled_fields_are_reported(self):
         row = self.fvu.fog_report_row(_record(_params()), "interior")
         self.assertEqual(row["not_modelled"], {"fallOffScale": 9.0})
@@ -134,6 +122,14 @@ class FogVolumeUtilsTests(unittest.TestCase):
         self.assertEqual(list(gain((2.0, 0.5, 1.0), 4.0, 5.0)), [1.0, 1.0, 1.0])
         self.assertAlmostEqual(float(gain((2.0, 2.0, 2.0), 4.0, 2.0)[0]), 1.5625)
         self.assertAlmostEqual(float(gain((2.0, 2.0, 2.0), 4.0, 3.6)[0]), 1.00225625)
+
+    def test_the_faces_of_each_volume_are_one_step_farther_out(self):
+        # WOR-4181: 0.1 mm in metres, whatever the scale of the entity. The exporter's test has the same numbers.
+        for number, scale, half in ((0, (1, 1, 1), (1, 1, 1)), (1, (1, 1, 1), (1, 1, 1)), (2, (2, 2, -2), (0.5, 0.5, 0.5))):
+            with self.subTest(number):
+                made = self.fvu.fog_half_apart(half, scale, number)
+                for edge, axis in zip(made, scale):
+                    self.assertAlmostEqual(edge * abs(axis), 1.0 + 1e-4 * number, places=12)
 
     def test_zero_entity_scale_is_skipped(self):
         self.assertEqual(self.fvu.fog_skip_reason(_record(_params(), scale=[1, 0, 1])), "zero_size")

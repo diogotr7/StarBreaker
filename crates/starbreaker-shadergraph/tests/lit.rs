@@ -214,8 +214,8 @@ fn a_mesh_pattern_follows_the_binding_of_the_pixel_inputs() {
 /// A colour that reads no light (flags of the material turn the lighting of
 /// the pass off, `LightingResult lighting = 0`) is the rest alone: no light
 /// term, smoothness and reflectance 0 (nothing reads them). The normal is the
-/// pixel input that fits the normal rule, which the refraction of the add-on
-/// reads. With no input that fits, the shader is refused.
+/// pixel input that fits the normal rule, which the refraction of the material reads. With no input
+/// that fits, the shader is refused.
 #[test]
 fn a_colour_that_reads_no_light_has_the_normal_of_the_mesh_inputs() {
     use starbreaker_shadergraph::MeshAttribute;
@@ -586,4 +586,26 @@ fn a_terminal_zero_radiance_clamp_keeps_the_light_coefficients_and_emission() {
     let clamped = x.g.op(ScalarOp::Max, &[x.colour, zero]);
     let after = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [clamped; 3]).unwrap();
     assert_eq!(after, plain);
+}
+
+/// `Reflectance_SingleColourBlend` limits the colour to the half-float range
+/// after `max(colour, 0)` of the material (`HoloDevice_ApplyInterference`):
+/// `min(max(colour, 0), 64512)`, in either order (WOR-3875).
+#[test]
+fn a_zero_radiance_clamp_inside_the_range_limit_keeps_the_light_coefficients_and_emission() {
+    let mut x = glass(|_, _, r| r);
+    let plain = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [x.colour; 3]).unwrap();
+    let (zero, limit) = (x.g.float(0.0), x.g.float(64512.0));
+    let low = x.g.op(ScalarOp::Max, &[x.colour, zero]);
+    let inside = x.g.op(ScalarOp::Min, &[low, limit]);
+    let high = x.g.op(ScalarOp::Min, &[x.colour, limit]);
+    let outside = x.g.op(ScalarOp::Max, &[high, zero]);
+    for colour in [inside, outside] {
+        assert_eq!(cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [colour; 3]).unwrap(), plain);
+    }
+    // A limit inside the picture's range is a step of the look, not a storage limit.
+    let one = x.g.float(1.0);
+    let saturated = x.g.op(ScalarOp::Min, &[low, one]);
+    let after = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [saturated; 3]);
+    assert_ne!(after.ok(), Some(plain));
 }

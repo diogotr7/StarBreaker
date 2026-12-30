@@ -189,7 +189,7 @@ fn a_packed_field_gets_the_name_of_its_rule() {
 fn palette_and_instance_values() {
     let (table, mut m) = (demo(), material());
     let b = TableBinding::new(&table, &m);
-    // The palette has no value in the material: the add-on connects it.
+    // The palette has no value in the material: the node tree connects it.
     assert_eq!(b.value(Kind::I, "PAL[*].Entries[1].R_G"), None);
     let green = b.live("PAL[*].Entries[1].R_G", Some((0, 16)), Unpack::Half).unwrap();
     assert_eq!(green.name, "Palette Entry 2 Diffuse");
@@ -394,6 +394,17 @@ fn the_glass_fog_volume_is_no_fog() {
 }
 
 #[test]
+fn the_planet_probe_of_an_interior_window_is_no_planet() {
+    // GetInteriorEmissive (shader include Interior) lights the room behind the
+    // window with roomTint * (emissive + ambient), ambient = envMapCUBE *
+    // LightAmbientMultiplier. An export has no planet, so its probe adds 0
+    // (WOR-2577).
+    let all = tables().unwrap();
+    let hard = all.iter().find(|t| t.family == "HardSurface").unwrap();
+    assert_eq!(hard.view_textures["envMapCUBE"].channels, [0.0, 0.0, 0.0, 1.0]);
+}
+
+#[test]
 fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
     // GlassPBR's emissive map (renderToTextureLib): RTT_GetUVOffsetScale is
     // RenderToTextureSizeParams[0], the shader reads at uv * zw + xy. The
@@ -411,6 +422,24 @@ fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
     for (row, c, at) in [(0, "x", 0), (0, "y", 1), (1, "x", 4), (3, "w", 15)] {
         let rule = &glass.material_attributes[&format!("PER_MATERIAL.MatDecalOverlayTCMatrix[{row}].{c}")];
         assert_eq!((rule.attribute.as_str(), rule.absent.is_none()), (format!("TexSlot9.TexCoordMatrix.{at}").as_str(), true));
+    }
+}
+
+#[test]
+fn the_illum_hologram_is_read_at_the_place_on_the_whole_picture() {
+    // Illum %HOLOGRAPHIC_PROJECTION: screenUV = screenProj.xy / screenProj.w *
+    // g_RenderOffsetAndScale.zw + .xy (frag_get_vert_inputs, vertexLib), then
+    // times g_RenderResolution.xy. The render of a whole picture is offset 0
+    // and scale 1; the size is that of the other interference holograms.
+    let all = tables().unwrap();
+    let illum = all.iter().find(|t| t.family == "Illum").unwrap();
+    let hologram = all.iter().find(|t| t.family == "Hologram").unwrap();
+    for (c, value) in [("x", 0.0), ("y", 0.0), ("z", 1.0), ("w", 1.0)] {
+        assert_eq!(illum.view_constants[&format!("CB_PER_VIEW_COMMON.g_RenderOffsetAndScale.{c}")].value, value, "{c}");
+    }
+    for leaf in ["g_RenderResolution.x", "g_RenderResolution.y", "g_Time.x"] {
+        let leaf = format!("CB_PER_VIEW_COMMON.{leaf}");
+        assert_eq!(illum.view_constants[&leaf].value, hologram.view_constants[&leaf].value, "{leaf}");
     }
 }
 
@@ -870,7 +899,7 @@ fn stencil_table(extra: &str) -> Result<Table, String> {
 fn a_palette_word_outside_the_entries_is_a_palette_input() {
     let (table, m) = (stencil_table("").unwrap(), material());
     let b = TableBinding::new(&table, &m);
-    // The palette has no value in the material: the add-on connects it.
+    // The palette has no value in the material: the node tree connects it.
     assert_eq!(b.value(Kind::I, "PAL[*].MarkR"), None);
     let green = b.live("PAL[*].MarkR", Some((16, 8)), Unpack::Unorm).unwrap();
     assert_eq!((green.name.as_str(), green.component), ("Palette Entry 1 Decal", Some(1)));
@@ -1036,6 +1065,8 @@ fn the_specular_words_of_a_layer_are_scaled_by_its_spec_map_average() {
             let sources = BTreeMap::from([
                 ("material.Specular".to_owned(), vec![specular; 3]),
                 ("param.WearSpecularColor".to_owned(), vec![specular; 3]),
+                ("layer.TintColor".to_owned(), vec![1.0; 3]),
+                ("layer.WearTint".to_owned(), vec![1.0; 3]),
                 ("param.DetailBump".to_owned(), vec![0.2]),
                 ("param.WearGlossiness".to_owned(), vec![0.5]),
                 ("layer.WearGloss".to_owned(), vec![1.0]),
@@ -1053,6 +1084,183 @@ fn the_specular_words_of_a_layer_are_scaled_by_its_spec_map_average() {
         // A spec map whose file has no known average gives no value.
         assert_eq!(word(1.0, Some(None), "SpecRGB_DetailBump"), None, "{family}");
     }
+}
+
+/// WOR-2860: the layer packer of the LIVE 5.0 game (0x14066bc90) tints the
+/// specular of a metal layer. `HardSurface`, `Organic` and `LayerBlend_V2`
+/// layers all go through that packer.
+#[test]
+fn the_tint_of_a_metal_layer_tints_its_specular_words() {
+    // A made-up tint. Over its largest channel it is 1, 0.5, 0.25.
+    const TINT: [f32; 3] = [0.5, 0.25, 0.125];
+    let all = tables().expect("the shipped tables parse");
+    for (family, layer, member) in [
+        ("HardSurface", "Secondary", "Secondary"),
+        ("Organic", "Secondary", "Secondary"),
+        ("LayerBlend_V2", "BaseLayer1", "layerDefinition[0]"),
+    ] {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        // The specular and the wear specular word, both from the same colours.
+        let words = |specular: f32, tint: Option<[f32; 3]>, modes: Option<(f32, f32)>| {
+            let mut sources = BTreeMap::from([
+                ("material.Specular".to_owned(), vec![specular; 3]),
+                ("param.WearSpecularColor".to_owned(), vec![specular; 3]),
+                ("param.DetailBump".to_owned(), vec![1.0]),
+                ("param.WearGlossiness".to_owned(), vec![1.0]),
+                ("layer.WearGloss".to_owned(), vec![1.0]),
+            ]);
+            if let Some(tint) = tint {
+                sources.insert("layer.TintColor".to_owned(), tint.to_vec());
+                sources.insert("layer.WearTint".to_owned(), tint.to_vec());
+            }
+            if let Some((tint_mode, shading_model)) = modes {
+                sources.insert("param.TintMode".to_owned(), vec![tint_mode]);
+                sources.insert("param.ShadingModel".to_owned(), vec![shading_model]);
+            }
+            let layers = BTreeMap::from([(layer.to_owned(), LayerValues { sources, has_material: true })]);
+            let m = MaterialValues { layers, ..MaterialValues::default() };
+            let b = TableBinding::new(table, &m);
+            let [spec, wear] = ["SpecRGB_DetailBump", "WearSpecRGB_WearGloss"]
+                .map(|w| b.value(Kind::I, &format!("{}{member}.{w}", table.material_block)));
+            assert_eq!(spec, wear, "{family}");
+            spec
+        };
+        // Modes 0 and 2: the tint over its largest channel.
+        assert_eq!(words(1.0, Some(TINT), Some((0.0, 0.0))), Some(0xFFB4_80FF), "{family}");
+        assert_eq!(words(1.0, Some(TINT), Some((2.0, 0.0))), Some(0xFFB4_80FF), "{family}");
+        // Mode 1 tints the albedo only, with each shading model.
+        assert_eq!(words(1.0, Some(TINT), Some((1.0, 0.0))), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(1.0, Some(TINT), Some((1.0, 4.0))), Some(0xFFFF_FFFF), "{family}");
+        // Not a metal: the largest specular channel must be above 0.25.
+        assert_eq!(words(0.25, Some(TINT), Some((0.0, 0.0))), Some(0x8080_80FF), "{family}");
+        assert_eq!(words(0.26, Some(TINT), Some((0.0, 0.0))), Some(0x825C_41FF), "{family}");
+        // A black tint has no colour to give.
+        assert_eq!(words(1.0, Some([0.0; 3]), Some((0.0, 0.0))), Some(0xFFFF_FFFF), "{family}");
+        // Shading model 4: the full tint, with no test of either colour.
+        assert_eq!(words(1.0, Some(TINT), Some((0.0, 4.0))), Some(0xB480_5AFF), "{family}");
+        assert_eq!(words(0.25, Some(TINT), Some((2.0, 4.0))), Some(0x5A40_2DFF), "{family}");
+        assert_eq!(words(1.0, Some([0.0; 3]), Some((0.0, 4.0))), Some(0x0000_00FF), "{family}");
+        // The modes are sources. A white tint gives the same word with each
+        // mode, and specular 0 stays 0, so neither reads them.
+        assert_eq!(words(1.0, Some(TINT), None), None, "{family}");
+        assert_eq!(words(1.0, Some([1.0; 3]), None), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(0.0, Some(TINT), None), Some(0x0000_00FF), "{family}");
+        // A layer with no tint keeps its word if the tint cannot change it:
+        // mode 1, or not a metal.
+        assert_eq!(words(1.0, None, Some((1.0, 0.0))), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(1.0, None, Some((1.0, 4.0))), Some(0xFFFF_FFFF), "{family}");
+        assert_eq!(words(0.25, None, Some((0.0, 0.0))), Some(0x8080_80FF), "{family}");
+        assert_eq!(words(0.25, None, Some((2.0, 0.0))), Some(0x8080_80FF), "{family}");
+        // If the tint can change the word, the word is refused.
+        assert_eq!(words(1.0, None, Some((0.0, 0.0))), None, "{family}");
+        assert_eq!(words(0.25, None, Some((0.0, 4.0))), None, "{family}");
+    }
+}
+
+/// WOR-2877: the same packer (0x14066bd09) tints the diffuse colours of a
+/// layer with `TintMode` 0 and 1 only. Mode 2 is "Specular only".
+#[test]
+fn the_tint_mode_of_a_layer_selects_the_tint_of_its_diffuse_words() {
+    let all = tables().expect("the shipped tables parse");
+    for (family, layer, member) in [
+        ("HardSurface", "Secondary", "Secondary"),
+        ("Organic", "Secondary", "Secondary"),
+        ("LayerBlend_V2", "BaseLayer1", "layerDefinition[0]"),
+    ] {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        // The diffuse and the wear diffuse word, each with its own tint.
+        let words = |tints: Option<[[f32; 3]; 2]>, mode: Option<f32>| {
+            let mut sources = BTreeMap::from([
+                ("material.Diffuse".to_owned(), vec![1.0; 3]),
+                ("param.WearDiffuseColor".to_owned(), vec![1.0; 3]),
+                ("param.DetailDiffuse".to_owned(), vec![1.0]),
+                ("param.DetailGloss".to_owned(), vec![1.0]),
+            ]);
+            if let Some([tint, wear]) = tints {
+                sources.insert("layer.TintColor".to_owned(), tint.to_vec());
+                sources.insert("layer.WearTint".to_owned(), wear.to_vec());
+            }
+            if let Some(mode) = mode {
+                sources.insert("param.TintMode".to_owned(), vec![mode]);
+            }
+            let layers = BTreeMap::from([(layer.to_owned(), LayerValues { sources, has_material: true })]);
+            let m = MaterialValues { layers, ..MaterialValues::default() };
+            let b = TableBinding::new(table, &m);
+            ["DiffRGB_DetailDiff", "WearDiffRGB_DetailGloss"]
+                .map(|w| b.value(Kind::I, &format!("{}{member}.{w}", table.material_block)))
+        };
+        let tints = Some([[0.5, 0.25, 0.125], [0.0; 3]]);
+        let white = [Some(0xFFFF_FFFF); 2];
+        for mode in [0.0, 1.0] {
+            assert_eq!(words(tints, Some(mode)), [Some(0xB480_5AFF), Some(0x0000_00FF)], "{family} {mode}");
+            assert_eq!(words(None, Some(mode)), [None; 2], "{family} {mode}");
+        }
+        assert_eq!(words(tints, Some(2.0)), white, "{family}");
+        assert_eq!(words(None, Some(2.0)), white, "{family}");
+        // The mode is a source, but a white tint needs none.
+        assert_eq!(words(tints, None), [None; 2], "{family}");
+        assert_eq!(words(Some([[1.0; 3]; 2]), None), white, "{family}");
+    }
+}
+
+/// WOR-2861: the same packer (0x14066c04c, 0x14066c051) multiplies the detail
+/// tiling by the layer's own tiling. The shaders read the detail map at the
+/// UV before the layer tiling (`LayerAttribs_ReadDetail` of `layerLib`).
+#[test]
+fn the_detail_tiling_of_a_layer_has_the_layer_tiling() {
+    let all = tables().expect("the shipped tables parse");
+    for (family, member) in
+        [("HardSurface", "Secondary"), ("Organic", "Secondary"), ("LayerBlend_V2", "layerDefinition[0]")]
+    {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        let layer = if family == "LayerBlend_V2" { "BaseLayer1" } else { member };
+        let word = |layer_tiling: f32, uv_tiling: f32, detail_tiling: f32| {
+            let sources = BTreeMap::from([
+                ("param.LayerTiling".to_owned(), vec![layer_tiling]),
+                ("layer.UVTiling".to_owned(), vec![uv_tiling]),
+                ("param.DetailTiling".to_owned(), vec![detail_tiling]),
+            ]);
+            let layers = BTreeMap::from([(layer.to_owned(), LayerValues { sources, has_material: true })]);
+            let m = MaterialValues { layers, ..MaterialValues::default() };
+            let leaf = format!("{}{member}.Tiling_DetailTiling", table.material_block);
+            TableBinding::new(table, &m).value(Kind::I, &leaf)
+        };
+        // Halves: 0x3C00 is 1, 0x4000 is 2, 0x4200 is 3, 0x4600 is 6, 0x4A00 is 12.
+        assert_eq!(word(1.0, 1.0, 3.0), Some(0x3C00_4200), "{family}");
+        assert_eq!(word(2.0, 1.0, 3.0), Some(0x4000_4600), "{family}");
+        assert_eq!(word(1.0, 2.0, 3.0), Some(0x4000_4600), "{family}");
+        assert_eq!(word(2.0, 2.0, 3.0), Some(0x4400_4A00), "{family}");
+    }
+}
+
+/// The threshold is on the constant of the layer material: the average of the
+/// spec map comes after it.
+#[test]
+fn the_spec_map_average_does_not_change_which_layer_is_a_metal() {
+    let all = tables().expect("the shipped tables parse");
+    let table = all.iter().find(|t| t.family == "HardSurface").expect("the table");
+    let sources = BTreeMap::from([
+        ("material.Specular".to_owned(), vec![1.0; 3]),
+        ("layer.TintColor".to_owned(), vec![0.5, 0.25, 0.0]),
+        ("param.DetailBump".to_owned(), vec![0.0]),
+        ("param.TintMode".to_owned(), vec![0.0]),
+        ("param.ShadingModel".to_owned(), vec![0.0]),
+    ]);
+    let layers = BTreeMap::from([("Wear".to_owned(), LayerValues { sources, has_material: true })]);
+    let texture_averages = BTreeMap::from([("Wear_TexSlot6".to_owned(), Some(0.04))]);
+    let m = MaterialValues { layers, texture_averages, ..MaterialValues::default() };
+    // sqrt(0.04) = 0.2 -> 0x33; sqrt(0.02) -> 0x24.
+    assert_eq!(TableBinding::new(table, &m).value(Kind::I, "PER_MATERIAL.Wear.SpecRGB_DetailBump"), Some(0x3324_0000));
+}
+
+#[test]
+fn a_metal_tint_is_a_rule_of_one_component_of_a_layer_word() {
+    let mut json: serde_json::Value =
+        serde_json::from_str(include_str!("../data/HardSurface.json")).expect("the table is JSON");
+    let rule = json["layer_words"]["SpecRGB_DetailBump"][0]["metal_tint"].clone();
+    json["layer_words"]["SpecRGB_DetailBump"][3]["metal_tint"] = rule;
+    let err = Table::parse(&json.to_string()).unwrap_err();
+    assert!(err.contains("metal_tint"), "{err}");
 }
 
 #[test]
@@ -1533,6 +1741,48 @@ fn a_binding_that_assumes_a_probe_uniform_holds_only_for_a_material_with_that_va
         "the vertex stage binds the pixel input in.UV.y for MAT.WorldTiling = 0; the material has 2"
     );
     assert!(failures["in.UV.w"].contains("MAT.PosScale = 0; the material has 1"), "{}", failures["in.UV.w"]);
+}
+
+/// A material parameter that only bends the mesh in the vertex stage (wind)
+/// keeps the probe's value there, as the export writes the mesh unbent
+/// (WOR-4054). Another parameter that differs still fails, and the pixel
+/// stage still reads the material's value.
+#[test]
+fn a_still_uniform_keeps_the_probe_value_in_the_vertex_stage_only() {
+    use starbreaker_shadergraph::vertex::Assumption;
+    let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    json["still_uniforms"] = serde_json::json!({"MAT.Wind_": "assumed: the mesh is not bent"});
+    let table = Table::parse(&json.to_string()).unwrap();
+    let mut m = material();
+    m.params.insert("Wind_Noise".to_owned(), vec![0.3]);
+    m.params.insert("Falloff".to_owned(), vec![0.5]);
+    let assume = |leaf: &str| Assumption { leaf: leaf.to_owned(), kind: Kind::F, bits: 0 };
+    let assumed = BTreeMap::from([
+        ("in.P.x".to_owned(), vec![assume("MAT.Wind_Noise")]),
+        ("in.P.y".to_owned(), vec![assume("MAT.Wind_Noise"), assume("MAT.Falloff")]),
+    ]);
+    let binding = TableBinding::new(&table, &m);
+    let failures = binding.assumption_failures(&assumed);
+    assert_eq!(failures.keys().collect::<Vec<_>>(), ["in.P.y"]);
+    assert!(failures["in.P.y"].contains("MAT.Falloff = 0; the material has 0.5"), "{}", failures["in.P.y"]);
+    assert_eq!(binding.vertex_value(Kind::F, "MAT.Wind_Noise"), None);
+    assert_eq!(binding.value(Kind::F, "MAT.Wind_Noise"), Some(0.3f32.to_bits()));
+
+    for (prefix, note) in [("MAT.Wind_", "no wind"), ("MAT.", "assumed: all"), ("CAM.Wind_", "assumed: not the material")] {
+        json["still_uniforms"] = serde_json::json!({prefix: note});
+        assert!(Table::parse(&json.to_string()).is_err(), "{prefix} {note}");
+    }
+}
+
+/// The note of a texture that only moves the mesh says that its value is
+/// assumed (WOR-4424).
+#[test]
+fn a_still_texture_has_a_note_that_starts_with_assumed() {
+    let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    json["still_textures"] = serde_json::json!({"Water": "assumed: the mesh is at rest"});
+    assert!(Table::parse(&json.to_string()).unwrap().still_textures.contains_key("Water"));
+    json["still_textures"] = serde_json::json!({"Water": "the mesh is at rest"});
+    assert!(Table::parse(&json.to_string()).is_err());
 }
 
 #[test]

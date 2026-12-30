@@ -19,7 +19,7 @@ for each mesh object of an asset, so a package object can have several.
   has no such node, on the bone of that name of the character's armature, from
   the bone's head (a bone child sits at the tail); else on the entity root.
 
-The caller makes the undo step and refreshes the materials of the returned meshes.
+The caller makes the undo step.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import bpy
 from mathutils import Matrix
 
 from ..runtime.constants import PROP_ENTITY_NAME, PROP_MESH_ASSET
+from ..runtime.container_scope import own_objects
 from .body_shape_scene import unscale
 
 # Blender's suffix for a second object of one name ("node.001").
@@ -63,7 +64,7 @@ def entity_tops(root: bpy.types.Object) -> dict[str, list[bpy.types.Object]]:
     unstamped asset wrapper, a second anchor below a node of the first) is not a top.
     """
     found: dict[str, list[bpy.types.Object]] = {}
-    for obj in root.children_recursive:
+    for obj in own_objects(root)[1:]:
         name = obj.get(PROP_ENTITY_NAME)
         if name and _owner_above(obj) != name:
             found.setdefault(str(name), []).append(obj)
@@ -87,7 +88,7 @@ def objects_of(top: bpy.types.Object) -> list[bpy.types.Object]:
     return found
 
 
-def _base(name: str) -> str:
+def base_name(name: str) -> str:
     return _COPY_SUFFIX.sub("", name)
 
 
@@ -95,7 +96,7 @@ def _node_name(obj: bpy.types.Object, instances: list[str]) -> str:
     """The node name of an object of a package object: the name the writer gave it
     (`<instance>_<index>_<node>`, `<instance>` an anchor's name less `_anchor`) or
     the asset's (`<node>`; a second copy `<node>.001`)."""
-    name = _base(obj.name)
+    name = base_name(obj.name)
     for instance in instances:
         if name.startswith(f"{instance}_"):
             index, _, node = name[len(instance) + 1:].partition("_")
@@ -106,7 +107,7 @@ def _node_name(obj: bpy.types.Object, instances: list[str]) -> str:
 
 def find_node(tops: list[bpy.types.Object], node: str) -> bpy.types.Object | None:
     """The object of node `node` among the objects of one package object (its anchors `tops`); any letter case."""
-    instances = [_base(t.name).removesuffix("_anchor") for t in tops]
+    instances = [base_name(t.name).removesuffix("_anchor") for t in tops]
     objects = [o for top in tops for o in objects_of(top)]
     exact = [o for o in objects if _node_name(o, instances) == node]
     if exact:

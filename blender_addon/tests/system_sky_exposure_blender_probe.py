@@ -2,7 +2,7 @@
 
 ``blender -b --factory-startup --python system_sky_exposure_blender_probe.py -- <dir> <result.json>``
 
-A fixture export in ``<dir>``: one package and a ``Data/skyboxes.json`` with one dim sky.
+A fixture export in ``<dir>``: one package, whose root empty the probe makes, and a ``Data/skyboxes.json`` with one dim sky.
 The factory cube and point light are removed: the scene has no sun. The probe sets an AgX
 view at 0 stops and chooses the system (``no_sun``); then turns the Star Lamp off, adds a
 sun lamp of the scene's own and chooses the system again (``with_sun``).
@@ -18,8 +18,9 @@ import bpy
 import numpy as np
 
 ADDON = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ADDON))
+sys.path[:0] = [str(ADDON), str(Path(__file__).resolve().parent)]
 
+import probe_package  # noqa: E402
 import starbreaker_addon  # noqa: E402
 
 args = sys.argv[sys.argv.index("--") + 1:]
@@ -50,11 +51,9 @@ for name in ("Cube", "Light"):
 
 starbreaker_addon.register()
 from starbreaker_addon.runtime.constants import SCENE_STAR_LAMP_PROP, SCENE_SYSTEM_SKY_PROP  # noqa: E402
-from starbreaker_addon.runtime.package_ops import import_package  # noqa: E402
 from starbreaker_addon.runtime.system_sky import PACKAGE_WORLD, STAR_LAMP_NAME  # noqa: E402
 
-package_root = import_package(bpy.context, package_path)
-bpy.context.view_layer.objects.active = package_root
+bpy.context.view_layer.objects.active = probe_package.package_root(package_path, "Fixture")
 scene = bpy.context.scene
 
 

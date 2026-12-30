@@ -63,10 +63,9 @@ across ships. Passing a package folder as the root produces a
 double-nested `Packages/.../Packages/...` layout.
 
 The exporter also assembles `scene.blend` next to `scene.json`. There is
-no import operator: open that file (`bpy.ops.wm.open_mainfile`), and with
-the addon enabled its load-post handler rebuilds the package materials
-(preference "Refresh unloaded materials after file load", on by default;
-the N-panel's **Refresh Materials** does the same on demand).
+no import operator: open that file (`bpy.ops.wm.open_mainfile`). The exporter has made all
+materials; the addon only runs the passes that this scene still needs
+(`runtime/package_passes.py`).
 
 **Default test target: LOD 0, TEX0.** Validate against the
 `<entity>_LOD0_TEX0` package; TEX0 is the canonical test baseline, not
@@ -112,6 +111,14 @@ leaves gears with a per-scope body clip folded.
 current pose (a higher engine layer: it wins shared bones); `apply_animation_mode` instead
 drops an applied clip that shares a bone. For a clip an interaction state plays while
 landed (the Hyun's `cargo_deploy`, WOR-1684).
+
+**`landing_gear.apply_flight_pose(context, root)`** — takes the root *object* and poses the
+whole ship for flight: gear up, VTOL off, mining or tractor arm in, wings and fins out, cargo tray in, support legs in,
+ladder folded, turret doors closed, engine nozzles half open (the panel's **Flight Pose**).
+It raises, with the ship back in bind, if any step fails. An arm that the package does not
+have (the MPUV's, by default) is skipped, and `arm_clip` stays `None`.
+Gear with `always_visible` false is hidden while it is stowed; the next pose or clip shows it again.
+`apply_landing_gear_pose(context, root, "bind")` resets.
 
 **`clear_animation_mode(context, root, animation_name)`** — shorthand
 for `apply_animation_mode(..., mode="none")`.

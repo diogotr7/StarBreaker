@@ -304,6 +304,8 @@ fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
         channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha],
         margin: [0.0, 0.0],
         volume: None,
+        cube: None,
+        points: None,
         layer: layer.map(str::to_owned),
     };
     let normal = texture("Base_Normal", InputClass::Texture, Encoding::Signed, Some("Base"));

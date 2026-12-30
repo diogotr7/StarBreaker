@@ -397,3 +397,69 @@ fn representative_bundled_exports_preserve_semantic_metadata() {
         );
     });
 }
+
+/// The Javelin's vehicle file declares four front winglets that its hull mesh
+/// lacks (`data/hull_part_repairs.json`). A plain export has them.
+#[test]
+#[ignore = "requires Game2.dcb and Data.p4k; set STARBREAKER_TEST_DCB/STARBREAKER_TEST_P4K when needed"]
+fn javelin_export_has_its_front_winglets() {
+    with_integration_context(|db, p4k| {
+        let idx = starbreaker_datacore::loadout::EntityIndex::new(db);
+        let record = idx.find_record("AEGS_Javelin").expect("AEGS_Javelin not found");
+        let opts = starbreaker_3d::ExportOptions {
+            material_mode: starbreaker_3d::MaterialMode::Colors,
+            include_interior: false,
+            include_attachments: false,
+            ..Default::default()
+        };
+        let glb = export_entity_json(db, p4k, record, &opts);
+        for name in ["Wing_Front_Right_Top", "Wing_Front_Right_Bottom", "Wing_Front_Left_Top", "Wing_Front_Left_Bottom"] {
+            let materials = node_material_names(&glb, name);
+            assert!(materials.iter().any(|m| m.to_lowercase().contains("mid_panel")), "{name}: {materials:?}");
+        }
+    });
+}
+
+/// Fails when a game patch makes a built-in repair useless or breaks it.
+#[test]
+#[ignore = "requires Data.p4k; set STARBREAKER_TEST_P4K when needed"]
+fn built_in_loadout_repairs_match_the_game_data() {
+    with_integration_context(|db, p4k| {
+        let mut idx = starbreaker_datacore::loadout::EntityIndex::new(db);
+        let skipped = starbreaker_3d::add_built_in_loadout_repairs(&mut idx, p4k);
+        assert!(skipped.is_empty(), "out of date: {skipped:#?}");
+        for entry in starbreaker_datacore::loadout_repairs::LoadoutRepairs::built_in().additions {
+            for entity in &entry.entities {
+                let plain = starbreaker_datacore::loadout::EntityIndex::new(db);
+                let record = plain.find_record(entity).unwrap();
+                let before = starbreaker_3d::resolve_archive_loadout(db, p4k, &plain, record);
+                let after = starbreaker_3d::resolve_archive_loadout(db, p4k, &idx, record);
+                for port in &entry.ports {
+                    let item = |tree: &starbreaker_datacore::loadout::LoadoutTree| {
+                        tree.root.children.iter().find(|c| c.item_port_name.eq_ignore_ascii_case(port))
+                            .map(|c| (c.entity_name.clone(), c.offset_rotation))
+                    };
+                    assert_eq!(item(&before), None, "{entity} now fills {port}");
+                    assert_eq!(item(&after), Some((entry.class.clone(), entry.rotation)), "{entity} {port}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires Data.p4k; set STARBREAKER_TEST_P4K when needed"]
+fn plain_javelin_loadout_has_its_side_turrets() {
+    fn count(nodes: &[starbreaker_datacore::loadout::LoadoutNode], name: &str) -> usize {
+        nodes.iter()
+            .map(|n| usize::from(n.entity_name.starts_with(name) && n.geometry_path.is_some()) + count(&n.children, name))
+            .sum()
+    }
+    with_integration_context(|db, p4k| {
+        let idx = starbreaker_3d::archive_entity_index(db, p4k);
+        let record = idx.find_record("AEGS_Javelin").expect("AEGS_Javelin not found");
+        let tree = starbreaker_3d::resolve_archive_loadout(db, p4k, &idx, record);
+        assert_eq!(count(&tree.root.children, "AEGS_Javelin_Side_Turret_"), 6);
+        assert_eq!(count(&tree.root.children, "APAR_BallisticGatling_S4_CapitalShip"), 12);
+    });
+}

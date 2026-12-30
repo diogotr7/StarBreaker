@@ -26,13 +26,13 @@ fn test_identify_meshes_with_decals_excludes_pom_only_damage_material() {
 }
 
 #[test]
-fn test_identify_meshes_with_decals_keeps_non_meshdecal_stencil_material() {
+fn test_identify_meshes_with_decals_keeps_non_meshdecal_decal_material() {
     let mesh_materials = vec![(
         "marksman".to_string(),
         vec![(
             "graphic_decals_a".to_string(),
             "Illum".to_string(),
-            "%VERTDATA%STENCIL_MAP%USE_DAMAGE_MAP".to_string(),
+            "%NORMAL_MAP%VERTCOLORS%DECAL".to_string(),
             vec![
                 "StencilOpacity".to_string(),
                 "StencilDiffuseColor".to_string(),
@@ -213,145 +213,27 @@ fn test_collect_decal_vertices_empty_faces() {
     assert_eq!(result.vertex_groups[0].vertex_indices.len(), 0);
 }
 
+/// Not by the name, which two slots can share, and not by the number in the `.mtl` (WOR-4135).
 #[test]
-fn test_decal_face_indices_use_source_material_id() {
-    let mesh = Mesh {
-        positions: vec![[0.0, 0.0, 0.0]; 6],
-        indices: vec![0, 1, 2, 3, 4, 5],
-        uvs: None,
-        secondary_uvs: None,
-        normals: None,
-        tangents: None,
-        colors: None,
-        submeshes: vec![SubMesh { zone: None,
-            material_name: None,
-            material_id: 0,
-            source_material_id: Some(2),
-            first_index: 0,
-            num_indices: 6,
-            first_vertex: 0,
-            num_vertices: 6,
-            node_parent_index: 0,
-        }],
-        model_min: [0.0, 0.0, 0.0],
-        model_max: [0.0, 0.0, 0.0],
-        scaling_min: [0.0, 0.0, 0.0],
-        scaling_max: [0.0, 0.0, 0.0],
-        skin: None,
-        morph_targets: Vec::new(),
+fn decal_faces_are_those_of_the_slot_number_in_the_mesh() {
+    let submesh = |material_id: u32, source_material_id: u32| SubMesh {
+        zone: None,
+        material_name: Some("--".to_string()),
+        material_id,
+        source_material_id: Some(source_material_id),
+        first_index: material_id * 3,
+        num_indices: 3,
+        first_vertex: 0,
+        num_vertices: 0,
+        node_parent_index: 0,
     };
-    let mesh_with_decals = MeshWithDecals {
-        mesh_path: "source_id_mesh".to_string(),
-        decal_materials: vec![DecalMaterial {
-            material_name: "decal".to_string(),
-            is_decal: true,
-            is_pom: false,
-            material_index: 2,
-        }],
-        decal_face_indices: Vec::new(),
-    };
+    let mut mesh = Mesh::empty();
+    mesh.indices = vec![0, 1, 2, 3, 4, 5];
+    mesh.submeshes = vec![submesh(0, 1), submesh(1, 7)];
+    let material = DecalMaterial { material_name: "--".to_string(), is_decal: true, is_pom: false, material_index: 1 };
+    let decals = MeshWithDecals { mesh_path: "hull".to_string(), decal_materials: vec![material], decal_face_indices: Vec::new() };
 
-    let faces = decal_face_indices_for_mesh(&mesh, &mesh_with_decals);
-
-    assert_eq!(faces, vec![0, 1]);
-}
-
-#[test]
-fn test_decal_face_indices_fall_back_to_submesh_material_name() {
-    let mesh = Mesh {
-        positions: vec![[0.0, 0.0, 0.0]; 3],
-        indices: vec![0, 1, 2],
-        uvs: None,
-        secondary_uvs: None,
-        normals: None,
-        tangents: None,
-        colors: None,
-        submeshes: vec![SubMesh { zone: None,
-            material_name: Some("Decal_POM".to_string()),
-            material_id: 7,
-            source_material_id: None,
-            first_index: 0,
-            num_indices: 3,
-            first_vertex: 0,
-            num_vertices: 3,
-            node_parent_index: 0,
-        }],
-        model_min: [0.0, 0.0, 0.0],
-        model_max: [0.0, 0.0, 0.0],
-        scaling_min: [0.0, 0.0, 0.0],
-        scaling_max: [0.0, 0.0, 0.0],
-        skin: None,
-        morph_targets: Vec::new(),
-    };
-    let mesh_with_decals = MeshWithDecals {
-        mesh_path: "name_fallback_mesh".to_string(),
-        decal_materials: vec![DecalMaterial {
-            material_name: "Decal_POM".to_string(),
-            is_decal: true,
-            is_pom: true,
-            material_index: 24,
-        }],
-        decal_face_indices: Vec::new(),
-    };
-
-    let faces = decal_face_indices_for_mesh(&mesh, &mesh_with_decals);
-
-    assert_eq!(faces, vec![0]);
-}
-
-#[test]
-fn test_decal_face_indices_prefers_material_name_over_mismatched_source_material_id() {
-    let mesh = Mesh {
-        positions: vec![[0.0, 0.0, 0.0]; 6],
-        indices: vec![0, 1, 2, 3, 4, 5],
-        uvs: None,
-        secondary_uvs: None,
-        normals: None,
-        tangents: None,
-        colors: None,
-        submeshes: vec![
-            SubMesh { zone: None,
-                material_name: Some("Damage_Internal_Structure".to_string()),
-                material_id: 0,
-                source_material_id: Some(2),
-                first_index: 0,
-                num_indices: 3,
-                first_vertex: 0,
-                num_vertices: 3,
-                node_parent_index: 0,
-            },
-            SubMesh { zone: None,
-                material_name: Some("Decal_POM_A".to_string()),
-                material_id: 1,
-                source_material_id: Some(7),
-                first_index: 3,
-                num_indices: 3,
-                first_vertex: 3,
-                num_vertices: 3,
-                node_parent_index: 0,
-            },
-        ],
-        model_min: [0.0, 0.0, 0.0],
-        model_max: [0.0, 0.0, 0.0],
-        scaling_min: [0.0, 0.0, 0.0],
-        scaling_max: [0.0, 0.0, 0.0],
-        skin: None,
-        morph_targets: Vec::new(),
-    };
-    let mesh_with_decals = MeshWithDecals {
-        mesh_path: "prefer_name_mesh".to_string(),
-        decal_materials: vec![DecalMaterial {
-            material_name: "Decal_POM_A".to_string(),
-            is_decal: true,
-            is_pom: true,
-            material_index: 2,
-        }],
-        decal_face_indices: Vec::new(),
-    };
-
-    let faces = decal_face_indices_for_mesh(&mesh, &mesh_with_decals);
-
-    assert_eq!(faces, vec![1]);
+    assert_eq!(decal_faces(&mesh, &decals, &[]).unwrap(), vec![(1, 1)]);
 }
 
 #[test]
@@ -380,6 +262,7 @@ fn test_validate_vertex_groups_valid() {
         VertexGroup {
             name: "starbreaker_decal_offset".to_string(),
             vertex_indices: vec![0, 1, 2, 3],
+            weights: Default::default(),
         },
     ];
     
@@ -392,6 +275,7 @@ fn test_validate_vertex_groups_empty_name() {
         VertexGroup {
             name: "".to_string(),
             vertex_indices: vec![0, 1],
+            weights: Default::default(),
         },
     ];
     
@@ -404,8 +288,59 @@ fn test_validate_vertex_groups_out_of_bounds() {
         VertexGroup {
             name: "Group".to_string(),
             vertex_indices: vec![0, 1, 15],  // 15 is out of bounds
+            weights: Default::default(),
         },
     ];
     
     assert!(validate_vertex_groups(&vgroups, 10).is_err());
+}
+
+/// WOR-3004: the Starfarer dirt is a plain `MeshDecal` flush with the paint. It
+/// lifts half way; a vertex it shares with a full-offset decal keeps weight 1,
+/// and the weights follow the vertices into a node subset.
+#[test]
+fn plain_mesh_decal_vertices_lift_half_way() {
+    let submesh = |name: &str, material_id: u32, first_index: u32| SubMesh {
+        zone: None,
+        material_name: Some(name.to_string()),
+        material_id,
+        source_material_id: None,
+        first_index,
+        num_indices: 3,
+        first_vertex: 0,
+        num_vertices: 7,
+        node_parent_index: 0,
+    };
+    let mesh = Mesh {
+        positions: vec![[0.0; 3]; 7],
+        indices: vec![0, 1, 2, 2, 3, 4, 4, 5, 6],
+        uvs: None,
+        secondary_uvs: None,
+        normals: None,
+        tangents: None,
+        colors: None,
+        submeshes: vec![submesh("paint", 0, 0), submesh("dirt_decals", 1, 3), submesh("decal_pom", 2, 6)],
+        model_min: [0.0; 3],
+        model_max: [0.0; 3],
+        scaling_min: [0.0; 3],
+        scaling_max: [0.0; 3],
+        skin: None,
+        morph_targets: Vec::new(),
+    };
+    let materials = [
+        ("paint", "Illum", "%NORMAL_MAP"),
+        ("dirt_decals", "MeshDecal", "%DIFFUSE_MAP"),
+        ("decal_pom", "MeshDecal", "%PARALLAX_OCCLUSION_MAPPING%USE_DAMAGE_MAP"),
+    ];
+    let sources = materials.iter().map(|(n, s, m)| (n.to_string(), s.to_string(), m.to_string(), vec![])).collect();
+    let decals = identify_meshes_with_decals(&[("hull".to_string(), sources)]).unwrap().remove(0);
+    let kind = |i: usize| DecalLiftKind { plain: is_plain_mesh_decal(materials[i].1, materials[i].2), sheet: true };
+    let group = decal_group(&mesh, &decals, Some(kind), &decal_host_split::face_nodes(&mesh), &[]).unwrap();
+
+    assert_eq!(group.vertex_indices, vec![2, 3, 4, 5, 6]);
+    assert_eq!(group.weights, HashMap::from([(2, 0.5), (3, 0.5)]));
+
+    let remapped = remap_vertex_groups(Some(&vec![group]), &HashMap::from([(3, 0), (4, 1)])).unwrap();
+    assert_eq!(remapped[0].vertex_indices, vec![0, 1]);
+    assert_eq!(remapped[0].weights, HashMap::from([(0, 0.5)]));
 }

@@ -1,27 +1,19 @@
-"""Test helper: a small stand-in for Blender's node API, with an evaluator.
+"""Test helper: a small stand-in for Blender's node API.
 
 ``install()`` puts a fake ``bpy`` module in ``sys.modules`` (only when Blender
 is not there) and returns it. Node trees, nodes, sockets, links and the group
-interface have the attributes that the shader graph emitter uses. The socket
-lists of each node type are those of Blender 5.x.
-
-``evaluate(socket, context)`` gives the value of an output socket as Blender
-computes it, for the node types in ``_SPECS``. ``context`` gives the mesh and
-view values (``FakeContext``). The stub tests compare it with
-``shader_graph_eval.evaluate``: the two are independent, one works on nodes by
-Blender's operation names and one on the graph by the contract's names.
+interface have the attributes that the add-on reads from the materials of the
+exporter. The socket lists of each node type are those of Blender 5.x.
+``emission_gate(nodes, links)`` puts the gate of the exporter in a tree.
 """
 
 from __future__ import annotations
 
-import math
 import sys
 import types
 from pathlib import Path
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable
-
-from shader_graph_eval import FLOAT_OPS, apply, vec
+from typing import Any
 
 F, V, C, S = "VALUE", "VECTOR", "RGBA", "SHADER"
 #: Node type -> (inputs, outputs), each a list of (name, socket type).
@@ -64,6 +56,8 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeBsdfHair": ([("Color", C), ("Offset", F), ("RoughnessU", F), ("RoughnessV", F), ("Tangent", V)], [("BSDF", S)]),
     "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Is Transmission Ray", F), ("Is Glossy Ray", F), ("Ray Length", F),
                                  ("Ray Depth", F), ("Diffuse Depth", F), ("Glossy Depth", F)]),
+    "ShaderNodeRaycast": ([("Position", V), ("Direction", V), ("Length", F)],
+                          [("Is Hit", F), ("Self Hit", F), ("Hit Distance", F), ("Hit Position", V), ("Hit Normal", V)]),
     "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
     "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
@@ -83,6 +77,18 @@ class Socket:
         self.default_value = _DEFAULTS[socket_type]
         self.links: list[Link] = []
         self.enabled, self.hide = True, False
+
+    @property
+    def default_value(self) -> Any:
+        return self._default_value
+
+    @default_value.setter
+    def default_value(self, value: Any) -> None:
+        """As Blender: a colour takes 4 numbers and a vector takes 3."""
+        wanted = {V: 3, C: 4}.get(self.type)
+        if wanted is not None and len(value) != wanted:
+            raise ValueError(f"{self.node.bl_idname} {self.name}: sequences of dimension 0 should contain {wanted} items, not {len(value)}")
+        self._default_value = value
 
     @property
     def is_linked(self) -> bool:
@@ -177,6 +183,14 @@ class Node:
         self._node_tree: Tree | None = None
         inputs, outputs = _SPECS[bl_idname]
         self.inputs = Sockets(Socket(self, n, t, False) for n, t in inputs)
+        # The defaults of Blender 5.3, which are not those of 5.1 (``node_utils.new_node``).
+        if bl_idname == "ShaderNodeMix":
+            self.inputs[0].default_value = 1.0
+        if bl_idname == "ShaderNodeBsdfPrincipled":
+            self.inputs["Subsurface Scale"].default_value = 0.005
+            self.subsurface_method = "RANDOM_WALK"
+            methods = dict.fromkeys(("BURLEY", "RANDOM_WALK", "RANDOM_WALK_LEGACY", "RANDOM_WALK_SKIN"))
+            self.bl_rna = types.SimpleNamespace(properties={"subsurface_method": types.SimpleNamespace(enum_items=methods)})
         self.outputs = Sockets(Socket(self, n, t, True) for n, t in outputs)
         if bl_idname == "NodeGroupInput":
             self.outputs = Sockets(Socket(self, i.name, _SOCKET_TYPES[i.socket_type], True) for i in tree.interface.items("INPUT"))
@@ -214,6 +228,12 @@ class Nodes(list):
     def get(self, name: str) -> Node | None:
         """As ``bpy_prop_collection.get``: the node of that name."""
         return next((node for node in self if node.name == name), None)
+
+    def remove(self, node: Node) -> None:
+        """As ``Nodes.remove``: the links of the node go too."""
+        super().remove(node)
+        for link in [link for link in self.tree.links if node in (link.from_node, link.to_node)]:
+            self.tree.links.remove(link)
 
     def clear(self) -> None:
         del self[:]
@@ -357,6 +377,8 @@ class NodeGroups:
 
 
 class Material(dict):
+    __hash__, __eq__ = object.__hash__, object.__eq__  # by identity, as a Blender ID
+
     def __init__(self, name: str) -> None:
         super().__init__()
         self.name, self.use_nodes, self.node_tree = name, True, Tree(name)
@@ -367,11 +389,23 @@ class Material(dict):
         self.use_transparent_shadow = True
 
 
+def emission_gate(nodes: Any, links: Any) -> Any:
+    """The output that a gated glow is multiplied by. The add-on knows the gate by its label."""
+    gate = nodes.new("ShaderNodeMath")
+    gate.label = "Emission Gate"
+    return gate.outputs[0]
+
+
+#: The scene that ``bpy.context.scene`` gives.
+SCENE = types.SimpleNamespace(name="Scene")
+
+
 def install(test: Any = None) -> Any:
     """The ``bpy`` of the stub suite (made here when no other test made one), with the
     package stubs that let a test import one importer module and not the whole add-on.
 
-    With ``test``: ``bpy.data.node_groups`` is a fresh ``NodeGroups`` for that test."""
+    With ``test``: ``bpy.data.node_groups`` is a fresh ``NodeGroups`` for that test, and
+    ``bpy.data.materials`` is an empty list when no other test made one."""
     root = Path(__file__).resolve().parents[1] / "starbreaker_addon"
     for name, path in (
         ("starbreaker_addon", root),
@@ -400,212 +434,7 @@ def install(test: Any = None) -> Any:
         before = getattr(bpy.data, "node_groups", missing)
         bpy.data.node_groups = NodeGroups()
         test.addCleanup(lambda: delattr(bpy.data, "node_groups") if before is missing else setattr(bpy.data, "node_groups", before))
+        if getattr(bpy.data, "materials", None) is None:
+            bpy.data.materials = []
+            test.addCleanup(setattr, bpy.data, "materials", None)
     return bpy
-
-
-# -- evaluator -------------------------------------------------------------------
-
-#: The scene that ``bpy.context.scene`` gives; the evaluator reads its values from a ``FakeContext``.
-SCENE = types.SimpleNamespace(name="Scene")
-
-
-@dataclass
-class FakeContext:
-    """The mesh and view values at the shaded point, as Blender's nodes give them."""
-
-    uv: dict[str, tuple] = field(default_factory=lambda: {"UVMap": (0.3, 0.6, 0.0), "UVMap.001": (0.7, 0.2, 0.0)})
-    tangent: tuple = (1.0, 0.0, 0.0)
-    #: Blender's bitangent, as a Normal Map node with the colour (0.5, 1, 0.5) gives it.
-    bitangent: tuple = (0.0, 1.0, 0.0)
-    #: The geometry normal as Blender gives it: turned to the viewer on a back face.
-    normal: tuple = (0.0, 0.0, 1.0)
-    incoming: tuple = (0.0, 0.6, 0.8)
-    view_distance: float = 5.0
-    #: The depth of the point along the camera axis (Camera Data "View Z Depth").
-    view_z_depth: float = 4.0
-    #: The Window coordinate: 0..1 from the left and from the bottom of the image.
-    window: tuple = (0.25, 0.8, 0.0)
-    #: The camera's X axis in the world (a Vector Transform from camera to world of (1, 0, 0)).
-    camera_right: tuple = (0.6, 0.0, -0.8)
-    #: The random number from 0 to 1 that a White Noise node gives for the shaded point.
-    dither: float = 0.25
-    #: Scene properties that an Attribute node of type View Layer reads, by name.
-    scene: dict[str, float] = field(default_factory=dict)
-    #: Object properties that an Attribute node of type Object reads, by name (absent: 0).
-    object_properties: dict[str, tuple] = field(default_factory=dict)
-    backfacing: float = 0.0
-    #: The kind of the ray that hit the point: ``camera``, ``shadow``, ``transmission`` or another (a bounce).
-    ray: str = "camera"
-    #: Light Path "Ray Depth". Cycles gives a shadow ray the depth of the bounce after its
-    #: point (1 from a camera hit); EEVEE's shadow pass gives 0 (WOR-2450 probe, Blender 5.3.1).
-    ray_depth: float = 0.0
-    #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
-    vertex_color: tuple = (0.2, 0.05, 0.001)
-    vertex_alpha: float = 0.4
-    #: (image, (u, v, w) in Blender's convention) -> ((r, g, b), alpha), the stored values.
-    image: Callable[[Any, tuple], tuple] = lambda image, uv: ((0.0, 0.0, 0.0), 1.0)
-    #: The scene's current frame (with a subframe), first frame and frame rate (``fps / fps_base``).
-    frame: float = 37.5
-    frame_start: int = 11
-    fps: int = 30
-    fps_base: float = 1.001
-    #: Light Path "Ray Length": in a light's tree, the distance from the shaded point to the light.
-    ray_length: float = 5.0
-    #: Texture Coordinate "Object": in a light's tree, the sampled point of the light in its frame.
-    object_coordinate: tuple = (0.0, 0.0, 0.0)
-    #: A Vector Transform of a direction from world to object (default: the object is not turned).
-    world_to_object: Callable[[tuple], tuple] = lambda v: tuple(v)
-
-
-def drive(socket: Socket, context: FakeContext) -> float:
-    """The value of a driven socket: its scripted expression with the scene values of ``context``."""
-    fcurve = next(f for f in socket.node.tree.animation_data.drivers if f.socket is socket)
-    driver = fcurve.driver
-    assert fcurve.data_path == "default_value" and driver.type == "SCRIPTED"
-    scene = {"frame_start": context.frame_start, "render.fps": context.fps, "render.fps_base": context.fps_base}
-    names = {"frame": context.frame}
-    for variable in driver.variables:
-        target = variable.targets[0]
-        # The scene that renders, not the scene the group was built in: a cached group
-        # reused in another scene must read that scene's time (WOR-1182 review).
-        assert variable.type == "CONTEXT_PROP" and target.context_property == "ACTIVE_SCENE" and target.id is None
-        names[variable.name] = scene[target.data_path]
-    return float(eval(driver.expression, {"__builtins__": {}}, names))
-
-
-_MATH = {
-    "ADD": "add", "SUBTRACT": "sub", "MULTIPLY": "mul", "DIVIDE": "div", "MINIMUM": "min", "MAXIMUM": "max",
-    "POWER": "pow", "LESS_THAN": "lt", "GREATER_THAN": "gt", "SQRT": "sqrt", "ABSOLUTE": "abs", "FLOOR": "floor",
-    "FRACT": "fract", "SINE": "sin", "COSINE": "cos", "SIGN": "sign", "COMPARE": "compare", "MULTIPLY_ADD": "madd",
-    "MODULO": "frem", "EXPONENT": "exp", "LOGARITHM": "log",
-}
-_VECTOR_MATH = {
-    "ADD": "vadd", "SUBTRACT": "vsub", "MULTIPLY": "vmul", "DIVIDE": "vdiv", "MINIMUM": "vmin", "MAXIMUM": "vmax",
-    "ABSOLUTE": "vabs", "FLOOR": "vfloor", "FRACTION": "vfract", "NORMALIZE": "normalize", "MULTIPLY_ADD": "vmadd",
-}
-_ARITY = {"sqrt": 1, "abs": 1, "floor": 1, "fract": 1, "sin": 1, "cos": 1, "sign": 1, "exp": 1, "compare": 3, "madd": 3,
-          "vabs": 1, "vfloor": 1, "vfract": 1, "normalize": 1, "vmadd": 3}
-
-
-def _convert(value: Any, source: str, target: str) -> Any:
-    if target == F:
-        assert source == F, "the emitter must not link a vector to a float input"
-        return value
-    return vec(value)[:3] if target in (V, C) else value
-
-
-def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
-    """The value of an output socket. ``frame``: (group node, its frame) inside a group."""
-    node = socket.node
-    index = list(node.outputs).index(socket)
-
-    def read(position: int, where: Node = node, inner: Any = frame) -> Any:
-        target = where.inputs[position]
-        if target.links:
-            source = target.links[0].from_socket
-            return _convert(evaluate(source, context, inner), source.type, target.type)
-        return target.default_value[:3] if target.type in (V, C) else target.default_value
-
-    kind = node.bl_idname
-    if kind == "NodeGroupInput":
-        outer, outer_frame = frame
-        return read(index, outer, outer_frame)
-    if kind == "ShaderNodeGroup":
-        output = next(n for n in node.node_tree.nodes if n.bl_idname == "NodeGroupOutput")
-        return read(index, output, (node, frame))
-    if kind == "ShaderNodeMath":
-        name = _MATH[node.operation]
-        value = apply(name, [read(i) for i in range(_ARITY.get(name, 2))])
-        return min(max(value, 0.0), 1.0) if node.use_clamp else value
-    if kind == "ShaderNodeVectorMath":
-        if node.operation == "SCALE":
-            return apply("scale", [read(0), read(3)])
-        if node.operation == "DOT_PRODUCT":
-            assert index == 1, "Dot Product gives its result on the Value output"
-            return apply("dot", [read(0), read(1)])
-        if node.operation == "LENGTH":
-            assert index == 1, "Length gives its result on the Value output"
-            vector = read(0)
-            return apply("sqrt", [apply("dot", [vector, vector])])
-        assert index == 0
-        name = _VECTOR_MATH[node.operation]
-        return apply(name, [read(i) for i in range(_ARITY.get(name, 2))])
-    if kind == "ShaderNodeClamp":
-        assert node.clamp_type == "MINMAX"
-        return apply("clamp", [read(0), read(1), read(2)])
-    if kind == "ShaderNodeMix":
-        assert node.clamp_factor is False
-        if node.data_type == "FLOAT":
-            assert index == 0
-            return apply("mix", [read(2), read(3), read(0)])
-        assert node.data_type == "VECTOR" and node.factor_mode == "NON_UNIFORM" and index == 1
-        return apply("vmix", [read(4), read(5), read(1)])
-    if kind == "ShaderNodeMapRange":
-        assert node.data_type == "FLOAT" and node.interpolation_type == "SMOOTHSTEP"
-        assert (read(3), read(4)) == (0.0, 1.0)
-        return FLOAT_OPS["smoothstep"](read(1), read(2), read(0))
-    if kind == "ShaderNodeCombineXYZ":
-        return (read(0), read(1), read(2))
-    if kind in ("ShaderNodeSeparateXYZ", "ShaderNodeSeparateColor"):
-        return read(0)[index]
-    if kind == "ShaderNodeRGB":
-        return socket.default_value[:3]
-    if kind == "ShaderNodeValue":
-        animation = node.tree.animation_data
-        if animation is not None and any(f.socket is socket for f in animation.drivers):
-            return drive(socket, context)
-        return socket.default_value
-    if kind == "ShaderNodeTexImage":
-        assert node.extension == "REPEAT"
-        assert node.inputs[0].links, "an Image Texture with no coordinate uses the active UV layer"
-        return context.image(node.image, read(0))[index]
-    if kind == "ShaderNodeUVMap":
-        return context.uv[node.uv_map]
-    if kind == "ShaderNodeTangent":
-        assert node.direction_type == "UV_MAP"
-        return context.tangent
-    if kind == "ShaderNodeNormalMap":
-        assert node.space == "TANGENT" and read(0) == 1.0 and read(1) == (0.5, 1.0, 0.5)
-        return context.bitangent
-    if kind == "ShaderNodeVertexColor":
-        assert node.layer_name == "Color"
-        return (context.vertex_color, context.vertex_alpha)[index]
-    if kind == "ShaderNodeLightPath":
-        if socket.name == "Ray Length":
-            return context.ray_length
-        if socket.name == "Ray Depth":
-            return context.ray_depth
-        if socket.name in ("Diffuse Depth", "Glossy Depth"):
-            return 0.0  # a camera ray, or a view through glass
-        kinds = {"Is Camera Ray": "camera", "Is Shadow Ray": "shadow", "Is Transmission Ray": "transmission",
-                 "Is Glossy Ray": "glossy"}
-        return float(kinds[socket.name] == context.ray)
-    if kind == "ShaderNodeCameraData":
-        return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
-    if kind == "ShaderNodeTexCoord":
-        return {"Window": context.window, "Object": context.object_coordinate}[socket.name]
-    if kind == "ShaderNodeVectorTransform" and node.convert_from == "WORLD":
-        assert (node.vector_type, node.convert_to) == ("VECTOR", "OBJECT")
-        return tuple(context.world_to_object(read(0)))
-    if kind == "ShaderNodeVectorTransform":
-        assert (node.vector_type, node.convert_from, node.convert_to) == ("VECTOR", "CAMERA", "WORLD")
-        assert not node.inputs[0].links and tuple(read(0)) == (1.0, 0.0, 0.0)
-        return context.camera_right
-    if kind == "ShaderNodeTexWhiteNoise":
-        assert node.noise_dimensions == "3D"
-        assert node.inputs[0].links and node.inputs[0].links[0].from_socket.name == "Position"
-        assert node.inputs[0].links[0].from_socket.node.bl_idname == "ShaderNodeNewGeometry"
-        return (context.dither, (context.dither,) * 3)[index]
-    if kind == "ShaderNodeAttribute" and node.attribute_type == "OBJECT":
-        assert socket.name == "Vector"
-        return tuple(context.object_properties.get(node.attribute_name, (0.0, 0.0, 0.0)))
-    if kind == "ShaderNodeAttribute":
-        assert node.attribute_type == "VIEW_LAYER" and socket.name == "Fac"
-        return context.scene.get(node.attribute_name, 0.0)  # Blender reads a missing property as 0
-    if kind == "ShaderNodeNewGeometry":
-        return {"Position": (0.0, 0.0, 0.0), "Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
-    raise KeyError(kind)
-
-
-def srgb_to_linear(c: float) -> float:
-    return c / 12.92 if c <= 0.04045 else math.pow((c + 0.055) / 1.055, 2.4)

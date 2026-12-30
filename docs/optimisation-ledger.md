@@ -723,3 +723,113 @@ batch); owner-decision queue in the report §Owner decisions.
   check first — see handoff §12.
 - R3 resvg bump: CLOSED (no perf payoff; hygiene-only, bundle with a future
   unavoidable re-freeze if ever).
+
+---
+
+## Pass 2026-12-27 to 2026-12-29 — faster exports on `feature/faster-materials` (WOR-3999)
+
+Two rounds of audits, one branch per change, then one join. Merged as
+`3c2ca4dfb`. Two earlier steps, WOR-3979 and WOR-4062, are in the base.
+
+**How it was measured.** Release exporters, 3 runs each in turn, median, on a
+quiet Ryzen 5800X with 32 GB of RAM. `scripts/perf_compare.py` compares time,
+RAM and every exported file. "Second PC" is a slower machine with 12 threads
+and a 9 GB limit; compare its times only with each other. Raw tables:
+`ships/wor3999/step1`, `ships/wor3999/step2-*` and
+`ships/wor4356/second-pc/results`.
+
+### Result: base `7ffea33e0` against all speed-ups `0f9d47293`
+
+| Export | Base | All | Less time | RAM peak |
+|---|---|---|---|---|
+| Valkyrie | 91.0 s | 44.6 s | 51 % | 9.5 → 7.1 GiB |
+| Ironclad | 409.7 s | 203.3 s | 50 % | 25.9 → 21.0 GiB |
+| Cutter | 90.1 s | 52.4 s | 42 % | 8.6 → 6.9 GiB |
+| Tyilui | 203.0 s | 118.2 s | 42 % | 11.5 → 9.2 GiB |
+| M50 | 23.3 s | 14.0 s | 40 % | 4.0 → 3.5 GiB |
+| Aurora Mk2 | 127.0 s | 77.2 s | 39 % | 10.1 → 7.3 GiB |
+| Polaris | 254.1 s | 157.9 s | 38 % | 22.7 → 18.1 GiB |
+| Idris-P | 351.0 s | 230.7 s | 34 % | 24.9 → 20.4 GiB |
+| Room `surf_base_lob_001` | 286.2 s | 202.9 s | 29 % | 26.4 → 26.5 GiB |
+
+- **Files:** the same content. Light probe images are packed in another way
+  (WOR-4144) with equal pixels. All other files are byte-identical, except the
+  exporter id.
+- **The Idris-P, the Polaris and the room swapped** in both versions, the base
+  more. Part of their gain comes from the lower RAM use, so it can differ on a
+  PC with more RAM.
+- **These numbers include the four changes that were taken out afterwards**
+  (see the dead ends). The merged version was not timed again on a quiet PC.
+  Expect about 5 s more on the Ironclad, and about 1 GiB more RAM on the
+  Idris-P. Its Valkyrie and Ironclad are byte-identical to the version with
+  all speed-ups.
+
+### Levers that paid off
+
+1. **Style tags from a table** (WOR-4393, `3c55d89be`). Observed:
+   `prerender_ui` was the largest stage on small and middle ships. Finding:
+   the IR compiler walked the tag database from the start for each node and
+   each of its parents. Action: read the tree once per screen into a table
+   from tag id to name. Second PC, alone: Valkyrie 80.6 → 55.9 s, M50 23.8 →
+   15.0 s; `prerender_ui` 28.2 → 2.9 s on the Valkyrie.
+2. **Relief decals of one mesh on several threads** (WOR-4362, `b8923ccce`).
+   Finding: one large mesh file held up the whole mesh stage. Second PC,
+   alone: Cutter 82.8 → 70.3 s, Valkyrie 79.5 → 71.5 s.
+3. **Meshes of other paints in the mesh writer's pool, with one
+   `malloc_trim(0)`** (WOR-4403, `d915ca5ef`). Second PC, 5 runs: Cutter 81.1 →
+   72.3 s, Valkyrie 81.0 → 74.3 s, RAM peak −2.8 % and −15.2 %. **Keep the two
+   together.** Alone, the pool raised the Cutter's RAM peak by 5.2 % (WOR-4359)
+   and the trim made the export about 1.5 s slower (WOR-4363).
+4. **Decal groups of other paints in batches of four** (WOR-4360,
+   `2b6547dac`). Second PC, alone: `precollect_mesh_data` 8.45 → 5.85 s on the
+   Cutter, nothing on the Valkyrie.
+5. **Fewer copies of the meshes, freed earlier** (WOR-4154). No gain in time.
+   RAM peak with and without it: Ironclad 20.7 and 22.0 GiB, Idris-P 20.1 and
+   20.9 GiB.
+6. **The rest of round 1**, kept as one group and not measured one by one:
+   WOR-4139, 4140, 4143 to 4151, 4153 and 4155 to 4158. As a group, with the
+   four dead ends still in: 2 to 10 % on five small and middle ships
+   (WOR-4268).
+7. **Already in the base:** the relief pass cuts once for all paints with the
+   same inputs, on all cores (WOR-3979, `a4f8b711b`). Decal materials go
+   straight into the scene file (WOR-4062, `7b5545119`).
+
+### Dead ends: do NOT re-attempt as they were
+
+Each was built, tested, and measured on the joined version with and without
+it. The files were byte-identical both ways. Each had a limit, set before the
+measuring, and missed it.
+
+| Idea | With it | Without it | Limit |
+|---|---|---|---|
+| Reuse the relief cut of an object with unchanged inputs (WOR-4152) | Tyilui 120.3 s | 118.5 s | 10 s faster |
+| Keep the hologram and radar disc draws (WOR-4141) | `prerender_ui`: Valkyrie 2.56 s, M50 1.36 s, Idris-P 10.01 s | 2.42, 1.38, 10.06 s | faster by more than the spread |
+| Draw the background and coverage of a screen at the same time (WOR-4142) | whole export: Valkyrie 43.2 s, M50 12.4 s, Idris-P 236.3 s | 42.1, 12.4, 233.3 s | a faster export |
+| Skip parts and border segments that cannot change a decal cut (WOR-4159) | Ironclad `precollect_mesh_data` 40.5 s | 45.2 s | 5 s faster |
+
+- **WOR-4152:** the border queries before the cut still run each time, and
+  they are the expensive part. A new try must avoid the queries, not the cut.
+  It did save about 1 GiB of RAM on the Idris-P.
+- **WOR-4141 and WOR-4142:** the style tag table took most of the screen time
+  away, so little was left for them to save.
+- **WOR-4159 was a close call:** about 4.7 s is real, for about 490 added
+  lines with tests. Look at it again if large meshes become the main cost.
+
+Dropped before the join:
+
+- **Skip relief rays near lights that cannot change the answer** (WOR-4361).
+  A tighter test than the planned one saved only 1.0 to 1.7 s on the Valkyrie.
+- **Write 0 in decal layers that nothing reads** (WOR-4160). Not safe: in
+  another paint a decal can get a new host, and then it needs those values.
+
+### Lessons
+
+- **Judge by the stage, not by the whole time, when the PC swaps.** The whole
+  time of the Idris-P varied by up to 27 s between runs of one exporter.
+- **Audits from old logs found the wrong target.** Round 1 gave 2 to 10 %.
+  Round 2 started from new stage times and gave most of the gain.
+
+### Open
+
+- On the Idris-P, `scene_blend_assembly` is still the largest stage (about
+  118 of 236 s), and `relief/total` is about 95 s of it.

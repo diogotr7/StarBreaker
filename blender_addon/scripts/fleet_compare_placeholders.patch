@@ -1,0 +1,15 @@
+diff --git a/crates/starbreaker-3d/src/pipeline/blend_assembly.rs b/crates/starbreaker-3d/src/pipeline/blend_assembly.rs
+index 3878fc9eb..c06a83fa8 100644
+--- a/crates/starbreaker-3d/src/pipeline/blend_assembly.rs
++++ b/crates/starbreaker-3d/src/pipeline/blend_assembly.rs
+@@ -4171,7 +4171,9 @@ fn create_scene_blend_and_materials(
+     let cycles_scene_props = allocate_cycles_scene_props(&mut ptrs, &[TRANSPARENT_DEPTH]);
+     let world_ptr = ptrs.alloc();
+     let world_node_tree_ptr = ptrs.alloc();
+-    let package = package_files.and_then(|files| package_files::Package::read(package_name, files));
++    // WOR-4017, only in the build for the compare: the old way, where the add-on builds everything.
++    let placeholders_only = std::env::var_os("SB_PLACEHOLDERS_ONLY").is_some();
++    let package = package_files.filter(|_| !placeholders_only).and_then(|files| package_files::Package::read(package_name, files));
+     let mut scene_materials = package
+         .as_ref()
+         .map(|package| scene_materials::SceneMaterials::plan(&mut ptrs, package, mesh_instances_input))

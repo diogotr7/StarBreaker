@@ -148,7 +148,17 @@ pub fn render(tokens: &[u32], grammar: &Grammar, table: &HashMap<u32, String>) -
 /// grammar ([`ShaderCacheError::UnsupportedCacheVersion`]) or when the stream
 /// does not hold up under it ([`ShaderCacheError::UntrustedDecode`]).
 pub fn decode(bin: &ShaderBin) -> Result<String, ShaderCacheError> {
+    // A compact token stream can reference the same large string many times.
+    // Charge for each expansion and up to two separators before rendering.
+    const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
     let grammar = crate::grammar::for_cache_version(bin.version)?;
+    let mut remaining = MAX_SOURCE_BYTES;
+    for &id in &bin.tokens {
+        let len = grammar.get(id).or_else(|| bin.table.get(&id).map(String::as_str))
+            .map_or(1, str::len);
+        remaining = remaining.checked_sub(len.saturating_add(2))
+            .ok_or(ShaderCacheError::ResourceLimit("decoded source bytes"))?;
+    }
     validate(&bin.tokens, grammar, &bin.table).map_err(ShaderCacheError::UntrustedDecode)?;
     Ok(render(&bin.tokens, grammar, &bin.table))
 }

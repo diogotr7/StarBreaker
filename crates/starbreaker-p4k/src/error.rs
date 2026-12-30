@@ -1,3 +1,5 @@
+//! Errors from P4K archive parsing and entry reads.
+
 use starbreaker_common::ParseError;
 
 /// Errors that can occur when working with P4k archives.
@@ -6,6 +8,14 @@ pub enum P4kError {
     /// The End of Central Directory record was not found.
     #[error("end of central directory record not found")]
     EocdNotFound,
+
+    /// A declared archive section or member exceeds its containing range.
+    #[error("archive bounds: {0}")]
+    ArchiveBounds(&'static str),
+
+    /// An archive exceeds the reader's resource budget.
+    #[error("archive resource limit: {0}")]
+    ResourceLimit(&'static str),
 
     /// A ZIP structure had an invalid signature.
     #[error("invalid signature: expected {expected:#010x}, got {got:#010x}")]

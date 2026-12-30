@@ -1,5 +1,6 @@
 //! The decal host split's border cut (`docs/decomposed-export-contract.md`,
-//! "Decal host split"; the add-on's `relief_pom_host_split.py`, WOR-2488).
+//! "Decal host split"; WOR-2488). In this file "the old cut" is the one with `bmesh` that the
+//! add-on once did.
 //!
 //! In the game a mesh decal blends per pixel over the G-buffer of the surface
 //! under it, so where a POM decal face lies across the line between two host
@@ -21,47 +22,55 @@
 //!   nodes) is cut as one. Idempotent: a
 //!   border that runs along a face boundary (an earlier cut) does not cut it
 //!   again.
-//! - [`cut_decal_faces`]: the same on polygon faces (the add-on's `bmesh` port,
-//!   used by the tests with polygon input).
+//!   A light inside one face, which no run crosses, is cut out too: the face is
+//!   first cut in two through the light (WOR-3643). A light that blends (a glow
+//!   card) is no host, but its border cuts too: the part of a relief over a light is drawn clear,
+//!   and the relief beside it stays (WOR-3725).
+//! - [`cut_decal_faces`]: the same on polygon faces (used by the tests with polygon input).
 //!
 //! A host border is a host edge with one host face, or with host faces of
 //! different materials. Edges are matched by position: the exporter's meshes
-//! hold a copy of a vertex for each side of a UV or normal seam, and the
-//! add-on's `bmesh` (by vertex index) takes every such seam for a border; on a
-//! ship hull that is most of the host edges, and each one cuts. Border edges
-//! join into chains (`decal_host_cut_path`). A chain may cross a decal face when
-//! one of its edges meets the face's bounding box grown by the face size: the
-//! cut uses only chain points within the face size of the face plane, so an
-//! edge that crosses the face there passes within that box. The face size is
-//! the face's diameter (`face_diameter`), not the add-on's `_face_size` (the
-//! largest distance from the first corner): with that, the band changed with
-//! the corner order of each cut part (WOR-2548). The add-on tests
-//! walls (each edge raised and lowered along the host normal by the largest
-//! decal face size of the mesh) against the face; one large decal face makes
-//! those walls tall for every face, which on a ship hull (about 10^5 decal
-//! faces) does not end. This set holds every chain that can cut the face, and
-//! `cut_runs` decides each. Every chain stops at a junction of three or more
-//! border edges, so a junction inside a face ends each chain there and none
-//! cuts; the face also tries the paths through each junction in that same box
-//! (`junction_paths`, WOR-2537), after the chains. A cut vertex on an edge blends the two
-//! edge ends; a cut vertex inside a face blends the corners of the part's
-//! triangle that holds it (`decal_host_polygon::blend_vertex`), so the decal
-//! keeps its own UVs and its authored normals.
+//! hold a copy of a vertex for each side of a UV or normal seam, and a match by vertex index, as in
+//! the old cut, takes every such seam for a border; on a ship hull that is most of the host edges,
+//! and each one cuts. Border edges join into chains (`decal_host_cut_path`). A chain may cross a
+//! decal face when one of its edges meets the face's bounding box grown by the face size: the cut
+//! uses only chain points within the face size of the face plane, so an edge that crosses the face
+//! there passes within that box. The face size is the face's diameter (`face_diameter`), not
+//! `face_size` (the largest distance from the first corner): with that, the band changed with the
+//! corner order of each cut part (WOR-2548). The old cut tested walls (each edge raised and lowered
+//! along the host normal by the largest decal face size of the mesh) against the face; one large
+//! decal face made those walls tall for every face, which on a ship hull (about 10^5 decal faces)
+//! did not end. This set holds every chain that can cut the face, and `cut_runs` decides each.
+//! Every chain stops at a junction of three or more border edges, so a junction inside a face ends
+//! each chain there and none cuts; the face also tries the paths through each junction in that same
+//! box (`junction_paths`, WOR-2537), after the chains. A cut vertex on an edge blends the two edge
+//! ends; a cut vertex inside a face blends the corners of the part's triangle that holds it
+//! (`decal_host_polygon::blend_vertex`), so the decal keeps its own UVs and its authored normals.
 //!
-//! Unlike the add-on, a run that would not cut (its ends at one corner, or at
-//! the two ends of one edge with no corner between) is refused before any edge
-//! is split, so no stray vertex is left on the face.
+//! Unlike in the old cut, a run that would not cut (its ends at one corner, or at the two ends of
+//! one edge with no corner between) is refused before any edge is split, so no stray vertex is left
+//! on the face.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::decal_host::{face_roles, plane_barycentric, SlotRole};
-use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, Run};
+use super::decal_host::{face_roles, face_values, plane_barycentric, SlotRole};
+use super::decal_host_cut_path::{border_chains, cut_runs, fold_back_tracks, junction_paths, line_through, Run};
 use super::decal_host_polygon::{
-    add, blend_vertex, dot, face_diameter, length, newell_normal, plane_basis, scale, sub, triangulate, Vec3,
+    add, blend_vertex, dot, face_diameter, face_size, length, newell_normal, plane_basis, scale, sub, triangulate,
+    Vec3,
 };
+use super::decal_paint::is_light;
 use super::nearest_triangle::TriangleTree;
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
+
+/// The part of the border cut that a triangle belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CutPart {
+    pub id: u32,
+    /// The size of the face that it was cut from; 0 when that face was not cut (`SOURCE_SIZE_LAYER`).
+    pub source_size: f32,
+}
 
 /// A chain point nearer than this to a decal face's boundary counts as on it,
 /// relative to the face size (so a second run does not cut slivers along the first cut).
@@ -80,10 +89,13 @@ pub(crate) fn split_decal_faces_at_host_borders(
     mesh: &mut Mesh,
     materials: &Option<MtlFile>,
     node_objects: bool,
-) -> Option<Vec<u32>> {
+) -> Option<Vec<CutPart>> {
     let roles = face_roles(mesh, materials);
     let with_role = |role| (0..roles.len()).filter(|&face| roles[face] == role).collect::<Vec<_>>();
-    let (decal, host) = (with_role(SlotRole::PomDecal), with_role(SlotRole::Host));
+    // The surfaces whose borders cut: the hosts, and the lights that blend.
+    let lights = face_values(mesh, materials, false, |sub| is_light(sub) && !sub.is_decal());
+    let decal = with_role(SlotRole::PomDecal);
+    let host = (0..roles.len()).filter(|&face| roles[face] == SlotRole::Host || lights[face]).collect::<Vec<_>>();
     if decal.is_empty() || host.is_empty() {
         return None;
     }
@@ -100,13 +112,13 @@ pub(crate) fn split_decal_faces_at_host_borders(
     let mut cuts = 0;
     for node in decal.iter().map(|&face| nodes[face]).collect::<BTreeSet<_>>() {
         let of_node = |set: &[usize]| set.iter().copied().filter(|&face| nodes[face] == node).collect::<Vec<_>>();
-        cuts += cut_decal_faces(mesh, &mut faces, &mut parent, &of_node(&decal), &of_node(&host), &face_material);
+        cuts += cut_decal_faces(mesh, &mut faces, &mut parent, &of_node(&decal), &of_node(&host), &face_material, &lights);
     }
     (cuts > 0).then(|| write_triangles(mesh, &faces, &parent))
 }
 
 /// The node of each face (its submesh's `node_parent_index`).
-fn face_nodes(mesh: &Mesh) -> Vec<u16> {
+pub(super) fn face_nodes(mesh: &Mesh) -> Vec<u16> {
     let faces = mesh.indices.len() / 3;
     let mut nodes = vec![0; faces];
     for submesh in &mesh.submeshes {
@@ -118,7 +130,7 @@ fn face_nodes(mesh: &Mesh) -> Vec<u16> {
 }
 
 /// Cut the polygon faces `decal` along the borders of the polygon faces `host`
-/// (material `face_material[face]`). A new part is appended to `faces` with its
+/// (material `face_material[face]`; `lights[face]`: it is a light). A new part is appended to `faces` with its
 /// original face in `parent`; new vertices are appended to `mesh` (only its
 /// vertex data is read and grown, not its indices). Returns the number of cuts.
 pub(super) fn cut_decal_faces(
@@ -128,6 +140,7 @@ pub(super) fn cut_decal_faces(
     decal: &[usize],
     host: &[usize],
     face_material: &[u32],
+    lights: &[bool],
 ) -> usize {
     if decal.is_empty() || host.is_empty() {
         return 0;
@@ -152,6 +165,16 @@ pub(super) fn cut_decal_faces(
         .chain(junctions.iter().map(|(_, path)| path))
         .map(|chain| fold_back_tracks(&chain.iter().map(|&v| position(mesh, v)).collect::<Vec<_>>()))
         .collect::<Vec<_>>();
+    // The closed borders of the lights: a face that holds one is cut through it (WOR-3643).
+    let light_corners = host
+        .iter()
+        .filter(|&&face| lights.get(face) == Some(&true))
+        .flat_map(|&face| faces[face].iter().map(|&v| position(mesh, v).map(f64::to_bits)))
+        .collect::<HashSet<_>>();
+    let is_loop = |points: &[Vec3]| {
+        points.len() > 3 && points.first() == points.last() && points.iter().all(|p| light_corners.contains(&p.map(f64::to_bits)))
+    };
+    let light_loops = chain_points.iter().map(|points| is_loop(points)).collect::<Vec<_>>();
 
     let mut decal = decal.to_vec();
     decal.sort_unstable();
@@ -179,6 +202,13 @@ pub(super) fn cut_decal_faces(
             let cut = parts.iter().enumerate().find_map(|(i, &part)| {
                 cutter.cut_once(part, &chain_points[chain]).map(|other| (i, other))
             });
+            let through = |cutter: &mut Cutter| {
+                parts.iter().enumerate().find_map(|(i, &part)| {
+                    let line = cutter.line_through_loop(part, &chain_points[chain])?;
+                    cutter.cut_once(part, &line).map(|other| (i, other))
+                })
+            };
+            let cut = cut.or_else(|| light_loops[chain].then(|| through(&mut cutter)).flatten());
             match cut {
                 Some((i, other)) => {
                     let part = parts.remove(i);
@@ -200,7 +230,7 @@ pub(super) fn cut_decal_faces(
 /// seam inside one host material is no border (on the Aurora Mk2 nose about
 /// 84% of the index borders are such seams). A border edge names the first
 /// host vertex at each end position. An edge whose host faces' normals sum to
-/// zero (two faces back to back) is no border: the add-on's wall on it is flat.
+/// zero (two faces back to back) is no border.
 fn host_borders(mesh: &Mesh, faces: &[Vec<u32>], host: &[usize], face_material: &[u32]) -> Vec<(u32, u32)> {
     // The first host vertex at each position stands for every copy there.
     let mut first_at: HashMap<[u32; 3], u32> = HashMap::new();
@@ -283,6 +313,27 @@ impl<'a> Cutter<'a> {
         cut_runs(&polygon, &path, eps)
             .iter()
             .find_map(|run| self.cut_along(part, run, chain, normal, origin, eps))
+    }
+
+    /// The ends of a line across face `part` through the closed border `chain`,
+    /// when it lies in the face (`line_through`): no run of the chain cuts the
+    /// face then, but one cuts each of the two parts the line leaves.
+    fn line_through_loop(&self, part: usize, chain: &[Vec3]) -> Option<[Vec3; 2]> {
+        let points = self.faces[part].iter().map(|&v| self.position(v)).collect::<Vec<_>>();
+        let normal = newell_normal(&points);
+        if length(normal) == 0.0 {
+            return None;
+        }
+        let (origin, size) = (points[0], face_diameter(&points));
+        if chain.iter().any(|&p| dot(normal, sub(p, origin)).abs() > size) {
+            return None;
+        }
+        let (u, v) = plane_basis(normal);
+        let flat = |p: Vec3| [dot(sub(p, origin), u), dot(sub(p, origin), v)];
+        let polygon = points.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let path = chain.iter().map(|&p| flat(p)).collect::<Vec<_>>();
+        let ends = line_through(&polygon, &path, ON_PLANE * size)?;
+        Some(ends.map(|[x, y]| add(origin, add(scale(u, x), scale(v, y)))))
     }
 
     /// The face corner at a boundary point, or `None` when the edge must be split there.
@@ -430,8 +481,8 @@ fn adjacent(poly: &[u32], a: u32, b: u32) -> bool {
 
 /// Write the polygon faces back as triangles: the parts of each original face in
 /// its place, an unchanged triangle as it was; the submesh ranges follow.
-/// Returns the polygon (index in `faces`) each triangle was written from.
-fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec<u32> {
+/// Returns the part of each triangle; its ID is the index in `faces` of the polygon it was written from.
+fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec<CutPart> {
     let count = mesh.indices.len() / 3;
     let mut children = vec![Vec::new(); count];
     for (face, &origin) in parent.iter().enumerate().skip(count) {
@@ -442,6 +493,8 @@ fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec
     let mut start = Vec::with_capacity(count + 1);
     for face in 0..count {
         start.push(indices.len() as u32 / 3);
+        let source = [0, 1, 2].map(|k| mesh.positions[mesh.indices[face * 3 + k] as usize].map(f64::from));
+        let source_size = if children[face].is_empty() { 0.0 } else { face_size(&source) as f32 };
         for part in std::iter::once(face).chain(children[face].iter().copied()) {
             let poly = &faces[part];
             if part < count && poly[..] == mesh.indices[part * 3..part * 3 + 3] {
@@ -449,7 +502,7 @@ fn write_triangles(mesh: &mut Mesh, faces: &[Vec<u32>], parent: &[usize]) -> Vec
             } else {
                 indices.extend(triangulate(poly, &mesh.positions).into_iter().flatten());
             }
-            parts.resize(indices.len() / 3, part as u32);
+            parts.resize(indices.len() / 3, CutPart { id: part as u32, source_size });
         }
     }
     start.push(indices.len() as u32 / 3);

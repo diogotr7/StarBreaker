@@ -637,7 +637,11 @@
       "assumed": "assumed: see PER_INSTANCE.RandomValue.x."
     }
   },
-  "needs_emission": "the surface is a screen. The shader writes the screen image as emission times the glow of the material (MatEmissiveColor.w, from Glow) plus the glow of the instance. The game sets the glow of the instance at run time (nonMassInstData.glowRG and glowB, from the state of the entity); the game data has no value for it, so the record has 0. With Glow 0 the graph shows no screen image, but the hand-made shader shows it at Emission Strength 3 for each screen: blender_addon/starbreaker_addon/runtime/importer/builders.py:2224.",
+  "screen_emission": {
+    "texture": "emissiveTexture",
+    "generation_flag": "%EMISSIVE_MAP",
+    "missing_glow": "glassLib multiplies the screen image by MatEmissiveColor.w (authored Glow) plus instance glow. The engine can supply the latter at runtime through nonMassInstData.glowRG and glowB. This draw has no supported value that lights the image."
+  },
   "screen_derivative": {
     "value": 1.0,
     "assumed": "assumed: each screen derivative is 1, the screen seen from a normal distance, where one pixel covers one cell of the pixel grid (PixelGridMap) or more. The shader uses the derivatives only there: it fades the grid out by saturate(1.5 * the largest change of the grid coordinates for each pixel), so with 1 it shows no grid, as the hand-made shader does by default (blender_addon/starbreaker_addon/runtime/importer/builders.py:2242, pixelate off). Blender has no screen derivative."

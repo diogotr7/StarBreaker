@@ -1,0 +1,18 @@
+[package]
+name = "starbreaker-nodes"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+starbreaker-blend = { workspace = true }
+starbreaker-shadergraph = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+# A constant must be the number that the file has: it is in the name of a region group.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.11"
+crc32fast = "1.5"
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

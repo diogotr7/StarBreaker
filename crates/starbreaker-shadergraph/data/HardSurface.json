@@ -10,24 +10,39 @@
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
   "view_constants": {
-    "CB_PER_VIEW_COMMON.g_SubpixelInfo.z": {"value": 2.0, "assumed": "assumed: 2, a value above 1. The shader then makes the edge of a stencil shape with no width, and reads no screen derivative (CalcStencilParams in the shader include stencilLib). A graph has no node for a screen derivative. Blender takes many samples for each pixel, so the edge is smooth in the render."}
+    "CB_PER_VIEW_COMMON.g_SubpixelInfo.z": {"value": 2.0, "assumed": "assumed: 2, a value above 1. The shader then makes the edge of a stencil shape with no width, and reads no screen derivative (CalcStencilParams in the shader include stencilLib). A graph has no node for a screen derivative. Blender takes many samples for each pixel, so the edge is smooth in the render."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[0].x": {"value": 1.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[0].y": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[0].z": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[1].x": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[1].y": {"value": 1.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[1].z": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[2].x": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[2].y": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[2].z": {"value": 1.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The axes of the planet are the axes of the scene."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[3].x": {"value": -1000000.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The centre of the planet is 1000 km away on -X, so far that each point of the scene has the same hour."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[3].y": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The centre of the planet is 1000 km away on -X, so far that each point of the scene has the same hour."},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[3].z": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The centre of the planet is 1000 km away on -X, so far that each point of the scene has the same hour."},
+    "CB_PER_VIEW_COMMON.g_SunLightDir.x": {"value": -1.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The sun is below the ground. That agrees with the black envMapCUBE, and at noon the shader turns the light of every room off."},
+    "CB_PER_VIEW_COMMON.g_SunLightDir.y": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The sun is below the ground. That agrees with the black envMapCUBE, and at noon the shader turns the light of every room off."},
+    "CB_PER_VIEW_COMMON.g_SunLightDir.z": {"value": 0.0, "assumed": "assumed: midnight on the equator of a planet, because an export has no planet and no sun. Only the time of day of an interior window reads it (GetTimeOfDay in the shader include Interior): the hour is the angle between the direction away from the centre of the planet and the direction to the sun. The sun is below the ground. That agrees with the black envMapCUBE, and at noon the shader turns the light of every room off."}
   },
   "layer_words": {
     "DiffRGB_DetailDiff": [
-      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0", "layer.TintColor.0"]},
-      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1", "layer.TintColor.1"]},
-      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2", "layer.TintColor.2"]},
+      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0"], "diffuse_tint": "layer.TintColor.0"},
+      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1"], "diffuse_tint": "layer.TintColor.1"},
+      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2"], "diffuse_tint": "layer.TintColor.2"},
       {"name": "DetailDiff", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailDiffuse"]}
     ],
     "SpecRGB_DetailBump": [
-      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0", "texture_average.TexSlot6"]},
-      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1", "texture_average.TexSlot6"]},
-      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2", "texture_average.TexSlot6"]},
+      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0", "texture_average.TexSlot6"], "metal_tint": {"specular": "material.Specular", "tint": "layer.TintColor"}},
+      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1", "texture_average.TexSlot6"], "metal_tint": {"specular": "material.Specular", "tint": "layer.TintColor"}},
+      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2", "texture_average.TexSlot6"], "metal_tint": {"specular": "material.Specular", "tint": "layer.TintColor"}},
       {"name": "DetailBump", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailBump"]}
     ],
     "Tiling_DetailTiling": [
       {"name": "Tiling", "shift": 16, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling"]},
-      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.DetailTiling"]}
+      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling", "param.DetailTiling"]}
     ],
     "Gloss_SSS_Falloff_ShadingModel": [
       {"name": "Gloss", "shift": 24, "width": 8, "encode": "unorm", "factors": ["material.Shininess", "layer.GlossMult"], "divide": 255},
@@ -36,15 +51,15 @@
       {"name": "ShadingModel", "shift": 0, "width": 8, "encode": "uint", "factors": ["param.ShadingModel"]}
     ],
     "WearDiffRGB_DetailGloss": [
-      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0", "layer.WearTint.0"]},
-      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1", "layer.WearTint.1"]},
-      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2", "layer.WearTint.2"]},
+      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0"], "diffuse_tint": "layer.WearTint.0"},
+      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1"], "diffuse_tint": "layer.WearTint.1"},
+      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2"], "diffuse_tint": "layer.WearTint.2"},
       {"name": "DetailGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailGloss"]}
     ],
     "WearSpecRGB_WearGloss": [
-      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0", "texture_average.TexSlot6"]},
-      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1", "texture_average.TexSlot6"]},
-      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2", "texture_average.TexSlot6"]},
+      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0", "texture_average.TexSlot6"], "metal_tint": {"specular": "param.WearSpecularColor", "tint": "layer.WearTint"}},
+      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1", "texture_average.TexSlot6"], "metal_tint": {"specular": "param.WearSpecularColor", "tint": "layer.WearTint"}},
+      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2", "texture_average.TexSlot6"], "metal_tint": {"specular": "param.WearSpecularColor", "tint": "layer.WearTint"}},
       {"name": "WearGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.WearGlossiness", "layer.WearGloss"]}
     ],
     "HeightScaleBias": [
@@ -56,6 +71,20 @@
       {"name": "TintDiffuse", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 2}},
       {"name": "TintSpecular", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 1}}
     ]
+  },
+  "missing_layer_file": {
+    "sources": {"material.Diffuse": [1.0, 1.0, 1.0], "material.Specular": [0.0, 0.0, 0.0], "material.Shininess": [0.0], "param.WearDiffuseColor": [1.0, 1.0, 1.0], "param.WearSpecularColor": [0.0, 0.0, 0.0], "param.WearGlossiness": [0.0], "param.WearDirtBlendFalloff": [1.0], "param.SubsurfaceScattering": [0.0], "param.DetailDiffuse": [0.5], "param.DetailBump": [0.5], "param.DetailGloss": [0.5], "param.DetailTiling": [1.0], "param.LayerTiling": [1.0], "param.ShadingModel": [0.0], "param.TintMode": [0.0]},
+    "textures": {"Diffuse": "Engine/EngineAssets/Textures/White.dds", "Normal": "Engine/EngineAssets/Textures/White_ddn.dds", "Gloss": "Engine/EngineAssets/Textures/White.dds", "Height": "Engine/EngineAssets/Textures/flatHeight_displ.dds", "Blend": "Engine/EngineAssets/Textures/Grey.dds", "Specular": "Engine/EngineAssets/Textures/White.dds", "Detail": "Engine/EngineAssets/Textures/GreyAlpha.dds"},
+    "engine": "engine: StarCitizen.exe LIVE 5.0.205.33738, read statically on WOR-2759 and checked on WOR-3099 (no captured draw). The layer loader 0x147402da0 copies the default block CMatMan+0x50 into the new layer before it reads the file; when the file does not open (0x14740302c) the layer stays, with that block. The block is constant: CMatMan::InitDefaults 0x1473ffb40 and the reset 0x147415cac write the values here, with no texture. The packer 0x14066bc90 then applies the layer entry's own attributes. A null layer texture takes the renderer's default of its slot (0x1407deda1, 0x140b2d360; names from CTexture::CreateSystemTextures 0x140b24e90)."
+  },
+  "missing_layers": {
+    "Primary": {"why": "engine: a layer slot of the material block whose layer the material does not have gets 8 zero words, not a default layer and not a copy (SRenderShaderResources::MT_UpdateConstants, StarCitizen.exe LIVE 5.0.205.33738 of 2026-12-18, read statically on WOR-2705; see default_layer)."},
+    "Wear": {"why": "engine: a layer slot of the material block whose layer the material does not have gets 8 zero words, not a default layer and not a copy (SRenderShaderResources::MT_UpdateConstants, StarCitizen.exe LIVE 5.0.205.33738 of 2026-12-18, read statically on WOR-2705; see default_layer)."},
+    "Secondary": {"why": "engine: a layer slot of the material block whose layer the material does not have gets 8 zero words, not a default layer and not a copy (SRenderShaderResources::MT_UpdateConstants, StarCitizen.exe LIVE 5.0.205.33738 of 2026-12-18, read statically on WOR-2705; see default_layer)."}
+  },
+  "default_layer": {
+    "sources": {"material.Diffuse": [0.0, 0.0, 0.0], "layer.TintColor": [0.0, 0.0, 0.0], "param.DetailDiffuse": [0.0], "material.Specular": [0.0, 0.0, 0.0], "param.DetailBump": [0.0], "param.LayerTiling": [0.0], "layer.UVTiling": [0.0], "param.DetailTiling": [0.0], "material.Shininess": [0.0], "layer.GlossMult": [0.0], "param.SubsurfaceScattering": [0.0], "param.WearDirtBlendFalloff": [0.0], "param.ShadingModel": [0.0], "param.WearDiffuseColor": [0.0, 0.0, 0.0], "layer.WearTint": [0.0, 0.0, 0.0], "param.DetailGloss": [0.0], "param.WearSpecularColor": [0.0, 0.0, 0.0], "param.WearGlossiness": [0.0], "layer.WearGloss": [0.0], "layer.HeightScale": [0.0], "layer.HeightBias": [0.0], "layer.PaletteTint": [0.0], "param.TintMode": [0.0]},
+    "engine": "engine: StarCitizen.exe LIVE 5.0.205.33738 (build of 2026-12-18), read statically on WOR-2705. SRenderShaderResources::MT_UpdateConstants walks the named layer slots of the shader (loop at 0x140c3b600). For each slot it zeroes a 32-byte buffer, finds the material's layer by the CRC of the slot name, and only when there is one packs it (0x14066c1e0, which tail-jumps to the word packer 0x14066bc90, the same packer as LayerBlend_V2). It then stores the buffer at the slot's register whether or not a layer was found (0x140c3b6b3). So a missing layer has 8 zero words: it is not the LayerBlend_V2 default layer (that one is the work of the LayerBlend_V2 packer 0x140bb3f40, not of this loop) and not a copy. The same code is in the build of 2026-11-25 (loop 0x140bad870, packer 0x14060d1f0, word packer 0x14060cca0). Every source here is 0 so that each word packs to 0; Padding_TintIdx is 0 (palette entry 0, no tint). The images of such a layer are not part of this rule: they are the absent values of layer_textures, with their own notes."
   },
   "palette": {
     "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
@@ -185,6 +214,9 @@
     "Blend": {"slot": "TexSlot8", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the layer blend then gives no wear. The hand-made shader makes no wear for a primary layer with no blend image: blender_addon/starbreaker_addon/runtime/wear_utils.py:102."}}
   },
   "material_textures": {
+    "AnimGlowTexture": {"slot": "TexSlot15"},
+    "GlowLookupGradientTexture": {"slot": "TexSlot16"},
+    "AnimGlowPulseTexture": {"slot": "TexSlot17"},
     "RoomMap1": {"slot": "TexSlot7"},
     "RoomMap2": {"slot": "TexSlot8"},
     "RoomMap3": {"slot": "TexSlot9"},
@@ -208,10 +240,11 @@
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
     "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
   },
-  "runtime_textures": {
-    "envMapCUBE": "the environment probe of the planet (register SRV_PlanetProbe in the shader include Interior, the ambient light of %INTERIOR_MAPPING), which the engine renders for the scene; Data.p4k has no file for it"
+  "view_textures": {
+    "envMapCUBE": {"channels": [0.0, 0.0, 0.0, 1.0], "assumed": "assumed: black, no planet around the object. The engine renders the environment probe of the planet for the scene (register SRV_PlanetProbe in the shader include Interior), so the game data has no file for it, and an export has no planet. Only %INTERIOR_MAPPING reads it: GetInteriorEmissive multiplies the room picture by roomTint * (emissive + ambient), ambient = envMapCUBE * LightAmbientMultiplier. Black leaves the room with its own lights only: a room with no light is dark."}
   },
   "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "point_samplers": ["PointWrapSampler"],
   "lighting_models": {
     "0": "standard",
     "1": "standard",

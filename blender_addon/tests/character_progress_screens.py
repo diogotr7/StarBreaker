@@ -1,7 +1,7 @@
 """Screenshots of the status-bar progress line during an armour swap (WOR-1912). Needs a display.
 
-Run (a private Xvfb, see blender_addon/AGENTS.md):
-  blender --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <result json> <starbreaker program> <Data.p4k> <shot dir> <class>...
+Run:
+  python3 blender_addon/tests/window_probe.py -- --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- <export root> <result json> <starbreaker program> <Data.p4k> <shot dir> <class>...
 Imports the package of a `character build` result (sidebar closed), then asks
 StarBreaker for the outfit `<class>...` (`armour_ops.request_outfit`, the real
 program) and shoots the whole window while the call runs and its result line.
@@ -19,8 +19,10 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_user_config  # noqa: E402
+import window_probe  # noqa: E402
 
 blender_user_config.require_own()  # it sets the export folder (WOR-2049)
+window_probe.require_no_gpu()
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, result_path, program, p4k, shot_dir = argv[0], Path(argv[1]), argv[2], argv[3], Path(argv[4])
 wear = argv[5:]

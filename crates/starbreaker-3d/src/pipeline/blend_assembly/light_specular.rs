@@ -18,7 +18,7 @@ use starbreaker_blend::{
 
 /// The rays a scene lamp is hidden from before the specular split: camera
 /// always, and volume scatter when the light's authored `affectsFog` is false
-/// (WOR-2469, twin of the add-on's `create_light`). Unauthored keeps the default.
+/// (WOR-2469). Unauthored keeps the default.
 pub(super) fn lamp_hidden_rays(affects_fog: Option<bool>) -> i16 {
     if affects_fog == Some(false) {
         OB_HIDE_CAMERA | OB_HIDE_VOLUME_SCATTER

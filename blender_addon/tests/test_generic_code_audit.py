@@ -1,6 +1,6 @@
 """Phase 23E generic-code audit guards.
 
-These checks keep runtime importer/package ops code free of ship-specific
+These checks keep the runtime code free of ship-specific
 string literals in executable code paths.
 """
 
@@ -26,11 +26,7 @@ FORBIDDEN_TOKENS = (
     "banu",
 )
 
-TARGET_FILES = (
-    ADDON_ROOT / "starbreaker_addon" / "runtime" / "package_ops.py",
-    ADDON_ROOT / "starbreaker_addon" / "runtime" / "importer" / "orchestration.py",
-    ADDON_ROOT / "starbreaker_addon" / "runtime" / "importer" / "utils.py",
-)
+TARGET_FILES = tuple(sorted((ADDON_ROOT / "starbreaker_addon" / "runtime").rglob("*.py")))
 
 
 class TestGenericCodeAudit(unittest.TestCase):
@@ -40,8 +36,9 @@ class TestGenericCodeAudit(unittest.TestCase):
         for path in TARGET_FILES:
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(path))
+            docs = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}  # text about a finding
             for node in ast.walk(tree):
-                if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                if not isinstance(node, ast.Constant) or not isinstance(node.value, str) or id(node) in docs:
                     continue
                 lowered = node.value.lower()
                 for token in FORBIDDEN_TOKENS:

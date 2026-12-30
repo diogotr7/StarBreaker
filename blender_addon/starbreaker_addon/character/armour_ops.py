@@ -33,7 +33,7 @@ import bpy
 from bpy.props import EnumProperty
 
 from ..runtime.constants import PROP_EXPORT_ROOT
-from . import armour, gear, operators, outfit, outfit_calls, picture, state
+from . import armour, gear, operators, outfit, outfit_calls, picture, source, state
 from . import take_off as take_off_plan
 
 _scenes: dict[str, outfit_calls.SceneCalls] = {}  # by scene name; not saved
@@ -107,23 +107,13 @@ def _start(scene_name: str, character, calls: outfit_calls.SceneCalls, call: out
 
 
 def _run(scene_name: str, character, serial: int, desired: dict, label: str) -> str:
-    record = character.build or {}
-    source = record.get("source") or {}
-    chf = str(source.get("file") or "") if source.get("kind") == "chf" else ""
-    gender = "" if chf else str(record.get("gender") or "").lower()
-    # The package's face choice set: other options are a package conflict (WOR-1671).
-    choice_set = record.get("choices") or {}
     return operators.start_build(
         export_root(character),
         str(block(character).get("package") or ""),
-        chf=chf,
-        gender=gender,
-        texture_mip=int(record.get("texture_mip") or 0),
+        **source.build_options(character.build),
         wear=outfit_calls.wear_list(desired),
         outfit=True,
         attach=gear.attach_list(desired.get("ports") or []),
-        choices=str(choice_set.get("set") or ""),
-        styles=[str(s) for s in choice_set.get("styles") or []],
         on_success=lambda result: _finished(scene_name, serial, result),
         on_failure=lambda result: _finished(scene_name, serial, None),
         label=label,
@@ -200,9 +190,9 @@ def apply_outfit(scene_name: str, result) -> str:
     if not data.get("outfit"):
         raise RuntimeError("StarBreaker gave a result with no outfit.")
     found = catalogue(character)
-    from .panel import window_override
+    from .panel import work_in
 
-    with bpy.context.temp_override(**window_override(bpy.context, scene)):
+    with work_in(bpy.context, scene):
         root = character.package_root
         armour_scene.apply_outfit(bpy.context, root, data["outfit"])
         anchors = armour_scene.slot_anchors(root, data["outfit"])
@@ -245,7 +235,7 @@ class STARBREAKER_OT_character_set(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running(operators.PROGRESS_KEY) and state.get(context.scene).package_root is not None
+        return not operators.job_running(operators.PROGRESS_KEY) and operators.is_current_export(cls, context) and state.get(context.scene).package_root is not None
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         context.window_manager.invoke_search_popup(self)

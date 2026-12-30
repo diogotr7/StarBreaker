@@ -1,4 +1,4 @@
-//! The vehicle's landed attitude and landing-gear springs for decomposed exports.
+//! The vehicle's landed attitude, gear controls and springs for decomposed exports.
 //! DataCore `VehicleComponentParams` carries `landingRotationOffset` (Ang3, degrees), `landingOffset` (Vec3,
 //! metres) and `landingSystem` -> `VehicleLandingGearSystem.gears[]`. [`query_landing`] reads them and
 //! [`landing_json`] emits `scene.json` `root_entity.landing`; `landing.state_sequences` (the states that
@@ -20,21 +20,26 @@ pub(crate) fn query_landing(db: &Database, record: &Record) -> Option<Json> {
 
 /// The landing fields of one `VehicleComponentParams` value. A vehicle with no `landingSystem` has no gears.
 pub(crate) fn landing_json(params: &Value) -> Json {
-    let gears: Vec<Json> = field(params, "landingSystem")
-        .and_then(|system| field(system, "gears"))
+    let system = field(params, "landingSystem");
+    let gears: Vec<Json> = system.and_then(|system| field(system, "gears"))
         .and_then(|gears| if let Value::Array(items) = gears { Some(items.as_slice()) } else { None })
         .unwrap_or_default()
         .iter()
-        .map(gear_json)
+        .enumerate()
+        .map(|(index, gear)| gear_json(index, gear))
         .collect();
     json!({
         "rotation_offset_deg": xyz(field(params, "landingRotationOffset")),
         "offset": xyz(field(params, "landingOffset")),
         "gears": gears,
+        "fragment": text(system.and_then(|s| field(s, "fragment"))),
+        "deploy_tag": text(system.and_then(|s| field(s, "fragmentDeploy"))),
+        "retract_tag": text(system.and_then(|s| field(s, "fragmentRetract"))),
+        "compress_tag": text(system.and_then(|s| field(s, "fragmentCompress"))),
     })
 }
 
-fn gear_json(gear: &Value) -> Json {
+fn gear_json(index: usize, gear: &Value) -> Json {
     let spring = field(gear, "spring").filter(|s| !matches!(s, Value::Null)).map(|s| {
         json!({
             "bone": text(field(s, "springBone")),
@@ -46,7 +51,31 @@ fn gear_json(gear: &Value) -> Json {
             "rotational_offset_deg": xyz(field(s, "rotationalOffset")),
         })
     });
-    json!({"bone": text(field(gear, "bone")), "spring": spring})
+    let geometry = field(gear, "geometry");
+    let path = geometry.and_then(|value| field(value, "path").or_else(|| {
+        field(field(field(value, "Geometry")?, "Geometry")?, "path")
+    }));
+    let path = text(path);
+    let kind = if matches!(gear, Value::Null) {
+        "unused"
+    } else if path.is_null() {
+        "none"
+    } else {
+        "external"
+    };
+    json!({
+        "index": index,
+        "authored_geometry_path": path,
+        "attachment_kind": kind,
+        "bone": text(field(gear, "bone")),
+        "scope_context": text(field(gear, "scopeContext")),
+        "vehicle_scope_context": text(field(gear, "vehicleScopeContext")),
+        "always_visible": match field(gear, "alwaysVisible") {
+            Some(Value::Bool(value)) => Some(*value),
+            _ => None,
+        },
+        "spring": spring,
+    })
 }
 
 fn field<'v, 'a>(value: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {

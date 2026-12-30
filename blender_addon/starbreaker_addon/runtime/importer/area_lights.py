@@ -1,4 +1,4 @@
-"""Lamp shadows and area containment for :class:`PackageImporter` (WOR-1863, found on WOR-1860).
+"""Lamp shadows and area containment of a package (WOR-1863, found on WOR-1860).
 
 The engine draws a lamp's shadow only when ``shadowParams.shadowCasting`` is set (``shadow_casting``;
 in the Clipper cockpit 5 of 21 lamps have a shadow mask). A lamp flagged ``affects_this_area_only``
@@ -6,8 +6,8 @@ is confined to the area it sits in by the stencil test (each surface writes its 
 lights only pixels of its own area), not by a shadow. Before WOR-1863 the add-on gave every such lamp
 a shadow instead, which darkened the lit cockpit to about half of the game.
 
-``apply_area_lights`` runs at the end of an import and of each material refresh (``package_ops``),
-and when the scene's lighting mode changes (``runtime/lighting_mode.py``). In the Realistic mode
+``apply_area_lights`` runs when the scene's lighting mode changes (``runtime/lighting_mode.py``), after a change of the
+outfit, and after an append into a scene of the other mode or over the light limit (``runtime/package_passes.py``). In the Realistic mode
 (WOR-1897) it turns every lamp's shadow on, with local blocker exclusions for authored non-shadow
 lamps (WOR-2644). In both modes it first switches the
 lamps' game-only terms (radius fade, clip box, specular split; ``runtime/lamp_game_terms.py``,
@@ -35,14 +35,21 @@ WOR-1994). In Game match it:
 Cycles allows 64 receiver collections and 64 light sets in a whole scene, all packages together
 (``runtime/light_link_budget.py``, WOR-1892). Rooms get sets in order of their lamp count while the
 scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
-unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``).
+unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``). In the Realistic mode the
+same limit holds for the blocker collections; the report has ``lamps_over_link_limit`` only when a lamp
+got none because of other packages. A package that is over the limit alone has the report of the exporter (WOR-4057).
 
-Each run first removes the receiver and blocker collections of the last run.
+A ship that the user duplicates in Game match has the links of the first one (``has_links_of_another_ship``). ``ui.py`` runs this
+pass on the copy (WOR-4289). The pass takes only the objects of its own ship (``own_objects``): a ship parented under another
+one has its own pass and its own links.
+
+Each run first removes the receiver and blocker collections of the last run, but not the blocker collections of the
+paint table: a paint change in the Realistic mode takes those and does not run this pass (``paint_lamps.py``, WOR-3916).
 The package root holds the report (``starbreaker_area_light_report``).
 
 Not modelled: a mesh that spans two rooms is lit by the lamps of its centre's room only (as an object
 registered in one area), and portals between areas are not read. A receiver collection holds its meshes
-as a second collection user; ``projected_decal_meshes.decal_object`` skips it when it picks a collection.
+as a second collection user.
 """
 
 from __future__ import annotations
@@ -61,7 +68,9 @@ from .. import room_containment as rooms
 from ..lamp_camera_fade import apply_camera_fade
 from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
+from ..paint_lamps import table_collections
 from .lamp_blockers import link_local_blockers
+from ..container_scope import interior_anchor, own_objects
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
     PROP_AREA_LIGHT_REPORT,
@@ -78,20 +87,30 @@ OUTSIDE = "outside"
 UNRESOLVED = "unresolved"
 
 
-def remove_area_lights(package_root: Any) -> None:
-    """Remove the last run's receiver and blocker collections and clear receiver marks."""
-    for obj in package_root.children_recursive:
+def remove_area_lights(package_root: Any, keep: Any = frozenset()) -> None:
+    """Remove the last run's receiver and blocker collections and clear receiver marks. The lamps leave the
+    collections in ``keep``, which stay in the file."""
+    for obj in own_objects(package_root):
+        if keep and obj.type == "LIGHT" and obj.light_linking.blocker_collection in keep:
+            obj.light_linking.blocker_collection = None
         if PROP_AREA_LIGHT_ROOM in obj:
             obj.light_linking.receiver_collection = None
             del obj[PROP_AREA_LIGHT_ROOM]
     # Prototype scenes recorded the package name. An object reference also survives renames.
     owners = (package_root, package_root.name)
-    owned_collections = [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) in owners]
+    owned_collections = [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) in owners and c not in keep]
     for collection in owned_collections:
         empty_receiver = collection.get(PROP_AREA_EMPTY_RECEIVER)
         if empty_receiver is not None:
             bpy.data.objects.remove(empty_receiver, do_unlink=True)
         bpy.data.collections.remove(collection)
+
+
+def has_links_of_another_ship(package_root: Any) -> bool:
+    """True for a ship that the user duplicated in Game match: its lamps and probe boxes light the rooms of the first one."""
+    linked = (obj.light_linking.receiver_collection for obj in own_objects(package_root) if PROP_AREA_LIGHT_ROOM in obj)
+    owners = {collection.get(PROP_AREA_RECEIVERS) for collection in linked if collection is not None}
+    return bool(owners - {None, package_root, package_root.name})
 
 
 def _probe_affects_this_area_only(box: Any) -> bool:
@@ -106,20 +125,18 @@ def _world_centre(obj: Any) -> tuple[float, float, float]:
 class AreaLightsMixin:
     """Lamp shadows from ``shadow_casting``; ``affects_this_area_only`` lamps linked to their room."""
 
-    def apply_area_lights(self, package_root: Any = None) -> dict[str, Any]:
-        package_root = package_root or self.package_root
-        if package_root is None:
-            return {}
-        remove_area_lights(package_root)
+    def apply_area_lights(self) -> dict[str, Any]:
+        package_root = self.package_root
+        objects = own_objects(package_root)
+        remove_area_lights(package_root, keep=table_collections(objects))
         game_match = is_game_match(self.context)
-        lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
+        lamps = [obj for obj in objects if obj.type == "LIGHT"]
         game_terms = apply_lamp_game_terms(lamps, game_match)
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world
         scene = self.package.scene
-        objects = [package_root, *package_root.children_recursive]
-        anchors = {index: self._interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
+        anchors = {index: interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
         records = alr.light_records_by_owner(scene)
         matched_lamps = []
         for lamp in lamps:
@@ -184,7 +201,8 @@ class AreaLightsMixin:
         # The Empty of an empty room counts as an object of its set.
         planned = [(key, members[key] or [("empty receiver", key)])
                    for key in sorted(lamps_per_room, key=lambda key: (-lamps_per_room[key], key))]
-        granted = set(budget.grant_receivers(*self._scene_light_links(), planned)) if planned else set()
+        memberships, in_use = budget.scene_links(self.context.scene.objects, "receiver_collection") if planned else ({}, ())
+        granted = set(budget.grant_receivers(memberships, len(in_use), planned))
         over_limit = sorted(key for key in lamps_per_room if key not in granted)
         for key in sorted(granted):
             collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{room_names.get(key, key)}")
@@ -245,25 +263,17 @@ class AreaLightsMixin:
             lamp.data.use_shadow = True
         non_shadow_lamps = [(lamp, owner, record) for lamp, owner, record in matched_lamps
                             if record.get("shadow_casting") is False]
-        linked = link_local_blockers(self.context, package_root, self.package.scene, anchors, non_shadow_lamps)
+        linked, over_limit = link_local_blockers(self.context, package_root, self.package.scene, anchors, non_shadow_lamps)
         report = {"lighting_mode": lighting_mode(self.context), "shadow_on": len(lamps), "shadow_off": 0,
                   "lamps_linked": 0, "lamps_with_shadow_exclusions": linked, **game_terms}
+        if over_limit:
+            report["lamps_over_link_limit"] = over_limit
+            print(f"StarBreaker area lights: Cycles light linking limit reached; {over_limit} lamps have no "
+                  "shadow exclusion because of other packages")
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: realistic lighting, {len(lamps)} lamps cast shadows, "
               f"{linked} with local exclusions")
         return report
-
-    def _scene_light_links(self) -> tuple[dict[Any, frozenset], int]:
-        """Each object's receiver collections, and how many receiver collections emitters use.
-
-        Cycles also counts a receiver object that is not in the scene (the Empty of an empty room)."""
-        objects = list(self.context.scene.objects)
-        in_use = {obj.light_linking.receiver_collection for obj in objects} - {None}
-        memberships: dict[Any, frozenset] = {obj: frozenset() for obj in objects}
-        for collection in in_use:
-            for obj in collection.all_objects:
-                memberships[obj] = memberships.get(obj, frozenset()) | {collection}
-        return memberships, len(in_use)
 
     @staticmethod
     def _lamp_owner(lamp: Any, anchors: dict[int, Any]) -> int | None:

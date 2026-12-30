@@ -10,8 +10,8 @@
 //! - [`has_mesh_steps`]: a reused mesh asset already has them.
 //! - [`reads_uv_metric`], [`vertex_uv_metric`]: the UV metric
 //!   (`starbreaker_uv_metric`, contract v12) for a mesh with a submaterial of
-//!   a family whose table has a `pixel_derivatives` rule (`HairPBR`): the
-//!   add-on makes the exact screen derivatives of the UV set from it.
+//!   a family whose table has a `pixel_derivatives` rule (`HairPBR`): the material makes the exact
+//!   screen derivatives of the UV set from it.
 //! - [`MeshStepLayers`]: the writers' block pattern (allocate, attribute
 //!   entries, blocks), as for `custom_normals`. It holds the steps, the
 //!   metric, or both.
@@ -21,7 +21,7 @@
 //! pair of steps `a`, `b` on the tangent plane, with the change of each UV
 //! along them, gives the same frame up to the handedness of the pair
 //! (`docs/retirement/hardsurface-uv2-frame.md`). The exporter writes one
-//! pair with `N . (a x b) = -1`; the add-on turns it to follow the screen.
+//! pair with `N . (a x b) = -1`; the material turns it to follow the screen.
 
 use std::sync::OnceLock;
 
@@ -61,7 +61,7 @@ fn rules() -> &'static [(String, MeshSteps)] {
 
 /// True when the mesh has a first UV set and a submesh whose submaterial's
 /// family table has a `pixel_derivatives` rule: its graph reads `uv_pixel_x`
-/// and `uv_pixel_y`, which the add-on makes from the UV metric.
+/// and `uv_pixel_y`, which the material makes from the UV metric.
 pub(crate) fn reads_uv_metric(mesh: &Mesh, materials: &Option<MtlFile>) -> bool {
     let (Some(_), Some(mtl)) = (&mesh.uvs, materials) else {
         return false;
@@ -79,8 +79,8 @@ pub(crate) fn reads_uv_metric(mesh: &Mesh, materials: &Option<MtlFile>) -> bool 
 /// `(du2, dv2)`, `Pu = (e1 dv2 - e2 dv1) / det`, `Pv = (e2 du1 - e1 du2) / det`,
 /// `det = du1 dv2 - du2 dv1`. A vertex takes the area-weighted mean of its
 /// triangles' metrics. The metric does not change when the mesh turns (an
-/// armature pose), so the add-on combines it with the deformed tangent
-/// frame. Returns `None` when the mesh has no UV set.
+/// armature pose), so the material combines it with the deformed tangent frame. Returns `None` when
+/// the mesh has no UV set.
 pub(crate) fn vertex_uv_metric(mesh: &Mesh) -> Option<Vec<[f32; 3]>> {
     let uv = mesh.uvs.as_ref()?;
     let count = mesh.positions.len();

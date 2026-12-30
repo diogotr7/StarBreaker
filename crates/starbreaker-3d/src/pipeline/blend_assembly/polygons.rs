@@ -5,8 +5,8 @@
 //! few micrometres apart, so a part may hold a needle triangle. Blender's
 //! `StarBreaker Decal Offset` modifier moves the two near corners of a needle
 //! along different normals, so the needle flips and swings the custom-normal
-//! fan of its corners. The add-on keeps each part as one polygon (`bmesh`), so
-//! nothing flips; the writers do the same. The GLB path keeps the triangles.
+//! fan of its corners. So the writers keep each part as one polygon, and nothing flips. The GLB
+//! path keeps the triangles.
 //!
 //! - [`Polygons::new`]: group runs of triangles of one part into the polygon
 //!   their outer edges bound (a run that does not close into one simple loop
@@ -19,6 +19,8 @@
 //!   stands for the polygon corner.
 
 use std::collections::{HashMap, HashSet};
+
+use super::decal_host_split::CutPart;
 
 /// The polygon faces of one triangle mesh.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,9 +35,9 @@ pub(super) struct Polygons {
 
 impl Polygons {
     /// The faces of the triangle list `indices`, where triangle `t` belongs to
-    /// part `parts[t]` (`None`: each triangle is its own part). A part's
+    /// part `parts[t].id` (`None`: each triangle is its own part). A part's
     /// triangles are consecutive (the border cut writes them so).
-    pub fn new(indices: &[u32], parts: Option<&[u32]>) -> Self {
+    pub fn new(indices: &[u32], parts: Option<&[CutPart]>) -> Self {
         let triangles = indices.len() / 3;
         let mut out = Self {
             offsets: vec![0],
@@ -47,7 +49,7 @@ impl Polygons {
         while start < triangles {
             let mut end = start + 1;
             if let Some(parts) = parts {
-                while end < triangles && parts[end] == parts[start] {
+                while end < triangles && parts[end].id == parts[start].id {
                     end += 1;
                 }
             }
@@ -152,13 +154,17 @@ fn outline(indices: &[u32], start: usize, end: usize) -> Option<Vec<usize>> {
 mod tests {
     use super::*;
 
+    fn parts<const N: usize>(ids: [u32; N]) -> [CutPart; N] {
+        ids.map(|id| CutPart { id, source_size: 0.0 })
+    }
+
     /// A quad written as two triangles in one part is one face of four
     /// corners, in the triangles' winding; each corner reads a triangle corner
     /// of its vertex.
     #[test]
     fn a_part_of_two_triangles_is_one_quad() {
         let indices = [0, 1, 2, 0, 2, 3];
-        let polys = Polygons::new(&indices, Some(&[5, 5]));
+        let polys = Polygons::new(&indices, Some(&parts([5, 5])));
         assert_eq!(polys.offsets(), &[0, 4]);
         assert_eq!(polys.corner_verts(), &[0, 1, 2, 3]);
         let values = indices.map(|v| v * 10);
@@ -170,7 +176,7 @@ mod tests {
     #[test]
     fn single_triangles_stay_triangles() {
         let indices = [0, 1, 2, 2, 1, 3];
-        for parts in [None, Some(&[0u32, 1][..])] {
+        for parts in [None, Some(&parts([0, 1])[..])] {
             let polys = Polygons::new(&indices, parts);
             assert_eq!(polys.offsets(), &[0, 3, 6]);
             assert_eq!(polys.corner_verts(), &indices);
@@ -182,7 +188,7 @@ mod tests {
     #[test]
     fn a_fanned_polygon_keeps_its_outline_between_triangles() {
         let indices = [9, 8, 7, 0, 1, 2, 0, 2, 3, 0, 3, 4, 6, 5, 4];
-        let polys = Polygons::new(&indices, Some(&[0, 1, 1, 1, 2]));
+        let polys = Polygons::new(&indices, Some(&parts([0, 1, 1, 1, 2])));
         assert_eq!(polys.offsets(), &[0, 3, 8, 11]);
         assert_eq!(polys.corner_verts(), &[9, 8, 7, 0, 1, 2, 3, 4, 6, 5, 4]);
         assert_eq!(polys.faces_of(&[0, 1, 2, 3, 4]), vec![0, 1, 4]);
@@ -193,7 +199,7 @@ mod tests {
     #[test]
     fn a_part_touching_itself_stays_triangles() {
         let indices = [0, 1, 2, 0, 3, 4];
-        let polys = Polygons::new(&indices, Some(&[1, 1]));
+        let polys = Polygons::new(&indices, Some(&parts([1, 1])));
         assert_eq!(polys.offsets(), &[0, 3, 6]);
     }
 }

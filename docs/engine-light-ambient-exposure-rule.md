@@ -9,6 +9,11 @@ Formulas are paraphrased; decoded shader source is game content and is not
 committed. Companion note for the final image: `docs/game-tone-map-and-exposure.md`
 (WOR-1319 branch).
 
+**Where the code is (WOR-3924).** The exporter makes every lamp, fog and probe material. The add-on code that this
+document names as a second maker (`create_light`, `importer/light_power.py` for the lamp parts,
+`importer/environment_probe_nodes.py`) and its tests (`test_light_window_blender.py`) are at the tag
+`last-material-builder`. The measurements stay valid.
+
 ## 1. Punctual lights (Omni, SoftOmni, Projector)
 
 Sources: `ShadeLib` (`GetPhysicalLightAttenuation`, `GetLightForcedDistanceFade`,
@@ -109,6 +114,16 @@ the lamp's node tree, in both lighting modes (it is the light's beam). Before it
 Blender area lamps emitted over the whole hemisphere: the Scorpius wing keys
 (FOV 65, aimed along the wing) lit the inner wing faces blue where the game
 leaves them almost dark (ext_shadow_left HDR ship ratio 6.63 -> 1.52).
+
+**The largest angle (WOR-4185).** The engine's light node stores the half-angle
+`min(FOV / 2, 87.5°)`, for each light type (setter and
+light setup in the 5.0.205 executable; formulas paraphrased, nothing copied). The same
+stored angle gives the projector's bulb radius `max(rb, 0.002) / tan(angle)` (the value
+measured in "The lamp upload" below, passed on with the light's per-frame setup), the
+projector matrix, the Planar cone and the linked glow (section 4). So a light with FOV 180
+is a light of 175°: finite bulb radius (`rb / 22.9`), a distance window and a gobo that
+covers 87.5° to each side. The export keeps the authored `FOV / 2` in `outer_angle`; the
+lamp writer applies the limit (`light_power.rs`, `engine_half_angle`).
 
 The distance window applies to Planar lights too (WOR-1517): `TiledLight_ProcessLight`
 multiplies every non-ambient light, Planar included, by
@@ -896,13 +911,18 @@ scene units (1.0 = 1000 cd/m² before exposure):
 
 | Engine light | Blender light | Power |
 |---|---|---|
-| Omni / SoftOmni | POINT, `shadow_soft_size = rb` | `P = 4π² · I / t²` per channel colour |
+| Omni / SoftOmni | POINT, `shadow_soft_size = rb` | `P = 4π² · I · n²` per channel colour, `n = (R / rb_gpu) sqrt(phys(R))` |
 | Projector | SPOT, same radius, cone from FOV, projector texture as gobo | same `P` |
 | Planar | AREA RECTANGLE `planeWidth x planeHeight` | `P = π² · I · w · h / rb_gpu²`, `rb_gpu = (w + h) / 4` |
 | any | cut-off at `lightRadius` | EEVEE `cutoff_distance = R`; Cycles: light node window below |
 
-(`t² ` is the far-field form of `attenuationTweak`; it is exact for `t = 1`,
-which is 92% of exported hangar lights and 96% of Clipper lights.) Until WOR-1733 the
+(`n` matches the lamp to the engine at the light radius `R`. It is exactly 1 for `t = 1`,
+which is 92% of exported hangar lights and 96% of Clipper lights. Until WOR-4183 the
+power was the far field `4π² · I / t²`, `n = 1/t`. A light with `t = 0` has no far field:
+the engine's `denom = max(t d/rb - t, 0) + 1` is 1, so the light keeps `I / rb_gpu²` up to
+the fade. Five Polaris lamps have `t = 0`; they got infinite power and Cycles rendered the
+hull black. A lamp without a window has no `n` and keeps `4π² · I / t²`. The add-on's
+`create_light` still uses `1/t²`, with a window that fits it.) Until WOR-1733 the
 punctual power was `4π² · I · rb² / t²` and the Planar `π² · I · w · h` (the shader-only
 reading of section 1); the GPU capture showed the engine divides by `rb_gpu²` first. The
 camera-distance `K` of the capture is left out (`K` = 1): a static scene cannot follow the
@@ -916,14 +936,14 @@ to work in Cycles on WOR-1355:
 
 ```
 d        = length(shaded point in the lamp frame)   # the lamp centre, not Ray Length
-strength = phys(d) * fade(d) * (t * d / rb)^2      # f = 0.2, section 1; rb = rb_gpu
+strength = phys(d) * fade(d) * (d / (rb * n))^2    # f = 0.2, section 1; rb = rb_gpu
 use_soft_falloff = off
 ```
 
-With the power `4π² I / t²`, the last factor turns the far field into the engine's
-`I / rb_gpu² * phys(d) * fade(d)` for `d > rb_gpu`, including `t != 1`. `rb` here is the
+With the power `4π² I n²`, the last factor turns the inverse square into the engine's
+`I / rb_gpu² * phys(d) * fade(d)` for `d > rb_gpu`, for every `t` from 0. `rb` here is the
 engine's `rb_gpu` (WOR-1733): `max(rb, 0.002)` for Omni / SoftOmni, that over
-`tan(outer half-angle)` for a Projector (a projector with no angle gets no window). (Inside the
+`tan(outer half-angle, at most 87.5°)` for a Projector (a projector with no angle gets no window). (Inside the
 bulb Cycles' sphere light does not follow `1/d²`, so it is not exact there;
 see "Large bulbs".)
 The power stays as in the table, so EEVEE (which ignores light node trees and
@@ -936,11 +956,10 @@ Where it lives (built in WOR-1361): the exporter writes it into the
 opened. The add-on's `create_light` (the `import_package` path) builds the same
 tree from the record's `bulb_radius_m`, `attenuation_tweak` and `radius_m`
 (`importer/light_power.py`); with the add-on's gobo group the window multiplies
-the gobo strength. A lamp with a bulb radius, tweak or light radius not above 0
-gets no window (its power is 0 or undefined). The state switch does not touch
+the gobo strength. A lamp with a light radius not above 0 gets no window. The state switch does not touch
 it: it holds no intensity. The graph, with `d` = `length` of the shaded point (the
 point of "Light clip box"; see "Large bulbs" for why not Ray Length):
-`g = (t d/rb) / (1 + t max(d/rb - 1, 0))`, `h = saturate((1 - d/R) / f)` (one
+`g = (d/(rb n)) / (1 + t max(d/rb - 1, 0))`, `h = saturate((1 - d/R) / f)` (one
 clamped Multiply Add), strength `(g h)^2`. Cycles 5.3.1, white plane, `rb = 0.2`,
 `R = 8` (`blender_addon/tests/test_light_window_blender.py`): rendered over the
 far field 1.000 at `0.5 R`, 0.250 at `0.9 R` (rule 0.25), 0.000 at `1.05 R`, the
@@ -1290,7 +1309,7 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Ambient-light gain on the baked probe fill (`NdotL` from the ray: `3/2 · saturate(ray · L)`) | add-on `importer/environment_probe_nodes.py` | done (WOR-1859); glossy rays use the same estimate, not measured |
 | power from `I / t²` / `I · w h / rb_gpu²` (WOR-1733; was `I · rb²` / `I · area`), window on `rb_gpu`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
-| Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
+| Cycles window `phys * fade * (d / (rb n))^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
 | instance glow of a linked brush: light-side geometry term (section 4) | exporter `blend_assembly/instance_glow.rs` + add-on `runtime/instance_glow.py` | built (WOR-1524) with `colour2` = white and the projector `4 r²` flag unset (both still unknown); `link_ignores_color` exported. `GlowFactor` built in the shader graph (WOR-1463) |
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |

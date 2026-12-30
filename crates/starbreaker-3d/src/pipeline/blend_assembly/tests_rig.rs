@@ -30,7 +30,7 @@ fn bone(name: &str, parent: Option<u16>, at: [f32; 3]) -> Bone {
     }
 }
 
-fn bones() -> Vec<Bone> {
+pub(super) fn bones() -> Vec<Bone> {
     vec![bone("root", None, [0.0; 3]), bone("jaw", Some(0), [0.0, 0.0, 1.0])]
 }
 
@@ -116,6 +116,7 @@ fn morph_targets_become_shape_keys() {
 fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> LinkedMeshInstance {
     LinkedMeshInstance {
         scene_instance_id: id,
+        landing_gear_index: None,
         ui_bindings: Vec::new(),
         entity_name: name.to_string(),
         parent_entity_name: parent.map(str::to_string),
@@ -129,7 +130,7 @@ fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> L
         source_object_name: name.to_string(),
         name: name.to_string(),
         mesh_name: name.to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         source_ancestors: Vec::new(),
@@ -145,6 +146,7 @@ fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> L
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0; 3],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     }
 }
@@ -185,7 +187,7 @@ fn scene_blend_binds_skinned_objects_to_one_armature() {
     assert!(collected, "the armature is in a collection");
 }
 
-fn clip(name: &str) -> crate::clip::Clip {
+pub(super) fn clip(name: &str) -> crate::clip::Clip {
     use crate::clip::{BoneTrack, Keys, ScalarTrack};
     crate::clip::Clip {
         name: name.into(),
@@ -223,6 +225,11 @@ fn clips_become_assigned_actions() {
     assert_eq!(i32::from_le_bytes(scene.data[1040..1044].try_into().unwrap()), 49, "2 s at 24 fps from frame 1");
 }
 
+/// Each mesh object with three vertices.
+fn vertex_counts(instances: &[LinkedMeshInstance]) -> HashMap<(String, String), usize> {
+    instances.iter().map(|instance| ((instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone()), 3)).collect()
+}
+
 fn scene_rig_bytes(
     instances: &[LinkedMeshInstance],
     root_bones: Vec<Bone>,
@@ -232,9 +239,9 @@ fn scene_rig_bytes(
     let bones_by_asset: HashMap<String, Vec<Bone>> = child_bones.iter().map(|(a, b)| (a.to_ascii_lowercase(), b.clone())).collect();
     let skin_joints: HashMap<String, Vec<String>> =
         skins.iter().map(|(a, j)| (a.to_ascii_lowercase(), j.iter().map(|s| s.to_string()).collect())).collect();
-    let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, clips: &[] };
+    let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, vertex_counts: &vertex_counts(instances), clips: &[] };
     create_scene_blend_package_with_instances_and_decal_offsets(
-        "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), Some(&rig),
+        "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), LARGE_HULL_DECAL_LIFT, Some(&rig), None,
     )
     .unwrap()
 }
@@ -410,4 +417,30 @@ fn rootless_package_armature_sits_at_the_entity_root() {
     let first = ptr(object_block_by_name(&blocks, "shirt").data, 656);
     let modifier = blocks.iter().find(|b| b.old_ptr == first).unwrap();
     assert_eq!((modifier.sdna, ptr(modifier.data, 128)), (SDNA_IDX_ARMATURE_MODIFIER, rig.old_ptr));
+}
+
+/// A bone of the package skeleton is further up than the parent part: a child
+/// that names one is parented to it, any other child hangs on its parent part.
+#[test]
+fn child_of_a_part_takes_a_package_bone_before_the_part() {
+    let on = |id: usize, name: &str, node: &str| LinkedMeshInstance {
+        parent_node_name: Some(node.to_string()),
+        ..scene_instance(id, name, Some("turret"), "Data/Objects/gun.blend")
+    };
+    let bytes = scene_rig_bytes(
+        &[
+            scene_instance(0, "ship", None, "Data/Objects/ship.blend"),
+            scene_instance(1, "turret", Some("ship"), "Data/Objects/turret.blend"),
+            on(2, "gun", "JAW"),
+            on(3, "ring", "no_such_node"),
+        ],
+        bones(),
+        &[],
+        &[("Data/Objects/ship.blend", &["jaw", "root"])],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let parent = |name: &str| ptr(object_block_by_name(&blocks, name).data, 496);
+    assert_eq!(parent("gun_anchor"), armature_objects(&blocks)[0].old_ptr);
+    assert_eq!(cstr_at(object_block_by_name(&blocks, "gun_anchor").data, 432, 64), "jaw");
+    assert_eq!(parent("ring_anchor"), object_block_by_name(&blocks, "turret_anchor").old_ptr);
 }

@@ -83,7 +83,7 @@ pub(super) fn cstr_at(data: &[u8], offset: usize, len: usize) -> &str {
     std::str::from_utf8(&raw[..end]).unwrap()
 }
 
-fn test_light(name: &str) -> ExtractedLight {
+pub(super) fn test_light(name: &str) -> ExtractedLight {
     ExtractedLight {
         name: name.to_string(),
         parent_empty_name: None,
@@ -224,6 +224,21 @@ fn mesh_to_blend_exports_secondary_uv_map() {
     );
 }
 
+/// WOR-3848: a block that is written before the gobo does not change the name of its image.
+#[test]
+fn a_gobo_image_has_the_same_name_with_other_blocks_before_it() {
+    let mut spot = test_light("Spot");
+    spot.lamp_type = 2;
+    let paths = HashMap::from([("Spot".to_string(), "Data/Textures/lights/spot_TEX0.png".to_string())]);
+    let gobo_name = |lights: &[ExtractedLight]| {
+        let bytes = create_scene_blend_package_with_instances("DRAK Test_LOD0_TEX0", "DRAK Test", &[], lights, &paths).unwrap();
+        let blocks = parse_blend_blocks(&bytes);
+        let image = blocks.iter().find(|block| block.code == b"IM\0\0").expect("the gobo image");
+        id_block_name(image).to_string()
+    };
+    assert_eq!(gobo_name(&[spot.clone()]), gobo_name(&[test_light("Lamp"), spot.clone()]));
+}
+
 #[test]
 fn scene_blend_reuses_gobo_image_datablocks_by_path() {
     let mut first = test_light("LightA");
@@ -271,6 +286,7 @@ fn mesh_to_blend_exports_decal_offset_displace_modifier_for_decal_vertex_group()
     let vertex_groups = vec![VertexGroup {
         name: DECAL_OFFSET_GROUP_NAME.to_string(),
         vertex_indices: vec![0, 1, 2],
+        weights: Default::default(),
     }];
 
     let bytes = mesh_to_blend("decal_mesh", &mesh, &None, None, Some(&vertex_groups), &[], &[]).unwrap();
@@ -366,7 +382,7 @@ fn scene_manifest_instances_inherit_interior_palette_for_placements() {
         kind: ExportedFileKind::PackageManifest,
     }];
 
-    let instances = scene_manifest_instances(&files);
+    let instances = scene_manifest_instances(&files, &[]);
 
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0].palette_id.as_deref(), Some("palette/interior"));
@@ -408,7 +424,9 @@ fn scene_manifest_instances_use_material_sidecar_default_palette() {
         },
     ];
 
-    let instances = scene_manifest_instances(&files);
+    // Sorted as the exporter sorts them: a sidecar is no package manifest.
+    let base = classify_base_files(files);
+    let instances = scene_manifest_instances(&base.manifest_files, &base.other_files);
 
     assert_eq!(instances.len(), 1);
     assert_eq!(
@@ -451,7 +469,7 @@ fn scene_manifest_instances_unique_parent_empty_for_repeated_interior_names() {
         kind: ExportedFileKind::PackageManifest,
     }];
 
-    let instances = scene_manifest_instances(&files);
+    let instances = scene_manifest_instances(&files, &[]);
 
     assert_eq!(instances.len(), 2);
     assert_eq!(
@@ -538,13 +556,14 @@ fn interior_placement_assets_flatten_source_hierarchy() {
     let mut mesh_data_map = HashMap::new();
     mesh_data_map.insert(
         "data/interior_asset.blend".to_string(),
-        MeshDataEntry {
+        Arc::new(MeshDataEntry {
             mesh,
             materials: None,
             nmc: Some(nmc),
             space: AssetSpace::InteriorFlat,
             parts: None,
-        },
+            cut_time: std::time::Duration::ZERO,
+        }),
     );
     let job = BlendAssetJob {
         blend_path: "Data/interior_asset.blend".to_string(),
@@ -603,13 +622,14 @@ fn existing_native_blend_asset_is_reused_when_present() {
     let mut mesh_data_map = HashMap::new();
     mesh_data_map.insert(
         "data/objects/existing_asset_lod0.blend".to_string(),
-        MeshDataEntry {
+        Arc::new(MeshDataEntry {
             mesh,
             materials: None,
             nmc: None,
             space: AssetSpace::Entity,
             parts: None,
-        },
+            cut_time: std::time::Duration::ZERO,
+        }),
     );
 
     let built =
@@ -684,16 +704,28 @@ fn test_blend_material_slots_use_glb_style_names_and_deduplicate_ids() {
         test_submesh(7, "Painted_Metal", 6),
     ]);
 
-    let (names, submesh_slots) = blend_material_slots("fallback", &mesh, &None);
+    let (slots, submesh_slots) = blend_material_slots("fallback", &mesh, &None);
 
     assert_eq!(
-        names,
+        slots.into_iter().map(|slot| slot.name).collect::<Vec<_>>(),
         vec![
             "fallback_mtl_Decal_POM_03".to_string(),
             "fallback_mtl_Painted_Metal_07".to_string(),
         ]
     );
     assert_eq!(submesh_slots, vec![0, 0, 1]);
+}
+
+#[test]
+fn a_mesh_with_no_faces_gets_no_material_slot() {
+    let (slots, submesh_slots) = blend_material_slots("fallback", &empty_anchor_mesh(), &None);
+    assert!(slots.is_empty() && submesh_slots.is_empty(), "{slots:?}");
+
+    let flat = mesh_to_blend("Invisible_LOD0", &empty_anchor_mesh(), &None, None, None, &[], &[]).unwrap();
+    assert_eq!(parse_blend_blocks(&flat).iter().filter(|block| block.code == b"MA\0\0").count(), 0);
+    let (linked_refs, _, _) = blend_link_data_from_bytes(&flat);
+    assert_eq!(linked_refs.len(), 1, "the object stays");
+    assert!(linked_refs[0].material_slots.is_empty(), "{:?}", linked_refs[0].material_slots);
 }
 
 #[test]
@@ -879,9 +911,10 @@ fn empty_only_nmc_asset_writes_linkable_anchor_mesh() {
         1,
         "empty-only helper assets still need a real mesh datablock for scene library links"
     );
-    let (linked_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
+    let (linked_refs, source_nodes, _) = blend_link_data_from_bytes(&blend_bytes);
     assert_eq!(linked_refs.len(), 1);
     assert_eq!(linked_refs[0].mesh_name, "EmptyHelper_LOD0");
+    assert!(linked_refs[0].material_slots.is_empty(), "{:?}", linked_refs[0].material_slots);
     assert!(
         source_nodes.iter().any(|node| node.name == "IP_child"),
         "the helper source-empty tree must still be available for child parenting"
@@ -1068,6 +1101,7 @@ fn linked_scene_object_names_use_geometry_nodes_for_nmc_assets() {
 fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "rsi_aurora_mk2_airlock_door_LOD0".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1080,7 +1114,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
         source_object_name: "rsi_aurora_mk2_airlock_door_LOD0".to_string(),
         name: "rsi_aurora_mk2_airlock_door_LOD0".to_string(),
         mesh_name: "rsi_aurora_mk2_airlock_door_LOD0_mesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1097,6 +1131,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let blend_bytes = create_scene_blend_with_instances("SceneLinkTest", &[instance], &[]).unwrap();
@@ -1131,6 +1166,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
 fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
     let first = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "idris_screen".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1143,7 +1179,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         source_object_name: "idris_screen".to_string(),
         name: "idris_screen".to_string(),
         mesh_name: "idris_screen_mesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1160,10 +1196,12 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "s42_screen".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1176,7 +1214,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         source_object_name: "s42_screen".to_string(),
         name: "s42_screen".to_string(),
         mesh_name: "s42_screen_mesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1194,6 +1232,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
 
@@ -1229,6 +1268,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
 fn test_create_scene_blend_writes_addon_style_scene_anchors() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "anchor_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1241,7 +1281,7 @@ fn test_create_scene_blend_writes_addon_style_scene_anchors() {
         source_object_name: "anchor_mesh".to_string(),
         name: "anchor_mesh".to_string(),
         mesh_name: "anchor_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1276,6 +1316,7 @@ fn test_create_scene_blend_writes_addon_style_scene_anchors() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let blend_bytes = create_scene_blend_with_instances("AnchorEntity", &[instance], &[]).unwrap();
@@ -1392,6 +1433,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
     // The interior mesh must NOT accidentally parent to the exterior's StarBreaker_Y_up node.
     let exterior = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "geo_body".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1404,7 +1446,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         source_object_name: "geo_body".to_string(),
         name: "geo_body".to_string(),
         mesh_name: "geo_body_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1427,10 +1469,12 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let interior = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "interior_panel".to_string(),
         parent_entity_name: None,
         parent_empty_name: Some("interior_cabin".to_string()),
@@ -1443,7 +1487,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         source_object_name: "interior_panel".to_string(),
         name: "interior_panel".to_string(),
         mesh_name: "interior_panel_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1466,6 +1510,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let blend_bytes =
@@ -1499,6 +1544,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
 fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
     let root = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "root_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1511,7 +1557,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         source_object_name: "root_mesh".to_string(),
         name: "root_mesh".to_string(),
         mesh_name: "root_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1543,10 +1589,12 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "child_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1559,7 +1607,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         source_object_name: "child_mesh".to_string(),
         name: "child_mesh".to_string(),
         mesh_name: "child_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1576,6 +1624,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let blend_bytes =
@@ -1614,6 +1663,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
 fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "parent_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1626,7 +1676,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
         source_object_name: "parent_mesh".to_string(),
         name: "parent_mesh".to_string(),
         mesh_name: "parent_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1649,6 +1699,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let blend_bytes =
@@ -1668,6 +1719,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
 fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name() {
     let first = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "first_instance_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1680,7 +1732,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         source_object_name: "first_instance_mesh".to_string(),
         name: "first_instance_mesh".to_string(),
         mesh_name: "first_instance_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1703,10 +1755,12 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "second_instance_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1719,7 +1773,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         source_object_name: "second_instance_mesh".to_string(),
         name: "second_instance_mesh".to_string(),
         mesh_name: "second_instance_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1742,6 +1796,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let blend_bytes =
@@ -1775,6 +1830,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
 fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs() {
     let global_decoy = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "decoy_mesh".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1787,7 +1843,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         source_object_name: "decoy_mesh".to_string(),
         name: "decoy_mesh".to_string(),
         mesh_name: "decoy_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1810,10 +1866,12 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let instance_source_tree_holder = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "mav_housing".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1826,7 +1884,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         source_object_name: "housing_mesh".to_string(),
         name: "housing_mesh".to_string(),
         mesh_name: "housing_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1849,10 +1907,12 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let second_mesh_ref_same_scene_instance = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "geo_mav_main".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1865,7 +1925,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         source_object_name: "geo_mav_main".to_string(),
         name: "geo_mav_main".to_string(),
         mesh_name: "geo_mav_main_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1882,6 +1942,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
 
@@ -1912,6 +1973,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
 fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_instance() {
     let first_parent = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "Mount_Gimbal_S2".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1924,7 +1986,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "first_gimbal_mesh".to_string(),
         name: "first_gimbal_mesh".to_string(),
         mesh_name: "first_gimbal_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1947,10 +2009,12 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let first_weapon = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "KLWE_LaserRepeater_S2".to_string(),
         parent_entity_name: Some("Mount_Gimbal_S2".to_string()),
         parent_empty_name: None,
@@ -1963,7 +2027,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "first_weapon_mesh".to_string(),
         name: "first_weapon_mesh".to_string(),
         mesh_name: "first_weapon_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -1980,10 +2044,12 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let second_parent = LinkedMeshInstance {
         scene_instance_id: 2,
+        landing_gear_index: None,
         entity_name: "Mount_Gimbal_S2".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -1996,7 +2062,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "second_gimbal_mesh".to_string(),
         name: "second_gimbal_mesh".to_string(),
         mesh_name: "second_gimbal_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2019,10 +2085,12 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let second_weapon = LinkedMeshInstance {
         scene_instance_id: 3,
+        landing_gear_index: None,
         entity_name: "KLWE_LaserRepeater_S2".to_string(),
         parent_entity_name: Some("Mount_Gimbal_S2".to_string()),
         parent_empty_name: None,
@@ -2035,7 +2103,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         source_object_name: "second_weapon_mesh".to_string(),
         name: "second_weapon_mesh".to_string(),
         mesh_name: "second_weapon_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2052,6 +2120,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
 
@@ -2077,10 +2146,88 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
     );
 }
 
+/// Two turrets that both have a mesh object `turret_left`: the scene makes the second
+/// name unique (`turret_left_001`), but its children still name `turret_left` (WOR-3414).
+#[test]
+fn test_create_scene_blend_resolves_parent_mesh_object_by_its_source_name() {
+    let object = |id: usize, entity: &str, source_name: &str, scene_name: &str| LinkedMeshInstance {
+        scene_instance_id: id,
+        landing_gear_index: None,
+        entity_name: entity.to_string(),
+        parent_entity_name: None,
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0; 3],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0; 3],
+        is_interior: false,
+        source_object_name: source_name.to_string(),
+        name: scene_name.to_string(),
+        mesh_name: format!("{scene_name}_data"),
+        material_slots: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: Vec::new(),
+        source_ancestors: Vec::new(),
+        source_loc: [0.0; 3],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0; 3],
+        source_parent_name: None,
+        parent_node_name: None,
+        blend_path: format!("//../../Data/{entity}.blend"),
+        mesh_asset: format!("Data/{entity}.blend"),
+        position: [0.0; 3],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0; 3],
+        hidden: false,
+        missile_without_offset: false,
+        instance_glow: None,
+    };
+    let gimbal = LinkedMeshInstance {
+        parent_entity_name: Some("Rear_Turret".to_string()),
+        parent_node_name: Some("turret_left".to_string()),
+        ..object(2, "Gimbal", "gimbal", "gimbal")
+    };
+    let glass = LinkedMeshInstance {
+        parent_empty_name: Some("glass_port".to_string()),
+        parent_empty_parent_entity_name: Some("Rear_Turret".to_string()),
+        parent_empty_parent_node_name: Some("turret_left".to_string()),
+        ..object(3, "Glass", "glass", "glass")
+    };
+
+    let blend_bytes = create_scene_blend_with_instances(
+        "TwoTurrets",
+        &[
+            object(0, "Front_Turret", "turret_left", "turret_left"),
+            object(1, "Rear_Turret", "turret_left", "turret_left_001"),
+            // A later object of the same entity: "the last object" must not be the parent.
+            object(1, "Rear_Turret", "turret_base", "turret_base"),
+            gimbal,
+            glass,
+        ],
+        &[],
+    )
+    .unwrap();
+    let blocks = parse_blend_blocks(&blend_bytes);
+    let rear = object_block_by_name(&blocks, "turret_left_001").old_ptr;
+    let parent = |name: &str| {
+        u64::from_le_bytes(object_block_by_name(&blocks, name).data[496..504].try_into().unwrap())
+    };
+
+    assert_eq!(
+        (parent("gimbal_anchor") == rear, parent("glass_port") == rear),
+        (true, true),
+        "(node parent, empty parent) must be the rear turret's own mesh object"
+    );
+}
+
 #[test]
 fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
     let parent = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "RetroMount".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2093,7 +2240,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         source_object_name: "retro_mount_mesh".to_string(),
         name: "retro_mount_mesh".to_string(),
         mesh_name: "retro_mount_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2116,10 +2263,12 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
+        landing_gear_index: None,
         entity_name: "RetroThruster".to_string(),
         parent_entity_name: Some("RetroMount".to_string()),
         parent_empty_name: None,
@@ -2132,7 +2281,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         source_object_name: "retro_thruster_mesh".to_string(),
         name: "retro_thruster_mesh".to_string(),
         mesh_name: "retro_thruster_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2149,6 +2298,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
 
@@ -2195,6 +2345,7 @@ fn scene_blend_parents_entity_light_to_its_helper_node() {
     // the node's animation (WOR-2090).
     let owner = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "Owner".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2207,7 +2358,7 @@ fn scene_blend_parents_entity_light_to_its_helper_node() {
         source_object_name: "owner_mesh".to_string(),
         name: "owner_mesh".to_string(),
         mesh_name: "owner_mesh_data".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2230,6 +2381,7 @@ fn scene_blend_parents_entity_light_to_its_helper_node() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let mut helper_light = test_light("HelperLight");
@@ -2301,7 +2453,7 @@ fn scene_blend_makes_duplicate_light_id_names_unique() {
 }
 
 /// Helper to create a minimal DecomposedInput for testing
-fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput {
+pub(super) fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput {
     let root_mesh = Mesh {
         positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         indices: vec![0, 1, 2],
@@ -2334,6 +2486,9 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
             entity_name: format!("child_{}", i),
             entity_category: None,
             attach_def_type: None,
+            thruster_anim_driver: None,
+            landing_gear_index: None,
+            docking_collar_port: None,
             parent_node_name: "Root".to_string(),
             parent_entity_name: entity_name.to_string(),
             no_rotation: false,
@@ -2370,6 +2525,8 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
         animations: Vec::new(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
+        character: None,
     }
 }
 
@@ -2415,7 +2572,7 @@ fn test_scene_manifest_instances_mark_invisible_port_hidden() {
         kind: ExportedFileKind::PackageManifest,
     }];
 
-    let instances = scene_manifest_instances(&manifest);
+    let instances = scene_manifest_instances(&manifest, &[]);
 
     assert_eq!(instances.len(), 1);
     assert!(
@@ -2428,6 +2585,7 @@ fn test_scene_manifest_instances_mark_invisible_port_hidden() {
 fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "HiddenComponent".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2440,7 +2598,7 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
         source_object_name: "HiddenMesh".to_string(),
         name: "HiddenMesh".to_string(),
         mesh_name: "HiddenMesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2457,6 +2615,7 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: true,
+        missile_without_offset: false,
         instance_glow: None,
     };
 
@@ -2482,10 +2641,11 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
     );
 }
 
-#[test]
-fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
+/// The Displace strength scene.blend gives a decal mesh on the hull of a vehicle of this length.
+fn hull_decal_lift_in_scene(vehicle_length: Option<f32>) -> f32 {
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "HullComponent".to_string(),
         parent_entity_name: None,
         parent_empty_name: None,
@@ -2498,7 +2658,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         source_object_name: "HullMesh".to_string(),
         name: "HullMesh".to_string(),
         mesh_name: "HullMesh".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: Some(
             "Data/Objects/Spaceships/Ships/DRAK/Clipper/drak_clipper_ext_TEX0.materials.json"
                 .to_string(),
@@ -2518,6 +2678,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
     let decal_mesh_refs = HashSet::from([(
@@ -2533,6 +2694,8 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         &HashMap::new(),
         &decal_mesh_refs,
         &HashSet::new(),
+        hull_decal_lift(vehicle_length),
+        None,
         None,
     )
     .unwrap();
@@ -2547,9 +2710,30 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
     assert_eq!(displace.old_ptr, last_modifier_ptr);
     assert_eq!(cstr_at(displace.data, 40, 64), DECAL_OFFSET_MODIFIER_NAME);
     assert_eq!(cstr_at(displace.data, 288, 64), DECAL_OFFSET_GROUP_NAME);
-    assert!(
-        (f32::from_le_bytes(displace.data[280..284].try_into().unwrap()) - 0.005).abs() < 0.000001
-    );
+    f32::from_le_bytes(displace.data[280..284].try_into().unwrap())
+}
+
+#[test]
+fn hull_decals_of_a_small_vehicle_get_the_small_lift() {
+    // MRAI Pulse and DRAK Golem: the smallest and the longest of the ships WOR-3419 names.
+    assert_eq!(hull_decal_lift_in_scene(Some(3.5)), decal_lift::SMALL_HULL_DECAL_LIFT as f32);
+    assert_eq!(hull_decal_lift_in_scene(Some(15.5)), decal_lift::SMALL_HULL_DECAL_LIFT as f32);
+}
+
+/// WOR-3691: on the MISC Razor the paint lies up to 1.48 mm above the print
+/// (the INTAKE text), so a lower lift cuts letters off.
+#[test]
+fn the_small_lift_clears_the_paint_over_the_print_of_a_small_hull() {
+    let lift = hull_decal_lift_in_scene(Some(15.5));
+    assert!(lift > 0.00148, "the paint hides the print at a lift of {lift} m");
+    assert!(lift < LARGE_HULL_DECAL_LIFT as f32, "decals float beside a small hull at {lift} m");
+}
+
+#[test]
+fn hull_decals_of_a_large_or_unmeasured_vehicle_keep_the_large_lift() {
+    // AEGS Avenger Titan: a small lift hides a part of its decals.
+    assert_eq!(hull_decal_lift_in_scene(Some(20.0)), 0.005);
+    assert_eq!(hull_decal_lift_in_scene(None), 0.005);
 }
 
 #[test]
@@ -2814,10 +2998,10 @@ fn test_create_scene_blend_output_not_compressed() {
 #[test]
 fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name() {
     // A carried rifle: the package child `rifle@back` whose mesh object is `root`.
-    // The add-on finds a package child in the scene by this name (WOR-1447), as
-    // the Python importer stamps it (`record.entity_name`).
+    // The add-on finds a package child in the scene by this name (WOR-1447).
     let instance = LinkedMeshInstance {
         scene_instance_id: 0,
+        landing_gear_index: None,
         entity_name: "rifle@back".to_string(),
         parent_entity_name: Some("pack".to_string()),
         parent_empty_name: None,
@@ -2830,7 +3014,7 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
         source_object_name: "root".to_string(),
         name: "root".to_string(),
         mesh_name: "root".to_string(),
-        material_names: Vec::new(),
+        material_slots: Vec::new(),
         material_sidecar: None,
         palette_id: None,
         ui_bindings: Vec::new(),
@@ -2847,9 +3031,10 @@ fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name()
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        missile_without_offset: false,
         instance_glow: None,
     };
-    let props = scene_instance_properties("pkg", &instance);
+    let props = scene_instance_properties("pkg", &instance, &DecalLifts::of_hull(LARGE_HULL_DECAL_LIFT));
     let entity = props.iter().find(|(key, _)| key == "starbreaker_entity_name").map(|(_, value)| value);
     assert!(matches!(entity, Some(IdPropValue::String(name)) if name == "rifle@back"), "{entity:?}");
 }

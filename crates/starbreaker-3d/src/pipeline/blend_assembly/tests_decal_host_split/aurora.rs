@@ -1,6 +1,6 @@
 //! The Aurora Mk2 cases of the decal host border cut (child of
-//! `tests_decal_host_split`): the add-on's extracted float32 fixtures
-//! (WOR-2522) and the faces of WOR-2550, each checked on its polygon parts.
+//! `tests_decal_host_split`): the extracted float32 fixtures (WOR-2522) and the faces of WOR-2550,
+//! each checked on its polygon parts.
 
 use super::*;
 
@@ -27,14 +27,13 @@ fn fixture(json: &str) -> (Scene, u32) {
     (Scene::new(&positions, &faces), slots.iter().max().unwrap() + 1)
 }
 
-/// The add-on's check on the polygon parts (the cut ends, keeps the area, leaves
-/// no zero-area part, and a second cut finds nothing), then the exporter's
-/// split of the same mesh as triangles keeps the area.
+/// The check on the polygon parts (the cut ends, keeps the area, leaves no zero-area part, and a
+/// second cut finds nothing), then the exporter's split of the same mesh as triangles keeps the
+/// area.
 ///
-/// The second cut is checked on the polygon parts, as in the add-on: on the
-/// foyer wall a border runs out and back along one line through different
-/// vertices, so a part overlaps itself in a zero-width spike, and no
-/// triangulation of it is free of slivers a second triangle pass could cut.
+/// The second cut is checked on the polygon parts: on the foyer wall a border runs out and back
+/// along one line through different vertices, so a part overlaps itself in a zero-width spike, and
+/// no triangulation of it is free of slivers a second triangle pass could cut.
 fn check_fixture(json: &str) {
     let (mut scene, count) = fixture(json);
     let mesh = scene.triangle_mesh();

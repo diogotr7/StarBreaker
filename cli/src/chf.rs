@@ -1,6 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
+use starbreaker_3d::ExportedFile;
+use starbreaker_common::export_path;
 
 use crate::common::load_dcb_bytes;
 use crate::error::{CliError, Result};
@@ -184,17 +186,18 @@ fn to_package(
     let loadout = load_loadout(&p4k, &animation)?;
     let export = starbreaker_3d::character::package::export_character_package(&p4k, &db, &chf_bytes, &name, &opts, &clips, &loadout)
         .map_err(|e| CliError::InvalidInput(format!("chf package export failed: {e}")))?;
-    for file in &export.files {
-        let path = output.join(&file.relative_path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| CliError::IoPath { source: e, path: parent.display().to_string() })?;
-        }
-        std::fs::write(&path, &file.bytes)
-            .map_err(|e| CliError::IoPath { source: e, path: path.display().to_string() })?;
-    }
+    write_package_files(&output, &export.files)?;
     let scene = export.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).map(|f| f.relative_path.as_str()).unwrap_or("?");
     eprintln!("Wrote {} files under {} (scene: {scene})", export.files.len(), output.display());
+    Ok(())
+}
+
+/// Write a package's files below the export root `output`, without following links inside it.
+pub(crate) fn write_package_files(output: &Path, files: &[ExportedFile]) -> Result<()> {
+    for file in files {
+        export_path::write(output, &file.relative_path, &file.bytes)
+            .map_err(|e| CliError::IoPath { source: e, path: output.join(&file.relative_path).display().to_string() })?;
+    }
     Ok(())
 }
 
@@ -244,5 +247,42 @@ mod tests {
         assert!(character_package_options(0).shader_graphs);
         assert!(Cli::try_parse_from(["t", "to-package", "in.chf", "out"]).is_ok());
         assert!(Cli::try_parse_from(["t", "to-package", "in.chf", "out", "--shader-graphs"]).is_err());
+    }
+
+    fn package_file(relative_path: &str) -> ExportedFile {
+        let kind = starbreaker_3d::ExportedFileKind::PackageManifest;
+        ExportedFile { relative_path: relative_path.into(), bytes: b"new".to_vec(), kind }
+    }
+
+    #[test]
+    fn package_files_are_written_below_the_output_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("new/out");
+        write_package_files(&root, &[package_file("Packages/a/scene.json")]).unwrap();
+        assert_eq!(std::fs::read(root.join("Packages/a/scene.json")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_package_file_name_cannot_leave_the_output_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("out");
+        assert!(write_package_files(&root, &[package_file("Data/../../outside.txt")]).is_err());
+        assert!(!dir.path().join("outside.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_files_do_not_follow_links_in_the_output_folder() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (root, target) = (dir.path().join("out"), dir.path().join("target"));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("a.txt"), b"old").unwrap();
+        symlink(&target, root.join("Data")).unwrap();
+        symlink(target.join("a.txt"), root.join("file.txt")).unwrap();
+        assert!(write_package_files(&root, &[package_file("Data/a.txt")]).is_err());
+        assert!(write_package_files(&root, &[package_file("file.txt")]).is_err());
+        assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"old");
     }
 }

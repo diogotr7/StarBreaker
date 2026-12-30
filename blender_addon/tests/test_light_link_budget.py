@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 PATH = Path(__file__).resolve().parents[1] / "starbreaker_addon/runtime/light_link_budget.py"
@@ -27,6 +28,27 @@ class GrantReceiversTests(unittest.TestCase):
         # Two sets that hold the same objects are one light set but two collections.
         scene = {"mesh": frozenset({f"other set {index}" for index in range(63)})}
         self.assertEqual(grant_receivers(scene, 63, [("a", ["mesh"]), ("b", ["mesh"])]), ["a"])
+
+
+class _Emitter:
+    def __init__(self, receiver=None, blocker=None):
+        self.light_linking = SimpleNamespace(receiver_collection=receiver, blocker_collection=blocker)
+
+
+class IsOverLimitTests(unittest.TestCase):
+    def test_the_sets_of_all_packages_count_and_each_kind_of_link_alone(self):
+        def scene(**counts):
+            lamps = []
+            for kind, count in counts.items():
+                for _ in range(count):
+                    mesh = _Emitter()
+                    lamps += [mesh, _Emitter(**{kind: type("Collection", (), {"all_objects": [mesh]})()})]
+            return lamps
+
+        for counts, is_over in (({}, False), ({"blocker": 63}, False), ({"blocker": 64}, True), ({"receiver": 64}, True),
+                                ({"receiver": 63, "blocker": 63}, False)):
+            with self.subTest(counts):
+                self.assertEqual(budget.is_over_limit(scene(**counts)), is_over)
 
 
 if __name__ == "__main__":

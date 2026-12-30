@@ -69,7 +69,7 @@ fn string(value: &Value, name: &str) -> String {
     }
 }
 
-fn parse_node(value: &Value) -> MaterialNode {
+pub(crate) fn parse_node(value: &Value) -> MaterialNode {
     let path = field(value, "Material").map(|m| string(m, "path")).unwrap_or_default();
     let variants = match field(value, "materialVariants") {
         Some(Value::Array(items)) => items.iter().map(parse_node).collect(),

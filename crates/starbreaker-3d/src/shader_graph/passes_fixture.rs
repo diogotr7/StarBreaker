@@ -35,6 +35,8 @@ pub(super) fn shader() -> Vec<u8> {
     let mut block = b"SHCB".to_vec();
     block.extend([0; 24]);
     block.extend(b.module().assemble().iter().flat_map(|w| w.to_le_bytes()));
+    let size = block.len() as u32;
+    block[16..20].copy_from_slice(&size.to_le_bytes());
     block
 }
 
@@ -64,6 +66,8 @@ fn vertex_shader() -> Vec<u8> {
     let mut block = b"SHCB".to_vec();
     block.extend([0; 24]);
     block.extend(b.module().assemble().iter().flat_map(|w| w.to_le_bytes()));
+    let size = block.len() as u32;
+    block[16..20].copy_from_slice(&size.to_le_bytes());
     block
 }
 

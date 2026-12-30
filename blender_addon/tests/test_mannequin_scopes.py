@@ -108,3 +108,25 @@ class FragmentScopeOptionsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RigScopeOptionsTests(unittest.TestCase):
+    def test_shared_option_uses_the_rig_clip_in_either_order(self):
+        for guid in ("", "authored-guid"):
+            option = {**_fragment(["Leg"]), "guid": guid}
+            hull = {**_clip("hull", option), "sources": [{"skeleton_path": "Rig/Hull.chr"}]}
+            leg = {**_clip("leg", dict(option)), "sources": [{"skeleton_path": "Rig\\Leg.chr"}]}
+            other = {**leg, "name": "docked", "owner_entity": "docked ship"}
+            for clips in ([hull, leg, other], [leg, hull, other]):
+                self.assertEqual(
+                    _MODULE.rig_scope_options(clips, "Gear", "Deploy", SCOPE_DEFS[1], "rig/leg.chr"),
+                    [(leg, leg["fragments"][0])],
+                )
+
+    def test_does_not_reselect_a_lower_ranked_option_for_a_missing_rig(self):
+        hull = {**_clip("hull", _fragment(["Leg"])), "sources": [{"skeleton_path": "rig/hull.chr"}]}
+        leg = {**_clip("leg", _fragment([])), "sources": [{"skeleton_path": "rig/leg.chr"}]}
+        self.assertEqual(
+            _MODULE.rig_scope_options([leg, hull], "Gear", "Deploy", SCOPE_DEFS[1], "rig/leg.chr"),
+            [],
+        )

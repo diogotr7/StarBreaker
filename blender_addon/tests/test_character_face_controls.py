@@ -18,7 +18,6 @@ from starbreaker_addon.character.face_controls import (  # noqa: E402
     controls_for,
     panel_groups,
     parse_controls,
-    signature,
 )
 
 HEAD = "Characters/test/head.mtl"
@@ -91,33 +90,6 @@ class FaceControlsTests(unittest.TestCase):
         self.assertEqual(control_label(tone), "Tone")
         self.assertEqual(control_label(dye), "TestDye_A: Dye")
         self.assertEqual(control_label(pattern), "TestPattern")
-
-    def test_the_signature_follows_the_values_of_the_file(self) -> None:
-        one = signature(parse_controls(scene([AMOUNT])))
-        two = signature(parse_controls(scene([dict(AMOUNT, value=0.625)])))
-        self.assertNotEqual(one, two)
-
-
-class FaceControlsGroupTests(unittest.TestCase):
-    """The group gives the file's value of each control (live = baked), with the stub node API."""
-
-    def test_the_group_gives_the_value_of_the_file_also_out_of_its_range(self) -> None:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import fake_nodes
-
-        fake_nodes.install(self)
-        from starbreaker_addon.character import face_nodes
-
-        # The file's value can be outside the customizer range (a value of 1.0 over the range 0.1 to 0.8).
-        outside = dict(AMOUNT, id="TestSkin/Outside", input="Outside", value=0.875, range=[0.125, 0.75])
-        controls = parse_controls(scene([TONE, AMOUNT, outside, DYE]))
-        tree = face_nodes.ensure_group("Test package", controls)
-        material = fake_nodes.Tree("material")
-        for control in controls:
-            socket = face_nodes.control_socket(material.nodes, tree, control)
-            value = fake_nodes.evaluate(socket, fake_nodes.FakeContext())
-            self.assertEqual(tuple(value) if control.kind == COLOUR else value, control.value, control.id)
-
 
 if __name__ == "__main__":
     unittest.main()

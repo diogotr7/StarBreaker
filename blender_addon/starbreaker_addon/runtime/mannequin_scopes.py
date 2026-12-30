@@ -73,3 +73,38 @@ def _option_weight(record: dict[str, Any]) -> float:
     """An option with no ``OptionWeight`` in its ADB weighs 1 (an older export wrote ``null``)."""
     weight = record.get("option_weight")
     return 1.0 if weight is None else float(weight)
+
+
+def skeleton_key(path: str | None) -> str:
+    return (path or "").replace("\\", "/").casefold().removeprefix("data/")
+
+
+def rig_scope_options(clips, fragment, tag, scope, skeleton):
+    """Clips for the selected authored option, restricted to one skeleton."""
+    options = []
+    scope_tags = _lower_set(scope.get("tags"))
+    for clip in clips:
+        if clip.get("owner_entity"):
+            continue
+        for record in clip.get("fragments", ()):
+            if record.get("fragment", "").casefold() != fragment.casefold():
+                continue
+            tags = _lower_set(record.get("tags"))
+            frag_tags = _lower_set(record.get("frag_tags"))
+            if not tags <= scope_tags or not frag_tags <= {tag.casefold()}:
+                continue
+            if record.get("scopes") and scope["name"] not in record["scopes"]:
+                continue
+            options.append(((len(tags) + len(frag_tags), _option_weight(record)), clip, record))
+
+    if not options or not skeleton:
+        return []
+    _, _, selected = max(options, key=lambda entry: entry[0])
+    result = []
+    for _, clip, record in options:
+        guid = selected.get("guid")
+        same_option = record.get("guid") == guid if guid else record == selected
+        rig_sources = {skeleton_key(source.get("skeleton_path")) for source in clip.get("sources", ())}
+        if same_option and skeleton in rig_sources:
+            result.append((clip, record))
+    return result

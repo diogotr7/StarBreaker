@@ -1,0 +1,329 @@
+{
+ "name": "StarBreaker Zones body",
+ "interface": [
+  [
+   "OUTPUT",
+   "Socket_1",
+   "Geometry",
+   "NodeSocketGeometry"
+  ],
+  [
+   "INPUT",
+   "Socket_0",
+   "Geometry",
+   "NodeSocketGeometry"
+  ]
+ ],
+ "nodes": [
+  {
+   "name": "Group Input",
+   "type": "NodeGroupInput",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ],
+    [
+     "",
+     "NodeSocketVirtual"
+    ]
+   ]
+  },
+  {
+   "name": "Group Output",
+   "type": "NodeGroupOutput",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {},
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "",
+     "NodeSocketVirtual",
+     null
+    ]
+   ],
+   "outputs": []
+  },
+  {
+   "name": "Named Attribute",
+   "type": "GeometryNodeInputNamedAttribute",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT"
+   },
+   "inputs": [
+    [
+     "Name",
+     "NodeSocketString",
+     "starbreaker_zone"
+    ]
+   ],
+   "outputs": [
+    [
+     "Attribute",
+     "NodeSocketInt"
+    ],
+    [
+     "Exists",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Delete Geometry",
+   "type": "GeometryNodeDeleteGeometry",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "domain": "FACE"
+   },
+   "inputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry",
+     null
+    ],
+    [
+     "Selection",
+     "NodeSocketBool",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Geometry",
+     "NodeSocketGeometry"
+    ]
+   ]
+  },
+  {
+   "name": "Compare",
+   "type": "FunctionNodeCompare",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "operation": "EQUAL"
+   },
+   "inputs": [
+    [
+     "A",
+     "NodeSocketInt",
+     null
+    ],
+    [
+     "B",
+     "NodeSocketInt",
+     7
+    ]
+   ],
+   "outputs": [
+    [
+     "Result",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Compare.001",
+   "type": "FunctionNodeCompare",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "operation": "EQUAL"
+   },
+   "inputs": [
+    [
+     "A",
+     "NodeSocketInt",
+     null
+    ],
+    [
+     "B",
+     "NodeSocketInt",
+     -1056969215
+    ]
+   ],
+   "outputs": [
+    [
+     "Result",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Boolean Math",
+   "type": "FunctionNodeBooleanMath",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "operation": "OR"
+   },
+   "inputs": [
+    [
+     "Boolean",
+     "NodeSocketBool",
+     null
+    ],
+    [
+     "Boolean",
+     "NodeSocketBool",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Boolean",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Compare.002",
+   "type": "FunctionNodeCompare",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "data_type": "INT",
+    "operation": "EQUAL"
+   },
+   "inputs": [
+    [
+     "A",
+     "NodeSocketInt",
+     null
+    ],
+    [
+     "B",
+     "NodeSocketInt",
+     9
+    ]
+   ],
+   "outputs": [
+    [
+     "Result",
+     "NodeSocketBool"
+    ]
+   ]
+  },
+  {
+   "name": "Boolean Math.001",
+   "type": "FunctionNodeBooleanMath",
+   "location": [
+    0.0,
+    0.0
+   ],
+   "settings": {
+    "operation": "OR"
+   },
+   "inputs": [
+    [
+     "Boolean",
+     "NodeSocketBool",
+     null
+    ],
+    [
+     "Boolean",
+     "NodeSocketBool",
+     null
+    ]
+   ],
+   "outputs": [
+    [
+     "Boolean",
+     "NodeSocketBool"
+    ]
+   ]
+  }
+ ],
+ "links": [
+  [
+   "Named Attribute",
+   "Attribute",
+   "Compare",
+   "A"
+  ],
+  [
+   "Named Attribute",
+   "Attribute",
+   "Compare.001",
+   "A"
+  ],
+  [
+   "Compare",
+   "Result",
+   "Boolean Math",
+   "Boolean"
+  ],
+  [
+   "Compare.001",
+   "Result",
+   "Boolean Math",
+   "Boolean"
+  ],
+  [
+   "Named Attribute",
+   "Attribute",
+   "Compare.002",
+   "A"
+  ],
+  [
+   "Boolean Math",
+   "Boolean",
+   "Boolean Math.001",
+   "Boolean"
+  ],
+  [
+   "Compare.002",
+   "Result",
+   "Boolean Math.001",
+   "Boolean"
+  ],
+  [
+   "Group Input",
+   "Geometry",
+   "Delete Geometry",
+   "Geometry"
+  ],
+  [
+   "Boolean Math.001",
+   "Boolean",
+   "Delete Geometry",
+   "Selection"
+  ],
+  [
+   "Delete Geometry",
+   "Geometry",
+   "Group Output",
+   "Geometry"
+  ]
+ ],
+ "drivers": []
+}

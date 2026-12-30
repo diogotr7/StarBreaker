@@ -100,8 +100,8 @@ def _start(character, clip_ids: list[str], label: str, on_success: Callable[[Bui
         return "StarBreaker is writing poses and animations already."
     prefs = operators._prefs()
     try:
-        program = find_program(operators._abspath(getattr(prefs, "starbreaker_program", "")))
-        args = clips_arguments(program, _export_root(character), _gender(character),
+        program = find_program(getattr(prefs, "starbreaker_program", ""))
+        args = clips_arguments(program, operators._abspath(_export_root(character)), _gender(character),
                                data_p4k=operators._abspath(getattr(prefs, "data_p4k", "")), clips=clip_ids)
         _job = (CliJob.start(args, clips.parse_clips_result), on_success)
     except (ProgramNotFound, InvalidRequest) as exc:
@@ -136,7 +136,7 @@ def put_on(scene: bpy.types.Scene, path, mode: str, frame: int) -> str:
 
 def _put_on_later(scene_name: str, clip_id: str, mode: str, frame: int) -> Callable[[BuildResult], str]:
     def done(result: BuildResult) -> str:
-        from .panel import window_override  # the panel imports this module
+        from .panel import work_in  # the panel imports this module
 
         scene = bpy.data.scenes.get(scene_name)
         if scene is None:
@@ -144,7 +144,7 @@ def _put_on_later(scene_name: str, clip_id: str, mode: str, frame: int) -> Calla
         character = state.get(scene)
         relative = (result.data.get("clips") or {}).get(clip_id) or clips.asset_relative(clip_id)
         message = put_on(scene, Path(_export_root(character)) / relative, mode, frame)
-        with bpy.context.temp_override(**window_override(bpy.context, scene)):
+        with work_in(bpy.context, scene):
             bpy.ops.ed.undo_push(message="StarBreaker: game pose")
         return message
 

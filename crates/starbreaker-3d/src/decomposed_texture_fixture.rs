@@ -7,7 +7,7 @@ fn put32(bytes: &mut [u8], offset: usize, v: u32) {
 fn put16(bytes: &mut [u8], offset: usize, v: u16) {
     bytes[offset..offset + 2].copy_from_slice(&v.to_le_bytes());
 }
-fn synthetic_dds(format: u32, payload: &[u8]) -> Vec<u8> {
+pub(super) fn synthetic_dds(format: u32, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 148];
     bytes[..4].copy_from_slice(b"DDS ");
     for (o, v) in [
@@ -29,9 +29,9 @@ fn synthetic_dds(format: u32, payload: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(payload);
     bytes
 }
-pub(super) struct SyntheticArchive {
+pub(crate) struct SyntheticArchive {
     path: std::path::PathBuf,
-    pub(super) p4k: MappedP4k,
+    pub(crate) p4k: MappedP4k,
 }
 impl Drop for SyntheticArchive {
     fn drop(&mut self) {
@@ -41,7 +41,7 @@ impl Drop for SyntheticArchive {
 pub(super) fn archive() -> SyntheticArchive {
     archive_with_extra(Vec::new())
 }
-pub(super) fn archive_with_extra(extra: Vec<(&str, Vec<u8>)>) -> SyntheticArchive {
+pub(crate) fn archive_with_extra(extra: Vec<(&str, Vec<u8>)>) -> SyntheticArchive {
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);

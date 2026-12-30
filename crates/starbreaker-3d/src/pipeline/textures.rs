@@ -7,7 +7,7 @@
 //! Public exports: `PngCache`, `cached_load`, `load_diffuse_texture`,
 //! `load_normal_texture`, `load_roughness_texture`, `load_package_texture_dds`, `decode_png`.
 
-use starbreaker_dds::DdsFile;
+use starbreaker_dds::{DdsError, DdsFile, DxgiFormat};
 use starbreaker_p4k::MappedP4k;
 
 use crate::mtl;
@@ -193,14 +193,20 @@ pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
         .map(|image| image.to_rgba8())
 }
 
+/// The PNG file of `image`. A picture that is grey and opaque in every pixel has
+/// one channel in the file: Blender then keeps one byte per pixel on the GPU, not
+/// four, and shows the same picture.
 pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     let mut png_buf = Vec::new();
-    image
-        .write_to(
-            &mut std::io::Cursor::new(&mut png_buf),
-            image::ImageFormat::Png,
-        )
-        .ok()?;
+    let mut out = std::io::Cursor::new(&mut png_buf);
+    if image.pixels().all(|pixel| matches!(pixel.0, [r, g, b, 255] if r == g && g == b)) {
+        let grey = image.pixels().map(|pixel| pixel.0[0]).collect();
+        image::GrayImage::from_raw(image.width(), image.height(), grey)?
+            .write_to(&mut out, image::ImageFormat::Png)
+            .ok()?;
+    } else {
+        image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    }
     Some(png_buf)
 }
 
@@ -1153,15 +1159,9 @@ pub(crate) fn take_cached_load_keyed(
     }
 }
 
+/// [`encode_png`] of the pixels `rgba`. `None` also when their count is not that of the size.
 pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
-    let img = image::RgbaImage::from_raw(width, height, rgba)?;
-    let mut png_buf = Vec::new();
-    img.write_to(
-        &mut std::io::Cursor::new(&mut png_buf),
-        image::ImageFormat::Png,
-    )
-    .ok()?;
-    Some(png_buf)
+    encode_png(&image::RgbaImage::from_raw(width, height, rgba)?)
 }
 
 /// PNG signature + IHDR chunk (length, type, 13 data bytes, CRC).
@@ -1188,6 +1188,12 @@ pub(crate) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
     png
 }
 
+/// Whether `png` has the chunk of [`tag_png_color_encoding`]. A plain image has
+/// it; the image of a normal map does not ([`load_normal_texture`]).
+pub(crate) fn has_png_color_encoding(png: &[u8]) -> bool {
+    matches!(png.get(PNG_IHDR_END + 4..PNG_IHDR_END + 8), Some(b"sRGB" | b"gAMA"))
+}
+
 pub(crate) fn load_diffuse_texture(
     p4k: &MappedP4k,
     tif_path: &str,
@@ -1210,14 +1216,34 @@ pub(crate) fn load_diffuse_texture(
         p4k,
         base_path: p4k_dds_path,
     };
-    let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
+    let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |colour, _| {
+        let mip = select_available_mip(mip_level as usize, colour);
+        (mip..mip + 1, 0..0)
+    })
+    .ok()?;
 
     // Use requested mip level, clamped to available levels
-    let mip = (mip_level as usize).min(dds.mip_count().saturating_sub(1));
+    let mip = select_available_mip(mip_level as usize, dds.mip_count());
     let (w, h) = dds.dimensions(mip);
     let rgba = dds.decode_rgba(mip).ok()?;
 
     encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, dds.is_srgb()))
+}
+
+/// The RGBA pixels (width, height, bytes) of the largest mip of a texture with
+/// no side over `max_side`; the smallest mip when all are larger.
+pub(crate) fn load_rgba_up_to(p4k: &MappedP4k, path: &str, max_side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let dds_path = path.strip_suffix(".tif").map_or_else(|| path.to_string(), |base| format!("{base}.dds"));
+    let base_path = datacore_path_to_p4k(&dds_path);
+    let base_bytes = p4k.read(p4k.entry_case_insensitive(&base_path)?).ok()?;
+    let dds = DdsFile::from_split(&base_bytes, &P4kSiblingReader { p4k, base_path }).ok()?;
+    let fits = |&mip: &usize| {
+        let (width, height) = dds.dimensions(mip);
+        width.max(height) <= max_side
+    };
+    let mip = (0..dds.mip_count()).find(fits).or(dds.mip_count().checked_sub(1))?;
+    let (width, height) = dds.dimensions(mip);
+    Some((width, height, dds.decode_rgba(mip).ok()?))
 }
 
 /// Load a normal-gloss texture as a PNG while preserving DDNA smoothness in alpha.
@@ -1228,13 +1254,19 @@ pub(crate) fn load_diffuse_texture(
 ///
 /// The channels stay in the game's order (the decomposed export and the add-on
 /// read that order). The GLB path uses [`load_gltf_normal_texture`] instead.
+///
+/// The game binds the file that the slot names, whatever its format. A file
+/// that is not a normal map (a specular image) is the image that any other slot
+/// gets, with its encoding tag: both slots write the same package file.
 pub(crate) fn load_normal_texture(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<Vec<u8>> {
-    let (w, h, rgba) = decode_normal_rgba(p4k, tif_path, mip_level)?;
-    encode_png_rgba(w, h, rgba)
+    match decode_normal_rgba(p4k, tif_path, mip_level) {
+        Some((w, h, rgba)) => encode_png_rgba(w, h, rgba),
+        None => load_diffuse_texture(p4k, tif_path, mip_level),
+    }
 }
 
 /// [`load_normal_texture`] with the channels in glTF order, for the GLB export.
@@ -1265,51 +1297,72 @@ fn game_normal_to_gltf_order(rgba: &mut [u8]) {
     }
 }
 
+fn accepts_normal_texture(path: &str, format: &Result<DxgiFormat, DdsError>) -> bool {
+    // An authored normal slot can reference a BC5 normal without a _ddn or
+    // _ddna filename token. Keep accepting existing named formats as well.
+    matches!(format, Ok(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm))
+        || texture_path_looks_normal_gloss(path)
+}
+
+/// Whether the file at `tif_path` is a normal map: by its name, or by the
+/// format in its header.
+pub(crate) fn is_normal_map(p4k: &MappedP4k, tif_path: &str) -> bool {
+    texture_path_looks_normal_gloss(tif_path)
+        || normal_dds_base(p4k, tif_path)
+            .is_some_and(|(_, _, format)| accepts_normal_texture(tif_path, &format))
+}
+
+/// The archive path, bytes and format of the DDS file that a normal slot names.
+fn normal_dds_base(
+    p4k: &MappedP4k,
+    tif_path: &str,
+) -> Option<(String, Vec<u8>, Result<DxgiFormat, DdsError>)> {
+    if tif_path.starts_with('$') {
+        return None;
+    }
+    let dds_path = tif_path
+        .strip_suffix(".tif")
+        .map(|base| format!("{base}.dds"))
+        .unwrap_or_else(|| tif_path.to_string());
+    let p4k_dds_path = datacore_path_to_p4k(&dds_path);
+    let base_bytes = p4k.read(p4k.entry_case_insensitive(&p4k_dds_path)?).ok()?;
+    let header = DdsFile::headers_only(&base_bytes).ok()?;
+    let format =
+        starbreaker_dds::resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref());
+    Some((p4k_dds_path, base_bytes, format))
+}
+
 fn decode_normal_rgba(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    if tif_path.starts_with('$') {
-        return None;
-    }
-
-    // Only load actual normal maps (_ddna/_ddn), not specular/other textures
-    // that happen to be in TexSlot2.
-    if !texture_path_looks_normal_gloss(tif_path) {
+    let (p4k_dds_path, base_bytes, format) = normal_dds_base(p4k, tif_path)?;
+    if !accepts_normal_texture(tif_path, &format) {
         log::debug!("  skipping non-normal in TexSlot2: {tif_path}");
         return None;
     }
-
-    let dds_path = tif_path
-        .strip_suffix(".tif")
-        .map(|base| format!("{base}.dds"))
-        .unwrap_or_else(|| tif_path.to_string());
-
-    let p4k_dds_path = datacore_path_to_p4k(&dds_path);
-    let base_entry = p4k.entry_case_insensitive(&p4k_dds_path)?;
-    let base_bytes = p4k.read(base_entry).ok()?;
-
     let sibling_reader = P4kSiblingReader {
         p4k,
         base_path: p4k_dds_path,
     };
-    let dds = DdsFile::from_split(&base_bytes, &sibling_reader).ok()?;
-
-    let format =
-        starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref());
-    let (dw, dh) = ({ dds.header.width }, { dds.header.height });
+    let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |colour, alpha| {
+        let mip = select_normal_texture_mip(mip_level as usize, colour, alpha);
+        (mip..mip + 1, mip..mip + 1)
+    })
+    .ok()?;
+    let (dw, dh) = ({ dds.header().width }, { dds.header().height });
     log::debug!("  normal: {tif_path} → {format:?}, {dw}x{dh}");
 
     let mip = select_normal_texture_mip(
         mip_level as usize,
         dds.mip_count(),
-        dds.alpha_mip_data.len(),
+        dds.alpha_mip_count(),
     );
     let (w, h) = dds.dimensions(mip);
     let mut rgba = dds.decode_rgba(mip).ok()?;
 
-    if dds.has_alpha_mips()
+    if dds.alpha_mip_count() != 0
         && let Ok(smoothness) = dds.decode_alpha_mip(mip)
         && smoothness.len() * 4 == rgba.len()
     {
@@ -1384,15 +1437,23 @@ fn load_roughness_texture_result_impl(
         p4k,
         base_path: p4k_path,
     };
-    let dds = DdsFile::from_split(&base_bytes, &sibling_reader)
-        .map_err(|_| RoughnessTextureLoadError::InvalidDds)?;
+    let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |_, alpha| {
+        let first = select_available_mip(mip_level as usize, alpha);
+        let end = if container == TextureContainer::Dds {
+            alpha
+        } else {
+            first + 1
+        };
+        (0..0, first..end)
+    })
+    .map_err(|_| RoughnessTextureLoadError::InvalidDds)?;
 
-    if !dds.has_alpha_mips() {
+    if dds.alpha_mip_count() == 0 {
         return Err(RoughnessTextureLoadError::MissingAlphaMips);
     }
 
     let requested_mip = mip_level as usize;
-    let mip = select_available_mip(requested_mip, dds.alpha_mip_data.len());
+    let mip = select_available_mip(requested_mip, dds.alpha_mip_count());
     let mip_selection = if mip == requested_mip {
         "requested"
     } else {
@@ -1418,7 +1479,7 @@ fn load_roughness_texture_result_impl(
     // Pass-through performs no decode or PNG encode, including statistics. Keep
     // structural provenance and omit pixel statistics for compressed smoothness.
     let dds_bytes = (container == TextureContainer::Dds)
-        .then(|| starbreaker_dds::package::write_package_dds(&dds, mip_level, true))
+        .then(|| dds.write_package_dds(mip_level, true))
         .flatten();
     let (png, package_bytes, container, smoothness_stats, roughness_stats) = if let Some(bytes) =
         dds_bytes
@@ -1460,7 +1521,7 @@ fn load_roughness_texture_result_impl(
         alpha_mip_layout,
         width: w,
         height: h,
-        alpha_mip_count: dds.alpha_mip_data.len() as u32,
+        alpha_mip_count: dds.alpha_mip_count() as u32,
         smoothness_min: smoothness_stats.map(|stats| stats.0),
         smoothness_max: smoothness_stats.map(|stats| stats.1),
         smoothness_mean: smoothness_stats.map(|stats| stats.2),
@@ -1636,9 +1697,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_grey_and_opaque_picture_is_a_grey_png() {
+        // The colour type is the tenth byte of the IHDR data: 0 is grey, 6 is RGBA.
+        let color_type = |png: &[u8]| png_chunks(png)[0].1[9];
+        let grey = vec![0, 0, 0, 255, 77, 77, 77, 255, 255, 255, 255, 255];
+        let png = encode_png_rgba(3, 1, grey.clone()).unwrap();
+        assert_eq!(color_type(&png), 0);
+        assert_eq!(decode_png(&png).unwrap().into_raw(), grey);
+        for srgb in [true, false] {
+            let tagged = tag_png_color_encoding(png.clone(), srgb);
+            assert!(has_png_color_encoding(&tagged));
+            assert_eq!(color_type(&tagged), 0);
+            assert_eq!(decode_png(&tagged).unwrap().into_raw(), grey);
+        }
+        // One channel of the last pixel is not as in a grey and opaque one.
+        for channel in 8..12 {
+            let mut pixels = grey.clone();
+            pixels[channel] = 254;
+            let png = encode_png_rgba(3, 1, pixels.clone()).unwrap();
+            assert_eq!(color_type(&png), 6, "channel {channel}");
+            assert_eq!(decode_png(&png).unwrap().into_raw(), pixels);
+        }
+    }
+
     fn test_material() -> mtl::SubMaterial {
         mtl::SubMaterial {
             editable: Default::default(),
+            decal_alpha: None,
             name: String::new(),
             shader: "HardSurface".to_string(),
             diffuse: [1.0, 1.0, 1.0],
@@ -1730,6 +1816,64 @@ mod tests {
     }
 
     #[test]
+    fn normal_slot_accepts_bc5_with_an_unmarked_filename() {
+        let unmarked = "Data/Objects/Test/surface.tif";
+        assert!(accepts_normal_texture(unmarked, &Ok(DxgiFormat::BC5Snorm)));
+        assert!(accepts_normal_texture(unmarked, &Ok(DxgiFormat::BC5Unorm)));
+        assert!(!accepts_normal_texture(unmarked, &Ok(DxgiFormat::BC1Unorm)));
+        assert!(accepts_normal_texture("surface_ddn.tif", &Ok(DxgiFormat::BC1Unorm)));
+    }
+
+    #[test]
+    fn package_normal_rejects_bc1_before_reading_split_mips() {
+        struct Siblings {
+            reads: std::cell::Cell<usize>,
+            mip: Vec<u8>,
+        }
+
+        impl starbreaker_dds::ReadSibling for Siblings {
+            fn read_sibling(&self, suffix: &str) -> Option<Vec<u8>> {
+                self.reads.set(self.reads.get() + 1);
+                (suffix == ".1").then(|| self.mip.clone())
+            }
+        }
+
+        // A split 4×4 DDS with its only mip in the sibling file.
+        let mut bytes = [0; 128];
+        bytes[..4].copy_from_slice(b"DDS ");
+        for (offset, value) in [
+            (4, 124u32),
+            (8, 0x1007),
+            (12, 4),
+            (16, 4),
+            (76, 32),
+            (80, 4),
+            (108, 0x1000),
+        ] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut siblings = Siblings {
+            reads: std::cell::Cell::new(0),
+            mip: vec![0; 8],
+        };
+        bytes[84..88].copy_from_slice(b"DXT1");
+        assert!(encode_package_texture_dds(&bytes, &siblings, 0, true, false).is_none());
+        assert_eq!(siblings.reads.get(), 0);
+
+        // The same unmarked source can carry a signed BC5 normal.
+        bytes[84..88].copy_from_slice(b"BC5S");
+        siblings.mip.resize(16, 0);
+        let packaged = encode_package_texture_dds(&bytes, &siblings, 0, true, false).unwrap();
+        assert!(siblings.reads.get() > 0);
+        let dds = DdsFile::headers_only(&packaged).unwrap();
+        assert!(matches!(
+            starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()),
+            Ok(DxgiFormat::BC5Snorm)
+        ));
+        assert_eq!(&packaged[148..], &[0; 16]);
+    }
+
+    #[test]
     fn normal_gloss_filename_detection_uses_file_tokens() {
         assert!(texture_path_looks_normal_gloss(
             "Data/Objects/Test/panel-ddna.tif"
@@ -1763,7 +1907,7 @@ pub(crate) fn load_package_texture_dds(
     normal: bool,
     alpha: bool,
 ) -> Option<Vec<u8>> {
-    if source.starts_with('$') || (normal && !crate::mtl::texture_path_looks_normal_gloss(source)) {
+    if source.starts_with('$') {
         return None;
     }
     let path = source
@@ -1777,14 +1921,33 @@ pub(crate) fn load_package_texture_dds(
         p4k,
         base_path: path,
     };
-    let dds = starbreaker_dds::DdsFile::from_split(&bytes, &siblings).ok()?;
-    if normal
-        && !matches!(
-            starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()),
-            Ok(starbreaker_dds::DxgiFormat::BC5Unorm | starbreaker_dds::DxgiFormat::BC5Snorm)
-        )
-    {
-        return None;
+    encode_package_texture_dds(&bytes, &siblings, mip, normal, alpha)
+}
+
+fn encode_package_texture_dds(
+    bytes: &[u8],
+    siblings: &dyn starbreaker_dds::ReadSibling,
+    mip: u32,
+    normal: bool,
+    alpha: bool,
+) -> Option<Vec<u8>> {
+    if normal {
+        let header = DdsFile::headers_only(bytes).ok()?;
+        let format = starbreaker_dds::resolve_format(
+            &header.header.pixel_format,
+            header.dxt10_header.as_ref(),
+        );
+        if !matches!(format, Ok(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm)) {
+            return None;
+        }
     }
-    starbreaker_dds::package::write_package_dds(&dds, mip, alpha)
+    let dds = DdsFile::from_split_selected(bytes, siblings, |colour, smoothness| {
+        if alpha {
+            (0..0, select_available_mip(mip as usize, smoothness)..smoothness)
+        } else {
+            (select_available_mip(mip as usize, colour)..colour, 0..0)
+        }
+    })
+    .ok()?;
+    dds.write_package_dds(mip, alpha)
 }

@@ -19,7 +19,9 @@
 //! the value, not from its numbers: the clip-space `w` that the shader writes
 //! again (the depth of the point), a product of uniforms and constants, and
 //! such a product times one mesh value. Explicit material matrix cells also
-//! permit a structural affine UV/UV2 proof (vertex_affine.rs).
+//! permit a structural affine UV/UV2 proof (vertex_affine.rs). A value that
+//! is only a function of the view angle, with the material's own values, keeps
+//! that function (vertex_facing.rs).
 //! [`bind`] puts the results of all vertex shaders that link to one pixel
 //! shader together, and gives no binding if they do not agree.
 //!
@@ -108,11 +110,21 @@
 //! for such a value, so the material's own values decide whether its graph
 //! still reads it: HardSurface `%TERRAIN_BLENDING` with `BlendEcoSystemColor`
 //! 0 mixes in none of the planet's ground colour.
+//!
+//! A texture that only moves the mesh is not one of those: the table names it
+//! (`still_textures`, [`Probed::at_rest`]) and it reads 0 in the first two
+//! probes, so its shader is that of a static mesh (WOR-4424). Illum
+//! `%OCEAN_SWAY` and `%FLOAT_OCEAN_SURFACE` move a vertex by the displacement
+//! in `WaterBuffer`, which is 0 for a point with no water region
+//! (`GetWaterBufferDisplacementFromZonePos` of the include WaterBuffer).
 
 use std::collections::BTreeMap;
 
 #[path = "vertex_affine.rs"]
 mod affine;
+#[path = "vertex_facing.rs"]
+mod facing;
+pub use facing::FacingExpr;
 
 use rspirv::spirv::{BuiltIn, StorageClass};
 
@@ -167,6 +179,11 @@ pub enum Component {
     /// texture matrix cells that the material moves with time
     /// ([`AffineCells`]). Only a re-probe that names such cells gives it.
     UvAffineCells(AffineCells),
+    /// A function of the view angle alone (vertex_facing.rs): the alpha
+    /// cut-off that Illum and Vegetation raise with `OpacityViewFalloff` on a
+    /// surface seen from the side (WOR-4065). Only a re-probe gives one that
+    /// reads a uniform: it needs the material's values.
+    Facing(FacingExpr),
     /// A value that the vertex shader reads from these textures (variable
     /// names, sorted) for each vertex, in the last probe
     /// ([`Probed::with_vertex_textures`]): HardSurface `%TERRAIN_BLENDING`,
@@ -617,14 +634,14 @@ impl Probed {
     /// The vertex shader `module`, or nothing if it is not the shader of a
     /// static mesh (see the module text).
     pub fn new(module: &Module) -> Result<Option<Self>, Error> {
-        Self::probe(module, false)
+        Self::at_rest(module, false, &BTreeMap::new())
     }
 
     /// [`Probed::new`], where a vertex input whose stream no mesh file has
     /// reads 0 (see the module text): for a pixel shader that no vertex
     /// shader of a static mesh feeds.
     pub fn with_absent_streams(module: &Module) -> Result<Option<Self>, Error> {
-        Self::probe(module, true)
+        Self::at_rest(module, true, &BTreeMap::new())
     }
 
     /// [`Probed::new`], where the shader can also read textures: each output
@@ -636,7 +653,7 @@ impl Probed {
     /// (`per_vertex_value`), not the translator's gap in a shader that it
     /// cannot use anyway.
     pub fn with_vertex_textures(module: &Module) -> Result<Option<Self>, Error> {
-        let Some(streams) = streams_with(module, false, true)? else { return Ok(None) };
+        let Some(streams) = streams_with(module, false, &|_, _| true)? else { return Ok(None) };
         let t = match translate_vertex_textures(module) {
             Ok(t) => t,
             Err(Error::Unsupported(_)) => return Ok(None),
@@ -645,8 +662,16 @@ impl Probed {
         Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams, textured: true }))
     }
 
-    fn probe(module: &Module, absent: bool) -> Result<Option<Self>, Error> {
-        let Some(streams) = streams_of(module, absent)? else { return Ok(None) };
+    /// [`Probed::new`], or with `absent` [`Probed::with_absent_streams`],
+    /// where the textures that `still` names (`still_textures` of the table)
+    /// read 0 and do not stop the probe: they only move the mesh, and the
+    /// export writes it at rest (see the module text). A sampler has no still
+    /// name, as other textures can share it: it stops the probe unless the
+    /// shader reads a still texture.
+    pub fn at_rest(module: &Module, absent: bool, still: &BTreeMap<String, String>) -> Result<Option<Self>, Error> {
+        let moves = module.vars.keys().any(|&id| still.contains_key(&module.var_name(id)));
+        let allowed = |name: &str, ty: &Type| still.contains_key(name) || moves && matches!(ty, Type::Sampler);
+        let Some(streams) = streams_with(module, absent, &allowed)? else { return Ok(None) };
         let t = translate(module)?;
         Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams, textured: false }))
     }
@@ -684,18 +709,17 @@ impl Probed {
 /// The vertex streams of a vertex shader by variable name, or nothing if it
 /// is not the shader of a static mesh (see the module text).
 pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stream)>>, Error> {
-    streams_of(module, false)
+    streams_with(module, false, &|_, _| false)
 }
 
 /// [`static_streams`]; with `absent`, a stream that no mesh file has is
-/// [`Stream::Absent`].
-fn streams_of(module: &Module, absent: bool) -> Result<Option<Vec<(String, Stream)>>, Error> {
-    streams_with(module, absent, false)
-}
-
-/// [`streams_of`]; with `textured`, a texture does not stop the probe
-/// ([`Probed::with_vertex_textures`]).
-fn streams_with(module: &Module, absent: bool, textured: bool) -> Result<Option<Vec<(String, Stream)>>, Error> {
+/// [`Stream::Absent`]. A texture or a sampler that `allowed` takes, by its name
+/// and its type, does not stop the probe.
+fn streams_with(
+    module: &Module,
+    absent: bool,
+    allowed: &dyn Fn(&str, &Type) -> bool,
+) -> Result<Option<Vec<(String, Stream)>>, Error> {
     let mut streams = Vec::new();
     for (&id, var) in &module.vars {
         let name = module.var_name(id);
@@ -709,7 +733,7 @@ fn streams_with(module: &Module, absent: bool, textured: bool) -> Result<Option<
                 Some(skinned) => streams.extend(skinned),
                 None => return Ok(None),
             },
-            _ if !textured && is_texture(module, var.pointee)? => return Ok(None),
+            _ if is_texture(module, var.pointee)? && !allowed(&name, resource_type(module, var.pointee)?) => return Ok(None),
             _ => {}
         }
     }
@@ -820,12 +844,16 @@ pub fn absent_streams(module: &Module) -> Vec<String> {
 }
 
 /// True for a texture, a sampler, or an array of them (bindless).
-fn is_texture(module: &Module, mut ty: u32) -> Result<bool, Error> {
+fn is_texture(module: &Module, ty: u32) -> Result<bool, Error> {
+    Ok(matches!(resource_type(module, ty)?, Type::Image { .. } | Type::Sampler | Type::SampledImage))
+}
+
+/// The type `ty`, or for an array that of its elements.
+fn resource_type(module: &Module, mut ty: u32) -> Result<&Type, Error> {
     loop {
         match module.ty(ty)? {
-            Type::Image { .. } | Type::Sampler | Type::SampledImage => return Ok(true),
             Type::Array { elem, .. } | Type::RuntimeArray { elem } => ty = *elem,
-            _ => return Ok(false),
+            other => return Ok(other),
         }
     }
 }
@@ -924,8 +952,15 @@ pub(crate) fn layout(
                 Some(Component::Constant(_)) if reads_uniform && scaled.is_some() => None,
                 other => other,
             };
+            // A function of the view angle can be the same on all probes and
+            // still change past the angle of each of them (a step).
+            let facing = match named {
+                None | Some(Component::Constant(_)) if scaled.is_none() => facing::facing(graph, root, streams, &probes, uniform),
+                _ => None,
+            };
+            let named = named.filter(|_| facing.is_none());
             // Only a name from the probe values assumes the probe's uniforms.
-            assumed.push(if named.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
+            assumed.push(if named.is_some() || facing.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
             // An exact affine proof takes precedence over tolerant numeric
             // names: a small authored scale must not become identity UV.
             let affine = affine::uv_affine(graph, root, streams, uniform, cell).and_then(|a| {
@@ -935,7 +970,7 @@ pub(crate) fn layout(
                     && c[..4].iter().all(|v| *v == 0.0 || *v == 1.0);
                 (!identity).then_some(Component::UvAffine(c))
             });
-            components.push(affine.or(named).or(scaled).unwrap_or_else(|| {
+            components.push(affine.or(named).or(scaled).or(facing.map(Component::Facing)).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
                     .map(|leaf| stream_of(streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
@@ -1056,7 +1091,9 @@ pub const NO_VERTEX_SHADER: &str = "no vertex shader of a static mesh links to t
 /// an instance value in one shader and not in another has two sources, and
 /// the majority does not decide (WOR-640 review). Two products of uniforms
 /// are equal only if they have the same factor and leaves. The result is that
-/// of the layout that the most vertex shaders have.
+/// of the layout that the most vertex shaders have. A function of the view
+/// angle ([`Component::Facing`]) is a derived value here, and stays a
+/// function only if all vertex shaders have the same one.
 pub fn bind(
     pixel: &Module,
     layouts: &[&VertexLayout],
@@ -1081,10 +1118,13 @@ pub fn bind(
     }
     // `Uniforms` and `ScaledMesh` are not in the exception: a product agrees
     // only with itself.
-    let same = |a: &Component, b: &Component| match (a, b) {
-        (Component::Derived(a), Component::Derived(b)) => {
-            instance_value(a, vertex_instance) == instance_value(b, vertex_instance)
-        }
+    let derived = |c: &Component| match c {
+        Component::Derived(from) => Some(instance_value(from, vertex_instance)),
+        Component::Facing(_) => Some(None),
+        _ => None,
+    };
+    let same = |a: &Component, b: &Component| match (derived(a), derived(b)) {
+        (Some(a), Some(b)) => a == b,
         _ => a == b,
     };
     let leaves: Vec<String> =
@@ -1108,14 +1148,16 @@ pub fn bind(
             best = i;
         }
     }
-    let mut scalars = groups[best].0.iter();
-    let mut binding = BTreeMap::new();
-    for (_, name, count) in &inputs {
-        for (i, component) in scalars.by_ref().take(*count).enumerate() {
-            binding.insert(input_leaf(name, *count, i), (*component).clone());
+    let agreed = |i: usize, component: &Component| {
+        let Component::Facing(expr) = component else { return component.clone() };
+        let other = groups.iter().map(|(g, _)| g[i]).find(|c| !matches!(c, Component::Facing(e) if e.agrees(expr)));
+        match other {
+            None => component.clone(),
+            Some(Component::Derived(from)) => Component::Derived(from.clone()),
+            Some(other) => Component::Derived(vec![format!("{other:?}")]),
         }
-    }
-    Ok(binding)
+    };
+    Ok(leaves.into_iter().zip(&groups[best].0).enumerate().map(|(i, (leaf, c))| (leaf, agreed(i, c))).collect())
 }
 
 #[cfg(test)]

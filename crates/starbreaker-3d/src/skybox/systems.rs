@@ -78,10 +78,8 @@ pub fn export_system_skyboxes(
         return Err(world_error(format!("no system sky in the P4k could be baked: {skies:?}")));
     }
     let index = serde_json::json!({ "skyboxes": skies });
-    let index_path = output_root.join(SKYBOX_INDEX);
-    let io_error = |error: std::io::Error| world_error(format!("{}: {error}", index_path.display()));
-    std::fs::create_dir_all(output_root.join("Data")).map_err(io_error)?;
-    std::fs::write(&index_path, serde_json::to_vec_pretty(&index)?).map_err(io_error)?;
+    starbreaker_common::export_path::write(output_root, SKYBOX_INDEX, &serde_json::to_vec_pretty(&index)?)
+        .map_err(|error| world_error(format!("{}: {error}", output_root.join(SKYBOX_INDEX).display())))?;
     Ok(index)
 }
 

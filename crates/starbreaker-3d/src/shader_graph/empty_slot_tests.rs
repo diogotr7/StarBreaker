@@ -85,10 +85,10 @@ fn a_uniform_texel_reads_as_the_shader_samples_it() {
     assert_eq!([srgb[0], srgb[1], srgb[3]], [1.0, 0.0, 0.2]);
     assert!((srgb[2] - 0.5029).abs() < 1e-3, "{srgb:?}");
     // A signed format: each of the 255 values comes back from the byte that
-    // the decoder makes of it (`starbreaker_dds` BC4/BC5 with `is_snorm`).
+    // the decoder makes of it (`starbreaker_dds` BC5 with `is_snorm`).
     for k in -127i32..=127 {
         let value = k as f32 / 127.0;
-        let byte = ((value * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
+        let byte = ((value * 0.5 + 0.5) * 255.0).round() as u8;
         let texel = uniform_texel(&[byte, byte, 0, 255].repeat(4), 2, false, true).unwrap();
         assert_eq!(texel, [value, value, 0.0, 1.0], "k = {k}");
     }
@@ -117,8 +117,7 @@ fn each_engine_default_file_is_in_the_game_data() {
     }
     // Each default of the slot table is one value, as the binding tables use
     // it. A use default may be an image (the TexUsage switch gives EdgeWear
-    // and Iridescence one, WOR-1287): the slot binds that image. The Env
-    // default is a cube map, which no 2-D image stands for.
+    // and Iridescence one, WOR-1287): the slot binds that image.
     for default in SLOT_DEFAULTS {
         let t = graphs.shared.default_texel(&p4k, default.file).unwrap_or_else(|e| panic!("${}: {e:?}", default.slot));
         assert!(t.channels.iter().all(|c| c.is_finite()), "${}", default.slot);
@@ -130,6 +129,10 @@ fn each_engine_default_file_is_in_the_game_data() {
             Err(NotOneValue::Refused(why)) => panic!("${}: {why}", default.slot),
         }
     }
+    // The Env default is a cube map with one grey on all faces (WOR-2577).
+    let env = graphs.shared.default_texel(&p4k, "Engine/EngineAssets/Textures/gray_cm.dds").unwrap();
+    let grey = env.channels[0];
+    assert!((grey - 0.0156).abs() < 1e-4 && env.channels == [grey, grey, grey, 1.0], "{:?}", env.channels);
     // The flat normal map reads 0 in its two signed channels.
     let flat = graphs.shared.default_texel(&p4k, "Engine/EngineAssets/Textures/White_ddn.dds").unwrap();
     assert_eq!((flat.channels, flat.size), ([0.0, 0.0, 0.0, 1.0], (4, 4)));
@@ -156,10 +159,9 @@ fn each_engine_default_file_is_in_the_game_data() {
     assert!(stale.is_empty(), "assumed values that the engine default replaces: {stale:?}");
 }
 
-/// A synthetic 4x4 BC6H DDS (DX10 header), one face or a cube of six. Not a
-/// copy of a game file: the payload is zeros.
-fn bc6h_dds(cube: bool) -> Vec<u8> {
-    let faces = if cube { 6 } else { 1 };
+/// A synthetic 4x4 BC6H DDS (DX10 header), one face or a cube of six, with
+/// the given block for each face. Not a copy of a game file.
+fn bc6h_dds(faces: &[[u8; 16]]) -> Vec<u8> {
     let mut bytes = vec![0u8; 148];
     bytes[..4].copy_from_slice(b"DDS ");
     let put = |b: &mut Vec<u8>, o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
@@ -167,23 +169,37 @@ fn bc6h_dds(cube: bool) -> Vec<u8> {
         put(&mut bytes, o, v);
     }
     bytes[84..88].copy_from_slice(b"DX10");
-    if cube {
+    if faces.len() == 6 {
+        // The legacy cube capability with all six faces, and the DX10 cube flag.
+        put(&mut bytes, 112, 0xFE00);
         put(&mut bytes, 136, 0x4);
     }
-    bytes.extend(std::iter::repeat_n(0u8, 16 * faces));
+    bytes.extend(faces.iter().flatten());
     bytes
 }
 
-/// An engine default that is not one value is bound as a 2-D image only when
-/// it is one: a cube map (the `Env` default `gray_cm`) and a file that does
-/// not read have no value for the slot, and say why (WOR-1287 review).
+/// A BC6H block of the one-region 10-bit mode (mode bits `00011`): both
+/// endpoints are `grey` in each channel, so its 16 texels are one value.
+fn bc6h_block(grey: u128) -> [u8; 16] {
+    let endpoints = (0..6).fold(0u128, |bits, k| bits | grey << (5 + 10 * k));
+    (0b00011 | endpoints).to_le_bytes()
+}
+
+/// A default cube map (the `Env` default `gray_cm`) reads as one constant
+/// only when each face has the same one value: then the direction does not
+/// change the read (WOR-2577). A cube whose faces differ has no 2-D image
+/// that stands for it, and a file that does not read says why (WOR-1287).
 #[test]
-fn a_cube_map_or_unreadable_engine_default_is_not_bound_as_an_image() {
-    let (cube, flat) = (bc6h_dds(true), bc6h_dds(false));
-    let files: [(&str, &[u8]); 4] = [
+fn a_default_cube_map_is_a_constant_only_when_all_its_faces_are_one_value() {
+    let grey = bc6h_block(300);
+    let mut last_face = [grey; 6];
+    last_face[5] = bc6h_block(400);
+    let (cube, mixed, flat) = (bc6h_dds(&[grey; 6]), bc6h_dds(&last_face), bc6h_dds(&[grey]));
+    let files: [(&str, &[u8]); 5] = [
         (r"Engine\ShaderCache_Vulkan.pak", b"not a shader cache"),
         (r"Engine\ShaderCache_EXT.pak", b"not a shader cache"),
         (r"Engine\Test\cube_cm.dds", &cube),
+        (r"Engine\Test\mixed_cm.dds", &mixed),
         (r"Engine\Test\flat.dds", &flat),
     ];
     let dir = std::env::temp_dir().join(format!("sb-shader-graph-cube-default-{}", std::process::id()));
@@ -191,7 +207,11 @@ fn a_cube_map_or_unreadable_engine_default_is_not_bound_as_an_image() {
     std::fs::write(dir.join("Data.p4k"), super::tests::stored_zip(&files)).unwrap();
     let p4k = MappedP4k::open(dir.join("Data.p4k")).unwrap();
     let graphs = ShaderGraphs::for_export(&p4k, None, 0).unwrap();
-    assert_eq!(graphs.shared.default_texel(&p4k, "Engine/Test/cube_cm.dds"), Err(NotOneValue::CubeMap));
+    let texel = graphs.shared.default_texel(&p4k, "Engine/Test/cube_cm.dds").expect("one value on all faces");
+    let [r, g, b, a] = texel.channels;
+    assert!(r > 0.0 && r == g && g == b, "{:?}", texel.channels);
+    assert_eq!((a, texel.size), (1.0, (4, 4)), "the format has no alpha, so it reads 1");
+    assert_eq!(graphs.shared.default_texel(&p4k, "Engine/Test/mixed_cm.dds"), Err(NotOneValue::CubeMap));
     assert!(matches!(graphs.shared.default_texel(&p4k, "Engine/Test/flat.dds"), Err(NotOneValue::Image(_))));
     assert!(matches!(graphs.shared.default_texel(&p4k, "Engine/Test/none.dds"), Err(NotOneValue::Refused(_))));
     std::fs::remove_dir_all(dir).ok();

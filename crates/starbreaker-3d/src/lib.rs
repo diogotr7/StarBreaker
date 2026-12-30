@@ -9,6 +9,7 @@ pub(crate) mod landing;
 pub(crate) mod landing_states;
 pub mod error;
 mod export_stamp;
+pub use export_stamp::{StampedExport, archive_directory_build_id, request_of as export_request_of_stamp};
 pub(crate) mod gltf;
 pub(crate) mod included_objects;
 mod included_projector;
@@ -20,9 +21,15 @@ pub mod mesh_rig;
 pub mod parity;
 pub mod mtl;
 pub mod material_slots;
+mod mesh_cover;
+mod mesh_cut;
 pub mod mesh_dedup;
+pub mod decal_normals;
+pub mod reversed_faces;
+pub mod inward_normals;
 mod material_semantics;
 pub mod nmc;
+pub(crate) mod paint_art;
 pub(crate) mod paint_drawn;
 pub(crate) mod pipeline;
 pub mod shader_graph;
@@ -36,6 +43,8 @@ pub mod riglogic;
 pub mod validation;
 pub mod ui_pipeline;
 #[cfg(test)]
+pub(crate) mod test_log;
+#[cfg(test)]
 pub(crate) mod test_p4k;
 #[cfg(test)]
 pub(crate) mod test_xml;
@@ -47,14 +56,37 @@ pub use included_projector_box::{ProjectorBox, ProjectorBoxEvidence, prove_boxes
 pub use pipeline::{
     DecomposedExport, ExportFormat, ExportKind, ExportOptions, TextureContainer, ExportResult, ExportedFile,
     ExportedFileKind, MaterialMode,
-    assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
+    DecalPart, take_lod1_decal_uvs,
+    archive_entity_index, assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
     dump_hierarchy, inspect_socpak_hierarchy, load_invisible_ports, query_animation_controller_source,
-    resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
-    socpaks_to_decomposed_blend_with_progress, socpaks_to_glb, SocpakExportProgress,
-    SocpakHierarchyNode,
+    add_built_in_loadout_repairs, find_archive_mesh, resolve_archive_loadout, resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
+    socpaks_to_decomposed_blend_reusing_assets, socpaks_to_decomposed_blend_with_progress,
+    socpaks_to_glb, SocpakExportProgress,
+    SocpakHierarchyNode, paint_display_names, ship_paint_report,
     EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
 pub use types::Mesh;
+pub use decomposed::{ExistingAssetPaths, package_scene_path};
+
+pub(crate) const NATIVE_LAYOUT_MARKER: &str = "__m1-";
+pub(crate) const NATIVE_LAYOUT_DIGITS: usize = 24;
+
+/// Return the source geometry stem if a native library stem carries a
+/// versioned material layout ID.
+pub fn native_material_layout_source_stem(stem: &str) -> Option<&str> {
+    let stem = stem.strip_suffix("__child").unwrap_or(stem);
+    let lod_start = stem.to_ascii_lowercase().rfind("_lod")?;
+    let (stem, lod) = stem.split_at(lod_start);
+    if lod.len() == "_lod".len() || !lod["_lod".len()..].bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let marker_start = stem.len().checked_sub(NATIVE_LAYOUT_MARKER.len() + NATIVE_LAYOUT_DIGITS)?;
+    let (asset, suffix) = stem.split_at_checked(marker_start)?;
+    let (marker, digest) = suffix.as_bytes().split_at(NATIVE_LAYOUT_MARKER.len());
+    (marker.eq_ignore_ascii_case(NATIVE_LAYOUT_MARKER.as_bytes()) && digest.iter().all(u8::is_ascii_hexdigit))
+        .then_some(asset)
+}
+
 pub use validation::{ValidationReport, validate_decomposed_export};
 
 use starbreaker_chunks::ChunkFile;
@@ -341,6 +373,15 @@ pub(crate) fn parse_skin_pair_with_options(
     metadata: Option<&[u8]>,
     use_model_bbox: bool,
 ) -> Result<Mesh, Error> {
+    parse_skin_pair_with_node_binding(data, metadata, use_model_bbox, None)
+}
+
+pub(crate) fn parse_skin_pair_with_node_binding(
+    data: &[u8],
+    metadata: Option<&[u8]>,
+    use_model_bbox: bool,
+    target_nodes: Option<&[&str]>,
+) -> Result<Mesh, Error> {
     let chunk_file = ChunkFile::from_bytes(data)?;
     let ivo = match &chunk_file {
         ChunkFile::Ivo(ivo) => ivo,
@@ -371,7 +412,17 @@ pub(crate) fn parse_skin_pair_with_options(
         .find_map(skeleton::parse_skeleton)
         .filter(|bones| !bones.is_empty())
         .map(|bones| bones.into_iter().map(|b| b.name).collect());
-    Ok(types::build_mesh_with_rig(&skin_mesh, &materials, use_model_bbox, joint_names.as_deref()))
+    let (mut mesh, rigid) =
+        types::build_mesh_and_rigid_splits(&skin_mesh, &materials, use_model_bbox, joint_names.as_deref());
+    if let Some(nodes) = target_nodes {
+        for (submesh, is_rigid) in mesh.submeshes.iter_mut().zip(rigid) {
+            if is_rigid {
+                submesh.node_parent_index =
+                    types::rigid_skin_target(submesh.node_parent_index, joint_names.as_deref(), nodes)?;
+            }
+        }
+    }
+    Ok(mesh)
 }
 
 /// Parse a `.skin`/`.cgf` IVO file and write it as a native `.blend` (one

@@ -68,7 +68,7 @@ fn identity(colour: &str, alpha: Option<&str>) -> String {
 
 impl Shared {
     fn selected(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> Result<Selected, String> {
-        let flags = self.flags(source, table, sub);
+        let (flags, glass_gate_off) = self.flags_with_glass_gate(source, table, sub);
         let table = &self.tables[table];
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
@@ -80,7 +80,7 @@ impl Shared {
             let mut runtime = pass.runtime_flags;
             runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
             let selector = pass.selector.as_deref().filter(|_| selected);
-            let spirv = |entry: &str| source.spirv_selected(&table.family, entry, &flags, &runtime, selector);
+            let spirv = |entry: &str| source.spirv_selected(&table.family, entry, &flags, glass_gate_off, &runtime, selector);
             let colour = spirv(&pass.entry)?;
             let alpha = pass
                 .alpha_entry
@@ -152,6 +152,16 @@ fn compose(mut colour: Translated, alpha: Translated, prefix: &str) -> Result<Tr
 }
 
 impl ShaderGraphs {
+    /// The compiled pixel shaders (SHA-256 in hex, SPIR-V) that `sub` selects,
+    /// the colour pass first, or the reason why it selects none. For the
+    /// census (`shader_variants --families`), which keeps a refused shader.
+    pub fn material_spirv(&self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let table = self.shared.table_in_cache(p4k, &sub.shader)?;
+        let selected = self.shared.selected(self.shared.source(p4k)?, table, sub)?;
+        let shaders = std::iter::once(&selected.colour).chain(selected.alpha.as_ref());
+        Ok(shaders.map(|s| (s.hash.clone(), s.spirv.clone())).collect())
+    }
+
     fn pixel(
         &mut self,
         table: usize,
@@ -171,6 +181,7 @@ impl ShaderGraphs {
                     vertex_entry.as_deref(),
                     t.domain_entry.as_deref(),
                     &t.vertex_instance,
+                    &t.still_textures,
                     &compiled,
                 )
                 // A storage buffer that the engine fills at run time

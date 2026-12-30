@@ -113,19 +113,25 @@ fn a_layer_with_no_value_has_the_reason() {
     use super::values::layer_reason;
     let mut sub = hull();
     let all = |_: &str| true;
-    assert_eq!(layer_reason(&sub, "Wear", &all, &[]), "the material has no layer Wear");
-    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer material layers/paint_a.mtl has no value for it");
+    assert_eq!(layer_reason(&sub, "Wear", &all, &[], None), "the material has no layer Wear");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[], None), "the layer material layers/paint_a.mtl has no value for it");
     // WOR-1114: the layer file's shader does not have the parameters that the
     // word of the layer reads (a layer file of another shader family).
     assert_eq!(
-        layer_reason(&sub, "Primary", &all, &["TintMode".to_owned(), "ShadingModel".to_owned()]),
+        layer_reason(&sub, "Primary", &all, &["TintMode".to_owned(), "ShadingModel".to_owned()], None),
         "the shader Layer of the layer material layers/paint_a.mtl has no parameter TintMode, ShadingModel"
     );
+    // WOR-2703: the word reads the average of a texture of the layer
+    // material, and the game data does not have that file.
+    assert_eq!(
+        layer_reason(&sub, "Primary", &all, &[], Some("textures/x_spec.tif")),
+        "the layer texture textures/x_spec.tif of the layer material layers/paint_a.mtl is not in the game data"
+    );
     sub.layers[0].resolved_material = None;
-    assert_eq!(layer_reason(&sub, "Primary", &|_| false, &[]), "the layer file layers/paint_a.mtl is not in the game data");
-    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer file layers/paint_a.mtl is not read");
+    assert_eq!(layer_reason(&sub, "Primary", &|_| false, &[], None), "the layer file layers/paint_a.mtl is not in the game data");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[], None), "the layer file layers/paint_a.mtl is not read");
     sub.layers[0].path.clear();
-    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer Primary has no file");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[], None), "the layer Primary has no file");
 }
 
 /// The tiling of a texture slot is a value of the material: the engine puts
@@ -602,7 +608,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Result<DdsInfo, NoFormat> {
-    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), average: None })
+    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, average: None })
 }
 
 #[test]
@@ -641,6 +647,42 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!(t.sizes["MacroMap"], ("tex/macro.tif".len() as u32, 4));
     // A texture with no file and no assumed value has no size.
     assert!(!t.sizes.contains_key("Base_Height"));
+}
+
+/// The encoding is that of the file, not of the slot: the sampler gives the
+/// linear value of an sRGB image in a normal slot too (WOR-3984).
+#[test]
+fn a_normal_slot_reads_a_file_with_the_encoding_of_the_file() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    for (source, encoding) in [
+        ("tex/paint_ddna.tif", Encoding::Signed),
+        ("tex/paint_diff.tif", Encoding::Srgb),
+        ("tex/paint_spec.tif", Encoding::Linear),
+    ] {
+        let record = record_with(slot("TexSlot2", "normal_gloss", source, Some("Data/tex/paint_TEX0.png")));
+        let t = textures_no_slot(&table, &record, &mut info);
+        assert_eq!(t.inputs["Base_Normal"].encoding, encoding, "{source}");
+    }
+}
+
+#[test]
+fn hard_surface_animated_glow_reads_the_authored_texture_slots() {
+    let table = starbreaker_shadergraph::binding::tables()
+        .unwrap()
+        .into_iter()
+        .find(|table| table.family == "HardSurface")
+        .unwrap();
+    let record = serde_json::json!({
+        "texture_slots": [
+            slot("TexSlot15", "unknown", "tex/animation.tif", Some("Data/tex/animation.png")),
+            slot("TexSlot16", "unknown", "tex/gradient.tif", Some("Data/tex/gradient.png")),
+            slot("TexSlot17", "unknown", "tex/pulse.tif", Some("Data/tex/pulse.png")),
+        ],
+    });
+    let textures = textures_no_slot(&table, &record, &mut info);
+    assert_eq!(textures.paths.get("AnimGlowTexture").map(String::as_str), Some("Data/tex/animation.png"));
+    assert_eq!(textures.paths.get("GlowLookupGradientTexture").map(String::as_str), Some("Data/tex/gradient.png"));
+    assert_eq!(textures.paths.get("AnimGlowPulseTexture").map(String::as_str), Some("Data/tex/pulse.png"));
 }
 
 #[test]
@@ -714,9 +756,9 @@ fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
         asked.push(path.to_owned());
         info(path)
     });
-    // The image is the decal texture of the object's palette: the add-on
-    // replaces the path with it. Its file is not known here, so it has no
-    // size, and it is not the table's value for a slot with no file.
+    // The image is the decal texture of the object's palette: the material gets its path. Its file
+    // is not known here, so it has no size, and it is not the table's value for a slot with no
+    // file.
     let stencil = &t.inputs["Stencil"];
     assert_eq!((stencil.class, stencil.encoding), (InputClass::Texture, Encoding::Linear));
     assert_eq!(t.paths["Stencil"], PALETTE_DECAL_TEXTURE);
@@ -812,7 +854,7 @@ fn the_values_of_a_material_are_by_input_name() {
         live("Base Col", Some(0), LiveClass::PackedField, Some(0.25)),
         // The graph does not read the second component: it is 0 in the record.
         live("Base Col", Some(2), LiveClass::PackedField, Some(0.75)),
-        // A palette entry has no value in the record: the add-on connects it.
+        // A palette entry has no value in the record: the material reads it from the palette group.
         live("Palette Entry 1 Gloss", None, palette, None),
     ]);
     let values = input_values(&inputs);
@@ -919,7 +961,7 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     let table = graphs.shared.table(&known.shader).unwrap();
     let request = request_hash(&record, &format!("{known:?}"), &graphs.contexts[table]);
     let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
-    let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![] };
+    let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![], reduced_generation_key: None };
     graphs.index.entries.insert(request, entry);
     std::fs::write(root.join(super::GRAPH_DIR).join("abc.json"), "{}").unwrap();
     let sidecar = |sub: &crate::mtl::SubMaterial| {
@@ -957,12 +999,78 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
 }
 
 #[test]
+fn staged_packages_share_the_live_shader_graph_index() {
+    use crate::decomposed::OutputFiles;
+    use std::fs;
+
+    let (p4k, dir) = game_and_root("staged-index", b"not a shader cache");
+    let root = dir.join("root");
+    let stage = dir.join("stage");
+    fs::create_dir(&stage).unwrap();
+    let opts = crate::ExportOptions {
+        stream_output_root: Some(stage),
+        decomposed_output_root: Some(root.clone()),
+        ..Default::default()
+    };
+    let index_relative = format!("{}/{}", super::GRAPH_DIR, super::INDEX_FILE);
+    let export_package = |package: &str, sub: &crate::mtl::SubMaterial| {
+        let mut graphs = super::ShaderGraphs::for_decomposed_export(&p4k, &opts).unwrap();
+        let table = graphs.shared.table(&sub.shader).unwrap();
+        let record = serde_json::json!({"submaterial_name": "hull"});
+        let request = request_hash(&record, &format!("{sub:?}"), &graphs.contexts[table]);
+        let graph = serde_json::json!({"variant_key": package, "values": {}, "textures": {}});
+        let mut material = mtl(HULL);
+        material.materials = vec![sub.clone()];
+        let mut output = OutputFiles::with_stream_root(opts.stream_output_root.clone());
+        let graph_relative = format!("{}/{package}.json", super::GRAPH_DIR);
+        let was_indexed = graphs.index.entries.contains_key(&request);
+        if !was_indexed {
+            // Supply a graph as the translator would, without a live shader cache.
+            output.insert_canonical(graph_relative.clone(), b"{}".to_vec());
+            graphs.index.entries.insert(request, IndexEntry::Graph {
+                graph: graph.clone(),
+                assumed: vec![],
+                no_flat: None,
+                missing_runtime: vec![],
+                reduced_generation_key: None,
+            });
+        }
+        let mut value = serde_json::json!({"submaterials": [record]});
+        graphs.annotate_sidecar(
+            &mut output, &p4k, &format!("Packages/{package}/material.json"), &mut value, &material,
+        );
+        assert_eq!(value["submaterials"][0][super::SIDECAR_FIELD], graph);
+        assert!(graphs.shared.source.get().is_none());
+
+        let before = fs::read(root.join(&index_relative)).ok();
+        graphs.finish(&mut output, format!("Packages/{package}/report.json"));
+        assert_eq!(before, fs::read(root.join(&index_relative)).ok());
+        let index = output.get(&index_relative).unwrap();
+        let graph_bytes = output.get(&graph_relative);
+        assert_eq!(graph_bytes.is_none(), was_indexed);
+        if let Some(bytes) = graph_bytes {
+            fs::write(root.join(&graph_relative), bytes).unwrap();
+        }
+        fs::write(root.join(&index_relative), &index).unwrap();
+        (was_indexed, Index::parse(&index).entries.len())
+    };
+
+    let first = hull();
+    let mut second = hull();
+    second.public_params[0].value = "0.5".into();
+    assert_eq!(export_package("first", &first), (false, 1));
+    assert_eq!(export_package("second", &second), (false, 2));
+    assert_eq!(export_package("first", &first), (true, 2));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
-    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None, missing_runtime: vec!["BLEND_WITH_TERRAIN_COLOR".into()] };
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None, missing_runtime: vec!["BLEND_WITH_TERRAIN_COLOR".into()], reduced_generation_key: None };
     let graph = serde_json::json!({"variant_key": "abd", "values": {}, "textures": {}});
-    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()), missing_runtime: vec![] };
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()), missing_runtime: vec![], reduced_generation_key: None };
     index.entries.insert("request 3".into(), no_flat.clone());
     index.entries.insert("request 1".into(), entry.clone());
     index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
@@ -984,8 +1092,8 @@ fn the_index_keeps_the_result_of_each_request() {
 #[test]
 fn the_index_drops_a_refusal_of_another_exporter_build() {
     let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
-    let kept = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![] };
-    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("why".into()), missing_runtime: vec![] };
+    let kept = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![], reduced_generation_key: None };
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("why".into()), missing_runtime: vec![], reduced_generation_key: None };
     let entries = serde_json::json!({
         "graph": kept,
         "no flat": no_flat,
@@ -1035,8 +1143,9 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     report.stencil_only("ScopePBR", "scope.mtl: Mask", false);
+    report.missing_layer_file("HardSurface", "hull.mtl: Paint", "layers/Gone.mtl");
     let json = report.to_json();
-    assert_eq!(json["version"], 9);
+    assert_eq!(json["version"], 10);
     // A material that only marks the stencil buffer is counted, not refused.
     let scope = &json["families"]["ScopePBR"];
     assert_eq!(scope["stencil_only"], serde_json::json!(["scope.mtl: Mask"]));
@@ -1061,7 +1170,10 @@ fn the_report_counts_each_family_and_lists_each_reason() {
         illum["not_translated"]["no binding table for the family Illum"],
         serde_json::json!(["hull.mtl: Trim", "hull.mtl: Decal"])
     );
+    // A graph for a layer file that is not there still names the authored path.
+    assert_eq!(hard["missing_layer_files"], serde_json::json!({"layers/Gone.mtl": ["hull.mtl: Paint"]}));
     let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("1 materials name the layer file layers/Gone.mtl")), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("3 of 4")), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("2 materials") && l.contains("assumed")), "{lines:?}");
     assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);
@@ -1179,21 +1291,26 @@ fn screen_variant(glow: f32) -> Variant {
 }
 
 #[test]
-fn a_screen_with_glow_zero_keeps_the_hand_made_shader_and_its_image() {
+fn a_screen_with_an_emissive_image_and_zero_glow_requires_runtime_data() {
     let tables = starbreaker_shadergraph::binding::tables().unwrap();
     let screen = tables.iter().find(|t| t.family == "DisplayScreen").unwrap();
-    // Glow 0: the graph would show no UI image. The export refuses it; the
-    // glow that lights it is runtime state, so the refusal is missing data.
-    assert_eq!(super::missing_data::MissingCause::of(&super::screen_emission(screen, &screen_variant(0.0)).unwrap_err()),
-        Some(super::missing_data::MissingCause::RuntimeValue));
-    let refused = super::screen_emission(screen, &screen_variant(0.0)).unwrap_err();
+    let material = mtl(r#"<Material Shader="DisplayScreen"><Textures><Texture Map="TexSlot9" File="$RenderToTexture"/></Textures></Material>"#);
+    let sub = &material.materials[0];
+    let flags = vec!["%EMISSIVE_MAP".to_string()];
+    // Glow 0: the graph shows no UI image. The slot is the render target of
+    // each object, so the graph stays for an object that no UI draws into, and
+    // the reason is kept for an object with a UI (WOR-2761).
+    let refused = super::screen_emission(screen, &screen_variant(0.0), sub, &flags).unwrap().unwrap();
+    assert_eq!(super::missing_data::MissingCause::of(&refused), Some(super::missing_data::MissingCause::RuntimeValue));
     assert!(refused.contains("no emission"), "{refused}");
-    assert!(refused.contains("builders.py"), "{refused}");
+    // An image file is the same for all objects: the material is refused.
+    let file = mtl(r#"<Material Shader="DisplayScreen"><Textures><Texture Map="TexSlot9" File="textures/screen.tif"/></Textures></Material>"#);
+    super::screen_emission(screen, &screen_variant(0.0), &file.materials[0], &flags).unwrap_err();
     // With a glow the graph shows the image.
-    super::screen_emission(screen, &screen_variant(0.5)).unwrap();
+    assert_eq!(super::screen_emission(screen, &screen_variant(0.5), sub, &flags).unwrap(), None);
     // A family with no such rule keeps each graph.
     let hull = tables.iter().find(|t| t.family == "HardSurface").unwrap();
-    super::screen_emission(hull, &screen_variant(0.0)).unwrap();
+    assert_eq!(super::screen_emission(hull, &screen_variant(0.0), sub, &flags).unwrap(), None);
 }
 
 /// The survey record has the slots of each layer as well, so that the
@@ -1385,6 +1502,30 @@ fn the_report_names_no_missing_layer_that_the_engine_fills() {
     assert!(read.is_empty(), "{read:?}");
 }
 
+/// A `HardSurface` layer that the material does not have gets 8 zero words:
+/// the engine zeroes the slot and packs it only for a layer of the material
+/// (WOR-2705, read from the game executable). The rule is the engine's, so
+/// the report names no such layer.
+#[test]
+fn a_missing_hard_surface_layer_has_zero_words() {
+    use starbreaker_shadergraph::graph::Kind;
+    use starbreaker_shadergraph::variant::Binding;
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let table = tables.into_iter().find(|t| t.family == "HardSurface").unwrap();
+    let values = layer_blend_values(&["Primary"]);
+    let b = TableBinding::new(&table, &values);
+    for layer in ["Wear", "Secondary"] {
+        for w in LAYER_WORDS {
+            assert_eq!(b.value(Kind::I, &format!("PER_MATERIAL.{layer}.{w}")), Some(0), "{layer} {w}");
+        }
+    }
+    assert_ne!(b.value(Kind::I, "PER_MATERIAL.Primary.DiffRGB_DetailDiff"), Some(0));
+    let mut variant = screen_variant(1.0);
+    variant.structural.insert("PER_MATERIAL.Wear.Padding_TintIdx[0:2]".to_owned(), 0);
+    let read = super::missing_layers_read(&table, &values, &variant);
+    assert!(read.is_empty(), "{read:?}");
+}
+
 /// A material whose missing layer makes a texture channel a constant has
 /// another variant key than one where the channel is read.
 #[test]
@@ -1549,4 +1690,52 @@ fn a_family_whose_source_does_not_decode_names_the_decode_error() {
     let other = "the lighting model is not a constant";
     assert_eq!(super::with_source_reason(other.into(), Some(error)), other);
     assert_eq!(super::with_source_reason(input.into(), None), input);
+}
+
+/// The selected pass has zero emission with a resolved empty binding.
+#[test]
+fn display_screen_authored_empty_emissive_slot_keeps_translation() {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let screen = tables.iter().find(|t| t.family == "DisplayScreen").unwrap();
+    let mut variant = screen_variant(0.5);
+    let zero = variant.graph.float(0.0);
+    variant.roots[12..15].fill(zero);
+    let material = mtl(r#"<Material Shader="DisplayScreen" Glow="0.5"/>"#);
+    let sub = &material.materials[0];
+    assert_eq!(super::screen_emission(screen, &variant, sub, &[]).unwrap(), None);
+    assert!(super::screen_emission(screen, &variant, sub, &["%EMISSIVE_MAP".into()]).is_err());
+}
+
+/// Replays the authored blank controls from the live archive when supplied.
+#[test]
+fn display_screen_live_blank_controls_keep_the_translated_surface() {
+    use starbreaker_p4k::MappedP4k;
+    let Some(path) = std::env::var_os("STARBREAKER_TEST_P4K") else { return };
+    let p4k = MappedP4k::open(path).unwrap();
+    let file = super::load_material_file(&p4k, "Materials/vehicles/manufacturer/ORIG/orig_int_master_01.mtl").unwrap();
+    let sub = &file.materials[41];
+    assert_eq!(sub.name, "screen_blank");
+    assert_eq!(sub.glow, 0.07);
+    let mut graphs = super::ShaderGraphs::open(&p4k, None).unwrap();
+    let table = graphs.shared.table(&sub.shader).unwrap();
+    let prepared = graphs.prepare(table, sub).unwrap();
+    assert_eq!(prepared.selected.colour.entry, "DisplayScreenZPassPS");
+    let graph = graphs.material_graph(&p4k, sub).unwrap();
+    assert!(graph["variant_key"].is_string());
+    assert!(graph["textures"].get("emissiveTexture").is_none());
+}
+
+/// The mining head's render target screen has no authored Glow: its graph
+/// stays, and the missing glow applies to an object with a UI only (WOR-2761).
+#[test]
+fn display_screen_live_render_target_with_no_glow_keeps_the_graph_for_an_object_with_no_ui() {
+    use starbreaker_p4k::MappedP4k;
+    let Some(path) = std::env::var_os("STARBREAKER_TEST_P4K") else { return };
+    let p4k = MappedP4k::open(path).unwrap();
+    let file = super::load_material_file(&p4k, "Objects/Spaceships/Weapons/THCN/thcn_min_hed_s1_1.mtl").unwrap();
+    let sub = &file.materials[6];
+    assert_eq!((sub.name.as_str(), sub.glow), ("screen", 0.0));
+    let graph = super::ShaderGraphs::open(&p4k, None).unwrap().material_graph(&p4k, sub).unwrap();
+    assert!(graph["variant_key"].is_string());
+    assert_eq!(graph[super::missing_data::UI_SIDECAR_FIELD]["cause"], "runtime_value");
 }

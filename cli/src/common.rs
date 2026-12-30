@@ -50,7 +50,7 @@ pub fn load_dcb(
 }
 
 /// Shared glTF export options.
-#[derive(clap::Args, Debug)]
+#[derive(clap::Args, Debug, Default)]
 pub struct ExportOpts {
     #[arg(long)]
     pub geometry_tag: Option<String>,
@@ -75,7 +75,7 @@ pub struct ExportOpts {
     /// Skip attached items (weapons, thrusters, landing gear)
     #[arg(long)]
     pub no_attachments: bool,
-    /// Skip interior geometry from socpak containers
+    /// Skip interior geometry from socpak containers (hull glows and lamps stay)
     #[arg(long)]
     pub no_interior: bool,
     /// Skip lights from interior containers
@@ -87,7 +87,7 @@ pub struct ExportOpts {
     /// Include NoDraw faces and sidecar entries in decomposed exports
     #[arg(long)]
     pub include_nodraw: bool,
-    /// Include shield helper meshes and shield attachments in exports
+    /// Include shield generators and shield controllers in exports
     #[arg(long)]
     pub include_shields: bool,
     /// Write only UI outputs and required sidecars in decomposed exports.
@@ -99,8 +99,8 @@ pub struct ExportOpts {
     pub dds: bool,
 }
 
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecomposedFormat { Glb, Blend }
+#[derive(clap::ValueEnum, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DecomposedFormat { Glb, #[default] Blend }
 
 impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
     fn from(opts: &ExportOpts) -> Self {
@@ -148,6 +148,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
+            decomposed_output_root: None,
             // WOR-2508: every decomposed export translates its shaders. A material
             // sidecar is shared in Data/ and always written again (WOR-2489), and the
             // add-on refuses a material with no graph record: a graphless export

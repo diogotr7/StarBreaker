@@ -34,6 +34,8 @@ pub(crate) struct SceneRig<'a> {
     pub bones_by_asset: &'a HashMap<String, Vec<Bone>>,
     /// Joint names of each skinned mesh asset.
     pub skin_joints: &'a HashMap<String, Vec<String>>,
+    /// The number of vertices of each mesh, by its lowercase mesh asset path and object name.
+    pub vertex_counts: &'a HashMap<(String, String), usize>,
     /// Clips whose bone tracks animate the root entity's armature.
     pub clips: &'a [crate::clip::Clip],
 }
@@ -211,6 +213,11 @@ impl SceneRigs {
         self.bound.get(entry).copied().flatten()
     }
 
+    /// The armature of mesh entry `entry`, when no clip moves it.
+    pub fn armature_at_rest(&self, entry: usize) -> Option<u64> {
+        self.bound_armature(entry).filter(|&armature| self.rigs.iter().any(|rig| rig.object_ptr == armature && rig.is_at_rest()))
+    }
+
     /// Hang `object`'s bone link (if any) on its object data.
     pub fn link_object(&self, data: &mut [u8], object: u64) {
         if let Some(link) = self.links.get(&object) {
@@ -219,7 +226,7 @@ impl SceneRigs {
     }
 
     /// Write `object`'s bone link blocks (after its `OB` block).
-    pub fn write_link(&self, out: &mut Vec<u8>, object: u64) {
+    pub fn write_link(&self, out: &mut dyn starbreaker_blend::BlendSink, object: u64) {
         if let Some(link) = self.links.get(&object) {
             link.write(out);
         }

@@ -25,9 +25,13 @@ fn check_values(
     Ok(())
 }
 
-pub fn check(stamp: &Value, export_root: &Path, sources: &[PathBuf]) -> Result<(), String> {
+pub fn exporter_source_digest() -> Result<String, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let expected = identity::source_digest(&root).map_err(|e| e.to_string())?;
+    identity::source_digest(&root).map_err(|e| e.to_string())
+}
+
+pub fn check(stamp: &Value, export_root: &Path, sources: &[PathBuf]) -> Result<(), String> {
+    let expected = exporter_source_digest()?;
     let files = sources
         .iter()
         .map(|path| {

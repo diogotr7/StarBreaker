@@ -1,0 +1,65 @@
+diff --git a/blender_addon/starbreaker_addon/runtime/importer/to_principled.py b/blender_addon/starbreaker_addon/runtime/importer/to_principled.py
+index 36164ca4d..09ea75ceb 100644
+--- a/blender_addon/starbreaker_addon/runtime/importer/to_principled.py
++++ b/blender_addon/starbreaker_addon/runtime/importer/to_principled.py
+@@ -89,7 +89,7 @@ TO_PRINCIPLED_CLOTH_VERSION = 13
+ TO_PRINCIPLED_SUBSURFACE_VERSION = 13
+ TO_PRINCIPLED_HAIR_VERSION = 13
+ TO_PRINCIPLED_UNLIT_VERSION = 8
+-TO_PRINCIPLED_GLASS_VERSION = 9
++TO_PRINCIPLED_GLASS_VERSION = 10
+ TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
+ _VERSIONS = {
+     "standard": TO_PRINCIPLED_VERSION,
+@@ -269,6 +269,18 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
+     return _added_specular(nodes, links, shader, value, math)
+ 
+ 
++def _kept(nodes: Any, links: Any, value: dict[str, Any], picture: Any) -> Any:
++    """``picture``, or a clear surface where the graph discards the pixel."""
++    clear = nodes.new("ShaderNodeBsdfTransparent")
++    clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
++    clear.label = "Discarded"
++    kept = nodes.new("ShaderNodeMixShader")
++    links.new(value["discard"], kept.inputs[0])
++    links.new(picture, kept.inputs[1])
++    links.new(clear.outputs[0], kept.inputs[2])
++    return kept.outputs[0]
++
++
+ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+     """Glass: the picture of the game's lit forward pass, ``albedo * diffuse light +
+     specular_weight * specular light + emission + transmission * behind + refraction *
+@@ -288,6 +300,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
+     (WOR-2420). A view through the blend share stays a camera ray (Transparent BSDF), so it sees
+     the next pane: blend shares compound, as the engine's blends do.
+     Emission is on every ray that the emission gate lets through (``emission_gate``).
++    A discarded pixel adds and hides nothing, on every ray (WOR-4307).
+     """
+     roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
+     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+@@ -350,7 +363,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
+     links.new(seen_by, camera.inputs[0])
+     links.new(clear.outputs[0], camera.inputs[1])
+     links.new(seen, camera.inputs[2])
+-    return add(camera.outputs[0], emission.outputs[0])
++    return _kept(nodes, links, value, add(camera.outputs[0], emission.outputs[0]))
+ 
+ 
+ def _hair_lobes(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+@@ -391,14 +404,7 @@ def _hair_lobes(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
+     behind = nodes.new("ShaderNodeBsdfTransparent")
+     links.new(value["transmission"], behind.inputs[0])
+     picture = add(add(picture, emission.outputs[0]), behind.outputs[0])
+-    clear = nodes.new("ShaderNodeBsdfTransparent")
+-    clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+-    clear.label = "Discarded"
+-    kept = nodes.new("ShaderNodeMixShader")
+-    links.new(value["discard"], kept.inputs[0])
+-    links.new(picture, kept.inputs[1])
+-    links.new(clear.outputs[0], kept.inputs[2])
+-    return kept.outputs[0]
++    return _kept(nodes, links, value, picture)
+ 
+ 
+ #: Lighting type -> the builder of its group content; it returns the shader output.

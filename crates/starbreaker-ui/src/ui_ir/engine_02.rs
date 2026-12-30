@@ -825,7 +825,7 @@ pub(crate) fn node_colour_directive_token(
 /// inherited container tag — notably icon/shape tinting: a raster image must not
 /// be tinted just because an ancestor carries an accent tag like `Primary`.
 pub(crate) fn own_style_tags_for_node(
-    canvas_fetcher: Option<&dyn CanvasFetcher>,
+    tag_names: &mut StyleTagNames<'_>,
     node: &crate::bb_scene::BbNode,
     node_id: BbNodeId,
     binding_resolver: &BindingResolver,
@@ -833,29 +833,13 @@ pub(crate) fn own_style_tags_for_node(
 ) -> Vec<UiIrStyleTag> {
     let mut resolved = Vec::new();
 
-    push_style_tags_from_raw(canvas_fetcher, node.raw.get("styleTags"), &mut resolved);
+    push_style_tags_from_raw(tag_names, node.raw.get("styleTags"), &mut resolved);
 
     if let Some(primary_state_tag) = binding_resolver.resolve_field_text(node_id, "PrimaryStateTag", defaults)
         && let Some(tag_uuid) = parse_tag_uuid_from_reference(&primary_state_tag)
         && !resolved.iter().any(|tag| tag.uuid == tag_uuid)
     {
-        let tag_ref = serde_json::json!({
-            "_RecordId_": tag_uuid,
-            "_RecordName_": primary_state_tag,
-        });
-        let resolved_record = resolve_style_tag_record(
-            canvas_fetcher,
-            &tag_ref,
-            "",
-            &primary_state_tag,
-            &tag_uuid,
-        );
-        let tag_name = resolved_record
-            .as_ref()
-            .and_then(|record| record.get("_RecordValue_"))
-            .and_then(|v| v.get("tagName"))
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+        let tag_name = tag_names.name("", &primary_state_tag, &tag_uuid);
         resolved.push(UiIrStyleTag {
             uuid: tag_uuid,
             tag_name,
@@ -866,43 +850,27 @@ pub(crate) fn own_style_tags_for_node(
 }
 
 pub(crate) fn resolved_style_tags_for_node(
-    canvas_fetcher: Option<&dyn CanvasFetcher>,
+    tag_names: &mut StyleTagNames<'_>,
     scene: &crate::bb_scene::BbScene,
     node: &crate::bb_scene::BbNode,
     node_id: BbNodeId,
     binding_resolver: &BindingResolver,
     defaults: &DefaultValueRegistry,
 ) -> Vec<UiIrStyleTag> {
-    let mut resolved = own_style_tags_for_node(canvas_fetcher, node, node_id, binding_resolver, defaults);
+    let mut resolved = own_style_tags_for_node(tag_names, node, node_id, binding_resolver, defaults);
 
     let mut ancestor_id = node.parent;
     while let Some(parent_id) = ancestor_id {
         let parent_node = scene.nodes.get(&parent_id);
         if let Some(parent_node) = parent_node {
-            push_style_tags_from_raw(canvas_fetcher, parent_node.raw.get("styleTags"), &mut resolved);
+            push_style_tags_from_raw(tag_names, parent_node.raw.get("styleTags"), &mut resolved);
         }
         if let Some(parent_primary_state_tag) =
             binding_resolver.resolve_field_text(parent_id, "PrimaryStateTag", defaults)
             && let Some(tag_uuid) = parse_tag_uuid_from_reference(&parent_primary_state_tag)
                 && !resolved.iter().any(|tag| tag.uuid == tag_uuid)
         {
-            let tag_ref = serde_json::json!({
-                "_RecordId_": tag_uuid,
-                "_RecordName_": parent_primary_state_tag,
-            });
-            let resolved_record = resolve_style_tag_record(
-                canvas_fetcher,
-                &tag_ref,
-                "",
-                &parent_primary_state_tag,
-                &tag_uuid,
-            );
-            let tag_name = resolved_record
-                .as_ref()
-                .and_then(|record| record.get("_RecordValue_"))
-                .and_then(|v| v.get("tagName"))
-                .and_then(|v| v.as_str())
-                .map(str::to_owned);
+            let tag_name = tag_names.name("", &parent_primary_state_tag, &tag_uuid);
             resolved.push(UiIrStyleTag {
                 uuid: tag_uuid,
                 tag_name,
@@ -916,7 +884,7 @@ pub(crate) fn resolved_style_tags_for_node(
 }
 
 fn push_style_tags_from_raw(
-    canvas_fetcher: Option<&dyn CanvasFetcher>,
+    tag_names: &mut StyleTagNames<'_>,
     raw_tags: Option<&serde_json::Value>,
     resolved: &mut Vec<UiIrStyleTag>,
 ) {
@@ -939,28 +907,8 @@ fn push_style_tags_from_raw(
             continue;
         }
 
-        let resolved_record = resolve_style_tag_record(
-            canvas_fetcher,
-            tag,
-            tag.get("_RecordPath_")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(""),
-            tag.get("_RecordName_")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(""),
-            &uuid,
-        );
-
-        let tag_name = resolved_record
-            .as_ref()
-            .and_then(|record| record.get("_RecordValue_"))
-            .and_then(|v| v.get("tagName"))
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+        let field = |key: &str| tag.get(key).and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+        let tag_name = tag_names.name(field("_RecordPath_"), field("_RecordName_"), &uuid);
 
         resolved.push(UiIrStyleTag { uuid, tag_name });
     }
@@ -1799,99 +1747,6 @@ pub(crate) fn resolve_record(
         }
     }
     None
-}
-
-/// Resolve a style-tag record for IR emission.
-///
-/// Resolution order:
-/// 1. Direct record fetch by `_RecordPath_`, `_RecordName_`, and UUID.
-/// 2. If those fail and `_RecordPath_` points to `tagdatabase`, fetch the
-///    tag-database record and resolve the UUID from its nested `tags[]` tree.
-///
-/// This keeps tag resolution in the core IR pipeline instead of requiring
-/// dump-specific flattening/indexing steps.
-pub(crate) fn resolve_style_tag_record(
-    canvas_fetcher: Option<&dyn CanvasFetcher>,
-    tag_reference: &serde_json::Value,
-    record_path: &str,
-    record_name: &str,
-    tag_uuid: &str,
-) -> Option<serde_json::Value> {
-    let tag_db_path = record_path.trim();
-    let is_tag_database_path = !tag_db_path.is_empty()
-        && tag_db_path.to_ascii_lowercase().contains("tagdatabase");
-
-    if !is_tag_database_path {
-        if let Some(record) = resolve_record(canvas_fetcher, &[record_path, record_name, tag_uuid]) {
-            return Some(record);
-        }
-    }
-
-    let fetcher = canvas_fetcher?;
-    if !is_tag_database_path {
-        if let Some(record) = resolve_record(Some(fetcher), &[tag_uuid]) {
-            return Some(record);
-        }
-    }
-
-    if !is_tag_database_path {
-        return None;
-    }
-
-    // Shared fetch: the `TagDatabase` is large and re-fetched per style-tag per
-    // node (thousands of times per heavy binding). `fetch_canvas_by_path_shared`
-    // returns the memoising fetcher's cached `Rc` so this is a refcount bump
-    // rather than a deep clone of the whole database on every call.
-    let tag_db = fetcher.fetch_canvas_by_path_shared(tag_db_path).ok()?;
-    let tags = tag_db
-        .get("_RecordValue_")
-        .and_then(|rv| rv.get("tags"))
-        .and_then(|v| v.as_array())?;
-
-    let tag_value = tags.iter().find_map(|tag| find_tag_in_tree(tag, tag_uuid))?;
-    let resolved_record_name = tag_reference
-        .get("_RecordName_")
-        .and_then(|v| v.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("Tag.{tag_uuid}"));
-
-    Some(serde_json::json!({
-        "_RecordId_": tag_uuid,
-        "_RecordName_": resolved_record_name,
-        "_RecordPath_": tag_db_path,
-        "_Type_": "Tag",
-        "_RecordValue_": trim_tag_tree_to_matched_tag(tag_value),
-    }))
-}
-
-fn find_tag_in_tree<'a>(value: &'a serde_json::Value, tag_uuid: &str) -> Option<&'a serde_json::Value> {
-    let object = value.as_object()?;
-    let matches = object
-        .get("_RecordId_")
-        .and_then(|v| v.as_str())
-        .is_some_and(|id| id == tag_uuid);
-    if matches {
-        return Some(value);
-    }
-
-    object
-        .get("children")
-        .and_then(|v| v.as_array())
-        .and_then(|children| children.iter().find_map(|child| find_tag_in_tree(child, tag_uuid)))
-}
-
-fn trim_tag_tree_to_matched_tag(tag_value: &serde_json::Value) -> serde_json::Value {
-    let Some(object) = tag_value.as_object() else {
-        return tag_value.clone();
-    };
-
-    let mut trimmed = serde_json::Map::with_capacity(object.len());
-    for (key, value) in object {
-        if key != "children" {
-            trimmed.insert(key.clone(), value.clone());
-        }
-    }
-    serde_json::Value::Object(trimmed)
 }
 
 pub(crate) fn convert_bb_value(value: &BbValue) -> UiIrValue {

@@ -16,6 +16,7 @@ mod import;
 use std::collections::HashMap;
 
 pub use crate::fold::ScalarOp;
+use crate::unproven::is_unproven;
 
 /// Index of a node in its graph. Operands always have a lower index.
 pub type NodeId = u32;
@@ -118,6 +119,8 @@ const CANONICAL_NAN: u32 = 0x7FC0_0000;
 pub struct Graph {
     nodes: Vec<Node>,
     index: HashMap<Node, NodeId>,
+    /// For each node: it reads an unproven leaf ([`crate::unproven`]).
+    unproven: Vec<bool>,
 }
 
 impl Graph {
@@ -144,9 +147,19 @@ impl Graph {
             return n;
         }
         let n = self.nodes.len() as NodeId;
+        let leaf = match &node.op {
+            Op::Leaf(name) | Op::Field { leaf: name, .. } => is_unproven(name),
+            _ => false,
+        };
+        self.unproven.push(leaf || node.args.iter().any(|&a| self.reads_unproven(a)));
         self.nodes.push(node.clone());
         self.index.insert(node, n);
         n
+    }
+
+    /// True if `n` depends on an unproven leaf ([`crate::unproven`]).
+    pub fn reads_unproven(&self, n: NodeId) -> bool {
+        self.unproven[n as usize]
     }
 
     /// A constant from its bits. Float NaNs become one NaN, and -0 becomes 0.
@@ -269,6 +282,15 @@ impl Graph {
         }
     }
 
+    /// True if `n` is an "or" of choices between constants ([`Self::constant_choice`]).
+    fn flag_word(&self, n: NodeId) -> bool {
+        let node = self.node(n);
+        match node.op {
+            Op::Scalar(ScalarOp::BOr) => node.args.iter().all(|&a| self.flag_word(a)),
+            _ => self.constant_choice(n, false),
+        }
+    }
+
     /// `n` ([`Self::constant_choice`]) with each constant `k` replaced by
     /// the constant `result(k)` of kind `kind`.
     fn for_each_choice(&mut self, n: NodeId, result: &mut dyn FnMut(u32) -> u32, kind: Kind) -> NodeId {
@@ -305,6 +327,29 @@ impl Graph {
                 v[i] = bits;
                 op.fold(&v)
             }, kind);
+        }
+        // A word of flags (`c ? 4 : 0` or-ed together) that the shader tests
+        // with a mask: each flag is its condition again. `(x | y) & m` is
+        // `(x & m) | (y & m)`, and `(x | y) != 0` is `x != 0 || y != 0`.
+        let join = match op {
+            BAnd => Some(BOr),
+            INe if cv.contains(&Some(0)) => Some(LOr),
+            IEq if cv.contains(&Some(0)) => Some(LAnd),
+            _ => None,
+        };
+        if let (Some(join), Some(at)) = (join, cv.iter().position(Option::is_some)) {
+            let (constant, word) = (a[at], a[1 - at]);
+            if self.node(word).op == Op::Scalar(BOr) && self.flag_word(word) {
+                let parts = self.node(word).args.clone();
+                let (x, y) = (self.op(op, &[parts[0], constant]), self.op(op, &[parts[1], constant]));
+                return self.op(join, &[x, y]);
+            }
+        }
+        // The identities below take an operand as a finite number (`x * 0` is
+        // 0). That is not proven for this one, so it stays in the graph: only
+        // a branch that is not taken drops it.
+        if kind == Kind::F && a.iter().any(|&x| self.reads_unproven(x)) {
+            return self.intern(Op::Scalar(op), kind, a.to_vec());
         }
         let fc = |i: usize| cv.get(i).copied().flatten().map(f32::from_bits);
         let (c0, c1) = (cv[0], cv.get(1).copied().flatten());
@@ -361,6 +406,8 @@ impl Graph {
                     }
                 }
             }
+            BOr if c0 == Some(0) => return a[1],
+            BOr if c1 == Some(0) => return a[0],
             LNot if self.node(a[0]).op == Op::Scalar(LNot) => return self.node(a[0]).args[0],
             // `fract(x)` is 0 or more, or not a number: it is never below a
             // limit of 0 or less (an ordered comparison is false for "not a number").

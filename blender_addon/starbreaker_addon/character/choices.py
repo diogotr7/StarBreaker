@@ -17,9 +17,7 @@ file (`current`). An option the package does not hold is `exported: false`.
 - `linked_swaps`: the objects that take the material file of another object
   when an option is chosen (the scalp follows the hair style).
 - `pattern_image`: the image of a pattern option (`None`: the slot's engine
-  default, `shader_graph.slot_defaults` of the target material);
-  `stored_pattern`: the chosen image for one texture slot of one submaterial,
-  for the material build.
+  default, `shader_graph.slot_defaults` of the target material).
 - `panel_folds`: the fold-outs of section 2 in the game's customizer order
   (`order` of each control and slot, WOR-1703).
 """
@@ -37,7 +35,7 @@ PATTERN = "pattern"
 NONE_LABEL = "None"
 #: The package root's chosen options, slot id to option id (JSON; saved in the `.blend`).
 PROP_CHOICES = "starbreaker_character_choices"
-#: A sample node's texture slot (`TexSlotN`), set by the material build from `slot_defaults`.
+#: A sample node's texture slot (`TexSlotN`), set by the exporter from `slot_defaults`.
 PROP_TEXTURE_SLOT = "starbreaker_texture_slot"
 
 
@@ -209,36 +207,11 @@ def slot_default(submaterial: dict | None, slot_name: str) -> str | None:
     return None
 
 
-def slot_textures(submaterial: dict | None) -> dict[str, str]:
-    """Graph texture name to its texture slot (`TexSlotN`), from `slot_defaults`."""
-    graph = (submaterial or {}).get("shader_graph") or {}
-    return {
-        str(name): str(entry["slot"])
-        for name, entry in (graph.get("slot_defaults") or {}).items()
-        if isinstance(entry, dict) and entry.get("slot")
-    }
-
-
 def targets_material(slot: Slot, material_path: str | None, index: int) -> bool:
     if not material_path:
         return False
     key = _material_key(material_path)
     return any(_material_key(t.material) == key and index in t.submaterials for t in slot.targets)
-
-
-def stored_pattern(
-    block: Choices | None, chosen: dict[str, str], material_path: str | None, index: int, slot_name: str
-) -> tuple[Slot, str] | None:
-    """The pattern slot (and its chosen option) that fills `slot_name` of this submaterial, if one does
-    and the choice is not the file's (the file's image is already the material's)."""
-    for slot in block.slots if block is not None else ():
-        if slot.kind != PATTERN or slot.input.lower() != slot_name.lower():
-            continue
-        if not targets_material(slot, material_path, index):
-            continue
-        option_id = chosen.get(slot.id, slot.current)
-        return (slot, option_id) if option_id != slot.current else None
-    return None
 
 
 def not_exported_message(slot: Slot, option: Option) -> str:

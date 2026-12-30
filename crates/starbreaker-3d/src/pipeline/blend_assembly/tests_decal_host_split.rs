@@ -1,13 +1,11 @@
 //! Tests of the decal host rule of WOR-2488 in the exporter (WOR-2527): the
 //! border cut (`decal_host_split`) and the host straight under each decal
-//! face (`decal_host::plan_split`). Ports of the add-on's
-//! `test_relief_pom_host_split_blender.py` scenes; the Aurora Mk2 cases are in
-//! the child module `aurora`.
+//! face (`decal_host::plan_split`). The Aurora Mk2 cases are in the child module `aurora`.
 
 use std::collections::BTreeSet;
 
 use super::decal_host::plan_split;
-use super::decal_host_polygon::triangulate;
+use super::decal_host_polygon::{face_size, triangulate};
 use super::decal_host_split::{cut_decal_faces, split_decal_faces_at_host_borders};
 use super::*;
 use crate::types::{Mesh, SubMesh};
@@ -78,7 +76,7 @@ impl Scene {
         let decal = (0..self.faces.len()).filter(|&f| self.slots[f] == DECAL).collect::<Vec<_>>();
         let host = (0..self.faces.len()).filter(|&f| self.slots[f] != DECAL).collect::<Vec<_>>();
         let mut parent = (0..self.faces.len()).collect::<Vec<_>>();
-        let cuts = cut_decal_faces(&mut self.mesh, &mut self.faces, &mut parent, &decal, &host, &self.slots);
+        let cuts = cut_decal_faces(&mut self.mesh, &mut self.faces, &mut parent, &decal, &host, &self.slots, &[]);
         self.slots = parent.iter().map(|&p| self.slots[p]).collect();
         let decal = (0..self.faces.len()).filter(|&f| self.slots[f] == DECAL).map(|f| self.faces[f].clone()).collect();
         (cuts, decal)
@@ -240,9 +238,13 @@ fn decal_area(mesh: &Mesh) -> f64 {
 fn a_face_across_a_host_border_is_cut_along_it() {
     let mtl = materials(3, DECAL);
     let mut mesh = first_scene(false);
+    let size = face_size(&triangle(&mesh, faces_of(&mesh, DECAL)[0]).map(|v| point(&mesh, v))) as f32; // of both faces
     let parts = split_decal_faces_at_host_borders(&mut mesh, &mtl, false);
     let parts = parts.expect("the face is cut");
     assert_eq!(parts.len(), mesh.indices.len() / 3, "one part per triangle");
+    // The size of the face before the cut, on the parts of the cut faces only (WOR-4195).
+    let decal = faces_of(&mesh, DECAL);
+    assert!((0..parts.len()).all(|face| parts[face].source_size == if decal.contains(&face) { size } else { 0.0 }), "{parts:?}");
     for face in faces_of(&mesh, DECAL) {
         let xs = triangle(&mesh, face).map(|v| point(&mesh, v)[0]);
         let left = xs.iter().all(|&x| x <= 2.0 + 1e-4);
@@ -295,7 +297,7 @@ fn a_second_split_cuts_nothing() {
 }
 
 /// A two-node NMC (identity transforms) for `MeshDataEntry::new`.
-fn two_nodes() -> crate::nmc::NodeMeshCombo {
+pub(super) fn two_nodes() -> crate::nmc::NodeMeshCombo {
     let node = |name: &str, parent_index| crate::nmc::NmcNode {
         name: name.to_string(),
         parent_index,

@@ -1,10 +1,9 @@
 //! DataCore canvas fetcher with an O(1) name→GUID index (B2b) and a per-binding
-//! memoising bytes cache (B2a).
+//! parsed JSON cache (B2a).
 //!
-//! [`DatacoreCanvasFetcher`] precomputes a `HashMap<lowercase_key, CigGuid>` over
-//! all UI-support record families once at construction time, turning every
-//! `fetch_canvas_by_name` call from O(records) to O(1), and memoises each
-//! record's compact-JSON bytes so the DataCore traversal runs once per record.
+//! [`CanvasNameIndex`] indexes UI-support record families once per export.
+//! Each [`DatacoreCanvasFetcher`] borrows that index for O(1) name lookups and
+//! memoises parsed JSON so DataCore traversal runs once per record per binding.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,12 +18,12 @@ use super::{datacore_ui_lookup_type_names, parse_guid};
 // ── Name index ────────────────────────────────────────────────────────────────
 
 /// Precomputed, case-insensitive name→GUID index over all DataCore UI record families.
-struct CanvasNameIndex {
+pub(super) struct CanvasNameIndex {
     index: HashMap<String, CigGuid>,
 }
 
 impl CanvasNameIndex {
-    fn build(db: &Database<'_>) -> Self {
+    pub(super) fn build(db: &Database<'_>) -> Self {
         let mut index: HashMap<String, CigGuid> = HashMap::new();
         // Track keys already warned about to emit at most one warning per duplicate name,
         // even when the same name appears in many records of the same type.
@@ -85,21 +84,21 @@ impl CanvasNameIndex {
 /// the JSON parse each run at most once per record per binding render. The owned
 /// `fetch_canvas_*` methods deep-clone on hit (the trait's owned-`Value` contract);
 /// [`CanvasFetcher::fetch_canvas_by_path_shared`] returns the `Rc` directly, so
-/// tag resolution — which fetches the large `TagDatabase` thousands of times per
-/// heavy binding — pays only a refcount bump instead of a deep clone.
+/// tag resolution, which reads the large `TagDatabase` once per screen, pays only
+/// a refcount bump instead of a deep clone.
 pub(super) struct DatacoreCanvasFetcher<'a> {
     db: &'a Database<'a>,
-    name_index: CanvasNameIndex,
+    name_index: &'a CanvasNameIndex,
     /// GUID → parsed JSON value, memoised for the lifetime of one fetcher (one
     /// binding render). The fetcher is never shared across threads.
     by_guid: RefCell<HashMap<CigGuid, Rc<serde_json::Value>>>,
 }
 
 impl<'a> DatacoreCanvasFetcher<'a> {
-    pub(super) fn new(db: &'a Database<'a>) -> Self {
+    pub(super) fn new(db: &'a Database<'a>, name_index: &'a CanvasNameIndex) -> Self {
         Self {
             db,
-            name_index: CanvasNameIndex::build(db),
+            name_index,
             by_guid: RefCell::new(HashMap::new()),
         }
     }
@@ -152,7 +151,7 @@ impl<'a> CanvasFetcher for DatacoreCanvasFetcher<'a> {
     fn fetch_canvas_by_path_shared(&self, path_or_name: &str) -> Result<Rc<serde_json::Value>, UiError> {
         // Mirror the trait default `fetch_canvas_by_path` resolution
         // (extract_record_name → name index) but return the cached `Rc` directly,
-        // so repeated `TagDatabase` fetches in tag resolution are a refcount bump.
+        // so the `TagDatabase` fetch in tag resolution is a refcount bump.
         let name = extract_record_name(path_or_name);
         let cig_guid = self.name_index.lookup(&name).ok_or_else(|| UiError::FetchFailed {
             guid: path_or_name.to_string(),

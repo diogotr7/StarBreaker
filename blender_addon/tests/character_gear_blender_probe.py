@@ -19,10 +19,18 @@ import bpy
 from mathutils import Euler, Matrix
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ADDON_ROOT))
+sys.path[:0] = [str(ADDON_ROOT), str(Path(__file__).resolve().parent)]
+import probe_package  # noqa: E402
+
 export_root = Path(sys.argv[sys.argv.index("--") + 1:][0])
 NAME = "Syn_LOD0_TEX0"
 SCENE_REL = f"Packages/{NAME}/scene.json"
+FINISHED = {"schema": 1, "passes": {"pom_foreign_hosts": 1, "raised_sheets": 1}}  # the exporter finished the materials of the outfit
+
+
+def no_slots(mesh: str) -> dict:
+    """The materials of an item whose mesh has no slot."""
+    return {"materials_file": None, "material_slots": {mesh: []}, "left": [], "relief_meshes": {}}
 
 
 def write_asset(rel: str, name: str, helpers: dict | None = None) -> None:
@@ -71,6 +79,7 @@ root["starbreaker_package_root"] = 1
 root["starbreaker_scene_path"] = SCENE_REL
 root["starbreaker_export_root"] = str(export_root)
 root["starbreaker_package_name"] = NAME
+root[probe_package.READY] = probe_package.ready_mark()
 entity = bpy.data.objects.new("syn", None)
 entity.parent = root
 entity["starbreaker_entity_name"] = "syn"
@@ -99,12 +108,10 @@ bpy.ops.object.mode_set(mode="OBJECT")
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import armour_scene, gear_scene  # noqa: E402
-from starbreaker_addon.runtime import package_ops  # noqa: E402
+from starbreaker_addon.runtime import package_passes  # noqa: E402
 
 refreshed = []
-package_ops.refresh_materials_for_package_root = lambda context, root, target_objects=None: refreshed.extend(
-    o.name for o in target_objects or []
-)
+package_passes.after_a_change_of_parts = lambda context, root, objects: refreshed.extend(o.name for o in objects)
 
 LOCAL = Matrix.Translation((0.05, 0.1, -0.02)) @ Euler((0.3, -0.2, 0.5)).to_matrix().to_4x4()
 
@@ -116,7 +123,8 @@ def columns(matrix: Matrix) -> list[list[float]]:
 def placed(obj: str, parent: str, node: str, asset: str, local: Matrix = LOCAL) -> dict:
     return {"object": obj, "mesh_asset": asset, "material_sidecar": asset.replace(".blend", ".json"),
             "parent_entity_name": parent, "parent_node_name": node,
-            "local_transform_sc": columns(local), "source_transform_basis": "gltf_y_up"}
+            "local_transform_sc": columns(local), "source_transform_basis": "gltf_y_up",
+            "finished": no_slots(Path(asset).stem)}
 
 
 def rifle(obj: str, bone: str, parent: str = "syn", parts: bool = False) -> dict:
@@ -130,7 +138,7 @@ def rifle(obj: str, bone: str, parent: str = "syn", parts: bool = False) -> dict
 
 
 def outfit(*rigid: dict) -> dict:
-    return {"body": body_item, "pieces": [], "rigid": list(rigid), "bones": [], "covered_objects": []}
+    return {"body": body_item, "pieces": [], "rigid": list(rigid), "bones": [], "covered_objects": [], "finished": FINISHED}
 
 
 def world(name: str) -> Matrix:
@@ -160,9 +168,9 @@ out["rifle_at_bone_head_times_local"] = close(world("rifle@chest"), bone_world("
 out["two_rifles_apart"] = not close(world("rifle@chest"), world("rifle@hips"))
 mag_top = gear_scene.entity_tops(root)["mag@rifle@chest"][0]
 sight_top = gear_scene.entity_tops(root)["sight@rifle@chest"][0]
-out["mag_parent"] = gear_scene._base(mag_top.parent.name)
-out["sight_parent"] = gear_scene._base(sight_top.parent.name)  # the rifle's node, not the rail
-out["refreshed"] = sorted(gear_scene._base(n) for n in refreshed)
+out["mag_parent"] = gear_scene.base_name(mag_top.parent.name)
+out["sight_parent"] = gear_scene.base_name(sight_top.parent.name)  # the rifle's node, not the rail
+out["refreshed"] = sorted(gear_scene.base_name(n) for n in refreshed)
 
 # (2) The rifle follows its bone in a pose.
 before = bone_world("Chest", True).inverted() @ world("rifle@chest")
@@ -183,10 +191,10 @@ armour_scene.apply_outfit(bpy.context, root, outfit(moved_rifle, pack, rifle("ri
 tops = gear_scene.entity_tops(root)
 first = tops["rifle@chest"][0]
 out["rifle_kept"] = first.name == rifle_object and len(tops["rifle@chest"]) == 1
-out["rifle_on_pack"] = [gear_scene._base(first.parent.name), first.parent_type]
-node = next(o for o in gear_scene.objects_of(tops["pack"][0]) if gear_scene._base(o.name) == "wep_node")
+out["rifle_on_pack"] = [gear_scene.base_name(first.parent.name), first.parent_type]
+node = next(o for o in gear_scene.objects_of(tops["pack"][0]) if gear_scene.base_name(o.name) == "wep_node")
 out["rifle_at_node_times_local"] = close(world("rifle@chest"), node.matrix_world @ LOCAL)
-out["mag_still_on_rifle"] = gear_scene._base(gear_scene.entity_tops(root)["mag@rifle@chest"][0].parent.name)
+out["mag_still_on_rifle"] = gear_scene.base_name(gear_scene.entity_tops(root)["mag@rifle@chest"][0].parent.name)
 
 # (4) The rifles come off: their objects and parts go, nothing is left behind.
 count = len(bpy.data.objects)

@@ -2,35 +2,55 @@
 //!
 //! Encodes mesh geometry, UV layers, vertex colors, custom normals, vertex groups,
 //! empties, lights, parent hierarchies (object and bone parents: `parent_to_bone`), and IDProperties (custom object properties)
-//! into the binary `.blend` format understood by Blender 5.1.x.
+//! into the binary `.blend` format understood by Blender 5.1.x. Shader node trees and
+//! shared node groups: [`node_tree`]; struct layouts by field name: [`dna`].
 //!
 //! All layout constants (SDNA indices, struct sizes, field offsets) were extracted
 //! from a live Blender 5.1.1 instance and cross-checked against the bundled DNA1
 //! block (`dna1_blender501.bin`).
 
-use std::io::{Read, Write};
-
 use rustc_hash::FxHashMap;
-use structured_zstd::decoding::StreamingDecoder;
-use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 
 pub mod action;
 pub mod armature;
+pub mod blender_bmesh;
+pub mod blender_bvh;
+pub mod blender_matrix;
+pub mod blender_mesh;
 pub mod constraint;
 pub mod custom_normals;
+pub mod datablock_file;
+pub mod dna;
+pub mod job_timing;
+pub mod mesh_file;
+pub mod node_tree;
+pub mod projected_decals;
+pub mod raised_sheets;
 pub mod reader;
+pub mod relief_hosts;
+pub mod scene_matrices;
+pub mod scene_rays;
 pub mod shape_keys;
+mod compression;
 mod idprop;
 mod light_tree;
 mod light_tree_clip;
 mod light_tree_cone;
 mod light_tree_point;
+mod nodes_modifier;
+mod text;
 mod ui_prefix;
 
-pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
+pub use compression::{BlendSink, PackedBlendWriter, compress_blend_bytes, decompress_blend_bytes_if_needed};
+pub use idprop::{
+    allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks, MaterialPointer, MaterialPointerError, MaterialPointers,
+    Properties,
+};
 pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
 pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
+pub use nodes_modifier::NodesModifier;
+pub use text::write_text;
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
@@ -38,13 +58,6 @@ pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
 /// Blender 5.1.x file magic (17 bytes).
 /// Format: BLENDER (7) + 17 (2) + - (1) + 01 (2) + v (1) + 0501 (4) = 17 bytes
 pub const BLEND_MAGIC: &[u8] = b"BLENDER17-01v0501";
-
-/// Standard zstd compression level for generated `.blend` files.
-///
-/// Blender accepts standard zstd frames regardless of level.  Using zstd's
-/// default level keeps export time practical for large native `.blend` packages;
-/// maximum compression is much slower and only marginally improves package size.
-const BLEND_ZSTD_LEVEL: i32 = 3;
 
 // ── SDNA indices (verified against Blender 5.1.1 DNA1 block) ─────────────────
 pub const SDNA_IDX_ATTRIBUTE: u32 = 75;
@@ -168,6 +181,7 @@ pub const ATTR_DOMAIN_CORNER: u8 = 3;
 pub const ATTR_TYPE_INT16_2D: i16 = 2;
 pub const ATTR_TYPE_INT: i16 = 3;
 pub const ATTR_TYPE_INT32_2D: i16 = 4;
+pub const ATTR_TYPE_FLOAT: i16 = 5;
 pub const ATTR_TYPE_FLOAT2: i16 = 6;
 pub const ATTR_TYPE_FLOAT3: i16 = 7;
 pub const ATTR_TYPE_BYTE_COLOR: i16 = 9;
@@ -180,7 +194,9 @@ pub const IDP_STRING: u8 = 0;
 pub const IDP_INT: u8 = 1;
 pub const IDP_ARRAY: u8 = 5;
 pub const IDP_GROUP: u8 = 6;
+pub const IDP_ID: u8 = 7;
 pub const IDP_DOUBLE: u8 = 8;
+pub const IDP_BOOLEAN: u8 = 10;
 /// Byte offset of `ID.properties` (the root `IDProperty` group) in every ID struct.
 pub const ID_PROPERTIES_OFFSET: usize = 344;
 
@@ -211,7 +227,7 @@ impl PtrAlloc {
 ///
 /// Layout: `code[4] + sdna_idx[u32] + old_ptr[u64] + data_len[u32] + zero[u32] + count[u32] + zero[u32]`
 pub fn write_block_header(
-    out: &mut Vec<u8>,
+    out: &mut dyn BlendSink,
     code: &[u8; 4],
     sdna_idx: u32,
     old_ptr: u64,
@@ -229,7 +245,7 @@ pub fn write_block_header(
 
 /// Write a complete block (header + data).
 pub fn write_block(
-    out: &mut Vec<u8>,
+    out: &mut dyn BlendSink,
     code: &[u8; 4],
     sdna_idx: u32,
     old_ptr: u64,
@@ -238,42 +254,6 @@ pub fn write_block(
 ) {
     write_block_header(out, code, sdna_idx, old_ptr, data.len() as u32, count);
     out.extend_from_slice(data);
-}
-
-/// Compress raw `.blend` bytes using Blender 5.x Zstandard (Zstd) format.
-///
-/// Blender 5.x requires Zstd compression (not gzip). If compression fails,
-/// returns the original input bytes so callers still get a valid uncompressed
-/// `.blend` payload.
-///
-/// Magic bytes: 0x28 0xB5 0x2F 0xFD (Zstd frame header)
-pub fn compress_blend_bytes(raw_blend: &[u8]) -> Vec<u8> {
-    let mut encoder =
-        StreamingEncoder::new(Vec::new(), CompressionLevel::from_level(BLEND_ZSTD_LEVEL));
-    if encoder.write_all(raw_blend).is_err() {
-        return raw_blend.to_vec();
-    }
-    match encoder.finish() {
-        Ok(compressed) => compressed,
-        Err(_) => raw_blend.to_vec(),
-    }
-}
-
-/// Return uncompressed `.blend` bytes.
-///
-/// Generated StarBreaker `.blend` files are stored as standard Blender 5.x zstd
-/// frames, but tests and some tools may pass raw `.blend` bytes directly.
-pub fn decompress_blend_bytes_if_needed(bytes: &[u8]) -> Result<Vec<u8>, std::io::Error> {
-    const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
-    if bytes.starts_with(BLEND_MAGIC) {
-        return Ok(bytes.to_vec());
-    }
-    if bytes.starts_with(&ZSTD_MAGIC) {
-        let mut out = Vec::new();
-        StreamingDecoder::new(bytes).read_to_end(&mut out)?;
-        return Ok(out);
-    }
-    Ok(bytes.to_vec())
 }
 
 // ── Byte-level field writers ──────────────────────────────────────────────────
@@ -729,10 +709,34 @@ pub fn build_motion_blur_shutter_curve_points() -> Vec<u8> {
     data
 }
 
+/// The render settings of Cycles that each scene of the exporter has.
+pub const CYCLES_RENDER_SETTINGS: [(&str, i32); 9] = [
+    ("sampling_pattern", 1),
+    ("device", 1),
+    ("preview_samples", 64),
+    ("use_preview_denoising", 1),
+    ("samples", 512),
+    ("use_denoising", 1),
+    // Cycles DenoiserType: DENOISER_OPTIX = 2, DENOISER_OPENIMAGEDENOISE = 4.
+    // The final render (F12) uses OpenImageDenoise: OptiX leaves dark dots in
+    // glass (WOR-3422). `denoising_use_gpu` is needed too, or Cycles denoises
+    // on the CPU.
+    ("denoiser", 4),
+    ("denoising_use_gpu", 1),
+    // The viewport uses OptiX. OpenImageDenoise takes its GPU memory outside of
+    // Cycles, so when a large ship fills the card it fails with "Invalid argument"
+    // and the viewport stays a thin strip. For OptiX, Cycles makes room: it moves
+    // textures to main memory (WOR-4547).
+    ("preview_denoiser", 2),
+];
+
+/// The properties that hold `values`, the render settings of Cycles by name: one address of
+/// `child_ptrs` for each.
 pub fn build_cycles_render_settings_system_properties(
     _root_ptr: u64,
     cycles_group_ptr: u64,
-    child_ptrs: &[u64; 8],
+    child_ptrs: &[u64],
+    values: &[(&str, i32)],
 ) -> (Vec<u8>, Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let root = build_idproperty(
         IDP_GROUP, "", 0, 0, 0, cycles_group_ptr, cycles_group_ptr, 0, 0.0, 1, 1,
@@ -750,21 +754,7 @@ pub fn build_cycles_render_settings_system_properties(
         child_ptrs.len() as i32,
         child_ptrs.len() as i32,
     );
-    let values = [
-        ("sampling_pattern", 1),
-        ("device", 1),
-        ("preview_samples", 64),
-        ("use_preview_denoising", 1),
-        ("samples", 512),
-        ("use_denoising", 1),
-        // Cycles DenoiserType::DENOISER_OPTIX = 2, for both the final-render
-        // (`denoiser`) and viewport (`preview_denoiser`) denoisers. The Cycles
-        // defaults (final OpenImageDenoise, viewport "Automatic" -> OIDN) crash
-        // the interactive viewport render on these large linked scenes; OptiX is
-        // stable on the target NVIDIA/OptiX GPUs.
-        ("denoiser", 2),
-        ("preview_denoiser", 2),
-    ];
+    assert_eq!(child_ptrs.len(), values.len());
     let children = values
         .iter()
         .enumerate()
@@ -1115,6 +1105,7 @@ pub const OB_HIDE_DIFFUSE: i16 = 1 << 4;
 pub const OB_HIDE_GLOSSY: i16 = 1 << 5;
 pub const OB_HIDE_TRANSMISSION: i16 = 1 << 6;
 pub const OB_HIDE_VOLUME_SCATTER: i16 = 1 << 7;
+pub const OB_HIDE_SHADOW: i16 = 1 << 8;
 
 /// Build an `OB_LAMP` Object with optional custom properties and the given
 /// `Object.visibility_flag` ray bits (`OB_HIDE_*`).
@@ -1485,22 +1476,37 @@ pub fn build_mdeformweight_array(weights: &[(u32, f32)]) -> Vec<u8> {
 pub enum IdPropValue {
     String(String),
     Int(i32),
+    Bool(bool),
     Double(f64),
     /// An `IDP_ARRAY` of `IDP_INT`; its values live in a raw DATA block after the property.
     IntArray(Vec<i32>),
+    /// An `IDP_ARRAY` of `IDP_DOUBLE`, as Python stores a list of floats.
+    DoubleArray(Vec<f64>),
+    /// An `IDP_ID`: a real pointer to a material of the same file ([`MaterialPointers::value`]).
+    Material(MaterialPointer),
+    /// An `IDP_ID`: the address of a mesh that the file links from a library.
+    LinkedMesh(u64),
+    /// An `IDP_ID`: the address of an object of the same file.
+    Object(u64),
+    /// An `IDP_ID`: the address of a collection of the same file.
+    Collection(u64),
+    /// An `IDP_ID`: the address of a text of the same file ([`write_text`]).
+    Text(u64),
+    /// An `IDP_GROUP` inside the group that holds it. [`allocate_idprop_blocks`] writes the members.
+    Group(Vec<(String, IdPropValue)>),
 }
 
 impl IdPropValue {
     /// The raw DATA block this value points at (`IDP_STRING` text, `IDP_ARRAY` values).
     pub fn has_data_block(&self) -> bool {
-        matches!(self, IdPropValue::String(_) | IdPropValue::IntArray(_))
+        matches!(self, IdPropValue::String(_) | IdPropValue::IntArray(_) | IdPropValue::DoubleArray(_))
     }
 }
 
 /// Build a single `IDProperty` block (144 bytes).
 ///
 /// ## IDPropertyData union layout (SDNA-verified, Blender 5.1):
-/// - `@88`: `data.pointer` (8 bytes) — string data pointer for `IDP_STRING`
+/// - `@88`: `data.pointer` (8 bytes) — string data for `IDP_STRING`, the ID for `IDP_ID`
 /// - `@96`: `group.first` (8 bytes) — first child, for `IDP_GROUP`
 /// - `@104`: `group.last`  (8 bytes) — last child,  for `IDP_GROUP`
 /// - `@112`: `children_map*` (8 bytes)
@@ -1537,7 +1543,7 @@ pub fn build_idproperty(
         write_ptr(&mut b, 104, group_last_ptr);
     }
     match itype {
-        IDP_INT => write_i32(&mut b, 120, val_int),
+        IDP_INT | IDP_BOOLEAN => write_i32(&mut b, 120, val_int),
         IDP_DOUBLE => b[120..128].copy_from_slice(&val_double.to_le_bytes()),
         _ => {}
     }
@@ -1552,6 +1558,9 @@ pub fn build_idproperty(
 /// - `root_block`: the `IDP_GROUP` "user_properties" root (144 bytes)
 /// - `children`: `Vec<(old_ptr, block_bytes)>` — child IDProperty blocks
 /// - `string_data`: `Vec<(old_ptr, data_bytes)>` — string DATA blocks (in child order)
+///
+/// One level only: an `IdPropValue::Group` child comes out empty, and
+/// [`allocate_idprop_blocks`] links its members.
 ///
 /// **Block ordering rule**: write blocks in this sequence after the parent `OB` block:
 /// 1. `DATA` root group
@@ -1583,6 +1592,7 @@ pub fn build_idprop_tree(
                 (IDP_STRING, sdptr, Some(bytes), slen, slen, 0i32, 0f64)
             }
             IdPropValue::Int(v) => (IDP_INT, 0u64, None, 0i32, 0i32, *v, 0f64),
+            IdPropValue::Bool(v) => (IDP_BOOLEAN, 0u64, None, 0i32, 0i32, i32::from(*v), 0f64),
             IdPropValue::Double(v) => (IDP_DOUBLE, 0u64, None, 0i32, 0i32, 0i32, *v),
             IdPropValue::IntArray(values) => {
                 let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
@@ -1591,13 +1601,28 @@ pub fn build_idprop_tree(
                 str_idx += 1;
                 (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
             }
+            IdPropValue::DoubleArray(values) => {
+                let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+                let len = values.len() as i32;
+                let sdptr = str_data_ptrs[str_idx];
+                str_idx += 1;
+                (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
+            }
+            IdPropValue::Material(material) => (IDP_ID, material.address(), None, 0i32, 0i32, 0i32, 0f64),
+            IdPropValue::LinkedMesh(address) | IdPropValue::Object(address) | IdPropValue::Collection(address) | IdPropValue::Text(address) => {
+                (IDP_ID, *address, None, 0i32, 0i32, 0i32, 0f64)
+            }
+            IdPropValue::Group(_) => (IDP_GROUP, 0u64, None, 0i32, 0i32, 0i32, 0f64),
         };
 
         let mut block = build_idproperty(
             itype, name, next_ptr, prev_ptr, data_ptr, 0, 0, ival, dval, slen, stotlen,
         );
-        if itype == IDP_ARRAY {
-            block[17] = IDP_INT; // IDProperty.subtype: the element type of the array
+        // IDProperty.subtype: the element type of an array; Blender has none for these two.
+        match itype {
+            IDP_ARRAY => block[17] = if matches!(val, IdPropValue::DoubleArray(_)) { IDP_DOUBLE } else { IDP_INT },
+            IDP_ID | IDP_GROUP => block[17] = 0,
+            _ => {}
         }
         children.push((child_ptrs[i], block));
 
@@ -1705,7 +1730,7 @@ pub fn build_empty_shader_node_tree_named(owner_material_ptr: u64, tree_name: &s
 /// (they are referenced by the Scene block). All additional block pointers are
 /// allocated here via `ptrs`.
 pub fn write_world_with_sky_shader(
-    out: &mut Vec<u8>,
+    out: &mut dyn BlendSink,
     world_name: &str,
     world_ptr: u64,
     world_node_tree_ptr: u64,
@@ -1858,12 +1883,8 @@ pub fn write_world_with_sky_shader(
         &build_bnode_socket(0, 0, "Vector", "Vector",
             1, 0x00c8u16 as i16, 1, 1, "NodeSocketVector", sky_vector_def_ptr, 0));
     {
-        let mut d = vec![0u8; BNSV_VECTOR_SIZE];
-        // subtype=0, value={0,0,0}, min=-FLT_MAX, max=+FLT_MAX, dims=3
-        write_f32(&mut d, 16, f32::from_bits(0xff7fffff));
-        write_f32(&mut d, 20, f32::from_bits(0x7f7fffff));
-        write_i32(&mut d, 24, 3);
-        write_block(out, b"DATA", SDNA_IDX_BNSV_VECTOR, sky_vector_def_ptr, 1, &d);
+        let value = node_tree::SocketValue::Vector([0.0; 3]).default_record().expect("a vector has a value");
+        value.write(out, b"DATA", sky_vector_def_ptr);
     }
     // SkyTexture.Color (RGBA out)
     write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, sky_color_out_ptr, 1,
@@ -1926,11 +1947,11 @@ pub fn write_light_gobo_node_tree(
     ptrs: &mut PtrAlloc,
 ) {
     let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block, spot_size };
-    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, ptrs);
+    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, false, ptrs);
 }
 
-/// `NodeTexImage` storage of a gobo Image Texture node.
-fn gobo_image_storage() -> Vec<u8> {
+/// `NodeTexImage` storage of an Image Texture node, with Blender's defaults.
+pub fn image_texture_storage() -> Vec<u8> {
     // Image Texture storage (1024 bytes).
     // NodeTexImage.iuser (ImageUser) starts at offset 960.
     // BKE_imageuser_default sets frames=100 (offset 972) and sfra=1 (offset 980).
@@ -1997,52 +2018,6 @@ fn write_gobo_image(out: &mut Vec<u8>, image_ptr: u64, image_name: &str, image_f
     write_block(out, b"DATA", SDNA_IDX_IMAGE_TILE, image_tile_ptr, 1, &build_image_tile());
 }
 
-
-
-
-
-
-fn write_vector_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 3]) {
-    let mut d = vec![0u8; BNSV_VECTOR_SIZE];
-    write_f32(&mut d, 4, value[0]);
-    write_f32(&mut d, 8, value[1]);
-    write_f32(&mut d, 12, value[2]);
-    write_f32(&mut d, 16, f32::from_bits(0xff7fffff));
-    write_f32(&mut d, 20, f32::from_bits(0x7f7fffff));
-    write_i32(&mut d, 24, 3);
-    write_block(out, b"DATA", SDNA_IDX_BNSV_VECTOR, ptr, 1, &d);
-}
-
-fn write_color_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 4]) {
-    let mut d = vec![0u8; BNSV_RGBA_SIZE];
-    for (idx, component) in value.iter().enumerate() {
-        write_f32(&mut d, idx * 4, *component);
-    }
-    write_block(out, b"DATA", SDNA_IDX_BNSV_RGBA, ptr, 1, &d);
-}
-
-
-fn write_node_link(
-    out: &mut Vec<u8>,
-    ptr: u64,
-    prev_ptr: u64,
-    next_ptr: u64,
-    from_node: u64,
-    to_node: u64,
-    from_socket: u64,
-    to_socket: u64,
-) {
-    let mut d = vec![0u8; BNODE_LINK_SIZE];
-    write_ptr(&mut d, 0, next_ptr);
-    write_ptr(&mut d, 8, prev_ptr);
-    write_ptr(&mut d, 16, from_node);
-    write_ptr(&mut d, 24, to_node);
-    write_ptr(&mut d, 32, from_socket);
-    write_ptr(&mut d, 40, to_socket);
-    write_i32(&mut d, 48, 2);
-    write_block(out, b"DATA", SDNA_IDX_BNODE_LINK, ptr, 1, &d);
-}
-
 fn build_bnode_socket(
     next_ptr: u64,
     prev_ptr: u64,
@@ -2069,15 +2044,6 @@ fn build_bnode_socket(
     write_ptr(&mut d, 0x0f0, default_value_ptr);
     write_ptr(&mut d, 0x190, link_ptr);
     d
-}
-
-
-/// Compress `.blend` bytes using Blender 5.x Zstandard format (alias of [`compress_blend_bytes`]).
-///
-/// Blender 5.1 uses standard single-frame zstd compression (magic `0x28 0xB5 0x2F 0xFD`).
-/// The earlier "seekable frames" hypothesis was incorrect — Blender saves with standard zstd.
-pub fn compress_blend_bytes_zstd(raw_blend: &[u8]) -> Vec<u8> {
-    compress_blend_bytes(raw_blend)
 }
 
 /// Build a Library block (LI) for linking to an external .blend file.
@@ -2166,6 +2132,13 @@ fn write_modifier_base(data: &mut Vec<u8>, next_ptr: u64, prev_ptr: u64, mod_typ
     write_cstr_fixed(data, 40, 64, name);
 }
 
+/// Turn a built modifier off in the viewport and in the render; the rest of its `mode` stays.
+pub fn turn_modifier_off(data: &mut [u8]) {
+    const REALTIME_AND_RENDER: i32 = 1 | 2;
+    let mode = i32::from_le_bytes(data[20..24].try_into().expect("four bytes"));
+    write_i32(data, 20, mode & !REALTIME_AND_RENDER);
+}
+
 /// Build a `DisplaceModifierData` block (368 bytes).
 ///
 /// Layout (SDNA #362, Blender 5.1):
@@ -2245,7 +2218,6 @@ pub fn set_object_modifiers_listbase(data: &mut Vec<u8>, first_ptr: u64, last_pt
     write_ptr(data, 664, last_ptr);
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2305,23 +2277,6 @@ mod tests {
         let data = build_file_global(1, 2, 3);
         let fileflags = i32::from_le_bytes(data[48..52].try_into().unwrap());
         assert_eq!(fileflags & G_FILE_COMPRESS, G_FILE_COMPRESS);
-    }
-
-    #[test]
-    fn test_zstd_compression_roundtrip() {
-        use std::io::Read;
-
-        let original = b"Hello, Blender 5.1!";
-        let compressed = compress_blend_bytes_zstd(original);
-        assert!(!compressed.is_empty(), "Compression produced empty result");
-        assert_eq!(&compressed[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
-
-        let mut decoder = StreamingDecoder::new(compressed.as_slice());
-        let mut decompressed = Vec::new();
-        decoder
-            .read_to_end(&mut decompressed)
-            .expect("compressed blend bytes should round-trip");
-        assert_eq!(decompressed, original);
     }
 
     #[test]

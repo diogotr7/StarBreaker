@@ -19,11 +19,13 @@ camera variables have a fallback value, because a variable that fails once, as i
 camera yet, marks the driver invalid and Blender never evaluates it again, WOR-2040), one
 smoothstep Map Range per side, their product (node ``camera fade``) times the emission strength.
 ``lamp_game_terms`` mutes the link out of ``camera fade`` in Realistic, as it does the other terms.
-``importer/area_lights.py`` calls it for each lamp with a record, in Game match.
+``importer/area_lights.py`` calls it for each lamp with a record, in Game match. A lamp that already has
+the fade of its record keeps it: a rebuild of every lamp took 146 s of a mode switch on the Polaris (WOR-4444).
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 #: The factor node; ``lamp_game_terms.GAME_TERM_NODES`` lists it.
@@ -85,6 +87,10 @@ def remove_camera_fade(light_data: Any) -> None:
     apply = tree.nodes.get(APPLY_NODE) if tree is not None else None
     if apply is None:
         return
+    animation = tree.animation_data
+    if animation is not None:
+        for curve in [c for c in animation.drivers if c.data_path == _DISTANCE_PATH]:
+            animation.drivers.remove(curve)
     source = apply.inputs[0].links[0].from_socket if apply.inputs[0].links else None
     for link in list(apply.outputs[0].links):
         target = link.to_socket
@@ -92,14 +98,48 @@ def remove_camera_fade(light_data: Any) -> None:
             tree.links.new(source, target)
         else:
             target.default_value = apply.inputs[0].default_value
-    animation = tree.animation_data
-    if animation is not None:
-        for curve in [c for c in animation.drivers if c.data_path == _DISTANCE_PATH]:
-            animation.drivers.remove(curve)
     for name in _OWN_NODES:
         node = tree.nodes.get(name)
         if node is not None:
             tree.nodes.remove(node)
+
+
+def _source(socket: Any) -> str | None:
+    """Name of the node that feeds ``socket`` through a link that is not muted."""
+    return next((link.from_node.name for link in socket.links if not link.is_muted), None)
+
+
+def _has_side(tree: Any, name: str, edges: Side) -> bool:
+    node = tree.nodes.get(name)
+    if node is None or edges is None:
+        return node is None and edges is None
+    return _source(node.inputs["Value"]) == DISTANCE_NODE and all(
+        math.isclose(node.inputs[key].default_value, value, rel_tol=1e-6)  # the sockets are 32-bit
+        for key, value in zip(("From Min", "From Max"), edges))
+
+
+def _has_distance_driver(tree: Any, lamp: Any) -> bool:
+    animation = tree.animation_data
+    curve = next((c for c in animation.drivers if c.data_path == _DISTANCE_PATH), None) if animation else None
+    if curve is None or not curve.driver.is_valid or curve.driver.expression != _DISTANCE_EXPRESSION:
+        return False
+    # A copied lamp can still read the first lamp; a driver from before WOR-2040 has no fallback.
+    return all(v.targets[0].use_fallback_value if v.type == "CONTEXT_PROP" else v.targets[0].id == lamp
+               for v in curve.driver.variables)
+
+
+def _has_camera_fade(lamp: Any, window: tuple[Side, Side]) -> bool:
+    """True when ``lamp``'s tree already holds the working fade of ``window``."""
+    tree = getattr(lamp.data, "node_tree", None)
+    apply = tree.nodes.get(APPLY_NODE) if tree is not None else None
+    fade = tree.nodes.get(CAMERA_FADE_NODE) if apply is not None else None
+    if fade is None or lamp.data.users > 1 or not apply.outputs[0].links:
+        return False
+    sides = [name for name, edges in zip((_NEAR_NODE, _FAR_NODE), window) if edges]
+    return (_source(apply.inputs[1]) == CAMERA_FADE_NODE
+            and [_source(socket) for socket in fade.inputs[:len(sides)]] == sides
+            and _has_side(tree, _NEAR_NODE, window[0]) and _has_side(tree, _FAR_NODE, window[1])
+            and _has_distance_driver(tree, lamp))
 
 
 def _drive_distance(tree: Any, node: Any, lamp: Any) -> None:
@@ -131,8 +171,10 @@ def _side_node(tree: Any, name: str, distance: Any, edges: tuple[float, float], 
 
 
 def apply_camera_fade(lamp: Any, record: dict) -> bool:
-    """Build the camera fade of ``record`` into ``lamp``'s tree (again); False for a lamp with no fade."""
+    """Give ``lamp``'s tree the camera fade of ``record``; False for a lamp with no fade."""
     window = fade_window(record)
+    if window is not None and _has_camera_fade(lamp, window):
+        return True
     remove_camera_fade(lamp.data)
     if window is None:
         return False
@@ -144,7 +186,6 @@ def apply_camera_fade(lamp: Any, record: dict) -> bool:
     target = _strength_socket(tree)
     distance_node = tree.nodes.new("ShaderNodeValue")
     distance_node.name = distance_node.label = DISTANCE_NODE
-    _drive_distance(tree, distance_node, lamp)
     distance = distance_node.outputs[0]
     near, far = window
     sides = [_side_node(tree, _NEAR_NODE, distance, near, (0.0, 1.0))] if near else []
@@ -163,5 +204,8 @@ def apply_camera_fade(lamp: Any, record: dict) -> bool:
     else:
         apply.inputs[0].default_value = target.default_value
     tree.links.new(fade.outputs[0], apply.inputs[1])
+    # Last: an edit that reaches the output of a tree, or any edit of a tree with a driver, costs a walk
+    # through every node tree of the file (WOR-4444).
     tree.links.new(apply.outputs[0], target)
+    _drive_distance(tree, distance_node, lamp)
     return True

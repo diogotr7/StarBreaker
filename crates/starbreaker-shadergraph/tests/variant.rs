@@ -288,7 +288,7 @@ fn a_word_that_a_structural_index_selects_is_live_after_the_selection() {
     let v = specialize(&g, &[gloss], &t).unwrap();
     assert_eq!(v.structural, BTreeMap::from([("mat.index".to_owned(), 1)]));
     assert_eq!(leaves(&v), ["live:palette.entry1[16:16]"]);
-    // The palette has no value here: the add-on connects it.
+    // The palette has no value here: the material connects it.
     let live = &v.live["live:palette.entry1[16:16]"];
     assert_eq!(live.value, None);
     assert_eq!(live.live.class, LiveClass::Palette { entry: 1, part: PalettePart::Gloss });
@@ -347,6 +347,73 @@ fn a_mesh_value_stays_an_input_and_cannot_go_into_integer_logic() {
     t.view.insert("mesh.id", 1.0);
     let v = specialize(&g, &[out], &t).unwrap();
     assert_eq!(leaves(&v), ["mesh.uv.x"]);
+}
+
+/// `flag == 1 ? float(missing * 3) : a`
+fn switched_integer_graph(missing: &str) -> (Graph, Vec<NodeId>) {
+    let mut g = Graph::new();
+    let flag = g.leaf(Kind::I, "mat.flag");
+    let one = g.int(1);
+    let on = g.op(ScalarOp::IEq, &[flag, one]);
+    let word = g.leaf(Kind::I, missing);
+    let three = g.int(3);
+    let tripled = g.op(ScalarOp::IMul, &[word, three]);
+    let tripled = g.op(ScalarOp::U2F, &[tripled]);
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.select(on, tripled, a);
+    (g, vec![out])
+}
+
+/// `flag` and the integer with no value are found in the same round. The
+/// value of `flag` decides if the other one is read at all.
+#[test]
+fn an_integer_without_a_value_is_refused_only_if_it_is_still_read() {
+    for (missing, reason) in [
+        ("mat.missing", "input without a value: mat.missing"),
+        ("mesh.missing", "mesh or view input in integer logic: mesh.missing"),
+    ] {
+        let (g, roots) = switched_integer_graph(missing);
+        let mut t = Table::default();
+        t.floats.insert("mat.a", 0.5);
+        t.words.insert("mat.flag", 0);
+        let v = specialize(&g, &roots, &t).unwrap();
+        assert_eq!(leaves(&v), ["live:mat.a"]);
+        assert_eq!(v.structural, BTreeMap::from([("mat.flag".to_owned(), 0)]));
+        assert_eq!(run(&v), [0.5]);
+
+        t.words.insert("mat.flag", 1);
+        let err = specialize(&g, &roots, &t).unwrap_err();
+        assert_eq!(err, Error::Unsupported(reason.into()));
+    }
+}
+
+/// The word that switches the read off is itself only chosen by a `select`,
+/// so only the strict search finds it: `(k ? p : q) == 1` where `k` is a
+/// mesh float.
+#[test]
+fn a_value_of_the_strict_search_can_switch_off_an_integer_without_a_value() {
+    let mut g = Graph::new();
+    let (u, half) = (g.leaf(Kind::F, "mesh.uv.x"), g.float(0.5));
+    let k = g.op(ScalarOp::FLt, &[u, half]);
+    let (p, q) = (g.leaf(Kind::I, "mat.p"), g.leaf(Kind::I, "mat.q"));
+    let flag = g.select(k, p, q);
+    let one = g.int(1);
+    let on = g.op(ScalarOp::IEq, &[flag, one]);
+    let missing = g.leaf(Kind::I, "mat.missing");
+    let three = g.int(3);
+    let tripled = g.op(ScalarOp::IMul, &[missing, three]);
+    let tripled = g.op(ScalarOp::U2F, &[tripled]);
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.select(on, tripled, a);
+    let mut t = Table::default();
+    t.floats.insert("mat.a", 0.5);
+    t.words.extend([("mat.p", 0), ("mat.q", 0)]);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&v), ["live:mat.a"]);
+
+    t.words.insert("mat.q", 1);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("input without a value: mat.missing".into()));
 }
 
 #[test]

@@ -65,14 +65,15 @@
 use serde_json::json;
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use super::customization::{
     MaterialLookup, customizable_materials, exported_parameters, exported_texture_slots, resolve_chf_materials,
     with_linked_parameters,
 };
 use super::choices::{ChoiceSet, customizer_choices};
-use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, option_ports, plan_items, stamp_order};
+use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, linked_materials, option_ports, plan_items, stamp_order};
 use super::face_controls::{self, ControlSet, customizer_controls};
 use super::face_shape::{FaceShapeInput, DATA_FILE as FACE_SHAPE_FILE};
 use super::rig_materials::{Customizer, customize_rig};
@@ -142,8 +143,9 @@ pub fn export_character_package_with(
 
 /// The `outfit` block of [`export_character_package_with`] (Blender
 /// package, rest pose) for an export root whose files are `existing`
-/// (`Data/` paths in lower case → path on disk), with no shape work and no
-/// new file: the rig is [`HeadAssets::skeleton_rig`], the writer names the
+/// (`Data/` paths in lower case → path on disk) under `root`, with no shape
+/// work: the finished materials of its items are its only new files, made from
+/// the meshes, sidecars and graphs on disk. The rig is [`HeadAssets::skeleton_rig`], the writer names the
 /// meshes, sidecars and textures of `existing` without making them again
 /// (`ExportOptions::reuse_existing_sidecars`), the outfit names each file of
 /// `existing` by its path on disk
@@ -160,16 +162,24 @@ pub fn export_character_outfit(
     opts: &ExportOptions,
     loadout: &[LoadoutEntry],
     choices: &ChoiceSet,
+    root: &Path,
     existing: &HashMap<String, String>,
 ) -> Result<DecomposedExport, CharacterError> {
     if opts.format != crate::pipeline::ExportFormat::Blend {
         return Err(CharacterError::Customization("an outfit export is a Blender package".into()));
     }
     let opts = ExportOptions { reuse_existing_sidecars: true, ..opts.clone() };
-    export_package(p4k, db, chf_bytes, name, &opts, &CharacterAnimation::default(), loadout, choices, Some(existing))
+    export_package(p4k, db, chf_bytes, name, &opts, &CharacterAnimation::default(), loadout, choices, Some(OnDisk { root, existing }))
 }
 
-/// [`export_character_package_with`]; with `existing`, its outfit form
+/// The export root of an outfit export, and its files ([`export_character_outfit`]).
+#[derive(Clone, Copy)]
+struct OnDisk<'a> {
+    root: &'a Path,
+    existing: &'a HashMap<String, String>,
+}
+
+/// [`export_character_package_with`]; with `on_disk`, its outfit form
 /// ([`export_character_outfit`]).
 #[allow(clippy::too_many_arguments)]
 fn export_package(
@@ -181,10 +191,9 @@ fn export_package(
     animation: &CharacterAnimation<'_>,
     loadout: &[LoadoutEntry],
     choices: &ChoiceSet,
-    existing: Option<&HashMap<String, String>>,
+    on_disk: Option<OnDisk<'_>>,
 ) -> Result<DecomposedExport, CharacterError> {
-    let outfit_only = existing.is_some();
-    let existing_paths: Option<HashSet<String>> = existing.map(|e| e.keys().cloned().collect());
+    let outfit_only = on_disk.is_some();
     let chf = starbreaker_chf::ChfFile::from_chf(chf_bytes)?
         .parse()
         .map_err(|e| CharacterError::Chf(e.into()))?;
@@ -264,7 +273,9 @@ fn export_package(
     // Each part's `.mtl` before the merge: a linked port's choice names it.
     let source_mtl: Vec<Option<String>> =
         rig.parts.iter().map(|p| p.source.materials.as_ref().and_then(|m| m.source_path.clone())).collect();
-    customize_rig(p4k, name, &mut rig, assets.head_skin_path(), &items, &ports, &mut customization, &data, &mut controls)?;
+    customize_rig(p4k, name, &mut rig, assets.head_skin_path(), &items, &ports, &linked_materials(&item_slots), &mut customization, &data, &mut controls)?;
+    // Before the export: the finished materials of `scene.blend` have the control nodes.
+    let mut controls_json = controls.scene_block(&control_defs, &localization);
     let mut root_mesh = rig.head_mesh()?;
     let (mut root_mtl, mut root_nmc) = (rig.head_materials(), rig.head_source.nmc.clone().filter(|_| !rig.head_hidden));
     let port_geometry: Vec<(String, String)> =
@@ -296,6 +307,20 @@ fn export_package(
     // Rigid items keep their own mesh and skeleton, on their port bone.
     children.extend(outfit.rigid_payloads(p4k, db, name, opts));
 
+    // Before the export: the finished materials of the items follow it.
+    let outfit_block = (covered == Covered::Kept).then(|| {
+        let mut block = outfit.scene_block(head_covered, &covered_objects);
+        block["bones"] = super::outfit_assets::added_bones(&rig.bones(), &rig.base_bones());
+        block
+    });
+    let mut character = json!({"controls": controls_json});
+    if let Some(block) = outfit_block {
+        character["outfit"] = block;
+    }
+    if !outfit_only {
+        // The finished materials of a linked object follow the options. The full block comes later.
+        character["choices"] = json!({"slots": choice_slots});
+    }
     let input = DecomposedInput {
         entity_name: name.to_owned(),
         geometry_path: root_geometry,
@@ -319,20 +344,21 @@ fn export_package(
         animations: rig.animations.clone(),
         physics_grid: None,
         landing: None,
+        vehicle_length: None,
+        character: Some(character),
     };
     let mut export = if glb {
-        crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None,
+        crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None, None,
             PngCache::new(), Default::default(), Default::default(), &mut |_| None)
     } else {
-        write_decomposed_export_blend(db, p4k, input, opts, None, existing_paths.as_ref(), None, None)
+        let load = on_disk.map(|OnDisk { root, existing }| {
+            move |path: &str| std::fs::read(root.join(existing.get(&path.to_ascii_lowercase())?)).ok()
+        });
+        let load = load.as_ref().map(|load| load as &(dyn Fn(&str) -> Option<Vec<u8>> + Sync));
+        write_decomposed_export_blend(db, p4k, input, opts, None, on_disk.map(|disk| disk.existing), None, load)
     }.map_err(|e| CharacterError::Customization(format!("package export: {e}")))?;
-    let outfit_block = |rig: &super::shared::CharacterRig| {
-        let mut block = outfit.scene_block(head_covered, &covered_objects);
-        block["bones"] = super::outfit_assets::added_bones(&rig.bones(), &rig.base_bones());
-        block
-    };
-    if outfit_only {
-        return with_character(export, json!({"outfit": outfit_block(&rig)}), true, existing);
+    if let Some(disk) = on_disk {
+        return with_character(export, json!({}), Some(disk.existing));
     }
 
     // CHF override textures → package PNGs, mapped per submaterial.
@@ -368,7 +394,6 @@ fn export_package(
         }
         Some(path)
     };
-    let mut controls_json = controls.scene_block(&control_defs, &localization);
     let mut choices_json = choices_block(&choice_defs, choices, choice_slots, &controls, &controls_json, &customization, &mut image);
     stamp_order(&mut controls_json, &choice_defs);
     stamp_order(&mut choices_json["slots"], &choice_defs);
@@ -395,20 +420,16 @@ fn export_package(
         character["face_shape"] = shape.block;
         export.files.push(ExportedFile { relative_path: format!("{dir}{FACE_SHAPE_FILE}"), bytes: shape.data, kind: ExportedFileKind::PackageManifest });
     }
-    if covered == Covered::Kept {
-        character["outfit"] = outfit_block(&rig);
-    }
-    with_character(export, character, covered == Covered::Kept, None)
+    with_character(export, character, None)
 }
 
-/// `export` with `character` as its `scene.json`'s `root_entity.character`;
-/// with `link`, each outfit object gets its package assets
+/// `export` with `character` as its `scene.json`'s `root_entity.character`,
+/// and the `outfit` that the export has there. Each outfit object gets its package assets
 /// ([`super::outfit_assets::link_assets`]), named as on disk when they are
 /// in `existing` ([`super::outfit_change::name_on_disk`]).
 fn with_character(
     mut export: DecomposedExport,
-    character: serde_json::Value,
-    link: bool,
+    mut character: serde_json::Value,
     existing: Option<&HashMap<String, String>>,
 ) -> Result<DecomposedExport, CharacterError> {
     let scene = export
@@ -418,8 +439,13 @@ fn with_character(
         .ok_or_else(|| CharacterError::Customization("package has no scene.json".into()))?;
     let mut value: serde_json::Value = serde_json::from_slice(&scene.bytes)
         .map_err(|e| CharacterError::Customization(format!("scene.json: {e}")))?;
+    let outfit = value["root_entity"]["character"]["outfit"].take();
+    let is_dressed = outfit.is_object();
+    if is_dressed {
+        character["outfit"] = outfit;
+    }
     value["root_entity"]["character"] = character;
-    if link {
+    if is_dressed {
         super::outfit_assets::link_assets(&mut value);
     }
     if let Some(existing) = existing {

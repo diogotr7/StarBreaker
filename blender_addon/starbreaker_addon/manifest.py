@@ -13,7 +13,15 @@ Vec3 = tuple[float, float, float]
 Vec4 = tuple[float, float, float, float]
 Matrix4 = tuple[tuple[float, float, float, float], ...]
 
+#: The ``version`` numbers of ``scene.json`` that this add-on reads ("Version of scene.json" in
+#: ``docs/decomposed-export-contract.md``).
+SCENE_VERSIONS = (1, 2)
+
 _PACKAGE_BUNDLE_CACHE: dict[str, tuple[tuple[int, int, int], "PackageBundle"]] = {}
+
+
+class UnknownSceneVersionError(ValueError):
+    """A ``scene.json`` of a format that this add-on does not know (a plain message)."""
 
 
 def _load_json(path: Path) -> JsonDict:
@@ -782,8 +790,6 @@ class SceneInstanceRecord:
     palette_id: str | None
     lights: list[LightRecord] = field(default_factory=list)
     ui_bindings: list[JsonDict] = field(default_factory=list)
-    decal_host_channel: str | None = None
-    decal_host_rgb: Color3 | None = None
     parent_entity_name: str | None = None
     parent_node_name: str | None = None
     source_transform_basis: str | None = None
@@ -808,10 +814,6 @@ class SceneInstanceRecord:
             palette_id=_as_str(data.get("palette_id")),
             lights=[LightRecord.from_value(item) for item in data.get("lights", [])],
             ui_bindings=[_as_dict(item) for item in data.get("ui_bindings", []) if _as_dict(item)],
-            decal_host_channel=_as_str(data.get("decal_host_channel")),
-            decal_host_rgb=_float_tuple(data.get("decal_host_rgb"), 3)
-            if data.get("decal_host_rgb") is not None
-            else None,  # type: ignore[arg-type]
             parent_entity_name=_as_str(data.get("parent_entity_name")),
             parent_node_name=_as_str(data.get("parent_node_name")),
             source_transform_basis=_as_str(data.get("source_transform_basis")),
@@ -948,7 +950,14 @@ class SceneManifest:
 
     @classmethod
     def from_file(cls, path: Path) -> SceneManifest:
-        return cls.from_value(_load_json(path))
+        data = _load_json(path)
+        version = data.get("version", 1)  # a file with no number is from before the check
+        if type(version) is not int or version not in SCENE_VERSIONS:
+            raise UnknownSceneVersionError(
+                f"{path} has version {version!r}; this add-on reads versions {' and '.join(map(str, SCENE_VERSIONS))}. "
+                "Update the add-on, or export again with the StarBreaker program of the same release as the add-on"
+            )
+        return cls.from_value(data)
 
     @classmethod
     def from_value(cls, value: Any) -> SceneManifest:
@@ -988,12 +997,33 @@ def infer_export_root(scene_path: Path, package_dir: str) -> Path:
 
 
 @dataclass(frozen=True)
+class PaintPartRecord:
+    """The attached parts of the ship that share one file and one palette in a paint."""
+    #: Indices in ``children`` of scene.json.
+    children: tuple[int, ...]
+    #: ``None``: the parts keep their file from scene.json.
+    material_sidecar: str | None
+    #: ``None``: the parts draw with the ``DefaultPalette`` of their file.
+    palette_id: str | None
+
+    @classmethod
+    def from_value(cls, value: Any) -> PaintPartRecord:
+        data = _as_dict(value)
+        return cls(
+            children=tuple(child for child in data.get("children") or () if type(child) is int),
+            material_sidecar=_normalize_relative_path(_as_str(data.get("material_sidecar"))),
+            palette_id=_as_str(data.get("palette_id")) or None,
+        )
+
+
+@dataclass(frozen=True)
 class PaintVariantRecord:
     """One paint cosmetic variant exported from a SubGeometry entry."""
     palette_id: str
     exterior_material_sidecar: str | None
     subgeometry_tag: str | None = None
     display_name: str | None = None
+    parts: tuple[PaintPartRecord, ...] = ()
 
     @classmethod
     def from_value(cls, value: Any) -> PaintVariantRecord | None:
@@ -1006,6 +1036,7 @@ class PaintVariantRecord:
             exterior_material_sidecar=_normalize_relative_path(_as_str(data.get("exterior_material_sidecar"))),
             subgeometry_tag=_as_str(data.get("subgeometry_tag")),
             display_name=_as_str(data.get("display_name")),
+            parts=tuple(PaintPartRecord.from_value(part) for part in data.get("parts") or ()),
         )
 
 
@@ -1019,7 +1050,7 @@ class PackageBundle:
     paints: dict[str, PaintVariantRecord]
     #: Sidecar path -> (file mtime, sidecar, check round of the last mtime check).
     _material_cache: dict[str, tuple[int, MaterialSidecar, int]] = field(default_factory=dict, repr=False)
-    #: ``load`` starts a new round: a refresh checks each sidecar file one time.
+    #: ``load`` starts a new round: each round checks a sidecar file one time.
     _check_round: int = field(default=0, repr=False)
     _path_index: dict[str, Path] | None = field(default=None, repr=False)
     _resolve_cache: dict[str, Path | None] = field(default_factory=dict, repr=False)
@@ -1108,7 +1139,7 @@ class PackageBundle:
         normalized = _normalize_relative_path(relative_path)
         if normalized is None:
             return None
-        # A refresh asks for the sidecar of each object: thousands of calls for about a
+        # The glow and decal controls ask for the sidecar of each object: thousands of calls for about a
         # hundred files. Each file is checked one time in a round (``load``), because a
         # ``stat`` costs about 1 ms on a network or FUSE disk.
         cached = self._material_cache.get(normalized)
