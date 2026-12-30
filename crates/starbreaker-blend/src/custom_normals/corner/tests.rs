@@ -293,6 +293,15 @@ fn flags(rest: &str) -> Vec<bool> {
     rest.trim().bytes().map(|byte| byte == b'1').collect()
 }
 
+/// `f32::sin` and `f32::cos`, which decode a normal, call the C library of the system. The
+/// Blender that wrote the fixture used glibc, so only glibc gives all its bits.
+const REFERENCE_SINE: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
+
+/// The limit for another C library, such as the one of Windows, that rounds some sines and
+/// cosines the other way. With each of the four of a normal one last bit off, in any
+/// direction, no component of the fixture moves more than 2.384e-7 (WOR-4677).
+const SINE_ROUNDING: f32 = 2.4e-7;
+
 /// One call of `normals_split_custom_set`, as the fixture records it.
 #[derive(Default)]
 struct Case {
@@ -317,7 +326,12 @@ impl Case {
         }
         let read = decode_mesh_normals(&mesh.view(edges_after, &self.faces_before), &self.data).unwrap();
         for (corner, (got, want)) in read.iter().zip(&self.read_back).enumerate() {
-            assert_eq!(bits(*got), bits(*want), "{name}: corner normal {corner}: {got:?} vs {want:?}");
+            if REFERENCE_SINE {
+                assert_eq!(bits(*got), bits(*want), "{name}: corner normal {corner}: {got:?} vs {want:?}");
+            } else {
+                let is_near = (0..3).all(|i| (got[i] - want[i]).abs() < SINE_ROUNDING);
+                assert!(is_near, "{name}: corner normal {corner}: {got:?} vs {want:?}");
+            }
         }
     }
 }

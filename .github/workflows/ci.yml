@@ -98,7 +98,7 @@ jobs:
         run: bash scripts/check_ui_hardcoding.sh
 
       - name: Test workspace
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
   addon:
     # The Blender add-on tests: the bpy-stub suite on each platform, and on
