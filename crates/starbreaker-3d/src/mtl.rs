@@ -480,22 +480,6 @@ impl SubMaterial {
         }
     }
 
-    pub fn resolved_layer_color(
-        &self,
-        layer: &MatLayer,
-        palette: Option<&TintPalette>,
-    ) -> [f32; 3] {
-        if let Some(palette) = palette {
-            match layer.palette_tint {
-                1 => return palette.primary,
-                2 => return palette.secondary,
-                3 => return palette.tertiary,
-                _ => {}
-            }
-        }
-        layer.tint_color
-    }
-
     /// The family of the material's shader. The engine looks up a shader by
     /// name without case (a material file may name `HologramCIG` `Hologramcig`).
     pub fn shader_family(&self) -> ShaderFamily {

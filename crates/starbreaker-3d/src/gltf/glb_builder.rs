@@ -2454,6 +2454,7 @@ fn hash_textures_for_reuse(textures: Option<&MaterialTextures>) -> u64 {
                 hash_optional_transform(&mut hasher, transform.as_ref());
             }
 
+            textures.layered_base.hash(&mut hasher);
             textures.bundled_fallbacks.len().hash(&mut hasher);
             for fallbacks in &textures.bundled_fallbacks {
                 fallbacks.hash(&mut hasher);
@@ -2815,6 +2816,12 @@ fn build_material(
 ) -> BuiltMaterial {
     let mtl_sub = materials.and_then(|m| m.materials.get(sub.material_id as usize));
     let texture_set = textures;
+    // The surface layer, when the base colour texture is made from the layers.
+    let layered_base = texture_set
+        .filter(|t| t.layered_base.get(sub.material_id as usize) == Some(&true))
+        .filter(|_| matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_))))
+        .and(mtl_sub)
+        .and_then(|m| m.layers.first());
     let palette_channel_name = |channel: u8| -> Option<&'static str> {
         match channel {
             1 => Some("primary"),
@@ -2869,10 +2876,14 @@ fn build_material(
                 .first()
                 .map(|l| l.tint_color)
                 .filter(|t| *t != [1.0, 1.0, 1.0]);
-            let color = palette_color
-                .or(m.metal_base_color())
-                .or(layer_color)
-                .unwrap_or(m.diffuse);
+            let color = match layered_base {
+                // The texture holds the layers' own colours.
+                Some(layer) => crate::layer_paint::palette_colour(layer, palette),
+                None => palette_color
+                    .or(m.metal_base_color())
+                    .or(layer_color)
+                    .unwrap_or(m.diffuse),
+            };
             (
                 [color[0], color[1], color[2], alpha],
                 gltf_alpha_mode,
@@ -2942,7 +2953,7 @@ fn build_material(
     };
 
     let (roughness, metallic) = mtl_sub
-        .map(|m| (m.roughness(), material_metallic_factor(m)))
+        .map(|m| (m.roughness(), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
     let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
 

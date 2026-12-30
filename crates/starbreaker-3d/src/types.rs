@@ -707,6 +707,9 @@ pub struct MaterialTextures {
     pub roughness_transform: Vec<Option<TextureTransformInfo>>,
     pub emissive_transform: Vec<Option<TextureTransformInfo>>,
     pub occlusion_transform: Vec<Option<TextureTransformInfo>>,
+    /// Per-submaterial: the diffuse texture is made from the material's layers
+    /// and holds their own colours, but not the palette's (`layer_paint`).
+    pub layered_base: Vec<bool>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
     /// Per-submaterial alpha mode that replaces the material's own

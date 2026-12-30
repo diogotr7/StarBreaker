@@ -765,20 +765,23 @@ fn load_layer_details(
     ))
 }
 
+/// Layer sub-materials conventionally place their authored F0 texture in TexSlot6.
+pub(super) fn layer_specular_texture(material: &mtl::SubMaterial) -> Option<&str> {
+    material
+        .texture_slots
+        .iter()
+        .find(|binding| !binding.is_virtual && binding.slot.eq_ignore_ascii_case("TexSlot6"))
+        .map(|binding| binding.path.as_str())
+}
+
 fn load_layer_specular_texture_mean(p4k: &MappedP4k, material: &mtl::SubMaterial) -> Option<f32> {
     if material.shader_family() != mtl::ShaderFamily::Layer {
         return None;
     }
 
-    // Layer sub-materials conventionally place their authored F0 texture in
-    // TexSlot6. Sampling a lower mip is sufficient for classification and much
+    // Sampling a lower mip is sufficient for classification and much
     // cheaper than decoding the full-resolution DDS.
-    let spec_path = material
-        .texture_slots
-        .iter()
-        .find(|binding| !binding.is_virtual && binding.slot.eq_ignore_ascii_case("TexSlot6"))
-        .map(|binding| binding.path.as_str())?;
-
+    let spec_path = layer_specular_texture(material)?;
     let png = load_diffuse_texture(p4k, spec_path, 5)?;
     let image = decode_png(&png)?;
     let pixel_count = (image.width() as u64).saturating_mul(image.height() as u64);

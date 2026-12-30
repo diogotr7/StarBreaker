@@ -8,11 +8,14 @@
 //! `load_normal_texture`, `load_roughness_texture`, `load_package_texture_dds`, `decode_png`.
 
 use starbreaker_dds::{DdsError, DdsFile, DxgiFormat};
+use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
+use crate::layer_paint;
 use crate::mtl;
 use crate::types::{MaterialTextures, TextureTransformInfo};
 
+use super::palette::{layer_specular_texture, srgb_to_linear};
 use super::{TextureContainer, P4kSiblingReader, datacore_path_to_p4k, try_load_mtl};
 
 pub(crate) type PngCache = std::collections::HashMap<String, Option<Vec<u8>>>;
@@ -82,6 +85,7 @@ pub(super) fn empty_material_textures(len: usize) -> MaterialTextures {
         roughness_transform: Vec::with_capacity(len),
         emissive_transform: Vec::with_capacity(len),
         occlusion_transform: Vec::with_capacity(len),
+        layered_base: Vec::with_capacity(len),
         bundled_fallbacks: Vec::with_capacity(len),
         alpha: vec![None; len],
     }
@@ -210,15 +214,19 @@ pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     Some(png_buf)
 }
 
+/// The sRGB byte of a linear colour channel.
+fn srgb_byte(linear: f32) -> u8 {
+    (linear_to_srgb(linear) * 255.0).round() as u8
+}
+
+/// An image of one linear colour.
 pub(super) fn make_solid_image(
     width: u32,
     height: u32,
     color: [f32; 3],
     alpha: u8,
 ) -> image::RgbaImage {
-    let red = (color[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-    let green = (color[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-    let blue = (color[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let [red, green, blue] = color.map(srgb_byte);
     image::RgbaImage::from_pixel(
         width.max(1),
         height.max(1),
@@ -260,12 +268,19 @@ pub(super) fn sample_luma(
     (f32::from(pixel[0]) + f32::from(pixel[1]) + f32::from(pixel[2])) / (255.0 * 3.0)
 }
 
+/// The sRGB image times a linear colour.
 pub(super) fn tint_image(image: &image::RgbaImage, color: [f32; 3]) -> image::RgbaImage {
+    if color == [1.0; 3] {
+        return image.clone();
+    }
+    let table = color.map(|factor| -> [u8; 256] {
+        std::array::from_fn(|byte| srgb_byte(srgb_to_linear(byte as f32 / 255.0) * factor))
+    });
     let mut tinted = image.clone();
     for pixel in tinted.pixels_mut() {
-        pixel[0] = (f32::from(pixel[0]) * color[0].clamp(0.0, 1.0)).round() as u8;
-        pixel[1] = (f32::from(pixel[1]) * color[1].clamp(0.0, 1.0)).round() as u8;
-        pixel[2] = (f32::from(pixel[2]) * color[2].clamp(0.0, 1.0)).round() as u8;
+        for (channel, table) in table.iter().enumerate() {
+            pixel[channel] = table[usize::from(pixel[channel])];
+        }
     }
     tinted
 }
@@ -299,7 +314,9 @@ pub(super) fn load_semantic_texture_png(
     load_texture_png(p4k, &path, mip, png_cache)
 }
 
-pub(super) fn load_layer_diffuse_png(
+/// The texture with the colour of a layer: its diffuse texture, or for a bare
+/// metal its specular colour texture.
+pub(super) fn load_layer_colour_png(
     p4k: &MappedP4k,
     layer: &mtl::MatLayer,
     mip: u32,
@@ -312,21 +329,28 @@ pub(super) fn load_layer_diffuse_png(
     let p4k_path = datacore_path_to_p4k(&layer.path);
     let layer_mtl = try_load_mtl(p4k, &p4k_path)?;
     let layer_material = mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?;
-    let texture_path = layer_material.diffuse_tex.as_ref()?;
+    let texture_path = if layer_paint::shows_specular(layer) {
+        layer_specular_texture(layer_material)?
+    } else {
+        layer_material.diffuse_tex.as_deref()?
+    };
     load_texture_png(p4k, texture_path, mip, png_cache)
+}
+
+/// The layer that covers a part of the first layer on a new ship.
+fn overlay_layer(material: &mtl::SubMaterial) -> Option<&mtl::MatLayer> {
+    material.layers.get(1).filter(|layer| !layer_paint::is_wear_layer(layer))
 }
 
 pub(super) fn build_layer_source_image(
     p4k: &MappedP4k,
-    material: &mtl::SubMaterial,
     layer: &mtl::MatLayer,
-    palette: Option<&mtl::TintPalette>,
     mip: u32,
     png_cache: &mut PngCache,
     canvas_size: Option<(u32, u32)>,
 ) -> Option<image::RgbaImage> {
-    let color = material.resolved_layer_color(layer, palette);
-    if let Some(layer_png) = load_layer_diffuse_png(p4k, layer, mip, png_cache) {
+    let color = layer_paint::own_colour(layer);
+    if let Some(layer_png) = load_layer_colour_png(p4k, layer, mip, png_cache) {
         return decode_png(&layer_png).map(|image| tint_image(&image, color));
     }
 
@@ -334,24 +358,23 @@ pub(super) fn build_layer_source_image(
     Some(make_solid_image(width, height, color, 255))
 }
 
+/// The layers' own colours. The palette colour is not in them: the base colour
+/// factor holds it (`layer_paint::palette_colour`).
 pub(super) fn build_layered_base_color_texture(
     p4k: &MappedP4k,
     material: &mtl::SubMaterial,
-    palette: Option<&mtl::TintPalette>,
     mip: u32,
     png_cache: &mut PngCache,
 ) -> Option<Vec<u8>> {
     let base_layer = material.layers.first()?;
     let base_image =
-        build_layer_source_image(p4k, material, base_layer, palette, mip, png_cache, None)?;
+        build_layer_source_image(p4k, base_layer, mip, png_cache, None)?;
     let mut output = base_image.clone();
 
-    if let Some(overlay_layer) = material.layers.get(1) {
+    if let Some(overlay_layer) = overlay_layer(material) {
         let overlay_image = build_layer_source_image(
             p4k,
-            material,
             overlay_layer,
-            palette,
             mip,
             png_cache,
             Some((output.width(), output.height())),
@@ -831,7 +854,7 @@ pub(crate) fn load_material_textures(
                     | mtl::ShaderFamily::Illum
             );
         let layered_base = if prefer_layered_base {
-            build_layered_base_color_texture(p4k, material, palette, mip, png_cache)
+            build_layered_base_color_texture(p4k, material, mip, png_cache)
         } else {
             None
         };
@@ -1031,6 +1054,7 @@ pub(crate) fn load_material_textures(
                         })
                 }
             }));
+        textures.layered_base.push(used_layered_base);
         textures.bundled_fallbacks.push(fallback_tags);
     }
 
@@ -1747,6 +1771,15 @@ mod tests {
             authored_textures: Vec::new(),
             authored_child_blocks: Vec::new(),
         }
+    }
+
+    /// The colour is linear, the bytes are sRGB: half of the light of white is byte 188.
+    #[test]
+    fn a_layer_tint_multiplies_the_light_of_the_texture() {
+        let half = image::Rgba([188, 188, 188, 255]);
+        let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
+        assert_eq!(*tint_image(&white, [0.5; 3]).get_pixel(0, 0), half);
+        assert_eq!(*make_solid_image(1, 1, [0.5; 3], 255).get_pixel(0, 0), half);
     }
 
     #[test]

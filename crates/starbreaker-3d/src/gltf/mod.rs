@@ -932,6 +932,7 @@ mod tests {
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
             alpha: vec![None],
+            layered_base: vec![false],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -964,6 +965,7 @@ mod tests {
                 tex_coord: 1,
             })],
             alpha: vec![None],
+            layered_base: vec![false],
             bundled_fallbacks: vec![vec![
                 "stencil_fallback".into(),
                 "screen_emissive_placeholder".into(),
@@ -988,6 +990,7 @@ mod tests {
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
             alpha: vec![None],
+            layered_base: vec![false],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -1011,6 +1014,7 @@ mod tests {
             })],
             occlusion_transform: vec![None],
             alpha: vec![None],
+            layered_base: vec![false],
             bundled_fallbacks: vec![vec![
                 "rtt_placeholder".into(),
                 "screen_emissive_placeholder".into(),
@@ -1487,6 +1491,66 @@ mod tests {
             material["extras"]["semantic"]["layer_manifest"][0]["layer_snapshot"]["metallic"],
             serde_json::json!(1.0)
         );
+    }
+
+    fn layer_snapshot(diffuse: f32, specular: f32, metallic: f32) -> Option<crate::mtl::MatLayerSnapshot> {
+        Some(crate::mtl::MatLayerSnapshot {
+            shader: "Layer".into(),
+            diffuse: [diffuse; 3],
+            specular: [specular; 3],
+            shininess: 255.0,
+            wear_specular_color: None,
+            wear_glossiness: None,
+            surface_type: Some("metal_solid".into()),
+            metallic,
+        })
+    }
+
+    /// Base colour factor and metallic factor of a layered material: paint over bare metal.
+    fn painted_layer_factors(palette: Option<crate::mtl::TintPalette>, textured: bool) -> ([f32; 3], f64) {
+        let mut materials = layered_material_file();
+        materials.materials[0].layers[0].tint_color = [0.5, 0.5, 0.5];
+        materials.materials[0].layers[0].snapshot = layer_snapshot(1.0, 0.04, 0.0);
+        materials.materials[0].layers[1].snapshot = layer_snapshot(1.0, 1.0, 1.0);
+        let textures = crate::types::MaterialTextures { layered_base: vec![true], ..shared_textures() };
+        let glb = write_glb(
+            GlbInput {
+                root_mesh: Some(triangle_mesh()),
+                root_materials: Some(materials),
+                root_textures: textured.then_some(textures),
+                root_nmc: None,
+                root_palette: palette,
+                skeleton_bones: Vec::new(),
+                children: Vec::new(),
+                interiors: crate::pipeline::LoadedInteriors::default(),
+                animations: Vec::new(),
+            },
+            &mut GlbLoaders {
+                load_textures: &mut |_, _| None,
+                load_interior_mesh: &mut |_| None,
+            },
+            &if textured { textured_opts() } else { default_opts() },
+        )
+        .expect("write_glb failed");
+        let pbr = &glb_json(&glb)["materials"][0]["pbrMetallicRoughness"];
+        // glTF leaves out a factor that has its default of 1.
+        let factor = std::array::from_fn(|i| pbr["baseColorFactor"][i].as_f64().unwrap_or(1.0) as f32);
+        (factor, pbr["metallicFactor"].as_f64().unwrap_or(1.0))
+    }
+
+    /// The texture of a layered material holds the tint of its layers, so the
+    /// factor holds the palette colour only; the wear layer gives no metal.
+    #[test]
+    fn a_layered_texture_takes_each_tint_once_and_no_metal_from_wear() {
+        assert_eq!(painted_layer_factors(Some(named_palette()), true), ([0.1, 0.2, 0.3], 0.0));
+        assert_eq!(painted_layer_factors(None, true), ([1.0, 1.0, 1.0], 0.0));
+    }
+
+    /// Without a texture the factor is the only place for the colour.
+    #[test]
+    fn a_layered_material_without_a_texture_keeps_its_colour() {
+        assert_eq!(painted_layer_factors(Some(named_palette()), false).0, [0.1, 0.2, 0.3]);
+        assert_eq!(painted_layer_factors(None, false).0, [0.5, 0.5, 0.5]);
     }
 
     #[test]
