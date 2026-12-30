@@ -1093,6 +1093,12 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     `HardSurface`, the environment probe of the planet (`envMapCUBE`, read
     only by `%INTERIOR_MAPPING`) is black: an export has no planet, so the
     room behind the window has its own lights only (WOR-2577).
+    The lights of a room can depend on the hour (`%INTERIOR_USE_TIME_OF_DAY`),
+    which the shader computes from `g_PlanetTransform` and `g_SunLightDir`.
+    These are `view_constants` that give midnight on the equator: that agrees
+    with the black probe, and at noon the shader turns every room off. A
+    material with `TODUseDebugTime` uses its own hour, `TODDebugTime`
+    (WOR-4623).
 - **Texture matrix (WOR-987).** The binding table's `texture_matrices`
   maps each material uniform prefix to its texture slot. Parsing expands
   the mapping into 16 ordinary `material_attributes` rules. The engine's

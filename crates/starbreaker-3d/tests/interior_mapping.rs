@@ -9,6 +9,7 @@
 
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
+use starbreaker_shadergraph::parse_graph;
 
 fn open() -> Option<MappedP4k> {
     let path = std::env::var_os("STARBREAKER_TEST_P4K")
@@ -52,6 +53,14 @@ fn an_interior_window_with_a_room_picture_reads_the_faces_of_its_cube_map() {
         for room in rooms {
             assert!(room.ends_with(".exr"), "{file}: {room}");
             assert!(files.iter().any(|(path, bytes)| path == room && !bytes.is_empty()), "{file}: no file {room}");
+        }
+        // Blender can draw the graph: no value of the engine (the planet and the
+        // sun, which give the time of day) is left without a source.
+        let graphs: Vec<_> = files.iter().filter(|(path, _)| path.contains("ShaderGraphs/")).collect();
+        assert!(!graphs.is_empty(), "{file}: no graph file");
+        for (path, bytes) in graphs {
+            let Ok(parsed) = parse_graph(std::str::from_utf8(bytes).unwrap()) else { panic!("{file}: {path} is not a valid graph") };
+            assert_eq!(starbreaker_nodes::refusal(&parsed), None, "{file}: {path}");
         }
     }
 }
