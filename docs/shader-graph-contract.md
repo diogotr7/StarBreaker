@@ -1077,7 +1077,14 @@ has no other writer. `source.translator_version` is `tidy-31` (WOR-4306: a loop 
   - a material parameter that only bends the mesh in the vertex stage
     (`still_uniforms`, by prefix; Illum and Vegetation `Wind_`): the vertex stage has it at
     rest, as the export writes the mesh unbent. The pixel stage still reads
-    the material's value;
+    the material's value. Also the water parameters of `%OCEAN_SWAY` (Illum)
+    and `%FLOAT_OCEAN_SURFACE` (Illum, Vegetation);
+  - a texture that only moves the mesh in the vertex stage
+    (`still_textures`; Illum and Vegetation `WaterBuffer` and
+    `WaterBufferLUT`, the water surface of the planet, and the same two of the
+    frame before, `...Prev`): it reads 0 there, as
+    the export writes the mesh at rest. The engine's own displacement is 0
+    for a point with no water region;
   - a texture of the view that is one colour in each graph
     (`view_textures`). For `GlassPBR`, the fog volume of the scene
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is

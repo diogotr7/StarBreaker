@@ -1774,6 +1774,17 @@ fn a_still_uniform_keeps_the_probe_value_in_the_vertex_stage_only() {
     }
 }
 
+/// The note of a texture that only moves the mesh says that its value is
+/// assumed (WOR-4424).
+#[test]
+fn a_still_texture_has_a_note_that_starts_with_assumed() {
+    let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    json["still_textures"] = serde_json::json!({"Water": "assumed: the mesh is at rest"});
+    assert!(Table::parse(&json.to_string()).unwrap().still_textures.contains_key("Water"));
+    json["still_textures"] = serde_json::json!({"Water": "the mesh is at rest"});
+    assert!(Table::parse(&json.to_string()).is_err());
+}
+
 #[test]
 fn texture_matrix_rules_bind_every_cell_and_require_a_value() {
     let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();

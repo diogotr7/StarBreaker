@@ -699,7 +699,7 @@ impl Shared {
         // symbol of the affine UV proof (WOR-1111).
         let moving = |leaf: &str| binding.moving(leaf).is_some();
         let (entry, domain) = (pixel.vertex_entry.as_deref(), t.domain_entry.as_deref());
-        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &pixel.compiled, &uniform, &moving);
+        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &t.still_textures, &pixel.compiled, &uniform, &moving);
         let (inputs, sources) = match again {
             Ok(inputs) => {
                 let sources = t.pixel_sources(&inputs);

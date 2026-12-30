@@ -20,7 +20,16 @@
     "CB_PER_VIEW_COMMON."
   ],
   "still_uniforms": {
-    "PER_MATERIAL.Wind_": "assumed: the export writes the mesh unbent, with no wind. The vertex stage (WIND_BENDING_VEGETATION) moves a vertex with these parameters, so with the material's values the position of the pixel input is not that of the exported mesh (WOR-4054)."
+    "PER_MATERIAL.Wind_": "assumed: the export writes the mesh unbent, with no wind. The vertex stage (WIND_BENDING_VEGETATION) moves a vertex with these parameters, so with the material's values the position of the pixel input is not that of the exported mesh (WOR-4054).",
+    "PER_MATERIAL.FloatOnSurfaceModifier": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) scales the displacement of the water with it, so with the material's value the position of the pixel input is not that of the exported mesh (WOR-4424).",
+    "PER_MATERIAL.zBuoyancyOffset": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) moves a vertex up or down by it, also with no water, so with the material's value the position of the pixel input is not that of the exported mesh (WOR-4424).",
+    "PER_MATERIAL.UseWholeMesh": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) takes the displacement of the whole mesh at its origin with it, so with the material's value the position of the pixel input is not that of the exported mesh (WOR-4424)."
+  },
+  "still_textures": {
+    "WaterBuffer": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) only moves a vertex by the displacement that it reads here, and GetWaterBufferDisplacementFromZonePos of the include WaterBuffer gives 0 for a point with no water region (WOR-4424).",
+    "WaterBufferLUT": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) only moves a vertex by the displacement that it reads here, and GetWaterBufferDisplacementFromZonePos of the include WaterBuffer gives 0 for a point with no water region (WOR-4424).",
+    "WaterBufferPrev": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) only moves a vertex by the displacement that it reads here (the position in the frame before, for the motion vectors), and GetWaterBufferDisplacementFromZonePos of the include WaterBuffer gives 0 for a point with no water region (WOR-4424).",
+    "WaterBufferLUTPrev": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) only moves a vertex by the displacement that it reads here (the position in the frame before, for the motion vectors), and GetWaterBufferDisplacementFromZonePos of the include WaterBuffer gives 0 for a point with no water region (WOR-4424)."
   },
   "instance_words": {
     "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.instanceFlags": {

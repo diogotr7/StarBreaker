@@ -181,6 +181,7 @@ impl ShaderGraphs {
                     vertex_entry.as_deref(),
                     t.domain_entry.as_deref(),
                     &t.vertex_instance,
+                    &t.still_textures,
                     &compiled,
                 )
                 // A storage buffer that the engine fills at run time

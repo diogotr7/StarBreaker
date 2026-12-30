@@ -787,6 +787,12 @@ pub struct Table {
     /// starts with "assumed".
     #[serde(default)]
     pub still_uniforms: BTreeMap<String, String>,
+    /// Name of a texture that only moves the mesh in the vertex stage (the
+    /// water surface), to why it reads 0 there: the export writes the mesh at
+    /// rest ([`crate::vertex::Probed::at_rest`]). The note starts with
+    /// "assumed".
+    #[serde(default)]
+    pub still_textures: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
@@ -1031,6 +1037,11 @@ impl Table {
         for (prefix, note) in &table.still_uniforms {
             if !note.starts_with("assumed") || !prefix.starts_with(table.material_block.as_str()) || *prefix == table.material_block {
                 return Err(format!("{prefix}: a still uniform is a named part of the material block with a note that starts with \"assumed\""));
+            }
+        }
+        for (texture, note) in &table.still_textures {
+            if !note.starts_with("assumed") {
+                return Err(format!("{texture}: the note of a still texture starts with \"assumed\""));
             }
         }
         for (member, name) in &table.vertex_instance {

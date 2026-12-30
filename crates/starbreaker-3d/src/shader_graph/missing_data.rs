@@ -242,7 +242,8 @@ impl MissingCause {
         }
         // The vertex stage derives the value from mesh and view inputs for
         // each vertex. Not wind: the table keeps its parameters at rest
-        // (`still_uniforms`, WOR-4054). Not a function of the view angle
+        // (`still_uniforms`, WOR-4054). Not the water: its surface reads 0
+        // (`still_textures`, WOR-4424). Not a function of the view angle
         // alone, as the alpha cut-off with `OpacityViewFalloff`: the graph
         // computes it (`Component::Facing`, WOR-4065).
         if reason.starts_with("the vertex stage binds the pixel input ") && reason.ends_with("which has no binding") {
