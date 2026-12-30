@@ -5781,6 +5781,8 @@ pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
 mod part_tree;
+mod planet_scene;
+pub(crate) use planet_scene::{Place, PlanetScene, METERS_PER_UNIT};
 mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;

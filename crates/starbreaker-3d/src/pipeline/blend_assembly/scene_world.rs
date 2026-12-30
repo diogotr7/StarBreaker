@@ -47,7 +47,7 @@ impl SceneWorld {
             Ok(None) => Self::None,
             Ok(Some((environment, strength))) => {
                 log::info!("[blend] scene.blend has the skybox {environment}");
-                Self::Skybox(Skybox::new(ptrs, package, environment, strength))
+                Self::Skybox(Skybox::new(ptrs, package.name, environment, strength))
             }
             Err(reason) => {
                 log::warn!("[blend] the skybox world cannot be made: {reason}");
@@ -84,12 +84,13 @@ fn skybox(package: &Package) -> Result<Option<(String, f64)>, String> {
 }
 
 impl Skybox {
-    fn new(ptrs: &mut PtrAlloc, package: &Package, environment: String, strength: f64) -> Self {
+    /// `package`: the folder of the package below `Packages/`. `environment`: the image, relative to the export root.
+    pub(super) fn new(ptrs: &mut PtrAlloc, package: &str, environment: String, strength: f64) -> Self {
         let image_ptr = ptrs.alloc();
         let source = vec![(PROP_SOURCE.to_string(), IdPropValue::String(environment.clone()))];
         Self {
-            name: format!("{} Skybox", package.folder_name()),
-            image_path: scene_library_blend_path(package.name, &environment),
+            name: format!("{} Skybox", package.rsplit('/').next().unwrap_or(package)),
+            image_path: scene_library_blend_path(package, &environment),
             environment,
             image_ptr,
             tile_ptr: ptrs.alloc(),

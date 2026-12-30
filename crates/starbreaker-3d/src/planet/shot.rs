@@ -1,0 +1,88 @@
+//! The view of a body that its package opens with: [`Shot::of`]. All lengths are in metres, from
+//! the centre of the body, in the axes of the star system.
+//!
+//! The numbers of the shot are chosen, not game data: a camera with the lens of a new Blender
+//! camera, far enough for the whole disc, beside the direction of the sun so that day and night
+//! both show.
+
+use glam::{DMat3, DVec3};
+
+/// The focal length and the sensor width in millimetres, and the picture in pixels.
+pub(crate) const LENS_MM: f64 = 50.0;
+pub(crate) const SENSOR_WIDTH_MM: f64 = 36.0;
+pub(crate) const PICTURE: [u32; 2] = [1920, 1080];
+/// The part of the picture's height that the disc fills.
+const DISC_HEIGHT: f64 = 0.8;
+/// How far the camera stands east of the sun, in degrees around the north axis.
+const EAST_OF_SUN: f64 = 45.0;
+/// The nearest thing that the camera shows, as a part of its height above the ground. The camera
+/// can go down to that height and still see the body.
+const CLIP_START_PART: f64 = 0.01;
+/// The farthest thing, as a multiple of the distance to the far side of the body.
+const CLIP_END_TIMES: f64 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Shot {
+    pub position: DVec3,
+    pub clip_start: f64,
+    pub clip_end: f64,
+}
+
+impl Shot {
+    /// The camera for a body of `radius` whose sun is in the direction `sun`.
+    pub(crate) fn of(radius: f64, sun: DVec3) -> Self {
+        // The disc of a sphere touches the rays with sin(angle) = radius / distance.
+        let picture_height = SENSOR_WIDTH_MM * f64::from(PICTURE[1]) / f64::from(PICTURE[0]);
+        let disc_angle = (DISC_HEIGHT * picture_height / 2.0 / LENS_MM).atan();
+        let distance = radius / disc_angle.sin();
+        Self {
+            position: DMat3::from_rotation_z(EAST_OF_SUN.to_radians()) * sun * distance,
+            clip_start: (distance - radius) * CLIP_START_PART,
+            clip_end: (distance + radius) * CLIP_END_TIMES,
+        }
+    }
+}
+
+/// The XYZ Euler angles, in radians, that turn the +Z axis of an object to `direction` and keep its
+/// X axis level. A camera there looks at the origin, and a sun lamp shines from there.
+pub(crate) fn facing(direction: DVec3) -> [f64; 3] {
+    let level = direction.truncate().length();
+    [level.atan2(direction.z), 0.0, direction.y.atan2(direction.x) + std::f64::consts::FRAC_PI_2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rotation of an object in Blender with these XYZ Euler angles.
+    fn turned([x, y, z]: [f64; 3], axis: DVec3) -> DVec3 {
+        DMat3::from_rotation_z(z) * DMat3::from_rotation_y(y) * DMat3::from_rotation_x(x) * axis
+    }
+
+    #[test]
+    fn a_lamp_and_a_camera_face_their_direction() {
+        for direction in [DVec3::X, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z, DVec3::new(0.6, -0.48, 0.64)] {
+            let angles = facing(direction);
+            assert!((turned(angles, DVec3::Z) - direction).length() < 1e-12, "{direction}");
+            assert!(turned(angles, DVec3::X).z.abs() < 1e-12, "the camera is level");
+            assert!(turned(angles, DVec3::Y).z > -1e-12, "north is up");
+        }
+    }
+
+    #[test]
+    fn the_whole_disc_is_in_the_picture_and_in_the_clip_range() {
+        for radius in [295_000.0, 1_000_000.0] {
+            let sun = DVec3::new(0.8, 0.0, 0.6);
+            let shot = Shot::of(radius, sun);
+            let distance = shot.position.length();
+            // The picture is 20.25 mm high behind a 50 mm lens; the disc fills 80 % of it.
+            let half_disc = (radius / distance).asin().tan() * 50.0;
+            assert!((half_disc - 0.8 * 20.25 / 2.0).abs() < 1e-9, "{half_disc}");
+            assert!(shot.clip_start < distance - radius && shot.clip_end > distance + radius);
+            // As far north as the sun, 45 degrees further around.
+            let level = |v: DVec3| v.truncate().normalize();
+            assert!((level(shot.position).dot(level(sun)) - 45f64.to_radians().cos()).abs() < 1e-12);
+            assert!((shot.position.z / distance - 0.6).abs() < 1e-12);
+        }
+    }
+}
