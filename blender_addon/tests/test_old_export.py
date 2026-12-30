@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
+import types
 import unittest
+from pathlib import Path
 
 import test_package_ops as base
 
@@ -65,6 +68,23 @@ class OldExportTests(unittest.TestCase):
             self.handoff.set_steps_finished(root, {"fog_volumes"}, False)
             self.handoff.set_steps_finished(root, {"fog_volumes"}, True)
             self.handoff.set_package_mode(root, "GAME_MATCH")
+
+    def test_the_timer_of_the_message_ends_with_and_without_a_message(self) -> None:
+        # WOR-4563: Blender prints an error for a timer that returns something else than None or a number.
+        path = Path(__file__).resolve().parents[1] / "starbreaker_addon/old_export_ui.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree.body = [node for node in tree.body if getattr(node, "name", "") == "_announce_later"]
+        for lines in ([], [OLD]):
+            with self.subTest(lines=lines):
+                timers, said = [], []
+                app = types.SimpleNamespace(background=False, timers=types.SimpleNamespace(
+                    register=lambda callback, **_when: timers.append(callback)))
+                space = {"bpy": types.SimpleNamespace(app=app), "forget": lambda: None,
+                         "announce": lambda roots: said.append(roots) or lines}
+                exec(compile(tree, str(path), "exec"), space)  # noqa: S102
+                space["_announce_later"](lambda: ["ship"])
+                self.assertEqual([timer() for timer in timers], [None])
+                self.assertEqual(said, [["ship"]])
 
     def test_the_version_stays_when_the_add_on_writes_its_marks(self) -> None:
         root = self.root(self.ready(without=("world",)))

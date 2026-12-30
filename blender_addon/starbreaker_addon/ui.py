@@ -48,6 +48,7 @@ from .runtime import (
     PROP_PACKAGE_ROOT,
     PROP_PALETTE_ID,
     PROP_SHADER_FAMILY,
+    PROP_SHARED_GLOW_CONTROL_JSON,
     PROP_SURFACE_SHADER_MODE,
     PROP_TEMPLATE_KEY,
     SCENE_ENGINE_GLOW_PROP,
@@ -85,6 +86,7 @@ from .runtime import (
     resolve_package_scene_path,
     anchor_package_roots_for_save,
     record_export_roots_of_import,
+    refresh_shared_glow_targets,
     update_animation_instance_start_frame,
 )
 
@@ -1522,12 +1524,15 @@ class STARBREAKER_PT_tools(Panel):
 
 
 def _complete_packages(context: bpy.types.Context, package_roots: list[bpy.types.Object], **options: bool) -> None:
-    """``complete_package`` for each root. One that fails does not stop the others: the user gets its name."""
+    """``complete_package`` for each root, and the list of the shared glow that the exporter did not write.
+    One that fails does not stop the others: the user gets its name."""
     failed: dict[str, Exception] = {}
     for package_root in package_roots:
         name = package_root.name
         try:
             complete_package(context, package_root, **options)
+            if PROP_SHARED_GLOW_CONTROL_JSON not in package_root:
+                refresh_shared_glow_targets(package_root)
         except Exception as exc:
             traceback.print_exc()
             failed[name] = exc

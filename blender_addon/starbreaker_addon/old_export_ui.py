@@ -62,10 +62,14 @@ def announce(package_roots) -> list[str]:
 def _announce_later(find_roots) -> None:
     """A pop-up needs the end of the operator that loads. Timers do not run in background mode."""
     forget()
-    if bpy.app.background:
+
+    def say() -> None:  # a timer must return None or a number
         announce(find_roots())
+
+    if bpy.app.background:
+        say()
     else:
-        bpy.app.timers.register(lambda: announce(find_roots()) and None, first_interval=0.1)
+        bpy.app.timers.register(say, first_interval=0.1)
 
 
 def announce_loaded() -> None:

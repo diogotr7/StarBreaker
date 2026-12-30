@@ -47,6 +47,9 @@ A material reads these at render time, so a change shows at once and changes no 
   (`starbreaker_engine_glow_on`, WOR-1967). A package starts idle, targets keep their own glow, and turning it off writes each
   target's `static_glow` into its glow copy. The shared glow control writes `Glow + strength` into a hand-made material and
   `400 * (Glow + strength)^2` (linear glow) into a translated one.
+- The panel asks for these controls while it draws, and Blender refuses each write there: one write empties the whole panel
+  (WOR-4563). So `shared_glow_control_enabled` and the other questions write nothing. A load, an append and a paint change
+  call `refresh_shared_glow_targets`. `blender -b` does not draw: test this with a window (`tests/panel_draw_screens.py`).
 - A slider changes a copy of the finished material (`material_handoff.copy_for_addon`, with no mark of the exporter). A copy is
   used again only for the material with the same identity. No copy is made while its slider is at 0 or the engines are
   idle (WOR-3847). Each material has its own shared glow copy, also two paints of one glow decal.

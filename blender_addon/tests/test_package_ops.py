@@ -675,13 +675,21 @@ class PackageOpsTests(unittest.TestCase):
         package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
 
         original_load = self.package_ops._load_package_from_root
+        original_resolve = self.package_ops.resolve_package_scene_path
         try:
             self.package_ops._load_package_from_root = lambda _root: package
-            enabled = self.package_ops.shared_glow_control_enabled(package_root)
+            # Blender lets the draw of a panel write nothing (WOR-4563).
+            self.assertTrue(self.package_ops.shared_glow_control_enabled(package_root))
+            self.assertEqual(self.package_ops.shared_glow_strength(package_root), 0.0)
+            self.assertEqual(package_root, {"starbreaker_package_root": True})
+            self.package_ops.refresh_shared_glow_targets(package_root)
+            self.assertEqual(package_root, {"starbreaker_package_root": True})  # no files, so the root stays as it is
+            self.package_ops.resolve_package_scene_path = lambda _root: Path(__file__)
+            self.package_ops.refresh_shared_glow_targets(package_root)
         finally:
+            self.package_ops.resolve_package_scene_path = original_resolve
             self.package_ops._load_package_from_root = original_load
 
-        self.assertTrue(enabled)
         payload = json.loads(package_root["starbreaker_shared_glow_control"])
         self.assertEqual(payload["default_strength"], 0.0)
         self.assertEqual(payload["targets"], [
@@ -698,6 +706,26 @@ class PackageOpsTests(unittest.TestCase):
                 "submaterial_name": "Decal_Glow_Linked",
             }
         ])
+
+    def test_the_questions_of_the_panel_write_nothing(self) -> None:
+        raw = {"default_strength": 5.0, "targets": [
+            {"mesh_asset": "engine.blend", "material_sidecar": "Data/a.materials.json", "source_material_index": 4}]}
+        control = types.SimpleNamespace(raw=raw, default_strength=5.0)
+        package = types.SimpleNamespace(scene=types.SimpleNamespace(engine_glow_control=control))
+
+        def missing(_root):
+            raise RuntimeError("the export is gone")
+
+        original_load = self.package_ops._load_package_from_root
+        self.addCleanup(setattr, self.package_ops, "_load_package_from_root", original_load)
+        for name, load, expected in (("export", lambda _root: package, (True, 5.0)), ("no export", missing, (False, 3.0))):
+            with self.subTest(name):
+                self.package_ops._load_package_from_root = load
+                root = FakeObject("Root", starbreaker_package_root=True)
+                engine = self.package_ops.engine_glow_control_enabled(root), self.package_ops.engine_glow_strength(root)
+                self.assertEqual(engine, expected)
+                self.assertFalse(self.package_ops.shared_glow_control_enabled(root))
+                self.assertEqual(root, {"starbreaker_package_root": True})
 
     def test_apply_shared_glow_to_package_root_updates_only_shared_glow_decals(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)

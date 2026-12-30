@@ -120,10 +120,12 @@ class GlowTests(Case):
         self.assertEqual((copies(), shown(self.mesh)), ([], [(OWN, 0.0)] * 2))
 
     def test_the_slider_works_after_a_paint_change(self) -> None:
-        self.assertTrue(package_ops.shared_glow_control_enabled(self.root))  # the panel makes the list
+        self.assertTrue(package_ops.shared_glow_control_enabled(self.root))
+        self.assertNotIn(TARGETS, self.root)  # the panel asks while it draws: Blender lets it write nothing
         for paint in ("variant", "authored"):
             with self.subTest(paint=paint):
                 self.swap(paint)
+                self.assertIn(TARGETS, self.root)
                 self.slide(GLOW, 3.0)
                 self.assertEqual(shown(self.mesh), [(lit(3.0), 0.0)] * 2)
                 self.slide(GLOW, 0.0)

@@ -126,7 +126,6 @@ class GlowCopy:
             if value is not None:
                 root[name] = value
         package_settings.sync_glow(root)
-        package_ops.forget_shared_glow_targets(root)
 
     def leave(self) -> str:
         obj, index, copy = self.place

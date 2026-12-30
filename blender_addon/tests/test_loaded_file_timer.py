@@ -23,6 +23,8 @@ def _load_ui_function(name: str, *others: str):
         "PROP_PACKAGE_NAME": "starbreaker_package_name",
         "PROP_PACKAGE_ROOT": "starbreaker_package_root",
         "PROP_PALETTE_ID": "starbreaker_palette_id",
+        "PROP_SHARED_GLOW_CONTROL_JSON": "starbreaker_shared_glow_control",
+        "refresh_shared_glow_targets": lambda _root: None,
         "SCENE_ENGINE_GLOW_PROP": "starbreaker_engine_glow_strength",
         "SCENE_ENGINE_GLOW_ON_PROP": "starbreaker_engine_glow_on",
         "SCENE_SHARED_GLOW_PROP": "starbreaker_shared_glow_strength",
@@ -125,6 +127,15 @@ class LoadedFileTimerTests(unittest.TestCase):
         self.assertEqual(len(shown[0]), 1)
         self.assertIn("Bad", shown[0][0])
         self.assertIn("no such mesh", shown[0][0])
+
+    def test_a_package_with_no_list_of_the_shared_glow_gets_one(self) -> None:
+        # WOR-4563: the exporter writes none for a ship with a paint table, and the draw of the panel cannot.
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")
+        calls: list[str] = []
+        namespace["complete_package"] = lambda _context, _root: None
+        namespace["refresh_shared_glow_targets"] = lambda root: calls.append(root.name)
+        complete_packages(None, [_MockObject("Ship"), _MockObject("Room", starbreaker_shared_glow_control="{}")])
+        self.assertEqual(calls, ["Ship"])
 
     def test_no_message_when_each_package_is_complete(self) -> None:
         complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")

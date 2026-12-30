@@ -759,7 +759,7 @@ The passes:
 - **Shared glow** (`shared_glow`, WOR-3998, WOR-4023): always marked. The slider is at 0, so no material has a glow
   copy. A package with no table of paints has the list of the targets and the slider on the root
   (`starbreaker_shared_glow_control`, `starbreaker_shared_glow_strength`), when it has a target. With a table the
-  list follows the paint: the add-on makes it when the panel asks.
+  list follows the paint: the add-on makes it after a load, an append and a paint change.
 - **Radar holograms:** `holo_<helper_name>` under the empty of the helper, for each `Sphere3D` binding, with the
   material of `holo_volume.card_material_sidecar`. A card that needs something that the exporter cannot write (no
   sidecar, a graph that it refuses, no canvas image) is not in the file, and then there is no `holo_volumes` mark.

@@ -57,6 +57,7 @@ from .constants import (
 from .package_ops import (
     anchor_package_roots_for_save,
     record_export_roots_of_import,
+    refresh_shared_glow_targets,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
     apply_engine_glow_to_package_root,

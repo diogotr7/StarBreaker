@@ -1,0 +1,89 @@
+"""The StarBreaker panel of a ship draws after a load and after each paint change, in a real window (WOR-4563).
+
+``blender --factory-startup --enable-event-simulate --python panel_draw_screens.py -- <scene.blend> <out folder>``
+
+``blender -b`` draws nothing and lets a panel write to the file, so no headless probe finds a write in a draw.
+Needs a display (a private Xvfb, see ``docs/agents/testing-and-probes.md``) and ``BLENDER_USER_CONFIG``. Prints one
+``DRAW`` line for each state and ends with ``PASS`` or ``FAIL``; the last picture goes to the folder. An error that Blender
+prints for a timer is in the output of Blender: look for ``Error:`` there too.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import bpy
+
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS), str(TESTS.parent)]
+import blender_user_config  # noqa: E402
+
+blender_user_config.require_own()
+import starbreaker_addon  # noqa: E402
+from starbreaker_addon import ui  # noqa: E402
+from starbreaker_addon.runtime import paint_table  # noqa: E402
+
+BLEND, OUT = (Path(value).resolve() for value in sys.argv[sys.argv.index("--") + 1:])
+LIST = "starbreaker_shared_glow_control"
+draws: list[str] = []
+failed: list[str] = []
+real_draw = ui.STARBREAKER_PT_tools.draw
+
+
+def draw(self, context) -> None:
+    try:
+        real_draw(self, context)
+        draws.append("" if ui._package_root_from_context(context) else "no package is selected")
+    except Exception as error:
+        draws.append(f"{type(error).__name__}: {error}")
+        raise
+
+
+ui.STARBREAKER_PT_tools.draw = draw
+
+
+def check(state: str) -> None:
+    """Draw the window. The panel must draw to its end, with no error."""
+    del draws[:]
+    window = bpy.context.window_manager.windows[0]
+    with bpy.context.temp_override(window=window):
+        bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+    errors = sorted({text for text in draws if text})
+    print("DRAW", state, len(draws), errors, flush=True)
+    if errors or not draws:
+        failed.append(state)
+
+
+def steps():
+    root = ui._loaded_package_roots(bpy.data.objects)[0]
+    yield "load"
+    for paint in paint_table.paint_list(root):
+        print("PAINT", bpy.ops.starbreaker.apply_paint(paint_id=paint.id), flush=True)
+        yield paint.id
+    del root[LIST]  # a file that was saved after the fault has none
+    yield "no list"
+
+
+def run() -> float | None:
+    try:
+        state = next(running)
+    except StopIteration:
+        with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+            bpy.ops.screen.screenshot(filepath=str(OUT / "panel.png"))
+        print("FAIL" if failed else "PASS", failed, flush=True)
+        sys.stdout.flush()
+        os._exit(bool(failed))
+    check(state)
+    return 0.3
+
+
+OUT.mkdir(parents=True, exist_ok=True)
+starbreaker_addon.register()
+bpy.ops.wm.open_mainfile(filepath=str(BLEND))
+window = bpy.context.window_manager.windows[0]
+for value in ("PRESS", "RELEASE"):
+    window.event_simulate("ESC", value)  # the splash
+running = steps()
+bpy.app.timers.register(run, first_interval=4.0, persistent=True)  # after the timers of the load

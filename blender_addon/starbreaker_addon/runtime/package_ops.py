@@ -446,18 +446,27 @@ def _shared_glow_target_submaterial(submaterial: Any) -> bool:
     return "/glows/" in texslot1.replace("\\", "/").casefold()
 
 
+def _stored_control(package_root: bpy.types.Object, prop_name: str) -> dict[str, Any] | None:
+    payload = _string_prop(package_root, prop_name)
+    if payload is None:
+        return None
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _shared_glow_control_payload(package_root: bpy.types.Object) -> dict[str, Any] | None:
-    payload = _string_prop(package_root, PROP_SHARED_GLOW_CONTROL_JSON)
-    if payload is not None:
-        try:
-            data = json.loads(payload)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            data = None
-        if isinstance(data, dict):
-            return data
+    """The list on the root, or a new one. It writes nothing: the panel asks while it draws, and then Blender
+    refuses each write (WOR-4563)."""
+    return _stored_control(package_root, PROP_SHARED_GLOW_CONTROL_JSON) or _find_shared_glow_control(package_root)
+
+
+def _find_shared_glow_control(package_root: bpy.types.Object) -> dict[str, Any] | None:
     try:
         package = _load_package_from_root(package_root)
-    except (FileNotFoundError, json.JSONDecodeError, OSError, TypeError, ValueError):
+    except (OSError, RuntimeError, TypeError, ValueError):
         return None
 
     targets: list[dict[str, Any]] = []
@@ -499,7 +508,7 @@ def _shared_glow_control_payload(package_root: bpy.types.Object) -> dict[str, An
         return None
     # The order of the exporter (``shared_glow_root.rs``).
     targets.sort(key=lambda target: (_normalize_material_sidecar_path(target["material_sidecar"]), target["source_material_index"]))
-    data = {
+    return {
         "label": "Shared Glow",
         "units": "emission_strength_delta",
         "min_strength": 0.0,
@@ -507,21 +516,24 @@ def _shared_glow_control_payload(package_root: bpy.types.Object) -> dict[str, An
         "default_strength": 0.0,
         "targets": targets,
     }
-    package_root[PROP_SHARED_GLOW_CONTROL_JSON] = json.dumps(data, separators=(",", ":"), sort_keys=True)
-    if not isinstance(package_root.get(PROP_SHARED_GLOW_STRENGTH), (int, float)):
-        package_root[PROP_SHARED_GLOW_STRENGTH] = 0.0
-    return data
 
 
-def forget_shared_glow_targets(package_root: bpy.types.Object) -> None:
-    """After a paint change: the next question for the targets looks at the parts of the new paint. The old
-    list stays when the files of the package are gone."""
+def refresh_shared_glow_targets(package_root: bpy.types.Object) -> None:
+    """Write the list for the parts that the package shows now, so that a draw of the panel does not have to look
+    for them: after a load, an append and a paint change. The old list stays when the files of the package are gone."""
     try:
         found = resolve_package_scene_path(package_root).is_file()
     except RuntimeError:
         found = False
-    if found:
+    if not found:
+        return
+    data = _find_shared_glow_control(package_root)
+    if data is None:
         package_root.pop(PROP_SHARED_GLOW_CONTROL_JSON, None)
+        return
+    package_root[PROP_SHARED_GLOW_CONTROL_JSON] = json.dumps(data, separators=(",", ":"), sort_keys=True)
+    if not isinstance(package_root.get(PROP_SHARED_GLOW_STRENGTH), (int, float)):
+        package_root[PROP_SHARED_GLOW_STRENGTH] = 0.0
 
 
 def _shared_glow_targets(package_root: bpy.types.Object) -> dict[str, set[int]]:
@@ -546,27 +558,22 @@ def _shared_glow_targets(package_root: bpy.types.Object) -> dict[str, set[int]]:
     return by_sidecar
 
 
+def _engine_glow_control(package_root: bpy.types.Object) -> dict[str, Any] | None:
+    """The control on the root, or the one of ``scene.json``. It writes nothing, as ``_shared_glow_control_payload``."""
+    stored = _stored_control(package_root, PROP_ENGINE_GLOW_CONTROL_JSON)
+    if stored is not None:
+        return stored
+    try:
+        control = _load_package_from_root(package_root).scene.engine_glow_control
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
+    return control.raw if control is not None else None
+
+
 def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str], dict[int, float | None]]:
     """(mesh asset, sidecar) -> {source material index: static_glow or None}."""
-    payload = _string_prop(package_root, PROP_ENGINE_GLOW_CONTROL_JSON)
-    if payload is None:
-        try:
-            package = _load_package_from_root(package_root)
-        except (FileNotFoundError, json.JSONDecodeError, OSError, TypeError, ValueError):
-            package = None
-        control = getattr(getattr(package, "scene", None), "engine_glow_control", None)
-        if control is not None:
-            payload = json.dumps(control.raw, separators=(",", ":"), sort_keys=True)
-            package_root[PROP_ENGINE_GLOW_CONTROL_JSON] = payload
-            if not isinstance(package_root.get(PROP_ENGINE_GLOW_STRENGTH), (int, float)):
-                package_root[PROP_ENGINE_GLOW_STRENGTH] = float(control.default_strength)
-    if payload is None:
-        return {}
-    try:
-        data = json.loads(payload)
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return {}
-    if not isinstance(data, dict):
+    data = _engine_glow_control(package_root)
+    if data is None:
         return {}
     targets = data.get("targets")
     if not isinstance(targets, list):
@@ -617,17 +624,8 @@ def engine_glow_strength(package_root: bpy.types.Object) -> float:
     value = package_root.get(PROP_ENGINE_GLOW_STRENGTH)
     if isinstance(value, (int, float)):
         return float(value)
-    payload = _string_prop(package_root, PROP_ENGINE_GLOW_CONTROL_JSON)
-    if payload is None:
-        _engine_glow_targets(package_root)
-        payload = _string_prop(package_root, PROP_ENGINE_GLOW_CONTROL_JSON)
-    if payload is None:
-        return 3.0
-    try:
-        data = json.loads(payload)
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return 3.0
-    if isinstance(data, dict):
+    data = _engine_glow_control(package_root)
+    if data is not None:
         default_strength = data.get("default_strength", data.get("default_percent"))
         if isinstance(default_strength, (int, float)):
             return float(default_strength)
@@ -643,7 +641,7 @@ def shared_glow_strength(package_root: bpy.types.Object) -> float:
     if isinstance(value, (int, float)):
         return float(value)
     data = _shared_glow_control_payload(package_root)
-    if isinstance(data, dict):
+    if data is not None:
         default_strength = data.get("default_strength")
         if isinstance(default_strength, (int, float)):
             return float(default_strength)

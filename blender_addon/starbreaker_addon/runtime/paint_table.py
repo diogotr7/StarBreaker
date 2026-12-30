@@ -200,7 +200,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str, warn:
     keep the decals of another paint.
     """
     from .importer.emission_evenness import shown_slots
-    from .package_ops import forget_shared_glow_targets
+    from .package_ops import refresh_shared_glow_targets
     from .package_settings import sync_glow, take_off_glow
 
     table = _read(package_root)
@@ -263,7 +263,7 @@ def apply_paint_from_table(context: Any, package_root: Any, paint_id: str, warn:
         changes.put_back()
         _sync_face_modifiers(changed)
         raise
-    forget_shared_glow_targets(package_root)
+    refresh_shared_glow_targets(package_root)
     sync_glow(package_root, sample=False)
     sync_game_match_flag(context, shown_before)  # a glow is a mesh light by the faces that show it: a hidden paint had none
     for mesh in replaced:

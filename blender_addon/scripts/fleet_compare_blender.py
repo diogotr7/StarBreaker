@@ -17,7 +17,7 @@ with no add-on.
 The saved states do not have the marks of the exporter and the paint table. They are the intended
 difference between the two ways. What only the other paints use has no user then, and is purged. The hidden decals and the
 offset modifiers of the other paints go too (``fleet_compare_other_paint.py``). The list of the shared glow is made before the
-save, as the panel of the add-on does when it asks for it, so it is compared too.
+save, as the add-on does after a load, so it is compared too.
 """
 
 from __future__ import annotations
@@ -124,7 +124,9 @@ def build(job: dict) -> None:
         else:
             call()
         times[name] = round(time.time() - start, 2)
-        package_ops.shared_glow_control_enabled(root)  # with a table of paints the list is made when the panel asks
+        # The exporter writes no list of the shared glow for a table of paints. An add-on before WOR-4563 made it in the question.
+        if "starbreaker_shared_glow_control" not in root:
+            getattr(package_ops, "refresh_shared_glow_targets", package_ops.shared_glow_control_enabled)(root)
         save(out / f"{name}.blend", root)
 
     if job["finished"]:
