@@ -3,12 +3,36 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import types
 import unittest
 from pathlib import Path
 
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
+
+
+class _Scene(types.SimpleNamespace):
+    __hash__ = object.__hash__
+
+
+def _scene(cycles: object = None):
+    return _Scene(cycles=cycles, library=None, objects={})
+
+
+def _context(scene: object):
+    """A window that shows ``scene``."""
+    return types.SimpleNamespace(scene=scene, view_layer=types.SimpleNamespace(objects=scene.objects))
+
+
+@contextlib.contextmanager
+def _work_in(context, scene):
+    shown = dict(vars(context))
+    vars(context).update(vars(_context(scene)))
+    try:
+        yield
+    finally:
+        vars(context).update(shown)
 
 
 def _load_ui_function(name: str, *others: str):
@@ -30,11 +54,12 @@ def _load_ui_function(name: str, *others: str):
         "SCENE_SHARED_GLOW_PROP": "starbreaker_shared_glow_strength",
         "SCENE_WEAR_STRENGTH_PROP": "starbreaker_wear_strength",
         "bpy": types.SimpleNamespace(
-            context=types.SimpleNamespace(scene=types.SimpleNamespace(cycles=None)),
+            context=_context(_scene()),
             data=types.SimpleNamespace(objects=[]),
             app=types.SimpleNamespace(timers=types.SimpleNamespace(register=lambda *args, **kwargs: None)),
         ),
     }
+    namespace["work_in"] = _work_in
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in (name, *others):
             func_source = ast.get_source_segment(source, node)
@@ -64,19 +89,29 @@ class _MockObject(dict):
         self.name = name
         self.parent = None
         self.selected = False
+        self.users_scene: list = []
+
+    def put_in(self, scene):
+        self.users_scene.append(scene)
+        scene.objects[self.name] = self
+        return self
 
     def select_set(self, value: bool) -> None:
         self.selected = value
 
 
 class LoadedFileTimerTests(unittest.TestCase):
-    def timer(self, *roots: object):
-        """``_loaded_file_timer`` in a scene with ``roots``, and what it called."""
-        timer, namespace = _load_ui_function("_loaded_file_timer")
+    def timer(self, *roots: object, shown: object = None):
+        """``_loaded_file_timer`` with ``roots`` and a window that shows the scene ``shown``, and what it called. A root
+        with no scene goes in that one."""
+        timer, namespace = _load_ui_function("_loaded_file_timer", "_scene_of", "_in_view_layer")
         calls: list[tuple] = []
-        cycles = object()
-        namespace["bpy"].context = types.SimpleNamespace(scene=types.SimpleNamespace(cycles=cycles))
-        namespace["match_viewport_denoise"] = lambda given: calls.append(("denoise", given is cycles))
+        shown = shown or _scene("window")
+        for root in roots:
+            if not root.users_scene:
+                root.put_in(shown)
+        namespace["bpy"].context = _context(shown)
+        namespace["match_viewport_denoise"] = lambda given: calls.append(("denoise", given))
         namespace["_loaded_package_roots"] = lambda _objects, max_depth=2: list(roots)
         namespace["_focus_loaded_package_root"] = lambda _context, root: calls.append(("focus", root.name))
         namespace["_deferred_focus_loaded_package_root"] = lambda name: calls.append(("focus again", name))
@@ -88,7 +123,45 @@ class LoadedFileTimerTests(unittest.TestCase):
         # WOR-2640: the viewport gets the denoise of F12.
         timer, calls = self.timer(_MockObject("A"), _MockObject("B"))
         self.assertIsNone(timer(1))
-        self.assertEqual(calls, [("denoise", True), ("focus", "A"), ("focus again", "A"), ("complete", "A"), ("complete", "B")])
+        self.assertEqual(calls, [("denoise", "window"), ("focus", "A"), ("focus again", "A"), ("complete", "A"), ("complete", "B")])
+
+    def test_the_package_that_the_window_shows_gets_the_focus(self) -> None:
+        # WOR-4588: the first package can be in another scene. Its scene gets the denoise, the one of the window does not.
+        shown, other = _scene("window"), _scene("other")
+        timer, calls = self.timer(_MockObject("A").put_in(other), _MockObject("B").put_in(shown), shown=shown)
+        timer(1)
+        self.assertCountEqual(calls[:2], [("denoise", "other"), ("denoise", "window")])
+        self.assertEqual(calls[2:4], [("focus", "B"), ("focus again", "B")])
+        timer, calls = self.timer(_MockObject("A").put_in(other), shown=_scene("window"))
+        timer(1)
+        self.assertEqual(calls, [("denoise", "other"), ("focus", "A"), ("focus again", "A"), ("complete", "A")])
+
+    def test_a_package_is_completed_in_its_own_scene_and_one_in_no_scene_is_not(self) -> None:
+        # WOR-4588: the passes read and write the scene of the context.
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed", "_scene_of", "_in_view_layer")
+        shown, other, calls = _scene(), _scene(), []
+        linked = types.SimpleNamespace(library="room.blend", objects={})
+        context = _context(shown)
+        namespace["complete_package"] = lambda given, root: calls.append((root.name, given.scene))
+        complete_packages(context, [
+            _MockObject("Other").put_in(other), _MockObject("Both").put_in(other).put_in(shown),
+            _MockObject("None"), _MockObject("Linked").put_in(linked),
+        ])
+        self.assertEqual([name for name, _scene_ in calls], ["Other", "Both"])
+        self.assertIs(calls[0][1], other)
+        self.assertIs(calls[1][1], shown)
+        self.assertIs(context.scene, shown)
+
+    def test_a_package_in_an_excluded_collection_waits(self) -> None:
+        # WOR-4588: its objects have no positions, and a finished pass does not run again.
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed", "_scene_of", "_in_view_layer")
+        scene, calls = _scene(), []
+        excluded = _MockObject("Excluded").put_in(scene)
+        del scene.objects["Excluded"]  # the view layer does not have it, the scene does
+        namespace["complete_package"] = lambda _context, root: calls.append(root.name)
+        namespace["refresh_shared_glow_targets"] = lambda root: calls.append(root.name)
+        complete_packages(_context(scene), [excluded, _MockObject("Ship", starbreaker_shared_glow_control="{}").put_in(scene)])
+        self.assertEqual(calls, ["Ship"])
 
     def test_a_scene_with_no_package_is_left_alone(self) -> None:
         timer, calls = self.timer()
@@ -109,7 +182,7 @@ class LoadedFileTimerTests(unittest.TestCase):
         self.assertEqual(calls, [([root], True)])
 
     def test_a_package_that_fails_does_not_stop_the_others_and_the_user_sees_its_name(self) -> None:
-        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed", "_scene_of", "_in_view_layer")
         calls, shown, traces = [], [], []
 
         def complete(_context, root, **options) -> None:
@@ -120,7 +193,8 @@ class LoadedFileTimerTests(unittest.TestCase):
         namespace["complete_package"] = complete
         namespace["traceback"] = types.SimpleNamespace(print_exc=lambda: traces.append(True))
         namespace["old_export_ui"] = types.SimpleNamespace(show_lines=shown.append)
-        complete_packages(None, [_MockObject("Bad"), _MockObject("Good")], appended=True)
+        scene = _scene()
+        complete_packages(_context(scene), [_MockObject("Bad").put_in(scene), _MockObject("Good").put_in(scene)], appended=True)
         self.assertEqual(calls, [("Bad", {"appended": True}), ("Good", {"appended": True})])
         self.assertEqual(len(traces), 1)
         self.assertEqual(len(shown), 1)
@@ -130,19 +204,21 @@ class LoadedFileTimerTests(unittest.TestCase):
 
     def test_a_package_with_no_list_of_the_shared_glow_gets_one(self) -> None:
         # WOR-4563: the exporter writes none for a ship with a paint table, and the draw of the panel cannot.
-        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed", "_scene_of", "_in_view_layer")
         calls: list[str] = []
         namespace["complete_package"] = lambda _context, _root: None
         namespace["refresh_shared_glow_targets"] = lambda root: calls.append(root.name)
-        complete_packages(None, [_MockObject("Ship"), _MockObject("Room", starbreaker_shared_glow_control="{}")])
+        scene = _scene()
+        complete_packages(_context(scene), [_MockObject("Ship").put_in(scene), _MockObject("Room", starbreaker_shared_glow_control="{}").put_in(scene)])
         self.assertEqual(calls, ["Ship"])
 
     def test_no_message_when_each_package_is_complete(self) -> None:
-        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed")
+        complete_packages, namespace = _load_ui_function("_complete_packages", "_show_failed", "_scene_of", "_in_view_layer")
         shown: list = []
         namespace["complete_package"] = lambda _context, _root: None
         namespace["old_export_ui"] = types.SimpleNamespace(show_lines=shown.append)
-        complete_packages(None, [_MockObject("Good")])
+        scene = _scene()
+        complete_packages(_context(scene), [_MockObject("Good").put_in(scene)])
         self.assertEqual(shown, [])
 
 

@@ -58,6 +58,56 @@ def save(path: Path, *packages) -> None:
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
 
 
+def look_from_other_scenes(path: Path) -> dict:
+    """Two ships with an open pass, each in its own scene. The window shows a scene with no ship, then the scene of the
+    second ship, then that scene with the ship excluded, then with the ship included again. The depth of a scene says if
+    the pass ran there (WOR-4588)."""
+    bpy.ops.wm.read_homefile(app_template="", use_empty=True)
+    window, scenes = bpy.context.window_manager.windows[0], {}
+    open_mark = probe_package.ready_mark(("transparent_depth",))
+    for name in ("Ship", "Second"):
+        window.scene = scenes[name] = bpy.data.scenes.new(name)
+        add_package(name, open_mark)
+    window.scene = scenes["Empty"] = bpy.data.scenes.new("Empty")
+    thing = bpy.data.objects.new("Thing", None)
+    scenes["Empty"].collection.objects.link(thing)
+    thing.select_set(True)
+    bpy.context.view_layer.objects.active = thing
+    for scene in scenes.values():
+        scene.cycles.transparent_max_bounces = 8
+    report = {}
+    for case in ("no ship", "second ship", "excluded", "included again"):
+        if case == "second ship":
+            window.scene = scenes["Second"]
+        elif case in ("excluded", "included again"):
+            window.view_layer.layer_collection.children["Second"].exclude = case == "excluded"
+        bpy.ops.wm.save_as_mainfile(filepath=str(path))
+        bpy.ops.wm.open_mainfile(filepath=str(path))
+        window, scenes = bpy.context.window_manager.windows[0], {name: bpy.data.scenes[name] for name in scenes}
+        focused, real = [], ui._sync_scene_package_controls
+        ui._sync_scene_package_controls = lambda context, root: focused.append((context.scene.name, root.name))
+        try:
+            ui._loaded_file_timer()
+            ui._deferred_focus_loaded_package_root("StarBreaker Ship", 0)
+        finally:
+            ui._sync_scene_package_controls = real
+        active = bpy.context.view_layer.objects.active
+        report[case] = {
+            "depth": {name: scene.cycles.transparent_max_bounces for name, scene in scenes.items()},
+            "open": [name for name in ("Ship", "Second")
+                     if json.loads(bpy.data.objects[f"StarBreaker {name}"][probe_package.READY]) == json.loads(open_mark)],
+            "window": window.scene.name, "active": active and active.name, "controls": focused,
+            "selected": [obj.name for obj in bpy.context.selected_objects],
+        }
+        if case == "excluded":
+            continue  # the next open gets the marks that this one left
+        for scene in scenes.values():  # the next open has the pass to run again
+            scene.cycles.transparent_max_bounces = 8
+        for root in ("StarBreaker Ship", "StarBreaker Second"):
+            bpy.data.objects[root][probe_package.READY] = open_mark
+    return report
+
+
 def printed(call) -> list[str]:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -121,6 +171,7 @@ def look(path: Path) -> dict:
 
 def main(folder: Path) -> None:
     starbreaker_addon.register()
+    other_scenes = look_from_other_scenes(folder / "scenes.blend")
     ui._focus_loaded_package_root = lambda _context, _root: None  # it reads the export folder: there is none
     mark = probe_package.ready_mark
     files = {
@@ -128,7 +179,7 @@ def main(folder: Path) -> None:
         "new_ship": (("Ship", mark()),), "new_character": (("Person", mark(), True),),
         "not_finished": (("Ship", mark(("world",))),), "open_pass": (("Ship", mark(("transparent_depth",))),), "two": (("New", mark()), ("Old", None)),
     }
-    result = {}
+    result = {"other_scenes": other_scenes}
     for name, packages in files.items():
         save(folder / f"{name}.blend", *packages)
         result[name] = look(folder / f"{name}.blend")

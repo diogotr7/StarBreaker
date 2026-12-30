@@ -14,6 +14,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
+from .character.panel import work_in
 from .manifest import PackageBundle
 from .preferences import STARBREAKER_AP_preferences
 from .runtime.constants import LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, PROP_PACKAGE_WEAR, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
@@ -140,10 +141,10 @@ def _tag_view3d_redraws(context: bpy.types.Context) -> None:
             area.tag_redraw()
 
 
-def _set_active_object(context: bpy.types.Context, obj: bpy.types.Object | None) -> None:
-    view_layer = getattr(context, "view_layer", None)
-    if view_layer is not None and obj is not None:
-        view_layer.objects.active = obj
+def _in_view_layer(context: bpy.types.Context, obj: bpy.types.Object) -> bool:
+    """Not so when the window shows another scene, or when the collection of `obj` is excluded: `obj` can then not be
+    selected or active."""
+    return context.view_layer.objects.get(obj.name) == obj
 
 
 def _object_parent_depth(obj: object) -> int:
@@ -193,17 +194,13 @@ def _open_view3d_sidebar(context: bpy.types.Context) -> None:
 
 
 def _focus_loaded_package_root(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
-    for obj in getattr(context, "selected_objects", []):
-        try:
+    """Select the package and show the sidebar. A window that does not show the package keeps its selection."""
+    if _in_view_layer(context, package_root):
+        for obj in context.selected_objects:
             obj.select_set(False)
-        except Exception:
-            pass
-    try:
         package_root.select_set(True)
-    except Exception:
-        pass
-    _set_active_object(context, package_root)
-    _sync_scene_package_controls(context, package_root)
+        context.view_layer.objects.active = package_root
+        _sync_scene_package_controls(context, package_root)
     _open_view3d_sidebar(context)
     _tag_view3d_redraws(context)
 
@@ -1523,16 +1520,29 @@ class STARBREAKER_PT_tools(Panel):
                     animation_box.label(text=f"Animation UI error: {exc}")
 
 
+def _scene_of(context: bpy.types.Context, package_root: bpy.types.Object) -> bpy.types.Scene | None:
+    """The scene of the window when it holds the package, else the first scene that does. None: no scene of this file."""
+    scenes = [scene for scene in package_root.users_scene if scene.library is None]
+    return context.scene if context.scene in scenes else next(iter(scenes), None)
+
+
 def _complete_packages(context: bpy.types.Context, package_roots: list[bpy.types.Object], **options: bool) -> None:
-    """``complete_package`` for each root, and the list of the shared glow that the exporter did not write.
+    """``complete_package`` for each root in its own scene, and the list of the shared glow that the exporter did not
+    write. A package in no scene gets no pass: they depend on the scene. One in an excluded collection waits for an open
+    where it is included: Blender does not calculate the positions of its objects, and the passes read them.
     One that fails does not stop the others: the user gets its name."""
     failed: dict[str, Exception] = {}
     for package_root in package_roots:
-        name = package_root.name
+        name, scene = package_root.name, _scene_of(context, package_root)
+        if scene is None:
+            continue
         try:
-            complete_package(context, package_root, **options)
-            if PROP_SHARED_GLOW_CONTROL_JSON not in package_root:
-                refresh_shared_glow_targets(package_root)
+            with work_in(context, scene):
+                if not _in_view_layer(context, package_root):
+                    continue
+                complete_package(context, package_root, **options)
+                if PROP_SHARED_GLOW_CONTROL_JSON not in package_root:
+                    refresh_shared_glow_targets(package_root)
         except Exception as exc:
             traceback.print_exc()
             failed[name] = exc
@@ -1553,13 +1563,15 @@ def _loaded_file_timer(token: int | None = None) -> None:
     package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
     if not package_roots:
         return
-    cycles = getattr(context.scene, "cycles", None)
-    if cycles is not None:
-        # Blender's viewport denoise defaults are weaker than F12's (WOR-2640).
-        match_viewport_denoise(cycles)
-    _focus_loaded_package_root(context, package_roots[0])
+    for scene in {_scene_of(context, root) for root in package_roots} - {None}:
+        cycles = getattr(scene, "cycles", None)
+        if cycles is not None:
+            # Blender's viewport denoise defaults are weaker than F12's (WOR-2640).
+            match_viewport_denoise(cycles)
+    shown = next((root for root in package_roots if _in_view_layer(context, root)), package_roots[0])
+    _focus_loaded_package_root(context, shown)
     bpy.app.timers.register(
-        lambda root_name=package_roots[0].name: _deferred_focus_loaded_package_root(root_name),
+        lambda root_name=shown.name: _deferred_focus_loaded_package_root(root_name),
         first_interval=0.25,
         persistent=False,
     )

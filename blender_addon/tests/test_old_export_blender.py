@@ -86,6 +86,22 @@ class OldExportBlenderTests(unittest.TestCase):
         self.assertTrue(PAINT <= on(found["buttons"]["New"]))
         self.assertEqual(on(found["buttons"]["Old"]) & PAINT, set())
 
+    def test_each_ship_gets_its_passes_in_its_own_scene_and_the_window_keeps_its_scene(self) -> None:
+        # WOR-4588: the focus of a ship that the window does not show was an error, and no pass ran.
+        found = self.result["other_scenes"]
+        for case, report in found.items():
+            with self.subTest(case):
+                waits = case == "excluded"  # its objects have no positions, so its passes stay open until it is included
+                self.assertEqual(report["depth"], {"Ship": 1024, "Second": 8 if waits else 1024, "Empty": 8})
+                self.assertEqual(report["open"], ["Second"] if waits else [])
+        self.assertEqual([report["window"] for report in found.values()], ["Empty", "Second", "Second", "Second"])
+        self.assertEqual((found["no ship"]["active"], found["no ship"]["selected"]), ("Thing", ["Thing"]))
+        self.assertEqual(found["no ship"]["controls"], [], "the sliders of a scene are not for a ship of another one")
+        self.assertEqual((found["second ship"]["active"], found["second ship"]["selected"]),
+                         ("StarBreaker Second", ["StarBreaker Second"]))
+        self.assertEqual(found["second ship"]["controls"], [["Second", "StarBreaker Second"]])
+        self.assertEqual(found["excluded"]["selected"], [])
+
     def test_an_append_and_the_character_builder_warn_too(self) -> None:
         self.assertEqual(self.result["append_old_ship"], {"printed": [f"StarBreaker: {text('Ship')}"], "box": text("Ship")})
         self.assertEqual(self.result["append_new_ship"], {"printed": [], "box": ""})
