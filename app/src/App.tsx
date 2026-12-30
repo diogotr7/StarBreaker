@@ -7,6 +7,7 @@ import { P4kBrowser } from "./views/p4k-browser";
 import { DataCoreBrowser } from "./views/datacore-browser";
 import { ExportView } from "./views/export-view";
 import { SocpakExportView } from "./views/socpak-export-view";
+import { PlanetsView } from "./views/planets-view";
 import { AudioView } from "./views/audio-view";
 import { CharacterBuilder } from "./views/character-builder";
 import { getSystemTheme, onSystemThemeChanged } from "./lib/commands";
@@ -37,6 +38,7 @@ function App() {
           {mode === "datacore" && <DataCoreBrowser />}
           {(mode === "export" || mode === "armor") && <ExportView armorOnly={mode === "armor"} />}
           {mode === "socpak-export" && <SocpakExportView />}
+          {mode === "planets" && <PlanetsView />}
           {mode === "audio" && <AudioView />}
           {mode === "character" && <CharacterBuilder />}
         </main>

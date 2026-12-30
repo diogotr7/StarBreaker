@@ -40,11 +40,22 @@ pub struct Body {
     /// `None` when the body has no star map record.
     pub kind: Option<BodyKind>,
     /// Whether a system file places it. The package of a body needs the place and the star, so a
-    /// body that has none cannot be exported.
+    /// body that has none cannot be exported ([`Body::export_block`]).
     pub placed: bool,
     /// The planet data, or the reason it does not read. `None` for a star.
     pub planet: Option<Result<Planet, Error>>,
     pub children: Vec<Body>,
+}
+
+impl Body {
+    /// Why the body cannot be exported, or `None` when it can.
+    pub fn export_block(&self) -> Option<String> {
+        match &self.planet {
+            Some(Err(error)) => Some(error.to_string()),
+            _ if !self.placed => Some("no system file places it, so it has no sun".to_owned()),
+            _ => None,
+        }
+    }
 }
 
 /// `navIcon` of a star map record, for the kinds that are bodies.

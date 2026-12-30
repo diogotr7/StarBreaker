@@ -278,6 +278,48 @@ export function onSocpakExportProgress(
   });
 }
 
+/** A star, planet or moon with the bodies that go around it. */
+export interface PlanetBody {
+  id: string;
+  name: string;
+  /** "star", "planet" or "moon"; null when the game data does not say. */
+  kind: string | null;
+  /** Why the body cannot be exported. */
+  blocked: string | null;
+  children: PlanetBody[];
+}
+
+export interface PlanetSystem {
+  id: string;
+  bodies: PlanetBody[];
+}
+
+export interface PlanetExportDone {
+  /** Ids of the bodies that have a package now. */
+  exported: string[];
+  /** "<id>: <cause>" of each body that failed. */
+  errors: string[];
+}
+
+/** Every star system of the game data as a tree. */
+export async function planetList(): Promise<PlanetSystem[]> {
+  return invoke<PlanetSystem[]>("planet_list");
+}
+
+/** Export stars, planets and moons by id. Resolves when the job ends; `cancelExport` stops it. */
+export async function planetExport(bodies: string[], outputDir: string): Promise<PlanetExportDone> {
+  return invoke<PlanetExportDone>("planet_export", { bodies, outputDir });
+}
+
+/** Listen for the progress of `planetExport`. */
+export function onPlanetExportProgress(
+  callback: (progress: ExportProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<ExportProgress>("planet-export-progress", (event) => {
+    callback(event.payload);
+  });
+}
+
 /** Listen for export progress events. */
 export function onExportProgress(
   callback: (progress: ExportProgress) => void,
