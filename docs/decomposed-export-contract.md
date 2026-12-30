@@ -179,10 +179,12 @@ sub-directory, so they are not system skies.
 - Capture check (`reference/in-game/*/space/star_light.txt`, Pyro, viewer at
   (-2e10, -2.5e10, -1.2e10) m): `SunDir` equals `normalize(position - p)` to
   1e-6, `SunBulbSize` equals `radius`, and the `SunColor` channel ratios equal
-  `color` to 1e-4. The captured intensity (1.1853 at 3.419e10 m) lies between
-  a linear (1.174) and a Catmull-Rom (1.1925) reading of the authored curve,
-  so the engine's curve shape is not fixed by this one point. The index gives
-  the authored curve, not an evaluated intensity.
+  `color` to 1e-4.
+- The brightness at a viewer is the authored curve with straight lines between
+  its points. Its distance starts at the surface of the star, so it is
+  `length(position - p) - radius`. Three captures agree with this to 1e-3
+  (WOR-4650); one is Pyro above, 1.1853 at 3.419e10 m from the centre. The index
+  gives the authored curve, not an evaluated intensity.
 - Progress (WOR-2494): the command writes `skybox: finding the system skies`,
   then `skybox: <done>/<count> baking the <system> sky` before each sky, to
   stderr. The index goes to stdout. The Blender add-on's Export System Skies
@@ -555,7 +557,9 @@ The change that raises the number also adds it to `SCENE_VERSIONS` and to `valid
 - `children[]`: one scene instance per attached child entity (below)
 - `interiors[]`: interior containers (below)
 - `assembly_kind` and `weapon_assembly`, only for FPS weapon packages
-  (`assembly_kind = "fps_weapon"`)
+  (`assembly_kind = "fps_weapon"`). Character packages have
+  `assembly_kind = "character"`, planet packages `"planet"`
+- `planet`, only in planet packages, see [Planet packages](#planet-packages)
 - `controls.engine_glow`, only when at least one engine-glow target exists
   (below)
 
@@ -3509,6 +3513,115 @@ It prints one JSON object on stdout and exits with 0 or 1:
 | `export_root`, `scene` | As in the call |
 | `files.written` | The paths that were written, relative to the root |
 | `errors` | `[{code, message}]`, empty when `ok` |
+
+## Planet packages
+
+`starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one rock body: the
+sphere, its surface as seen from space, the light of its star and the sky of its system (WOR-4650).
+`<body>` is the name that `starbreaker planet list` gives, for example `stanton2b`. `scene.blend` opens
+and renders in Blender with no add-on. The add-on does not load these packages.
+
+It is not a model of the ground: there is no relief, and no ocean, clouds, atmosphere or city light yet.
+
+### Files
+
+| Path | Content |
+| --- | --- |
+| `Packages/<body>/scene.blend` | The scene. It refers to its images with paths relative to itself, so the export root can move. |
+| `Packages/<body>/scene.json` | The numbers behind the scene, in metres. |
+| `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
+| `Data/<climate map>.exr` | The climate map, 32-bit float, linear. Red and green are its two values. |
+| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
+| `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
+
+The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
+[Path Rules](#path-rules).
+
+The colour tables are sRGB with 8 bits in the game, and the game makes them linear before it filters
+them. Cycles filters an 8-bit sRGB image first and makes it linear after that, which gives other colours
+between two entries. For that reason the exporter writes linear float images.
+
+### `scene.json`
+
+The frame is that of each package, `version` 2, with `assembly_kind: "planet"`. `children` and `interiors`
+are empty, the paths in `root_entity` are `null`, and `world` is always there. The record `planet` has the
+rest. All lengths are in metres.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `system`, `container` | Name of the body, name of its star system, path of its container. |
+| `tech` | Version of the planet data in the container, `"V4"` or `"V5"`. |
+| `radius` | Radius of the sphere. |
+| `blender_meters_per_unit` | Metres in one unit of `scene.blend` (1000). |
+| `position`, `rotation` | Centre of the body and its rotation (quaternion `w, x, y, z`) in the axes of the star system. |
+| `axes` | Unit vectors in the body's own axes: `north`, `map_center` (centre of the climate map) and `map_right` (three quarters of the way to its right edge). |
+| `surface.material`, `surface.shader` | The terrain material and its shader. |
+| `surface.specular`, `surface.smoothness` | Reflectance of that material (linear), and the smoothness of the far view, always 0. |
+| `surface.climate_map` | `source`, the game file, and `image`, the exported one. |
+| `surface.near_colors` | The two table images, mip 0 first. |
+| `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
+| `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
+| `sun.angular_diameter` | Of the star as seen from the body, in radians. |
+| `sun.color`, `sun.brightness` | Linear colour, and the factor on it at this distance. |
+| `sun.curve_covers_distance` | `false` when the body is outside the brightness curve of the star; see below. |
+| `sun.lamp_strength` | Strength of the Blender sun lamp: π × `brightness`. |
+| `camera` | `position`, `target` and `up` from the centre of the body in the axes of the star system; `lens_mm`, `sensor_width_mm`, `resolution` in pixels, `clip_start`, `clip_end`. |
+
+### Units and axes
+
+- `scene.blend` is in kilometres: one unit is 1000 m, and the scene's unit scale says so. In metres the
+  numbers would be too large for the single precision of Blender.
+- The centre of the body is the origin. The axes of the scene are those of the star system, so the sky needs
+  no rotation. The body object has the rotation that the system file gives it. A moon is placed in the
+  container of its planet; its place and rotation are the product of both.
+- In its own axes the body has its north at +Z. A direction `n` from its centre reads the climate map at
+  `u = 0.5 + atan2(-n.y, -n.x) / 2π` and `v = 0.5 - asin(n.z) / π`, with `v` from the top row. The left and
+  right edges of the map meet at +X.
+
+### Surface
+
+The rule is that of the game's far view (shader `PlanetTerrain`), the same for tech 4 and 5:
+
+1. Read the climate map at (`u`, `v`), with linear filtering. The map repeats at its edges.
+2. Its red value is the column and its green value the row of the near colour table.
+3. Read mip 0 and mip 1 of the table there, each with linear filtering, clamped at the edges. The mean of
+   the two, in linear colour, is the albedo.
+4. The reflectance is `surface.specular`, the smoothness 0.
+
+The mesh is a sphere of 256 × 128 faces with smooth normals. The nodes work out `u` and `v` from the place on
+the sphere and not from a UV map, so there is no seam and no error at the poles. The flat faces move a
+shaded point by less than 0.0002 of the radius along the view.
+
+### Sun, world and camera
+
+- The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The
+  brightness comes from the curve of the star, see
+  [System skybox index](#system-skybox-index-dataskyboxesjson). The game's diffuse light is albedo × light with no division by π;
+  Blender divides by π, so the lamp has π × `brightness`. Where the lamp stands has no effect.
+- The world is the sky of the star system, with the strength of the `world` record.
+- The camera is a choice, not game data: a 50 mm lens on a 36 mm sensor, 1920 × 1080, the disc on 80 % of the
+  height, as far north as the sun and 45° to the east of it, so that day and night both show. It sees from
+  1 % of its height above the ground to twice the distance to the far side of the body.
+
+### Refused bodies
+
+The command writes nothing and says why when:
+
+- the body is a gas giant (its surface is another rule);
+- the folder of its star system has no sky, or not exactly one star, or does not place the body one time
+  (`ellis3` in LIVE 4.x: its folder has the body only). The exporter makes up no light.
+
+### Known differences from the game
+
+- microTech: two grey tones of the game's picture are missing, and its snow is about 5 % too bright
+  (measured in WOR-4645). The cause is not known.
+- Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
+  point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
+- The lights of the cities on the night side are in the near view of the game only, and are not exported.
+
+Check a package with `blender_addon/scripts/planet_package_check.py`: move the export root, then open
+`scene.blend` with `--factory-startup`. It compares the camera, the lamp and the images with `scene.json`, and
+the ground colour of each pixel with the rule above.
 
 ## Character build
 
