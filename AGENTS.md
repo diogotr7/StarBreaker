@@ -43,8 +43,8 @@ applies:
   rays of `src/scene_rays.rs` (`Scene.ray_cast`), for every paint (`paint_table/lamps.rs`, add-on `paint_lamps.py`). Change both sides together.
   A mesh datablock as arrays and back: `src/mesh_file.rs`.
   The compression of the files (zstd frames of 1 MiB and a seek table): `src/compression.rs`.
-  Custom properties (also material pointers and nested groups): `src/idprop.rs`, checked in
-  Blender with `tests/data/paint_registry_roundtrip.py`.
+  Custom properties (also material pointers and nested groups): `src/idprop.rs`, and a text that has them, so that the
+  render does not get what they point at: `src/text.rs`. Checked in Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — makes every Blender material; the add-on makes none (WOR-3924). The node tree of a translated material (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
   what it cannot write yet), of the relief decals (`relief.rs`), of the projected decals
   (`projector.rs`), of the families with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar

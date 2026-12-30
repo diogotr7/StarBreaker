@@ -23,17 +23,23 @@ hull, other = bpy.data.objects["Cube"], bpy.data.meshes.new("other")
 other["note"] = 1
 material = hull.data.materials[0]
 hull["starbreaker_paint_mesh_0"] = other
-hull["starbreaker_paint_registry"] = {{"1": material}}
+spare = bpy.data.materials.new("spare")
+text = bpy.data.texts.new("SB Paint Materials")
+text.use_fake_user = False
+text["1"], text["2"] = material, spare
+hull["starbreaker_paint_registry"] = text
 hull["starbreaker_paint_slots_1"] = [1, 0]
 material["starbreaker_ready"] = 1
 target = Path(sys.argv[-1])
 save(target, hull)
 assert hull["starbreaker_paint_mesh_0"] == other, hull["starbreaker_paint_mesh_0"]
-assert hull["starbreaker_paint_registry"]["1"] == material
+assert hull["starbreaker_paint_registry"] == text and text["1"] == material and text["2"] == spare
 assert [type(n) for n in hull["starbreaker_paint_slots_1"]] == [int, int]
 assert material["starbreaker_ready"] == 1
 bpy.ops.wm.open_mainfile(filepath=str(target))
 assert not [name for name in bpy.data.objects["Cube"].keys() if name.startswith("starbreaker_")]
+bpy.data.orphans_purge(do_recursive=True)
+assert "spare" not in bpy.data.materials, "the material of another paint has no user in the saved state"
 """
 
 

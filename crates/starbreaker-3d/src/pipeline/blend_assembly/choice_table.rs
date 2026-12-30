@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_nodes::to_python_json;
 
-use super::material_registry::MaterialRegistry;
+use super::material_registry::{registry_property, MaterialRegistry};
 use super::package_files::Package;
 use super::scene_materials::{PaintedSlots, SceneMaterials};
 use super::LinkedMeshInstance;
@@ -125,9 +125,11 @@ impl ChoiceTable {
         rows.map(|(number, row)| (format!("starbreaker_choice_slots_{number}"), IdPropValue::IntArray(row[&index].clone()))).collect()
     }
 
-    /// The options and the pointers to their materials. `blocks`: the address and the name of each
-    /// material of the file.
-    pub(super) fn root_properties(&self, blocks: &[(u64, String)]) -> Result<Vec<(String, IdPropValue)>, Error> {
+    /// The options and the pointers to their materials, whose text goes to `texts`. `blocks`: the address and
+    /// the name of each material of the file.
+    pub(super) fn root_properties(
+        &self, ptrs: &mut PtrAlloc, texts: &mut Vec<u8>, blocks: &[(u64, String)],
+    ) -> Result<Vec<(String, IdPropValue)>, Error> {
         if self.choices.is_empty() {
             return Ok(Vec::new());
         }
@@ -135,7 +137,7 @@ impl ChoiceTable {
         let list = json!({"schema": SCHEMA, "rows": self.choices.iter().map(row).collect::<Vec<_>>()});
         Ok(vec![
             ("starbreaker_choice_materials".to_string(), IdPropValue::String(to_python_json(&list))),
-            self.registry.property("starbreaker_choice_registry", blocks)?,
+            registry_property(ptrs, texts, ("starbreaker_choice_registry", "SB Hair Materials"), self.registry.names(), blocks)?,
         ])
     }
 }

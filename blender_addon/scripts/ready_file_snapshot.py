@@ -204,6 +204,8 @@ class Snapshot:
     def value(self, value, depth: int = 0):
         if value is None or isinstance(value, (bool, int, float, str)):
             return value
+        if isinstance(value, bpy.types.Text) and value.keys():  # a list of materials: as the group of an older file (WOR-4551)
+            return {k: self.value(v, depth + 1) for k, v in value.items()}
         if isinstance(value, bpy.types.ID):
             return self.block(value)
         if isinstance(value, bpy.types.Node):

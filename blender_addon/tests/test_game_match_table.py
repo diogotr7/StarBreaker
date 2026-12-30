@@ -30,8 +30,9 @@ class WayHomeTests(unittest.TestCase):
         """As Blender has them: in single precision."""
         rooms = [None if room is None else types.SimpleNamespace(matrix_world=room.astype(np.float32)) for room in rooms]
         places = [[index, [float(value) for value in room[:3].ravel()]] for index, room in enumerate(ROOMS)]
-        root = {"starbreaker_game_match_materials": json.dumps({"schema": 2, "places": places, **more})}
-        return table.way_home(root, rooms.__getitem__)
+        self.root = {"starbreaker_game_match_materials": json.dumps({"schema": 2, "places": places, **more}),
+                     "starbreaker_game_match_registry": {}}
+        return table.way_home(self.root, rooms.__getitem__)
 
     def test_the_way_goes_to_the_first_place_of_the_ship(self) -> None:
         for name, move in (("moved", frame(0.0, (30.0, -4.0, 2.0))), ("turned", frame(2.0, (0.0, 0.0, 0.0))),
@@ -58,6 +59,12 @@ class WayHomeTests(unittest.TestCase):
                 self.assertEqual(problem, table.MOVED)
                 np.testing.assert_array_equal(home, np.eye(4))
         self.assertEqual(table.way_home({}, None)[1], table.NO_TABLE)
+
+    def test_a_deleted_list_of_materials_is_no_table(self) -> None:
+        """The list is in a text, and the user can delete it: Blender then gives no value for the property."""
+        self.way_home(ROOMS)
+        self.root["starbreaker_game_match_registry"] = None
+        self.assertEqual(table.way_home(self.root, None)[1], table.NO_TABLE)
 
 
 if __name__ == "__main__":

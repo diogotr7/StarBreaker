@@ -1,4 +1,4 @@
-//! Custom properties that point at materials, and groups in groups: the paint table
+//! Custom properties that point at materials, a text that has them, and groups in groups: the paint table
 //! test file read back in Rust, and the errors the writer must raise.
 //! `tests/data/paint_registry_roundtrip.py` checks the same file in Blender.
 
@@ -28,14 +28,24 @@ fn find<'a>(members: &[(String, Block<'a>)], name: &str) -> Block<'a> {
 }
 
 #[test]
-fn the_registry_is_a_group_of_pointers_to_the_materials() {
+fn the_registry_is_a_text_with_pointers_to_the_materials() {
     let file = BlendFile::parse(&fixture::fixture()).unwrap();
     let root = file.ids(b"OB").find(|b| b.id_name() == "SB Ship").unwrap();
     let properties = members(&file, &file.block(ptr_at(root.data, ID_PROPERTIES_OFFSET)).unwrap());
     let names: Vec<_> = properties.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["starbreaker_paints", "starbreaker_paint_registry", "starbreaker_active_paint"]);
 
-    let registry = members(&file, &find(&properties, "starbreaker_paint_registry"));
+    let registry = find(&properties, "starbreaker_paint_registry");
+    assert_eq!(registry.data[field("type")], IDP_ID);
+    let text = file.block(ptr_at(registry.data, field("data.pointer"))).expect("the text is in the file");
+    assert_eq!((&text.id_code(), text.id_name()), (b"TX", "SB Paint Materials"));
+    let (lines, line) = (file.list(text.data, layout("Text").offset("lines")), layout("TextLine"));
+    let [first] = lines[..] else { panic!("{} lines", lines.len()) };
+    let characters = file.block(ptr_at(first.data, line.offset("line"))).expect("the characters");
+    assert_eq!(cstr(characters.data, 0, characters.data.len()), fixture::TEXT_LINE);
+    assert_eq!(i32_at(first.data, line.offset("len")) as usize, fixture::TEXT_LINE.len());
+
+    let registry = members(&file, &file.block(ptr_at(text.data, layout("Text").offset("id.properties"))).unwrap());
     let got: Vec<_> = registry
         .iter()
         .map(|(number, property)| {

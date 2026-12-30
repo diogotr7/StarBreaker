@@ -67,7 +67,7 @@ impl<'a> Properties<'a> {
 
     /// The names of the materials in the row `row` of `object`, by the numbers in `registry` of `root`.
     pub(super) fn row(&self, root: &str, registry: &str, object: &str, row: &str) -> Option<Vec<Option<String>>> {
-        let registry = self.members(&self.get(root, registry).expect("the registry"));
+        let registry = self.members(&registry_group(self.blend, &self.get(root, registry).expect("the registry")));
         let row = self.numbers(object, row)?;
         let name = |number: i32| {
             let key = number.to_string();
@@ -76,6 +76,13 @@ impl<'a> Properties<'a> {
         };
         Some(row.into_iter().map(|number| (number >= 0).then(|| name(number))).collect())
     }
+}
+
+/// The pointers of a registry: the custom properties of the text that the property of the package root points at.
+pub(super) fn registry_group<'a>(blend: &'a BlendFile, property: &Block) -> Block<'a> {
+    let text = blend.block(ptr_at(property.data, field("data.pointer"))).expect("a pointer to a datablock");
+    assert_eq!(&text.id_code(), b"TX", "Blender does not give the render what a text points at");
+    blend.block(ptr_at(text.data, layout("Text").offset("id.properties"))).expect("the properties of the text")
 }
 
 /// The package root is the object with the paint list.

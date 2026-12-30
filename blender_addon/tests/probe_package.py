@@ -151,11 +151,20 @@ def add_anchor(root, interior, index: int):
     return anchor
 
 
+def registry_text(name: str, materials: dict):
+    """The text that holds the materials of a table, as the exporter writes it: number as text -> material."""
+    text = bpy.data.texts.new(name)
+    text.use_fake_user = False
+    for number, material in materials.items():
+        text[number] = material
+    return text
+
+
 def write_table(root) -> None:
     """The paint table of ``runtime/paint_table.py`` for the ship; the authored paint shows."""
     mesh = package()[1]
     materials = [[slot.material for slot in mesh.material_slots], *(paint_materials(paint) for paint in list(COLOURS)[1:])]
-    root["starbreaker_paint_registry"] = {str(number): material for number, material in enumerate(sum(materials, []))}
+    root["starbreaker_paint_registry"] = registry_text("SB Paint Materials", {str(number): m for number, m in enumerate(sum(materials, []))})
     for number in range(len(COLOURS)):
         mesh[f"starbreaker_paint_slots_{number}"] = [2 * number, 2 * number + 1]
     root["starbreaker_paints"] = json.dumps({

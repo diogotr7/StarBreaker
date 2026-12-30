@@ -3,14 +3,14 @@
 //! and `importer/fog_volumes.py` place them and have the engine's rules.
 //!
 //! No object uses these materials in the Realistic mode, the mode of the file. The package root has
-//! a table of them, whose pointers keep them in the file:
+//! a table of them, and a text whose pointers keep them in the file:
 //!
 //! - `starbreaker_game_match_materials`, a JSON text: `{"environment_probes": [[<id>, <number>], ...],
 //!   "fog_volumes": [...], "moves_with_ship": true, "places": [[<index of the interior>, [<12 numbers>]], ...], "schema": 2}`.
 //!   The IDs are those of the add-on's objects (`starbreaker_env_probe_id`,
 //!   `starbreaker_fog_volume_id`), the probes in the engine's order.
 //!   A fog volume that no probe reaches is not in the list: its material is the same in both modes.
-//! - `starbreaker_game_match_registry`: number as text -> pointer to the material.
+//! - `starbreaker_game_match_registry`: a pointer to the text (`material_registry.rs`).
 //!
 //! Each material is in the space of its object, so its light goes with a ship that the user moves,
 //! turns or duplicates (`moves_with_ship`; a file without it has places in the world, WOR-4289). A material
@@ -29,7 +29,7 @@ use glam::DMat4;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use starbreaker_blend::{build_material_with_node_tree_and_properties, IdPropValue, MaterialPointers, PtrAlloc};
+use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_nodes::{fog_tree, probe_tree, to_python_json, AmbientLight, BoxProbe, FogLight, FogProbe, Library, ProbeFrame};
 
 use super::blender_matrix::{Matrix, Placements};
@@ -37,6 +37,7 @@ use super::fog_volumes::FogVolumes;
 use super::handoff::{ENVIRONMENT_PROBES, FOG_VOLUMES};
 use super::holo_volumes::free_name;
 use super::instance_glow::state_glow;
+use super::material_registry::registry_property;
 use super::package_files::Package;
 use super::probe_image::Cube;
 use super::scene_materials::SceneMaterial;
@@ -345,20 +346,17 @@ impl GameMatch {
         self.images.write(out).map_err(|error| Error::Other(format!("probe images of scene.blend: {error}")))
     }
 
-    /// The table, for the package root. Empty: the package has no such material.
-    pub(super) fn root_properties(&self) -> Result<Vec<(String, IdPropValue)>, Error> {
+    /// The table, for the package root. The text with the pointers goes to `texts`. Empty: the package has no such material.
+    pub(super) fn root_properties(&self, ptrs: &mut PtrAlloc, texts: &mut Vec<u8>) -> Result<Vec<(String, IdPropValue)>, Error> {
         if self.materials.is_empty() {
             return Ok(Vec::new());
         }
-        let blocks: Vec<_> = self.materials.iter().map(|(name, ptr)| (*ptr, build_material_with_node_tree_and_properties(name, 0, 0))).collect();
-        let pointer_error = |error| Error::Other(format!("Game match materials of scene.blend: {error}"));
-        let pointers = MaterialPointers::new(&blocks).map_err(pointer_error)?;
-        let registry: Result<Vec<_>, _> =
-            self.materials.iter().enumerate().map(|(number, (name, _))| Ok((number.to_string(), pointers.value(name)?))).collect();
+        let names: Vec<_> = self.materials.iter().map(|(name, _)| name.clone()).collect();
+        let blocks: Vec<_> = self.materials.iter().map(|(name, ptr)| (*ptr, name.clone())).collect();
         let table = json!({"schema": SCHEMA, "environment_probes": self.probes, "fog_volumes": self.fog, "moves_with_ship": true, "places": self.places});
         Ok(vec![
             (TABLE.to_string(), IdPropValue::String(to_python_json(&table))),
-            (REGISTRY.to_string(), IdPropValue::Group(registry.map_err(pointer_error)?)),
+            registry_property(ptrs, texts, (REGISTRY, "SB Game Match Materials"), &names, &blocks)?,
         ])
     }
 }

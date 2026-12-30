@@ -45,7 +45,7 @@ from .constants import (
     PROP_SUBMATERIAL_JSON,
     PROP_TRANSLATED_WEAR,
 )
-from .container_scope import own_objects
+from .container_scope import own_objects, own_registry
 from .material_handoff import copy_for_addon
 from .paint_table import meshes_of_others
 from .receiver_groups import ReceiverOwners, remove_unused_receiver_groups, value_nodes
@@ -70,18 +70,18 @@ def _slots(objects: Iterable[Any]) -> Iterator[tuple[Any, int, Any]]:
                 yield obj, index, slot.material
 
 
-def _registries(objects: Iterable[Any]) -> Iterator[Any]:
+def _registries(objects: Iterable[Any]) -> Iterator[tuple[Any, str, Any]]:
     for obj in objects:
         for name in (PROP_PAINT_REGISTRY, PROP_CHOICE_REGISTRY):
             registry = obj.get(name)
             if hasattr(registry, "items"):
-                yield registry
+                yield obj, name, registry
 
 
 def _used_materials(objects: list[Any]) -> set[Any]:
     """The materials in the slots and the registries, and the ones that a glow copy stands for."""
     used = {material for _obj, _index, material in _slots(objects)}
-    used |= {m for registry in _registries(objects) for m in registry.values() if isinstance(m, bpy.types.Material)}
+    used |= {m for _obj, _name, registry in _registries(objects) for m in registry.values() if isinstance(m, bpy.types.Material)}
     return used | {origin for m in used if (origin := m.get(PROP_GLOW_ORIGIN)) is not None}
 
 
@@ -299,10 +299,12 @@ def set_wear(materials: Iterable[Any], wear: float) -> None:
 
 
 def _replace(objects: list[Any], own: dict[Any, Any], others: _Others) -> None:
-    for registry in _registries(objects):
-        for key, material in list(registry.items()):
-            if material in own:
-                registry[key] = own[material]
+    for obj, name, registry in list(_registries(objects)):
+        changed = {key: own[material] for key, material in registry.items() if material in own}
+        if changed:
+            registry = own_registry(obj, name)
+            for key, material in changed.items():
+                registry[key] = material
     for obj, index, material in list(_slots(objects)):
         if material in own:
             material = own[material]

@@ -31,8 +31,9 @@ What the file holds:
   "missing_data": {<cause>: <count>}}``. ``palette`` (optional) is the palette of the
   package root in that paint, null for none. ``objects`` counts the objects with a slot row or a
   hidden list, ``slots`` the numbers in the slot rows of paint 0.
-- On the root ``starbreaker_paint_registry``: number as text -> pointer to a material. The pointers
-  are users, so Blender keeps the materials of hidden paints on save, clean-up and append.
+- On the root ``starbreaker_paint_registry``: a pointer to a text whose custom properties are number as text -> pointer to
+  a material. The pointers are users, so Blender keeps the materials of hidden paints on save, clean-up and append, and
+  it does not give them to the render (WOR-4551). In an older file it is a group on the root, which reads the same.
 - On the root ``starbreaker_active_paint``: the id of the paint that the slots show now.
 - On an object that a paint changes ``starbreaker_paint_slots_<paint number>``, one for each paint:
   the registry number of each slot, -1 for an empty slot, -2 for a slot that the exporter could not finish, -3 for a slot

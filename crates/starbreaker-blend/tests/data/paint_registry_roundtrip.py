@@ -6,7 +6,8 @@
 
 Run it in each supported Blender version. The expected values are written by hand, not
 taken from the Rust code. `SB Mat C` has no user but the registry, so it is gone from
-the file as soon as Blender does not count the pointer in the custom property.
+the file as soon as Blender does not count the pointer in the custom property of the text.
+The render gets the materials that an object shows and no other: `SB Mat C` is not one of them.
 """
 import json
 import os
@@ -35,7 +36,9 @@ def check_root(label):
     paints = json.loads(root["starbreaker_paints"])
     same(f"{label} paints", [p["id"] for p in paints["paints"]], ["sb_a", "sb_c"])
     same(f"{label} active", root["starbreaker_active_paint"], "sb_a")
-    registry = dict(root["starbreaker_paint_registry"].items())
+    text = root["starbreaker_paint_registry"]
+    same(f"{label} text", (type(text), text.name, text.as_string(), text.filepath), (bpy.types.Text, "SB Paint Materials", "Keep this text.", ""))
+    registry = dict(text.items())
     same(f"{label} registry", {k: getattr(m, "name", m) for k, m in registry.items()}, REGISTRY)
     for number, material in registry.items():
         same(f"{label} registry {number} type", type(material), bpy.types.Material)
@@ -52,6 +55,8 @@ def check(label):
         same(f"{label} {name} slots", [s.material and s.material.name for s in part.material_slots], SLOTS[name])
     same(f"{label} users", {m.name: m.users for m in bpy.data.materials}, USERS)
     same(f"{label} fake users", [m.name for m in bpy.data.materials if m.use_fake_user], [])
+    rendered = {i.name for i in bpy.context.evaluated_depsgraph_get().ids if isinstance(i, bpy.types.Material)}
+    same(f"{label} materials of the render", sorted(rendered), ["SB Mat A", "SB Mat B"])
 
 
 def append(*names):
@@ -75,6 +80,9 @@ append("SB Ship")
 check_root("root appended")
 append("SB Ship", *PARTS)
 check("ship appended")
+bpy.data.batch_remove(list(bpy.data.objects))
+bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+same("ship removed", [m.name for m in bpy.data.materials], [])
 for problem in problems:
     print("PROBLEM", problem)
 print(f"paint table round trip in Blender {bpy.app.version_string}: {len(problems)} problems")

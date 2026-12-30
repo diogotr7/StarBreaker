@@ -334,8 +334,10 @@ class TwoShipsTests(TwoShips):
             with self.subTest(way=way):
                 self.setUp()
                 root, mesh = self.second(way)
+                table = dict(root[paints.REGISTRY].items())
                 self.slide(GLOW, 1.0)
                 self.slide(WEAR, 0.25)
+                self.assertEqual(dict(root[paints.REGISTRY].items()), table, "the list of the other ship")
                 self.assertEqual(shown(mesh), [(OWN, 0.0)] * 2, "the other ship")
                 self.slide(GLOW, 2.0, root)
                 self.slide(WEAR, 0.75, root)
@@ -350,6 +352,18 @@ class TwoShipsTests(TwoShips):
                 self.slide(GLOW, 0.0, root)
                 self.assertEqual(shown(mesh), [(OWN, 0.75)] * 2)
                 self.assertEqual(copies(), [])
+
+    def test_the_ships_of_an_older_file_have_the_list_on_the_root(self) -> None:
+        """From before WOR-4551: a group and no text."""
+        self.root[paints.REGISTRY] = dict(self.root[paints.REGISTRY].items())
+        root, mesh = self.second("duplicate")
+        table = dict(root[paints.REGISTRY].items())
+        self.slide(WEAR, 0.25)
+        self.assertEqual(dict(root[paints.REGISTRY].items()), table)
+        for paint in ("variant", "authored"):
+            self.swap(paint)
+            self.assertEqual(shown(self.mesh), [(OWN, 0.25)] * 2)
+        self.assertEqual(shown(mesh), [(OWN, 0.0)] * 2)
 
     def test_a_ship_duplicated_with_its_glow_on(self) -> None:
         self.slide(GLOW, 1.0)

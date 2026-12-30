@@ -173,7 +173,7 @@ def add_room(root, interior) -> None:
         obj.data.materials.append(unmarked(f"fog_{record.name}"))
     bpy.context.view_layer.update()
     numbers = {"0:id-near": 0, "0:id-far": 1, MIST: 2}
-    root[REGISTRY] = {str(number): unmarked(f"lit {key}") for key, number in numbers.items()}
+    root[REGISTRY] = ship.registry_text("SB Game Match Materials", {str(number): unmarked(f"lit {key}") for key, number in numbers.items()})
     root[TABLE] = json.dumps({
         "schema": game_match_table.TABLE_SCHEMA, "moves_with_ship": True,
         "places": [[0, [value for row in list(anchor.matrix_world)[:3] for value in row]]],
@@ -258,6 +258,9 @@ class SwitchTests(unittest.TestCase):
         def no_table() -> None:
             del self.root[TABLE], self.root[REGISTRY]
 
+        def no_text() -> None:
+            bpy.data.texts.remove(self.root[REGISTRY])  # the user sees it in the Text Editor
+
         def old_schema() -> None:
             self.root[TABLE] = json.dumps({**json.loads(self.root[TABLE]), "schema": 1})
 
@@ -266,6 +269,7 @@ class SwitchTests(unittest.TestCase):
                 bpy.data.materials.remove(material)
 
         for change, reason in ((no_table, game_match_table.NO_TABLE), (old_schema, game_match_table.NO_TABLE),
+                               (no_text, game_match_table.NO_TABLE),
                                (removed, "material_not_in_file")):
             with self.subTest(change=change.__name__):
                 self.open(SOURCE)
@@ -315,6 +319,15 @@ class SwitchTests(unittest.TestCase):
                     switch(GAME_MATCH)
                 for root in (self.root, copy):
                     self.check_light_of_the_probes(root)
+
+    def test_a_duplicate_keeps_its_own_realistic_fog(self) -> None:
+        """Both ships point at one text, and the user gave the fog of the copy another material."""
+        copy = duplicate(self.root)
+        slot = objects(copy, FOG_ID)[MIST].material_slots[0]
+        slot.link, slot.material = "OBJECT", unmarked("green mist")
+        switch(GAME_MATCH)
+        switch(REALISTIC)
+        self.assertEqual([shown(root, FOG_ID)[MIST] for root in (self.root, copy)], ["fog_mist", "green mist"])
 
     def test_a_ship_parented_under_another_ship_keeps_its_own_light(self) -> None:
         # In the same place, so the boxes of each ship reach the meshes of the other one. The passes run by name.

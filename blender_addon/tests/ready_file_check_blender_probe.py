@@ -215,7 +215,9 @@ def glow_material(colour):
 
 def add_paints(hull, paint, metal) -> None:
     """A paint table, and a helper with a copied glow material (WOR-3618)."""
-    hull["starbreaker_paint_registry"] = {"0": paint, "1": metal}
+    text = bpy.data.texts.new("SB Paint Materials")
+    text["0"], text["1"] = paint, metal
+    hull["starbreaker_paint_registry"] = text
     hull["starbreaker_paint_slots_0"], hull["starbreaker_paint_slots_1"] = [0, 1], [1, 1]
     mesh = bpy.data.meshes.new("glow")
     mesh.materials.append(glow_material((0.1, 0.8, 0.1, 1.0)))
@@ -367,8 +369,8 @@ FAULTS = {
     "paint_hides": edit("D.objects['glow'].hide_render", True),
     "lamp_blockers": lambda: setattr(
         bpy.data.objects["lamp"].light_linking, "blocker_collection", bpy.data.collections["SB Area room"]),
-    "paint_registry": lambda: bpy.data.objects["hull"]["starbreaker_paint_registry"].update(
-        {"1": bpy.data.materials["Paint"]}),
+    "paint_registry": lambda: bpy.data.objects["hull"]["starbreaker_paint_registry"].__setitem__(
+        "1", bpy.data.materials["Paint"]),
     "paint_row": edit("D.objects['hull']['starbreaker_paint_slots_1']", [1, 0]),
     "object_name": edit("D.objects['hull'].name", "hull.001"),
 }

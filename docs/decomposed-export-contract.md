@@ -793,8 +793,17 @@ keeps them in it with two custom properties:
   first three rows of the world matrix of each interior's empty, as the exporter wrote it (WOR-3858).
   `moves_with_ship` (WOR-4289): the materials are in the space of their object. A file without it has places in the
   world in them.
-- `starbreaker_game_match_registry`: a group, number as text -> pointer to the material. The add-on adds the
+- `starbreaker_game_match_registry`: a list of materials (below). The add-on adds the
   Realistic material of each fog volume, `realistic:<id>`, when it first shows the other one.
+
+A list of materials (WOR-4551) is a pointer to a text datablock of the file, `SB Paint Materials`, `SB Hair Materials` or
+`SB Game Match Materials`. The custom properties of the text are number as text -> pointer to the material. The pointers
+are users, so Blender keeps the materials that no slot shows on save, clean-up and append. They are not on the package
+root itself: Blender gives the render each material that a custom property of an object points at, with its pictures, but
+not those that a text points at. The text has one line, for a user who finds it in the Text Editor. When the user deletes
+it, the property has no value: the ship keeps its look, and cannot change its paint or its hair, or get the materials of
+Game match, until it is exported again. A duplicate of a ship points at the same text, so whoever changes a list gives the
+ship a copy of the text first. In a file from before WOR-4551 the property is a group with the same keys. The add-on reads both.
 
 `SB Env Probe Fill <name>` is the material of a probe's box, `SB Fog Volume <name>.001` the fog with the light of the
 probes. Their images are packed in the file: half-float EXR, `Linear Rec.709`, `SB Env Probe <cube> probe_axes
@@ -2309,7 +2318,8 @@ has no `paints.json`.
 (`pipeline/blend_assembly/paint_table.rs`, WOR-3853). The add-on changes the paint with it; the format is in the module doc of
 `blender_addon/starbreaker_addon/runtime/paint_table.py`. All of it is additive:
 
-- On the package root: `starbreaker_paints`, `starbreaker_paint_registry` and `starbreaker_active_paint`. Paint 0 is the
+- On the package root: `starbreaker_paints`, `starbreaker_paint_registry` (a list of materials, see
+  `starbreaker_game_match_registry`) and `starbreaker_active_paint`. Paint 0 is the
   look of the export. Its ID is the palette of the root entity, else the ID of the equipped row, else `as_exported`.
 - On each object that a paint changes: `starbreaker_paint_slots_<paint>`, one for each paint. The number -2 is a slot
   that the exporter cannot finish: the add-on then refuses a change to that paint, and changes nothing.
@@ -2370,8 +2380,7 @@ not in the table. All of it is additive:
   `{"schema": 1, "rows": [{"slot": "HairSelect", "option": "hair_10", "object": "m_universal_scalp", "row": 1}]}`. `slot`,
   `option` and `object` (the `entity_name`) are the ones of `character.choices`. An option with more than one linked object has
   one entry for each. The option of the export has entries too, so the way back is the same.
-- On the package root `starbreaker_choice_registry`: number as text -> pointer to a material. The pointers are users, so
-  Blender keeps the materials that no slot shows.
+- On the package root `starbreaker_choice_registry`: a list of materials (see `starbreaker_game_match_registry`).
 - On each mesh of the object: `starbreaker_choice_slots_<row>`, the registry number of each slot, in slot order. Options with
   the same materials share a row.
 

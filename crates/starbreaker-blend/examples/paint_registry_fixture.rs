@@ -1,7 +1,7 @@
-//! The paint table test file: a ship root whose custom properties point at materials.
+//! The paint table test file: a ship root that points at a text whose custom properties point at materials.
 //!
 //! `paint_registry_fixture <out.blend>` writes the root `SB Ship`, its parts `SB Hull`
-//! and `SB Wing`, and three materials. Only the registry on the root uses `SB Mat C`.
+//! and `SB Wing`, the text `SB Paint Materials` with the registry, and three materials. Only the registry uses `SB Mat C`.
 //! `tests/data/paint_registry_roundtrip.py` opens it in Blender, purges, saves, opens
 //! and appends it; `tests/paint_registry.rs` reads the same file in Rust.
 
@@ -12,6 +12,7 @@ mod node_tree_fixture;
 use node_tree_fixture::{blend_file, Content};
 use starbreaker_blend::*;
 
+pub const TEXT_LINE: &str = "Keep this text.";
 /// The materials, in registry order.
 pub const MATERIALS: [&str; 3] = ["SB Mat A", "SB Mat B", "SB Mat C"];
 
@@ -39,10 +40,11 @@ fn ship(ptrs: &mut PtrAlloc) -> Result<Content, MaterialPointerError> {
     let paints = r#"{"schema": 1, "paints": [{"id": "sb_a", "name": "A", "authored": true}, {"id": "sb_c", "name": "C", "authored": false}], "objects": 2, "slots": 3}"#;
 
     let mut content = Content { objects: Vec::new(), blocks: Vec::new() };
+    let text = write_text(&mut content.blocks, ptrs, "SB Paint Materials", TEXT_LINE, registry);
     let root = ptrs.alloc();
     let properties = allocate_idprop_blocks(ptrs, vec![
         named("starbreaker_paints", IdPropValue::String(paints.to_string())),
-        named("starbreaker_paint_registry", IdPropValue::Group(registry)),
+        named("starbreaker_paint_registry", IdPropValue::Text(text)),
         named("starbreaker_active_paint", IdPropValue::String("sb_a".to_string())),
     ])
     .expect("the root has properties");

@@ -5445,12 +5445,13 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
     }
     root_properties.extend(engine_glow.unwrap_or_default());
     let material_blocks: Vec<_> = scene_material_order.iter().chain(&decal_materials).cloned().collect();
-    root_properties.extend(paint_table.root_properties(&material_blocks)?);
+    let mut registry_texts = Vec::new();
+    root_properties.extend(paint_table.root_properties(&mut ptrs, &mut registry_texts, &material_blocks)?);
     let reports = projected_decals.as_ref().map(|decals| (projected_decal_objects::REPORT_PROPERTY, decals.reports.clone()));
     root_properties.extend(paint_table.changing_texts(reports.as_slice()));
-    root_properties.extend(choice_table.root_properties(&scene_material_order)?);
+    root_properties.extend(choice_table.root_properties(&mut ptrs, &mut registry_texts, &scene_material_order)?);
 
-    root_properties.extend(game_match.root_properties()?);
+    root_properties.extend(game_match.root_properties(&mut ptrs, &mut registry_texts)?);
     let package_root_idprops = allocate_idprop_blocks(&mut ptrs, root_properties);
     if let Some(props) = &package_root_idprops {
         write_ptr(&mut package_root_data, starbreaker_blend::ID_PROPERTIES_OFFSET, props.root_ptr);
@@ -5602,6 +5603,7 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
     out.extend_from_slice(&holo_volumes.blocks);
     out.extend_from_slice(&game_match.blocks);
     game_match.write_images(&mut out)?;
+    out.extend_from_slice(&registry_texts);
     scene_materials.write_library(&mut out)?;
     skin_media.write_groups(&mut out)?;
     face_modifiers.write_groups(&mut out)?;

@@ -473,7 +473,7 @@ class FinishedItemsTests(unittest.TestCase):
         for key, value in {"entity_name": "scalp", "material_sidecar": "Data/short.json",
                            "choice_slots_0": [0], "choice_slots_1": [1]}.items():
             scalp[f"starbreaker_{key}"] = value
-        self.root["starbreaker_choice_registry"] = {str(n): m for n, m in enumerate(materials.values())}
+        self.root["starbreaker_choice_registry"] = probe_package.registry_text("SB Hair Materials", {str(n): m for n, m in enumerate(materials.values())})
         self.root["starbreaker_choice_materials"] = json.dumps({"schema": 1, "rows": [
             {"slot": "HairSelect", "option": option, "object": "scalp", "row": row} for row, option in enumerate(("short", "long"))]})
         return {"scalp": scalp, **materials}

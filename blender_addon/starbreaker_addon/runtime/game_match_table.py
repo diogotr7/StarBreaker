@@ -5,7 +5,9 @@ materials from here at each switch of the lighting mode. They make none. On the 
 
 - ``starbreaker_game_match_materials``, a JSON text: the number of the material of each probe box and
   each fog volume with light, by the id of its object, and ``places``, the place of each interior.
-- ``starbreaker_game_match_registry``: number as text -> pointer to the material. The fog pass adds
+- ``starbreaker_game_match_registry``: a pointer to a text whose custom properties are number as text -> pointer to the
+  material. Blender gives the render what an object points at, but not what a text points at (WOR-4551). In an older file
+  it is a group on the root, which reads the same. The fog pass adds
   ``realistic:<id>``, the material that a fog volume has in the Realistic mode: no object uses it in
   Game match. The pointers are users, so Blender keeps the materials on save, clean-up and append.
 
@@ -31,7 +33,7 @@ from .constants import (
     PROP_GAME_MATCH_MATERIALS,
     PROP_GAME_MATCH_REGISTRY,
 )
-from .container_scope import own_objects
+from .container_scope import own_objects, own_registry
 
 #: The version of ``blend_assembly/game_match.rs`` that this add-on reads.
 TABLE_SCHEMA = 2
@@ -41,6 +43,8 @@ REALISTIC_PREFIX = "realistic:"
 
 
 def _table(package_root: Any) -> dict[str, Any] | None:
+    if not hasattr(package_root.get(PROP_GAME_MATCH_REGISTRY), "items"):
+        return None  # the user can delete the text: the property has no value then
     raw = package_root.get(PROP_GAME_MATCH_MATERIALS)
     table = json.loads(raw) if raw is not None else {}
     return table if table.get("schema") == TABLE_SCHEMA else None
@@ -103,10 +107,13 @@ def keep_realistic_fog(package_root: Any) -> dict[str, Any]:
     """The Realistic material of each fog volume by its id. It puts those that an object shows now into the registry."""
     if _table(package_root) is None:
         return {}
-    registry = package_root[PROP_GAME_MATCH_REGISTRY]
     shown = ((obj[PROP_FOG_VOLUME_ID], obj.material_slots[0].material) for obj in own_objects(package_root)
              if obj.get(PROP_FOG_VOLUME_ID) and not obj.get(PROP_FOG_VOLUME_AMBIENT) and obj.material_slots)
-    for key, material in _usable_with_one_id(shown).items():
-        registry[f"{REALISTIC_PREFIX}{key}"] = material
+    shown = {f"{REALISTIC_PREFIX}{key}": material for key, material in _usable_with_one_id(shown).items()}
+    registry = package_root[PROP_GAME_MATCH_REGISTRY]
+    if any(registry.get(name) != material for name, material in shown.items()):
+        registry = own_registry(package_root, PROP_GAME_MATCH_REGISTRY)
+        for name, material in shown.items():
+            registry[name] = material
     return {name.removeprefix(REALISTIC_PREFIX): material for name, material in registry.items()
             if name.startswith(REALISTIC_PREFIX) and _is_usable(material)}

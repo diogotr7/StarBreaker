@@ -27,7 +27,7 @@ use starbreaker_nodes::to_python_json;
 
 use super::foreign_hosts::ForeignHosts;
 use super::foreign_meshes::ObjectMeshes;
-use super::material_registry::MaterialRegistry;
+use super::material_registry::{registry_property, MaterialRegistry};
 use super::package_files::{text, Package};
 use super::paint_lifts::{self, PaintLifts};
 use super::paint_splits::{self, PaintSplits};
@@ -372,9 +372,11 @@ impl PaintTable {
         properties
     }
 
-    /// The paints and the pointers to their materials. `blocks`: the address and the name of each
-    /// material of the file.
-    pub(super) fn root_properties(&self, blocks: &[(u64, String)]) -> Result<Vec<(String, IdPropValue)>, Error> {
+    /// The paints and the pointers to their materials, whose text goes to `texts`. `blocks`: the address and
+    /// the name of each material of the file.
+    pub(super) fn root_properties(
+        &self, ptrs: &mut PtrAlloc, texts: &mut Vec<u8>, blocks: &[(u64, String)],
+    ) -> Result<Vec<(String, IdPropValue)>, Error> {
         let Some(Paint { id: active, .. }) = self.paints.first() else { return Ok(Vec::new()) };
         let paint = |(number, Paint { id, name, palette, counts }): (usize, &Paint)| {
             let counts = json!({"translated": counts.translated, "fallbacks": counts.fallbacks, "missing_data": counts.missing_data});
@@ -385,7 +387,7 @@ impl PaintTable {
         let header = json!({"schema": SCHEMA, "paints": paints, "looks": self.looks, "hosts": self.has_hosts, "sheets": self.has_sheets, "blockers": self.has_blockers, "objects": self.rows.len(), "slots": slots});
         let mut properties = vec![
             ("starbreaker_paints".to_string(), IdPropValue::String(to_python_json(&header))),
-            self.registry.property("starbreaker_paint_registry", blocks)?,
+            registry_property(ptrs, texts, ("starbreaker_paint_registry", "SB Paint Materials"), self.registry.names(), blocks)?,
             ("starbreaker_active_paint".to_string(), IdPropValue::String(active.clone())),
         ];
         properties.extend(self.has_decals.then(|| (decals::HAS_DECALS.to_string(), IdPropValue::Int(1))));

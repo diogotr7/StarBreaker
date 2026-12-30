@@ -1,4 +1,5 @@
-"""The objects of a package, and the empties that the exporter makes for its object containers (``interiors[]``).
+"""The objects of a package, what a duplicate must not share with it, and the empties that the exporter makes for its
+object containers (``interiors[]``).
 No bpy at import."""
 from __future__ import annotations
 
@@ -25,6 +26,16 @@ def separate_lamp_data(package_root: Any, objects: Iterable[Any]) -> None:
     for lamp in own:
         if lamp.data in shared:
             lamp.data = lamp.data.copy()
+
+
+def own_registry(package_root: Any, name: str) -> Any:
+    """The list of materials ``name`` of the package root, to write in it. The exporter puts the list in a text (WOR-4551), and a
+    duplicate of the ship points at the same text: then this ship gets a copy of it first. An older file has a group, which is
+    always of its own."""
+    registry = package_root[name]
+    if hasattr(registry, "use_fake_user") and (registry.library is not None or registry.users - registry.use_fake_user > 1):
+        package_root[name] = registry = registry.copy()
+    return registry
 
 
 def writer_anchor_name(interior: Any, index: int) -> str:

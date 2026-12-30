@@ -38,6 +38,7 @@ mod light_tree_clip;
 mod light_tree_cone;
 mod light_tree_point;
 mod nodes_modifier;
+mod text;
 mod ui_prefix;
 
 pub use compression::{BlendSink, PackedBlendWriter, compress_blend_bytes, decompress_blend_bytes_if_needed};
@@ -49,6 +50,7 @@ pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindo
 pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
 pub use nodes_modifier::NodesModifier;
+pub use text::write_text;
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
@@ -1488,6 +1490,8 @@ pub enum IdPropValue {
     Object(u64),
     /// An `IDP_ID`: the address of a collection of the same file.
     Collection(u64),
+    /// An `IDP_ID`: the address of a text of the same file ([`write_text`]).
+    Text(u64),
     /// An `IDP_GROUP` inside the group that holds it. [`allocate_idprop_blocks`] writes the members.
     Group(Vec<(String, IdPropValue)>),
 }
@@ -1605,7 +1609,9 @@ pub fn build_idprop_tree(
                 (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
             }
             IdPropValue::Material(material) => (IDP_ID, material.address(), None, 0i32, 0i32, 0i32, 0f64),
-            IdPropValue::LinkedMesh(address) | IdPropValue::Object(address) | IdPropValue::Collection(address) => (IDP_ID, *address, None, 0i32, 0i32, 0i32, 0f64),
+            IdPropValue::LinkedMesh(address) | IdPropValue::Object(address) | IdPropValue::Collection(address) | IdPropValue::Text(address) => {
+                (IDP_ID, *address, None, 0i32, 0i32, 0i32, 0f64)
+            }
             IdPropValue::Group(_) => (IDP_GROUP, 0u64, None, 0i32, 0i32, 0i32, 0f64),
         };
 

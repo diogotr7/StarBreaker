@@ -6,6 +6,7 @@ use starbreaker_blend::reader::{cstr, ptr_at, BlendFile, Block};
 
 use super::package_files::PackageFiles;
 use super::tests_custom_normals::scene_instance;
+use super::tests_paint_table::registry_group;
 use super::tests_scene_materials::{file, text_with};
 use super::tests_scene_state::{every_pass, passes};
 use super::*;
@@ -84,7 +85,7 @@ fn registry(bytes: &[u8]) -> Vec<(String, String)> {
     let members = |group: Block| blend.list(group.data, layout("IDProperty").offset("data.group"));
     let registry = members(properties).into_iter().find(|property| property_name(property) == "starbreaker_game_match_registry").unwrap();
     let target = |property: &Block| blend.block(ptr_at(property.data, layout("IDProperty").offset("data.pointer"))).unwrap().id_name().to_string();
-    members(registry).iter().map(|property| (property_name(property), target(property))).collect()
+    members(registry_group(&blend, &registry)).iter().map(|property| (property_name(property), target(property))).collect()
 }
 
 fn node_types(bytes: &[u8], material: &str) -> Vec<String> {
