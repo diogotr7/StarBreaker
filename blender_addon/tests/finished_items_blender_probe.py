@@ -244,8 +244,10 @@ class FinishedItemsTests(unittest.TestCase):
         self.body("lash", "missing_data", {})  # the exporter has no graph for it
         self.body("lens", "translated", {"missing_data": {"cause": "runtime_value", "reason": "no glow"}})
         self.body("mist", "hand_port", {"shader_family": "Fog"}, template_key="effects")
-        self.body("hidden", "hand_port", {"shader_family": "NoDraw"}, template_key="nodraw")
-        self.body("off", "hand_port", {"activation_state": {"state": "inactive"}}, template_key="decal_stencil")
+        # The game does not draw these two: the exporter keeps the cause in the record, and does not count it.
+        lost = {"missing_data": {"cause": "retired", "reason": "no shader"}}
+        self.body("hidden", "hand_port", {"shader_family": "NoDraw", **lost}, template_key="nodraw")
+        self.body("off", "hand_port", {"activation_state": {"state": "inactive"}, **lost}, template_key="decal_stencil")
         missing = {"refused": 1, "runtime_value": 1, "texture_file": 1}
         for pieces, translated in (((SUIT,), 2), ((SUIT, HELMET), 2), ((HELMET,), 1), ((), 0)):
             with self.subTest(pieces=len(pieces), translated=translated):

@@ -300,7 +300,8 @@ def translation_report(materials: Iterable[Any]) -> dict[str, Any]:
         record, built_as = json.loads(material[PROP_SUBMATERIAL_JSON]), material[PROP_MATERIAL_SOURCE]
         name = record.get("submaterial_name") or ""
         lost = record.get("missing_data")
-        if built_as == _BUILT_MISSING_DATA or lost:
+        # A surface that the game does not draw keeps the cause in its record, but is not missing data.
+        if built_as == _BUILT_MISSING_DATA or (built_as == MATERIAL_BUILT_TRANSLATED and lost):
             # With no cause in its record, the exporter refused it.
             lost = lost or {"cause": "refused", "reason": _NO_GRAPH}
             missing[lost["cause"]] = missing.get(lost["cause"], 0) + 1
