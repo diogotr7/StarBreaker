@@ -1,7 +1,8 @@
 //! The `scene.blend` of a planet package or a star package: [`PlanetScene::write`].
 //!
 //! It has the body (a smooth sphere around the origin), the camera and the sky of the star system as
-//! the world. A planet has its air too (a shell around it that turns with the sun) and one sun lamp;
+//! the world. A planet has its air too (a shell around it that turns with the sun) and one sun lamp, and a
+//! sea of water has three empties that turn with the sun;
 //! a star has neither, its surface gives light. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
 //! are those of the star system; the body object has the rotation of the body.
 
@@ -9,7 +10,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirShell, Camera, Ground, GroundAir, Library, PlanetSurface, SceneObject, Sea, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirShell, Camera, Ground, GroundAir, Ice, Library, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::scene_materials::SceneMaterial;
@@ -140,7 +141,7 @@ impl PlanetScene<'_> {
         Ok(starbreaker_blend::compress_blend_bytes(&out))
     }
 
-    /// Adds the sun lamp and the air to the `objects`, which have the body, and all their datablocks
+    /// Adds the sun lamp, the air and what the sea needs to the `objects`, which have the body, and all their datablocks
     /// to `blocks`. Gives the tree of the ground.
     fn write_planet(
         &self, planet: &PlanetBody, ptrs: &mut PtrAlloc, library: &mut Library, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
@@ -156,12 +157,33 @@ impl PlanetScene<'_> {
         }
         .write(ptrs, blocks);
         objects.extend([lamp, shell]);
+        // The water finds the direction of the sun with these: see `starbreaker_nodes`, `planet_water.rs`.
+        let sun_axes = match planet.sea {
+            Some(Sea { look: SeaLook::Water(_), .. }) => std::array::from_fn(|axis| {
+                let name = format!("{} Sun {}", self.body, ["X", "Y", "Z"][axis]);
+                let mut place = Place::default();
+                place.position[axis] = self.radius;
+                SceneObject { parent: objects[0], turns_with: lamp, ..object(&name, Shows::Axes, place) }.write(ptrs, blocks)
+            }),
+            _ => [0; 3],
+        };
+        objects.extend(sun_axes.into_iter().filter(|axis| *axis != 0));
 
         let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
         let sunlight = sun.color.map(|channel| channel * sun.strength);
-        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight });
-        let sea_images = planet.sea.map(|sea| [sea.height, sea.snow_share].map(|path| self.from_package(path)));
-        let sea = planet.sea.zip(sea_images.as_ref()).map(|(sea, [height, snow_share])| Sea { height, snow_share, ..sea });
+        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes });
+        let height = planet.sea.map(|sea| self.from_package(sea.height));
+        let snow_share = planet.sea.and_then(|sea| match sea.look {
+            SeaLook::Ice(ice) => Some(self.from_package(ice.snow_share)),
+            SeaLook::Water(_) => None,
+        });
+        let sea = planet.sea.zip(height.as_deref()).map(|(sea, height)| {
+            let look = match (sea.look, snow_share.as_deref()) {
+                (SeaLook::Ice(ice), Some(snow_share)) => SeaLook::Ice(Ice { snow_share, ..ice }),
+                (look, _) => look,
+            };
+            Sea { height, look, ..sea }
+        });
         let ground_tree = match planet.ground {
             Ground::Rock { climate, colors: [first, second] } => {
                 let [climate, first, second] = [climate, first, second].map(|path| self.from_package(path));
@@ -230,7 +252,7 @@ impl PlanetScene<'_> {
 mod tests {
     use super::*;
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::SeaPart;
+    use starbreaker_nodes::{SeaPart, Water};
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     #[test]
@@ -287,13 +309,30 @@ mod tests {
         has_images(&BlendFile::parse(&gas.write().unwrap()).unwrap(), &["clouds.exr", "l.exr", "m.exr", "r.exr", "sky.world.exr", "tint.exr"]);
 
         let part = SeaPart { albedo: [0.1; 3], reflectance: [0.04; 3], smoothness: 0.5 };
-        let sea = Sea {
-            height: "Data/x/height.exr", height_size: [4, 2], level: 0.25, snow_share: "Data/x/snow.png", ice: part, ice_under_snow: [0.2; 3], snow: part,
+        let ice = SeaLook::Ice(Ice { snow_share: "Data/x/snow.png", ice: part, ice_under_snow: [0.2; 3], snow: part });
+        let with_sea = |look| {
+            let sea = Some(Sea { height: "Data/x/height.exr", height_size: [4, 2], level: 0.25, look });
+            BlendFile::parse(&PlanetScene { surface: BodySurface::Planet(PlanetBody { sea, ..planet }), ..scene.clone() }.write().unwrap()).unwrap()
         };
-        let frozen = PlanetScene { surface: BodySurface::Planet(PlanetBody { sea: Some(sea), ..planet }), ..scene.clone() };
-        has_images(&BlendFile::parse(&frozen.write().unwrap()).unwrap(), &[
-            "climate.exr", "height.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "snow.png",
-        ]);
+        let images = ["climate.exr", "height.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "snow.png"];
+        has_images(&with_sea(ice), &images);
+
+        // Water has no snow. Three empties on the axes of the body turn with the sun.
+        let water = with_sea(SeaLook::Water(Water { shore: [0.1; 3], deep: [0.2; 3], full_depth: 0.1 }));
+        has_images(&water, &images[..8]);
+        let objects: Vec<_> = water.ids(b"OB").collect();
+        assert_eq!(
+            objects.iter().map(|object| object.id_name()).collect::<Vec<_>>(),
+            ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "Camera"],
+        );
+        for (axis, empty) in objects[3..6].iter().enumerate() {
+            assert_eq!(ptr_at(empty.data, layout("Object").offset("parent")), objects[0].old_ptr);
+            let place: [f32; 3] = std::array::from_fn(|index| f32_at(empty.data, layout("Object").offset("loc") + 4 * index));
+            assert_eq!(place, std::array::from_fn(|index| if index == axis { 295.0 } else { 0.0 }));
+            let constraint = water.list(empty.data, layout("Object").offset("constraints"))[0];
+            let copy = water.block(ptr_at(constraint.data, layout("bConstraint").offset("data"))).unwrap();
+            assert_eq!(ptr_at(copy.data, layout("bRotateLikeConstraint").offset("tar")), objects[1].old_ptr);
+        }
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

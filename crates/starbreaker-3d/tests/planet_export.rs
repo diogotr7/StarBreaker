@@ -145,6 +145,45 @@ fn each_frozen_sea_has_its_level_and_its_ice() {
 }
 
 #[test]
+fn each_sea_of_water_has_its_level_and_its_colours() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let mut seas = Vec::new();
+    for planet in all_planets(&p4k).into_iter().map(|entry| entry.planet.unwrap()) {
+        // `ellis3` has no star, so it has no package.
+        if planet.ocean.as_ref().is_none_or(|ocean| ocean.frozen) || Sky::of(&p4k, &db, &planet).is_err() {
+            continue;
+        }
+        let export = export_planet(&p4k, &db, &planet).unwrap();
+        let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+        let scene: serde_json::Value = serde_json::from_slice(file(&format!("Packages/{}/scene.json", planet.id))).unwrap();
+        let sea = &scene["planet"]["surface"]["sea"];
+        assert!(!file(sea["height_map"]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
+        assert!(sea.get("ice").is_none() && sea.get("snow_share").is_none(), "{sea}");
+        let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
+        // The sky, the climate, two tables, three of the air and the height map.
+        assert_eq!(blend.ids(b"IM").count(), 8, "{}", planet.id);
+        // The body, the lamp, the air, the camera and the three empties of the water.
+        assert_eq!(blend.ids(b"OB").count(), 7, "{}", planet.id);
+        let water = &sea["water"];
+        if planet.id == "stanton1" {
+            // From the constants of a GPU frame of the game (WOR-4697).
+            for (value, wanted) in [
+                (&water["albedo"], [0.059_511, 0.039_546, 0.022_174]), (&water["shore_albedo"], [0.019_382, 0.033_105, 0.019_382]),
+            ] {
+                let value: [f64; 3] = serde_json::from_value(value.clone()).unwrap();
+                assert!(value.iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 1e-5), "{value:?}, not {wanted:?}");
+            }
+            assert_eq!(sea["height_map"]["scale"], 4096.0);
+            assert!((water["full_depth"].as_f64().unwrap() - 300.0).abs() < 1e-3, "{water}");
+            assert!((sea["level"].as_f64().unwrap() - 0.249_954).abs() < 1e-6, "{sea}");
+        }
+        seas.push(planet.id);
+    }
+    assert_eq!(seas, ["nyx1", "pyro2", "pyro3", "pyro4", "pyro5d", "pyro5e", "stanton1", "stanton4b"]);
+}
+
+#[test]
 fn each_star_gives_the_light_of_its_disc_in_the_game() {
     let Some((p4k, dcb)) = game_data() else { return };
     let db = Database::from_bytes(&dcb).unwrap();

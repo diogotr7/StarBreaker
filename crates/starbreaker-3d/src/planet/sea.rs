@@ -1,11 +1,16 @@
-//! The frozen sea of a body as the game draws it from far: [`FrozenSea::load`].
+//! The sea of a body as the game draws it from far: [`Sea::load`]. It is ice ([`FrozenSea`]) or water ([`WaterSea`]).
 //!
-//! The rule is that of the shaders `PlanetTerrain` (`QueryTerrainHeight`) and `FrozenOcean`
-//! (`PlanetOceanZPassPS`), checked against a GPU frame of microTech (WOR-4665):
+//! The ground is `(height map - fNegativeOffsetWorld) * fScaleH` metres over the radius of the body (shader
+//! `PlanetTerrain`, `QueryTerrainHeight`), and the sea lies at `OceanRadius`. So the sea is where the height map is
+//! under [`Sea::level`]. The game adds the height of the local ground tiles, which this package does not have.
 //!
-//! * The ground is `(height map - fNegativeOffsetWorld) * fScaleH` metres over the radius of the body,
-//!   and the sea lies at `OceanRadius`. So the sea is where the height map is under [`FrozenSea::level`].
-//!   The game adds the height of the local ground tiles, which this package does not have.
+//! The rule of water is that of the shader `PlanetOcean`, checked against a GPU frame of Hurston (WOR-4697);
+//! `starbreaker-nodes`, `planet_water.rs`, has it. Here are the numbers of the `.mtl`. The second colour of the water
+//! is not read: its weight comes from the ocean tiles and was 0 in that frame.
+//!
+//! The rule of ice is that of the shader `FrozenOcean` (`PlanetOceanZPassPS`), checked against a GPU frame of
+//! microTech (WOR-4665):
+//!
 //! * The sea is ice with snow on it. The snow comes from a mask and a noise ([`super::sea_snow`]).
 //! * More than a kilometre away the shader has no cracks, no small waves and no gloss map: what is
 //!   left are the values of the `.mtl`.
@@ -31,6 +36,73 @@ const SNOW_MASK_SLOT: &str = "TexSlot7";
 const SNOW_COLOR_SLOT: &str = "TexSlot11";
 const NOISE_SLOT: &str = "TexSlot12";
 
+/// The shader of a sea of water.
+const WATER_SHADER: &str = "PlanetOcean";
+/// With this flag the shader takes the reflectance from the `.mtl` and bends the light in another way.
+const OTHER_LIQUID: &str = "ALLOW_NON_WATER_OPTICS";
+/// `ShorelineDistanceFalloff` is in kilometres of depth.
+const METRES_PER_FALLOFF: f32 = 1000.0;
+
+/// The sea of a body.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Sea {
+    /// The sea is where the height map (0 to 1) is under this.
+    pub level: f64,
+    pub look: SeaLook,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum SeaLook {
+    Ice(FrozenSea),
+    Water(WaterSea),
+}
+
+impl Sea {
+    /// `None` for a body with no sea.
+    pub(super) fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Option<Self>, Error> {
+        let Some(ocean) = &planet.ocean else { return Ok(None) };
+        let path = ocean.material.as_str();
+        let set = load_mtl_with_reason(p4k, path).map_err(|reason| planet_error(path, reason))?;
+        let [material] = set.materials.as_slice() else {
+            return Err(planet_error(path, format!("expected one material, found {}", set.materials.len())));
+        };
+        let look = match (ocean.frozen, material.shader.as_str()) {
+            (true, FROZEN_SHADER) => SeaLook::Ice(FrozenSea::load(p4k, path, material)?),
+            (false, WATER_SHADER) => SeaLook::Water(WaterSea::of(material).map_err(|reason| planet_error(path, reason))?),
+            (frozen, shader) => return Err(planet_error(path, format!("a sea of {} with the shader {shader}", if frozen { "ice" } else { "water" }))),
+        };
+        Ok(Some(Self { level: sea_level(planet, ocean), look }))
+    }
+}
+
+/// A sea of water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct WaterSea {
+    /// The colour where the depth is 0, linear.
+    pub shore: [f32; 3],
+    /// The colour of deep water, linear.
+    pub deep: [f32; 3],
+    /// From this depth on, in metres, the water has the colour `deep`.
+    pub full_depth: f32,
+}
+
+impl WaterSea {
+    fn of(material: &SubMaterial) -> Result<Self, String> {
+        if material.string_gen_mask.split('%').any(|flag| flag.eq_ignore_ascii_case(OTHER_LIQUID)) {
+            return Err(format!("a sea with %{OTHER_LIQUID}, whose rule is not known"));
+        }
+        let [falloff] = parameter::<1>(material, "ShorelineDistanceFalloff")?;
+        if falloff <= 0.0 {
+            return Err(format!("ShorelineDistanceFalloff is {falloff}"));
+        }
+        Ok(Self {
+            shore: parameter(material, "WaterShorelineTintColor")?,
+            deep: authored_color(material, "Diffuse")?,
+            full_depth: falloff * METRES_PER_FALLOFF,
+        })
+    }
+}
+
 /// What one part of the sea looks like.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SeaPart {
@@ -39,11 +111,9 @@ pub(super) struct SeaPart {
     pub smoothness: f32,
 }
 
-/// The frozen sea of a body.
+/// A frozen sea.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct FrozenSea {
-    /// The sea is where the height map (0 to 1) is under this.
-    pub level: f64,
     /// Ice with no snow.
     pub ice: SeaPart,
     /// The colour of the ice where some snow lies on it. The shader goes to it with the snow.
@@ -55,17 +125,8 @@ pub(super) struct FrozenSea {
 }
 
 impl FrozenSea {
-    /// `None` for a body with no sea, or with a sea of water: the game draws water with another shader.
-    pub(super) fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Option<Self>, Error> {
-        let Some(ocean) = planet.ocean.as_ref().filter(|ocean| ocean.frozen) else { return Ok(None) };
-        let path = ocean.material.as_str();
-        let set = load_mtl_with_reason(p4k, path).map_err(|reason| planet_error(path, reason))?;
-        let [material] = set.materials.as_slice() else {
-            return Err(planet_error(path, format!("expected one material, found {}", set.materials.len())));
-        };
-        if material.shader != FROZEN_SHADER {
-            return Err(planet_error(path, format!("a frozen sea with the shader {}", material.shader)));
-        }
+    /// `path` is that of the `.mtl`.
+    fn load(p4k: &MappedP4k, path: &str, material: &SubMaterial) -> Result<Self, Error> {
         let number = |name: &str| parameter::<1>(material, name).map(|[value]| value).map_err(|reason| planet_error(path, reason));
         let color = |name: &str| parameter::<3>(material, name).map_err(|reason| planet_error(path, reason));
         let authored = |name: &str| authored_color(material, name).map_err(|reason| planet_error(path, reason));
@@ -85,8 +146,7 @@ impl FrozenSea {
             })
         };
         let snow_mask = image(SNOW_MASK_SLOT)?;
-        Ok(Some(Self {
-            level: sea_level(planet, ocean),
+        Ok(Self {
             ice: part(color("DistanceOceanColor")?, "Ice")?,
             ice_under_snow: authored("Diffuse")?,
             snow: part(snow_color(mean_color(p4k, &image(SNOW_COLOR_SLOT)?)?, color("SnowTintColor")?, number("SnowTintColorBlending")?), "Snow")?,
@@ -98,12 +158,12 @@ impl FrozenSea {
                 falloff: number("SnowMaskFalloff")?,
             },
             snow_mask,
-        }))
+        })
     }
 }
 
 /// The value of the height map at the sea.
-pub(super) fn sea_level(planet: &Planet, ocean: &Ocean) -> f64 {
+fn sea_level(planet: &Planet, ocean: &Ocean) -> f64 {
     f64::from(planet.height_negative_offset) + f64::from(ocean.radius_offset) / f64::from(planet.height_scale)
 }
 

@@ -150,6 +150,19 @@ pub struct GroundAir<'a> {
     /// The address of the shell object: its +Z points to the sun.
     pub shell: u64,
     pub sun: [f64; 3],
+    /// The addresses of three empties that turn as the shell does. They stand on +X, +Y and +Z of the body, all at the
+    /// same distance. Only a sea of water reads them: 0 for a body with none.
+    pub sun_axes: [u64; 3],
+}
+
+/// The light on the ground.
+pub(crate) struct GroundLight {
+    /// The part of the sun that the air lets through.
+    pub(crate) sun: SocketRef,
+    /// The colour of the ground times that part.
+    pub(crate) sunlit: SocketRef,
+    /// The light of the sky that the ground gives back.
+    pub(crate) sky: SocketRef,
 }
 
 impl Library {
@@ -188,9 +201,8 @@ impl Library {
         tree
     }
 
-    /// The colour of the ground with the sun as the air lets it through, and the light of the sky
-    /// that the ground gives back.
-    pub(crate) fn air_on_ground(&mut self, builder: &mut Builder, air: &GroundAir, albedo: SocketRef) -> [SocketRef; 2] {
+    /// The light on a ground of the colour `albedo`.
+    pub(crate) fn air_on_ground(&mut self, builder: &mut Builder, air: &GroundAir, albedo: SocketRef) -> GroundLight {
         let coordinates = builder.add("ShaderNodeTexCoord");
         builder.tree.node_mut(coordinates).id_ptr = air.shell;
         let position = builder.output(coordinates, "Object");
@@ -202,10 +214,10 @@ impl Library {
             let address = builder.in_band(place, band);
             self.air_image(builder, air.light, address, label)
         });
-        let lit = builder.vector("MULTIPLY", &[albedo.into(), sun.into()], "Sunlit Albedo");
+        let sunlit = builder.vector("MULTIPLY", &[albedo.into(), sun.into()], "Sunlit Albedo");
         let sky = builder.vector("MULTIPLY", &[albedo.into(), sky.into()], "");
         let sky = builder.vector("MULTIPLY", &[sky.into(), air.sun.map(|light| light / PI).into()], "Sky On Ground");
-        [lit, sky]
+        GroundLight { sun, sunlit, sky }
     }
 
     fn air_image(&mut self, builder: &mut Builder, path: &str, at: SocketRef, label: &str) -> SocketRef {
@@ -235,16 +247,7 @@ impl Builder<'_> {
         let coordinates = self.add("ShaderNodeTexCoord");
         let position = self.output(coordinates, "Object");
         let position = self.scaled(position.into(), (1.0 / shell.ground_radius).into(), "Position");
-        // `Incoming` points to the viewer.
-        let geometry = self.add("ShaderNodeNewGeometry");
-        let incoming = self.output(geometry, "Incoming");
-        let turned = self.add("ShaderNodeVectorTransform");
-        for (setting, value) in [("vector_type", "VECTOR"), ("convert_from", "WORLD"), ("convert_to", "OBJECT")] {
-            self.set(turned, setting, Setting::Text(value));
-        }
-        self.link(incoming, (turned, 0));
-        let sight = self.scaled((turned, 0).into(), (-1.0).into(), "");
-        let sight = self.vector("NORMALIZE", &[sight.into()], "Sight");
+        let sight = self.sight();
 
         let along = self.measure("DOT_PRODUCT", &[position.into(), sight.into()], "");
         let along = self.scaled(sight.into(), along.into(), "");
@@ -269,6 +272,20 @@ impl Builder<'_> {
             self.combine(u, sight, "Air UV")
         });
         SightPlace { sight, addresses, between, to_sun }
+    }
+
+    /// The direction from the viewer to the point, in the space of the object.
+    pub(crate) fn sight(&mut self) -> SocketRef {
+        // `Incoming` points to the viewer.
+        let geometry = self.add("ShaderNodeNewGeometry");
+        let incoming = self.output(geometry, "Incoming");
+        let turned = self.add("ShaderNodeVectorTransform");
+        for (setting, value) in [("vector_type", "VECTOR"), ("convert_from", "WORLD"), ("convert_to", "OBJECT")] {
+            self.set(turned, setting, Setting::Text(value));
+        }
+        self.link(incoming, (turned, 0));
+        let sight = self.scaled((turned, 0).into(), (-1.0).into(), "");
+        self.vector("NORMALIZE", &[sight.into()], "Sight")
     }
 
     /// The place of a line of sight: the way to the ground, or the height over it.
@@ -345,7 +362,7 @@ impl Builder<'_> {
     }
 
     /// A Vector Math node that gives a number.
-    fn measure(&mut self, operation: &str, operands: &[Operand], label: &str) -> SocketRef {
+    pub(crate) fn measure(&mut self, operation: &str, operands: &[Operand], label: &str) -> SocketRef {
         let (node, _) = self.vector(operation, operands, label);
         let used: Vec<usize> = (0..operands.len()).collect();
         self.use_sockets(node, &used, &[1]);

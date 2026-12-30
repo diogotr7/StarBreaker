@@ -11,7 +11,7 @@
 //! - [`fog_tree`]: the material of a fog volume.
 //! - [`Library::surface_tree`]: a surface whose shader has no graph (sky, water, beams).
 //! - [`Library::glow_surface_tree`]: a shader that only adds light (`Ping`, `VFX_Transparent`).
-//! - [`Library::planet_tree`]: a planet or moon from space ([`planet`]), with its frozen sea ([`planet_sea`]).
+//! - [`Library::planet_tree`]: a planet or moon from space ([`planet`]), with its sea of ice ([`planet_sea`]) or water ([`planet_water`]).
 //! - [`Library::star_tree`]: the disc of a star ([`star`]).
 //! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
 //! - [`Glows`]: the textures that a glow reads.
@@ -62,6 +62,7 @@ pub mod plan;
 mod planet;
 mod planet_air;
 mod planet_sea;
+mod planet_water;
 mod print;
 mod probe;
 mod projector;
@@ -92,7 +93,8 @@ pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
 pub use planet::{Ground, PlanetSurface};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
-pub use planet_sea::{Sea, SeaPart};
+pub use planet_sea::{Ice, Sea, SeaLook, SeaPart};
+pub use planet_water::Water;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
 pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
