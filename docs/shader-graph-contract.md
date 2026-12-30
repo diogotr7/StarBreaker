@@ -687,7 +687,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-31` (WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube map read by a direction is a read of the image of its faces. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -1499,6 +1499,14 @@ has no other writer. `source.translator_version` is `tidy-31` (WOR-4306: a loop 
   differ in size). This is for each read, not for each texture.
 - **3-D textures.** The image is an atlas of the slices. The graph reads the
   two nearest slices and mixes them.
+- **Cube maps (WOR-4623).** A cube map in the material's own slot that the
+  shader reads by a direction (the room pictures `RoomMap1` to `RoomMap4` of
+  `HardSurface` `%INTERIOR_MAPPING`) is an EXR image of its six faces, one
+  below the other: +X, -X, +Y, -Y, +Z, -Z. The graph finds the face and the
+  point in it from the direction, and makes one 2-D read, half a pixel inside
+  the face. The game filters across the edge of a face; the graph does not.
+  Only BC6H cube maps, which is every room picture in the game. Another format
+  keeps the refusal "texture with 3 coordinates".
 - **Image arrays.** The `LayerBlend_V2` shader reads the images of its layers
   from three image arrays (diffuse, normal, gloss) that the game makes at
   run time, at an index from a packed word of the material
@@ -2181,7 +2189,8 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - **Refused.** A graph with a bit operation or an unsigned compare on a
   value that is not a constant, a screen derivative that is not
   the detail level of a texture read, a logarithm, a constant that is not
-  finite, or a texture that is read with three coordinates.
+  finite, or a texture that is read with three coordinates and is no volume
+  texture and no BC6H cube map.
 - **Check.** `tidy::check` compares the file with the scalar graph on
   pseudo-random inputs. The exporter runs it for each graph file that it
   writes, and the report of the export (`shader_graphs.json`, field `graphs`)

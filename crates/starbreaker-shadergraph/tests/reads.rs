@@ -24,6 +24,7 @@ fn texture(name: &str) -> TextureInput {
         channels: IMAGE,
         margin: [0.0, 0.0],
         volume: None,
+        cube: None,
         layer: None,
     }
 }
@@ -62,9 +63,10 @@ struct Images<'a> {
 impl Images<'_> {
     /// The exported image at a point. An atlas is `width * depth` pixels wide.
     fn image(&self, name: &str, u: f32, v: f32) -> [f32; 4] {
-        let size = match self.textures[name].volume {
-            Some([w, h, d]) => [(w * d) as i64, h as i64],
-            None => self.size,
+        let size = match (self.textures[name].volume, self.textures[name].cube) {
+            (Some([w, h, d]), _) => [(w * d) as i64, h as i64],
+            (None, Some(face)) => [face as i64, face as i64 * 6],
+            (None, None) => self.size,
         };
         bilinear(name, size, u, v)
     }
@@ -258,6 +260,50 @@ fn a_volume_texture_is_two_reads_of_its_atlas_and_a_mix() {
     }
 }
 
+/// The direction of the point (`s`, `t`), each from -1 to 1 (right, down),
+/// of each face of a cube map: the table of the Direct3D documentation.
+fn face_direction(face: usize, s: f32, t: f32) -> [f32; 3] {
+    [[1.0, -t, -s], [-1.0, -t, s], [s, 1.0, t], [s, -1.0, -t], [s, -t, 1.0], [-s, -t, -1.0]][face]
+}
+
+#[test]
+fn a_cube_map_is_one_read_of_the_face_that_the_direction_points_at() {
+    const FACE: i64 = 8;
+    let mut g = Graph::new();
+    let d = ["x", "y", "z"].map(|name| g.leaf(Kind::F, name));
+    let room = g.tex(read("Room", "wrap", 3), &d, None);
+    let roots = (0..4).map(|c| g.tex_channel(room, c)).collect();
+    let textures = BTreeMap::from([("Room".to_owned(), TextureInput { cube: Some(FACE as u32), ..texture("Room") })]);
+    let case = Case { g, roots, textures };
+    let (g, roots) = case.plain().unwrap();
+    let mut out = Vec::new();
+    // Pixel centres, points between them, and the edge of the face, where the
+    // read stays in the face. The length of the direction has no effect.
+    for face in 0..6 {
+        for (u, v, length) in [(0.0625, 0.0625, 1.0), (0.9375, 0.3125, 0.2), (0.4, 0.7, 7.0), (0.55, 0.12, 3.0), (0.999, 0.5, 1.0), (0.3, 0.001, 1.0)] {
+            let [x, y, z] = face_direction(face, 2.0 * u - 1.0, 2.0 * v - 1.0).map(|c| c * length);
+            let leaves = [("x", x), ("y", y), ("z", z)];
+            let mut exported = Exported(Images { leaves: &leaves, textures: &case.textures, size: [0, 0], seen: Vec::new() });
+            let after: Vec<f32> = g.evaluate(&roots, &mut exported).into_iter().map(f32::from_bits).collect();
+            // The face alone: its pixels are the rows `face * FACE ..` of the image.
+            let (px, py) = ((u * FACE as f32 - 0.5).clamp(0.0, 7.0), (v * FACE as f32 - 0.5).clamp(0.0, 7.0));
+            let (x0, y0) = ((px as i64).min(FACE - 2), (py as i64).min(FACE - 2));
+            let (fx, fy) = (px - x0 as f32, py - y0 as f32);
+            let at = |dx, dy| pixel("Room", x0 + dx, face as i64 * FACE + y0 + dy);
+            let (a, b, c, e) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+            let face_alone: Vec<f32> = (0..4)
+                .map(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + e[i] * fx) * fy)
+                .collect();
+            for (want, got) in face_alone.iter().zip(&after) {
+                assert!((want - got).abs() < 2e-5, "face {face} at {u}, {v}: want {face_alone:?}, got {after:?}");
+            }
+            assert_eq!(exported.0.seen.len(), 1, "one read of the image");
+            out.push(after);
+        }
+    }
+    assert_eq!(out.len(), 36);
+}
+
 #[test]
 fn the_level_of_a_read_stays() {
     let mut g = Graph::new();
@@ -293,6 +339,8 @@ fn a_read_with_no_plain_form_is_refused_with_the_reason() {
     assert_eq!(refusal(fetch, 2, &[texture("Lut")]), Error::Unsupported("texture Lut is read by a texel fetch".into()));
     assert_eq!(refusal(read("Lut", "wrap", 3), 3, &[texture("Lut")]), Error::Unsupported("texture with 3 coordinates: Lut".into()));
     assert_eq!(refusal(read("Hue", "wrap", 2), 2, &[volume]), Error::Unsupported("texture with 2 coordinates: Hue".into()));
+    let cube = TextureInput { cube: Some(8), ..texture("Room") };
+    assert_eq!(refusal(read("Room", "wrap", 2), 2, &[cube]), Error::Unsupported("texture with 2 coordinates: Room".into()));
 }
 
 #[test]

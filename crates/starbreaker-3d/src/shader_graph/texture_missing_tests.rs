@@ -33,7 +33,7 @@ fn absent_slot_channels_do_not_replace_an_unexported_image_or_virtual_input() {
     ] {
         let mut info = |path: &str| -> Result<DdsInfo, NoFormat> {
             assert!(!virtual_slot, "a virtual input is not looked up: {path}");
-            Ok(DdsInfo { unorm: true, srgb: false, signed: false, size: (4, 4), average: None })
+            Ok(DdsInfo { unorm: true, srgb: false, signed: false, size: (4, 4), cube: false, average: None })
         };
         let out = textures_no_slot(&table(), &synthetic_slot(source, virtual_slot), &mut info);
         assert!(!out.constants.contains_key("Synthetic"), "{source}");
@@ -75,7 +75,7 @@ fn missing_hardsurface_layer_texture_uses_archive_image_and_neutral_average() {
     let replacement = "Engine/EngineAssets/TextureMsg/ReplaceMeRelease.dds";
     let mut info = |path: &str| match path {
         path if path == replacement => Ok(DdsInfo {
-            unorm: true, srgb: true, signed: false, size: (4, 4), average: Some(0.25)
+            unorm: true, srgb: true, signed: false, size: (4, 4), cube: false, average: Some(0.25)
         }),
         "synthetic/unreadable.dds" => Err(NoFormat::Refused("synthetic read failure".into())),
         _ => Err(NoFormat::NotInGameData),

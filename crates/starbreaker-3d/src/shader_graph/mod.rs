@@ -111,7 +111,8 @@ use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant};
 use starbreaker_shadergraph::vertex::Assumption;
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate_pixel, unproven};
 
-use crate::decomposed::OutputFiles;
+use crate::decomposed::env_probes::encode_cube;
+use crate::decomposed::{OutputFiles, replace_extension};
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k, texture_p4k_path};
 use missing_data::MissingCause;
@@ -183,6 +184,8 @@ struct EngineTexture {
     size: [u32; 2],
     /// Depth of a volume texture.
     depth: Option<u32>,
+    /// The image is the six faces of a cube map, each `size` pixels.
+    cube: bool,
 }
 
 /// The output files of an export, shared by the worker threads.
@@ -840,7 +843,7 @@ impl Shared {
             let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
                 | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
                 | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb));
-            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, average: header.average_brightness() })
+            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
@@ -961,14 +964,20 @@ impl Shared {
                 let image = png(atlas.width * atlas.depth, atlas.height, atlas.rgba)?;
                 let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
                 let size = [atlas.width, atlas.height];
-                return Ok(EngineTexture { path: out, encoding, size, depth: Some(atlas.depth) });
+                return Ok(EngineTexture { path: out, encoding, size, depth: Some(atlas.depth), cube: false });
             }
             let reader = P4kSiblingReader { p4k, base_path: p4k_path };
             let dds = DdsFile::from_split(&bytes, &reader).map_err(|e| format!("{path}: {e}"))?;
             let (width, height) = dds.dimensions(0);
+            if let Some((face, rgb)) = dds.decode_bc6h_cube_faces(0).map_err(|e| format!("{path}: {e}"))? {
+                let image = encode_cube(face, &rgb).ok_or_else(|| format!("{path}: its faces have no image"))?;
+                let out = replace_extension(&engine_output_path(path, false), ".exr");
+                let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
+                return Ok(EngineTexture { path: out, encoding: Encoding::Linear, size: [face, face], depth: None, cube: true });
+            }
             let image = png(width, height, dds.decode_rgba(0).map_err(|e| format!("{path}: {e}"))?)?;
             let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), engine_output_path(path, false), image);
-            Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None })
+            Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None, cube: false })
         };
         let result = export();
         engine.insert(path.to_owned(), result.clone());
@@ -1130,10 +1139,14 @@ impl Shared {
         // The textures that the graph reads. A dither texture has no file:
         // its read becomes the `view` input `view_dither` (`plain_reads`).
         let mut read: BTreeSet<String> = BTreeSet::new();
+        let mut by_direction: BTreeSet<String> = BTreeSet::new();
         for n in variant.graph.live(&surface.roots()) {
             if let Op::Tex(tex) = &variant.graph.node(n).op {
                 if !table.dither_textures.contains_key(&tex.image) {
                     read.insert(tex.image.clone());
+                    if tex.coords == 3 {
+                        by_direction.insert(tex.image.clone());
+                    }
                 }
             }
         }
@@ -1176,10 +1189,33 @@ impl Shared {
                 // between materials: no margin (as `textures::resolve`).
                 margin: if own { [0.0, 0.0] } else { [0.5 / t.size[0] as f32, 0.5 / t.size[1] as f32] },
                 volume: t.depth.map(|depth| [t.size[0], t.size[1], depth]),
+                cube: t.cube.then_some(t.size[0]),
                 layer: None,
             };
             textures.inputs.insert(image.clone(), input);
             textures.paths.insert(image, t.path.clone());
+        }
+        // The material's own cube maps that the graph reads by a direction
+        // (the room pictures of an interior window, WOR-4623).
+        for image in &by_direction {
+            let Some(source) = textures.cubes.get(image) else { continue };
+            let t = self.engine_texture(files, p4k, &texture_p4k_path(source))?;
+            if !t.cube {
+                continue;
+            }
+            let input = TextureInput {
+                unorm: false,
+                name: image.clone(),
+                class: InputClass::Texture,
+                encoding: t.encoding,
+                channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Constant(1.0)],
+                margin: [0.0, 0.0],
+                volume: None,
+                cube: Some(t.size[0]),
+                layer: None,
+            };
+            textures.inputs.insert(image.clone(), input);
+            textures.paths.insert(image.clone(), t.path);
         }
         textures.inputs.retain(|image, _| read.contains(image));
         if let Some(image) = read.iter().find(|image| !textures.inputs.contains_key(*image)) {

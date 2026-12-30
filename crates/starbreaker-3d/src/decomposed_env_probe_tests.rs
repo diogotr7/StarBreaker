@@ -11,7 +11,7 @@ fn probe_zip16_preserves_stacked_half_float_rgb() {
     let height = face * 6;
     let rgb: Vec<f32> = (0..face * height * 3).map(|value| value as f32 / 8.0).collect();
     let rle = super::super::float_rgb_to_exr(face, height, &rgb, true).unwrap();
-    let zip16 = encode_probe_cube(face, &rgb).unwrap();
+    let zip16 = encode_cube(face, &rgb).unwrap();
     let read_layer = |bytes: &[u8]| {
         read()
             .no_deep_data()

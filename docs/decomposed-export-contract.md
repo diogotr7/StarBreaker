@@ -2579,7 +2579,7 @@ family shader). The `cause` is one of:
 | `layer` | The shader reads a layer that the material does not have, a layer entry with no file, or a layer whose file has a shader with none of the layer parameters that the shader reads. |
 | `per_vertex_value` | The vertex stage computes a value of the material for each vertex and the graph has no per-vertex input for it (also wind bending, which reads the time and the world's wind). |
 | `random_value` | The engine gives the value a random number at run time (a TexMod jitter: a new random UV offset each period). |
-| `runtime_value` | The engine supplies a value the graph needs at run time. Examples include instance glow for a DisplayScreen with an image file (a render target screen has `ui_image_missing_data` in its `shader_graph` record) and scene textures such as the planet's environment probe or `$OceanNormalMap`. |
+| `runtime_value` | The engine supplies a value the graph needs at run time. Examples include instance glow for a DisplayScreen with an image file (a render target screen has `ui_image_missing_data` in its `shader_graph` record) and scene textures such as `$OceanNormalMap`. |
 | `engine_slot` | An empty texture slot names an engine slot that only Star Engine has, and no source gives its default texture. |
 | `shader_variant` | The shader cache has no compiled pixel shader of the pass for the material's flags. |
 | `undefined_value` | With the material's values the shader's math is undefined (it divides by 0, for example Illum `AnimGlowNumFrames = 0`). |

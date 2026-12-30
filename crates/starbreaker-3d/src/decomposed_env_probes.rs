@@ -130,10 +130,11 @@ pub(crate) fn cube_exr(p4k: &MappedP4k, source: &str, socpak_bytes: Option<&[u8]
         }
     };
     let (face, rgb) = dds.decode_bc6h_cube_faces(0).ok()??;
-    encode_probe_cube(face, &rgb)
+    encode_cube(face, &rgb)
 }
 
-fn encode_probe_cube(face: u32, rgb: &[f32]) -> Option<Vec<u8>> {
+/// The six stacked faces of a cube as a half-float EXR.
+pub(crate) fn encode_cube(face: u32, rgb: &[f32]) -> Option<Vec<u8>> {
     rgb_to_exr(face, face * 6, rgb, true, Encoding::SMALL_LOSSLESS)
 }
 
