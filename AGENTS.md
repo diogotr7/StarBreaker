@@ -19,7 +19,7 @@ applies:
 - `crates/starbreaker-3d/` — scene graph, `.soc` / light / interior
   parsing, entity / character / armour assembly, GLB and decomposed
   export (`src/decomposed.rs`, `src/socpak.rs`, `src/types.rs`).
-  Planet and star packages (`planet export`): `src/planet/` (the light of the air: `air.rs`, the frozen sea: `sea.rs`), contract chapters "Planet packages", "Star packages".
+  Planet and star packages (`planet export`): `src/planet/` (the light of the air: `air.rs`, the sea: `sea.rs`), contract chapters "Planet packages", "Star packages".
 - `crates/starbreaker-blend/` — `.blend` library writer used by the decomposed export.
   A file of datablocks only, for append (the finished materials of an outfit): `src/datablock_file.rs`.
   Shader node trees and shared groups go through `src/node_tree/`; check a change in
@@ -49,7 +49,7 @@ applies:
 - `crates/starbreaker-nodes/` — makes every Blender material; the add-on makes none (WOR-3924). The node tree of a translated material (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
   what it cannot write yet), of the relief decals (`relief.rs`), of the projected decals
   (`projector.rs`), of the families with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar
-  holograms (`fog.rs`, `card.rs`, `mesh_object.rs`), of the planets (`planet.rs`, their air `planet_air.rs`, their sea `planet_sea.rs`, with the sphere, camera and sun of `view.rs`) and stars (`star.rs`), and the modifiers for NoDraw faces and glass panes (`face_modifiers.rs`). `starbreaker-3d` puts them into `scene.blend`
+  holograms (`fog.rs`, `card.rs`, `mesh_object.rs`), of the planets (`planet.rs`, their air `planet_air.rs`, their sea `planet_sea.rs` and `planet_water.rs`, with the sphere, camera and sun of `view.rs`) and stars (`star.rs`), and the modifiers for NoDraw faces and glass panes (`face_modifiers.rs`). `starbreaker-3d` puts them into `scene.blend`
   (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`, `face_modifiers.rs`). `data/` was recorded
   in Blender 5.1 with the add-on of the tag `last-material-builder`: never edit it by hand, see its `README.md`.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas

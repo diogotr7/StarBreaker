@@ -3524,7 +3524,7 @@ of its system (WOR-4650, WOR-4664, WOR-4665, WOR-4666).
 `<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
 and renders in Blender with no add-on. The add-on does not load these packages.
 
-It is not a model of the ground: there is no relief, and no sea of water, clouds or city light yet. A sea of ice is there.
+It is not a model of the ground: there is no relief, and no clouds or city light yet. A sea of ice or water is there.
 
 ### Files
 
@@ -3535,7 +3535,7 @@ It is not a model of the ground: there is no relief, and no sea of water, clouds
 | `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
 | `Data/<climate map>.exr` | Rock bodies. The climate map, 32-bit float, linear. Red and green are its two values. |
 | `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
-| `Data/<height map>.exr` | Bodies with a frozen sea. The global height map, 32-bit float, linear, 0 to 1 in red. |
+| `Data/<height map>.exr` | Bodies with a sea. The global height map, 32-bit float, linear, 0 to 1 in red. |
 | `Data/<container>.sea_snow.png` | Bodies with a frozen sea. How much of the ice is under snow, 8-bit grey, linear, 4096 × 2048, see [Sea](#sea). |
 | `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
@@ -3569,10 +3569,12 @@ rest. All lengths are in metres.
 | `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
 | `surface.near_colors` | Rock bodies only. The two table images, mip 0 first. |
 | `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
-| `surface.sea` | Bodies with a frozen sea only, see [Sea](#sea). |
+| `surface.sea` | Bodies with a sea only, see [Sea](#sea). |
 | `surface.sea.material`, `surface.sea.level` | The ocean material. The sea is where the height map is under `level`. |
-| `surface.sea.height_map`, `surface.sea.snow_share` | Each has `source`, the game file, and `image`, the exported one. For `snow_share` the source is the mask that the rule starts from. |
-| `surface.sea.ice`, `surface.sea.snow` | `albedo`, `specular` (reflectance) and `smoothness` of the two, linear. `ice.albedo_under_snow` is the albedo that the ice goes to where some snow lies on it. |
+| `surface.sea.height_map` | `source`, the game file, `image`, the exported one, and `scale`, the metres between the values 0 and 1. |
+| `surface.sea.water` | A sea of water only. `shore_albedo` is the colour of the water where its depth is 0, `albedo` that of deep water, both linear. `full_depth` is the depth from which on it has the colour `albedo`. |
+| `surface.sea.snow_share` | A frozen sea only. `source`, the mask that the rule starts from, and `image`, the exported one. |
+| `surface.sea.ice`, `surface.sea.snow` | A frozen sea only. `albedo`, `specular` (reflectance) and `smoothness` of the two, linear. `ice.albedo_under_snow` is the albedo that the ice goes to where some snow lies on it. |
 | `air.top_radius` | Radius of the top of the air. |
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
@@ -3616,7 +3618,7 @@ A gas giant (`stanton2`, `pyro5`) has another rule in the same shader. In place 
 
 The gradient of both bodies is stored linear, not sRGB, and the game reads it that way (checked in a GPU frame).
 
-A body with a frozen sea has the sea on this ground, see [Sea](#sea).
+A body with a sea has the sea on this ground, see [Sea](#sea).
 
 The mesh is a sphere of 256 × 128 faces with smooth normals. The nodes work out `u` and `v` from the place on
 the sphere and not from a UV map, so there is no seam and no error at the poles. The flat faces move a
@@ -3624,8 +3626,9 @@ shaded point by less than 0.0002 of the radius along the view.
 
 ### Sea
 
-A sea is in the package when the game data say that it is frozen: `stanton2c`, `stanton4`, `stanton4c` and `pyro6`. The game draws
-a sea of water with another shader (`PlanetOcean`). The package of such a body has no `surface.sea` and shows the ground of the sea.
+Four bodies have a frozen sea: `stanton2c`, `stanton4`, `stanton4c` and `pyro6`. Nine have a sea of water: `stanton1`, `stanton4b`, `pyro2`,
+`pyro3`, `pyro4`, `pyro5d`, `pyro5e`, `nyx1` and `ellis3` (which has no package, see [Refused bodies](#refused-bodies)). The game data say
+which it is, and the game draws the two with different shaders.
 
 **Where it is.** The game (shader `PlanetTerrain`, `QueryTerrainHeight`) puts the ground at (height map − negative offset) × height scale
 over the radius, and the sea at the radius plus its own offset. So the sea is where the height map is under
@@ -3635,7 +3638,7 @@ over the radius, and the sea at the radius plus its own offset. So the sea is wh
 which is 0.25 on microTech. The game reads the height at texel `u` × width with no shift of half a texel. An image
 in Blender has that shift, so the nodes move the address by half a texel.
 
-**What it looks like.** The rule is that of the shader `FrozenOcean` from far. The dark parts are bare ice, not open water. The light parts are snow on the ice.
+**Ice.** The rule is that of the shader `FrozenOcean` from far. The dark parts are bare ice, not open water. The light parts are snow on the ice.
 
 1. *m* is the snow mask at (`u`, `v`), *noise* a noise of random values with `SnowMaskNoiseIteration` octaves, and *small* the mean of the image in `TexSlot12`.
 2. The share of snow *S* is a smooth step of *m* × (*noise* + 0.05 × *small* + *m*), from `SnowMaskThreshold` − `SnowMaskFalloff` to `SnowMaskThreshold` + `SnowMaskFalloff`.
@@ -3648,6 +3651,23 @@ at more than a kilometre, so the package has none.
 
 From orbit the game does not stream the mask in: it has only the levels of the `.dds` file and of its first numbered part. In a GPU frame of
 microTech the mask of 2048 × 2048 is bound with 32 × 32. The exporter reads that level. With the full mask about half of the sea would be dark.
+
+**Water.** The rule is that of the shader `PlanetOcean` from far, where the water is flat. Only the sun lights it. Its light depends on the line of sight:
+
+1. The depth is (`level` − height) × `height_map.scale`. The colour goes in a straight line from `shore_albedo` at the depth 0 to `albedo` at `full_depth`.
+2. *c* is the cosine between the line of sight and the way to the sun. The phase is 0.64 / (4π × (1 − 0.6 *c*)²): the water is
+   16 times brighter against the sun than with the sun behind the viewer. This is the formula of the shader source; the frame proves it only with
+   the sun behind the camera, see [Known differences from the game](#known-differences-from-the-game).
+3. *F* = 0.027 + 0.973 × (1 − cosine between up and the way to the viewer)⁵.
+4. The light from the water is sun × cosine of the sun × colour × phase / 0.3 × (1 − *F*).
+5. The glint of the sun on the water is a GGX lobe with the smoothness 0.84 and the reflectance 0.027, times *F*. The lobe has its own Fresnel, that of the
+   half vector, so the Fresnel counts two times, as in the game.
+
+The sun is the light after its way through the air, as on the ground, and the air comes on top. The light of the sky does not light the water: the game has none there from orbit.
+The numbers are constants of the shader. The two colours and the depth are `WaterShorelineTintColor`, `Diffuse` and `ShorelineDistanceFalloff` of the ocean material.
+
+The material has a diffuse and a glossy node for this next to the ground. Three empties, `<body> Sun X`, `Sun Y` and `Sun Z`, turn with the lamp as the shell of
+the air does: the material finds the way to the sun with them. Turn the lamp, and the water follows. Keep them with the body when you copy it to another scene.
 
 ### Air
 
@@ -3700,6 +3720,7 @@ sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact p
 The command writes nothing and says why when:
 
 - the body is a gas giant that names no cloud map or no tint gradient;
+- its sea has another shader than the two in [Sea](#sea), or water with the shader flag `%ALLOW_NON_WATER_OPTICS`: that rule is not known;
 - the folder of its star system has no sky, or not exactly one star, or does not place the body one time
   (`ellis3` in LIVE 4.x: its folder has the body only). The exporter makes up no light.
 
@@ -3723,7 +3744,7 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
   point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
 
-The sea, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
+The sea of ice, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
 
 - 97.0 % of the pixels of the disc are sea or land as in the game. The others are at the shores: the game adds the height of its local ground tiles,
   and the package does not have them.
@@ -3731,6 +3752,42 @@ The sea, compared in WOR-4665 with the colour buffer of a GPU frame of microTech
 - The land in that frame has more colours than the far view that the package shows. The sea does not change it.
 - The other three frozen seas have the same rule and were not compared with a capture.
 - It is not known at which distance the game streams a larger level of the mask in. With it the sea has more bare ice than the package shows.
+
+The sea of water, compared in WOR-4697 and WOR-4724 with one GPU frame of Hurston (`stanton1`), 2,000 km above the ground, same camera and same sun.
+All values are linear. Each number has its method:
+
+- The rule. Method: the rule in numpy, with the sun and the air of the frame, against the colour buffer of the game before and after its sea.
+  The mean error is at most 0.000022 for each channel; the water itself gives 0.0001 to 0.0007 there after the air, the air about 0.1.
+  The sun is behind the camera there: phase / 0.3 is only 0.07 to 0.11.
+- The colour of the water. Method: the colour fitted to the frame against the rule, by depth. With the depth of the game's own tiles it is right within 0.001
+  for each channel from 10 m down. The package has the height map only, which is 25 m deeper (median). So its red is up to 0.004 too high in water 10 to 300 m
+  deep: at 150 to 200 m it is 0.0468, in the game 0.0430.
+- The place. Method: the exported height map at each sea pixel of the frame. 97.6 % of them are sea in the package. The others are at the shores, as for the ice.
+- The light of the water. Method: Blender render (Cycles, 64 samples) of the package with no air and no sky, against the rule in numpy with the sun of the frame.
+  The mean is 0.1 to 0.3 % too bright for each channel, on the 26,988 pixels in clear sun that are more than two pixels from the shore. Both sides use the
+  exported height map, so this shows that the nodes follow the rule. It does not show the error of the colour from the depth, above. Without the
+  water the ground of the sea was there, 30 times too bright in red and 80 times in blue. At the shore a pixel mixes water and bright land, so there the package depends on the exact shore.
+- The picture with air. Method: Blender render of the package against the colour buffer, same pixels. The mean difference is 0.035, 0.027 and 0.018 in red, green and blue, and
+  0.051, 0.033 and 0.022 without the water. The clouds of the game are in it: they shade 41 % of the lit sea in that frame, and the package has none.
+- The glint. **Not** compared with the game: the mirror point is not in the frame, and the glint is under 0.00001 there. Method: Blender render of a body that is all
+  water, with no air, against the rule in numpy. The light of the whole glint is right within 3 % with the sun 0 to 100 degrees from the viewer, and 15 % too bright at 130 degrees. Its
+  middle is up to 1.8 times brighter and its edge smaller: the game makes the lobe wider for the size of the sun, and in Blender the lamp has that size.
+- The water seen nearer to the sun. **Not** compared with the game. Method: the same renders against the rule in numpy, where the glint is under 2 % of the water. The
+  package is 0.2 to 0.4 % too dark with the sun 0, 60 and 100 degrees from the viewer (phase / 0.3 from 0.07 to 0.31). At 130 degrees (0.53 to 0.67), where the
+  glint is under 10 %, it is 0.8 to 2.3 % too dark. At 150 degrees the glint covers all the water, so there is no number.
+- EEVEE. Method: both engines, same package and camera. The dark parts, most of them water, are 3 % darker than in Cycles without the air and 2 % brighter with it.
+
+Not proven for a sea of water:
+
+- The water seen against the sun. The frame proves the phase / 0.3 from 0.07 to 0.11, with the sun behind the camera. The rest, up to 1.06, comes from the shader
+  source only (`WaterOptics`, `INSCATTERING_K` = 0.6). The renders above prove that the nodes follow the rule there, not that the game does.
+- The second colour. The shader can mix in `WaterSecondaryColor` and `WaterSecondaryShorelineTintColor` with a weight from the ocean tiles. The weight was 0 on
+  Hurston. Only `nyx1` sets these colours; the package does not use them.
+- Water under about 10 m, where the ground shows through. The package shows the colour of the shore there. On Hurston 1 % of the sea is less than 5 m deep.
+- The density of the water, which sets that limit of 10 m. The package leaves it out. The shader takes the larger of `WaterFogDensityOverride` of the material and the
+  density of the ocean tile. Hurston has the override 25. It is 0 on `stanton4b`, `pyro2`, `pyro3`, `pyro4`, `pyro5d`, `pyro5e` and `ellis3`: there the density of the
+  tile decides, and nobody has read it. So the 10 m are an assumption for these seven, and the ground can show through deeper water.
+- The other bodies have the same rule and were not compared with a capture.
 
 The air, compared in WOR-4664 with the game's near view of microTech, same camera and same light:
 

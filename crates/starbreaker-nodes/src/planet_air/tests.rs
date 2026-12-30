@@ -49,7 +49,7 @@ fn each_line_of_sight_reads_its_texel() {
         for line in (0..AirLayout::VIEW_SIZE[1]).filter(|line| ![SIGHTS - 1, SIGHTS].contains(line)).step_by(7) {
             let view = layout.view([column, line]);
             let (point, sight) = line_of(&view);
-            let reader = Reader { tree: &tree, point, in_shell: [f64::NAN; 3], incoming: sight.map(|axis| -axis), pictures: &pictures };
+            let reader = Reader { incoming: sight.map(|axis| -axis), ..Reader::of_body(&tree, point, &pictures) };
             for label in ["Rayleigh Light", "Mie Light"] {
                 let [read_column, read_line, _] = reader.output((reader.node(label), 0));
                 assert!(near(read_column, column) && near(read_line, line), "{view:?}: {read_column} {read_line}, not {column} {line}");
@@ -74,7 +74,7 @@ fn an_angle_between_two_reads_both() {
     let view = AirLayout::new(TOP).view([SUN_HEIGHTS / 2 + 9, 80]);
     for place in [0.0, 0.25, 1.75, 2.5, 5.5, 6.9, 7.0] {
         let (point, sight) = line_of(&AirView { side: 2.0 * place / 7.0 - 1.0, ..view });
-        let reader = Reader { tree: &tree, point, in_shell: [f64::NAN; 3], incoming: sight.map(|axis| -axis), pictures: &pictures };
+        let reader = Reader { incoming: sight.map(|axis| -axis), ..Reader::of_body(&tree, point, &pictures) };
         let [got, _, _] = reader.output((reader.node("Mie Light"), 0));
         assert!((got - place).abs() < 1e-3, "{got}, not {place}");
     }
@@ -87,7 +87,7 @@ fn the_light_has_the_two_phases_and_the_sun() {
     let pictures = [("Air Rayleigh", &rayleigh), ("Air Mie", &mie), ("Air Through", &light)];
     // The sight is 60 degrees from the sun: the cosine is 0.5, and G is 0.6.
     let sight = [0.75f64.sqrt(), 0.0, 0.5];
-    let reader = Reader { tree: &tree, point: [-RADIUS * TOP, 0.0, 0.0], in_shell: [f64::NAN; 3], incoming: sight.map(|axis| -axis), pictures: &pictures };
+    let reader = Reader { incoming: sight.map(|axis| -axis), ..Reader::of_body(&tree, [-RADIUS * TOP, 0.0, 0.0], &pictures) };
     let got = reader.output((reader.node("Air Light"), 0));
     let phases = [3.0 / (16.0 * PI) * 1.25, 3.0 / (8.0 * PI) * (0.64 / 2.36) * 1.25 / 0.76f64.powf(1.5)];
     for (got, wanted) in got.iter().zip([2.0 * phases[0], 3.0 * phases[1], 4.0 * (phases[0] + phases[1])]) {

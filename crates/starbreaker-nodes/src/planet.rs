@@ -4,8 +4,8 @@
 //! gives a longitude and a latitude, they address the climate map, and its two values address the
 //! colour table of the ground. The game reads the table half-way between its mips 0 and 1, so the
 //! colour is the mean of the two. The surface has no smoothness, and the reflectance of its `.mtl`.
-//! The air ([`crate::planet_air`]) dims the sun on it and lights it from the sky. A frozen sea
-//! ([`crate::planet_sea`]) covers the low ground.
+//! The air ([`crate::planet_air`]) dims the sun on it and lights it from the sky. A sea of ice
+//! ([`crate::planet_sea`]) or water ([`crate::planet_water`]) covers the low ground.
 //!
 //! The rows of an image go up from the bottom in Blender and down from the top in the game, so each
 //! `v` of the game is `1 - v` here.
@@ -22,7 +22,7 @@ use crate::builder::{Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet_air::GroundAir;
-use crate::planet_sea::Sea;
+use crate::planet_sea::{Sea, SeaLook};
 use crate::surface::TextureFile;
 
 const SURFACE_GROUP: &str = "SB To Principled Standard";
@@ -67,9 +67,13 @@ impl Library {
             Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
             Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
         };
-        let sea = surface.sea.map(|sea| self.sea_on_ground(&mut builder, uv, &sea, albedo, surface.reflectance));
-        let albedo = sea.as_ref().map_or(albedo, |sea| sea.albedo);
-        let [albedo, sky] = self.air_on_ground(&mut builder, &surface.air, albedo);
+        let sea = surface.sea.map(|sea| (self.sea_place(&mut builder, uv, &sea), sea.look));
+        let ice = match sea {
+            Some((place, SeaLook::Ice(ice))) => Some(self.ice_on_ground(&mut builder, uv, place.is_sea, &ice, albedo, surface.reflectance)),
+            _ => None,
+        };
+        let albedo = ice.as_ref().map_or(albedo, |ice| ice.albedo);
+        let light = self.air_on_ground(&mut builder, &surface.air, albedo);
 
         let lighting = self.fixed_node(&mut builder, SURFACE_GROUP, "");
         let geometry = builder.add("ShaderNodeNewGeometry");
@@ -78,19 +82,23 @@ impl Library {
             let index = builder.tree.node_ref(lighting).inputs().position(|socket| socket.name == name);
             (lighting, index.unwrap_or_else(|| panic!("{SURFACE_GROUP} has no input {name}")))
         };
-        for (name, from) in [("Albedo", albedo), ("Normal", normal), ("Emission", sky)] {
+        for (name, from) in [("Albedo", light.sunlit), ("Normal", normal), ("Emission", light.sky)] {
             let to = input(&builder, name);
             builder.link(from, to);
         }
-        let (smoothness, reflectance) = match sea {
-            Some(sea) => (Operand::from(sea.smoothness), Operand::from(sea.reflectance)),
+        let (smoothness, reflectance) = match ice {
+            Some(ice) => (Operand::from(ice.smoothness), Operand::from(ice.reflectance)),
             None => (0.0.into(), surface.reflectance.into()),
         };
         for (name, value) in [("Smoothness", smoothness), ("Reflectance", reflectance), ("Alpha", 1.0.into())] {
             let to = input(&builder, name);
             builder.connect(value, to);
         }
-        self.surface_output(ptrs, &mut tree, (lighting, 0), false, false);
+        let shader = match sea {
+            Some((place, SeaLook::Water(water))) => builder.water_on_ground((lighting, 0), place, &water, &surface.air, light.sun),
+            _ => (lighting, 0),
+        };
+        self.surface_output(ptrs, &mut tree, shader, false, false);
         arrange(&mut tree);
         self.mark_used(&tree);
         tree

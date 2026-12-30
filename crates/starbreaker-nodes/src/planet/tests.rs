@@ -40,6 +40,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) point: [f64; 3],
     /// The same point in the space of the shell of the air.
     pub(crate) in_shell: [f64; 3],
+    /// The way to the sun in the space of the object, as long as the empties of [`AIR`] are away from its centre.
+    pub(crate) sun: [f64; 3],
     /// The direction to the viewer. The object is not turned.
     pub(crate) incoming: [f64; 3],
     /// By the label of the node.
@@ -48,7 +50,7 @@ pub(crate) struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
-        Self { tree, point, in_shell: [f64::NAN; 3], incoming: [f64::NAN; 3], pictures }
+        Self { tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], pictures }
     }
 
     pub(crate) fn node(&self, label: &str) -> usize {
@@ -71,7 +73,13 @@ impl<'a> Reader<'a> {
         match data.idname() {
             "ShaderNodeTexCoord" => {
                 assert_eq!(data.outputs().nth(output).unwrap().name, "Object");
-                if data.id_ptr == SHELL { self.in_shell } else { self.point }
+                match (data.id_ptr, AIR.sun_axes.iter().position(|axis| *axis == data.id_ptr)) {
+                    (0, _) => self.point,
+                    (SHELL, _) => self.in_shell,
+                    // The empty is turned as the shell. Only its third coordinate is read.
+                    (_, Some(axis)) => [f64::NAN, f64::NAN, self.in_shell[2] - self.sun[axis]],
+                    (object, None) => panic!("object {object:#x}"),
+                }
             }
             "ShaderNodeNewGeometry" => {
                 assert_eq!(data.outputs().nth(output).unwrap().name, "Incoming");
@@ -143,7 +151,7 @@ fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
 
 /// The address of the shell of the air.
 const SHELL: u64 = 0xA1;
-const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI] };
+pub(crate) const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI], sun_axes: [0xB1, 0xB2, 0xB3] };
 
 fn body() -> (Library, NodeTree) {
     let mut library = Library::default();

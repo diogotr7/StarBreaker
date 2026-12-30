@@ -7,13 +7,13 @@
 use glam::{DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
-use starbreaker_nodes::{Ground, Sea, SeaPart as SeaLook};
+use starbreaker_nodes::{self as nodes, Ground};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::Air;
 use super::air_images::AirImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
-use super::sea::{FrozenSea, SeaPart};
+use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
 use super::{ColorMip, Planet, planet_error};
@@ -66,7 +66,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         body_rotation: [x, y, z],
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),
-            sea: sea.as_ref().map(SeaImages::look),
+            sea: sea.as_ref().map(|sea| sea.nodes(planet)),
             reflectance: planet.surface.specular,
             air,
             sun: SunLamp {
@@ -184,49 +184,66 @@ impl GroundImages {
     }
 }
 
-/// A frozen sea and its exported images, as export paths.
+/// A sea and its exported images, as export paths.
 struct SeaImages {
-    sea: FrozenSea,
+    sea: Sea,
     height: String,
     height_size: [u32; 2],
+    /// Only a frozen sea has this image: it is empty for water.
     snow_share: String,
 }
 
 impl SeaImages {
-    /// Writes the images below `Data/`. `None` for a body with no frozen sea.
+    /// Writes the images below `Data/`. `None` for a body with no sea.
     fn export(p4k: &MappedP4k, planet: &Planet, files: &mut OutputFiles) -> Result<Option<Self>, Error> {
-        let Some(sea) = FrozenSea::load(p4k, planet)? else { return Ok(None) };
+        let Some(sea) = Sea::load(p4k, planet)? else { return Ok(None) };
         let source = &planet.surface.height_map;
         let (height, height_size) = height_exr(p4k, source)?;
         let height = insert_binary_file(files, replace_extension(&normalize_source_path(p4k, source), ".exr"), height);
-        let snow = sea.snow_rule.png().ok_or_else(|| planet_error(&planet.container, "the snow of the sea could not be written as PNG"))?;
-        let snow_share = insert_binary_file(files, replace_extension(&normalize_source_path(p4k, &planet.container), ".sea_snow.png"), snow);
+        let snow_share = match &sea.look {
+            SeaLook::Ice(ice) => {
+                let snow = ice.snow_rule.png().ok_or_else(|| planet_error(&planet.container, "the snow of the sea could not be written as PNG"))?;
+                insert_binary_file(files, replace_extension(&normalize_source_path(p4k, &planet.container), ".sea_snow.png"), snow)
+            }
+            SeaLook::Water(_) => String::new(),
+        };
         Ok(Some(Self { sea, height, height_size, snow_share }))
     }
 
-    fn look(&self) -> Sea<'_> {
-        let part = |part: SeaPart| SeaLook {
+    fn nodes(&self, planet: &Planet) -> nodes::Sea<'_> {
+        let part = |part: SeaPart| nodes::SeaPart {
             albedo: part.albedo.map(f64::from), reflectance: part.reflectance.map(f64::from), smoothness: part.smoothness.into(),
         };
-        Sea {
-            height: &self.height, height_size: self.height_size, level: self.sea.level, snow_share: &self.snow_share, ice: part(self.sea.ice),
-            ice_under_snow: self.sea.ice_under_snow.map(f64::from), snow: part(self.sea.snow),
-        }
+        let look = match &self.sea.look {
+            SeaLook::Ice(sea) => nodes::SeaLook::Ice(nodes::Ice {
+                snow_share: &self.snow_share, ice: part(sea.ice), ice_under_snow: sea.ice_under_snow.map(f64::from), snow: part(sea.snow),
+            }),
+            SeaLook::Water(sea) => nodes::SeaLook::Water(nodes::Water {
+                shore: sea.shore.map(f64::from), deep: sea.deep.map(f64::from),
+                full_depth: f64::from(sea.full_depth) / f64::from(planet.height_scale),
+            }),
+        };
+        nodes::Sea { height: &self.height, height_size: self.height_size, level: self.sea.level, look }
     }
 
     /// The record `surface.sea`.
     fn record(&self, p4k: &MappedP4k, planet: &Planet) -> Json {
-        let part = |part: SeaPart| json!({ "albedo": part.albedo, "specular": part.reflectance, "smoothness": part.smoothness });
-        let mut ice = part(self.sea.ice);
-        ice["albedo_under_snow"] = json!(self.sea.ice_under_snow);
-        json!({
+        let mut record = json!({
             "material": planet.ocean.as_ref().map(|ocean| normalize_source_path(p4k, &ocean.material)),
             "level": self.sea.level,
-            "height_map": { "source": normalize_source_path(p4k, &planet.surface.height_map), "image": self.height },
-            "snow_share": { "source": normalize_source_path(p4k, &self.sea.snow_mask), "image": self.snow_share },
-            "ice": ice,
-            "snow": part(self.sea.snow),
-        })
+            "height_map": { "source": normalize_source_path(p4k, &planet.surface.height_map), "image": self.height, "scale": planet.height_scale },
+        });
+        match &self.sea.look {
+            SeaLook::Ice(sea) => {
+                let part = |part: SeaPart| json!({ "albedo": part.albedo, "specular": part.reflectance, "smoothness": part.smoothness });
+                record["snow_share"] = json!({ "source": normalize_source_path(p4k, &sea.snow_mask), "image": self.snow_share });
+                record["ice"] = part(sea.ice);
+                record["ice"]["albedo_under_snow"] = json!(sea.ice_under_snow);
+                record["snow"] = part(sea.snow);
+            }
+            SeaLook::Water(sea) => record["water"] = json!({ "shore_albedo": sea.shore, "albedo": sea.deep, "full_depth": sea.full_depth }),
+        }
+        record
     }
 }
 

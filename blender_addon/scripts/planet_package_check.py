@@ -8,8 +8,9 @@ Move or copy the export root first: the package must find its images from its ne
 It fails when an image is missing, when the scene is not as ``scene.json`` says, or when Cycles
 shows another colour than the rule of the game, which is worked out here a second time from
 the images and ``scene.json`` for each pixel of the disc. The colour of a planet is that of its ground
-with the air hidden, the colour of a star is its light. It fails too when the shell of the air has
-another size or does not turn with the sun.
+with the air hidden (of water without the part that depends on the view), the colour of a star is its light.
+It fails too when the shell of the air has another size, or when the shell or an empty of the water does not
+turn with the sun.
 """
 
 from __future__ import annotations
@@ -91,14 +92,18 @@ def _check_air(planet: dict) -> None:
     shell, sun = bpy.data.objects[f"{planet['id']} Air"], bpy.data.objects["Sun"]
     radius = max(shell.dimensions) / 2 * planet["blender_meters_per_unit"]
     assert abs(radius / planet["air"]["top_radius"] - 1) < 1e-5, f"the air has the radius {radius}"
-    turns = shell.constraints["Copy Rotation"]
-    assert (turns.target, turns.mix_mode, turns.influence) == (sun, "REPLACE", 1.0), "the constraint of the air"
+    axes = [bpy.data.objects[f"{planet['id']} Sun {axis}"] for axis in "XYZ"] if "water" in planet["surface"].get("sea", {}) else []
+    for item in (shell, *axes):
+        turns = item.constraints["Copy Rotation"]
+        assert (turns.target, turns.mix_mode, turns.influence) == (sun, "REPLACE", 1.0), f"the constraint of {item.name}"
     kept = tuple(sun.rotation_euler)
     for turn in (0.0, 1.0):
         sun.rotation_euler.x = kept[0] + turn
         bpy.context.view_layer.update()
-        up, toward = (item.matrix_world.to_3x3().col[2].normalized() for item in (shell, sun))
-        assert (up - toward).length < 1e-5, f"the air has its sun at {up}, the lamp is at {toward}"
+        toward = sun.matrix_world.to_3x3().col[2].normalized()
+        for item in (shell, *axes):
+            up = item.matrix_world.to_3x3().col[2].normalized()
+            assert (up - toward).length < 1e-5, f"{item.name} has its sun at {up}, the lamp is at {toward}"
     sun.rotation_euler = kept
     bpy.context.view_layer.update()
 
@@ -118,6 +123,10 @@ def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
     heights = _file(root, sea["height_map"]["image"])
     # The game reads the first texel at 0, not at its centre.
     height = _sample(heights, u + 0.5 / heights.shape[1], v + 0.5 / heights.shape[0], wrap=True)[:, :1]
+    if "water" in sea:
+        water = sea["water"]
+        share = np.clip((sea["level"] - height) * sea["height_map"]["scale"] / water["full_depth"], 0, 1)
+        return np.where(height < sea["level"], np.array(water["shore_albedo"]) * (1 - share) + np.array(water["albedo"]) * share, ground)
     snow = _sample(_file(root, sea["snow_share"]["image"]), u, v, wrap=True)[:, :1]
     ice = np.array(sea["ice"]["albedo"]) * (1 - snow) + np.array(sea["ice"]["albedo_under_snow"]) * snow
     return np.where(height < sea["level"], ice * (1 - snow) + np.array(sea["snow"]["albedo"]) * snow, ground)
@@ -157,6 +166,7 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
     place.operation = "MULTIPLY_ADD"
     place.inputs[1].default_value = [scene.unit_settings.scale_length / planet["radius"] / 2] * 3
     place.inputs[2].default_value = [0.5] * 3
+    added = [emission, coordinates, place]
     tree.links.new(coordinates.outputs["Object"], place.inputs[0])
     tree.links.new(emission.outputs[0], output.inputs["Surface"])
     cycles, render = scene.cycles, scene.render
@@ -171,6 +181,15 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
     else:
         albedo = next(node for node in tree.nodes if node.label == "Sunlit Albedo").inputs[0].links[0].from_socket
         tree.links.new(albedo, emission.inputs["Color"])
+        labels = {node.label: node for node in tree.nodes}
+        if "Water Colour" in labels:
+            water, mix = tree.nodes.new("ShaderNodeEmission"), tree.nodes.new("ShaderNodeMixShader")
+            tree.links.new(labels["Water Colour"].outputs[0], water.inputs["Color"])
+            tree.links.new(labels["Is Sea"].outputs[0], mix.inputs[0])
+            tree.links.new(emission.outputs[0], mix.inputs[1])
+            tree.links.new(water.outputs[0], mix.inputs[2])
+            tree.links.new(mix.outputs[0], output.inputs["Surface"])
+            added += [water, mix]
     shown = _render(scene, folder / "ground.exr")
     if is_star:
         shown = shown / max(planet["surface"]["light"])
@@ -197,7 +216,7 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
         if direction is not up:
             assert np.quantile(difference, 0.999) < LARGEST_DIFFERENCE, "Cycles shows another colour than the rule of the game"
     tree.links.new(surface, output.inputs["Surface"])
-    for node in (emission, coordinates, place):
+    for node in added:
         tree.nodes.remove(node)
     cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage = kept
 
