@@ -4,7 +4,8 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips
 //! when it is absent.
 
-use starbreaker_3d::planet::{Planet, PlanetTech, all_planets, find_planet};
+use starbreaker_3d::planet::{Body, BodyKind, Planet, PlanetTech, all_planets, find_planet, planet_tree};
+use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
 fn p4k() -> Option<MappedP4k> {
@@ -58,4 +59,48 @@ fn every_body_reads() {
     assert_eq!(daymar.radius, 295_000.0);
     assert!(daymar.surface.climate_map.ends_with("stanton2b_global_clim.dds"), "{}", daymar.surface.climate_map);
     assert_eq!(planets.iter().find(|planet| planet.id == "stanton2b"), Some(&daymar));
+}
+
+/// Every line is `<depth> <id> <name> <kind>`.
+fn lines(bodies: &[Body], depth: usize, out: &mut Vec<String>) {
+    for body in bodies {
+        let kind = body.kind.map_or_else(|| "-".to_owned(), |kind| kind.to_string());
+        out.push(format!("{depth} {} {} {kind}", body.id, body.name));
+        // A star has no planet data and everything else has.
+        assert_eq!(body.planet.is_none(), body.kind == Some(BodyKind::Star), "{}", body.id);
+        assert!(body.planet.as_ref().is_none_or(Result::is_ok), "{:?}", body.planet);
+        lines(&body.children, depth + 1, out);
+    }
+}
+
+#[test]
+fn the_tree_has_every_sun_and_every_body_once() {
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
+    let systems = planet_tree(&p4k, &Database::from_bytes(&dcb).unwrap()).unwrap();
+    let mut found = Vec::new();
+    for system in &systems {
+        found.push(system.id.clone());
+        lines(&system.bodies, 1, &mut found);
+    }
+    assert_eq!(found, [
+        // No system file places it and nothing leads from its container to a record.
+        "ellis", "1 ellis3 ellis3 -",
+        "nyx", "1 nyxstar Nyx star", "2 nyx1 Nyx I planet",
+        "pyro", "1 pyrostar Pyro star",
+        "2 pyro1 Pyro I planet", "2 pyro2 Monox planet", "2 pyro3 Bloom planet", "2 pyro5 Pyro V planet",
+        // The game calls it a planet; it goes around Pyro V.
+        "3 pyro4 Pyro IV planet",
+        "3 pyro5a Ignis moon", "3 pyro5b Vatra moon", "3 pyro5c Adir moon",
+        "3 pyro5d Fairo moon", "3 pyro5e Fuego moon", "3 pyro5f Vuur moon",
+        "2 pyro6 Terminus planet",
+        "stanton", "1 stantonstar Stanton star",
+        "2 stanton1 Hurston planet",
+        "3 stanton1a Arial moon", "3 stanton1b Aberdeen moon", "3 stanton1c Magda moon", "3 stanton1d Ita moon",
+        "2 stanton2 Crusader planet", "3 stanton2a Cellin moon", "3 stanton2b Daymar moon", "3 stanton2c Yela moon",
+        "2 stanton3 ArcCorp planet", "3 stanton3a Lyria moon", "3 stanton3b Wala moon",
+        "2 stanton4 microTech planet", "3 stanton4a Calliope moon", "3 stanton4b Clio moon", "3 stanton4c Euterpe moon",
+    ]);
+    let unplaced: Vec<&str> = systems.iter().flat_map(|system| &system.bodies).filter(|body| !body.placed).map(|body| body.id.as_str()).collect();
+    assert_eq!(unplaced, ["ellis3"]);
 }

@@ -28,6 +28,8 @@ pub(crate) struct ChildSocpakRef {
     pub entity_name: String,
     pub class_name: String,
     pub local_transform: [[f32; 4]; 4],
+    /// GUID of the child's `StarMapObject`, as written. Only a child that the star map shows has one.
+    pub star_map_record: Option<String>,
     /// The children the parent manifest lists inline under this `<Child>`,
     /// placed relative to this child.
     pub inline_children: Vec<ChildSocpakRef>,
@@ -183,6 +185,7 @@ fn child_ref(element: &BytesStart<'_>) -> Option<ChildSocpakRef> {
         entity_name: text("entityName", ""),
         class_name: text("class", ""),
         local_transform: pos_rot_scale_to_4x4(&pos, &rot, &[1.0, 1.0, 1.0]),
+        star_map_record: attrs.get("starMapRecord").cloned(),
         inline_children: Vec::new(),
     })
 }

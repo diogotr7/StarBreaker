@@ -9,19 +9,19 @@ use super::*;
 const FILE: &str = r"Data\System\Test\moon1.socpak::moon1.ale";
 
 /// An archive on disk that goes away with the test.
-struct Archive {
-    p4k: MappedP4k,
+pub(super) struct Archive {
+    pub(super) p4k: MappedP4k,
     _file: tempfile::NamedTempFile,
 }
 
-fn archive(files: &[(&str, Vec<u8>)]) -> Archive {
+pub(super) fn archive(files: &[(&str, Vec<u8>)]) -> Archive {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), zip(files)).unwrap();
     Archive { p4k: MappedP4k::open(file.path()).unwrap(), _file: file }
 }
 
 /// A ZIP with stored members.
-fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let (mut out, mut directory) = (Vec::new(), Vec::new());
     for (name, data) in files {
         let offset = out.len() as u32;
@@ -55,7 +55,7 @@ fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// A CrCh file with one version-21 chunk per payload.
-fn ale(chunks: &[(u16, &[u8])]) -> Vec<u8> {
+pub(super) fn ale(chunks: &[(u16, &[u8])]) -> Vec<u8> {
     let mut out = b"CrCh".to_vec();
     out.extend(0x746u32.to_le_bytes());
     out.extend((chunks.len() as u32).to_le_bytes());
@@ -75,7 +75,7 @@ fn ale(chunks: &[(u16, &[u8])]) -> Vec<u8> {
     out
 }
 
-fn body_json() -> Value {
+pub(super) fn body_json() -> Value {
     let table = |value: u8| json!({
         "mip0": [[[value, 1, 2, 3], [4, 5, 6, 7]], [[8, 9, 10, 11], [12, 13, 14, 15]]],
         "mip1": [[[16, 17, 18, 19]]],
@@ -125,7 +125,7 @@ fn body_json() -> Value {
 }
 
 /// Slot 4 holds a name that says "splat", so a reader that goes by the name fails.
-const SURFACE: &str = r#"<Material Shader="PlanetTerrain" Specular="0.03,0.04,0.05"><Textures>
+pub(super) const SURFACE: &str = r#"<Material Shader="PlanetTerrain" Specular="0.03,0.04,0.05"><Textures>
     <Texture Map="TexSlot4" File="Textures/moon/odd_splat_name.tif"/>
     <Texture Map="TexSlot3" File="Textures/moon/s.tif"/>
     <Texture Map="TexSlot8" File="Textures/moon/h.dds"/>
