@@ -48,7 +48,7 @@ impl SurfaceMaterial {
         };
         Ok(Self {
             shader: material.shader.clone(),
-            specular: specular(material).map_err(|reason| planet_error(&path, reason))?,
+            specular: authored_color(material, "Specular").map_err(|reason| planet_error(&path, reason))?,
             climate_map: map(CLIMATE_SLOT)?,
             splat_map: map(SPLAT_SLOT)?,
             height_map: map(HEIGHT_SLOT)?,
@@ -57,17 +57,17 @@ impl SurfaceMaterial {
     }
 }
 
-/// The authored colour. `SubMaterial::specular` has a default for a material
+/// The authored colour `name`. The fields of `SubMaterial` have a default for a material
 /// that writes none.
-fn specular(material: &SubMaterial) -> Result<[f32; 3], String> {
+pub(super) fn authored_color(material: &SubMaterial, name: &str) -> Result<[f32; 3], String> {
     let authored = material.authored_attributes.iter()
-        .find(|attribute| attribute.name == "Specular")
-        .ok_or("no Specular")?;
+        .find(|attribute| attribute.name == name)
+        .ok_or_else(|| format!("no {name}"))?;
     authored.value.split(',')
         .map(|channel| channel.trim().parse().ok())
         .collect::<Option<Vec<f32>>>()
         .and_then(|channels| channels.try_into().ok())
-        .ok_or_else(|| format!("Specular is '{}'", authored.value))
+        .ok_or_else(|| format!("{name} is '{}'", authored.value))
 }
 
 pub(super) fn image_path(p4k: &MappedP4k, file: &str, field: &str, authored: &str) -> Result<String, Error> {

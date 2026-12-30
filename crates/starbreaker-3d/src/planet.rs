@@ -13,6 +13,9 @@
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
 //!
+//! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
+//! package ([`export_star`]).
+//!
 //! Every value is as the game wrote it: nothing is converted, and a missing
 //! field, file or image is an [`Error::Planet`] that names the file. A layer
 //! that the game switches off (ocean, clouds) is `None`, because its other
@@ -24,6 +27,9 @@ mod export;
 mod images;
 mod material;
 mod shot;
+mod star;
+#[cfg(test)]
+mod star_tests;
 mod sun;
 #[cfg(test)]
 mod tests;
@@ -34,6 +40,7 @@ mod tree_tests;
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{export_planet, planet_scene_path};
 pub use material::SurfaceMaterial;
+pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
 pub use tree::{Body, BodyKind, StarSystem, planet_tree};
 

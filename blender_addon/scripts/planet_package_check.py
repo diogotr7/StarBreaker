@@ -1,4 +1,4 @@
-"""Check a planet package in Blender with no add-on, and render it.
+"""Check a planet package or a star package in Blender with no add-on, and render it.
 
 Move or copy the export root first: the package must find its images from its new place.
 
@@ -6,8 +6,9 @@ Move or copy the export root first: the package must find its images from its ne
         --python blender_addon/scripts/planet_package_check.py -- <picture.png>
 
 It fails when an image is missing, when the scene is not as ``scene.json`` says, or when Cycles
-shows another ground colour than the rule of the game, which is worked out here a second time from
-the images and ``scene.json`` for each pixel of the disc.
+shows another colour than the rule of the game, which is worked out here a second time from
+the images and ``scene.json`` for each pixel of the disc. The colour of a planet is that of its ground, the
+colour of a star is its light.
 """
 
 from __future__ import annotations
@@ -95,6 +96,18 @@ def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
     return sum(_sample(_file(root, path), climate[:, 0], climate[:, 1], wrap=False) for path in surface["near_colors"]) / 2
 
 
+def _star_light(root: Path, star: dict, up: np.ndarray) -> np.ndarray:
+    """The light of the disc, as a part of its largest channel."""
+    surface = star["surface"]
+    light = np.array(surface["light"])
+    if surface["image"]:
+        u = 0.5 + np.arctan2(up[:, 1], up[:, 0]) / np.pi
+        v = 0.5 - np.arcsin(np.clip(up[:, 2], -1, 1)) / np.pi
+        place = np.stack([u, v, np.ones(len(up))], axis=1) @ np.array(surface["image"]["matrix"])
+        light = light * _sample(_file(root, surface["image"]["image"]), place[:, 0], place[:, 1], wrap=True)
+    return np.broadcast_to(light / max(surface["light"]), up.shape)
+
+
 def _render(scene: bpy.types.Scene, path: Path) -> np.ndarray:
     scene.render.filepath = str(path)
     bpy.ops.render.render(write_still=True)
@@ -104,10 +117,11 @@ def _render(scene: bpy.types.Scene, path: Path) -> np.ndarray:
 
 
 def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path) -> None:
-    """Show the shaded point, then the albedo as light, and compare each pixel of the disc."""
+    """Show the shaded point, then the albedo of a planet or the light of a star, and compare each pixel of the disc."""
+    is_star = "light" in planet["surface"]
+    rule = _star_light if is_star else _ground
     tree = bpy.data.objects[planet["id"]].data.materials[0].node_tree
     output = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
-    lighting = next(node for node in tree.nodes if node.type == "GROUP")
     surface = output.inputs["Surface"].links[0].from_socket
     emission = tree.nodes.new("ShaderNodeEmission")
     coordinates = tree.nodes.new("ShaderNodeTexCoord")
@@ -125,8 +139,14 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
     render.image_settings.file_format, render.image_settings.color_depth = "OPEN_EXR", "32"
     tree.links.new(place.outputs[0], emission.inputs["Color"])
     point = _render(scene, folder / "point.exr") * 2 - 1
-    tree.links.new(lighting.inputs["Albedo"].links[0].from_socket, emission.inputs["Color"])
+    if is_star:
+        tree.links.new(surface, output.inputs["Surface"])
+    else:
+        lighting = next(node for node in tree.nodes if node.type == "GROUP")
+        tree.links.new(lighting.inputs["Albedo"].links[0].from_socket, emission.inputs["Color"])
     shown = _render(scene, folder / "ground.exr")
+    if is_star:
+        shown = shown / max(planet["surface"]["light"])
 
     # The outline is a polygon, so the pixels at the edge can miss the body.
     height, width, _ = shown.shape
@@ -145,10 +165,10 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
           f"and {1 - np.linalg.norm(point, axis=1).min():.6f} radii under it")
     assert shape < LARGEST_SHIFT, "the body, its rotation or the camera is not as scene.json says"
     for name, direction in (("the point that Cycles shades", point / np.linalg.norm(point, axis=1)[:, None]), ("the ideal sphere", up)):
-        difference = np.abs(shown - _ground(root, planet, direction)).max(axis=1)
-        print(f"CHECK ground at {name}: mean difference {difference.mean():.6f}, 99.9 % below {np.quantile(difference, 0.999):.5f}, largest {difference.max():.5f}")
+        difference = np.abs(shown - rule(root, planet, direction)).max(axis=1)
+        print(f"CHECK colour at {name}: mean difference {difference.mean():.6f}, 99.9 % below {np.quantile(difference, 0.999):.5f}, largest {difference.max():.5f}")
         if direction is not up:
-            assert np.quantile(difference, 0.999) < LARGEST_DIFFERENCE, "Cycles shows another ground colour than the rule of the game"
+            assert np.quantile(difference, 0.999) < LARGEST_DIFFERENCE, "Cycles shows another colour than the rule of the game"
     tree.links.new(surface, output.inputs["Surface"])
     for node in (emission, coordinates, place):
         tree.nodes.remove(node)
@@ -159,7 +179,7 @@ def main(picture: Path) -> None:
     package = Path(bpy.data.filepath).parent
     root = package.parents[1]
     manifest = json.loads((package / "scene.json").read_text())
-    planet = manifest["planet"]
+    planet = manifest[manifest["assembly_kind"]]
     scene = bpy.context.scene
     assert not any("starbreaker" in name for name in bpy.context.preferences.addons.keys()), "the add-on is on"
     for image in bpy.data.images:
@@ -171,10 +191,12 @@ def main(picture: Path) -> None:
     radius = max(body.dimensions) / 2 * scene.unit_settings.scale_length
     assert abs(radius / planet["radius"] - 1) < 1e-5, f"the body has the radius {radius}"
     assert scene.camera and scene.camera.data.clip_end > scene.camera.location.length > scene.camera.data.clip_start, "camera"
-    sun = next(item for item in scene.objects if item.type == "LIGHT")
-    toward = sun.matrix_world.to_3x3().col[2]
-    assert np.allclose(toward, planet["sun"]["direction"], atol=1e-5), f"the sun is at {toward}"
-    assert abs(sun.data.energy / planet["sun"]["lamp_strength"] - 1) < 1e-6 and sun.data.type == "SUN", "sun"
+    lamps = [item for item in scene.objects if item.type == "LIGHT"]
+    assert len(lamps) == ("sun" in planet), "a planet has one lamp, a star has none"
+    for sun in lamps:
+        toward = sun.matrix_world.to_3x3().col[2]
+        assert np.allclose(toward, planet["sun"]["direction"], atol=1e-5), f"the sun is at {toward}"
+        assert abs(sun.data.energy / planet["sun"]["lamp_strength"] - 1) < 1e-6 and sun.data.type == "SUN", "sun"
     print(f"CHECK scene: {len(bpy.data.images)} images, camera {scene.camera.name}, world {scene.world.name}, engine {scene.render.engine}")
 
     devices = bpy.context.preferences.addons["cycles"].preferences

@@ -3,7 +3,7 @@
 //!
 //! The numbers of the shot are chosen, not game data: a camera with the lens of a new Blender
 //! camera, far enough for the whole disc, beside the direction of the sun so that day and night
-//! both show.
+//! both show. [`Shot::of_star`] is the same for a star.
 
 use glam::{DMat3, DVec3};
 
@@ -15,6 +15,8 @@ pub(crate) const PICTURE: [u32; 2] = [1920, 1080];
 const DISC_HEIGHT: f64 = 0.8;
 /// How far the camera stands east of the sun, in degrees around the north axis.
 const EAST_OF_SUN: f64 = 45.0;
+/// The side of a star that the camera sees: the one that the game was compared at (WOR-4670).
+const STAR_SIDE: DVec3 = DVec3::NEG_Y;
 /// The nearest thing that the camera shows, as a part of its height above the ground. The camera
 /// can go down to that height and still see the body.
 const CLIP_START_PART: f64 = 0.01;
@@ -31,12 +33,22 @@ pub(crate) struct Shot {
 impl Shot {
     /// The camera for a body of `radius` whose sun is in the direction `sun`.
     pub(crate) fn of(radius: f64, sun: DVec3) -> Self {
+        Self::from(radius, DMat3::from_rotation_z(EAST_OF_SUN.to_radians()) * sun)
+    }
+
+    /// The camera for a star of `radius`. A star looks the same from each side, so the side is a choice.
+    pub(crate) fn of_star(radius: f64) -> Self {
+        Self::from(radius, STAR_SIDE)
+    }
+
+    /// The camera in the direction `side` from the centre.
+    fn from(radius: f64, side: DVec3) -> Self {
         // The disc of a sphere touches the rays with sin(angle) = radius / distance.
         let picture_height = SENSOR_WIDTH_MM * f64::from(PICTURE[1]) / f64::from(PICTURE[0]);
         let disc_angle = (DISC_HEIGHT * picture_height / 2.0 / LENS_MM).atan();
         let distance = radius / disc_angle.sin();
         Self {
-            position: DMat3::from_rotation_z(EAST_OF_SUN.to_radians()) * sun * distance,
+            position: side * distance,
             clip_start: (distance - radius) * CLIP_START_PART,
             clip_end: (distance + radius) * CLIP_END_TIMES,
         }
@@ -84,5 +96,12 @@ mod tests {
             assert!((level(shot.position).dot(level(sun)) - 45f64.to_radians().cos()).abs() < 1e-12);
             assert!((shot.position.z / distance - 0.6).abs() < 1e-12);
         }
+    }
+    #[test]
+    fn a_star_fills_the_picture_as_a_planet_does() {
+        let (star, planet) = (Shot::of_star(6.96e8), Shot::of(6.96e8, DVec3::X));
+        assert!((star.position.length() / planet.position.length() - 1.0).abs() < 1e-12);
+        assert_eq!((star.clip_start, star.clip_end), (planet.clip_start, planet.clip_end));
+        assert!(star.position.y < 0.0 && star.position.x == 0.0 && star.position.z == 0.0);
     }
 }

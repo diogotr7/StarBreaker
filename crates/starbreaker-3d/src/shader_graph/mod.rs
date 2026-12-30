@@ -52,6 +52,8 @@ pub(crate) mod relief_decal;
 pub mod stencil;
 mod texmod;
 pub use texmod::texture_matrix;
+pub(crate) use texmod::texture_matrix_in_time;
+pub(crate) use values::glow_factor;
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -7,13 +7,13 @@ use super::*;
 use crate::has_setting;
 
 /// An image with its rows from the top, as in a file. The values are what the node gives.
-struct Picture {
+pub(crate) struct Picture {
     size: [usize; 2],
     texels: Vec<[f64; 3]>,
 }
 
 impl Picture {
-    fn one(texel: [f64; 3]) -> Self {
+    pub(crate) fn one(texel: [f64; 3]) -> Self {
         Self { size: [1, 1], texels: vec![texel] }
     }
 
@@ -33,20 +33,20 @@ impl Picture {
     }
 }
 
-struct Reader<'a> {
-    tree: &'a NodeTree,
+pub(crate) struct Reader<'a> {
+    pub tree: &'a NodeTree,
     /// The point on the body, in the space of its object.
-    point: [f64; 3],
+    pub point: [f64; 3],
     /// By the label of the node.
-    pictures: &'a [(&'a str, &'a Picture)],
+    pub pictures: &'a [(&'a str, &'a Picture)],
 }
 
 impl Reader<'_> {
-    fn node(&self, label: &str) -> usize {
+    pub(crate) fn node(&self, label: &str) -> usize {
         self.tree.nodes().iter().position(|node| node.label == label).unwrap_or_else(|| panic!("no node {label}"))
     }
 
-    fn input(&self, node: usize, index: usize) -> [f64; 3] {
+    pub(crate) fn input(&self, node: usize, index: usize) -> [f64; 3] {
         match (self.tree.source((node, index)), self.tree.node_ref(node).inputs().nth(index).unwrap().value) {
             (Some(from), _) => self.output(from),
             (None, SocketValue::Float(value)) => [value.into(); 3],
@@ -69,6 +69,7 @@ impl Reader<'_> {
                 a().map(|v| v / length)
             }
             "ShaderNodeVectorMath" if is("ADD") => std::array::from_fn(|axis| a()[axis] + b()[axis]),
+            "ShaderNodeVectorMath" if is("MULTIPLY") => std::array::from_fn(|axis| a()[axis] * b()[axis]),
             "ShaderNodeVectorMath" if is("SCALE") => a().map(|v| v * self.input(node, 3)[0]),
             "ShaderNodeMath" => {
                 let (a, b) = (a()[0], b()[0]);
@@ -127,7 +128,7 @@ fn color(climate: [f64; 2], first: &Picture, second: &Picture) -> [f64; 3] {
     reader.output((reader.node("Mip 0.5"), 0))
 }
 
-fn assert_near<const N: usize>(got: [f64; N], wanted: [f64; N]) {
+pub(crate) fn assert_near<const N: usize>(got: [f64; N], wanted: [f64; N]) {
     assert!(got.iter().zip(&wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{got:?}, not {wanted:?}");
 }
 

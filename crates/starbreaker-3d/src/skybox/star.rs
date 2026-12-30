@@ -8,6 +8,7 @@
 //! component gives every field the delta omits (for example `lightColor.r`).
 //!
 //! - [`system_star`] finds the star of a sky's system and returns its index JSON.
+//! - [`container_star`] reads the star of one container.
 //! - [`parse_star`] reads the star entity of one ALE entity document.
 //! - [`StarLight::to_json`] resolves the delta and places the star in system space.
 //! - [`brightness_at`] evaluates the authored brightness curve at a distance.
@@ -15,7 +16,7 @@
 //! The light is a point at the star position: the direction toward the star
 //! from a viewer at `p` (system space) is `normalize(position - p)`.
 
-use glam::{DMat4, DVec3};
+use glam::{DMat4, DQuat, DVec3};
 use serde_json::{Map, Value as Json};
 use starbreaker_chunks::{ChunkFile, known_types::crch};
 use starbreaker_cryxml::CryXml;
@@ -41,6 +42,10 @@ pub struct StarLight {
     pub class_guid: String,
     /// Entity `Pos`, container-local metres.
     pub position: [f64; 3],
+    /// Entity `Rotate`.
+    pub rotation: DQuat,
+    /// `Material` as written: the material of the disc.
+    pub material: Option<String>,
     /// The authored component delta, attribute strings by DataCore field name.
     pub authored: Map<String, Json>,
 }
@@ -51,17 +56,38 @@ pub fn system_star(p4k: &MappedP4k, db: &Database, path: &str) -> Result<Json, E
     let directory = system_directory(path)?;
     let mut stars = Vec::new();
     for name in socpaks_in(p4k, directory) {
-        let data = read_archive_file(p4k, &normalize_socpak_path(name))?;
-        let archive = P4kArchive::from_bytes(&data).map_err(Error::P4k)?;
-        for star in read_stars(&archive, name)? {
-            stars.push((name.to_owned(), star));
-        }
+        stars.extend(stars_of(p4k, name)?.into_iter().map(|star| (name.to_owned(), star)));
     }
     let [(container, star)] = stars.as_slice() else {
         let names: Vec<_> = stars.iter().map(|(path, star)| format!("{path}: {}", star.name)).collect();
         return Err(world_error(format!("{directory} needs one {COMPONENT_TYPE} entity; found {names:?}")));
     };
-    let placement = system_placement(p4k, container)?;
+    index_entry(p4k, db, container, star, system_placement(p4k, container)?)
+}
+
+/// The star that the container `path` holds: its entity, its index entry and its rotation in the
+/// system. `None` when the container holds no star.
+pub(crate) fn container_star(p4k: &MappedP4k, db: &Database, path: &str) -> Result<Option<(StarLight, Json, DQuat)>, Error> {
+    let stars = stars_of(p4k, path)?;
+    let star = match stars.as_slice() {
+        [] => return Ok(None),
+        [star] => star.clone(),
+        _ => return Err(world_error(format!("{path} holds {} {COMPONENT_TYPE} entities; expected one", stars.len()))),
+    };
+    let placement = system_placement(p4k, path)?;
+    let json = index_entry(p4k, db, path, &star, placement)?;
+    let (_, turned, _) = placement.to_scale_rotation_translation();
+    let rotation = turned * star.rotation;
+    Ok(Some((star, json, rotation)))
+}
+
+fn stars_of(p4k: &MappedP4k, path: &str) -> Result<Vec<StarLight>, Error> {
+    let data = read_archive_file(p4k, &normalize_socpak_path(path))?;
+    read_stars(&P4kArchive::from_bytes(&data).map_err(Error::P4k)?, path)
+}
+
+/// The index entry of `star` in `container`, which `placement` places in the system.
+fn index_entry(p4k: &MappedP4k, db: &Database, container: &str, star: &StarLight, placement: DMat4) -> Result<Json, Error> {
     let (record, defaults) = class_component(db, &star.class_guid, COMPONENT_TYPE)
         .ok_or_else(|| world_error(format!("entity class {} has no {COMPONENT_TYPE}", star.class_guid)))?;
     let mut json = star.to_json(placement, &defaults)?;
@@ -145,18 +171,34 @@ pub fn parse_star(xml: &CryXml) -> Result<Vec<StarLight>, String> {
         let class_guid = attribute("EntityClassGUID")
             .ok_or_else(|| format!("star entity {name} has no EntityClassGUID"))?
             .to_owned();
-        let position = match attribute("Pos") {
-            None => [0.0; 3],
-            Some(text) => {
-                let values: Vec<f64> = text.split(',').map(|v| v.trim().parse::<f64>())
-                    .collect::<Result<_, _>>()
-                    .map_err(|error| format!("star entity {name} Pos {text:?}: {error}"))?;
-                <[f64; 3]>::try_from(values).map_err(|_| format!("star entity {name} Pos {text:?} is not 3 values"))?
-            }
-        };
-        stars.push(StarLight { name, class_guid, position, authored: authored_delta(xml, component) });
+        let position = attribute("Pos").map_or(Ok([0.0; 3]), |text| numbers(&name, "Pos", text))?;
+        let [w, x, y, z] = attribute("Rotate").map_or(Ok([1.0, 0.0, 0.0, 0.0]), |text| numbers(&name, "Rotate", text))?;
+        let rotation = DQuat::from_xyzw(x, y, z, w);
+        if !((rotation.length() - 1.0).abs() < 1e-5) {
+            return Err(format!("star entity {name} Rotate is not a rotation: {rotation}"));
+        }
+        let material = attribute("Material").map(str::to_owned);
+        stars.push(StarLight {
+            name, class_guid, position, rotation: rotation.normalize(), material, authored: authored_delta(xml, component),
+        });
     }
     Ok(stars)
+}
+
+/// The `N` numbers of the attribute `key` of the entity `name`.
+fn numbers<const N: usize>(name: &str, key: &str, text: &str) -> Result<[f64; N], String> {
+    let values: Vec<f64> = text.split(',').map(|v| v.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("star entity {name} {key} {text:?}: {error}"))?;
+    values.try_into().map_err(|_| format!("star entity {name} {key} {text:?} is not {N} values"))
+}
+
+/// The linear RGB of the sRGB8 value `key` of `params`.
+pub(crate) fn linear_color(params: &Json, key: &str) -> Result<[f64; 3], Error> {
+    let channel = |name: &str| params[key][name].as_f64()
+        .ok_or_else(|| world_error(format!("{key}.{name} of the star is not a number: {}", params[key])))
+        .map(|value| f64::from(srgb_to_linear((value / 255.0) as f32)));
+    Ok([channel("r")?, channel("g")?, channel("b")?])
 }
 
 impl StarLight {
@@ -165,17 +207,12 @@ impl StarLight {
     /// space (`placement` places the star container in the system), and the
     /// light colour as linear RGB.
     pub fn to_json(&self, placement: DMat4, defaults: &Map<String, Json>) -> Result<Json, Error> {
-        let params = overlay(defaults, &self.authored);
-        let color = params.get("lightColor")
-            .ok_or_else(|| world_error(format!("{} has no lightColor", self.name)))?;
-        let channel = |key: &str| color[key].as_f64()
-            .ok_or_else(|| world_error(format!("{} lightColor.{key} is not a number: {color}", self.name)))
-            .map(|value| f64::from(srgb_to_linear((value / 255.0) as f32)));
+        let params = Json::Object(overlay(defaults, &self.authored));
         let position = placement.transform_point3(DVec3::from_array(self.position));
         Ok(serde_json::json!({
             "entity": self.name,
             "position": position.to_array(),
-            "color": [channel("r")?, channel("g")?, channel("b")?],
+            "color": linear_color(&params, "lightColor")?,
             "params": params,
         }))
     }
@@ -187,7 +224,7 @@ mod tests {
 
     /// Synthetic star ALE: the delta omits `lightColor.r` and `distCull`.
     const ALE: &str = r#"<Entities sorted="1">
-<Entity Name="SyntheticStar" Pos="10,0,0" EntityClass="SunLight" EntityClassGUID="class-guid">
+<Entity Name="SyntheticStar" Pos="10,0,0" Rotate="0.6,0,0,0.8" Material="stars/x_class" EntityClass="SunLight" EntityClassGUID="class-guid">
   <PropertiesDataCore __fullyInstanced="0" __version="2">
     <SunLight __type="SunLightComponentParams" surfaceIntensity="30" dist2="2e+10" intensity2="1.5">
       <lightColor __type="SRGB8" g="219" b="195"/>
@@ -222,7 +259,18 @@ mod tests {
         assert_eq!(star.name, "SyntheticStar");
         assert_eq!(star.class_guid, "class-guid");
         assert_eq!(star.position, [10.0, 0.0, 0.0]);
+        assert_eq!((star.rotation, star.material.as_deref()), (DQuat::from_xyzw(0.0, 0.0, 0.8, 0.6), Some("stars/x_class")));
         assert_eq!(star.authored["surfaceIntensity"], "30");
+    }
+
+    #[test]
+    fn a_star_that_is_not_turned_can_leave_the_rotation_out() {
+        let parse = |text: &str| parse_star(&starbreaker_cryxml::from_bytes(&crate::test_xml::encode(text)).unwrap());
+        assert_eq!(parse(&ALE.replace("Rotate=\"0.6,0,0,0.8\"", "")).unwrap()[0].rotation, DQuat::IDENTITY);
+        for broken in ["0,0,0,0", "1,0,0", "a,0,0,0"] {
+            let error = parse(&ALE.replace("0.6,0,0,0.8", broken)).unwrap_err();
+            assert!(error.contains("SyntheticStar Rotate"), "{error}");
+        }
     }
 
     #[test]

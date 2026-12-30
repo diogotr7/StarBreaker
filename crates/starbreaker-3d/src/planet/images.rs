@@ -1,8 +1,8 @@
 //! The images that the surface of a body reads, as linear float EXR files.
 //!
 //! [`values_exr`] keeps the two channels of a global map with no rounding to 8 bits.
-//! [`table_exr`] and [`tint_exr`] make the colours of a table level and of the tint gradient of a
-//! gas giant linear: the game does that before it filters a texture, and Cycles filters an 8-bit
+//! [`table_exr`] and [`color_exr`] make the colours of a table level, of the tint gradient of a gas
+//! giant and of the image of a star linear: the game does that before it filters a texture, and Cycles filters an 8-bit
 //! sRGB image first (WOR-4650).
 
 use starbreaker_dds::DdsFile;
@@ -28,13 +28,14 @@ pub(super) fn values_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> 
     exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
 }
 
-/// The tint gradient at the P4k path `path` as linear RGB, with all its rows.
-pub(super) fn tint_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
+/// The image at the P4k path `path` as linear RGB, with all its rows. A gradient or a pattern that the game stores
+/// linear stays as it is.
+pub(super) fn color_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
     let image = read_dds(p4k, path)?;
     let texels = image.decode_rgba(0).map_err(|error| planet_error(path, error))?;
     let (width, height) = image.dimensions(0);
     exr(width, height, &colors(texels.as_chunks::<4>().0, image.is_srgb()))
-        .ok_or_else(|| planet_error(path, "the tint gradient could not be written as EXR"))
+        .ok_or_else(|| planet_error(path, "the image could not be written as EXR"))
 }
 
 fn read_dds(p4k: &MappedP4k, path: &str) -> Result<DdsFile, Error> {
