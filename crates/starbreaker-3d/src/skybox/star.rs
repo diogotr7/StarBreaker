@@ -21,6 +21,7 @@ use starbreaker_cryxml::CryXml;
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
+use super::systems::{socpaks_in, system_directory};
 use super::{inner_name, read_archive_file, system_placement, world_error};
 use crate::Error;
 use crate::decomposed::normalize_source_path;
@@ -43,20 +44,16 @@ pub struct StarLight {
     pub authored: Map<String, Json>,
 }
 
-/// The star of the system that holds `sky_path`, as its `star` index entry.
-pub fn system_star(p4k: &MappedP4k, db: &Database, sky_path: &str) -> Result<Json, Error> {
-    let directory = sky_path.rsplit_once(['/', '\\']).map(|(dir, _)| dir)
-        .ok_or_else(|| world_error(format!("{sky_path} is not inside a system directory")))?;
+/// The star of the system that holds the container `path` (its sky or a body), as its `star`
+/// index entry.
+pub fn system_star(p4k: &MappedP4k, db: &Database, path: &str) -> Result<Json, Error> {
+    let directory = system_directory(path)?;
     let mut stars = Vec::new();
-    for entry in p4k.entries() {
-        let Some((parent, name)) = entry.name.rsplit_once('\\') else { continue };
-        if !parent.eq_ignore_ascii_case(directory) || !name.to_ascii_lowercase().ends_with(".socpak") {
-            continue;
-        }
-        let data = read_archive_file(p4k, &normalize_socpak_path(&entry.name))?;
+    for name in socpaks_in(p4k, directory) {
+        let data = read_archive_file(p4k, &normalize_socpak_path(name))?;
         let archive = P4kArchive::from_bytes(&data).map_err(Error::P4k)?;
-        for star in read_stars(&archive, &entry.name)? {
-            stars.push((entry.name.clone(), star));
+        for star in read_stars(&archive, name)? {
+            stars.push((name.to_owned(), star));
         }
     }
     let [(container, star)] = stars.as_slice() else {

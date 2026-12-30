@@ -466,6 +466,27 @@ impl DdsFile {
         }
     }
 
+    /// The two channels of an unsigned BC5 mip as floats from 0 to 1, 2 per pixel, with no
+    /// rounding to 8 bits. Returns `None` when the texture has another format.
+    pub fn decode_bc5_to_float_rg(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
+        if !matches!(resolve_format(&self.header.pixel_format, self.dxt10_header.as_ref()), Ok(DxgiFormat::BC5Unorm)) {
+            return Ok(None);
+        }
+        let data = self.mip_data.get(mip_level).ok_or(DdsError::MipOutOfRange {
+            level: mip_level,
+            max: self.mip_data.len().saturating_sub(1),
+        })?;
+        let (w, h) = self.dimensions(mip_level);
+        let expected = w.div_ceil(4) as usize * h.div_ceil(4) as usize * 16;
+        if data.len() < expected {
+            return Err(DdsError::UnsupportedFormat(format!(
+                "BC5 mip {mip_level} has {} bytes; {w}x{h} needs {expected}",
+                data.len()
+            )));
+        }
+        Ok(Some(crate::decode::decode_bc5_to_float_rg(data, w, h, false)))
+    }
+
     /// Decode a BC6H gobo (projector texture) to float RGB preserving HDR values.
     ///
     /// This is specifically for exporting gobos to EXR format for Blender.

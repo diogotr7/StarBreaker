@@ -1,0 +1,287 @@
+{
+ "blender": [
+  5,
+  1
+ ],
+ "camera": {
+  "flag": 4,
+  "passepartalpha": 0.5,
+  "clipsta": 0.1,
+  "clipend": 1000.0,
+  "lens": 50.0,
+  "ortho_scale": 6.0,
+  "drawsize": 1.0,
+  "sensor_x": 36.0,
+  "sensor_y": 24.0,
+  "panorama_type": 2,
+  "fisheye_fov": 3.1415927,
+  "fisheye_lens": 10.5,
+  "latitude_min": -1.5707964,
+  "latitude_max": 1.5707964,
+  "longitude_min": -3.1415927,
+  "longitude_max": 3.1415927,
+  "fisheye_polynomial_k0": -1.1735144e-05,
+  "fisheye_polynomial_k1": -0.019988736,
+  "fisheye_polynomial_k2": -3.3525323e-06,
+  "fisheye_polynomial_k3": 3.0992753e-06,
+  "fisheye_polynomial_k4": -2.6064647e-08,
+  "central_cylindrical_range_u_min": -3.1415927,
+  "central_cylindrical_range_u_max": 3.1415927,
+  "central_cylindrical_range_v_min": -1.0,
+  "central_cylindrical_range_v_max": 1.0,
+  "central_cylindrical_radius": 1.0,
+  "dof": {
+   "focus_distance": 10.0,
+   "aperture_fstop": 2.8,
+   "aperture_ratio": 1.0
+  },
+  "stereo": {
+   "interocular_distance": 0.065,
+   "convergence_distance": 1.9499999,
+   "pole_merge_angle_from": 1.0471976,
+   "pole_merge_angle_to": 1.3089969
+  },
+  "composition_guide_color": [
+   0.5,
+   0.5,
+   0.5,
+   1.0
+  ]
+ },
+ "camera_object": {
+  "type": 11,
+  "avs": {
+   "path_step": 1,
+   "path_viewflag": 6,
+   "path_bakeflag": 2,
+   "path_sf": 1,
+   "path_ef": 250,
+   "path_bc": 10,
+   "path_ac": 10
+  },
+  "size": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "dscale": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "quat": [
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "dquat": [
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "rotAxis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "drotAxis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "parentinv": [
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "constinv": [
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "flag": 2048,
+  "protectflag": 1024,
+  "trackflag": 5,
+  "upflag": 1,
+  "duplicator_visibility_flag": 3,
+  "col_group": 1,
+  "col_mask": -1,
+  "rotmode": 1,
+  "dt": 5,
+  "empty_drawtype": 2,
+  "empty_drawsize": 1.0,
+  "dupfacesca": 1.0,
+  "col": [
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "shadow_terminator_geometry_offset": 0.1,
+  "lineart": {
+   "crease_threshold": 2.443461
+  }
+ },
+ "light": {
+  "type": 1,
+  "mode": 2097153,
+  "r": 1.0,
+  "g": 1.0,
+  "b": 1.0,
+  "temperature": 6500.0,
+  "energy_new": 10.0,
+  "spotsize": 0.7853982,
+  "spotblend": 0.15,
+  "area_size": 0.25,
+  "area_sizey": 0.25,
+  "area_sizez": 0.25,
+  "area_spread": 3.1415927,
+  "sun_angle": 0.009180432,
+  "use_nodes": 1,
+  "clipsta": 0.05,
+  "cascade_max_dist": 200.0,
+  "cascade_exponent": 0.8,
+  "cascade_fade": 0.1,
+  "cascade_count": 4,
+  "diff_fac": 1.0,
+  "spec_fac": 1.0,
+  "transmission_fac": 1.0,
+  "volume_fac": 1.0,
+  "att_dist": 40.0,
+  "shadow_filter_radius": 1.0,
+  "shadow_maximum_resolution": 0.001,
+  "shadow_jitter_overblur": 10.0,
+  "energy": 10.0
+ },
+ "light_object": {
+  "type": 10,
+  "avs": {
+   "path_step": 1,
+   "path_viewflag": 6,
+   "path_bakeflag": 2,
+   "path_sf": 1,
+   "path_ef": 250,
+   "path_bc": 10,
+   "path_ac": 10
+  },
+  "size": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "dscale": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "quat": [
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "dquat": [
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "rotAxis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "drotAxis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "parentinv": [
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "constinv": [
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "flag": 2048,
+  "protectflag": 1024,
+  "trackflag": 5,
+  "upflag": 1,
+  "duplicator_visibility_flag": 3,
+  "col_group": 1,
+  "col_mask": -1,
+  "rotmode": 1,
+  "dt": 5,
+  "empty_drawtype": 2,
+  "empty_drawsize": 1.0,
+  "dupfacesca": 1.0,
+  "col": [
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "restrictflag": 1032,
+  "shadow_terminator_geometry_offset": 0.1,
+  "lineart": {
+   "crease_threshold": 2.443461
+  }
+ }
+}

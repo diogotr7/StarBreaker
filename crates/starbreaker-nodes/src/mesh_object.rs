@@ -20,6 +20,7 @@ use starbreaker_blend::{
 };
 
 use crate::data::record;
+use crate::view::{camera_object, light_object};
 
 const MESH_OBJECTS_JSON: &str = include_str!("../data/mesh_objects.json");
 /// `CD_PROP_BOOL` as an `Attribute.data_type`.
@@ -59,14 +60,14 @@ struct MeshObjects {
 }
 
 #[derive(Debug, Deserialize)]
-struct ShapeData {
-    vertices: Vec<[f32; 3]>,
-    faces: Vec<Vec<i32>>,
-    attributes: BTreeMap<String, AttributeData>,
+pub(crate) struct ShapeData {
+    pub(crate) vertices: Vec<[f32; 3]>,
+    pub(crate) faces: Vec<Vec<i32>>,
+    pub(crate) attributes: BTreeMap<String, AttributeData>,
 }
 
 #[derive(Debug, Deserialize)]
-struct AttributeData {
+pub(crate) struct AttributeData {
     #[serde(rename = "type")]
     data_type: String,
     domain: String,
@@ -155,6 +156,10 @@ pub enum Shows<'a> {
     Cube,
     /// An empty: its three axes.
     Axes,
+    /// The camera at this address.
+    Camera(u64),
+    /// The light at this address.
+    Light(u64),
 }
 
 /// One object without its mesh.
@@ -180,7 +185,12 @@ impl SceneObject<'_> {
     pub fn write(self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>) -> u64 {
         let object_ptr = ptrs.alloc();
         let properties = allocate_idprop_blocks(ptrs, self.properties);
-        let mut object = record("Object", &mesh_objects().object);
+        let mut object = record("Object", match self.shows {
+            Shows::Camera(_) => camera_object(),
+            Shows::Light(_) => light_object(),
+            Shows::Mesh { .. } | Shows::Cube | Shows::Axes => &mesh_objects().object,
+        });
+        let new_flags = object.whole_number("restrictflag") as i16;
         object
             .text("id.name", &format!("OB{}", self.name))
             .ptr("id.properties", properties.as_ref().map_or(0, |p| p.root_ptr))
@@ -188,7 +198,7 @@ impl SceneObject<'_> {
             .floats("loc", &self.location)
             .floats("rot", &self.rotation)
             .floats("size", &self.scale)
-            .i16("restrictflag", self.hidden_from);
+            .i16("restrictflag", new_flags | self.hidden_from);
         if self.wire {
             object.number("dt", DRAW_WIRE);
         }
@@ -202,6 +212,7 @@ impl SceneObject<'_> {
                     slots = Some((materials, links, own));
                 }
             }
+            Shows::Camera(ptr) | Shows::Light(ptr) => _ = object.ptr("data", ptr),
             Shows::Cube => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_CUBE).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
             Shows::Axes => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_AXES).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
         }
@@ -233,7 +244,7 @@ struct Attribute<'a> {
     data: Vec<u8>,
 }
 
-fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shape: &ShapeData, vertex_scale: [f32; 3], material: u64) {
+pub(crate) fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shape: &ShapeData, vertex_scale: [f32; 3], material: u64) {
     let corners: Vec<i32> = shape.faces.iter().flatten().copied().collect();
     let mut offsets = vec![0];
     offsets.extend(shape.faces.iter().scan(0, |end, face| {
